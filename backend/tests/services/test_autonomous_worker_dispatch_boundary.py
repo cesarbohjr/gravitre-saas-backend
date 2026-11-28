@@ -56,3 +56,31 @@ def test_worker_dispatch_preserves_autonomous_guard_to_handler_and_invoker():
     ):
         assert process_workflow_run_job(settings, json.dumps(job.__dict__)) is True
     assert seen == [(True, run_id, org_id, action)]
+
+
+def test_cancelled_or_rejected_worker_redelivery_never_invokes_provider_or_outcome():
+    """Real worker entrypoint must short-circuit terminal runs before dispatch."""
+    import json
+    from app.services.outcome_completion_gate import outcome_claim_from_state
+    org_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    run_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    job = WorkflowRunJob(run_id=run_id, org_id=org_id, workflow_id="wf-1")
+    for status in ("cancelled", "rejected", "failed", "completed"):
+        run = {
+            "id": run_id, "status": status, "triggered_by": "actor",
+            "definition_snapshot": {"steps": [{"type": "invoke_tool"}]},
+            "parameters": {"_autonomous_run": True}, "environment": "acceptance",
+        }
+        with (
+            patch("app.workers.workflow_worker.get_supabase_client", return_value=MagicMock()),
+            patch("app.workers.workflow_worker.get_run_with_steps", return_value=run),
+            patch("app.workers.workflow_worker.execute_workflow_steps") as dispatch,
+            patch("app.services.execution_outcome.finalize_execution_outcome") as outcome,
+        ):
+            for _ in range(3):
+                assert process_workflow_run_job(SimpleNamespace(), json.dumps(job.__dict__)) is True
+            dispatch.assert_not_called()
+            outcome.assert_not_called()
+        if status != "completed":
+            claim = outcome_claim_from_state({"pending_task": {"status": status}})
+            assert claim.may_claim_complete is False
