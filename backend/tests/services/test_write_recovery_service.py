@@ -162,3 +162,26 @@ def test_unverified_negative_provider_readback_keeps_claim_uncertain():
     assert result.detail == "absence_not_authoritative"
     readback.assert_called_once()
     ctx.client.rpc.assert_not_called()
+
+
+@pytest.mark.parametrize("provider_applied", [False, True])
+def test_committed_dispatch_negative_readback_cannot_unlock_retry(provider_applied):
+    ctx = _ctx()
+    row = ctx.client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data[0]
+    row.update({"dispatch_claim_generation": 7, "claim_generation": 7})
+    observation = ReconciliationResult(
+        "applied" if provider_applied else "not_applied",
+        "independent_readback",
+        resource_id="verified-contact" if provider_applied else None,
+        evidence={"verified": True, "authoritative_absence": not provider_applied},
+    )
+    with patch("app.services.write_recovery_service.reconcile_uncertain_write",
+               return_value=observation):
+        result = _recover(ctx)
+    if provider_applied:
+        assert result.state == "completed"
+        assert ctx.client.rpc.call_args.args[1]["p_status"] == "completed"
+    else:
+        assert result.state == "unknown"
+        assert result.detail == "committed_dispatch_non_delivery_unproven"
+        ctx.client.rpc.assert_not_called()
