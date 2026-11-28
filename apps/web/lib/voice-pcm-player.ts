@@ -229,7 +229,7 @@ export function createWorkletPcmPlayer(
       posted += 1
       postedSeconds += pcm.length / (sampleRate || 16000)
       node.port.postMessage(
-        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted },
+        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted, epoch },
         [copy.buffer],
       )
     },

@@ -7,7 +7,7 @@
  * chunk boundary: a click 25 times a second), and playout runs on the audio
  * thread from a queue with fades on underrun and flush.
  *
- * Messages in:  { type: "pcm", pcm: Int16Array, sampleRate, seq } | { type: "flush", epoch } | { type: "dispose" }
+ * Messages in:  { type: "pcm", pcm: Int16Array, sampleRate, seq, epoch } | { type: "flush", epoch } | { type: "dispose" }
  * Messages out: { type: "started", frame } | { type: "active", active, underruns, seq }
  *               | { type: "progress", epoch, played, frame }
  *
@@ -40,7 +40,9 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
   onMessage(msg) {
     if (!msg || typeof msg !== "object") return
     if (msg.type === "pcm" && msg.pcm) {
-      if (typeof msg.seq === "number") this.seq = msg.seq
+      // Reject stale, future, malformed and duplicate packets before touching DSP.
+      if (msg.epoch !== this.epoch || !Number.isSafeInteger(msg.seq) || msg.seq <= this.seq) return
+      this.seq = msg.seq
       const inRate = Number(msg.sampleRate) || 16000
       if (!this.resampler || this.resampler.inRate !== inRate) {
         this.resampler = new StreamingResampler(inRate, sampleRate)
@@ -49,9 +51,10 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
       this.queue.push(samples, currentFrame)
       this.reportActive()
     } else if (msg.type === "flush") {
+      if (!Number.isSafeInteger(msg.epoch) || msg.epoch <= this.epoch) return
       this.queue.flush()
       if (this.resampler) this.resampler.reset()
-      this.epoch = typeof msg.epoch === "number" ? msg.epoch : this.epoch + 1
+      this.epoch = msg.epoch
       this.epochBase = this.queue.playedFrames
       this.lastProgress = 0
       this.reportProgress()

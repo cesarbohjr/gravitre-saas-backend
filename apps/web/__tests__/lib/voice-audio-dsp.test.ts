@@ -379,15 +379,18 @@ describe("PcmPlayoutQueue", () => {
   it("adaptive short starvation recovery does not repeat the full startup reserve", () => {
     const rate = 48000
     const q = new PcmPlayoutQueue({ sampleRate: rate, adaptiveStartup: true, maxLeadS: 0.48 })
+    // Prime at 120 ms with 360 ms of PCM. Refresh the same reply before
+    // its last-packet age reaches 400 ms, then drain it completely.
     q.push(new Float32Array(Math.round(rate * 0.36)).fill(0.25), 0)
-    for (let f = 0; f < rate * 0.52; f += 128) q.process(new Float32Array(128), f)
-    const arrival = Math.ceil(rate * 0.52 / 128) * 128
-    q.push(new Float32Array(Math.round(rate * 0.06)).fill(0.25), arrival)
-    // If still playing, first drive the queue to a genuine starvation.
-    for (let f = arrival; f < rate * 0.70; f += 128) q.process(new Float32Array(128), f)
-    const resume = Math.ceil(rate * 0.70 / 128) * 128
+    const refresh = Math.ceil(rate * 0.30 / 128) * 128
+    for (let f = 0; f < refresh; f += 128) q.process(new Float32Array(128), f)
+    q.push(new Float32Array(Math.round(rate * 0.06)).fill(0.25), refresh)
+    const resume = Math.ceil(rate * 0.60 / 128) * 128
+    for (let f = refresh; f < resume; f += 128) q.process(new Float32Array(128), f)
+    expect(q.buffered).toBe(0)
+    expect(q.state).toBe("starved")
     q.push(new Float32Array(Math.round(rate * 0.06)).fill(0.25), resume)
-    expect(q.rebufferEvents).toBeGreaterThan(0)
+    expect(q.rebufferEvents).toBe(1)
     expect(q.process(new Float32Array(128), resume).started).toBe(true)
     q.flush()
     expect(q.buffered).toBe(0)
@@ -461,7 +464,7 @@ describe("pcm-player worklet processor", () => {
     const source = floatArrayToInt16(tone(440, 24000, 1920))
     g.currentFrame = 0
     proc.port.onmessage?.({
-      data: { type: "pcm", pcm: source.slice(0, 960), sampleRate: 24000, seq: 1 },
+      data: { type: "pcm", pcm: source.slice(0, 960), sampleRate: 24000, seq: 1, epoch: 0 },
     })
     const firstCount = proc.resampler.outCount
     expect(firstCount).toBeGreaterThan(1000)
@@ -474,16 +477,46 @@ describe("pcm-player worklet processor", () => {
     expect(proc.resampler.outCount).toBe(firstCount)
     g.currentFrame = 44100 * 0.3
     proc.port.onmessage?.({
-      data: { type: "pcm", pcm: source.slice(960), sampleRate: 24000, seq: 2 },
+      data: { type: "pcm", pcm: source.slice(960), sampleRate: 24000, seq: 2, epoch: 0 },
     })
     expect(proc.resampler.outCount).toBeGreaterThan(firstCount + 1000)
 
     // A real cancellation must still clear DSP state for the next reply.
     proc.port.onmessage?.({ data: { type: "flush", epoch: 1 } })
     proc.port.onmessage?.({
-      data: { type: "pcm", pcm: source.slice(0, 960), sampleRate: 24000, seq: 3 },
+      data: { type: "pcm", pcm: source.slice(0, 960), sampleRate: 24000, seq: 3, epoch: 1 },
     })
     expect(proc.resampler.outCount).toBeLessThan(firstCount + 100)
+  })
+
+  it("rejects old, future and duplicate PCM across repeated interruptions", () => {
+    const Proc = registered["gravitre-pcm-player"]
+    const proc = new Proc({ processorOptions: {} }) as InstanceType<typeof Proc> & {
+      queue: PcmPlayoutQueue; resampler: { outCount: number }; epoch: number
+    }
+    const send = (data: unknown) => proc.port.onmessage?.({ data })
+    const pcm = new Int16Array(960).fill(8192)
+    g.currentFrame = 0
+    send({ type: "pcm", pcm, sampleRate: 24000, seq: 1, epoch: 0 })
+    expect(proc.queue.buffered).toBeGreaterThan(0)
+    for (const epoch of [1, 2, 3]) {
+      send({ type: "flush", epoch })
+      expect(proc.queue.buffered).toBe(0)
+      const before = proc.resampler.outCount
+      for (const invalid of [epoch - 1, epoch + 1, undefined, NaN]) {
+        send({ type: "pcm", pcm, sampleRate: 24000, seq: epoch + 1, epoch: invalid })
+      }
+      expect(proc.queue.buffered).toBe(0)
+      expect(proc.resampler.outCount).toBe(before)
+      send({ type: "pcm", pcm, sampleRate: 24000, seq: epoch + 1, epoch })
+      const buffered = proc.queue.buffered
+      expect(buffered).toBeGreaterThan(0)
+      send({ type: "pcm", pcm, sampleRate: 24000, seq: epoch + 1, epoch })
+      send({ type: "flush", epoch: epoch - 1 })
+      send({ type: "flush", epoch })
+      expect(proc.queue.buffered).toBe(buffered)
+      expect(proc.epoch).toBe(epoch)
+    }
   })
 
   it("plays 24 kHz chunks on a 44.1 kHz context without boundary clicks", () => {
@@ -498,7 +531,7 @@ describe("pcm-player worklet processor", () => {
       // One 40 ms chunk (odd sample count on purpose) every 40 ms of output.
       while (next < source.length && frame >= (next / 24000) * 44100) {
         const chunk = source.slice(next, next + 961)
-        proc.port.onmessage?.({ data: { type: "pcm", pcm: chunk, sampleRate: 24000 } })
+        proc.port.onmessage?.({ data: { type: "pcm", pcm: chunk, sampleRate: 24000, epoch: 0, seq: next + 1 } })
         next += 961
       }
       const block = new Float32Array(128)
