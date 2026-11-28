@@ -123,3 +123,35 @@ def test_live_approval_revoked_after_queue_before_provider_dispatch():
     with pytest.raises(ToolValidationError):
         require_approved_authority_run(client=client,org_id="other-org",
             run_id=run_id,authority_ref=run_id)
+
+
+def test_revocation_at_shared_connector_invoke_boundary_blocks_retries():
+    """Use the real invoke_tool entrypoint, not a mocked provider authorization check."""
+    import pytest
+    from app.services.tool_service import invoke_tool
+    from app.services.tool_types import ToolValidationError
+    from app.services.write_authority import WriteAuthority
+    run_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    org_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    ctx=SimpleNamespace(
+        settings=SimpleNamespace(),client=MagicMock(),org_id=org_id,
+        actor_id="actor",run_id=run_id,autonomous_write_guarded=True,
+    )
+    authority=WriteAuthority(kind="run",ref=run_id)
+    with (
+        patch("app.connectors.action_catalog.f1_write_slice.is_f1_write_action",return_value=False),
+        patch("app.services.capability_availability.is_capability_action",return_value=False),
+        patch("app.services.voice_barge_in_write.raise_if_speculative_blocks_invoke"),
+        patch("app.services.voice_barge_in_write.raise_if_barge_in_blocks_invoke"),
+        patch("app.capability_ontology.resolver.resolve_capability_invoke_action",return_value=None),
+        patch("app.services.write_authority.check_write_authority",return_value=authority),
+        patch("app.services.tool_service._is_write_invoke",return_value=True),
+        patch("app.services.canvas_write_gate.require_approved_authority_run",
+              side_effect=ToolValidationError("approval revoked",code="workflow_approval_invalid")) as live_gate,
+        patch("app.services.tool_service.get_tool_registry") as provider,
+    ):
+        for _ in range(3):
+            with pytest.raises(ToolValidationError,match="approval revoked"):
+                invoke_tool(ctx,"hubspot.contacts.update",{"id":"contact-1"})
+        assert live_gate.call_count==3
+        provider.assert_not_called()
