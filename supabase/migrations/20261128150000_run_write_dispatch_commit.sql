@@ -6,6 +6,140 @@ ALTER TABLE public.write_invoke_idempotency
   ADD COLUMN IF NOT EXISTS dispatch_claim_generation bigint,
   ADD COLUMN IF NOT EXISTS dispatch_committed_at timestamptz;
 
+-- Share one ledger claim implementation; the generic RPC cannot downgrade
+-- a run-bound key into a generic dispatch, even after a pre-dispatch failure.
+CREATE OR REPLACE FUNCTION public._claim_write_invoke_idempotency_bound(
+  p_org_id uuid,
+  p_key text,
+  p_invoke_action text,
+  p_logical_action_id text,
+  p_lease_seconds int,
+  p_authority_run_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $
+DECLARE
+  v_now timestamptz := now();
+  v_lease timestamptz := v_now + make_interval(secs => GREATEST(p_lease_seconds, 30));
+  v_row public.write_invoke_idempotency%ROWTYPE;
+  v_token uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO public.write_invoke_idempotency (
+    org_id,
+    idempotency_key,
+    invoke_action,
+    logical_action_id,
+    status,
+    lease_expires_at,
+    claim_token,
+    claim_generation,
+    authority_run_id
+  ) VALUES (
+    p_org_id, p_key, p_invoke_action, p_logical_action_id, 'in_progress', v_lease, v_token, 1, p_authority_run_id
+  )
+  ON CONFLICT (org_id, idempotency_key) DO NOTHING
+  RETURNING * INTO v_row;
+
+  IF FOUND THEN
+    RETURN jsonb_build_object(
+      'outcome', 'claimed',
+      'status', 'in_progress',
+      'claim_token', v_row.claim_token,
+      'claim_generation', v_row.claim_generation
+    );
+  END IF;
+
+  SELECT * INTO v_row
+  FROM public.write_invoke_idempotency
+  WHERE org_id = p_org_id AND idempotency_key = p_key
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'error', 'reason', 'missing_after_conflict');
+  END IF;
+
+  IF v_row.authority_run_id IS NOT NULL
+     AND v_row.authority_run_id IS DISTINCT FROM p_authority_run_id THEN
+    RETURN jsonb_build_object('outcome','blocked','reason','claim_run_mismatch');
+  END IF;
+  IF v_row.invoke_action IS DISTINCT FROM p_invoke_action THEN
+    RETURN jsonb_build_object('outcome','blocked','reason','claim_action_mismatch');
+  END IF;
+
+  IF v_row.status = 'completed' THEN
+    RETURN jsonb_build_object(
+      'outcome', 'replay',
+      'status', 'completed',
+      'result', v_row.result
+    );
+  END IF;
+
+  IF v_row.status = 'uncertain' THEN
+    RETURN jsonb_build_object(
+      'outcome', 'blocked',
+      'status', 'uncertain',
+      'reason', 'reconciliation_required'
+    );
+  END IF;
+
+  IF v_row.status = 'in_progress' AND v_row.lease_expires_at IS NOT NULL AND v_row.lease_expires_at > v_now THEN
+    RETURN jsonb_build_object('outcome', 'blocked', 'status', 'in_progress');
+  END IF;
+
+  -- Expired in_progress: provider may have committed; never reclaim for re-invoke.
+  IF v_row.status = 'in_progress'
+     AND (v_row.lease_expires_at IS NULL OR v_row.lease_expires_at <= v_now) THEN
+    UPDATE public.write_invoke_idempotency
+    SET status = 'uncertain',
+        lease_expires_at = NULL,
+        claim_token = NULL,
+        updated_at = v_now
+    WHERE id = v_row.id;
+    RETURN jsonb_build_object(
+      'outcome', 'blocked',
+      'status', 'uncertain',
+      'reason', 'reconciliation_required'
+    );
+  END IF;
+
+  IF v_row.status = 'failed' THEN
+    v_token := gen_random_uuid();
+    UPDATE public.write_invoke_idempotency
+    SET status = 'in_progress',
+        invoke_action = p_invoke_action,
+        logical_action_id = p_logical_action_id,
+        lease_expires_at = v_lease,
+        claim_token = v_token,
+        claim_generation = v_row.claim_generation + 1,
+        authority_run_id = COALESCE(v_row.authority_run_id, p_authority_run_id),
+        updated_at = v_now
+    WHERE id = v_row.id
+    RETURNING * INTO v_row;
+    RETURN jsonb_build_object(
+      'outcome', 'claimed',
+      'status', 'in_progress',
+      'claim_token', v_row.claim_token,
+      'claim_generation', v_row.claim_generation
+    );
+  END IF;
+
+  RETURN jsonb_build_object('outcome', 'blocked', 'status', v_row.status);
+END;
+$;
+REVOKE ALL ON FUNCTION public._claim_write_invoke_idempotency_bound(uuid,text,text,text,int,uuid)
+  FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.claim_write_invoke_idempotency(
+  p_org_id uuid,p_key text,p_invoke_action text,p_logical_action_id text,
+  p_lease_seconds int DEFAULT 300
+) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=public AS $
+  SELECT public._claim_write_invoke_idempotency_bound(
+    p_org_id,p_key,p_invoke_action,p_logical_action_id,p_lease_seconds,NULL::uuid);
+$;
+
 -- Lock order is run -> ledger, identical to the original atomic reservation.
 -- Revocation must update this same workflow_runs row; the final dispatch RPC
 -- shares that serialization point. Do not hold a DB lock over provider I/O.
@@ -15,8 +149,6 @@ CREATE OR REPLACE FUNCTION public.claim_approved_autonomous_write(
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE
   v_run record;
-  v_claim jsonb;
-  v_row public.write_invoke_idempotency%ROWTYPE;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN
     RETURN jsonb_build_object('outcome','blocked','reason','service_role_required');
@@ -30,29 +162,8 @@ BEGIN
       OR coalesce(v_run.required_approvals,0)<1 THEN
     RETURN jsonb_build_object('outcome','blocked','reason','approval_revoked_or_missing');
   END IF;
-  SELECT * INTO v_row FROM public.write_invoke_idempotency
-    WHERE org_id=p_org_id AND idempotency_key=p_key FOR UPDATE;
-  IF FOUND AND v_row.authority_run_id IS NOT NULL
-      AND v_row.authority_run_id IS DISTINCT FROM p_run_id THEN
-    RETURN jsonb_build_object('outcome','blocked','reason','claim_run_mismatch');
-  END IF;
-  -- Existing completed/uncertain claims retain their previous conservative
-  -- replay/recovery semantics; never infer a historical dispatch marker.
-  v_claim := public.claim_write_invoke_idempotency(
-    p_org_id,p_key,p_invoke_action,p_logical_action_id,p_lease_seconds);
-  IF v_claim->>'outcome'='claimed' THEN
-    UPDATE public.write_invoke_idempotency
-      SET authority_run_id=p_run_id
-      WHERE org_id=p_org_id AND idempotency_key=p_key
-        AND status='in_progress'
-        AND claim_token=(v_claim->>'claim_token')::uuid
-        AND claim_generation=(v_claim->>'claim_generation')::bigint
-        AND (authority_run_id IS NULL OR authority_run_id=p_run_id);
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'run_claim_binding_failed';
-    END IF;
-  END IF;
-  RETURN v_claim;
+  RETURN public._claim_write_invoke_idempotency_bound(
+    p_org_id,p_key,p_invoke_action,p_logical_action_id,p_lease_seconds,p_run_id);
 END;
 $$;
 
