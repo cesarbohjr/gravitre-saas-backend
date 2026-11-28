@@ -16,15 +16,15 @@ import pytest
 
 from app.services import tool_service
 from app.services.tool_types import NormalizedResult
-from app.services.write_invoke_idempotency import WriteClaimResult, WriteFinalizeResult
 from app.workers.workflow_worker import process_workflow_run_job
 from app.workers.workflow_queue import WorkflowRunJob
 from app.workflows.registry import StepContext
 from app.workflows import handlers
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
-from tests.db.test_write_invoke_idempotency_pg import BOOTSTRAP_SQL, ORG_A, _claim, _finalize
+from tests.db.test_write_invoke_idempotency_pg import BOOTSTRAP_SQL, ORG_A
 from tests.db.test_autonomous_independent_write_pg import IndependentFixture
-from tests.db.write_recovery_context_fixture import AUTH_ROLE_SQL, CONTEXT_SQL, bind_recovery_context
+from tests.db.write_recovery_context_fixture import AUTH_ROLE_SQL, CONTEXT_SQL
+from tests.db.test_autonomous_full_dispatcher_pg import PgClient, ATOMIC, DISPATCH
 
 pytestmark = requires_pg
 
@@ -82,27 +82,25 @@ def test_authorized_agent_worker_matches_independent_receiver_and_durable_ledger
     job = WorkflowRunJob(run_id=run_id, org_id=ORG_A, workflow_id="qa-workflow")
     raw_job = json.dumps(job.__dict__)
     try:
-        with pg_cluster(BOOTSTRAP_SQL + AUTH_ROLE_SQL, migration, grants, CONTEXT_SQL) as pg:
-            def claim(_client, *, org_id, idempotency_key, **_kw):
-                assert org_id == ORG_A
-                keys.append(idempotency_key)
-                row = _claim(pg, org_id, idempotency_key)
-                return WriteClaimResult(
-                    outcome=row["outcome"], claim_token=row.get("claim_token"),
-                    status=row.get("status"), reason=row.get("reason"),
-                    replay=NormalizedResult(success=True, action=action, data={"id": "agent-qa"})
-                    if row["outcome"] == "replay" else None,
-                )
+        run_sql = f"""
+        CREATE TABLE public.workflow_runs (
+            id uuid PRIMARY KEY, org_id uuid NOT NULL,
+            approval_status text, required_approvals integer
+        );
+        INSERT INTO public.workflow_runs VALUES ('{run_id}','{ORG_A}','approved',1);
+        """
+        with pg_cluster(BOOTSTRAP_SQL + AUTH_ROLE_SQL, run_sql, migration, grants,
+                        ATOMIC.read_text(), CONTEXT_SQL, DISPATCH.read_text()) as pg:
+            ledger = PgClient(str(pg.sock), pg.port)
 
-            def finalize(_client, *, org_id, idempotency_key, claim_token, status, **_kw):
-                assert org_id == ORG_A and status == "completed"
-                row = _finalize(pg, org_id, idempotency_key, claim_token, status)
-                return WriteFinalizeResult(outcome=row["outcome"])
+            def rpc(name, params):
+                if name == "claim_approved_autonomous_write":
+                    keys.append(params["p_key"])
+                elif name == "bind_write_recovery_context":
+                    assert params["p_connector_id"] == "qa-hubspot"
+                return ledger.rpc(name, params)
 
-            def bind(_client, **kwargs):
-                assert kwargs["connector_id"] == "qa-hubspot"
-                return bind_recovery_context(pg, **kwargs)
-
+            client.rpc.side_effect = rpc
             with ExitStack() as stack:
                 stack.enter_context(patch("app.workers.workflow_worker.get_supabase_client", return_value=client))
                 stack.enter_context(patch("app.workers.workflow_worker.get_run_with_steps", return_value=run))
@@ -129,12 +127,6 @@ def test_authorized_agent_worker_matches_independent_receiver_and_durable_ledger
                                           return_value=None))
                 stack.enter_context(patch("app.services.compensation_service.should_track_compensation",
                                           return_value=False))
-                stack.enter_context(patch("app.services.write_invoke_idempotency.claim_approved_autonomous_write",
-                                          side_effect=claim))
-                stack.enter_context(patch("app.services.write_invoke_idempotency.finalize_write_invoke",
-                                          side_effect=finalize))
-                stack.enter_context(patch("app.services.write_invoke_idempotency.bind_write_recovery_context",
-                                          side_effect=bind))
                 stack.enter_context(patch("app.workers.workflow_queue.assert_current_workflow_claim_live"))
                 assert process_workflow_run_job(settings, raw_job) is True
                 assert receiver.writes == 1
@@ -143,6 +135,7 @@ def test_authorized_agent_worker_matches_independent_receiver_and_durable_ledger
                 process_workflow_run_job(settings, raw_job)
                 assert receiver.writes == 1
             assert len(keys) == 2 and keys[0] == keys[1]
+            assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency WHERE dispatch_committed_at IS NOT NULL AND dispatch_claim_generation=claim_generation") == "1"
             assert pg.value(
                 "SELECT status FROM public.write_invoke_idempotency "
                 f"WHERE org_id='{ORG_A}' AND idempotency_key='{keys[0]}'"

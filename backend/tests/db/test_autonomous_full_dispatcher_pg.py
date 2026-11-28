@@ -68,6 +68,8 @@ class SqlRpc:
             )
         elif self.name == "finalize_write_invoke_idempotency":
             keys = ["p_org_id", "p_key", "p_claim_token", "p_status", "p_result"]
+            if isinstance(a.get("p_result"), dict):
+                a = {**a, "p_result": json.dumps(a["p_result"])}
             expr = f"public.finalize_write_invoke_idempotency({val(keys[0])}::uuid,{val(keys[1])},{val(keys[2])}::uuid,{val(keys[3])},{val(keys[4])}::jsonb)"
         else:
             raise AssertionError("unexpected RPC: " + self.name)

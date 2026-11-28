@@ -120,18 +120,17 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         ):
             pg.psql((MIGRATIONS / migration).read_text())
         pg.psql(CONTEXT_SQL)
+        pg.psql((MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql").read_text())
         ledger = PgClient(str(pg.sock), pg.port)
         repository_rpc = client.rpc
         ledger_rpcs = {
             "claim_approved_autonomous_write", "bind_write_recovery_context",
-            "finalize_write_invoke_idempotency",
+            "finalize_write_invoke_idempotency", "commit_run_write_dispatch",
         }
 
         def rpc(name, params):
             if name not in ledger_rpcs:
                 return repository_rpc(name, params)
-            if name == "finalize_write_invoke_idempotency":
-                params = {**params, "p_result": json.dumps(params["p_result"])}
             return ledger.rpc(name, params)
 
         monkeypatch.setattr(client, "rpc", rpc)
