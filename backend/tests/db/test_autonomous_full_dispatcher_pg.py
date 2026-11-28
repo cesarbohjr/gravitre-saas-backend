@@ -28,6 +28,7 @@ AUDIT = Path(os.environ.get("AUTONOMOUS_WRITE_AUDIT_PATH", "/tmp/autonomous-writ
 MIGRATION = MIGRATIONS / "20261016032018_write_invoke_idempotency.sql"
 GRANTS = MIGRATIONS / "20261016032029_write_invoke_idempotency_grants.sql"
 ATOMIC = MIGRATIONS / "20261102095000_autonomous_atomic_write_claim.sql"
+DISPATCH = MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql"
 ACTION = "hubspot.contacts.update"
 
 
@@ -45,6 +46,12 @@ class SqlRpc:
         if self.name == "claim_approved_autonomous_write":
             keys = ["p_org_id", "p_run_id", "p_key", "p_invoke_action", "p_logical_action_id", "p_lease_seconds"]
             expr = f"public.claim_approved_autonomous_write({val(keys[0])}::uuid,{val(keys[1])}::uuid,{val(keys[2])},{val(keys[3])},{val(keys[4])},{val(keys[5])}::integer)"
+        elif self.name == "commit_run_write_dispatch":
+            keys = ["p_org_id", "p_run_id", "p_key", "p_claim_token", "p_claim_generation", "p_invoke_action"]
+            expr = (
+                f"public.commit_run_write_dispatch({val(keys[0])}::uuid,{val(keys[1])}::uuid,"
+                f"{val(keys[2])},{val(keys[3])}::uuid,{val(keys[4])}::bigint,{val(keys[5])})"
+            )
         elif self.name == "bind_write_recovery_context":
             # The only simulated part is the Supabase transport. Execute
             # the actual fenced service-role SQL RPC in the test database.
@@ -191,7 +198,7 @@ def _start(pg, origin, stage, marker):
 
 @pytest.mark.parametrize("case,expected", [("crash_before_effect", 0), ("crash_after_effect", 1)])
 def test_real_worker_kill_restart_blocks_duplicate_dispatch(tmp_path, case, expected):
-    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(), AUTH_ROLE_SQL, CONTEXT_SQL) as pg:
+    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(), AUTH_ROLE_SQL, CONTEXT_SQL, DISPATCH.read_text()) as pg:
         receiver = IndependentFixture(
             tmp_path / (case + ".sqlite3"), b"<h1>isolated</h1>",
             capability="autonomous-full-dispatcher",
@@ -225,6 +232,7 @@ def test_real_worker_kill_restart_blocks_duplicate_dispatch(tmp_path, case, expe
                     restarted.communicate(timeout=5)
             assert receiver.writes == expected
             assert pg.value("SELECT status FROM public.write_invoke_idempotency") == "uncertain"
+            assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency WHERE dispatch_claim_generation=claim_generation AND dispatch_committed_at IS NOT NULL") == "1"
             AUDIT.mkdir(parents=True, exist_ok=True)
             (AUDIT / (case + ".json")).write_text(json.dumps({
                 "case": case, "observed_committed_writes": receiver.writes,
@@ -244,7 +252,7 @@ def test_real_worker_kill_restart_blocks_duplicate_dispatch(tmp_path, case, expe
 
 
 def test_real_worker_revoked_before_atomic_claim_never_reaches_receiver(tmp_path):
-    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text()) as pg:
+    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(), AUTH_ROLE_SQL, CONTEXT_SQL, DISPATCH.read_text()) as pg:
         pg.psql(f"UPDATE public.workflow_runs SET approval_status='revoked' WHERE id='{RUN}';")
         receiver = IndependentFixture(
             tmp_path / "revoked.sqlite3", b"<h1>isolated</h1>",
@@ -279,7 +287,7 @@ def test_real_worker_revoked_before_atomic_claim_never_reaches_receiver(tmp_path
 def test_real_worker_revoked_after_prepared_approval_read_never_dispatches(tmp_path):
     """Force revocation after a prepared claim's last read, before executor entry."""
     with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(),
-                    AUTH_ROLE_SQL, CONTEXT_SQL) as pg:
+                    AUTH_ROLE_SQL, CONTEXT_SQL, DISPATCH.read_text()) as pg:
         receiver = IndependentFixture(
             tmp_path / "revoked-after-read.sqlite3", b"<h1>isolated</h1>",
             capability="autonomous-full-dispatcher",
@@ -295,6 +303,8 @@ def test_real_worker_revoked_after_prepared_approval_read_never_dispatches(tmp_p
             ) == "revoked"
             assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "1"
             assert receiver.writes == 0, "revoked write reached independent provider receiver"
+            assert pg.value("SELECT status FROM public.write_invoke_idempotency") == "failed"
+            assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency WHERE dispatch_committed_at IS NOT NULL") == "0"
         finally:
             if worker.poll() is None:
                 worker.kill()
