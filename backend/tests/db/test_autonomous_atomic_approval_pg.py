@@ -214,3 +214,23 @@ def test_dispatch_rpc_not_callable_by_authenticated(fenced_pg):
         f"'forbidden','{claim['claim_token']}'::uuid,1::bigint,'{ACTION}')", check=False)
     assert result.returncode != 0
     assert "permission denied" in result.stderr.lower()
+
+
+def test_pre_dispatch_failure_cannot_downgrade_run_bound_key(fenced_pg):
+    pg = fenced_pg
+    claim = _prepare(pg, "no-downgrade")
+    pg.psql(f"UPDATE public.workflow_runs SET approval_status='revoked' WHERE id='{RUN}'")
+    assert _dispatch(pg, "no-downgrade", claim)["outcome"] == "denied"
+    failed = _fenced_rpc(pg,
+        f"public.finalize_write_invoke_idempotency('{ORG_A}'::uuid,'no-downgrade',"
+        f"'{claim['claim_token']}'::uuid,'failed','{{}}'::jsonb)")
+    assert failed["outcome"] == "finalized"
+    generic = _fenced_rpc(pg,
+        f"public.claim_write_invoke_idempotency('{ORG_A}'::uuid,"
+        f"'no-downgrade','{ACTION}','logical',60)")
+    assert generic["outcome"] == "blocked" and generic["reason"] == "claim_run_mismatch"
+    other = _reserve(pg, "no-downgrade", run=OTHER_RUN)
+    assert other["outcome"] == "blocked" and other["reason"] == "claim_run_mismatch"
+    assert _reserve(pg, "no-downgrade")["outcome"] == "blocked"
+    assert pg.value("SELECT claim_generation FROM public.write_invoke_idempotency") == "1"
+    assert pg.value("SELECT status FROM public.write_invoke_idempotency") == "failed"
