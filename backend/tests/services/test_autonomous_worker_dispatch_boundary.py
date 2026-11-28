@@ -84,3 +84,42 @@ def test_cancelled_or_rejected_worker_redelivery_never_invokes_provider_or_outco
         if status != "completed":
             claim = outcome_claim_from_state({"pending_task": {"status": status}})
             assert claim.may_claim_complete is False
+
+
+def test_live_approval_revoked_after_queue_before_provider_dispatch():
+    """The canonical authority check must re-read live scoped run state."""
+    import pytest
+    from app.services.canvas_write_gate import require_approved_authority_run
+    from app.services.tool_types import ToolValidationError
+    run_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    org_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    class Query:
+        def __init__(self, state):
+            self.state=state
+            self.filters=[]
+        def select(self,*args): return self
+        def eq(self,key,value):
+            self.filters.append((key,value))
+            return self
+        def limit(self,*args): return self
+        def execute(self):
+            if ("id",run_id) not in self.filters or ("org_id",org_id) not in self.filters:
+                return SimpleNamespace(data=[])
+            return SimpleNamespace(data=[{"id":run_id,"status":"running",
+                "required_approvals":1,"approval_status":self.state["approval"]}])
+    class Client:
+        def __init__(self): self.state={"approval":"approved"}
+        def table(self,name):
+            assert name=="workflow_runs"
+            return Query(self.state)
+    client=Client()
+    assert require_approved_authority_run(client=client,org_id=org_id,
+        run_id=run_id,authority_ref=run_id)["approval_status"]=="approved"
+    client.state["approval"]="revoked"
+    for _ in range(3):
+        with pytest.raises(ToolValidationError):
+            require_approved_authority_run(client=client,org_id=org_id,
+                run_id=run_id,authority_ref=run_id)
+    with pytest.raises(ToolValidationError):
+        require_approved_authority_run(client=client,org_id="other-org",
+            run_id=run_id,authority_ref=run_id)
