@@ -1427,6 +1427,7 @@ async def test_dec012_agent_write_to_durable_outcome(
         ):
             pg.psql((MIGRATIONS / migration).read_text())
         pg.psql(CONTEXT_SQL)
+        pg.psql((MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql").read_text())
         _core_effect_tables(pg)
         _disable_optional_delivery(monkeypatch)
         pg.psql("ALTER TABLE public.audit_logs ALTER COLUMN id SET DEFAULT gen_random_uuid();"
@@ -1443,10 +1444,8 @@ async def test_dec012_agent_write_to_durable_outcome(
 
         def rpc(name, params):
             if name not in {"claim_approved_autonomous_write", "bind_write_recovery_context",
-                            "finalize_write_invoke_idempotency"}:
+                            "finalize_write_invoke_idempotency", "commit_run_write_dispatch"}:
                 return repository_rpc(name, params)
-            if name == "finalize_write_invoke_idempotency":
-                params = {**params, "p_result": json.dumps(params["p_result"])}
             return ledger.rpc(name, params)
 
         monkeypatch.setattr(client, "rpc", rpc)
@@ -1475,7 +1474,9 @@ async def test_dec012_agent_write_to_durable_outcome(
             assert params["properties"]["email"] == "fixture@example.invalid"
             assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency "
                             "WHERE status='in_progress' AND connector_id='local-conn' "
-                            "AND recovery_context_bound_at IS NOT NULL") == "1"
+                            "AND recovery_context_bound_at IS NOT NULL "
+                            "AND dispatch_claim_generation=claim_generation "
+                            "AND dispatch_committed_at IS NOT NULL") == "1"
             post = urllib.request.Request(receiver.origin + "/write",
                 data=json.dumps({"cap": "dec012"}).encode(),
                 headers={"Content-Type": "application/json"}, method="POST")
