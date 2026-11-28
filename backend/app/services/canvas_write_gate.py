@@ -85,9 +85,14 @@ def run_allows_catalog_write_execution(run_row: dict[str, Any] | None) -> bool:
     except (TypeError, ValueError):
         required = 0
     status = str(run_row.get("approval_status") or "").strip().lower()
+    run_status = str(run_row.get("status") or "").strip().lower()
+    # Approval alone is not execution authority after cancellation, rejection,
+    # failure or completion. Fail closed for any known terminal run state.
+    if run_status in {"cancelled", "canceled", "rejected", "failed", "completed"}:
+        return False
     if required < 1:
         return False
-    return status in {"approved"}
+    return status == "approved"
 
 
 def block_canvas_write_step(
