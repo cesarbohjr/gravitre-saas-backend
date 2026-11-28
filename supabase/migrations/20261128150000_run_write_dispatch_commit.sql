@@ -20,7 +20,7 @@ RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
-AS $
+AS $$
 DECLARE
   v_now timestamptz := now();
   v_lease timestamptz := v_now + make_interval(secs => GREATEST(p_lease_seconds, 30));
@@ -128,17 +128,17 @@ BEGIN
 
   RETURN jsonb_build_object('outcome', 'blocked', 'status', v_row.status);
 END;
-$;
+$$;
 REVOKE ALL ON FUNCTION public._claim_write_invoke_idempotency_bound(uuid,text,text,text,int,uuid)
   FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE OR REPLACE FUNCTION public.claim_write_invoke_idempotency(
   p_org_id uuid,p_key text,p_invoke_action text,p_logical_action_id text,
   p_lease_seconds int DEFAULT 300
-) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=public AS $
+) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=public AS $$
   SELECT public._claim_write_invoke_idempotency_bound(
     p_org_id,p_key,p_invoke_action,p_logical_action_id,p_lease_seconds,NULL::uuid);
-$;
+$$;
 
 -- Lock order is run -> ledger, identical to the original atomic reservation.
 -- Revocation must update this same workflow_runs row; the final dispatch RPC
