@@ -79,3 +79,138 @@ COMMIT;""")
         assert not thread.is_alive() and not errors
         assert result["outcome"] == "blocked", result
         assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "0"
+
+
+# Exercise the additive dispatch migration with the existing ledger, real
+# recovery leases and independently connected PostgreSQL transactions.
+from tests.db.test_write_invoke_idempotency_pg import ORG_B
+
+CONTEXT = MIGRATIONS / "20261118030000_write_recovery_context.sql"
+DUE = MIGRATIONS / "20261118040000_write_recovery_due_queue.sql"
+LEASES = MIGRATIONS / "20261118050000_write_recovery_leases.sql"
+DISPATCH = MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql"
+ACTION = "hubspot.contacts.update"
+OTHER_RUN = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+
+
+@pytest.fixture
+def fenced_pg():
+    from tests.db.write_recovery_context_fixture import AUTH_ROLE_SQL
+    with pg_cluster(
+        BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(),
+        AUTH_ROLE_SQL, CONTEXT.read_text(), DUE.read_text(), LEASES.read_text(),
+        DISPATCH.read_text(),
+        f"INSERT INTO public.workflow_runs VALUES ('{OTHER_RUN}','{ORG_A}','approved',1);",
+    ) as pg:
+        yield pg
+
+
+def _fenced_rpc(pg, expr):
+    return json.loads(pg.psql(
+        "SET ROLE service_role; SET request.jwt.claim.role='service_role'; "
+        f"SELECT {expr}::text;"
+    ).stdout.strip())
+
+
+def _reserve(pg, key, run=RUN):
+    return _fenced_rpc(pg,
+        f"public.claim_approved_autonomous_write('{ORG_A}'::uuid,"
+        f"'{run}'::uuid,'{key}','{ACTION}','logical',60)")
+
+
+def _bind(pg, key, claim):
+    return _fenced_rpc(pg,
+        f"public.bind_write_recovery_context('{ORG_A}'::uuid,'{key}',"
+        f"'{claim['claim_token']}'::uuid,'{ACTION}','conn-a','{{}}'::jsonb)")
+
+
+def _dispatch(pg, key, claim, *, run=RUN, org=ORG_A, action=ACTION, generation=None):
+    gen = claim["claim_generation"] if generation is None else generation
+    return _fenced_rpc(pg,
+        f"public.commit_run_write_dispatch('{org}'::uuid,'{run}'::uuid,"
+        f"'{key}','{claim['claim_token']}'::uuid,{gen}::bigint,'{action}')")
+
+
+def _prepare(pg, key):
+    claim = _reserve(pg, key)
+    assert claim["outcome"] == "claimed"
+    assert _bind(pg, key, claim)["outcome"] == "bound"
+    return claim
+
+
+def test_revocation_after_reservation_denies_dispatch(fenced_pg):
+    pg = fenced_pg
+    claim = _prepare(pg, "revoked")
+    pg.psql(f"UPDATE public.workflow_runs SET approval_status='revoked' WHERE id='{RUN}'")
+    assert _dispatch(pg, "revoked", claim)["outcome"] == "denied"
+    assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency WHERE dispatch_committed_at IS NOT NULL") == "0"
+
+
+def test_dispatch_commit_wins_once_then_revocation_cannot_reauthorize(fenced_pg):
+    pg = fenced_pg
+    claim = _prepare(pg, "single")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda _: _dispatch(pg, "single", claim), range(6)))
+    assert sum(r["outcome"] == "committed" for r in results) == 1
+    assert sum(r["reason"] == "dispatch_already_committed"
+               for r in results if r["outcome"] == "rejected") == 5
+    pg.psql(f"UPDATE public.workflow_runs SET approval_status='revoked' WHERE id='{RUN}'")
+    assert _dispatch(pg, "single", claim)["outcome"] == "rejected"
+    assert _reserve(pg, "single")["outcome"] == "blocked"
+    assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency WHERE dispatch_claim_generation=claim_generation") == "1"
+
+
+def test_dispatch_requires_exact_live_prepared_claim(fenced_pg):
+    pg = fenced_pg
+    claim = _reserve(pg, "fenced")
+    assert _dispatch(pg, "fenced", claim)["outcome"] == "rejected"
+    assert _bind(pg, "fenced", claim)["outcome"] == "bound"
+    assert _dispatch(pg, "fenced", claim, run=OTHER_RUN)["outcome"] == "rejected"
+    assert _dispatch(pg, "fenced", claim, org=ORG_B)["outcome"] == "rejected"
+    assert _dispatch(pg, "fenced", claim, action="hubspot.contacts.create")["outcome"] == "rejected"
+    assert _dispatch(pg, "fenced", claim, generation=claim["claim_generation"]+1)["outcome"] == "rejected"
+    assert _dispatch(pg, "fenced", {**claim, "claim_token": OTHER_RUN})["outcome"] == "rejected"
+    pg.psql("UPDATE public.write_invoke_idempotency SET lease_expires_at=clock_timestamp()-interval '1 second'")
+    assert _dispatch(pg, "fenced", claim)["outcome"] == "rejected"
+    assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency WHERE dispatch_committed_at IS NOT NULL") == "0"
+
+
+def test_committed_dispatch_expiration_blocks_retry_and_negative_recovery(fenced_pg):
+    pg = fenced_pg
+    claim = _prepare(pg, "recovery")
+    assert _dispatch(pg, "recovery", claim)["outcome"] == "committed"
+    pg.psql("UPDATE public.write_invoke_idempotency SET lease_expires_at=clock_timestamp()-interval '1 second'")
+    lease = _fenced_rpc(pg, "coalesce((SELECT row_to_json(x) FROM public.claim_due_write_recoveries(1,60) x),'{}'::json)")
+    assert lease["idempotency_key"] == "recovery"
+    assert _reserve(pg, "recovery")["outcome"] == "blocked"
+    assert _dispatch(pg, "recovery", claim)["outcome"] == "rejected"
+    # Even a service-role caller with the valid recovery token cannot
+    # release a committed generation using negative readback alone.
+    neg = pg.psql("SET ROLE service_role; SET request.jwt.claim.role='service_role'; "
+        f"SELECT public.settle_leased_write_recovery('{ORG_A}'::uuid,'recovery',"
+        f"'{lease['recovery_lease_token']}'::uuid,'failed','{{}}'::jsonb)", check=False)
+    assert neg.returncode != 0
+    assert "committed_dispatch_requires_reconciliation" in neg.stderr
+    assert pg.value("SELECT status FROM public.write_invoke_idempotency") == "uncertain"
+    stale = _fenced_rpc(pg,
+        f"public.finalize_write_invoke_idempotency('{ORG_A}'::uuid,'recovery',"
+        f"'{claim['claim_token']}'::uuid,'completed','{{}}'::jsonb)")
+    assert stale["outcome"] == "rejected"
+    positive = _fenced_rpc(pg,
+        f"public.settle_leased_write_recovery('{ORG_A}'::uuid,'recovery',"
+        f"'{lease['recovery_lease_token']}'::uuid,'completed',"
+        f"'{{\"success\":true,\"action\":\"{ACTION}\",\"data\":{{\"id\":\"verified-1\"}}}}'::jsonb)")
+    assert positive["outcome"] == "reconciled"
+    replay = _reserve(pg, "recovery")
+    assert replay["outcome"] == "replay"
+    assert replay["result"]["data"]["id"] == "verified-1"
+
+
+def test_dispatch_rpc_not_callable_by_authenticated(fenced_pg):
+    pg = fenced_pg
+    claim = _prepare(pg, "forbidden")
+    result = pg.psql("SET ROLE authenticated; SET request.jwt.claim.role='authenticated'; "
+        f"SELECT public.commit_run_write_dispatch('{ORG_A}'::uuid,'{RUN}'::uuid,"
+        f"'forbidden','{claim['claim_token']}'::uuid,1::bigint,'{ACTION}')", check=False)
+    assert result.returncode != 0
+    assert "permission denied" in result.stderr.lower()
