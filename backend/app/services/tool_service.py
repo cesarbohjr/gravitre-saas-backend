@@ -5357,6 +5357,12 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     write_idempotency_key: str | None = None
     write_logical_action_id: str | None = None
     write_claim_token: str | None = None
+    write_claim_generation: int | None = None
+    run_dispatch_committed = False
+    run_dispatch_required = bool(
+        getattr(ctx, "autonomous_write_guarded", False)
+        or (declared_authority is not None and declared_authority.kind == "run")
+    )
     # Every catalog-classified provider WRITE must reserve a durable claim.
     # The old feature-flag gate let Chat, Voice, ReAct, and non-autonomous
     # workflow callers bypass the ledger and reach the same provider executor.
@@ -5371,9 +5377,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         )
 
         write_idempotency_key, write_logical_action_id = build_write_idempotency_key(ctx, action, params)
-        if getattr(ctx, "autonomous_write_guarded", False) or (
-            declared_authority is not None and declared_authority.kind == "run"
-        ):
+        if run_dispatch_required:
             # Run-scoped approvals must be checked atomically with reservation,
             # including non-autonomous callers. A separate approval read plus
             # generic claim leaves a revocation race before provider dispatch.
@@ -5425,15 +5429,16 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 "Write idempotency ledger unavailable; refusing duplicate-risk invoke",
                 code="write_idempotency_unavailable",
             )
-        # The database reservation is the sole permission to cross the provider
-        # boundary. A malformed claimed response without a fencing token must
-        # never reach the provider, even if the RPC reported success.
+        # Reservation is necessary but not sufficient for run-scoped writes:
+        # the final database dispatch commitment consumes this generation.
+        # Never accept a malformed claim response without a fencing token.
         if not claim.claim_token:
             raise WriteIdempotencyUnavailable(
                 "Write claim lacks a fencing token; refusing provider dispatch",
                 code="write_idempotency_unavailable",
             )
         write_claim_token = claim.claim_token
+        write_claim_generation = claim.claim_generation
         # Bind the exact provider request to the fenced ledger claim before
         # dispatch. Without this, restart recovery cannot safely identify
         # which connector and arguments produced an uncertain outcome.
@@ -5516,19 +5521,33 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     assert_current_workflow_claim_live()
                 except Exception as exc:
                     raise ToolValidationError("Workflow execution ownership was lost; write refused", code="workflow_claim_lost") from exc
-            if _is_write_invoke(action) and (
-                getattr(ctx, "autonomous_write_guarded", False)
-                or (declared_authority is not None and declared_authority.kind == "run")
-            ):
-                # Every run-authorized write, not just autonomous ones, must
-                # revalidate tenant-scoped approval at the final provider
-                # boundary. The atomic reservation above separately fences
-                # concurrent claims and revocation at reservation time.
+            if idempotency_enabled and run_dispatch_required:
+                # Preserve the existing explicit authority check. It is not
+                # dispatch permission: revocation can commit after this read.
                 from app.services.canvas_write_gate import require_approved_authority_run
+                from app.services.write_invoke_idempotency import commit_run_write_dispatch
+
                 require_approved_authority_run(
                     client=ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
                     authority_ref=declared_authority.ref,
                 )
+                dispatch = commit_run_write_dispatch(
+                    ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
+                    idempotency_key=write_idempotency_key,
+                    claim_token=write_claim_token, claim_generation=write_claim_generation,
+                    invoke_action=action,
+                )
+                if dispatch.outcome == "denied":
+                    raise ToolValidationError(
+                        "Workflow approval revoked before dispatch commitment",
+                        code="workflow_approval_invalid",
+                    )
+                if dispatch.outcome != "committed":
+                    raise ToolOutcomeUncertainError(
+                        "Dispatch commitment could not be confirmed; no provider call was made by this worker",
+                        details={"requires_reconciliation": True, "reason": dispatch.reason},
+                    )
+                run_dispatch_committed = True
             result = executor(ctx, params)
             finish_write_effect(write_effect, "completed" if result.success else "failed")
             result.latency_ms = result.latency_ms or int((time.perf_counter() - started) * 1000)
@@ -5693,6 +5712,15 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         except Exception as exc:
             tool_exc = _classify_error(exc)
             last_error = tool_exc
+            if run_dispatch_committed:
+                # Once the committed generation may have crossed the provider
+                # boundary, a generic error class is not terminal non-delivery
+                # evidence. Keep it uncertain; the recovery fence prevents retry.
+                last_error = ToolOutcomeUncertainError(
+                    "Committed provider dispatch requires reconciliation",
+                    details={"requires_reconciliation": True, "underlying_code": tool_exc.code},
+                )
+                break
             if (
                 not isinstance(tool_exc, ToolRateLimitedError)
                 and _is_write_invoke(action)
