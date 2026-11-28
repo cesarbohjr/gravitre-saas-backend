@@ -110,6 +110,14 @@ def recover_uncertain_write(
         # establish absence.
         if not observed.evidence.get("authoritative_absence"):
             return RecoveryResult("unknown", "absence_not_authoritative")
+        # An expired lease does not prove the committed worker stopped.
+        # A negative readback can race its delayed provider request. Keep
+        # this generation uncertain; SQL independently rejects failed
+        # settlement for a committed generation, including stale readbacks.
+        if rows[0].get("dispatch_claim_generation") is not None and (
+            rows[0].get("dispatch_claim_generation") == rows[0].get("claim_generation")
+        ):
+            return RecoveryResult("unknown", "committed_dispatch_non_delivery_unproven")
         payload = {
             "success": False, "action": invoke_action,
             "error_code": "provider_effect_not_applied",
