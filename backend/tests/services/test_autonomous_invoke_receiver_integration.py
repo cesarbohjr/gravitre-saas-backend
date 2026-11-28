@@ -14,7 +14,7 @@ import pytest
 from app.services import tool_service
 from app.services.tool_types import NormalizedResult, ToolContext
 from app.services.write_authority import write_authority
-from app.services.write_invoke_idempotency import WriteClaimResult, WriteFinalizeResult
+from app.services.write_invoke_idempotency import WriteClaimResult, WriteDispatchResult, WriteFinalizeResult
 from tests.db.test_autonomous_independent_write_pg import IndependentFixture
 
 
@@ -65,7 +65,7 @@ def test_real_invoke_tool_never_reissues_uncertain_autonomous_write(tmp_path, pr
     job = WorkflowRunJob(run_id=run_id, org_id=org_id, workflow_id="wf-1")
     raw_job = json.dumps(job.__dict__)
     claims = iter([
-        WriteClaimResult(outcome="claimed", claim_token="first", status="in_progress"),
+        WriteClaimResult(outcome="claimed", claim_token="first", claim_generation=1, status="in_progress"),
         WriteClaimResult(outcome="blocked", status="uncertain", reason="reconciliation_required"),
     ])
     row = {"approval_status": "approved", "required_approvals": 1,
@@ -98,11 +98,18 @@ def test_real_invoke_tool_never_reissues_uncertain_autonomous_write(tmp_path, pr
                 "app.services.write_invoke_idempotency.bind_write_recovery_context",
                 return_value=True,
             ))
+            dispatch = stack.enter_context(patch(
+                "app.services.write_invoke_idempotency.commit_run_write_dispatch",
+                return_value=WriteDispatchResult("committed"),
+            ))
             finalize = stack.enter_context(patch("app.services.write_invoke_idempotency.finalize_write_invoke", return_value=WriteFinalizeResult(outcome="finalized")))
             stack.enter_context(patch("app.workers.workflow_queue.assert_current_workflow_claim_live"))
             assert process_workflow_run_job(settings, raw_job) is True
             assert receiver.writes == 1
             bound.assert_called_once()
+            dispatch.assert_called_once()
+            assert dispatch.call_args.kwargs["claim_token"] == "first"
+            assert dispatch.call_args.kwargs["claim_generation"] == 1
             assert bound.call_args.kwargs["claim_token"] == "first"
             assert finalize.call_args.kwargs["status"] == ("completed" if provider_reports_success else "uncertain")
             # Retry enters the same real worker/handler/invoke path and is
