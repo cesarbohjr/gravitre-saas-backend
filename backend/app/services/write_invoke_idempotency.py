@@ -213,6 +213,41 @@ def claim_approved_autonomous_write(
     )
 
 
+
+@dataclass(frozen=True)
+class WriteDispatchResult:
+    outcome: Literal["committed", "denied", "uncertain"]
+    reason: str | None = None
+
+
+def commit_run_write_dispatch(
+    client: Any, *, org_id: str, run_id: str | None, idempotency_key: str,
+    claim_token: str | None, claim_generation: int | None, invoke_action: str,
+) -> WriteDispatchResult:
+    """Consume a prepared run claim exactly once, serialized with revocation.
+
+    A missing acknowledgement, malformed result or stale claim never grants
+    dispatch permission. It also cannot authorize safe-to-retry finalization.
+    """
+    if not run_id or not claim_token or type(claim_generation) is not int or claim_generation < 1:
+        return WriteDispatchResult("uncertain", "invalid_dispatch_fence")
+    try:
+        res = client.rpc("commit_run_write_dispatch", {
+            "p_org_id": org_id, "p_run_id": run_id, "p_key": idempotency_key,
+            "p_claim_token": claim_token, "p_claim_generation": claim_generation,
+            "p_invoke_action": invoke_action,
+        }).execute()
+    except Exception:
+        logger.warning("run_dispatch_commit_unconfirmed org_id=%s", org_id)
+        return WriteDispatchResult("uncertain", "dispatch_commit_unconfirmed")
+    body = res.data if isinstance(res.data, dict) else {}
+    if body.get("outcome") == "committed" and type(body.get("claim_generation")) is int and body["claim_generation"] == claim_generation:
+        return WriteDispatchResult("committed")
+    if body.get("outcome") == "denied" and body.get("reason") == "approval_revoked_or_missing":
+        return WriteDispatchResult("denied", "approval_revoked_or_missing")
+    return WriteDispatchResult("uncertain", str(body.get("reason") or "dispatch_commit_unconfirmed"))
+
+
 def finalize_write_invoke(
     client: Any,
     *,
