@@ -129,13 +129,42 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
 
     row = {"required_approvals": 1, "approval_status": "approved",
            "parameters": {}, "definition_snapshot": {}}
+    def read_approval(**kwargs):
+        if stage != "revoke_after_read":
+            return row
+        # A separate database connection commits revocation after the final
+        # approval read, but before the provider executor can run. No sleeps
+        # or scheduler-dependent timing are needed to force this ordering.
+        import psycopg
+        with psycopg.connect(host=sock, port=port, dbname="postgres", user="postgres") as conn:
+            approval = conn.execute(
+                "SELECT approval_status FROM public.workflow_runs WHERE id=%s AND org_id=%s",
+                (RUN, ORG_A),
+            ).fetchone()
+            prepared = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM public.write_invoke_idempotency "
+                "WHERE org_id=%s AND status='in_progress' AND recovery_context_bound_at IS NOT NULL)",
+                (ORG_A,),
+            ).fetchone()[0]
+        if approval is None or approval[0] != "approved":
+            from app.services.tool_types import ToolValidationError
+            raise ToolValidationError("Approval revoked", code="approval_revoked_or_missing")
+        if prepared and not Path(marker).exists():
+            with psycopg.connect(host=sock, port=port, dbname="postgres", user="postgres") as revoker:
+                revoker.execute(
+                    "UPDATE public.workflow_runs SET approval_status='revoked' WHERE id=%s AND org_id=%s",
+                    (RUN, ORG_A),
+                )
+            Path(marker).write_text("revocation committed after approval read")
+        return row
+
     with ExitStack() as stack:
         stack.enter_context(patch("app.workers.workflow_worker.get_supabase_client", return_value=client))
         stack.enter_context(patch("app.workers.workflow_worker.get_run_with_steps", return_value=run))
         stack.enter_context(patch("app.workers.workflow_worker.execute_workflow_steps", side_effect=execute))
         stack.enter_context(patch("app.services.canvas_write_gate.bind_f1_write_hmac_context", side_effect=lambda **k: (k["tool_ctx"], k["params"])))
         stack.enter_context(patch("app.services.sealed_read_execution.bind_read_preflight", side_effect=lambda ctx, act, params, **kw: (ctx, params, None)))
-        stack.enter_context(patch("app.services.canvas_write_gate.require_approved_authority_run", return_value=row))
+        stack.enter_context(patch("app.services.canvas_write_gate.require_approved_authority_run", side_effect=read_approval))
         stack.enter_context(patch("app.services.conversation_write_guard.assert_org_write_allowed"))
         stack.enter_context(patch("app.services.agent_interrupt_service.enforce_interrupt"))
         stack.enter_context(patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda ctx,act,params:params))
@@ -244,4 +273,30 @@ def test_real_worker_revoked_before_atomic_claim_never_reaches_receiver(tmp_path
                 "claim_status": "denied_before_claim", "passed": True,
             }, indent=2))
         finally:
+            receiver.close()
+
+
+def test_real_worker_revoked_after_prepared_approval_read_never_dispatches(tmp_path):
+    """Force revocation after a prepared claim's last read, before executor entry."""
+    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(),
+                    AUTH_ROLE_SQL, CONTEXT_SQL) as pg:
+        receiver = IndependentFixture(
+            tmp_path / "revoked-after-read.sqlite3", b"<h1>isolated</h1>",
+            capability="autonomous-full-dispatcher",
+        )
+        marker = tmp_path / "revoked-after-read-marker"
+        worker = _start(pg, receiver.origin, "revoke_after_read", marker)
+        try:
+            _, stderr = worker.communicate(timeout=20)
+            assert worker.returncode == 0, stderr[-2500:]
+            assert marker.exists(), "did not reach the prepared claim interleaving"
+            assert pg.value(
+                f"SELECT approval_status FROM public.workflow_runs WHERE id='{RUN}'"
+            ) == "revoked"
+            assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "1"
+            assert receiver.writes == 0, "revoked write reached independent provider receiver"
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.communicate(timeout=5)
             receiver.close()
