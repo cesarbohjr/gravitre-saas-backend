@@ -330,3 +330,71 @@ test.describe("strict generation browser acceptance", () => {
     })
   }
 })
+
+
+test.describe("canonical PCM recovery over real WebSocket", () => {
+  test.use({ bypassCSP: true })
+  test("missing original PCM, duplicate recovery and late context fencing", async ({ page, request }) => {
+    test.skip(process.env.VOICE_BROWSER_LIVE_PROVIDER === "1", "Synthetic fault injection only")
+    const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+    await page.goto("/e2e/voice-duplex")
+    const before = await (await request.get(base + "/harness/state")).json()
+    const result = await page.evaluate(async (base) => {
+      const url = new URL("/api/voice/pipecat/ws?recovery_fault=1", base)
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+      const ws = new WebSocket(url)
+      const messages: any[] = []
+      let completion: any
+      const wait = async (predicate: () => boolean, label: string) => {
+        const deadline = Date.now() + 20000
+        while (!predicate()) {
+          if (Date.now() >= deadline) throw new Error(label + ": " + JSON.stringify(messages.map(m => m.type)))
+          await new Promise(resolve => setTimeout(resolve, 25))
+        }
+      }
+      ws.onmessage = event => messages.push(JSON.parse(event.data))
+      try {
+        await wait(() => messages.some(m => m.type === "session.ready" && m.strict_audio_generation), "strict ready")
+        // Feed the same deterministic PCM-triggered Flux path as the browser guard.
+        const pcm = btoa(String.fromCharCode(...new Uint8Array(8000)))
+        for (let i = 0; i < 4; i++) {
+          ws.send(JSON.stringify({type:"audio", pcm16_b64:pcm, sample_rate:16000, num_channels:1}))
+          await new Promise(resolve => setTimeout(resolve, 60))
+        }
+        await wait(() => !!messages.find(m => m.type === "assistant_turn.complete"), "completion")
+        completion = messages.find(m => m.type === "assistant_turn.complete")
+        if (!Number.isInteger(completion.reply_id) || !completion.connection_token) throw new Error("missing generation identity")
+        const originalAudio = messages.filter(m => m.type === "audio").length
+        const payload = JSON.stringify({type:"reply.recover", reply_id:completion.reply_id, connection_token:completion.connection_token})
+        // The urgent completion may precede the downstream settlement fence.
+        // Bounded duplicate requests exercise both early refusal and atomic reservation.
+        const deadline = Date.now() + 12000
+        while (!messages.some(m => m.type === "audio") && Date.now() < deadline) {
+          ws.send(payload)
+          ws.send(payload)
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        await wait(() => messages.some(m => m.type === "audio"), "recovered PCM")
+        ws.send(JSON.stringify({type:"interrupt"}))
+        await new Promise(resolve => setTimeout(resolve, 800))
+        const audio = messages.filter(m => m.type === "audio")
+        return {originalAudio, count:audio.length, identities:audio.map(m=>m.reply_id), replyId:completion.reply_id,
+          late:audio.some(m=>atob(m.pcm16_b64).includes(String.fromCharCode(127).repeat(32))),
+          completions:messages.filter(m=>m.type==="assistant_turn.complete").length}
+      } finally { ws.close() }
+    }, base)
+    expect(result.originalAudio).toBe(0)
+    expect(result.count).toBeGreaterThan(0)
+    expect(result.identities.every(id => id === result.replyId)).toBe(true)
+    expect(result.late).toBe(false)
+    expect(result.completions).toBe(1)
+    const after = await (await request.get(base + "/harness/state")).json()
+    expect(after.recovery_original_calls).toBeGreaterThan(0)
+    expect(after.recovery_synthesis_calls).toBe(1)
+    expect(after.recovery_late_frames).toBeGreaterThan(0)
+    expect(after.llm_queries.length - before.llm_queries.length).toBe(1)
+    const rows = after.conversation_messages.filter((row: any) => row.conversation_id === after.seeded_conversation_id)
+    expect(rows.filter((row: any) => row.role === "assistant")).toHaveLength(2)
+    expect(rows.filter((row: any) => row.role === "user")).toHaveLength(2)
+  })
+})

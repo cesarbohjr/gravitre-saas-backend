@@ -142,6 +142,7 @@ def build_pipecat_voice_task(
     stt_service: Any | None = None,
     stt_service_info: dict[str, Any] | None = None,
     tts_service: Any | None = None,
+    strict_injected_tts_generation: bool = False,
     dispatch_diagnostic_sink: Any | None = None,
 ) -> tuple[PipelineTask, dict[str, Any]]:
     """Construct a PipelineTask for one authenticated browser WebSocket session.
@@ -299,7 +300,7 @@ def build_pipecat_voice_task(
         ),
     )
     # Injected synthetic adapters retain their explicit test contract.
-    strict_generation = tts_service is None
+    strict_generation = tts_service is None or strict_injected_tts_generation
     if strict_generation:
         from app.services.pipecat_voice.tts_generation_binding import install_generation_binding
         install_generation_binding(tts, voice_session)

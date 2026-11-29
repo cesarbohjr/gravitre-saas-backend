@@ -117,7 +117,11 @@ class ScriptedFluxSTT(FrameProcessor):
 class ToneTTS(TTSService):
     """Synthesizes an audible 330 Hz tone, 40 ms per word."""
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, *, recovery_fault: bool = False, **kwargs: Any) -> None:
+        self.recovery_fault = recovery_fault
+        self.recovery_active = False
+        self.original_contexts: set[str] = set()
+        self.session = None
         from pipecat.services.settings import TTSSettings
 
         super().__init__(
@@ -128,6 +132,18 @@ class ToneTTS(TTSService):
         )
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
+        if self.recovery_fault:
+            if not self.session.recovery_attempted:
+                self.original_contexts.add(context_id)
+                STATE["recovery_original_calls"] += 1
+                return
+            STATE["recovery_synthesis_calls"] += 1
+            # Inject provider-late PCM under its original immutable context,
+            # after recovery is reserved. It must never reach the socket.
+            for old in self.original_contexts:
+                await self.push_frame(TTSAudioRawFrame(b"\\x7f\\x7f" * 240, 24000, 1, context_id=old))
+                STATE["recovery_late_frames"] += 1
+            self.original_contexts.clear()
         rate = self.sample_rate or 24000
         samples = max(1, len(text.split())) * rate // 25
         pcm = b"".join(
@@ -136,6 +152,8 @@ class ToneTTS(TTSService):
         await self.stop_ttfb_metrics()
         chunk = rate // 10 * 2
         for offset in range(0, len(pcm), chunk):
+            if self.recovery_fault:
+                await asyncio.sleep(0.08)
             yield TTSAudioRawFrame(pcm[offset : offset + chunk], rate, 1, context_id=context_id)
 
 
@@ -260,7 +278,10 @@ def build_app() -> FastAPI:
         from app.services.pipecat_voice.stt_factory import STT_FLUX
 
         await websocket.accept()
-        tts = ToneTTS(sample_rate=24000)
+        recovery_fault = not LIVE_MODE and websocket.query_params.get("recovery_fault") == "1"
+        if recovery_fault:
+            STATE.update(recovery_original_calls=0, recovery_synthesis_calls=0, recovery_late_frames=0)
+        tts = ToneTTS(sample_rate=24000, recovery_fault=recovery_fault)
         if LIVE_MODE:
             from app.services.pipecat_voice.tts_factory import build_live_tts_service
             tts = build_live_tts_service(api_key=os.environ["VOICE_BROWSER_ACCEPTANCE_KEY"],
@@ -287,8 +308,11 @@ def build_app() -> FastAPI:
             stt_service=ScriptedFluxSTT(),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
             tts_service=tts,
+            strict_injected_tts_generation=recovery_fault,
             dispatch_diagnostic_sink=record_dispatch,
         )
+        if recovery_fault:
+            tts.session = task.gravitre_voice_session
         STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
         await PipelineRunner(handle_sigint=False).run(task)
 
