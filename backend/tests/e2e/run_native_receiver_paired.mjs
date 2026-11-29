@@ -9,7 +9,7 @@ try {
    try{
     await page.goto('http://127.0.0.1:8797/')
     await page.waitForFunction(()=>typeof window.runReference==='function')
-    const result=await page.evaluate(c=>window.runReference(c),{chunkMs:10,targetMs:0,senderClear:true,confirmationFrames:2,receiverGate,worklet:true,negativeProbe:true})
+    const result=await page.evaluate(c=>window.runReference(c),{chunkMs:10,targetMs:0,senderClear:true,confirmationFrames:2,receiverGate,worklet:true,preGateTap:true,negativeProbe:true})
     trials.push({repeat,receiverGate,...result})
    }catch(e){trials.push({repeat,receiverGate,error:String(e)})}
    finally{await page.close()}
@@ -28,6 +28,9 @@ try {
   if(commits.length!==2||commits[0]?.marker!==1||commits[1]?.marker!==2||!t.clockSync||!Number.isFinite(t.interruptPerfMs)||commits[1].monotonicMs-t.clockSync.offsetMs<t.interruptPerfMs-t.clockSync.uncertaintyMs)problems.push('unexpected or premature marker')
   const m=t.workletMetrics??{};if(!['firstAudioMs','interruptResidualMs','secondAudioMs','secondGapMs','secondToneSpanMs'].every(k=>Number.isFinite(m[k]))||m.interruptResidualMs>=300||m.secondGapMs>100||m.secondToneSpanMs<1500||m.oldToneAfterSecond!==false)problems.push('worklet screening')
   if(t.statsError||!(t.receiverSnapshots?.filter(s=>Number.isFinite(s.delay)&&Number.isFinite(s.emitted)).length>=5))problems.push('missing receiver snapshots')
+  const pre=t.preGateSamples??[],post=t.workletSamples??[]
+  const validTap=rows=>rows.length>0&&rows.every(s=>Number.isSafeInteger(s.startFrame)&&Number.isSafeInteger(s.endFrameExclusive)&&s.endFrameExclusive>s.startFrame&&s.sampleRate===48000&&Number.isFinite(s.rms)&&Number.isFinite(s.peak))
+  if(!validTap(pre)||!validTap(post)||!pre.some(s=>s.oldEnergy>.015)||!pre.some(s=>s.newEnergy>.015)||!post.some(s=>s.newEnergy>.015))problems.push('missing synchronized tap evidence')
   if(t.receiverGate){
    const events=t.gateEvents??[]
    if(events.length!==2||events[0].type!=='cut'||events[1].type!=='release'||events.some(e=>e.generation!==2)||events[1].frame<=events[0].frame)problems.push('generation gate evidence')
