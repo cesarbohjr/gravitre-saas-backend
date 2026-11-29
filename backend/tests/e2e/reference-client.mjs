@@ -26,9 +26,21 @@ window.runReference=async(config={})=>{
   if(config.targetMs!=null){if(!('jitterBufferTarget' in receiver))throw Error('native jitterBufferTarget unsupported');receiver.jitterBufferTarget=config.targetMs;if(receiver.jitterBufferTarget!==config.targetMs)throw Error('native jitterBufferTarget not applied')}
   config={...config,appliedTargetMs:receiver.jitterBufferTarget??null}
   const stream=new MediaStream([remoteTrack]);remoteElement=document.createElement("audio");remoteElement.srcObject=stream;remoteElement.autoplay=true;document.body.append(remoteElement);await remoteElement.play()
-  tap(ctx.createMediaStreamSource(stream),samples)
+  let receiverGate=null
+  const gateEvents=[]
+  if(config.receiverGate){
+   // Synthetic-only: actual downstream audio is routed through the gate;
+   // the HTML element must not provide a bypass around the measured output.
+   remoteElement.muted=true
+   await ctx.audioWorklet.addModule('/reference-gate.js')
+   receiverGate=new AudioWorkletNode(ctx,'reference-generation-gate',{outputChannelCount:[1]})
+   receiverGate.port.onmessage=e=>gateEvents.push(e.data)
+   ctx.createMediaStreamSource(stream).connect(receiverGate)
+   receiverGate.connect(ctx.destination)
+   tap(receiverGate,samples)
+  }else tap(ctx.createMediaStreamSource(stream),samples)
   if(config.worklet){
-   await ctx.audioWorklet.addModule('/reference-worklet.js');workletNode=new AudioWorkletNode(ctx,'reference-measurement');const silent=ctx.createGain();silent.gain.value=0;ctx.createMediaStreamSource(stream).connect(workletNode).connect(silent).connect(ctx.destination);workletNode.port.onmessage=e=>workletSamples.push({...e.data,receivedPerfMs:performance.now()});
+   await ctx.audioWorklet.addModule('/reference-worklet.js');workletNode=new AudioWorkletNode(ctx,'reference-measurement');const silent=ctx.createGain();silent.gain.value=0;(receiverGate??ctx.createMediaStreamSource(stream)).connect(workletNode).connect(silent).connect(ctx.destination);workletNode.port.onmessage=e=>workletSamples.push({...e.data,receivedPerfMs:performance.now()});
    const snapshot=async()=>{if(statsBusy)return;statsBusy=true;try{for(const s of (await receiver.getStats()).values())if(s.type==='inbound-rtp'&&s.kind==='audio')receiverSnapshots.push({perfMs:performance.now(),timestamp:s.timestamp,id:s.id,delay:s.jitterBufferDelay,emitted:s.jitterBufferEmittedCount,target:s.jitterBufferTargetDelay,minimum:s.jitterBufferMinimumDelay,concealed:s.concealedSamples,packetsLost:s.packetsLost})}catch(e){statsError=String(e)}finally{statsBusy=false}};await snapshot();statsTimer=setInterval(snapshot,50)
   }
   const sync=[];for(let i=0;i<5;i++){const before=performance.now();const v=await(await fetch('/clock',{cache:'no-store'})).json();const after=performance.now();sync.push({offsetMs:v.monotonicMs-(before+after)/2,rttMs:after-before,uncertaintyMs:(after-before)/2})}clockSync=sync.sort((a,b)=>a.rttMs-b.rttMs)[0];
@@ -36,7 +48,9 @@ window.runReference=async(config={})=>{
   for(let i=0;!samples.some(s=>s.t>=first&&s.oldEnergy>.015&&s.oldEnergy>2*s.newEnergy)&&i<100;i++)await wait(20)
   if(!samples.some(s=>s.t>=first&&s.oldEnergy>.015&&s.oldEnergy>2*s.newEnergy))throw Error("first tone not received")
   if(config.negativeProbe){osc.frequency.value=1200;gain.gain.value=.3;await wait(100);gain.gain.value=0;await wait(100)}
-  interruptPerfMs=performance.now();interrupt=now();osc.frequency.value=800;gain.gain.value=.3;await wait(180);gain.gain.value=0;await wait(2600)
+  interruptPerfMs=performance.now();interrupt=now();
+  if(receiverGate) receiverGate.port.postMessage({type:'cut',generation:2})
+  osc.frequency.value=800;gain.gain.value=.3;await wait(180);gain.gain.value=0;await wait(2600)
  }catch(e){error=String(e)}
  try{
  if(statsTimer!==null)clearInterval(statsTimer)
@@ -45,6 +59,6 @@ window.runReference=async(config={})=>{
  const a=samples.filter(s=>first!==null&&s.t>=first&&s.oldEnergy>.015&&s.oldEnergy>2*s.newEnergy),b=samples.filter(s=>interrupt!==null&&s.t>=interrupt&&s.newEnergy>.015&&s.newEnergy>2*s.oldEnergy)
  const wa=workletSamples.filter(s=>first!==null&&s.startMs>=first&&s.oldEnergy>.015&&s.oldEnergy>2*s.newEnergy),wb=workletSamples.filter(s=>interrupt!==null&&s.startMs>=interrupt&&s.newEnergy>.015&&s.newEnergy>2*s.oldEnergy)
  const workletMetrics={firstAudioMs:wa.length?wa[0].startMs-first:null,interruptResidualMs:wa.length&&interrupt!==null?Math.max(0,wa.at(-1).endMs-interrupt):null,secondAudioMs:wb.length?wb[0].startMs-interrupt:null,secondGapMs:wb.length?Math.max(0,...wb.slice(1).map((s,i)=>s.startMs-wb[i].endMs)):null,secondToneSpanMs:wb.length?wb.at(-1).endMs-wb[0].startMs:null,oldToneAfterSecond:wb.length?wa.some(s=>s.startMs>=wb[0].startMs):null}
- return {workletSamples,workletMetrics,receiverSnapshots,statsError,config,error,first,interrupt,firstPerfMs,interruptPerfMs,clockSync,firstAudioMs:a.length?a[0].t-first:null,interruptResidualMs:a.length&&interrupt!==null?Math.max(0,a.at(-1).t-interrupt):null,secondAudioMs:b.length?b[0].t-interrupt:null,secondToneSpanMs:b.length?b.at(-1).t-b[0].t:null,oldToneAfterSecond:b.length?a.some(s=>s.t>b[0].t):null,secondGapMs:b.length?Math.max(0,...b.slice(1).map((s,i)=>s.t-b[i].t-1024/ctx.sampleRate*1000)):null,inbound:stats.filter(s=>s.type==="inbound-rtp"),stats,server,samples,localSamples,trackEvents,remoteTrack:remoteTrack?{id:remoteTrack.id,enabled:remoteTrack.enabled,muted:remoteTrack.muted,readyState:remoteTrack.readyState}:null}
+ return {gateEvents,workletSamples,workletMetrics,receiverSnapshots,statsError,config,error,first,interrupt,firstPerfMs,interruptPerfMs,clockSync,firstAudioMs:a.length?a[0].t-first:null,interruptResidualMs:a.length&&interrupt!==null?Math.max(0,a.at(-1).t-interrupt):null,secondAudioMs:b.length?b[0].t-interrupt:null,secondToneSpanMs:b.length?b.at(-1).t-b[0].t:null,oldToneAfterSecond:b.length?a.some(s=>s.t>b[0].t):null,secondGapMs:b.length?Math.max(0,...b.slice(1).map((s,i)=>s.t-b[i].t-1024/ctx.sampleRate*1000)):null,inbound:stats.filter(s=>s.type==="inbound-rtp"),stats,server,samples,localSamples,trackEvents,remoteTrack:remoteTrack?{id:remoteTrack.id,enabled:remoteTrack.enabled,muted:remoteTrack.muted,readyState:remoteTrack.readyState}:null}
  }finally{if(statsTimer!==null)clearInterval(statsTimer);workletNode?.disconnect();remoteElement?.remove();await client.disconnect().catch(()=>{});navigator.mediaDevices.getUserMedia=original;window.RTCPeerConnection=Original;await ctx.close()}
 }

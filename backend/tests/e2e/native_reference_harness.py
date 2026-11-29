@@ -90,6 +90,10 @@ async def client_bundle():
 async def measurement_worklet():
     return FileResponse(Path(__file__).with_name("reference-measurement-worklet.js"), media_type="application/javascript")
 
+@app.get("/reference-gate.js")
+async def receiver_gate_worklet():
+    return FileResponse(Path(__file__).with_name("reference-generation-gate.js"), media_type="application/javascript")
+
 @app.get("/clock")
 async def clock():
     return {"monotonicMs":time.monotonic_ns()/1e6}
