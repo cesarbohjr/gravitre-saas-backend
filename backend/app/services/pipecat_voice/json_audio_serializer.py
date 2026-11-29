@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import json
 from typing import Any
+from dataclasses import dataclass
 
 from pipecat.frames.frames import (
     Frame,
@@ -33,6 +34,8 @@ from pipecat.frames.frames import (
     InterruptionFrame,
     InterimTranscriptionFrame,
     LLMFullResponseStartFrame,
+    LLMFullResponseEndFrame,
+    DataFrame,
     OutputAudioRawFrame,
     OutputTransportMessageFrame,
     OutputTransportMessageUrgentFrame,
@@ -57,6 +60,12 @@ REPLY_ID_ATTR = "gravitre_reply_id"
 
 def reply_audio_mark(reply_id: int) -> OutputTransportMessageFrame:
     return OutputTransportMessageFrame(message={"type": REPLY_AUDIO_MARK, "reply_id": int(reply_id)})
+
+
+@dataclass
+class ReplyRecoveryRequestFrame(DataFrame):
+    reply_id: int
+    connection_token: str
 
 
 class ReplyAudioStampProcessor(FrameProcessor):
@@ -90,6 +99,8 @@ class ReplyAudioStampProcessor(FrameProcessor):
         if self._strict_generation:
             if not isinstance(context_id, str) or not context_id:
                 return None
+            if context_id in self._session.recovery_retired_contexts:
+                return None
             return self._session.audio_context_replies.get(context_id)
         generation = self._current_generation()
         binder = getattr(self._session, "bind_audio_context", None)
@@ -119,6 +130,10 @@ class ReplyAudioStampProcessor(FrameProcessor):
             self._generation_reply_id = int(reply_id) if isinstance(reply_id, int) else 0
             await self.push_frame(frame, direction)
             return
+        if isinstance(frame, LLMFullResponseEndFrame):
+            rid = getattr(frame, REPLY_ID_ATTR, None)
+            if self._strict_generation and rid == self._session.reply_id:
+                self._session.recovery_settled = True
         if isinstance(frame, (TTSStartedFrame, TTSTextFrame)):
             # Bind the context as early as the TTS names it.
             reply_id = self._reply_for(frame)
@@ -137,6 +152,8 @@ class ReplyAudioStampProcessor(FrameProcessor):
                         self.dropped_frames,
                     )
                 return
+            if self._strict_generation and reply_id == self._session.reply_id and frame.audio:
+                self._session.recovery_pcm_seen = True
             setattr(frame, REPLY_ID_ATTR, reply_id)
             if reply_id != self._marked_reply_id:
                 self._marked_reply_id = reply_id
@@ -247,7 +264,14 @@ class GravitreJsonAudioSerializer(FrameSerializer):
             msg: dict[str, Any] = json.loads(data)
         except json.JSONDecodeError:
             return None
+        if not isinstance(msg, dict):
+            return None
         kind = str(msg.get("type") or "").strip().lower()
+        if kind == "reply.recover":
+            rid, token = msg.get("reply_id"), msg.get("connection_token")
+            if self._strict_generation and type(rid) is int and isinstance(token, str) and len(token) == 32:
+                return ReplyRecoveryRequestFrame(reply_id=rid, connection_token=token)
+            return None
         if kind == "audio":
             raw = base64.b64decode(str(msg.get("pcm16_b64") or ""))
             if not raw:

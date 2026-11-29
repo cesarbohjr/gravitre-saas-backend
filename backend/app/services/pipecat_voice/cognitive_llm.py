@@ -23,6 +23,7 @@ from pipecat.frames.frames import (
     LLMTextFrame,
     OutputTransportMessageUrgentFrame,
     TTSUpdateSettingsFrame,
+    TTSSpeakFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.llm_service import LLMService
@@ -786,6 +787,19 @@ class GravitreCognitiveLLMService(LLMService):
                 logger.debug("voice_dispatch_diagnostic_failed", exc_info=True)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        from app.services.pipecat_voice.json_audio_serializer import ReplyRecoveryRequestFrame
+
+        if isinstance(frame, ReplyRecoveryRequestFrame):
+            await super().process_frame(frame, direction)
+            session = self._voice_session()
+            if session is not None and direction == FrameDirection.DOWNSTREAM:
+                text = session.reserve_reply_recovery(frame.reply_id, frame.connection_token)
+                if text is not None:
+                    speak = TTSSpeakFrame(text=text, append_to_context=False)
+                    setattr(speak, "gravitre_reply_id", frame.reply_id)
+                    setattr(speak, "gravitre_pcm_recovery", True)
+                    await self.push_frame(speak, direction)
+            return
         if isinstance(frame, LLMContextFrame):
             self._dispatch_note("context_received", provisional=bool(getattr(frame, "speculation", False)),
                                 direction=direction.name, frame_id=frame.id)
@@ -902,7 +916,9 @@ class GravitreCognitiveLLMService(LLMService):
                 # is closed after it, never in the middle of it.
                 await self._await_aside()
                 self._turn_active = False
-                await self.push_frame(LLMFullResponseEndFrame())
+                end = LLMFullResponseEndFrame()
+                setattr(end, "gravitre_reply_id", self._reply_id)
+                await self.push_frame(end)
                 self._finish_turn_trace()
                 self._note_undelivered_outcome()
             return
@@ -2037,6 +2053,9 @@ class GravitreCognitiveLLMService(LLMService):
                             conversation_id=persisted_id,
                             assistant_message_id=assistant_id,
                         )
+            session = self._voice_session()
+            if session is not None and not turn_stopped and self._reply_id is not None:
+                session.remember_completed_reply(self._reply_id, self._sanitize_for_tts(durable_assistant_text))
             # The websocket stays open across many spoken turns. The browser therefore
             # cannot use socket close as a turn boundary. Emit an explicit completion
             # marker after the final assistant text has been flushed so the live UI can
@@ -2045,6 +2064,8 @@ class GravitreCognitiveLLMService(LLMService):
                 OutputTransportMessageUrgentFrame(
                     message={
                         "type": "assistant_turn.complete",
+                        "reply_id": self._reply_id,
+                        "connection_token": session.connection_token if session is not None else None,
                         "turn_id": str(getattr(complete_event, "message_id", None) or ""),
                         "conversation_id": self._conversation_id,
                         # Client text deltas remain the primary transcript because they
