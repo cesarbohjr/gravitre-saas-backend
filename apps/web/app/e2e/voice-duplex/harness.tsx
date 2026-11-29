@@ -69,6 +69,7 @@ function readTransport(): { transport: HarnessTransport; wsBase: string } {
 export function VoiceDuplexHarness() {
   const [metrics, setMetrics] = useState<HarnessMetrics>(EMPTY_METRICS)
   const acceptanceContextRef = useRef<AudioContext | null>(null)
+  const restoreAcceptanceResumeRef = useRef<(() => void) | null>(null)
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
   const [recording, setRecording] = useState(false)
   const [captureError, setCaptureError] = useState("")
@@ -353,6 +354,7 @@ export function VoiceDuplexHarness() {
   const duplex = useVoiceDuplexSession({
     acousticAcceptanceFactory: (ctx) => {
       acceptanceContextRef.current = ctx
+      restoreAcceptanceResumeRef.current?.()
       acousticCaptureRef.current?.dispose()
       const capture = createAcousticAcceptanceCapture(ctx)
       acousticCaptureRef.current = capture
@@ -409,6 +411,7 @@ export function VoiceDuplexHarness() {
 
   useEffect(() => {
     return () => {
+      restoreAcceptanceResumeRef.current?.()
       acousticCaptureRef.current?.dispose()
     }
   }, [])
@@ -416,8 +419,29 @@ export function VoiceDuplexHarness() {
   useEffect(() => {
     window.__voiceDuplexHarness = {
       ...metrics,
-      suspendOutput: async () => { await acceptanceContextRef.current?.suspend() },
-      resumeOutput: async () => { await duplex.resumeBlockedPlayback() },
+      suspendOutput: async () => {
+        const ctx = acceptanceContextRef.current
+        if (!ctx) throw new Error("No acceptance audio context")
+        restoreAcceptanceResumeRef.current?.()
+        // Simulate a real autoplay restriction while actually suspending
+        // Chromium's audio clock. The production statechange handler may
+        // attempt resume, but cannot unlock until the test's explicit gesture.
+        const descriptor = Object.getOwnPropertyDescriptor(ctx, "resume")
+        Object.defineProperty(ctx, "resume", {
+          configurable: true,
+          value: async () => { throw new DOMException("Acceptance autoplay restriction", "NotAllowedError") },
+        })
+        restoreAcceptanceResumeRef.current = () => {
+          if (descriptor) Object.defineProperty(ctx, "resume", descriptor)
+          else Reflect.deleteProperty(ctx, "resume")
+          restoreAcceptanceResumeRef.current = null
+        }
+        await ctx.suspend()
+      },
+      resumeOutput: async () => {
+        restoreAcceptanceResumeRef.current?.()
+        await duplex.resumeBlockedPlayback()
+      },
       outputState: () => acceptanceContextRef.current?.state ?? "absent",
       submitFinal: (text: string) => {
         void duplex.submitFinalTranscript(text)

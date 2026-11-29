@@ -291,7 +291,10 @@ test.describe("strict generation browser acceptance", () => {
         audio(sockets[0],undefined,8192)
         audio(sockets[0],id+1,-8192)
         await expect(h).toHaveAttribute("data-interrupted-reply",String(id))
+        await expect(h).toHaveAttribute("data-latest-audio-reply",String(id+1))
+        expect(await accepted()).toBe(before)
         await page.evaluate(async()=>await window.__voiceDuplexHarness?.resumeOutput?.())
+        await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.outputState?.())).toBe("running")
         await expect.poll(accepted).toBeGreaterThan(before)
         expect(await accepted()).toBe(before+1)
       }
