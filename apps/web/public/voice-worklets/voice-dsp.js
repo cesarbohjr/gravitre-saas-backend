@@ -193,6 +193,7 @@ export class PcmPlayoutQueue {
     this.arrivalFrames = 0
     this.arrivalDeficit = 0
     this.arrivalPackets = 0
+    this.arrivalDistinct = 0
     /** @type {Float32Array[]} */
     this.chunks = []
     this.readOffset = 0
@@ -232,11 +233,13 @@ export class PcmPlayoutQueue {
         this.arrivalFrames = 0
         this.arrivalDeficit = 0
         this.arrivalPackets = 0
+        this.arrivalDistinct = 0
       }
       // Measured against the audio clock before crediting this packet.
       this.arrivalDeficit = Math.max(this.arrivalDeficit, nowFrame - this.arrivalFirst - this.arrivalFrames)
       this.arrivalFrames += samples.length
       this.arrivalPackets += 1
+      if (this.arrivalPackets === 1 || sinceLast > 0) this.arrivalDistinct += 1
     }
     this.chunks.push(samples)
     this.buffered += samples.length
@@ -262,7 +265,12 @@ export class PcmPlayoutQueue {
       // Fast start only with observed delivery surplus; otherwise preserve
       // the continuity-proven reserve. Never insert or discard audio.
       const elapsed = nowFrame - (this.arrivalFirst ?? nowFrame)
-      const accelerated = this.arrivalPackets >= 6 && elapsed >= this.sampleRate * 0.10 && this.arrivalFrames >= elapsed * 1.85 && this.arrivalDeficit <= this.sampleRate * 0.025
+      // Exclude the latest packet from the observed delivery-rate numerator:
+      // a single large arrival must not masquerade as sustained throughput.
+      // Require multiple distinct arrival instants, not coalesced messages.
+      const priorSupply = this.arrivalFrames - samples.length
+      const accelerated = this.arrivalDistinct >= 4 && elapsed >= this.sampleRate * 0.08 &&
+        priorSupply >= elapsed * 1.50 && this.arrivalDeficit <= this.sampleRate * 0.025
       const guarded = Math.min(this.maxLead, Math.max(this.initialLead, Math.round(this.sampleRate * 0.34), this.arrivalDeficit + Math.round(this.sampleRate * 0.16)))
       // An established reply need not repeat its full startup guard after a
       // short starvation. Keep a bounded 40 ms recovery reserve, without
@@ -292,6 +300,7 @@ export class PcmPlayoutQueue {
     this.arrivalFrames = 0
     this.arrivalDeficit = 0
     this.arrivalPackets = 0
+    this.arrivalDistinct = 0
     this.starvedAtFrame = null
     this.recovering = false
     this.gain = 0

@@ -376,6 +376,31 @@ describe("PcmPlayoutQueue", () => {
     }
   })
 
+  it("adaptive startup recognizes sustained accelerated delivery without counting the newest burst", () => {
+    const q = new PcmPlayoutQueue({ sampleRate: 1000, adaptiveStartup: true, maxLeadS: 0.48 })
+    const packet = new Float32Array(50).fill(0.25)
+    for (const at of [0, 25, 50]) {
+      q.push(packet, at)
+      expect(q.lead).toBeGreaterThanOrEqual(340)
+    }
+    q.push(packet, 80)
+    expect(q.lead).toBe(120)
+    expect(q.process(new Float32Array(40), 80).started).toBe(false)
+    expect(q.process(new Float32Array(1), 120).started).toBe(true)
+    expect(q.playedFrames).toBe(1)
+  })
+
+  it("adaptive startup rejects misleading bursts and retains the conservative reserve", () => {
+    const q = new PcmPlayoutQueue({ sampleRate: 1000, adaptiveStartup: true, maxLeadS: 0.48 })
+    for (let i = 0; i < 6; i++) q.push(new Float32Array(10), 0)
+    q.push(new Float32Array(300), 80)
+    expect(q.lead).toBeGreaterThanOrEqual(340)
+    q.flush()
+    expect(q.arrivalDistinct).toBe(0)
+    for (const at of [100, 125, 150, 180]) q.push(new Float32Array(25), at)
+    expect(q.lead).toBeGreaterThanOrEqual(340)
+  })
+
   it("adaptive short starvation recovery does not repeat the full startup reserve", () => {
     const rate = 48000
     const q = new PcmPlayoutQueue({ sampleRate: rate, adaptiveStartup: true, maxLeadS: 0.48 })
