@@ -76,6 +76,7 @@ jobs:
             tests/services/test_voice3_catalog_migration.py \
             tests/services/test_tier1_voice_service.py \
             tests/services/test_voice_session_service.py \
+            tests/test_main_pipecat_warmup.py \
             tests/services/test_voice_early_plan_ack.py \
             tests/services/pipecat_voice/test_tts_generation_binding.py \
             tests/services/pipecat_voice/test_phase1_perception.py \

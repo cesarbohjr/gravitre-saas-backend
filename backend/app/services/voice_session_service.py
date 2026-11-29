@@ -64,7 +64,7 @@ def _standing_draft_texts() -> set[str]:
 
 
 def warm_perceive_tts_cache(settings: Settings, *, voice_key: str | None = None) -> bool:
-    """Pre-synthesize the standing drafts for the default voice (worker startup)."""
+    """Explicit offline diagnostic warmup; never called by application startup."""
     texts = sorted(_standing_draft_texts())
     if not texts:
         return False
@@ -104,7 +104,7 @@ def peek_cached_perceive_chunks(
     model: str = "eleven_flash_v2_5",
     output_format: str = "mp3_44100_128",
 ) -> list[bytes]:
-    """In-process PERCEIVE TTS warmup (same worker). Empty on cache miss."""
+    """Read already cached PERCEIVE audio in this worker; never invokes the provider."""
     from app.services.voice_slo import EARLY_PERCEIVE_DRAFT
 
     perceive_text = normalize_spoken_text(EARLY_PERCEIVE_DRAFT)
