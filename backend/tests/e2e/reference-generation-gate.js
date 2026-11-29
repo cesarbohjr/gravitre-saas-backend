@@ -11,6 +11,7 @@ class ReferenceGenerationGate extends AudioWorkletProcessor {
     this.pending=new Float32Array(this.size)
     this.ready=new Float32Array(this.size)
     this.index=0
+    this.diagnosticsCount=0
     this.port.onmessage=({data:m})=>{
       if(m?.type!=='cut'||!Number.isSafeInteger(m.generation)||m.generation!==this.generation+1)return
       this.generation=m.generation
@@ -22,32 +23,54 @@ class ReferenceGenerationGate extends AudioWorkletProcessor {
   // Joint least-squares projection removes short-window leakage between
   // the two known fixture tones. Solve the four basis coefficients together.
   // Basis and inverse are cached, not recomputed on the audio thread.
-  classify(){
-    if(!this.basis){
-      const n=this.size
-      this.basis=[1100,1700].flatMap(hz=>[Float64Array.from({length:n},(_,i)=>Math.cos(2*Math.PI*hz*i/sampleRate)),Float64Array.from({length:n},(_,i)=>Math.sin(2*Math.PI*hz*i/sampleRate))])
-      const a=this.basis.map((x,i)=>[...this.basis.map(y=>x.reduce((s,v,j)=>s+v*y[j],0)),...Array.from({length:4},(_,j)=>Number(i===j))])
+  classify(offset=0,n=this.size){
+    // Independent fit at each supported window length. Cache the matrices.
+    this.fits??=new Map()
+    if(!this.fits.has(n)){
+      const basis=[1100,1700].flatMap(hz=>[Float64Array.from({length:n},(_,i)=>Math.cos(2*Math.PI*hz*i/sampleRate)),Float64Array.from({length:n},(_,i)=>Math.sin(2*Math.PI*hz*i/sampleRate))])
+      const a=basis.map((x,i)=>[...basis.map(y=>x.reduce((s,v,j)=>s+v*y[j],0)),...Array.from({length:4},(_,j)=>Number(i===j))])
       for(let i=0;i<4;i++){
         const pivot=a[i][i]
         for(let j=0;j<8;j++)a[i][j]/=pivot
         for(let k=0;k<4;k++)if(k!==i){const v=a[k][i];for(let j=0;j<8;j++)a[k][j]-=v*a[i][j]}
       }
-      this.inverse=a.map(r=>r.slice(4))
-      this.rhs=new Float64Array(4)
-      this.coefficients=new Float64Array(4)
+      this.fits.set(n,{basis,inverse:a.map(r=>r.slice(4)),rhs:new Float64Array(4),coefficients:new Float64Array(4)})
     }
-    for(let i=0;i<4;i++){let v=0;for(let j=0;j<this.size;j++)v+=this.basis[i][j]*this.pending[j];this.rhs[i]=v}
-    for(let i=0;i<4;i++){let v=0;for(let j=0;j<4;j++)v+=this.inverse[i][j]*this.rhs[j];this.coefficients[i]=v}
-    const [a,b,c,d]=this.coefficients
+    const {basis,inverse,rhs,coefficients}=this.fits.get(n)
+    for(let i=0;i<4;i++){let v=0;for(let j=0;j<n;j++)v+=basis[i][j]*this.pending[offset+j];rhs[i]=v}
+    for(let i=0;i<4;i++){let v=0;for(let j=0;j<4;j++)v+=inverse[i][j]*rhs[j];coefficients[i]=v}
+    const [a,b,c,d]=coefficients
     let residual=0
-    for(let i=0;i<this.size;i++){
-      const e=this.pending[i]-a*this.basis[0][i]-b*this.basis[1][i]-c*this.basis[2][i]-d*this.basis[3][i]
+    for(let i=0;i<n;i++){
+      const e=this.pending[offset+i]-a*basis[0][i]-b*basis[1][i]-c*basis[2][i]-d*basis[3][i]
       residual+=e*e
     }
-    const old=Math.hypot(a,b),next=Math.hypot(c,d),error=Math.sqrt(residual/this.size)
-    // Fail closed on mixed or ambiguous audio, including low-energy old
-    // components that a simple new-tone dominance ratio would pass.
-    return next>.015&&old<=.005&&error<=.02
+    const old=Math.hypot(a,b),next=Math.hypot(c,d),error=Math.sqrt(residual/n)
+    return {old,next,error,eligible:next>.015&&old<=.005&&error<=.02}
+  }
+  selectWindow(frame){
+    this.ready.fill(0)
+    if(this.generation!==2)return false
+    const full=this.classify()
+    if(full.eligible){this.ready.set(this.pending);return true}
+    // Never rescue a window with detected old-generation energy. For a
+    // clean-identity but distorted window, independently validate both
+    // subwindows with the SAME bounds; never synthesize or interpolate PCM.
+    let halves=[],accepted=0
+    if(full.old<=.005&&full.next>.015){
+      const half=Math.floor(this.size/2)
+      for(const [offset,length] of [[0,half],[half,this.size-half]]){
+        const fit=this.classify(offset,length)
+        halves.push(fit)
+        if(fit.eligible){this.ready.set(this.pending.subarray(offset,offset+length),offset);accepted+=length}
+      }
+    }
+    // Bounded synthetic-only diagnostics, separate from lifecycle events.
+    if(this.diagnosticsCount<1000){
+      this.diagnosticsCount++
+      this.port.postMessage({type:'classification',generation:this.generation,frame,full,halves,accepted})
+    }
+    return accepted>0
   }
   process(inputs,outputs){
     const out=outputs[0]?.[0],x=inputs[0]?.[0]
@@ -60,13 +83,11 @@ class ReferenceGenerationGate extends AudioWorkletProcessor {
       out[k]=this.ready[this.index]
       this.pending[this.index++]=x?.[k]??0
       if(this.index===this.size){
-        const eligible=this.generation===2&&this.classify()
+        const eligible=this.selectWindow(currentFrame+k)
         if(eligible&&this.cut){
           this.cut=false
           this.port.postMessage({type:'release',generation:this.generation,frame:currentFrame+k})
         }
-        if(eligible)this.ready.set(this.pending)
-        else this.ready.fill(0)
         this.index=0
       }
     }
