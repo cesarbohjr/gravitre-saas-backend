@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Deterministic receiver generation regressions
+        run: node --test backend/tests/e2e/test_reference_generation_gate.mjs
       - name: Install browser test dependencies
         run: |
           npm install
