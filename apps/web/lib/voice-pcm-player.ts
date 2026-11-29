@@ -20,6 +20,7 @@ import {
 import { createPcmJitterState, schedulePcmStart } from "@/lib/voice-pcm-jitter"
 import { VOICE_PCM_PLAYER_PROCESSOR, loadVoiceWorklets } from "@/lib/voice-worklets"
 import { rampDuckGain, resetDuckGainAt } from "@/lib/voice-overlap-duck"
+import { createPlaybackGenerationFence } from "@/lib/voice-generation-fence"
 import { createPcmDiagnostics, type PcmPlaybackDiagnostics } from "@/lib/voice-pcm-diagnostics"
 
 /** Fade applied when playback is cut (barge-in, stop), instead of a hard stop. */
@@ -150,8 +151,7 @@ export function createWorkletPcmPlayer(
   // Played-audio accounting, per flush epoch (the worklet restarts its count
   // at each flush and tags reports with the epoch it belongs to).
   let epoch = 0
-  let highestReply = -1
-  let cancelledThrough = -1
+  const generationFence = createPlaybackGenerationFence()
   let playedFrames = 0
   let progressAt: number | null = null
   let postedSeconds = 0
@@ -219,10 +219,7 @@ export function createWorkletPcmPlayer(
     diagnostics: () => diagnostics.snapshot(),
     enqueue(pcm, sampleRate, replyId) {
       if (pcm.length === 0) return
-      if (replyId !== undefined) {
-        if (!Number.isSafeInteger(replyId) || replyId < highestReply || replyId <= cancelledThrough) return
-        highestReply = replyId
-      } else if (highestReply >= 0) return
+      if (!generationFence.accept(replyId)) return
       note("pcm_enqueue", pcm.length, sampleRate || 16000)
       // Copy so the caller's buffer survives the transfer.
       const copy = new Int16Array(pcm)
@@ -243,7 +240,7 @@ export function createWorkletPcmPlayer(
       note("flush")
       diagnostics.flush()
       epoch += 1
-      cancelledThrough = Math.max(cancelledThrough, highestReply)
+      const cancelledThrough = generationFence.flush()
       playedFrames = 0
       progressAt = null
       postedSeconds = 0
@@ -294,6 +291,7 @@ export function createBufferSourcePcmPlayer(
       })
     } catch { /* diagnostic hooks may never interrupt audio */ }
   }
+  const generationFence = createPlaybackGenerationFence()
   let lifetimeUnderruns = 0
   const duck = createDuckControl(ctx, options.destination ?? ctx.destination, options.acceptanceOutputTap)
   const destination = duck.input
@@ -321,8 +319,8 @@ export function createBufferSourcePcmPlayer(
       diagnostics.noteQueue(lifetimeUnderruns, Math.max(0, nextFrame / rate - ctx.currentTime) * 1000)
       return diagnostics.snapshot()
     },
-    enqueue(pcm, sampleRate) {
-      if (pcm.length === 0) return
+    enqueue(pcm, sampleRate, replyId) {
+      if (pcm.length === 0 || !generationFence.accept(replyId)) return
       const inRate = sampleRate || 16000
       note("pcm_enqueue", pcm.length, inRate)
       if (!resampler || resampler.inRate !== inRate) resampler = new StreamingResampler(inRate, rate)
@@ -361,6 +359,7 @@ export function createBufferSourcePcmPlayer(
     flush() {
       note("flush")
       diagnostics.flush()
+      generationFence.flush()
       const old = out
       const oldSources = sources
       const now = ctx.currentTime

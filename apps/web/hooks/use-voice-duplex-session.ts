@@ -11,6 +11,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { createAudioGenerationNegotiation, capturePlaybackRecovery } from "@/lib/voice-generation-fence"
 import { createVoiceAnalyser, type VoiceAnalyserHandle } from "@/lib/voice-analyser"
 import {
   ensureAudioOutputRunning,
@@ -391,6 +392,7 @@ export function useVoiceDuplexSession(options: Options) {
   // and the time window above only covers servers that send no id.
   const interruptedReplyIdRef = useRef<number | null>(null)
   const strictAudioGenerationRef = useRef(false)
+  const audioGenerationNegotiationRef = useRef(createAudioGenerationNegotiation())
   const highestAudioReplyRef = useRef(-1)
   const generationFaultRef = useRef(false)
   // voice_overlap_duck_v1: the reply is ducked while the server classifies a
@@ -909,10 +911,15 @@ export function useVoiceDuplexSession(options: Options) {
   /** Fresh user gesture (tap "Enable sound" / mic) — retry the held-back reply. */
   const resumeBlockedPlayback = useCallback(async () => {
     if (!playbackBlockedRef.current) return
-    const unlocked = await unlockVoicePlayback()
+    const stillCurrent = capturePlaybackRecovery(() => ({
+      socket: wsRef.current, context: audioCtxRef.current, epoch: startupEpochRef.current,
+    }))
     const ctx = audioCtxRef.current
+    const unlocked = await unlockVoicePlayback()
+    if (!stillCurrent()) return
     if (ctx && isResumableAudioState(ctx.state)) {
       await ensureAudioOutputRunning(ctx)
+      if (!stillCurrent()) return
     }
     const outputRunning = !ctx || ctx.state === "running" || unlocked?.state === "running"
     if (!outputRunning) {
@@ -1761,6 +1768,7 @@ export function useVoiceDuplexSession(options: Options) {
       // Reply ids restart with every server session.
       interruptedReplyIdRef.current = null
       strictAudioGenerationRef.current = false
+      audioGenerationNegotiationRef.current = createAudioGenerationNegotiation()
       highestAudioReplyRef.current = -1
       generationFaultRef.current = false
       overlapDuckRef.current = createOverlapDuckState()
@@ -1811,7 +1819,13 @@ export function useVoiceDuplexSession(options: Options) {
           }
         }
         if (kind === "session.ready") {
-          strictAudioGenerationRef.current = msg.strict_audio_generation === true
+          const mode = audioGenerationNegotiationRef.current.ready(msg.strict_audio_generation)
+          if (mode === "fault") {
+            generationFaultRef.current = true
+            stopPcmPlayback()
+            return
+          }
+          strictAudioGenerationRef.current = mode === "strict"
           const cid = typeof msg.conversation_id === "string" ? msg.conversation_id : null
           if (cid) optsRef.current.onConversationId?.(cid)
           playbackReportsEnabledRef.current = msg.playback_grounded_history_v1 === true
@@ -2063,6 +2077,7 @@ export function useVoiceDuplexSession(options: Options) {
           return
         }
         if (kind === "audio" && typeof msg.pcm16_b64 === "string") {
+          if (!audioGenerationNegotiationRef.current.acceptsAudio()) return
           // HTTP TTS owns this turn after the no-audio watchdog fires. A late
           // provider frame must not create overlapping speech.
           if (audioFallbackTriggeredRef.current) return

@@ -1,0 +1,43 @@
+/** Connection-scoped generation validation shared by browser PCM players. */
+export function createPlaybackGenerationFence() {
+  let highest = -1
+  let cancelled = -1
+  return {
+    accept(replyId?: number) {
+      if (replyId === undefined) return highest < 0 && cancelled < 0
+      if (!Number.isSafeInteger(replyId) || replyId < 0 || replyId < highest || replyId <= cancelled) return false
+      highest = replyId
+      return true
+    },
+    flush() {
+      cancelled = Math.max(cancelled, highest)
+      return cancelled
+    },
+  }
+}
+
+/** A server may negotiate once; later readiness cannot change the protocol. */
+export function createAudioGenerationNegotiation() {
+  let mode: "pending" | "strict" | "legacy" | "fault" = "pending"
+  return {
+    ready(strict: unknown) {
+      const next = strict === true ? "strict" : "legacy"
+      if (mode === "pending") mode = next
+      else if (mode !== next) mode = "fault"
+      return mode
+    },
+    mode: () => mode,
+    acceptsAudio: () => mode === "strict" || mode === "legacy",
+  }
+}
+
+/** Async recovery is valid only for the exact originating connection. */
+export function capturePlaybackRecovery<T, C>(
+  read: () => { socket: T; context: C; epoch: number },
+) {
+  const initial = read()
+  return () => {
+    const current = read()
+    return initial.socket === current.socket && initial.context === current.context && initial.epoch === current.epoch
+  }
+}

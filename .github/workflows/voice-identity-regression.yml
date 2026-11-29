@@ -98,6 +98,7 @@ jobs:
           pnpm exec vitest run \
             __tests__/gravitre/agent-voice-journey.test.tsx \
             __tests__/lib/effective-voice-label.test.ts \
+            __tests__/lib/voice-generation-fence.test.ts \
             __tests__/lib/voice-audio-dsp.test.ts \
             __tests__/lib/voice-agent-scope.test.ts \
             --reporter=junit --outputFile=../../evidence/voice-identity/vitest.xml
