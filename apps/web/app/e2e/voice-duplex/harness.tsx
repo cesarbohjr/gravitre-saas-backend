@@ -38,6 +38,9 @@ declare global {
   interface Window {
     __voiceDuplexHarness?: HarnessMetrics & {
       submitFinal: (text: string) => void
+      suspendOutput?: () => Promise<void>
+      resumeOutput?: () => Promise<void>
+      outputState?: () => string
     }
     __GRAVITRE_VOICE_DUPLEX_HARNESS?: boolean
   }
@@ -65,6 +68,7 @@ function readTransport(): { transport: HarnessTransport; wsBase: string } {
 
 export function VoiceDuplexHarness() {
   const [metrics, setMetrics] = useState<HarnessMetrics>(EMPTY_METRICS)
+  const acceptanceContextRef = useRef<AudioContext | null>(null)
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
   const [recording, setRecording] = useState(false)
   const [captureError, setCaptureError] = useState("")
@@ -348,6 +352,7 @@ export function VoiceDuplexHarness() {
 
   const duplex = useVoiceDuplexSession({
     acousticAcceptanceFactory: (ctx) => {
+      acceptanceContextRef.current = ctx
       acousticCaptureRef.current?.dispose()
       const capture = createAcousticAcceptanceCapture(ctx)
       acousticCaptureRef.current = capture
@@ -411,6 +416,9 @@ export function VoiceDuplexHarness() {
   useEffect(() => {
     window.__voiceDuplexHarness = {
       ...metrics,
+      suspendOutput: async () => { await acceptanceContextRef.current?.suspend() },
+      resumeOutput: async () => { await duplex.resumeBlockedPlayback() },
+      outputState: () => acceptanceContextRef.current?.state ?? "absent",
       submitFinal: (text: string) => {
         void duplex.submitFinalTranscript(text)
       },

@@ -211,3 +211,106 @@ test.describe("isolated live candidate browser journey", () => {
     await test.info().attach("live-browser-timing",{body:JSON.stringify({source_sha:process.env.GITHUB_SHA,candidate_id:state.candidate_id,model:state.candidate_model,manifest}),contentType:"application/json"})
   })
 })
+
+
+// Isolate receiver protocol and real WebAudio from synthetic upstream TTS.
+// Playwright intercepts the WebSocket; no provider or production endpoint is used.
+test.describe("strict generation browser acceptance", () => {
+  test.use({ bypassCSP: true })
+  for (const fallback of [false, true]) {
+    test(`strict generation recovery and reconnect (${fallback ? "buffer-source" : "worklet"})`, async ({ page, context }) => {
+      await context.grantPermissions(["microphone"])
+      await page.addInitScript(({ fallback }) => {
+        const w = window as any
+        w.__generationPlayback = { worklet: [], buffers: [], starts: 0 }
+        const Native = window.AudioWorkletNode
+        if (fallback) {
+          w.AudioWorkletNode = class extends Native {
+            constructor(ctx: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+              if (name === "gravitre-pcm-player") throw new Error("forced acceptance fallback")
+              super(ctx, name, options)
+            }
+          }
+        } else {
+          w.AudioWorkletNode = class extends Native {
+            constructor(ctx: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+              super(ctx, name, options)
+              if (name === "gravitre-pcm-player") {
+                const original = this.port.postMessage.bind(this.port)
+                this.port.postMessage = ((msg: any, ...args: any[]) => {
+                  w.__generationPlayback.worklet.push({ type: msg.type, replyId: msg.replyId, epoch: msg.epoch })
+                  return (original as any)(msg, ...args)
+                }) as typeof this.port.postMessage
+              }
+            }
+          }
+        }
+        const start = AudioBufferSourceNode.prototype.start
+        AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
+          if (this.buffer) {
+            const samples = this.buffer.getChannelData(0)
+            w.__generationPlayback.buffers.push(samples[Math.floor(samples.length / 2)])
+          }
+          return start.apply(this, args)
+        }
+      }, { fallback })
+      const sockets: import("@playwright/test").WebSocketRoute[] = []
+      await page.routeWebSocket(/\/api\/voice\/pipecat\/ws/, socket => { sockets.push(socket) })
+      const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+      await page.goto("/e2e/voice-duplex?transport=pipecat&ws=" + encodeURIComponent(base))
+      const h = page.getByTestId("voice-duplex-harness")
+      const toggle = page.getByTestId("voice-duplex-start")
+      await expect(h).toHaveAttribute("data-ready", "true")
+      await toggle.click()
+      await expect.poll(() => sockets.length).toBe(1)
+      const ready = (s: import("@playwright/test").WebSocketRoute) => s.send(JSON.stringify({type:"session.ready",strict_audio_generation:true}))
+      const audio = (s: import("@playwright/test").WebSocketRoute, reply_id: number | undefined, value: number) => {
+        const pcm = Buffer.alloc(4800)
+        for(let i=0;i<pcm.length;i+=2) pcm.writeInt16LE(value,i)
+        s.send(JSON.stringify({type:"audio",reply_id,pcm16_b64:pcm.toString("base64"),sample_rate:24000,num_channels:1}))
+      }
+      const cut = (s: import("@playwright/test").WebSocketRoute, reply_id:number) => s.send(JSON.stringify({type:"speech.interrupted",reply_id}))
+      const accepted = () => page.evaluate(fallback => {
+        const m = (window as any).__generationPlayback
+        return fallback ? m.buffers.length : m.worklet.filter((x:any)=>x.type==="pcm").length
+      },fallback)
+      const initial = await accepted()
+      audio(sockets[0],1,8192)
+      ready(sockets[0])
+      await expect(h).toHaveAttribute("data-session-ready","true")
+      expect(await accepted()).toBe(initial)
+      audio(sockets[0],1,8192)
+      await expect.poll(accepted).toBeGreaterThan(initial)
+      for (const id of [1,2,3]) {
+        await page.evaluate(async()=>await window.__voiceDuplexHarness?.suspendOutput?.())
+        await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.outputState?.())).toBe("suspended")
+        const before = await accepted()
+        audio(sockets[0],id,8192)
+        cut(sockets[0],id)
+        audio(sockets[0],id,8192)
+        audio(sockets[0],undefined,8192)
+        audio(sockets[0],id+1,-8192)
+        await expect(h).toHaveAttribute("data-interrupted-reply",String(id))
+        await page.evaluate(async()=>await window.__voiceDuplexHarness?.resumeOutput?.())
+        await expect.poll(accepted).toBeGreaterThan(before)
+        expect(await accepted()).toBe(before+1)
+      }
+      const beforeReconnect = await accepted()
+      await toggle.click()
+      await expect(h).toHaveAttribute("data-active","false")
+      await toggle.click()
+      await expect.poll(()=>sockets.length).toBe(2)
+      ready(sockets[1])
+      audio(sockets[1],1,-8192)
+      await expect.poll(accepted).toBeGreaterThan(beforeReconnect)
+      const beforeDowngrade = await accepted()
+      sockets[1].send(JSON.stringify({type:"session.ready",strict_audio_generation:false}))
+      audio(sockets[1],2,8192)
+      // Send a second ready to prove the fault is latched.
+      ready(sockets[1])
+      audio(sockets[1],99,8192)
+      await expect(h).toHaveAttribute("data-latest-audio-reply","99")
+      expect(await accepted()).toBe(beforeDowngrade)
+    })
+  }
+})
