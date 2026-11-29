@@ -376,10 +376,28 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
         }
         await wait(() => messages.some(m => m.type === "audio"), "recovered PCM")
         ws.send(JSON.stringify({type:"interrupt"}))
-        await new Promise(resolve => setTimeout(resolve, 800))
+        const isAck = (m: any) => m.type === "speech.interrupted" && m.reply_id === completion.reply_id
+        await wait(() => messages.some(isAck), "authoritative cancellation acknowledgement")
+        const ackIndex = messages.findIndex(isAck)
+        // The test-only provider sends an additional identifiable PCM frame
+        // after the server's cancellation fence, even if its generator stopped.
+        let postCancelInjected = false
+        const cancelDeadline = Date.now() + 10000
+        while (Date.now() < cancelDeadline) {
+          const state = await (await fetch(new URL("/harness/state", base))).json()
+          if (state.recovery_post_cancel_injected === 1 && state.recovery_cancelled_reply === completion.reply_id) {
+            postCancelInjected = true
+            break
+          }
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        if (!postCancelInjected) throw new Error("post-cancel provider fault was not exercised")
+        await new Promise(resolve => setTimeout(resolve, 600))
         const audio = messages.filter(m => m.type === "audio")
         return {originalAudio, count:audio.length, identities:audio.map(m=>m.reply_id), replyId:completion.reply_id,
           late:audio.some(m=>atob(m.pcm16_b64).includes(String.fromCharCode(127).repeat(32))),
+          postCancelMarker:audio.some(m=>atob(m.pcm16_b64).includes(String.fromCharCode(85).repeat(32))),
+          postAckAudio:messages.slice(ackIndex + 1).filter(m=>m.type==="audio" && m.reply_id===completion.reply_id).length,
           completions:messages.filter(m=>m.type==="assistant_turn.complete").length}
       } finally { ws.close() }
     }, base)
@@ -387,11 +405,15 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
     expect(result.count).toBeGreaterThan(0)
     expect(result.identities.every(id => id === result.replyId)).toBe(true)
     expect(result.late).toBe(false)
+    expect(result.postCancelMarker).toBe(false)
+    expect(result.postAckAudio).toBe(0)
     expect(result.completions).toBe(1)
     const after = await (await request.get(base + "/harness/state")).json()
     expect(after.recovery_original_calls).toBeGreaterThan(0)
     expect(after.recovery_synthesis_calls).toBe(1)
     expect(after.recovery_late_frames).toBeGreaterThan(0)
+    expect(after.recovery_cancelled_reply).toBe(result.replyId)
+    expect(after.recovery_post_cancel_injected).toBe(1)
     expect(after.llm_queries.length - before.llm_queries.length).toBe(1)
     const rows = after.conversation_messages.filter((row: any) => row.conversation_id === after.seeded_conversation_id)
     expect(rows.filter((row: any) => row.role === "assistant")).toHaveLength(2)

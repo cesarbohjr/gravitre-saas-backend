@@ -119,7 +119,7 @@ class ToneTTS(TTSService):
 
     def __init__(self, *, recovery_fault: bool = False, **kwargs: Any) -> None:
         self.recovery_fault = recovery_fault
-        self.recovery_active = False
+        self.recovery_context: str | None = None
         self.original_contexts: set[str] = set()
         self.session = None
         from pipecat.services.settings import TTSSettings
@@ -138,6 +138,7 @@ class ToneTTS(TTSService):
                 STATE["recovery_original_calls"] += 1
                 return
             STATE["recovery_synthesis_calls"] += 1
+            self.recovery_context = context_id
             # Inject provider-late PCM under its original immutable context,
             # after recovery is reserved. It must never reach the socket.
             for old in self.original_contexts:
@@ -146,6 +147,8 @@ class ToneTTS(TTSService):
             self.original_contexts.clear()
         rate = self.sample_rate or 24000
         samples = max(1, len(text.split())) * rate // 25
+        if self.recovery_fault:
+            samples = max(samples, rate * 3)
         pcm = b"".join(
             struct.pack("<h", int(6000 * math.sin(2 * math.pi * 330 * i / rate))) for i in range(samples)
         )
@@ -280,7 +283,8 @@ def build_app() -> FastAPI:
         await websocket.accept()
         recovery_fault = not LIVE_MODE and websocket.query_params.get("recovery_fault") == "1"
         if recovery_fault:
-            STATE.update(recovery_original_calls=0, recovery_synthesis_calls=0, recovery_late_frames=0)
+            STATE.update(recovery_original_calls=0, recovery_synthesis_calls=0, recovery_late_frames=0,
+                         recovery_cancelled_reply=None, recovery_post_cancel_injected=0)
         tts = ToneTTS(sample_rate=24000, recovery_fault=recovery_fault)
         if LIVE_MODE:
             from app.services.pipecat_voice.tts_factory import build_live_tts_service
@@ -314,7 +318,26 @@ def build_app() -> FastAPI:
         if recovery_fault:
             tts.session = task.gravitre_voice_session
         STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
-        await PipelineRunner(handle_sigint=False).run(task)
+        async def probe_cancelled_recovery() -> None:
+            # Inject a deliberately late provider frame AFTER the authoritative
+            # cancellation fence, independent of SDK generator cancellation.
+            while True:
+                rid = tts.session.reply_id
+                if tts.recovery_context and tts.session.cancelled_through_reply_id >= rid:
+                    STATE["recovery_cancelled_reply"] = rid
+                    await tts.push_frame(TTSAudioRawFrame(
+                        b"\\x55\\x55" * 240, 24000, 1, context_id=tts.recovery_context))
+                    STATE["recovery_post_cancel_injected"] += 1
+                    return
+                await asyncio.sleep(0.01)
+
+        probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
+        try:
+            await PipelineRunner(handle_sigint=False).run(task)
+        finally:
+            if probe is not None:
+                probe.cancel()
+                await asyncio.gather(probe, return_exceptions=True)
 
     return app
 
