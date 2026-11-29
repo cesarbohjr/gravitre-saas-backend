@@ -64,6 +64,9 @@ jobs:
         id: python_setup
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev
+          python -m pip install --upgrade pip
           python -m pip install --no-cache-dir -r backend/requirements-dev.txt
       - name: Backend regression and synthetic latency
         id: python_tests
@@ -79,6 +82,8 @@ jobs:
             tests/test_main_pipecat_warmup.py \
             tests/services/test_voice_early_plan_ack.py \
             tests/services/pipecat_voice/test_tts_generation_binding.py \
+            tests/test_voice_reply_pcm_recovery.py \
+            tests/services/pipecat_voice/test_reply_pcm_recovery_processors.py \
             tests/services/pipecat_voice/test_phase1_perception.py \
             tests/services/pipecat_voice/test_live_acoustic_retirement.py \
             tests/services/pipecat_voice/test_live_speculation_consolidation.py \

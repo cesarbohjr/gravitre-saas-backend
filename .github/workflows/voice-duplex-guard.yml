@@ -171,7 +171,7 @@ jobs:
                   successful = sum(not any(c.find(tag) is not None for tag in ('failure', 'error', 'skipped')) for c in cases)
                   counts[name] = {'total': len(cases), 'passed': successful}
                   passed = passed and bool(cases) and successful == len(cases)
-              passed = passed and counts['browser']['total'] == 2
+              passed = passed and counts['browser']['total'] == 5
               c = json.loads((p / 'continuity.json').read_text())
               rows = c['results']
               actual = {(r['scenario']['pacing'], r['scenario']['ctxRate'], r['scenario']['oddSplit'], r['scenario']['seed'], r['scenario']['impl']) for r in rows}

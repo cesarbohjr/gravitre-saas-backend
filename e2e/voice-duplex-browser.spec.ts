@@ -365,6 +365,11 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
         completion = messages.find(m => m.type === "assistant_turn.complete")
         if (!Number.isInteger(completion.reply_id) || !completion.connection_token) throw new Error("missing generation identity")
         const originalAudio = messages.filter(m => m.type === "audio").length
+        const beforeRecovery = await (await fetch(new URL("/harness/state", base))).json()
+        const invocationIds = (beforeRecovery.cognitive_invocations ?? []).map((row: any) => row.invocation_id)
+        const beforeRows = beforeRecovery.conversation_messages
+          .filter((row: any) => row.conversation_id === beforeRecovery.seeded_conversation_id)
+          .map((row: any) => row.id).sort()
         const payload = JSON.stringify({type:"reply.recover", reply_id:completion.reply_id, connection_token:completion.connection_token})
         // The urgent completion may precede the downstream settlement fence.
         // Bounded duplicate requests exercise both early refusal and atomic reservation.
@@ -393,8 +398,15 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
         }
         if (!postCancelInjected) throw new Error("post-cancel provider fault was not exercised")
         await new Promise(resolve => setTimeout(resolve, 600))
+        const afterRecovery = await (await fetch(new URL("/harness/state", base))).json()
+        const afterIds = (afterRecovery.cognitive_invocations ?? []).map((row: any) => row.invocation_id)
+        const afterRows = afterRecovery.conversation_messages
+          .filter((row: any) => row.conversation_id === beforeRecovery.seeded_conversation_id)
+          .map((row: any) => row.id).sort()
         const audio = messages.filter(m => m.type === "audio")
-        return {originalAudio, count:audio.length, identities:audio.map(m=>m.reply_id), replyId:completion.reply_id,
+        return {invocationIds, afterIds, beforeRows, afterRows,
+          initialInvocations: (beforeRecovery.cognitive_invocations ?? []),
+          originalAudio, count:audio.length, identities:audio.map(m=>m.reply_id), replyId:completion.reply_id,
           late:audio.some(m=>atob(m.pcm16_b64).includes(String.fromCharCode(127).repeat(32))),
           postCancelMarker:audio.some(m=>atob(m.pcm16_b64).includes(String.fromCharCode(85).repeat(32))),
           postAckAudio:messages.slice(ackIndex + 1).filter(m=>m.type==="audio" && m.reply_id===completion.reply_id).length,
@@ -414,7 +426,14 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
     expect(after.recovery_late_frames).toBeGreaterThan(0)
     expect(after.recovery_cancelled_reply).toBe(result.replyId)
     expect(after.recovery_post_cancel_injected).toBe(1)
-    expect(after.llm_queries.length - before.llm_queries.length).toBe(1)
+    expect(result.afterIds).toEqual(result.invocationIds)
+    expect(result.afterRows).toEqual(result.beforeRows)
+    const initial = result.initialInvocations.slice((before.cognitive_invocations ?? []).length)
+    expect(initial.length).toBeGreaterThan(0)
+    expect(initial.filter((row: any) => !row.speculative).length).toBeLessThanOrEqual(1)
+    const accepted = after.dispatch_events.filter((row: any) => row.stage === "context_accepted")
+    expect(accepted).toHaveLength(1)
+    expect((after.cognitive_invocations ?? []).map((row: any) => row.invocation_id)).toEqual(result.afterIds)
     const rows = after.conversation_messages.filter((row: any) => row.conversation_id === after.seeded_conversation_id)
     expect(rows.filter((row: any) => row.role === "assistant")).toHaveLength(2)
     expect(rows.filter((row: any) => row.role === "user")).toHaveLength(2)

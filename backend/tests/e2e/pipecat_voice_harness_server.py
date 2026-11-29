@@ -164,6 +164,15 @@ class ScriptedIntelligence:
     """Stands in for the reasoning model; records what the voice path sent it."""
 
     async def execute_task_streaming(self, **kwargs: Any):
+        from app.services.speculative_execution import current_scope, is_speculative
+
+        scope = current_scope()
+        STATE.setdefault("cognitive_invocations", []).append({
+            "invocation_id": str(uuid.uuid4()),
+            "speculative": is_speculative(),
+            "scope_present": scope is not None,
+            "conversation_id": str(kwargs.get("conversation_id") or ""),
+        })
         STATE["llm_queries"].append(kwargs.get("query"))
         STATE["durable_history_seen"].append(
             [m.get("content") for m in (kwargs.get("conversation_history") or [])]
