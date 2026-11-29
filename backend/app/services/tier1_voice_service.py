@@ -346,16 +346,18 @@ def resolve_voice_id(settings: Settings, voice_key: str | None) -> tuple[str, st
     return key, voices[key]["id"]
 
 
-def synthesize_speech(
+def _prepare_elevenlabs_http_request(
     settings: Settings,
     *,
     text: str,
-    voice_key: str | None = None,
-    model_id: str | None = None,
-    expression_tier: str | None = None,
-    http_client: httpx.Client | None = None,
-    exact_voice_id: bool = False,
-) -> tuple[bytes, str, dict[str, Any]]:
+    voice_key: str | None,
+    model_id: str | None,
+    expression_tier: str | None,
+    exact_voice_id: bool,
+    output_format: str,
+    streaming: bool,
+) -> tuple[str, str, str, str, dict[str, str], dict[str, Any]]:
+    """One request contract; transport-specific response handling stays separate."""
     api_key = (settings.elevenlabs_api_key or "").strip()
     if not api_key:
         raise VoiceProviderError(
@@ -384,9 +386,9 @@ def synthesize_speech(
     # Prefer Flash v2.5 naming; accept legacy turbo alias.
     if model in {"eleven_turbo_v2_5", "eleven_turbo_v2"}:
         model = "eleven_flash_v2_5"
-    # Non-stream path also needs an explicit enum — bare mpeg is rejected (403).
-    fmt, accept = normalize_elevenlabs_output_format("mp3_44100_128")
-    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format={fmt}"
+    fmt, accept = normalize_elevenlabs_output_format(output_format)
+    suffix = "/stream" if streaming else ""
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}{suffix}?output_format={fmt}"
     headers = {
         "xi-api-key": api_key,
         "Accept": accept,
@@ -397,6 +399,26 @@ def synthesize_speech(
         "model_id": model,
         "voice_settings": expressive_voice_settings(expression_tier),
     }
+    if streaming:
+        body["optimize_streaming_latency"] = 3
+    return key, voice_id, model, url, headers, body
+
+
+def synthesize_speech(
+    settings: Settings,
+    *,
+    text: str,
+    voice_key: str | None = None,
+    model_id: str | None = None,
+    expression_tier: str | None = None,
+    http_client: httpx.Client | None = None,
+    exact_voice_id: bool = False,
+) -> tuple[bytes, str, dict[str, Any]]:
+    key, voice_id, model, url, headers, body = _prepare_elevenlabs_http_request(
+        settings, text=text, voice_key=voice_key, model_id=model_id,
+        expression_tier=expression_tier, exact_voice_id=exact_voice_id,
+        output_format="mp3_44100_128", streaming=False,
+    )
     client = http_client or _get_elevenlabs_http_client(60.0)
     resp = client.post(url, headers=headers, json=body)
     if resp.status_code >= 400:
@@ -461,45 +483,11 @@ def synthesize_speech_stream(
     output_format: ``mp3_44100_128`` (browser; legacy ``mpeg`` alias ok) or
     ``ulaw_8000`` (Twilio Media Streams).
     """
-    api_key = (settings.elevenlabs_api_key or "").strip()
-    if not api_key:
-        raise VoiceProviderError(
-            "ElevenLabs TTS is not configured",
-            status_code=503,
-            error_class="not_configured",
-            provider="elevenlabs",
-        )
-    clean = (text or "").strip()
-    if not clean:
-        raise VoiceProviderError("text is required", status_code=400, error_class="validation")
-    if len(clean) > 5000:
-        clean = clean[:5000]
-    if exact_voice_id:
-        if not (voice_key or "").strip():
-            raise VoiceProviderError("voice ID is required", status_code=400, error_class="validation")
-        from app.services.voice_agent_profile import resolve_effective_voice
-
-        voice_id = resolve_effective_voice(
-            settings, {"voice_profile": {"voice_id": voice_key}}
-        )["voice_id"]
-    else:
-        _key, voice_id = resolve_voice_id(settings, voice_key)
-    model = (model_id or settings.elevenlabs_tts_model or "eleven_flash_v2_5").strip()
-    if model in {"eleven_turbo_v2_5", "eleven_turbo_v2"}:
-        model = "eleven_flash_v2_5"
-    fmt, accept = normalize_elevenlabs_output_format(output_format)
-    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream?output_format={fmt}"
-    headers = {
-        "xi-api-key": api_key,
-        "Accept": accept,
-        "Content-Type": "application/json",
-    }
-    body = {
-        "text": clean,
-        "model_id": model,
-        "voice_settings": expressive_voice_settings(expression_tier),
-        "optimize_streaming_latency": 3,
-    }
+    _key, _voice_id, _model, url, headers, body = _prepare_elevenlabs_http_request(
+        settings, text=text, voice_key=voice_key, model_id=model_id,
+        expression_tier=expression_tier, exact_voice_id=exact_voice_id,
+        output_format=output_format, streaming=True,
+    )
     timeout = httpx.Timeout(connect=5.0, read=20.0, write=20.0, pool=10.0)
     client = _get_elevenlabs_http_client(timeout)
     with client.stream("POST", url, headers=headers, json=body) as resp:

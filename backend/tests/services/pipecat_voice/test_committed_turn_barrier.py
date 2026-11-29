@@ -130,7 +130,7 @@ def test_live_flux_pipeline_positions_barrier_after_speculation_before_turn_aggr
 
     source = inspect.getsource(pipeline.build_pipecat_voice_task)
     listing = source[source.index("pipeline = Pipeline("):]
-    assert listing.index("            speculative,") < listing.index("CommittedTurnBarrierProcessor(")
+    assert listing.index("            *([speculative] if speculative is not None else []),") < listing.index("CommittedTurnBarrierProcessor(")
     assert listing.index("CommittedTurnBarrierProcessor(") < listing.index("            user_agg,")
 
 
