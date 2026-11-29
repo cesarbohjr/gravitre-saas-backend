@@ -168,6 +168,7 @@ def _install_fakes() -> None:
     from app.services import unified_turn_tool_retrieval
     from app.rag import tool_retrieval_embedding
     from app.services.pipecat_voice import speculative_prefetch
+    from app.services import voice_acoustic_signal
 
     # Only the harness replaces dependency boundaries. Keep the real bridge,
     # speculative coordinator, guard sequencing, history and persistence.
@@ -191,6 +192,13 @@ def _install_fakes() -> None:
     def synthetic_knowledge_warm(*args: Any, **kwargs: Any) -> None:
         STATE["knowledge_warm_calls"] = STATE.get("knowledge_warm_calls", 0) + 1
 
+    # Count any unexpected acoustic scheduling at the real pipeline boundary.
+    # Keep the isolated harness free of background analysis and audit writes.
+    def unexpected_acoustic_analysis(**kwargs: Any) -> None:
+        STATE["live_acoustic_analysis_calls"] = STATE.get("live_acoustic_analysis_calls", 0) + 1
+
+    STATE["live_acoustic_analysis_calls"] = 0
+    voice_acoustic_signal.schedule_acoustic_analysis = unexpected_acoustic_analysis
     shared_turn_preparation.build_turn_system_prompt = synthetic_prompt
     shared_turn_preparation.enforce_turn_guardrails = synthetic_guard
     tool_retrieval_embedding.embed_tool_retrieval_query_timed = synthetic_query_embedding
@@ -281,6 +289,7 @@ def build_app() -> FastAPI:
             tts_service=tts,
             dispatch_diagnostic_sink=record_dispatch,
         )
+        STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
         await PipelineRunner(handle_sigint=False).run(task)
 
     return app

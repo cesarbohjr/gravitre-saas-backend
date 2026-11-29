@@ -138,6 +138,8 @@ test.describe("Voice duplex browser pipeline", () => {
       const conversationId = after.seeded_conversation_id as string
       await expect(harness).toHaveAttribute("data-conversation-id", conversationId)
       expect(after.pcm_bytes_in).toBeGreaterThan(0)
+      expect(after.live_acoustic_analysis_calls).toBe(0)
+      expect(after.live_acoustic_observation).toMatchObject({ enabled: false, max_seconds: 0, learning_eligible: false, reason: "retired_from_live_pipeline" })
       expect(after.llm_queries.length).toBeGreaterThan(before.llm_queries.length)
       const stages = (after.dispatch_events as Array<{stage: string; provisional?: boolean}> )
       expect(stages.filter(e => e.stage === "context_received" && !e.provisional)).toHaveLength(1)

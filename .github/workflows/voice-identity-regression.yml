@@ -78,6 +78,8 @@ jobs:
             tests/services/test_voice_session_service.py \
             tests/services/test_voice_early_plan_ack.py \
             tests/services/pipecat_voice/test_tts_generation_binding.py \
+            tests/services/pipecat_voice/test_phase1_perception.py \
+            tests/services/pipecat_voice/test_live_acoustic_retirement.py \
             tests/services/pipecat_voice/test_pipecat_voice_tts_model_guard.py \
             tests/services/pipecat_voice/test_voice_shared_turn_guardrails.py \
             tests/services/pipecat_voice/test_committed_turn_barrier.py \
