@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 22
       - name: Deterministic receiver generation regressions
-        run: node --test backend/tests/e2e/test_reference_generation_gate.mjs
+        run: node --test backend/tests/e2e/test_reference_generation_gate.mjs backend/tests/e2e/test_reference_media_identity.mjs
       - name: Install browser test dependencies
         run: |
           npm install
@@ -45,7 +45,12 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8797/ >/dev/null && break; sleep 1; done
           cd ..
+          set +e
           node backend/tests/e2e/run_native_receiver_paired.mjs
+          legacy_status=$?
+          node backend/tests/e2e/run_reference_media_identity.mjs
+          identity_status=$?
+          test "$legacy_status" = 0 && test "$identity_status" = 0
       - name: Require raw paired trial evidence even when screening fails
         if: always()
         run: test -s native-receiver-paired.json
@@ -55,6 +60,7 @@ jobs:
           name: native-receiver-paired-${{ github.sha }}
           path: |
             native-receiver-paired.json
+            reference-media-identity-paired.json
             native-reference-server.log
             native-reference-sdk.json
           if-no-files-found: error
