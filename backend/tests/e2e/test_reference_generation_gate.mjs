@@ -5,7 +5,7 @@ import {test} from 'node:test'
 const source=readFileSync(new URL('./reference-generation-gate.js',import.meta.url),'utf8')
 function fixture(){
  let Proc
- const context={sampleRate:48000,currentFrame:0,AudioWorkletProcessor:class{constructor(){this.port={events:[],postMessage(m){if(m.type!=='classification')this.events.push(m);else (this.classifications??=[]).push(m)}}}},registerProcessor(_,p){Proc=p}}
+ const context={sampleRate:48000,currentFrame:0,AudioWorkletProcessor:class{constructor(){this.port={events:[],postMessage(m){if(m.type==='classification')(this.classifications??=[]).push(m);else if(m.type==='diagnosticSnapshot')this.snapshot=m;else this.events.push(m)}}}},registerProcessor(_,p){Proc=p}}
  vm.runInNewContext(source,context)
  const gate=new Proc()
  return {gate,cut(generation){gate.port.onmessage({data:{type:'cut',generation}})},render(input){const out=new Float32Array(input.length);gate.process([[input]],[[out]]);context.currentFrame+=input.length;return out}}
@@ -18,3 +18,5 @@ test('first qualifying window is preserved and partial windows cannot release',(
 test('repeat interruption invalidates pending output and rejects stale commands',()=>{const f=fixture();f.cut(2);silent(f.render(tone(0,.2)));f.cut(3);f.cut(2);f.cut(3);silent(f.render(tone(0,.2,720)));assert.equal(f.gate.generation,3);assert.equal(f.gate.port.events.filter(e=>e.type==='release').length,1)})
 
 test('rejected windows expose quantitative diagnostic evidence and preserve stale rejection',()=>{const f=fixture();f.cut(2);silent(f.render(tone(.04,.2)));const d=f.gate.port.classifications[0];assert.ok(d.full.old>.005);assert.equal(d.accepted,0);assert.equal(d.halves.length,0);silent(f.render(tone(0,.2)));assert.deepEqual(f.render(tone(0,.2)),tone(0,.2))})
+
+test('diagnostics separate pre-release old signal, post-release silence and mixed audio',()=>{const f=fixture();f.cut(2);silent(f.render(tone(.2,0)));silent(f.render(tone(0,.2)));assert.deepEqual(f.render(new Float32Array(240)),tone(0,.2));silent(f.render(tone(.04,.2)));silent(f.render(new Float32Array(240)));f.gate.port.onmessage({data:{type:'snapshot'}});const s=f.gate.port.snapshot;assert.equal(s.windowCounts.preRelease.oldOnly,1);assert.equal(s.windowCounts.preRelease.valid,1);assert.equal(s.windowCounts.postRelease.silence,2);assert.equal(s.windowCounts.postRelease.mixed,1);assert.equal(s.renderStats.classifiedWindows,5);assert.equal(s.renderStats.frameDiscontinuities,0)})
