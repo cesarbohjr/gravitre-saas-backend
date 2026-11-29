@@ -13,6 +13,7 @@ window.runReference=async(config={})=>{
  const tap=(src,rows)=>{const node=ctx.createScriptProcessor(1024,1,1),silent=ctx.createGain();silent.gain.value=0;src.connect(node).connect(silent).connect(ctx.destination);node.onaudioprocess=e=>{const x=e.inputBuffer.getChannelData(0);let sum=0,c=0;for(let i=1;i<x.length;i++){sum+=x[i]*x[i];if(x[i-1]<=0&&x[i]>0)c++}rows.push({t:ctx.currentTime*1000,callbackPerfMs:performance.now(),playbackTime:e.playbackTime*1000,oldEnergy:energy(x,1100),newEnergy:energy(x,1700),rms:Math.sqrt(sum/x.length),hz:c*ctx.sampleRate/x.length})}}
  tap(ctx.createMediaStreamSource(dst.stream),localSamples)
  const workletSamples=[],receiverSnapshots=[];let statsTimer=null,workletNode=null,statsBusy=false,statsError=null
+ let receiverGate=null;const gateEvents=[]
  let remote=false, remoteTrack=null, remoteElement=null; const trackEvents=[]
  const client=new PipecatClient({transport:new SmallWebRTCTransport(),enableMic:true,enableCam:false,callbacks:{onTrackStarted:(track,participant)=>{trackEvents.push({kind:track.kind,id:track.id,local:participant?.local??null});}}})
  const wait=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>ctx.currentTime*1000
@@ -26,8 +27,6 @@ window.runReference=async(config={})=>{
   if(config.targetMs!=null){if(!('jitterBufferTarget' in receiver))throw Error('native jitterBufferTarget unsupported');receiver.jitterBufferTarget=config.targetMs;if(receiver.jitterBufferTarget!==config.targetMs)throw Error('native jitterBufferTarget not applied')}
   config={...config,appliedTargetMs:receiver.jitterBufferTarget??null}
   const stream=new MediaStream([remoteTrack]);remoteElement=document.createElement("audio");remoteElement.srcObject=stream;remoteElement.autoplay=true;document.body.append(remoteElement);await remoteElement.play()
-  let receiverGate=null
-  const gateEvents=[]
   if(config.receiverGate){
    // Synthetic-only: actual downstream audio is routed through the gate;
    // the HTML element must not provide a bypass around the measured output.
@@ -60,5 +59,5 @@ window.runReference=async(config={})=>{
  const wa=workletSamples.filter(s=>first!==null&&s.startMs>=first&&s.oldEnergy>.015&&s.oldEnergy>2*s.newEnergy),wb=workletSamples.filter(s=>interrupt!==null&&s.startMs>=interrupt&&s.newEnergy>.015&&s.newEnergy>2*s.oldEnergy)
  const workletMetrics={firstAudioMs:wa.length?wa[0].startMs-first:null,interruptResidualMs:wa.length&&interrupt!==null?Math.max(0,wa.at(-1).endMs-interrupt):null,secondAudioMs:wb.length?wb[0].startMs-interrupt:null,secondGapMs:wb.length?Math.max(0,...wb.slice(1).map((s,i)=>s.startMs-wb[i].endMs)):null,secondToneSpanMs:wb.length?wb.at(-1).endMs-wb[0].startMs:null,oldToneAfterSecond:wb.length?wa.some(s=>s.startMs>=wb[0].startMs):null}
  return {gateEvents,workletSamples,workletMetrics,receiverSnapshots,statsError,config,error,first,interrupt,firstPerfMs,interruptPerfMs,clockSync,firstAudioMs:a.length?a[0].t-first:null,interruptResidualMs:a.length&&interrupt!==null?Math.max(0,a.at(-1).t-interrupt):null,secondAudioMs:b.length?b[0].t-interrupt:null,secondToneSpanMs:b.length?b.at(-1).t-b[0].t:null,oldToneAfterSecond:b.length?a.some(s=>s.t>b[0].t):null,secondGapMs:b.length?Math.max(0,...b.slice(1).map((s,i)=>s.t-b[i].t-1024/ctx.sampleRate*1000)):null,inbound:stats.filter(s=>s.type==="inbound-rtp"),stats,server,samples,localSamples,trackEvents,remoteTrack:remoteTrack?{id:remoteTrack.id,enabled:remoteTrack.enabled,muted:remoteTrack.muted,readyState:remoteTrack.readyState}:null}
- }finally{if(statsTimer!==null)clearInterval(statsTimer);workletNode?.disconnect();remoteElement?.remove();await client.disconnect().catch(()=>{});navigator.mediaDevices.getUserMedia=original;window.RTCPeerConnection=Original;await ctx.close()}
+ }finally{if(statsTimer!==null)clearInterval(statsTimer);workletNode?.disconnect();receiverGate?.disconnect();remoteElement?.remove();await client.disconnect().catch(()=>{});navigator.mediaDevices.getUserMedia=original;window.RTCPeerConnection=Original;await ctx.close()}
 }
