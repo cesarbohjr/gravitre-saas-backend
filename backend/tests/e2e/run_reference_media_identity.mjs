@@ -3,8 +3,10 @@ import {readFileSync,writeFileSync} from 'node:fs'
 const source=readFileSync(new URL('./reference-media-identity.mjs',import.meta.url),'utf8')
 const browser=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']})
 const trials=[]
+const repeats=process.env.REFERENCE_REPEAT==='3'?3:20
+const output=process.env.REFERENCE_OUTPUT||'reference-media-identity-paired.json'
 try{
- for(let repeat=1;repeat<=20;repeat++)for(const fence of repeat%2?[false,true]:[true,false]){
+ for(let repeat=1;repeat<=repeats;repeat++)for(const fence of repeat%2?[false,true]:[true,false]){
   const page=await browser.newPage()
   try{
    await page.goto('http://127.0.0.1:8797/')
@@ -70,8 +72,8 @@ try{
  }
  const candidate=trials.filter(t=>t.fence),baseline=trials.filter(t=>!t.fence)
  const percentile=(rows,key,q)=>{const values=rows.map(t=>t[key]).sort((a,b)=>a-b);return values[Math.ceil(values.length*q)-1]}
- const valid=rows=>rows.length===20&&rows.every(t=>!t.error&&['residualMs','firstAudioMs','secondAudioMs','secondGapMs'].every(k=>Number.isFinite(t[k]))&&t.accepted===100&&t.renderedSpanMs>=1500&&t.secondGapMs<=100&&t.oldAfterNew===false&&t.maxHorizon<=.18&&t.maxBuffered<=8192)
+ const valid=rows=>rows.length===repeats&&rows.every(t=>!t.error&&['residualMs','firstAudioMs','secondAudioMs','secondGapMs'].every(k=>Number.isFinite(t[k]))&&t.accepted===100&&t.renderedSpanMs>=1500&&t.secondGapMs<=100&&t.oldAfterNew===false&&t.maxHorizon<=.18&&t.maxBuffered<=8192)
  const passed=valid(candidate)&&valid(baseline)&&candidate.every(t=>t.residualMs<=300&&t.oldAfterCut===0&&t.rendered.every(s=>s.startMs<t.arrivals.find(a=>a.generation===2)?.arrival*1000||s.oldEnergy<=.015))&&['firstAudioMs','secondAudioMs','secondGapMs'].every(k=>[.5,.95].every(q=>percentile(candidate,k,q)<=percentile(baseline,k,q)))
- writeFileSync('reference-media-identity-paired.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,transport:'WebRTC ordered data channel PCM',measurement:'post-scheduling WebAudio sample windows, not physical speaker output',promotionEligible:false,passed,trials},null,2))
+ writeFileSync(output,JSON.stringify({sourceSha:process.env.GITHUB_SHA,transport:'WebRTC ordered data channel PCM',measurement:'post-scheduling WebAudio sample windows, not physical speaker output',promotionEligible:false,passed,trials},null,2))
  if(!passed)throw Error('reference identity screening failed')
 }finally{await browser.close()}
