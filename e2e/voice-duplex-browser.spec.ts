@@ -249,7 +249,11 @@ test.describe("strict generation browser acceptance", () => {
         AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
           if (this.buffer) {
             const samples = this.buffer.getChannelData(0)
-            w.__generationPlayback.buffers.push(samples[Math.floor(samples.length / 2)])
+            // unlockVoicePlayback primes the graph with one silent sample.
+            // Exclude precisely that known control buffer, not arbitrary PCM.
+            if (!(samples.length === 1 && samples[0] === 0 && this.buffer.sampleRate === 22050)) {
+              w.__generationPlayback.buffers.push(samples[Math.floor(samples.length / 2)])
+            }
           }
           return start.apply(this, args)
         }
@@ -297,6 +301,13 @@ test.describe("strict generation browser acceptance", () => {
         await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.outputState?.())).toBe("running")
         await expect.poll(accepted).toBeGreaterThan(before)
         expect(await accepted()).toBe(before+1)
+        if (fallback) {
+          const last = await page.evaluate(() => (window as any).__generationPlayback.buffers.at(-1))
+          expect(last).toBeLessThan(-0.1)
+        } else {
+          const last = await page.evaluate(() => (window as any).__generationPlayback.worklet.filter((x:any)=>x.type==="pcm").at(-1))
+          expect(last.replyId).toBe(id+1)
+        }
       }
       const beforeReconnect = await accepted()
       await toggle.click()
