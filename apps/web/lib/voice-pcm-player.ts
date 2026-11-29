@@ -72,7 +72,7 @@ export type VoicePcmPlayer = {
   /** Content-free lifetime counters; optional for older/test players. */
   diagnostics?: () => PcmPlaybackDiagnostics
   /** Queue PCM16 mono. Throws if the browser refuses to schedule it. */
-  enqueue: (pcm: Int16Array, sampleRate: number) => void
+  enqueue: (pcm: Int16Array, sampleRate: number, replyId?: number) => void
   /** Fade out and drop everything queued (barge-in). Also ends any duck. */
   flush: () => void
   /**
@@ -150,6 +150,8 @@ export function createWorkletPcmPlayer(
   // Played-audio accounting, per flush epoch (the worklet restarts its count
   // at each flush and tags reports with the epoch it belongs to).
   let epoch = 0
+  let highestReply = -1
+  let cancelledThrough = -1
   let playedFrames = 0
   let progressAt: number | null = null
   let postedSeconds = 0
@@ -215,8 +217,12 @@ export function createWorkletPcmPlayer(
   return {
     kind: "worklet",
     diagnostics: () => diagnostics.snapshot(),
-    enqueue(pcm, sampleRate) {
+    enqueue(pcm, sampleRate, replyId) {
       if (pcm.length === 0) return
+      if (replyId !== undefined) {
+        if (!Number.isSafeInteger(replyId) || replyId < highestReply || replyId <= cancelledThrough) return
+        highestReply = replyId
+      } else if (highestReply >= 0) return
       note("pcm_enqueue", pcm.length, sampleRate || 16000)
       // Copy so the caller's buffer survives the transfer.
       const copy = new Int16Array(pcm)
@@ -229,7 +235,7 @@ export function createWorkletPcmPlayer(
       posted += 1
       postedSeconds += pcm.length / (sampleRate || 16000)
       node.port.postMessage(
-        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted, epoch },
+        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted, epoch, replyId },
         [copy.buffer],
       )
     },
@@ -237,10 +243,11 @@ export function createWorkletPcmPlayer(
       note("flush")
       diagnostics.flush()
       epoch += 1
+      cancelledThrough = Math.max(cancelledThrough, highestReply)
       playedFrames = 0
       progressAt = null
       postedSeconds = 0
-      node.port.postMessage({ type: "flush", epoch })
+      node.port.postMessage({ type: "flush", epoch, cancelledThrough })
       origin = null
       startConfirmed = false
       duck.resetAfterFlush()

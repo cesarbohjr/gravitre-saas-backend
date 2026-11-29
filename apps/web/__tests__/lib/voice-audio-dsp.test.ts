@@ -544,6 +544,22 @@ describe("pcm-player worklet processor", () => {
     }
   })
 
+  it("rejects a cancelled server reply even with a fresh local epoch", () => {
+    const Proc = registered["gravitre-pcm-player"]
+    const proc = new Proc({ processorOptions: {} }) as InstanceType<typeof Proc> & { queue: PcmPlayoutQueue }
+    const send = (data: unknown) => proc.port.onmessage?.({ data })
+    const pcm = new Int16Array(960).fill(8192)
+    send({ type: "pcm", pcm, sampleRate: 24000, seq: 1, epoch: 0, replyId: 1 })
+    expect(proc.queue.buffered).toBeGreaterThan(0)
+    send({ type: "flush", epoch: 1, cancelledThrough: 1 })
+    for (const replyId of [1, undefined, NaN, -1]) {
+      send({ type: "pcm", pcm, sampleRate: 24000, seq: 2, epoch: 1, replyId })
+      expect(proc.queue.buffered).toBe(0)
+    }
+    send({ type: "pcm", pcm, sampleRate: 24000, seq: 2, epoch: 1, replyId: 2 })
+    expect(proc.queue.buffered).toBeGreaterThan(0)
+  })
+
   it("plays 24 kHz chunks on a 44.1 kHz context without boundary clicks", () => {
     const Proc = registered["gravitre-pcm-player"]
     expect(Proc).toBeDefined()

@@ -31,6 +31,8 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     this.active = false
     this.seq = 0
     this.epoch = 0
+    this.highestReply = -1
+    this.cancelledThrough = -1
     this.epochBase = 0
     this.lastProgress = 0
     this.progressFrames = Math.max(128, Math.round(0.05 * sampleRate))
@@ -42,6 +44,10 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     if (msg.type === "pcm" && msg.pcm) {
       // Reject stale, future, malformed and duplicate packets before touching DSP.
       if (msg.epoch !== this.epoch || !Number.isSafeInteger(msg.seq) || msg.seq <= this.seq) return
+      if (msg.replyId !== undefined) {
+        if (!Number.isSafeInteger(msg.replyId) || msg.replyId < this.highestReply || msg.replyId <= this.cancelledThrough) return
+        this.highestReply = msg.replyId
+      } else if (this.highestReply >= 0) return
       this.seq = msg.seq
       const inRate = Number(msg.sampleRate) || 16000
       if (!this.resampler || this.resampler.inRate !== inRate) {
@@ -52,6 +58,7 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
       this.reportActive()
     } else if (msg.type === "flush") {
       if (!Number.isSafeInteger(msg.epoch) || msg.epoch <= this.epoch) return
+      this.cancelledThrough = Math.max(this.cancelledThrough, this.highestReply, Number.isSafeInteger(msg.cancelledThrough) ? msg.cancelledThrough : -1)
       this.queue.flush()
       if (this.resampler) this.resampler.reset()
       this.epoch = msg.epoch

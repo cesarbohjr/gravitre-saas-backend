@@ -77,6 +77,7 @@ jobs:
             tests/services/test_tier1_voice_service.py \
             tests/services/test_voice_session_service.py \
             tests/services/test_voice_early_plan_ack.py \
+            tests/services/pipecat_voice/test_tts_generation_binding.py \
             tests/services/pipecat_voice/test_pipecat_voice_tts_model_guard.py \
             tests/services/pipecat_voice/test_voice_shared_turn_guardrails.py \
             tests/services/pipecat_voice/test_committed_turn_barrier.py \
@@ -97,6 +98,7 @@ jobs:
           pnpm exec vitest run \
             __tests__/gravitre/agent-voice-journey.test.tsx \
             __tests__/lib/effective-voice-label.test.ts \
+            __tests__/lib/voice-audio-dsp.test.ts \
             __tests__/lib/voice-agent-scope.test.ts \
             --reporter=junit --outputFile=../../evidence/voice-identity/vitest.xml
       - name: Install Chromium

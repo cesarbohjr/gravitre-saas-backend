@@ -48,3 +48,33 @@ async def test_strict_serializer_fences_unmarked_cancelled_and_malformed_audio()
     assert await ser.serialize(audio) is None
     await ser.serialize(reply_audio_mark(2))
     assert await ser.serialize(audio) is not None
+
+
+@pytest.mark.parametrize("model", ["eleven_flash_v2_5", "eleven_v3"])
+@pytest.mark.asyncio
+async def test_real_sdk_adapter_context_creation_without_provider_network(model):
+    import asyncio
+    from app.services.pipecat_voice.tts_factory import build_live_tts_service
+    from pipecat.services.tts_service import TTSService
+    session = VoicePipelineSession()
+    adapter = build_live_tts_service(api_key="test", voice_id="fixture", model=model, sample_rate=24000)
+    # Run the real SDK turn creation path. Isolate only network/lifecycle
+    # side effects; no provider activation or credential required.
+    original = adapter.on_turn_context_created
+    observed = []
+    async def observe(context_id):
+        observed.append((context_id, session.audio_context_replies[context_id]))
+    adapter.on_turn_context_created = observe
+    adapter._serialization_queue = asyncio.Queue()
+    # Base processor bookkeeping needs a task manager in the real pipeline;
+    # patch only that layer, preserving TTSService.process_frame itself.
+    from unittest.mock import patch, AsyncMock
+    from pipecat.services.ai_service import AIService
+    install_generation_binding(adapter, session)
+    frame = LLMFullResponseStartFrame()
+    frame.gravitre_reply_id = session.begin_reply()
+    with patch.object(AIService, "process_frame", new=AsyncMock()):
+        await adapter.process_frame(frame, FrameDirection.DOWNSTREAM)
+    assert len(observed) == 1
+    assert observed[0][1] == 1
+    assert session.audio_context_replies[observed[0][0]] == 1

@@ -355,7 +355,7 @@ export function useVoiceDuplexSession(options: Options) {
   const orchestrationRef = useRef<"http" | "pipecat">("http")
   // Pipecat reply playback (AudioWorklet player, or the buffer-source fallback).
   const pcmPlayerRef = useRef<VoicePcmPlayer | null>(null)
-  const pcmBlockedQueueRef = useRef<Array<{ pcm: Int16Array; sampleRate: number }>>([])
+  const pcmBlockedQueueRef = useRef<Array<{ pcm: Int16Array; sampleRate: number; replyId?: number }>>([])
   // One decoder per reply stream, so a sample split across two messages survives.
   const pcmDecoderRef = useRef(createPcm16StreamDecoder())
   const assistantTextRef = useRef("")
@@ -390,6 +390,9 @@ export function useVoiceDuplexSession(options: Options) {
   // they belong to; frames of an interrupted reply are dropped by that id,
   // and the time window above only covers servers that send no id.
   const interruptedReplyIdRef = useRef<number | null>(null)
+  const strictAudioGenerationRef = useRef(false)
+  const highestAudioReplyRef = useRef(-1)
+  const generationFaultRef = useRef(false)
   // voice_overlap_duck_v1: the reply is ducked while the server classifies a
   // user turn that overlaps it (speech.duck / speech.unduck).
   const overlapDuckRef = useRef(createOverlapDuckState())
@@ -674,7 +677,8 @@ export function useVoiceDuplexSession(options: Options) {
   )
 
   const enqueuePcm = useCallback(
-    (pcm: Int16Array, sampleRate: number) => {
+    (pcm: Int16Array, sampleRate: number, replyId?: number) => {
+      if (strictAudioGenerationRef.current && (generationFaultRef.current || typeof replyId !== "number" || !Number.isSafeInteger(replyId) || replyId < highestAudioReplyRef.current || replyId <= (interruptedReplyIdRef.current ?? -1))) return
       const ctx = audioCtxRef.current
       if (pcm.length === 0) return
       if (!ctx) {
@@ -698,6 +702,7 @@ export function useVoiceDuplexSession(options: Options) {
         pcmBlockedQueueRef.current.push({
           pcm: new Int16Array(pcm),
           sampleRate: sampleRate || 16000,
+          replyId,
         })
         if (pcmBlockedQueueRef.current.length > 80) {
           pcmBlockedQueueRef.current.splice(0, pcmBlockedQueueRef.current.length - 80)
@@ -717,7 +722,7 @@ export function useVoiceDuplexSession(options: Options) {
         pcmPlayerRef.current = player
       }
       try {
-        player.enqueue(pcm, sampleRate || 16000)
+        player.enqueue(pcm, sampleRate || 16000, replyId)
         if (!browserAudioPlaybackStartedRef.current) {
           emitOutputDiagnostic("playback_started")
           const receivedAt = firstAudioReceivedAtRef.current
@@ -751,6 +756,7 @@ export function useVoiceDuplexSession(options: Options) {
         pcmBlockedQueueRef.current.unshift({
           pcm: new Int16Array(pcm),
           sampleRate: sampleRate || 16000,
+          replyId,
         })
         playbackBlockedRef.current = true
         setPlaybackBlocked(true)
@@ -919,7 +925,7 @@ export function useVoiceDuplexSession(options: Options) {
     emitOutputDiagnostic("playback_recovered")
     const queuedPcm = pcmBlockedQueueRef.current.splice(0)
     for (const chunk of queuedPcm) {
-      enqueuePcm(chunk.pcm, chunk.sampleRate)
+      enqueuePcm(chunk.pcm, chunk.sampleRate, chunk.replyId)
     }
     void playNext()
   }, [emitOutputDiagnostic, enqueuePcm, playNext])
@@ -1754,6 +1760,9 @@ export function useVoiceDuplexSession(options: Options) {
       lastUserFinalRef.current = ""
       // Reply ids restart with every server session.
       interruptedReplyIdRef.current = null
+      strictAudioGenerationRef.current = false
+      highestAudioReplyRef.current = -1
+      generationFaultRef.current = false
       overlapDuckRef.current = createOverlapDuckState()
       playbackTrackerRef.current = createPlaybackProgressTracker()
       playbackReportsEnabledRef.current = false
@@ -1802,6 +1811,7 @@ export function useVoiceDuplexSession(options: Options) {
           }
         }
         if (kind === "session.ready") {
+          strictAudioGenerationRef.current = msg.strict_audio_generation === true
           const cid = typeof msg.conversation_id === "string" ? msg.conversation_id : null
           if (cid) optsRef.current.onConversationId?.(cid)
           playbackReportsEnabledRef.current = msg.playback_grounded_history_v1 === true
@@ -1984,6 +1994,11 @@ export function useVoiceDuplexSession(options: Options) {
           }
           return
         }
+        if (kind === "speech.interrupted" && strictAudioGenerationRef.current && (typeof msg.reply_id !== "number" || !Number.isSafeInteger(msg.reply_id) || msg.reply_id < 0)) {
+          generationFaultRef.current = true
+          stopPcmPlayback()
+          return
+        }
         if (kind === "speech.interrupted" && speechInterruptionKind(msg) === "speech_stop") {
           // "Stop talking, keep working": silence this reply and drop the rest
           // of its audio by reply id, but keep its text. It keeps streaming
@@ -2019,7 +2034,7 @@ export function useVoiceDuplexSession(options: Options) {
           } else {
             dropAudioUntilRef.current = performance.now() + INTERRUPTED_AUDIO_DROP_MS
           }
-          if (agentSpeakingRef.current || pcmPlayerRef.current?.isActive()) {
+          if (strictAudioGenerationRef.current || agentSpeakingRef.current || pcmPlayerRef.current?.isActive()) {
             stopPcmPlayback()
             agentSpeakingRef.current = false
             if (activeRef.current) setPresence("listening")
@@ -2052,6 +2067,14 @@ export function useVoiceDuplexSession(options: Options) {
           // provider frame must not create overlapping speech.
           if (audioFallbackTriggeredRef.current) return
           if (isInterruptedReplyAudio(msg.reply_id)) return
+          const replyId = typeof msg.reply_id === "number" && Number.isSafeInteger(msg.reply_id) && msg.reply_id >= 0 ? msg.reply_id : undefined
+          if (strictAudioGenerationRef.current) {
+            if (generationFaultRef.current || replyId === undefined || replyId < highestAudioReplyRef.current) return
+            if (replyId > highestAudioReplyRef.current) {
+              if (highestAudioReplyRef.current >= 0) stopPcmPlayback()
+              highestAudioReplyRef.current = replyId
+            }
+          }
           // A newer reply never plays ducked.
           if (overlapDuckRef.current.audio(msg.reply_id)) {
             // A newer reply releases the server's previous duck, but must
@@ -2076,7 +2099,7 @@ export function useVoiceDuplexSession(options: Options) {
               Number(msg.sample_rate) || 16000,
             )
           }
-          enqueuePcm(pcm, Number(msg.sample_rate) || 16000)
+          enqueuePcm(pcm, Number(msg.sample_rate) || 16000, strictAudioGenerationRef.current ? replyId : undefined)
         }
       }
 

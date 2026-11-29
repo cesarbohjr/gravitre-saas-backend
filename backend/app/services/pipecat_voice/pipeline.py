@@ -535,6 +535,7 @@ def build_pipecat_voice_task(
         "barge_in": "elevenlabs_interrupt_report",
         "tts_context_cancel": "elevenlabs_close_context_keep_session",
         "media_transport": "websocket_pcm16_json",
+        "strict_audio_generation": strict_generation,
         "webrtc_eval_production": False,
         "speak_v2": False,
         "speak_v2_note": "N/A — live TTS uses the selected ElevenLabs model, not Deepgram Speak v2",
