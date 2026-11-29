@@ -62,7 +62,13 @@ export async function boundedSend(channel,bytes,allowed,{limit=8192,timeoutMs=25
   if(!allowed()||channel.readyState!=='open')return false
   channel.send(bytes);return true
 }
-export function playbackSlot(now,next,duration=.02,horizon=.18){
-  const at=Math.max(now+.005,next)
+export function playbackSlot(now,next,duration=.02,horizon=.18,lead=.005){
+  const at=Math.max(now+lead,next)
   return at+duration-now<=horizon?at:null
+}
+
+// On replacement only, reserve one extra frame plus render-quantum margin.
+// Do not reapply the startup lead to every packet (that would introduce gaps).
+export function generationSlot(now,next,firstReplacement=false){
+  return playbackSlot(now,next,.02,.18,firstReplacement?.045:.005)
 }

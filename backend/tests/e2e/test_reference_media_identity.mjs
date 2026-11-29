@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Receiver,encode,decode,boundedSend,playbackSlot,HEADER} from './reference-media-identity.mjs'
+import {Receiver,encode,decode,boundedSend,playbackSlot,generationSlot,HEADER} from './reference-media-identity.mjs'
 const begin=(generation,session='a')=>({type:'begin',session,generation})
 const pcm=(generation,seq=0,session='a',value=.25)=>({type:'pcm',session,generation,seq,samples:new Float32Array(960).fill(value)})
 test('unknown and foreign media fail closed',()=>{const r=new Receiver('a');assert.equal(r.accept(pcm(1)),false);assert.equal(r.accept(begin(1,'b')),false);assert.equal(r.accept(begin(1)),true);assert.equal(r.accept(pcm(1,0,'b')),false)})
@@ -17,3 +17,6 @@ test('binary stale frames still fail closed',()=>{const r=new Receiver(sid);r.ac
 test('backpressure cancellation prevents send after waiting',async()=>{let active=true,sent=0;const c={readyState:'open',bufferedAmount:8192,send(){sent++}};assert.equal(await boundedSend(c,new ArrayBuffer(1964),()=>active,{wait:async()=>{active=false;c.bufferedAmount=0}}),false);assert.equal(sent,0)})
 test('backpressure drains within cap or times out without send',async()=>{let time=0,sent=0;const c={readyState:'open',bufferedAmount:8192,send(){sent++}};assert.equal(await boundedSend(c,new ArrayBuffer(1964),()=>true,{now:()=>time,timeoutMs:5,wait:async()=>{time+=2}}),false);assert.equal(sent,0);assert.equal(await boundedSend(c,new ArrayBuffer(1964),()=>true,{wait:async()=>{c.bufferedAmount=0}}),true);assert.equal(sent,1)})
 test('playback horizon never schedules beyond cap',()=>{assert.equal(playbackSlot(1,1.2),null);assert.equal(playbackSlot(1,1.1),1.1)})
+
+test('replacement starts with bounded jitter headroom and preserves contiguous scheduling',()=>{const first=generationSlot(1,1,true);assert.equal(first,1.045);assert.equal(generationSlot(1.025,first+.02),first+.02);assert.equal(generationSlot(1.045,first+.04),first+.04)})
+test('replacement pre-roll never expands the scheduling cap',()=>{assert.equal(generationSlot(1,1.17,true),null)})
