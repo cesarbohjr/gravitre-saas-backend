@@ -2,7 +2,7 @@
 
 Two distinct mechanisms, both cancel-and-restart on partial-transcript change:
 
-  1) READ-only cache warming (original, always active on any growing interim
+  1) READ-only cache warming (legacy opt-in at construction, not wired in live sessions; on a growing interim
      partial): warm dialogue settings, tool-retrieval query
      embedding cache, READ knowledge retrieval (never for write-shaped text),
      tool-document embedding cache. Never bypasses CognitiveTurnKernel, never
@@ -119,7 +119,7 @@ def _looks_write_shaped(text: str) -> bool:
 
 
 class SpeculativePrefetchProcessor(FrameProcessor):
-    """Fire-and-forget READ-only warm path on high-confidence interim transcripts."""
+    """Flux generation and separately selectable legacy read-only cache warming."""
 
     def __init__(
         self,
@@ -134,6 +134,7 @@ class SpeculativePrefetchProcessor(FrameProcessor):
         speculative_coordinator: SpeculativeGenerationCoordinator | None = None,
         durable_context_provider: Any | None = None,
         turn_inputs_provider: Any | None = None,
+        interim_cache_warming: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -148,6 +149,7 @@ class SpeculativePrefetchProcessor(FrameProcessor):
         # adoption check.
         self._spec_bounds = resolve_voice_speculative_bounds(app_settings)
         self._revisions_v1 = voice_request_revisions_enabled(app_settings)
+        self._interim_cache_warming = interim_cache_warming
         self._last_partial = ""
         self._task: asyncio.Task[None] | None = None
         # Voice-SLO follow-up (2026-09-05): genuine speculative generation —
@@ -172,9 +174,10 @@ class SpeculativePrefetchProcessor(FrameProcessor):
             text = (frame.text or "").strip()
             if len(text) >= self._min_chars and text != self._last_partial:
                 self._last_partial = text
-                if self._task and not self._task.done():
-                    self._task.cancel()
-                self._task = self.create_task(self._prefetch(text))
+                if self._interim_cache_warming:
+                    if self._task and not self._task.done():
+                        self._task.cancel()
+                    self._task = self.create_task(self._prefetch(text))
                 # The probable-EOT that started a speculative generation run
                 # (if any) was based on stale text — the user kept talking
                 # with materially new content. Cancel now rather than let it

@@ -80,6 +80,13 @@ jobs:
             tests/services/pipecat_voice/test_tts_generation_binding.py \
             tests/services/pipecat_voice/test_phase1_perception.py \
             tests/services/pipecat_voice/test_live_acoustic_retirement.py \
+            tests/services/pipecat_voice/test_live_speculation_consolidation.py \
+            tests/services/pipecat_voice/test_speculative_prefetch.py \
+            tests/services/pipecat_voice/test_speculative_prefetch_generation.py \
+            tests/services/pipecat_voice/test_cognitive_llm_speculative_adoption.py \
+            tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py \
+            tests/services/test_speculative_execution.py \
+            tests/services/test_speculative_brain_side_effects.py \
             tests/services/pipecat_voice/test_pipecat_voice_tts_model_guard.py \
             tests/services/pipecat_voice/test_voice_shared_turn_guardrails.py \
             tests/services/pipecat_voice/test_committed_turn_barrier.py \

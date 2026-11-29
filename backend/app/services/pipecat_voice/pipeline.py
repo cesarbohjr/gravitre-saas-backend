@@ -277,7 +277,8 @@ def build_pipecat_voice_task(
         speculative_coordinator=speculative_coordinator,
         durable_context_provider=llm.speculative_durable_context,
         turn_inputs_provider=llm.shared_turn_inputs,
-    )
+        interim_cache_warming=False,
+    ) if use_flux else None
     from app.services.pipecat_voice.tts_factory import build_live_tts_service
 
     # Opt-in per-agent expressiveness; defaults retain the established
@@ -349,7 +350,8 @@ def build_pipecat_voice_task(
     voice_session.aside_handler = llm.start_explain_aside
     voice_session.resume_handler = llm.resume_paused_reply
     llm._turn_trace = turn_trace
-    speculative.before_run = interrupt_reporter.settle_barge_in
+    if speculative is not None:
+        speculative.before_run = interrupt_reporter.settle_barge_in
 
     # Flux: native EOT — do not stack Silero VAD turn machine alongside it.
     vad = None if use_flux else _optional_silero_vad()
@@ -413,7 +415,7 @@ def build_pipecat_voice_task(
             # echo, held while thinking) are marked so the client keeps the reply.
             TranscriptRelayProcessor(voice_session=voice_session if use_flux else None),
             TextTurnKickProcessor(),
-            speculative,
+            *([speculative] if speculative is not None else []),
             # Speculative eager STT is visible to prefetch, not to the
             # authoritative user-turn aggregator until a final transcript.
             *([CommittedTurnBarrierProcessor(
@@ -535,7 +537,7 @@ def build_pipecat_voice_task(
             "calibration_status": "not_run", "learning_eligible": False,
             "reason": "retired_from_live_pipeline",
         },
-        "speculative_prefetch": "read_only_embed_knowledge_tool_docs",
+        "speculative_prefetch": "disabled_interim_cache_warming" if use_flux else "disabled_non_flux_stt",
         "speculative_generation": "probable_eot_cancelable_adopt_on_match" if use_flux else "disabled_non_flux_stt",
         **stt_info,
         **krisp_meta,
