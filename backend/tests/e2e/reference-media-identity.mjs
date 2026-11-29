@@ -24,3 +24,45 @@ export class Receiver {
   }
   pull(){return this.queue.shift()??null}
 }
+
+// Versioned reference envelope: 32 ASCII hex session bytes, u32 generation,
+// u32 sequence, u16 sample count, u8 type, u8 version; little endian PCM16.
+export const HEADER=44
+export function encode(m){
+  if(!/^[0-9a-f]{32}$/.test(m.session)||!Number.isInteger(m.generation)||m.generation<1||m.generation>0xffffffff)throw Error('identity')
+  const media=m.type==='pcm'
+  if(!media&&m.type!=='begin')throw Error('type')
+  if(media&&(!Number.isInteger(m.seq)||m.seq<0||m.seq>0xffffffff||!(m.samples instanceof Float32Array)||m.samples.length!==960||!m.samples.every(v=>Number.isFinite(v)&&Math.abs(v)<=1)))throw Error('pcm')
+  const out=new ArrayBuffer(HEADER+(media?1920:0)),v=new DataView(out)
+  for(let i=0;i<32;i++)v.setUint8(i,m.session.charCodeAt(i))
+  v.setUint32(32,m.generation,true);v.setUint32(36,media?m.seq:0,true)
+  v.setUint16(40,media?960:0,true);v.setUint8(42,media?2:1);v.setUint8(43,1)
+  if(media)for(let i=0;i<960;i++)v.setInt16(HEADER+2*i,Math.max(-32768,Math.min(32767,Math.round(m.samples[i]*32768))),true)
+  return out
+}
+export function decode(raw){
+  if(!(raw instanceof ArrayBuffer)||raw.byteLength<HEADER)return null
+  const v=new DataView(raw),session=String.fromCharCode(...new Uint8Array(raw,0,32)),generation=v.getUint32(32,true),seq=v.getUint32(36,true),count=v.getUint16(40,true),type=v.getUint8(42)
+  if(!/^[0-9a-f]{32}$/.test(session)||!generation||v.getUint8(43)!==1)return null
+  if(type===1&&count===0&&seq===0&&raw.byteLength===HEADER)return {type:'begin',session,generation}
+  if(type!==2||count!==960||raw.byteLength!==HEADER+1920)return null
+  const samples=new Float32Array(count)
+  for(let i=0;i<count;i++)samples[i]=v.getInt16(HEADER+2*i,true)/32768
+  return {type:'pcm',session,generation,seq,samples}
+}
+// Never enqueue more than the byte budget. Cancellation is checked after
+// every asynchronous wait and immediately before send.
+export async function boundedSend(channel,bytes,allowed,{limit=8192,timeoutMs=250,wait=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>performance.now()}={}){
+  if(bytes.byteLength>limit)return false
+  const deadline=now()+timeoutMs
+  while(channel.bufferedAmount+bytes.byteLength>limit){
+    if(!allowed()||channel.readyState!=='open'||now()>=deadline)return false
+    await wait(2)
+  }
+  if(!allowed()||channel.readyState!=='open')return false
+  channel.send(bytes);return true
+}
+export function playbackSlot(now,next,duration=.02,horizon=.18){
+  const at=Math.max(now+.005,next)
+  return at+duration-now<=horizon?at:null
+}
