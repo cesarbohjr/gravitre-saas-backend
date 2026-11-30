@@ -8,11 +8,11 @@ const diagnostics=readFileSync(new URL('./reference-codec-diagnostics.mjs',impor
 const browser=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']})
 const trials=[]
 try{
- for(let repeat=1;repeat<=3;repeat++)for(const mode of modes.filter(m=>m.codec==='opus'))for(const fence of [true]){
+ for(let repeat=1;repeat<=3;repeat++)for(const mode of modes.filter(m=>m.codec==='opus'))for(const fence of [true])for(const scenario of ['pre-audible','audible']){
  const page=await browser.newPage()
  try{
  await page.goto('http://127.0.0.1:8797/')
- const result=await page.evaluate(async({source,base,diagnostics,lifecycle,identity,mode,fence})=>{
+ const result=await page.evaluate(async({source,base,diagnostics,lifecycle,identity,mode,fence,scenario})=>{
  const {DecoderIdentity}=await import(URL.createObjectURL(new Blob([identity],{type:'text/javascript'})))
  const {OpusOutputLedger,generationAccounting}=await import(URL.createObjectURL(new Blob([lifecycle],{type:'text/javascript'})))
  const {summarizePackets,selectRTCStats}=await import(URL.createObjectURL(new Blob([diagnostics],{type:'text/javascript'})))
@@ -75,15 +75,15 @@ try{
  if(seq===own.count-1){await flushPromise;if(own.error)throw Error(own.error)}
  }return wrap(session,g,seq,payload,mode.codec)}
  const send=async(g,seq,raw=null)=>{const encodeStart=performance.now(),bytes=raw??await packet(g,seq),started=performance.now(),encodeMs=raw===null?started-encodeStart:null;const ok=await boundedSend(media,bytes,()=>raw!==null||active===g,{limit:8192});maxBuffered=Math.max(maxBuffered,media.bufferedAmount);payloadBytes+=bytes.byteLength;trace.push({g,seq,encodeMs,waitMs:performance.now()-started,sentAt:performance.now(),bytes:bytes.byteLength,ok});if(!ok)throw Error('backpressure or cancellation');return true}
- await snapshot('connected');firstAt=ctx.currentTime;await begin(1);await paceMedia({count:12,allowed:()=>active===1,send:i=>send(1,i)});await until(()=>oldEnd>0)
+ await snapshot('connected');firstAt=ctx.currentTime;await begin(1);await paceMedia({count:12,allowed:()=>active===1,send:i=>send(1,i)});await until(()=>oldEnd>0);if(scenario==='audible')await until(()=>rendered.some(x=>x.oldEnergy>.015&&x.oldEnergy>2*x.newEnergy))
  const late=await packet(1,12);await snapshot('before-cut');cutAt=ctx.currentTime;if(fence)stop();active=2;retireEncoder();await send(1,12,late);await wait(30);await begin(2)
  await paceMedia({count:100,allowed:()=>active===2,send:i=>send(2,i)});await wait(600);await snapshot('end');if(fault)throw Error(fault)
- const old=rendered.filter(x=>x.oldEnergy>.015&&x.oldEnergy>2*x.newEnergy),fresh=rendered.filter(x=>x.newEnergy>.015&&x.newEnergy>2*x.oldEnergy);if(!old.length||!fresh.length)throw Error('missing rendered audio')
- return {accepted,missing,stale,oldAfterCut,maxBuffered,maxHorizon,...evidence(),firstAudioMs:old[0].startMs-firstAt*1000,residualMs:Math.max(0,old.at(-1).endMs-cutAt*1000),secondAudioMs:fresh[0].startMs-cutAt*1000,secondGapMs:Math.max(0,...fresh.slice(1).map((x,i)=>x.startMs-fresh[i].endMs)),renderedSpanMs:fresh.at(-1).endMs-fresh[0].startMs,oldAfterNew:rendered.some(x=>x.startMs>=fresh[0].startMs&&x.oldEnergy>.015),rendered}
+ const old=rendered.filter(x=>x.oldEnergy>.015&&x.oldEnergy>2*x.newEnergy),fresh=rendered.filter(x=>x.newEnergy>.015&&x.newEnergy>2*x.oldEnergy);if(!fresh.length)throw Error('missing replacement rendered audio');if(scenario==='audible'&&!old.some(x=>x.endMs<=cutAt*1000))throw Error('missing pre-cut original rendered audio')
+ return {accepted,missing,stale,oldAfterCut,maxBuffered,maxHorizon,...evidence(),firstAudioMs:old.length?old[0].startMs-firstAt*1000:null,residualMs:old.length?Math.max(0,old.at(-1).endMs-cutAt*1000):null,preCutOriginalWindows:old.filter(x=>x.endMs<=cutAt*1000).length,scenarioObserved:old.some(x=>x.endMs<=cutAt*1000)?'audible':'pre-audible',secondAudioMs:fresh[0].startMs-cutAt*1000,secondGapMs:Math.max(0,...fresh.slice(1).map((x,i)=>x.startMs-fresh[i].endMs)),renderedSpanMs:fresh.at(-1).endMs-fresh[0].startMs,oldAfterNew:rendered.some(x=>x.startMs>=fresh[0].startMs&&x.oldEnergy>.015),rendered}
  }catch(e){await snapshot('failure');return {error:String(e),accepted,missing,stale,maxBuffered,maxHorizon,...evidence(),oldWindows:rendered.filter(x=>x.oldEnergy>.015&&x.oldEnergy>2*x.newEnergy).length,freshWindows:rendered.filter(x=>x.newEnergy>.015&&x.newEnergy>2*x.oldEnergy).length}}finally{clearInterval(timer);stop();retireEncoder();ctl.close();media.close();a.close();b.close();await ctx.close()}
- },{source,base,diagnostics,lifecycle,identity,mode,fence});trials.push({repeat,mode:mode.id,fence,...result})
- }catch(e){trials.push({repeat,mode:mode.id,fence,error:String(e)})}finally{await page.close()}
+ },{source,base,diagnostics,lifecycle,identity,mode,fence,scenario});trials.push({repeat,mode:mode.id,fence,scenario,...result})
+ }catch(e){trials.push({repeat,mode:mode.id,fence,scenario,error:String(e)})}finally{await page.close()}
  }
  writeFileSync(process.env.REFERENCE_OUTPUT||'high-delay.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile:'delay-200',promotionEligible:false,diagnosticOnly:true,trials},null,2))
- if(trials.length!==6||trials.some(t=>!Array.isArray(t.rendered)||!Array.isArray(t.nodeTrace)||!Array.isArray(t.cutTrace)))process.exitCode=1
+ if(trials.length!==12||trials.some(t=>!Array.isArray(t.rendered)||!Array.isArray(t.nodeTrace)||!Array.isArray(t.cutTrace)))process.exitCode=1
 }finally{await browser.close()}
