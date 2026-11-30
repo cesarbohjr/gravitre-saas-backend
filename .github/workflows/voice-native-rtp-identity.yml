@@ -5,6 +5,7 @@ on:
     paths:
       - 'backend/tests/e2e/native-rtp-identity*'
       - 'backend/tests/e2e/native_rtp_identity.py'
+      - 'backend/tests/e2e/native-rtp-constraints.txt'
       - 'backend/tests/e2e/rtp_provenance_ledger.py'
       - 'backend/tests/e2e/test_rtp_provenance_ledger.py'
       - 'backend/tests/e2e/run_native_rtp_identity.mjs'
@@ -30,7 +31,7 @@ jobs:
           node-version: 22
       - run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m pip install -r backend/requirements-voice-reference.txt
+          python -m pip install -r backend/requirements-voice-reference.txt -c backend/tests/e2e/native-rtp-constraints.txt
           python -m pip freeze > native-rtp-dependencies.txt
           cd backend
           python -m unittest tests.e2e.test_rtp_provenance_ledger -v

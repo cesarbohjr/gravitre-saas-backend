@@ -1,6 +1,7 @@
+self.postMessage({stage:'worker-loaded',secureContext:self.isSecureContext,cryptoSubtle:!!self.crypto?.subtle});
 // Passive encoded transform; never drops, relabels, or changes encoded bytes.
 self.onrtctransform=({transformer})=>{
- let count=0;
+ self.postMessage({stage:'transform-started'});let count=0;
  const pipe=new TransformStream({async transform(frame,controller){
   const meta=frame.getMetadata(), bytes=frame.data.slice(0);
   // Forward immediately; hash a copy off the forwarding path.

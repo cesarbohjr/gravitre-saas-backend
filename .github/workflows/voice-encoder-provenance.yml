@@ -1,0 +1,34 @@
+name: Voice isolated encoder provenance
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+    paths:
+      - 'backend/tests/e2e/encoder_provenance_experiment.py'
+      - 'backend/tests/e2e/native-rtp-constraints.txt'
+      - 'backend/tests/e2e/rtp_provenance_ledger.py'
+      - '.github/workflows/voice-encoder-provenance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  encoder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m pip install -r backend/tests/e2e/native-rtp-constraints.txt
+          python -m pip freeze > encoder-dependencies.txt
+          cd backend
+          ENCODER_OUTPUT=../encoder-provenance.json python -m tests.e2e.encoder_provenance_experiment
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encoder-provenance-${{ github.sha }}
+          path: |
+            encoder-provenance.json
+            encoder-dependencies.txt

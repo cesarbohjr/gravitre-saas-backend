@@ -33,7 +33,7 @@ class Source(MediaStreamTrack):
         pts = self.pts
         self.pts += 960
         self.state["ledger"].source(generation, pts, 960)
-        self.state["source"].append(dict(generation=generation, pts=pts, count=960))
+        self.state["source"].append(dict(generation=generation, pts=pts, count=960, sampleRate=48000, timeBase='1/48000'))
         frame = AudioFrame(format="s16", layout="mono", samples=960)
         frame.planes[0].update(struct.pack("<960h", *(int(4000*math.sin(2*math.pi*440*(pts+i)/48000)) for i in range(960))))
         frame.sample_rate = 48000
@@ -56,9 +56,12 @@ async def offer(body: dict):
         await old["pc"].close()
     sessions.clear()
     pc = RTCPeerConnection()
-    state = dict(pc=pc, generation=1, ledger=Ledger(), source=[], encoded=[], packets=[], cuts=[], errors=[])
+    state = dict(pc=pc, generation=1, ledger=Ledger(), source=[], encoded=[], packets=[], cuts=[], errors=[], states=[])
     token = body["session"]
     sessions[token] = state
+    @pc.on('connectionstatechange')
+    async def state_change():
+        state['states'].append(dict(connection=pc.connectionState, ice=pc.iceConnectionState, signaling=pc.signalingState, at=time.monotonic()))
     source = Source(state)
     sender = pc.addTrack(source)
     # Observe the real private encoder boundary. Unsupported SDK versions fail
@@ -70,7 +73,11 @@ async def offer(body: dict):
         raise RuntimeError("unsupported aiortc instrumentation contract")
     pending = []
     async def next_encoded(codec):
-        encoded = await original_next(codec)
+        try:
+            encoded = await original_next(codec)
+        except Exception as exc:
+            state['errors'].append('encoder: '+repr(exc))
+            raise
         if encoded is not None:
             # aiortc's encoded timestamp is encoder-relative, not a source PTS
             # proof. Record candidate interval but never certify it here.
@@ -119,4 +126,4 @@ async def cut(token: str):
 @app.get("/evidence/{token}")
 async def evidence(token: str):
     state=sessions[token]
-    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors")})
+    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states")})
