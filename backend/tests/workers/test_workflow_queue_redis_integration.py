@@ -222,28 +222,30 @@ async def test_lease_loss_fences_new_provider_writes():
             await asyncio.to_thread(wq.assert_current_workflow_claim_live)
 
 
-def _dec011_replica(pipe, url, sock, port):
+def _dec011_replica(pipe, url, sock, port, erasure=False):
     """Independent process using actual cache and lifecycle, SQL-only fixture adapter."""
     import asyncio
     import psycopg
     from types import SimpleNamespace
     from unittest.mock import patch
     from psycopg.rows import dict_row
-    from app.services import cache_service, tier0_cache, memory_lifecycle_service
+    from app.services import cache_service, tier0_cache, memory_lifecycle_service, agent_memory_service
 
     settings = SimpleNamespace(redis_url=url, memory_source_lineage_enabled=False)
     cache = cache_service.CacheService(settings)
 
     class Query:
-        def __init__(self):
+        def __init__(self, table):
+            self.table = table
             self.filters = {}
             self.payload = None
+            self.deleting = False
 
         def select(self, *_):
             return self
 
         def eq(self, key, value):
-            assert key in {"id", "org_id"}
+            assert key in {"id", "org_id", "agent_id"}
             self.filters[key] = value
             return self
 
@@ -254,8 +256,25 @@ def _dec011_replica(pipe, url, sock, port):
             self.payload = payload
             return self
 
+        def delete(self):
+            self.deleting = True
+            return self
+
         def execute(self):
-            assert set(self.filters) == {"id", "org_id"}
+            if self.table == "agents":
+                assert erasure and set(self.filters) == {"id", "org_id"} and not self.deleting
+                with psycopg.connect(host=sock, port=port, user="postgres", dbname="postgres", row_factory=dict_row) as conn:
+                    return SimpleNamespace(data=conn.execute(
+                        "SELECT * FROM agents WHERE id=%s AND org_id=%s",
+                        (self.filters["id"], self.filters["org_id"])).fetchall())
+            if erasure and "agent_id" in self.filters:
+                assert set(self.filters) == {"id", "org_id", "agent_id"}
+                args = (self.filters["id"], self.filters["org_id"], self.filters["agent_id"])
+                with psycopg.connect(host=sock, port=port, user="postgres", dbname="postgres", row_factory=dict_row) as conn:
+                    statement = ("DELETE FROM agent_memories WHERE id=%s AND org_id=%s AND agent_id=%s RETURNING *"
+                                 if self.deleting else "SELECT * FROM agent_memories WHERE id=%s AND org_id=%s AND agent_id=%s")
+                    return SimpleNamespace(data=conn.execute(statement, args).fetchall())
+            assert not self.deleting and set(self.filters) == {"id", "org_id"}
             args = (self.filters["id"], self.filters["org_id"])
             with psycopg.connect(host=sock, port=port, user="postgres",
                                  dbname="postgres", row_factory=dict_row) as conn:
@@ -284,12 +303,29 @@ def _dec011_replica(pipe, url, sock, port):
             return RPC()
 
         def table(self, name):
-            assert name == "agent_memories"
-            return Query()
+            assert name in ({"agent_memories", "agents"} if erasure else {"agent_memories"})
+            return Query(name)
 
     captured = {}
     async def run(op, org):
         query = "Explain the synthetic support policy"
+        marker = ("DEC011-ERASURE-CANARY-" + org) if erasure else "synthetic-old-policy"
+        if op == "local_count":
+            return sum(marker in value[1] for value in cache_service._MEMORY.values())
+        if op == "seed_local":
+            assert erasure
+            await tier0_cache.set_tier0_answer(settings, org_id=org, query=query,
+                answer=marker, source_document_ids=[], client=DB())
+            return True
+        if op in {"delete", "protected_delete"}:
+            assert erasure
+            from fastapi import HTTPException
+            try:
+                agent_memory_service.delete_agent_memory(DB(), org, "fixture-agent",
+                    "fixture-protected" if op == "protected_delete" else "fixture-memory")
+                return 200
+            except HTTPException as exc:
+                return exc.status_code
         if op == "capture":
             captured[org] = await tier0_cache.capture_tier0_epoch(settings, org, client=DB())
             return captured[org] is not None
@@ -299,7 +335,7 @@ def _dec011_replica(pipe, url, sock, port):
             return True
         if op == "seed":
             await tier0_cache.set_tier0_answer(settings, org_id=org, query=query,
-                answer="synthetic-old-policy", source_document_ids=[], client=DB())
+                answer=marker, source_document_ids=[], client=DB())
             return True
         if op == "read":
             result = await tier0_cache.get_tier0_answer(settings, org_id=org, query=query, client=DB())
@@ -438,6 +474,199 @@ def test_dec011_durable_generation_rejects_stale_answer_after_redis_outage(tmp_p
             if worker.is_alive():
                 worker.terminate()
                 worker.join(5)
+            pipe.close()
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+
+
+def test_dec011_physical_payload_retention_diagnostic(tmp_path):
+    """Diagnostic, not erasure certification: retain known copies for readback.
+
+    Uses the actual editable-memory deletion service and durable migration.
+    Fixture history mirrors the production ON DELETE CASCADE relationship;
+    no claim about complete production schema, WAL, backups or disk sanitization.
+    """
+    import hashlib
+    import multiprocessing as mp
+    import shutil
+    import socket
+    import subprocess
+    import time
+    from pathlib import Path
+    import redis
+    from tests.db.pg_harness import PG_BIN, pg_cluster, MIGRATIONS
+
+    if PG_BIN is None or not shutil.which("redis-server"):
+        if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
+            pytest.fail("Physical diagnostic requires disposable PostgreSQL and Redis")
+        pytest.skip("Physical diagnostic requires disposable PostgreSQL and Redis")
+    target = "00000000-0000-4000-8000-000000000021"
+    other = "00000000-0000-4000-8000-000000000022"
+    marker = "DEC011-ERASURE-CANARY-" + target
+    control = "DEC011-ERASURE-CANARY-" + other
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    url = f"redis://127.0.0.1:{port}/0"
+    snapshot = tmp_path / "erasure.rdb"
+
+    def start():
+        return subprocess.Popen(
+            ["redis-server", "--bind", "127.0.0.1", "--port", str(port),
+             "--save", "", "--appendonly", "no", "--rdbcompression", "no",
+             "--dir", str(tmp_path), "--dbfilename", snapshot.name],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def ready(server, probe):
+        for _ in range(100):
+            assert server.poll() is None
+            try:
+                if probe.ping():
+                    return
+            except redis.RedisError:
+                time.sleep(.05)
+        pytest.fail("Private erasure Redis did not start")
+
+    server = start()
+    processes = []
+    try:
+        with redis.Redis.from_url(url, socket_timeout=.2, socket_connect_timeout=.2) as probe:
+            ready(server, probe)
+            with pg_cluster(f"""
+                CREATE TABLE agents (id text, org_id uuid, PRIMARY KEY(id,org_id));
+                CREATE TABLE agent_memories (
+                    id text, org_id uuid, agent_id text, content text, editable boolean,
+                    is_active boolean, is_current boolean, valid_until timestamptz,
+                    updated_at timestamptz, PRIMARY KEY(id,org_id));
+                CREATE TABLE agent_memory_history (
+                    memory_id text, org_id uuid, content text,
+                    FOREIGN KEY(memory_id,org_id) REFERENCES agent_memories(id,org_id) ON DELETE CASCADE);
+                INSERT INTO agents VALUES ('fixture-agent','{target}'),('fixture-agent','{other}');
+                INSERT INTO agent_memories VALUES
+                    ('fixture-memory','{target}','fixture-agent','{marker}',true,true,true,NULL,now()),
+                    ('fixture-memory','{other}','fixture-agent','{control}',true,true,true,NULL,now()),
+                    ('fixture-protected','{target}','fixture-agent','protected-control',false,true,true,NULL,now());
+                INSERT INTO agent_memory_history VALUES
+                    ('fixture-memory','{target}','{marker}'),('fixture-memory','{other}','{control}');
+            """, "CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;",
+                (MIGRATIONS / "20261130180000_dec011_memory_generation.sql").read_text()) as pg:
+                ctx = mp.get_context("spawn")
+
+                def spawn():
+                    parent, child = ctx.Pipe()
+                    worker = ctx.Process(target=_dec011_replica,
+                        args=(child, url, str(pg.sock), pg.port, True))
+                    worker.start()
+                    child.close()
+                    processes.append((worker, parent))
+                    return len(processes)-1
+
+                def ask(index, op, org):
+                    worker, pipe = processes[index]
+                    pipe.send((op, org))
+                    assert pipe.poll(45), f"Replica {worker.pid} timed out: {op}"
+                    status, result = pipe.recv()
+                    assert status == "ok", result
+                    return result
+
+                def raw_count(value):
+                    return sum(value.encode() in (probe.get(key) or b"")
+                               for key in probe.scan_iter("gie:tier0_answer:*"))
+
+                def sql_count(table, org, value):
+                    assert table in {"agent_memories", "agent_memory_history"}
+                    return int(pg.value(f"SELECT count(*) FROM {table} WHERE org_id='{org}' AND content='{value}'"))
+
+                first, second = spawn(), spawn()
+                assert processes[first][0].pid != processes[second][0].pid
+                for org, value in ((target, marker), (other, control)):
+                    assert ask(first, "seed", org)
+                    assert ask(second, "read", org) == value
+                    assert raw_count(value) == 1
+                    assert sql_count("agent_memories", org, value) == 1
+                    assert sql_count("agent_memory_history", org, value) == 1
+
+                assert ask(first, "protected_delete", target) == 403
+                assert pg.value(f"SELECT count(*) FROM agent_memories WHERE org_id='{target}' AND id='fixture-protected'") == "1"
+                assert probe.save()
+                snapshot_before = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+                assert marker.encode() in snapshot.read_bytes()
+                assert control.encode() in snapshot.read_bytes()
+                server.terminate()
+                server.wait(timeout=10)
+                with pytest.raises(redis.RedisError):
+                    probe.ping()
+
+                # Force actual process-local fallback copies before deletion.
+                for index in (first, second):
+                    assert ask(index, "seed_local", target)
+                    assert ask(index, "local_count", target) == 1
+                assert ask(first, "delete", target) == 200
+                assert sql_count("agent_memories", target, marker) == 0
+                assert sql_count("agent_memory_history", target, marker) == 0
+                assert sql_count("agent_memories", other, control) == 1
+                assert sql_count("agent_memory_history", other, control) == 1
+                local_after_delete = [ask(i, "local_count", target) for i in (first, second)]
+                assert local_after_delete == [1, 1]
+                assert ask(second, "read", target) is None
+
+                server = start()
+                ready(server, probe)
+                redis_after_restart = raw_count(marker)
+                assert redis_after_restart == 1
+                assert raw_count(control) == 1
+                assert ask(second, "read", target) is None
+                assert ask(second, "read", other) == control
+                assert hashlib.sha256(snapshot.read_bytes()).hexdigest() == snapshot_before
+                assert marker.encode() in snapshot.read_bytes()
+
+                # Shut down the second replica and start a fresh OS process.
+                old_worker, old_pipe = processes[second]
+                old_pipe.send(("stop", ""))
+                old_worker.join(10)
+                assert old_worker.exitcode == 0
+                replacement = spawn()
+                assert ask(replacement, "local_count", target) == 0
+                assert ask(replacement, "read", target) is None
+                assert ask(replacement, "read", other) == control
+                assert raw_count(marker) == 1
+
+                report = {
+                    "finding": "DEC-011", "classification": "PHYSICAL_RETENTION_DIAGNOSTIC_ONLY",
+                    "target_marker_sha256": hashlib.sha256(marker.encode()).hexdigest(),
+                    "authorized_editable_delete": True, "protected_delete_denied": True,
+                    "target_sql_rows_after_delete": 0, "target_fixture_history_rows_after_delete": 0,
+                    "local_payloads_after_delete": local_after_delete,
+                    "redis_payloads_after_recovery": redis_after_restart,
+                    "snapshot_retains_marker": True, "snapshot_unchanged": True,
+                    "replacement_process_local_payloads": 0,
+                    "target_logical_reads_after_delete_and_restart": 0,
+                    "other_tenant_preserved": True,
+                    "certifies_physical_erasure": False, "certifies_whole_finding": False,
+                    "limitations": ["narrow SQL fixture adapter; no deployed route authorization proof",
+                                    "history fixture cascade only", "no PostgreSQL WAL/MVCC or backup sanitization proof",
+                                    "no embeddings or other derived memory stores tested"],
+                }
+                print(json.dumps(report, sort_keys=True))
+                # Existing QA04 artifact root; no extra workflow or live credentials.
+                evidence_root = Path("../autonomous-write-evidence")
+                if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
+                    assert evidence_root.is_dir()
+                    (evidence_root / "dec011-physical-retention.json").write_text(
+                        json.dumps(report, sort_keys=True, indent=2) + "\n")
+    finally:
+        for worker, pipe in processes:
+            if worker.is_alive():
+                pipe.send(("stop", ""))
+                worker.join(5)
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join(5)
             pipe.close()
         if server.poll() is None:
             server.terminate()
