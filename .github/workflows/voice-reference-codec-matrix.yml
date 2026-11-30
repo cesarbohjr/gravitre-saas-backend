@@ -11,7 +11,52 @@ on:
 permissions:
   contents: read
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GRAVITRE_REFERENCE_LIVE: "0"
+      REFERENCE_CODEC_MATRIX: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify exact source and deterministic contracts
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --test backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/test_reference_network_matrix.mjs backend/tests/e2e/test_reference_codec_contract.mjs backend/tests/e2e/test_reference_codec_diagnostics.mjs backend/tests/e2e/test_reference_opus_lifecycle.mjs
+      - name: Install browser dependencies
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+          sudo apt-get update -q
+          sudo apt-get install -y iproute2
+      - name: Run clean-network browser preflight
+        run: |
+          mkdir -p reference-codec-preflight
+          mkdir -p /tmp/reference-network-fixture
+          cp backend/tests/e2e/reference-measurement-worklet.js /tmp/reference-network-fixture/reference-worklet.js
+          printf '<!doctype html><title>Isolated media test</title>' > /tmp/reference-network-fixture/index.html
+          python3 -m http.server 8797 --bind 127.0.0.1 --directory /tmp/reference-network-fixture > /tmp/reference-network-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 20); do if curl -fsS http://127.0.0.1:8797/ >/dev/null; then break; fi; sleep 1; done
+          curl -fsS http://127.0.0.1:8797/reference-worklet.js >/dev/null
+          status=0
+          REFERENCE_OUTPUT=reference-codec-preflight/smoke.json node backend/tests/e2e/run_reference_codec_matrix.mjs || status=$?
+          echo "Matrix screening exit: $status"
+          node --input-type=module -e 'import fs from "node:fs"; const x=JSON.parse(fs.readFileSync("reference-codec-preflight/smoke.json")); if(x.sourceSha!==process.env.GITHUB_SHA || x.trials.length!==24) throw Error("incomplete or mismatched preflight"); for(const mode of ["pcm-ordered","pcm-deadline","opus-ordered","opus-deadline"]){const rows=x.trials.filter(t=>t.mode===mode); if(rows.length!==6) throw Error("missing mode "+mode); console.log(JSON.stringify({mode,completed:rows.filter(t=>!t.error).length,errors:rows.filter(t=>t.error).map(t=>t.error)})); if(rows.some(t=>t.error || !Number.isFinite(t.secondAudioMs) || t.accepted!==100)) process.exitCode=1;}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reference-codec-preflight-${{ github.sha }}
+          path: reference-codec-preflight/
+          if-no-files-found: error
   network:
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
@@ -34,25 +79,16 @@ jobs:
           npx playwright install --with-deps chromium
           sudo apt-get update -q
           sudo apt-get install -y iproute2
-      - name: Serve isolated measurement fixture and run matrix
+      - name: Run network matrix
         run: |
-          python3 -m http.server 8797 --bind 127.0.0.1 --directory backend/tests/e2e > /tmp/reference-network-http.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid" || true' EXIT
-          # Existing runner expects the FastAPI measurement URL; serve exact
-          # worklet bytes under the same URL using a temporary fixture directory.
-          kill "$pid"
           mkdir -p /tmp/reference-network-fixture
           cp backend/tests/e2e/reference-measurement-worklet.js /tmp/reference-network-fixture/reference-worklet.js
           printf '<!doctype html><title>Isolated media test</title>' > /tmp/reference-network-fixture/index.html
           python3 -m http.server 8797 --bind 127.0.0.1 --directory /tmp/reference-network-fixture > /tmp/reference-network-http.log 2>&1 &
           pid=$!
-          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8797/ >/dev/null && break; sleep 1; done
-          # Fail fast on fixture-level exceptions before spending the full matrix budget.
-          REFERENCE_OUTPUT=/tmp/codec-smoke.json node backend/tests/e2e/run_reference_codec_matrix.mjs || true
-          mkdir -p reference-codec-evidence
-          cp /tmp/codec-smoke.json reference-codec-evidence/smoke.json
-          node --input-type=module -e 'import fs from "node:fs"; const x=JSON.parse(fs.readFileSync("/tmp/codec-smoke.json")); if(x.trials.length!==24 || x.trials.some(t=>/ReferenceError|SyntaxError/.test(t.error||""))) process.exit(1)'
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 20); do if curl -fsS http://127.0.0.1:8797/ >/dev/null; then break; fi; sleep 1; done
+          curl -fsS http://127.0.0.1:8797/reference-worklet.js >/dev/null
           node backend/tests/e2e/run_reference_network_matrix.mjs
       - uses: actions/upload-artifact@v4
         if: always()
