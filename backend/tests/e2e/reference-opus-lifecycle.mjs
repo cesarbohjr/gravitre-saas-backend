@@ -12,9 +12,10 @@ export class OpusOutputLedger {
   // Chromium emitted a single terminal callback one microsecond before the
   // nominal boundary (259999 for 13 frames, zero initial offset). Only the
   // observed terminal shape and the existing negative-offset shape qualify.
-  // Never round speech timestamps or enqueue this extra callback.
+  // The exact terminal boundary was also observed after 100 submitted frames.
+  // Never enqueue this extra callback.
   const terminal=this.offset+this.count*20000
-  const terminalShape=this.offset===0?timestamp===terminal-1:this.offset<0&&timestamp===terminal
+  const terminalShape=this.offset===0?(timestamp===terminal-1||timestamp===terminal):this.offset<0&&timestamp===terminal
   if(terminalShape&&this.flushing&&this.submitted===this.count&&this.next+this.ready.size===this.count&&!this.padding){this.padding++;return false}
   const delta=timestamp-this.offset
   // Zero-offset Chromium can report the immediately preceding microsecond.
