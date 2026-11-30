@@ -1,0 +1,33 @@
+name: Voice Opus paired decoder diagnostic
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+    paths:
+      - 'backend/tests/e2e/opus_paired_decoder_diagnostic.mjs'
+      - '.github/workflows/voice-opus-paired-decoder.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --check backend/tests/e2e/opus_paired_decoder_diagnostic.mjs
+          npm install
+          npx playwright install --with-deps chromium
+      - run: node backend/tests/e2e/opus_paired_decoder_diagnostic.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opus-paired-decoder-${{ github.sha }}
+          path: opus-paired-evidence/
+          if-no-files-found: error
