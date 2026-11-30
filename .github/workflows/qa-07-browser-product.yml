@@ -1,0 +1,26 @@
+# Registration-only default-branch entry point for PR #611.
+# GitHub dispatch loads the selected ref's workflow definition.
+# This stub intentionally runs no candidate code and uses no environment/secrets.
+# Select feat/master-qa-tranche27-orchestration, not main.
+name: QA 07-browser-product
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Isolated acceptance source (select the PR 611 branch)
+        required: true
+        type: choice
+        options:
+          - navigation-e2e
+        default: navigation-e2e
+permissions:
+  contents: read
+jobs:
+  registration-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Refuse execution of the registration stub
+        run: |
+          echo "::error::Registration only. Select the reviewed PR 611 branch and verify its expected SHA before dispatch."
+          exit 1
