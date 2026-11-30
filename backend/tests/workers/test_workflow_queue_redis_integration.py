@@ -636,8 +636,11 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                 assert local_after_delete == [1, 1]
                 assert ask(second, "read", target) is None
                 if cleanup:
+                    deletion_observed_at = time.perf_counter()
                     assert pg.value("SELECT count(*) FROM memory_cache_erasure_obligations") == "1"
+                    outage_started = time.perf_counter()
                     assert ask(first, "sweep", target) == "retry"
+                    outage_attempt_ms = (time.perf_counter() - outage_started) * 1000
                     assert ask(first, "local_count", target) == 0
                     assert ask(second, "local_count", target) == 1
 
@@ -652,9 +655,13 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                 assert marker.encode() in snapshot.read_bytes()
 
                 if cleanup:
-                    assert ask(second, "sweep", target)["local_removed"] == 1
+                    recovery_started = time.perf_counter()
+                    first_recovery_receipt = ask(second, "sweep", target)
+                    assert first_recovery_receipt["local_removed"] == 1
                     assert ask(second, "local_count", target) == 0
                     assert raw_count(marker) == 0 and raw_count(control) == 1
+                    convergence_ms = (time.perf_counter() - recovery_started) * 1000
+                    deletion_to_convergence_ms = (time.perf_counter() - deletion_observed_at) * 1000
                     # Restore the old snapshot to exercise repeated cleanup on recovery.
                     server.terminate()
                     server.wait(timeout=10)
@@ -691,6 +698,25 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                     assert raw_count(marker) == 0 and raw_count(control) == 1
                     assert ask(first, "read", target) is None
                     assert marker.encode() in snapshot.read_bytes()
+                    # Benchmark repeated empty-target sweeps with a realistic synthetic
+                    # shared-cache population; retain actual timings, not an SLA.
+                    from statistics import median
+                    for i in range(1000):
+                        probe.setex(f"gie:tier0_answer:v2:benchmark-control:{i}", 120, control)
+                    samples = []
+                    for _ in range(30):
+                        started = time.perf_counter()
+                        measured = ask(first, "sweep", target)
+                        samples.append((time.perf_counter() - started) * 1000)
+                        assert measured["redis_removed"] == 0 and measured["obligations"] == 1
+                    assert sum(1 for _ in probe.scan_iter("gie:tier0_answer:v2:benchmark-control:*")) == 1000
+                    ordered = sorted(samples)
+                    timings = {"samples": len(samples), "control_keys": 1000,
+                               "p50_ms": median(samples), "p95_ms": ordered[28],
+                               "max_ms": ordered[-1], "outage_attempt_ms": outage_attempt_ms,
+                               "recovery_to_convergence_ms": convergence_ms,
+                               "deletion_to_convergence_ms": deletion_to_convergence_ms,
+                               "first_recovery_sweep": first_recovery_receipt}
                     if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
                         (Path("../autonomous-write-evidence") / "dec011-cache-erasure.json").write_text(json.dumps({
                             "finding": "DEC-011", "classification": "ACTIVE_CACHE_CLEANUP_ONLY",
@@ -698,8 +724,9 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                             "outage_retry": True, "target_redis_after_sweep": 0,
                             "target_local_after_sweep": 0, "restored_snapshot_replay": True,
                             "other_tenant_preserved": True, "snapshot_retains_marker": True,
+                            "timings": timings,
                             "certifies_physical_erasure": False, "certifies_whole_finding": False
-                        }, indent=2) + "\\n")
+                        }, indent=2) + "\n")
                     return
                 report = {
                     "finding": "DEC-011", "classification": "PHYSICAL_RETENTION_DIAGNOSTIC_ONLY",

@@ -402,6 +402,12 @@ def test_tier0_answer_cached_before_a_revoke_is_not_served(_fresh_cache, monkeyp
     from app.services import tier0_cache
 
     monkeypatch.setattr(tier0_cache, "get_cache_service", lambda settings=None: _fresh_cache._cache)
+    # Explicit durable authority for this isolated source-lineage test.
+    def generation_rpc(name, params):
+        assert name == "read_memory_cache_generation" and params == {"p_org_id": ORG}
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data="initial-v1"))
+    monkeypatch.setattr(tier0_cache, "get_supabase_client",
+                        lambda settings: SimpleNamespace(rpc=generation_rpc))
     asyncio.run(
         tier0_cache.set_tier0_answer(ON, org_id=ORG, query="what is our renewal date", answer="Nov 1", source_document_ids=[])
     )
@@ -414,6 +420,12 @@ def test_tier0_flag_off_keeps_serving(_fresh_cache, monkeypatch):
     from app.services import tier0_cache
 
     monkeypatch.setattr(tier0_cache, "get_cache_service", lambda settings=None: _fresh_cache._cache)
+    # Explicit durable authority for this isolated source-lineage test.
+    def generation_rpc(name, params):
+        assert name == "read_memory_cache_generation" and params == {"p_org_id": ORG}
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data="initial-v1"))
+    monkeypatch.setattr(tier0_cache, "get_supabase_client",
+                        lambda settings: SimpleNamespace(rpc=generation_rpc))
     asyncio.run(
         tier0_cache.set_tier0_answer(OFF, org_id=ORG, query="what is our renewal date", answer="Nov 1", source_document_ids=[])
     )

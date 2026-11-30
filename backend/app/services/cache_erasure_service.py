@@ -16,6 +16,8 @@ PAGE_SIZE = 100
 
 def sweep_cache_erasure_page(client: Any, settings: Any, after: int = 0) -> dict:
     """One bounded ledger page. Cursor advances only after successful local/shared sweep."""
+    from time import perf_counter
+    started = perf_counter()
     rows = client.rpc("list_memory_cache_erasure_obligations",
                       {"p_after": after, "p_limit": PAGE_SIZE}).execute().data
     if not isinstance(rows, list) or len(rows) > PAGE_SIZE:
@@ -31,6 +33,7 @@ def sweep_cache_erasure_page(client: Any, settings: Any, after: int = 0) -> dict
         prefixes.add(tier0_generation_prefix(org, row["retired_generation"]))
     local = evict_retired_local(prefixes)
     removed = 0
+    scanned = 0
     url = (getattr(settings, "redis_url", "") or "").strip()
     if prefixes and url:
         # Dedicated connection: retry even when the shared client cached an
@@ -40,8 +43,11 @@ def sweep_cache_erasure_page(client: Any, settings: Any, after: int = 0) -> dict
                                  socket_connect_timeout=1.0, socket_timeout=1.0) as shared:
             shared.ping()
             for key in shared.scan_iter(match="gie:tier0_answer:v2:*", count=100):
+                scanned += 1
                 if key.startswith(tuple(prefixes)):
                     removed += shared.delete(key)
     return {"next_cursor": cursor if len(rows) == PAGE_SIZE else 0,
             "obligations": len(rows), "local_removed": local, "redis_removed": removed,
-            "shared_configured": bool(url), "certifies_physical_erasure": False}
+            "shared_configured": bool(url), "scanned_keys": scanned,
+            "duration_ms": (perf_counter() - started) * 1000,
+            "certifies_physical_erasure": False}
