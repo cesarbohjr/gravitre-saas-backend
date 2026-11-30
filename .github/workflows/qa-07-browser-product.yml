@@ -113,6 +113,8 @@ jobs:
     timeout-minutes: 40
     steps:
     - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
     - uses: actions/setup-node@v4
       with:
         node-version: 22
@@ -139,9 +141,9 @@ jobs:
         SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         CLICK_AUDIT_EMAIL: conversation-smoke-sa@gravitre.app
-      run: "if [ -z \"$SUPABASE_URL\" ] || [ -z \"$SUPABASE_SERVICE_ROLE_KEY\" ] || [ -z \"$SUPABASE_ANON_KEY\" ]; then\n\
-        \  echo \"Missing Supabase secrets \u2014 skipping live crawl\"\n  echo \"skip=1\" >> \"$GITHUB_OUTPUT\"\n  exit 0\n\
-        fi\npython scripts/auth-session-bootstrap.py\nEMAIL=$(python -c \"import json; print(json.load(open('docs/delivery/_phase4-auth-session.json'))['email'])\"\
+      run: "set -euo pipefail\nif [ -z \"$SUPABASE_URL\" ] || [ -z \"$SUPABASE_SERVICE_ROLE_KEY\" ] || [ -z \"$SUPABASE_ANON_KEY\"\
+        \ ]; then\n  echo \"Authenticated crawl NOT RUN: required Supabase configuration missing\" >&2\n  exit 1\nfi\npython\
+        \ scripts/auth-session-bootstrap.py\nEMAIL=$(python -c \"import json; print(json.load(open('docs/delivery/_phase4-auth-session.json'))['email'])\"\
         )\nPASS=$(python -c \"import json; print(json.load(open('docs/delivery/_phase4-auth-session.json'))['password'])\"\
         )\necho \"email=$EMAIL\" >> \"$GITHUB_OUTPUT\"\necho \"::add-mask::$PASS\"\necho \"password=$PASS\" >> \"$GITHUB_OUTPUT\"\
         \necho \"skip=0\" >> \"$GITHUB_OUTPUT\"\n"
@@ -163,6 +165,9 @@ jobs:
 
           '
         if-no-files-found: ignore
+    environment: production
+    permissions:
+      contents: read
     needs:
     - dispatch_contract
     if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
@@ -455,6 +460,8 @@ jobs:
     timeout-minutes: 45
     steps:
     - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
     - uses: pnpm/action-setup@v4
       with:
         version: 10
@@ -483,16 +490,15 @@ jobs:
     - name: Install Playwright Chromium
       run: npx playwright install --with-deps chromium
     - name: Prepare navigation E2E environment
-      run: "if [ -n \"${{ secrets.SUPABASE_URL }}\" ]; then\n  echo \"E2E_APP_NAV=1\" >> \"$GITHUB_ENV\"\n  echo \"SUPABASE_URL=${{\
-        \ secrets.SUPABASE_URL }}\" >> \"$GITHUB_ENV\"\n  echo \"SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}\" >> \"\
-        $GITHUB_ENV\"\n  echo \"SUPABASE_SERVICE_ROLE_KEY=${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}\" >> \"$GITHUB_ENV\"\n\
-        \  echo \"SUPABASE_JWT_SECRET=${{ secrets.SUPABASE_JWT_SECRET }}\" >> \"$GITHUB_ENV\"\n  echo \"NEXT_PUBLIC_SUPABASE_URL=${{\
-        \ secrets.SUPABASE_URL }}\" >> \"$GITHUB_ENV\"\n  echo \"NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY\
-        \ }}\" >> \"$GITHUB_ENV\"\nelse\n  echo \"E2E_APP_NAV=0\" >> \"$GITHUB_ENV\"\n  echo \"E2E_SKIP_FIXTURE_SEED=1\" >>\
-        \ \"$GITHUB_ENV\"\n  echo \"SUPABASE_URL=https://placeholder.supabase.co\" >> \"$GITHUB_ENV\"\n  echo \"SUPABASE_ANON_KEY=placeholder-anon-key\"\
-        \ >> \"$GITHUB_ENV\"\n  echo \"SUPABASE_SERVICE_ROLE_KEY=placeholder-service-role\" >> \"$GITHUB_ENV\"\n  echo \"\
-        SUPABASE_JWT_SECRET=placeholder-jwt-secret\" >> \"$GITHUB_ENV\"\n  echo \"NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co\"\
-        \ >> \"$GITHUB_ENV\"\n  echo \"NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key\" >> \"$GITHUB_ENV\"\nfi\n"
+      run: 'python scripts/qa07_navigation_environment.py
+
+        '
+      env:
+        E2E_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+        E2E_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY }}
+        E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.E2E_SUPABASE_SERVICE_ROLE_KEY }}
+        E2E_SUPABASE_JWT_SECRET: ${{ secrets.E2E_SUPABASE_JWT_SECRET }}
+        E2E_SUPABASE_ALLOWED_URL: ${{ vars.E2E_SUPABASE_ALLOWED_URL }}
     - name: Run marketing, app sidebar, and ExecutionResult navigation suites
       run: npm run test:navigation
       env:
@@ -513,6 +519,9 @@ jobs:
 
           '
         if-no-files-found: ignore
+    environment: acceptance
+    permissions:
+      contents: read
     needs:
     - dispatch_contract
     if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
