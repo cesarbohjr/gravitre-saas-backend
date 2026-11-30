@@ -72,3 +72,23 @@ export function playbackSlot(now,next,duration=.02,horizon=.18,lead=.005){
 export function generationSlot(now,next,firstReplacement=false){
   return playbackSlot(now,next,.02,.18,firstReplacement?.045:.005)
 }
+
+// Pace against a monotonic deadline, never burst to catch up after a stall.
+// Sender waiting time is included in the next interval, not added to it.
+export function nextMediaDeadline(previous,now,interval=20){
+  if(!Number.isFinite(previous)||!Number.isFinite(now)||!Number.isFinite(interval)||interval<=0)throw Error('invalid pacing clock')
+  return Math.max(previous+interval,now)
+}
+export async function paceMedia({count,send,allowed,now=()=>performance.now(),wait=ms=>new Promise(r=>setTimeout(r,ms)),interval=20}){
+  let due=now()
+  for(let seq=0;seq<count;seq++){
+    if(!allowed())return false
+    const remaining=due-now()
+    if(remaining>0)await wait(remaining)
+    if(!allowed())return false
+    const started=now()
+    if(!await send(seq))return false
+    due=nextMediaDeadline(started,now(),interval)
+  }
+  return true
+}
