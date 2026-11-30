@@ -21,7 +21,7 @@ from supabase import ClientOptions, create_client
 
 from app.services.agent_memory_service import search_department_memories
 from tests.audit_reader_pg_transport import tcp_pg_cluster
-from tests.db.pg_harness import PG_BIN
+from tests.db.pg_harness import PG_BIN, MIGRATIONS
 
 POSTGREST = os.environ.get("GRAVITRE_POSTGREST_BIN")
 pytestmark = pytest.mark.skipif(not POSTGREST or PG_BIN is None,
@@ -70,6 +70,8 @@ def memory_api(monkeypatch):
                 conn.execute("INSERT INTO agent_memories VALUES (%s,%s,%s,%s,%s,%s,'synthetic',90,0,true,%s,%s,%s,%s)",
                              (str(UUID(int=number)),org,AGENT,dept,f"memory-{number}",category,
                               f"2026-01-{number:02}T00:00:00Z",active,current,expiry))
+            conn.execute('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS; GRANT service_role, anon, authenticated TO memory_authenticator;')
+            conn.execute((MIGRATIONS / '20261130180000_dec011_memory_generation.sql').read_text())
             with socket.socket() as reservation:
                 reservation.bind(("127.0.0.1",0));port=reservation.getsockname()[1]
             base=f"http://127.0.0.1:{port}"
@@ -99,7 +101,7 @@ def memory_api(monkeypatch):
                         # Standalone PostgREST has no Supabase /rest/v1 proxy.
                         client.rest_url=base
                         with patch.object(service,"get_embedding",return_value=[0.1]):
-                            yield SimpleNamespace(client=client,conn=conn,requests=requests,root=pg.root)
+                            yield SimpleNamespace(client=client,conn=conn,requests=requests,root=pg.root,base=base,secret=secret,http=http)
                         assert conn.execute("SELECT count(*) FROM agent_memories").fetchone()[0]==10
                 finally:
                     process.terminate()
@@ -145,3 +147,63 @@ async def test_actual_kernel_department_recall_consumes_only_live_fallback_rows(
     assert actual=={str(UUID(int=i)) for i in [1,2,3,4]}
     for i in range(5,11):
         assert f"memory-{i}" not in pack["prompt_section"]
+
+
+def _generation_client(api, role):
+    token = jwt.encode({"role": role, "exp": int(time.time()) + 300},
+                       api.secret, algorithm="HS256")
+    client = create_client(api.base, token, options=ClientOptions(
+        httpx_client=api.http, auto_refresh_token=False, persist_session=False))
+    client.rest_url = api.base
+    return client
+
+
+@pytest.mark.asyncio
+async def test_durable_generation_real_rpc_permissions_and_failure(memory_api, mock_settings):
+    from app.services.tier0_cache import capture_tier0_epoch
+    from postgrest.exceptions import APIError
+
+    service = _generation_client(memory_api, "service_role")
+    params = {"p_org_id": ORG}
+    assert service.rpc("read_memory_cache_generation", params).execute().data == "initial-v1"
+    assert await capture_tier0_epoch(mock_settings, ORG, client=service) is not None
+    for role in ("anon", "authenticated", "memory_reader"):
+        denied = _generation_client(memory_api, role)
+        with pytest.raises(APIError):
+            denied.rpc("read_memory_cache_generation", params).execute()
+        assert await capture_tier0_epoch(mock_settings, ORG, client=denied) is None
+        with pytest.raises(APIError):
+            denied.table("memory_cache_generations").select("*").execute()
+    with pytest.raises(APIError):
+        service.table("memory_cache_generations").insert({"org_id": ORG}).execute()
+
+
+def test_durable_generation_rollback_and_committed_mutations(memory_api):
+    service = _generation_client(memory_api, "service_role")
+    conn = memory_api.conn
+
+    def read(org=ORG):
+        return service.rpc("read_memory_cache_generation", {"p_org_id": org}).execute().data
+
+    initial = read()
+    other = read(OTHER_ORG)
+    # The HTTP reader uses a separate transaction and cannot observe
+    # an uncommitted memory mutation or its generation.
+    conn.execute("BEGIN")
+    try:
+        conn.execute("UPDATE agent_memories SET content='rollback' WHERE id=%s", (str(UUID(int=1)),))
+        assert conn.execute("SELECT generation FROM memory_cache_generations WHERE org_id=%s", (ORG,)).fetchone()
+        assert read() == initial
+    finally:
+        conn.execute("ROLLBACK")
+    assert read() == initial
+    assert conn.execute("SELECT content FROM agent_memories WHERE id=%s", (str(UUID(int=1)),)).fetchone()[0] == "memory-1"
+    conn.execute("UPDATE agent_memories SET content='committed' WHERE id=%s", (str(UUID(int=1)),))
+    changed = read()
+    assert changed != initial
+    assert read(OTHER_ORG) == other
+    conn.execute("UPDATE agent_memories SET usage_count=usage_count+1 WHERE id=%s", (str(UUID(int=1)),))
+    assert read() == changed
+    conn.execute("UPDATE agent_memories SET is_active=false WHERE id=%s", (str(UUID(int=1)),))
+    assert read() not in (initial, changed)
+    assert read(OTHER_ORG) == other
