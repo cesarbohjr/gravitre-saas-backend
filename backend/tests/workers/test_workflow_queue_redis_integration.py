@@ -220,3 +220,203 @@ async def test_lease_loss_fences_new_provider_writes():
             await client.zadd(wq.WORKFLOW_RUN_LEASES, {token: time.time() - 1})
         with pytest.raises(RuntimeError, match="write refused"):
             await asyncio.to_thread(wq.assert_current_workflow_claim_live)
+
+
+def _dec011_replica(pipe, url, sock, port):
+    """Independent process using actual cache and lifecycle, SQL-only fixture adapter."""
+    import asyncio
+    import psycopg
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from psycopg.rows import dict_row
+    from app.services import cache_service, tier0_cache, memory_lifecycle_service
+
+    settings = SimpleNamespace(redis_url=url, memory_source_lineage_enabled=False)
+    cache = cache_service.CacheService(settings)
+
+    class Query:
+        def __init__(self):
+            self.filters = {}
+            self.payload = None
+
+        def select(self, *_):
+            return self
+
+        def eq(self, key, value):
+            assert key in {"id", "org_id"}
+            self.filters[key] = value
+            return self
+
+        def limit(self, *_):
+            return self
+
+        def update(self, payload):
+            self.payload = payload
+            return self
+
+        def execute(self):
+            assert set(self.filters) == {"id", "org_id"}
+            args = (self.filters["id"], self.filters["org_id"])
+            with psycopg.connect(host=sock, port=port, user="postgres",
+                                 dbname="postgres", row_factory=dict_row) as conn:
+                if self.payload is None:
+                    rows = conn.execute(
+                        "SELECT id,org_id,is_active FROM agent_memories WHERE id=%s AND org_id=%s", args
+                    ).fetchall()
+                else:
+                    assert set(self.payload) == {"is_active", "is_current", "valid_until", "updated_at"}
+                    rows = conn.execute(
+                        "UPDATE agent_memories SET is_active=%s,is_current=%s,valid_until=%s,updated_at=%s "
+                        "WHERE id=%s AND org_id=%s RETURNING id,org_id,is_active",
+                        (self.payload["is_active"], self.payload["is_current"],
+                         self.payload["valid_until"], self.payload["updated_at"], *args),
+                    ).fetchall()
+            return SimpleNamespace(data=rows)
+
+    class DB:
+        def table(self, name):
+            assert name == "agent_memories"
+            return Query()
+
+    async def run(op, org):
+        query = "Explain the synthetic support policy"
+        if op == "seed":
+            await tier0_cache.set_tier0_answer(settings, org_id=org, query=query,
+                answer="synthetic-old-policy", source_document_ids=[])
+            return True
+        if op == "read":
+            result = await tier0_cache.get_tier0_answer(settings, org_id=org, query=query)
+            return result["answer"] if result else None
+        if op == "deactivate":
+            return memory_lifecycle_service.deactivate_memory(DB(), org_id=org,
+                memory_id="fixture-memory", reason="synthetic explicit forget")
+        raise ValueError(op)
+
+    with patch.object(cache_service, "get_cache_service", return_value=cache), \
+         patch.object(tier0_cache, "get_cache_service", return_value=cache):
+        try:
+            while True:
+                op, org = pipe.recv()
+                if op == "stop":
+                    break
+                try:
+                    pipe.send(("ok", asyncio.run(run(op, org))))
+                except Exception as exc:
+                    pipe.send(("error", repr(exc)))
+        finally:
+            pipe.close()
+
+
+def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
+    """Reproduce the known unsafe baseline; a PASS here is NOT a safety certificate.
+
+    Own Redis process, retained keys via SIGSTOP/SIGCONT, two spawned OS
+    processes and committed disposable PG rows. No network provider or external DB.
+    The SQL adapter is deliberately narrow; this is not deployed PostgREST proof.
+    """
+    import multiprocessing as mp
+    import shutil
+    import signal
+    import socket
+    import subprocess
+    import time
+    import redis
+    from tests.db.pg_harness import PG_BIN, pg_cluster
+
+    if PG_BIN is None or not shutil.which("redis-server"):
+        if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
+            pytest.fail("DEC-011 diagnostic requires disposable Redis and PostgreSQL binaries")
+        pytest.skip("Disposable Redis and PostgreSQL binaries required")
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    url = f"redis://127.0.0.1:{port}/0"
+    server = subprocess.Popen(
+        ["redis-server", "--bind", "127.0.0.1", "--port", str(port),
+         "--save", "", "--appendonly", "no", "--dir", str(tmp_path)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    processes = []
+    paused = False
+    try:
+        with redis.Redis.from_url(url, socket_timeout=.2, socket_connect_timeout=.2) as probe:
+            for _ in range(100):
+                assert server.poll() is None
+                try:
+                    if probe.ping():
+                        break
+                except redis.RedisError:
+                    time.sleep(.05)
+            else:
+                pytest.fail("Private Redis did not become ready")
+
+            with pg_cluster("""
+                CREATE TABLE agent_memories (
+                    id text, org_id text, is_active boolean, is_current boolean,
+                    valid_until timestamptz, updated_at timestamptz,
+                    PRIMARY KEY(id,org_id));
+                INSERT INTO agent_memories VALUES
+                    ('fixture-memory','dec011-a',true,true,NULL,now()),
+                    ('fixture-memory','dec011-b',true,true,NULL,now());
+            """) as pg:
+                ctx = mp.get_context("spawn")
+                for _ in range(2):
+                    parent, child = ctx.Pipe()
+                    worker = ctx.Process(target=_dec011_replica,
+                        args=(child, url, str(pg.sock), pg.port))
+                    worker.start()
+                    child.close()
+                    processes.append((worker, parent))
+
+                def ask(index, op, org):
+                    worker, pipe = processes[index]
+                    pipe.send((op, org))
+                    assert pipe.poll(45), f"Replica {worker.pid} timed out: {op}"
+                    status, result = pipe.recv()
+                    assert status == "ok", result
+                    return result
+
+                assert processes[0][0].pid != processes[1][0].pid
+                for org in ("dec011-a", "dec011-b"):
+                    assert ask(0, "seed", org)
+                    assert ask(1, "read", org) == "synthetic-old-policy"
+                server.send_signal(signal.SIGSTOP)
+                paused = True
+                try:
+                    assert ask(0, "deactivate", "dec011-a") is True
+                    assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='dec011-a'") == "f"
+                    assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='dec011-b'") == "t"
+                finally:
+                    server.send_signal(signal.SIGCONT)
+                    paused = False
+                assert probe.ping()
+                observed = ask(1, "read", "dec011-a")
+                other = ask(1, "read", "dec011-b")
+                print(json.dumps({"finding": "DEC-011", "classification": "BASELINE_DIAGNOSTIC_ONLY",
+                    "replica_pids": [w.pid for w, _ in processes],
+                    "mutation_committed": True, "stale_answer_after_recovery": observed is not None,
+                    "other_tenant_unchanged": other == "synthetic-old-policy",
+                    "certifies_whole_finding": False}))
+                assert other == "synthetic-old-policy"
+                # This is a reproduction assertion, NOT the desired invariant.
+                # Replace with 'observed is None' only in the repair batch.
+                assert observed == "synthetic-old-policy", "Baseline defect not reproduced; investigate"
+                for worker, pipe in processes:
+                    pipe.send(("stop", ""))
+                    worker.join(10)
+                    assert worker.exitcode == 0
+    finally:
+        if paused and server.poll() is None:
+            server.send_signal(signal.SIGCONT)
+        for worker, pipe in processes:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(5)
+            pipe.close()
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
