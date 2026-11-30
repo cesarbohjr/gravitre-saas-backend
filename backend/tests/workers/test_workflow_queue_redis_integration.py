@@ -315,6 +315,20 @@ def _dec011_replica(pipe, url, sock, port, erasure=False):
     async def run(op, org):
         query = "Explain the synthetic support policy"
         marker = ("DEC011-ERASURE-CANARY-" + org) if erasure else "synthetic-old-policy"
+        if op == "sweep_cycle":
+            from app.services.cache_erasure_service import sweep_cache_erasure_page
+            totals = {"pages": 0, "obligations": 0, "redis_removed": 0,
+                      "scanned_keys": 0, "local_removed": 0}
+            cursor = 0
+            for _ in range(20):
+                receipt = sweep_cache_erasure_page(DB(), settings, cursor)
+                totals["pages"] += 1
+                for key in ("obligations", "redis_removed", "scanned_keys", "local_removed"):
+                    totals[key] += receipt[key]
+                cursor = receipt["next_cursor"]
+                if cursor == 0:
+                    return totals
+            raise AssertionError("Erasure sweep did not converge within bounded pages")
         if op == "sweep":
             from app.services.cache_erasure_service import sweep_cache_erasure_page
             import redis
@@ -722,6 +736,59 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                                "recovery_to_convergence_ms": convergence_ms,
                                "deletion_to_convergence_ms": deletion_to_convergence_ms,
                                "first_recovery_sweep": first_recovery_receipt}
+                    # Same real PostgreSQL ledger and real Redis sweep, without
+                    # scheduler sleeps. Retain raw per-cycle measurements.
+                    from app.services.cache_service import tier0_generation_prefix
+                    scale = []
+                    existing_controls = 1000
+                    for key_count, obligation_count in ((10000, 100), (100000, 100), (100000, 500)):
+                        with psycopg.connect(host=pg.sock, port=pg.port, user="postgres", dbname="postgres") as tx:
+                            for i in range(1, obligation_count):
+                                tx.execute(
+                                    "INSERT INTO memory_cache_erasure_obligations(org_id, retired_generation) "
+                                    "VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                                    (target, str(uuid.UUID(int=i))))
+                        # Use valid scoped prefixes for unrelated tenant controls.
+                        control_prefix = tier0_generation_prefix(other, "initial-v1")
+                        if existing_controls == 1000:
+                            keys = list(probe.scan_iter("gie:tier0_answer:v2:benchmark-control:*"))
+                            for offset in range(0, len(keys), 500):
+                                probe.delete(*keys[offset:offset+500])
+                            existing_controls = 0
+                        for offset in range(existing_controls, key_count, 1000):
+                            with probe.pipeline(transaction=False) as batch:
+                                for i in range(offset, min(offset+1000, key_count)):
+                                    batch.setex(control_prefix + f"scale-{i}", 1800, control)
+                                batch.execute()
+                        existing_controls = key_count
+                        retired = [tier0_generation_prefix(target, "initial-v1")] + [
+                            tier0_generation_prefix(target, str(uuid.UUID(int=i)))
+                            for i in range(1, obligation_count)]
+                        scale_samples = []
+                        for trial in range(30):
+                            with probe.pipeline(transaction=False) as batch:
+                                for prefix in retired:
+                                    batch.setex(prefix + "scale-retired", 1800, marker)
+                                batch.execute()
+                            started = time.perf_counter()
+                            cycle = ask(first, "sweep_cycle", target)
+                            elapsed = (time.perf_counter() - started) * 1000
+                            assert cycle["obligations"] == obligation_count
+                            assert cycle["redis_removed"] == obligation_count
+                            assert cycle["pages"] == obligation_count // 100 + 1
+                            with probe.pipeline(transaction=False) as batch:
+                                for prefix in retired:
+                                    batch.exists(prefix + "scale-retired")
+                                assert sum(batch.execute()) == 0
+                            scale_samples.append(dict(cycle, elapsed_ms=elapsed))
+                        assert sum(1 for _ in probe.scan_iter(control_prefix + "scale-*")) == key_count
+                        assert ask(replacement, "read", other) == control
+                        sorted_ms = sorted(row["elapsed_ms"] for row in scale_samples)
+                        scale.append({"control_keys": key_count, "obligations": obligation_count,
+                                      "samples": scale_samples, "p50_ms": median(sorted_ms),
+                                      "p95_ms": sorted_ms[28], "max_ms": sorted_ms[-1],
+                                      "unintended_control_key_deletions": 0})
+                    timings["scalability"] = scale
                     if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
                         (Path("../autonomous-write-evidence") / "dec011-cache-erasure.json").write_text(json.dumps({
                             "finding": "DEC-011", "classification": "ACTIVE_CACHE_CLEANUP_ONLY",

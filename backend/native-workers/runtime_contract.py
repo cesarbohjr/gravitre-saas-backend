@@ -457,11 +457,18 @@ def run():
                 ),
                 'scope':'isolated gVisor fixture; not production service SLO'
             }
+            # Persist the measured trials even when the fixed latency gate fails.
+            evidence['coordinator_recovery_latency']=auto_summary
+            evidence['real_coordinator_to_gvisor_playwright_recovery']=(
+                'PASS' if auto_summary['acceptance']['passed'] else 'FAIL')
+            evidence.update(schema_version=1,runtime='runsc',
+                git_sha=os.environ.get('CERT_HEAD_SHA',os.environ.get('GITHUB_SHA','local')),
+                external_provider_requests=False,live_tenant_data=False)
+            target=Path(os.environ.get('NATIVE_CERT_EVIDENCE','native-runtime-evidence.json'))
+            target.write_text(json.dumps(evidence,indent=2)+'\n')
+            print(json.dumps({'coordinator_recovery_latency':auto_summary},sort_keys=True),flush=True)
             assert auto_summary['sample_count']==30
             assert auto_summary['acceptance']['passed'],('real_os_crash_latency_budget_failed',auto_summary['acceptance'])
-            evidence['coordinator_recovery_latency']=auto_summary
-            evidence['real_coordinator_to_gvisor_playwright_recovery']='PASS'
-            print(json.dumps({'coordinator_recovery_latency':auto_summary},sort_keys=True))
             candidate=job('browser_use')
             denied=[]
             def deny_candidate(sequence,action):
