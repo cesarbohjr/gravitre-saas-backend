@@ -527,6 +527,11 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
         port = reservation.getsockname()[1]
     url = f"redis://127.0.0.1:{port}/0"
     snapshot = tmp_path / "erasure.rdb"
+    # Both Core and QA04 execute the same mandatory assertions. Only QA04
+    # pre-creates this artifact directory; Core must also be able to write it.
+    evidence_root = Path("../autonomous-write-evidence")
+    if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
+        evidence_root.mkdir(parents=True, exist_ok=True)
 
     def start():
         return subprocess.Popen(
@@ -711,7 +716,7 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                         assert measured["redis_removed"] == 0 and measured["obligations"] == 1
                     assert sum(1 for _ in probe.scan_iter("gie:tier0_answer:v2:benchmark-control:*")) == 1000
                     ordered = sorted(samples)
-                    timings = {"samples": len(samples), "control_keys": 1000,
+                    timings = {"samples": len(samples), "raw_samples_ms": samples, "control_keys": 1000,
                                "p50_ms": median(samples), "p95_ms": ordered[28],
                                "max_ms": ordered[-1], "outage_attempt_ms": outage_attempt_ms,
                                "recovery_to_convergence_ms": convergence_ms,
