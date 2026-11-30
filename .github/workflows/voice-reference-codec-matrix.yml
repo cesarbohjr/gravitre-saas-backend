@@ -1,0 +1,57 @@
+name: Voice reference codec and delivery matrix
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+    paths:
+      - 'backend/tests/e2e/reference-*'
+      - 'backend/tests/e2e/run_reference_*'
+      - 'backend/tests/e2e/test_reference_*'
+      - '.github/workflows/voice-reference-codec-matrix.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  network:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GRAVITRE_REFERENCE_LIVE: "0"
+      REFERENCE_CODEC_MATRIX: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify exact source and deterministic contracts
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --test backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/test_reference_network_matrix.mjs backend/tests/e2e/test_reference_codec_contract.mjs
+      - name: Install browser dependencies
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+          sudo apt-get update -q
+          sudo apt-get install -y iproute2
+      - name: Serve isolated measurement fixture and run matrix
+        run: |
+          python3 -m http.server 8797 --bind 127.0.0.1 --directory backend/tests/e2e > /tmp/reference-network-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          # Existing runner expects the FastAPI measurement URL; serve exact
+          # worklet bytes under the same URL using a temporary fixture directory.
+          kill "$pid"
+          mkdir -p /tmp/reference-network-fixture
+          cp backend/tests/e2e/reference-measurement-worklet.js /tmp/reference-network-fixture/reference-worklet.js
+          printf '<!doctype html><title>Isolated media test</title>' > /tmp/reference-network-fixture/index.html
+          python3 -m http.server 8797 --bind 127.0.0.1 --directory /tmp/reference-network-fixture > /tmp/reference-network-http.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8797/ >/dev/null && break; sleep 1; done
+          node backend/tests/e2e/run_reference_network_matrix.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reference-codec-${{ github.sha }}
+          path: reference-codec-evidence/
+          if-no-files-found: error
