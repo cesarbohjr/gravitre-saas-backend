@@ -1,0 +1,31 @@
+name: Voice browser capacity diagnostic
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+    paths:
+      - 'backend/tests/e2e/voice_browser_capacity_diagnostic.mjs'
+      - '.github/workflows/voice-browser-capacity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --check backend/tests/e2e/voice_browser_capacity_diagnostic.mjs
+          npm install
+          npx playwright install --with-deps chromium
+      - run: node backend/tests/e2e/voice_browser_capacity_diagnostic.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-browser-capacity-${{ github.sha }}
+          path: browser-capacity.json
+          if-no-files-found: error
