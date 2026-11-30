@@ -310,13 +310,12 @@ def _dec011_replica(pipe, url, sock, port):
 def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
     """Reproduce the known unsafe baseline; a PASS here is NOT a safety certificate.
 
-    Own Redis process, retained keys via SIGSTOP/SIGCONT, two spawned OS
+    Own Redis process, retained keys via explicit RDB snapshot and restart, two spawned OS
     processes and committed disposable PG rows. No network provider or external DB.
     The SQL adapter is deliberately narrow; this is not deployed PostgREST proof.
     """
     import multiprocessing as mp
     import shutil
-    import signal
     import socket
     import subprocess
     import time
@@ -331,24 +330,29 @@ def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     url = f"redis://127.0.0.1:{port}/0"
-    server = subprocess.Popen(
-        ["redis-server", "--bind", "127.0.0.1", "--port", str(port),
-         "--save", "", "--appendonly", "no", "--dir", str(tmp_path)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
+    def start_redis():
+        return subprocess.Popen(
+            ["redis-server", "--bind", "127.0.0.1", "--port", str(port),
+             "--save", "", "--appendonly", "no", "--dir", str(tmp_path),
+             "--dbfilename", "dec011.rdb"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+    def wait_ready(server, probe):
+        for _ in range(100):
+            assert server.poll() is None
+            try:
+                if probe.ping():
+                    return
+            except redis.RedisError:
+                time.sleep(.05)
+        pytest.fail("Private Redis did not become ready")
+
+    server = start_redis()
     processes = []
-    paused = False
     try:
         with redis.Redis.from_url(url, socket_timeout=.2, socket_connect_timeout=.2) as probe:
-            for _ in range(100):
-                assert server.poll() is None
-                try:
-                    if probe.ping():
-                        break
-                except redis.RedisError:
-                    time.sleep(.05)
-            else:
-                pytest.fail("Private Redis did not become ready")
+            wait_ready(server, probe)
 
             with pg_cluster("""
                 CREATE TABLE agent_memories (
@@ -380,16 +384,19 @@ def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
                 for org in ("dec011-a", "dec011-b"):
                     assert ask(0, "seed", org)
                     assert ask(1, "read", org) == "synthetic-old-policy"
-                server.send_signal(signal.SIGSTOP)
-                paused = True
-                try:
-                    assert ask(0, "deactivate", "dec011-a") is True
-                    assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='dec011-a'") == "f"
-                    assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='dec011-b'") == "t"
-                finally:
-                    server.send_signal(signal.SIGCONT)
-                    paused = False
-                assert probe.ping()
+                # Persist the old shared cache, then remove the listener entirely.
+                # A paused server could execute buffered SETEX on resume, masking
+                # the missed invalidation this diagnostic is intended to exercise.
+                assert probe.save()
+                server.terminate()
+                server.wait(timeout=10)
+                with pytest.raises(redis.RedisError):
+                    probe.ping()
+                assert ask(0, "deactivate", "dec011-a") is True
+                assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='dec011-a'") == "f"
+                assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='dec011-b'") == "t"
+                server = start_redis()
+                wait_ready(server, probe)
                 observed = ask(1, "read", "dec011-a")
                 other = ask(1, "read", "dec011-b")
                 print(json.dumps({"finding": "DEC-011", "classification": "BASELINE_DIAGNOSTIC_ONLY",
@@ -406,8 +413,6 @@ def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
                     worker.join(10)
                     assert worker.exitcode == 0
     finally:
-        if paused and server.poll() is None:
-            server.send_signal(signal.SIGCONT)
         for worker, pipe in processes:
             if worker.is_alive():
                 worker.terminate()
