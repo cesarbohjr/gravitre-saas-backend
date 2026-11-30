@@ -294,11 +294,16 @@ def _dec011_replica(pipe, url, sock, port, erasure=False):
 
     class DB:
         def rpc(self, name, params):
-            assert name == "read_memory_cache_generation"
+            assert name in {"read_memory_cache_generation", "list_memory_cache_erasure_obligations"}
             class RPC:
                 def execute(self):
                     with psycopg.connect(host=sock, port=port, user="postgres", dbname="postgres") as conn:
-                        value = conn.execute("SELECT public.read_memory_cache_generation(%s)", (params["p_org_id"],)).fetchone()[0]
+                        if name == "list_memory_cache_erasure_obligations":
+                            with conn.cursor(row_factory=dict_row) as cur:
+                                cur.execute("SELECT id,org_id::text,retired_generation FROM public.list_memory_cache_erasure_obligations(%s,%s)", (params["p_after"], params["p_limit"]))
+                                value = cur.fetchall()
+                        else:
+                            value = conn.execute("SELECT public.read_memory_cache_generation(%s)", (params["p_org_id"],)).fetchone()[0]
                     return SimpleNamespace(data=value)
             return RPC()
 
@@ -310,6 +315,13 @@ def _dec011_replica(pipe, url, sock, port, erasure=False):
     async def run(op, org):
         query = "Explain the synthetic support policy"
         marker = ("DEC011-ERASURE-CANARY-" + org) if erasure else "synthetic-old-policy"
+        if op == "sweep":
+            from app.services.cache_erasure_service import sweep_cache_erasure_page
+            import redis
+            try:
+                return sweep_cache_erasure_page(DB(), settings)
+            except redis.RedisError:
+                return "retry"
         if op == "local_count":
             return sum(marker in value[1] for value in cache_service._MEMORY.values())
         if op == "seed_local":
@@ -484,7 +496,8 @@ def test_dec011_durable_generation_rejects_stale_answer_after_redis_outage(tmp_p
                 server.wait(timeout=5)
 
 
-def test_dec011_physical_payload_retention_diagnostic(tmp_path):
+@pytest.mark.parametrize("cleanup", [False, True], ids=["baseline", "durable_cleanup"])
+def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
     """Diagnostic, not erasure certification: retain known copies for readback.
 
     Uses the actual editable-memory deletion service and durable migration.
@@ -554,7 +567,8 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path):
                 INSERT INTO agent_memory_history VALUES
                     ('fixture-memory','{target}','{marker}'),('fixture-memory','{other}','{control}');
             """, "CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;",
-                (MIGRATIONS / "20261130180000_dec011_memory_generation.sql").read_text()) as pg:
+                (MIGRATIONS / "20261130180000_dec011_memory_generation.sql").read_text(),
+                *(((MIGRATIONS / "20261130190000_dec011_cache_erasure.sql").read_text(),) if cleanup else ())) as pg:
                 ctx = mp.get_context("spawn")
 
                 def spawn():
@@ -591,6 +605,13 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path):
                     assert sql_count("agent_memories", org, value) == 1
                     assert sql_count("agent_memory_history", org, value) == 1
 
+                if cleanup:
+                    import psycopg
+                    with psycopg.connect(host=pg.sock, port=pg.port, user="postgres", dbname="postgres") as tx:
+                        tx.execute("DELETE FROM agent_memories WHERE org_id=%s AND id=%s", (target, "fixture-memory"))
+                        assert tx.execute("SELECT count(*) FROM memory_cache_erasure_obligations").fetchone()[0] == 1
+                        tx.rollback()
+                    assert pg.value("SELECT count(*) FROM memory_cache_erasure_obligations") == "0"
                 assert ask(first, "protected_delete", target) == 403
                 assert pg.value(f"SELECT count(*) FROM agent_memories WHERE org_id='{target}' AND id='fixture-protected'") == "1"
                 assert probe.save()
@@ -614,6 +635,11 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path):
                 local_after_delete = [ask(i, "local_count", target) for i in (first, second)]
                 assert local_after_delete == [1, 1]
                 assert ask(second, "read", target) is None
+                if cleanup:
+                    assert pg.value("SELECT count(*) FROM memory_cache_erasure_obligations") == "1"
+                    assert ask(first, "sweep", target) == "retry"
+                    assert ask(first, "local_count", target) == 0
+                    assert ask(second, "local_count", target) == 1
 
                 server = start()
                 ready(server, probe)
@@ -624,6 +650,17 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path):
                 assert ask(second, "read", other) == control
                 assert hashlib.sha256(snapshot.read_bytes()).hexdigest() == snapshot_before
                 assert marker.encode() in snapshot.read_bytes()
+
+                if cleanup:
+                    assert ask(second, "sweep", target)["local_removed"] == 1
+                    assert ask(second, "local_count", target) == 0
+                    assert raw_count(marker) == 0 and raw_count(control) == 1
+                    # Restore the old snapshot to exercise repeated cleanup on recovery.
+                    server.terminate()
+                    server.wait(timeout=10)
+                    server = start()
+                    ready(server, probe)
+                    assert raw_count(marker) == 1
 
                 # Shut down the second replica and start a fresh OS process.
                 old_worker, old_pipe = processes[second]
@@ -636,6 +673,34 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path):
                 assert ask(replacement, "read", other) == control
                 assert raw_count(marker) == 1
 
+                if cleanup:
+                    # Replay the durable obligation after recovery, including on a separate
+                    # replica. The original snapshot remains unchanged; replay after restore.
+                    receipt = ask(first, "sweep", target)
+                    assert receipt["redis_removed"] == 1
+                    assert raw_count(marker) == 0 and raw_count(control) == 1
+                    assert ask(replacement, "sweep", target)["redis_removed"] == 0
+                    assert ask(replacement, "read", other) == control
+                    assert pg.value("SELECT count(*) FROM memory_cache_erasure_obligations") == "1"
+                    server.terminate()
+                    server.wait(timeout=10)
+                    server = start()
+                    ready(server, probe)
+                    assert raw_count(marker) == 1
+                    assert ask(first, "sweep", target)["redis_removed"] == 1
+                    assert raw_count(marker) == 0 and raw_count(control) == 1
+                    assert ask(first, "read", target) is None
+                    assert marker.encode() in snapshot.read_bytes()
+                    if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
+                        (Path("../autonomous-write-evidence") / "dec011-cache-erasure.json").write_text(json.dumps({
+                            "finding": "DEC-011", "classification": "ACTIVE_CACHE_CLEANUP_ONLY",
+                            "rollback_obligation_count": 0, "committed_obligation_count": 1,
+                            "outage_retry": True, "target_redis_after_sweep": 0,
+                            "target_local_after_sweep": 0, "restored_snapshot_replay": True,
+                            "other_tenant_preserved": True, "snapshot_retains_marker": True,
+                            "certifies_physical_erasure": False, "certifies_whole_finding": False
+                        }, indent=2) + "\\n")
+                    return
                 report = {
                     "finding": "DEC-011", "classification": "PHYSICAL_RETENTION_DIAGNOSTIC_ONLY",
                     "target_marker_sha256": hashlib.sha256(marker.encode()).hexdigest(),

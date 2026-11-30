@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from threading import RLock
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -17,12 +18,30 @@ from app.core.redis_client import get_redis_client
 logger = get_logger(__name__)
 
 _MEMORY: dict[str, tuple[float, str]] = {}
+_MEMORY_LOCK = RLock()
 _MEMORY_STATS: dict[str, dict[str, int]] = {}
 
 
 def _digest(*parts: str) -> str:
     raw = ":".join(str(part) for part in parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def tier0_generation_prefix(org_id: str, generation: str) -> str:
+    """Tenant identity and durable generation, never raw user content."""
+    from uuid import UUID
+    if generation != 'initial-v1':
+        generation = str(UUID(generation))
+    tenant = hashlib.sha256(str(org_id).encode('utf-8')).hexdigest()
+    return f'gie:tier0_answer:v2:{tenant}:{generation}:'
+
+
+def evict_retired_local(prefixes: set[str]) -> int:
+    with _MEMORY_LOCK:
+        keys = [key for key in _MEMORY if key.startswith(tuple(prefixes))] if prefixes else []
+        for key in keys:
+            _MEMORY.pop(key, None)
+        return len(keys)
 
 
 class CacheService:
@@ -33,6 +52,9 @@ class CacheService:
         self._redis = get_redis_client(self.settings)
 
     def _key(self, namespace: str, *parts: str) -> str:
+        if namespace == "tier0_answer" and len(parts) >= 3 and parts[-1].startswith("memory-db-v1:"):
+            generation = parts[-1].split(":", 1)[1]
+            return tier0_generation_prefix(parts[0], generation) + _digest(*parts)
         return f"gie:{namespace}:{_digest(*parts)}"
 
     def _record(self, namespace: str, *, hit: bool) -> None:
@@ -72,12 +94,14 @@ class CacheService:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("cache redis get failed namespace=%s error=%s", namespace, exc)
         now = time.time()
-        entry = _MEMORY.get(key)
-        if entry and entry[0] > now:
+        with _MEMORY_LOCK:
+            entry = _MEMORY.get(key)
+            if entry and entry[0] <= now:
+                _MEMORY.pop(key, None)
+                entry = None
+        if entry:
             self._record(namespace, hit=True)
             return json.loads(entry[1])
-        if entry:
-            _MEMORY.pop(key, None)
         self._record(namespace, hit=False)
         return None
 
@@ -90,7 +114,8 @@ class CacheService:
                 return
             except Exception as exc:  # noqa: BLE001
                 logger.debug("cache redis set failed namespace=%s error=%s", namespace, exc)
-        _MEMORY[key] = (time.time() + max(1, ttl_seconds), payload)
+        with _MEMORY_LOCK:
+            _MEMORY[key] = (time.time() + max(1, ttl_seconds), payload)
 
     async def get(self, namespace: str, *parts: str) -> Any | None:
         return self.get_sync(namespace, *parts)

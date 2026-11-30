@@ -362,6 +362,9 @@ async def lifespan(app: FastAPI):
         start_knowledge_retention_scheduler,
         stop_knowledge_retention_scheduler,
     )
+    from app.schedulers.cache_erasure_scheduler import (
+        start_cache_erasure_scheduler, stop_cache_erasure_scheduler,
+    )
     from app.schedulers.audit_retention_scheduler import (
         start_audit_retention_scheduler,
         stop_audit_retention_scheduler,
@@ -461,6 +464,7 @@ async def lifespan(app: FastAPI):
     # Audit/telemetry retention; returns None while AUDIT_RETENTION_DAYS and
     # TELEMETRY_RETENTION_DAYS are 0 (keep forever). Dry run unless AUDIT_RETENTION_DRY_RUN=false.
     app.state.audit_retention_task = start_audit_retention_scheduler()
+    app.state.cache_erasure_task = start_cache_erasure_scheduler()
     # Daily per-org storage snapshot; returns None unless STORAGE_METER_ENABLED=true.
     app.state.storage_meter_task = start_storage_meter_scheduler()
     app.state.prediction_labeling_task = start_prediction_labeling_scheduler()
@@ -555,6 +559,7 @@ async def lifespan(app: FastAPI):
         await stop_ops_notifications_scheduler(getattr(app.state, "ops_notifications_task", None))
         await stop_domain_event_relay_scheduler(getattr(app.state, "domain_event_relay_task", None))
         await stop_knowledge_retention_scheduler(getattr(app.state, "knowledge_retention_task", None))
+        await stop_cache_erasure_scheduler(getattr(app.state, "cache_erasure_task", None))
         await stop_audit_retention_scheduler(getattr(app.state, "audit_retention_task", None))
         await stop_storage_meter_scheduler(getattr(app.state, "storage_meter_task", None))
         await stop_prediction_labeling_scheduler(getattr(app.state, "prediction_labeling_task", None))
