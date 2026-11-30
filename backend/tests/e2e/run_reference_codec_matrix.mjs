@@ -50,8 +50,8 @@ try{
  enc=new AudioEncoder({output:c=>{if(own.closed)return;
  // Record the raw callback before validation so a rejected timestamp survives
  // in the artifact. Do not infer a sequence for malformed codec output.
- const row={g,timestamp:c.timestamp,duration:c.duration,bytes:c.byteLength,accepted:false,outputMs:performance.now(),submitted:own.submitted,next:own.next,flushing:flushPromise!==null};codecTrace.push(row)
- try{const p=new Uint8Array(c.byteLength);c.copyTo(p);row.accepted=own.output(c.timestamp,c.duration,p);const seq=(c.timestamp-own.offset)/20000;row.seq=seq;row.encodeMs=inputTimes.has(seq)?performance.now()-inputTimes.get(seq):null}catch(e){row.error=String(e);own.error=String(e)}},error:e=>{if(!own.closed)own.error=String(e)}})
+ const row={g,timestamp:c.timestamp,duration:c.duration,bytes:c.byteLength,accepted:false,outputMs:performance.now(),submitted:own.submitted,next:own.next,flushing:own.flushing};codecTrace.push(row)
+ try{const p=new Uint8Array(c.byteLength);c.copyTo(p);row.accepted=own.output(c.timestamp,c.duration,p);if(row.accepted){const seq=(c.timestamp-own.offset)/20000;row.seq=seq;row.encodeMs=inputTimes.has(seq)?performance.now()-inputTimes.get(seq):null}else{row.terminalPadding=true}}catch(e){row.error=String(e);own.error=String(e)}},error:e=>{if(!own.closed)own.error=String(e)}})
  enc.configure({...config,bitrate:48000,opus:{frameDuration:20000}})
  own.inputTimes=inputTimes
  }}
@@ -60,7 +60,7 @@ try{
  // Feed at most four frames ahead; no per-frame flush. Output callbacks may
  // produce zero or multiple packets. A final flush happens once per generation.
  while(own.submitted<Math.min(own.count,seq+4)){const i=own.submitted,timestamp=own.submit(i);own.inputTimes.set(i,performance.now());const data=new AudioData({format:'f32',sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp,data:samplesFor(g,i)});try{encoder.encode(data)}finally{data.close()}}
- if(own.submitted===own.count&&!flushPromise)flushPromise=encoder.flush().then(()=>own.finish()).catch(e=>{if(!own.closed)own.error=String(e)})
+ if(own.submitted===own.count&&!flushPromise){own.beginFlush();flushPromise=encoder.flush().then(()=>own.finish()).catch(e=>{if(!own.closed)own.error=String(e)})}
  let record=null;const deadline=performance.now()+2000
  while(!record){if(own.closed||ledger!==own||active!==g)throw Error('encoder generation retired');if(own.error)throw Error(own.error);record=own.take(seq);if(record)break;if(performance.now()>=deadline)throw Error('encoder output timeout');await wait(1)}
  payload=record.payload
