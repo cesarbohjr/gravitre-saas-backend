@@ -51,7 +51,7 @@ try{
  // Record the raw callback before validation so a rejected timestamp survives
  // in the artifact. Do not infer a sequence for malformed codec output.
  const row={g,timestamp:c.timestamp,duration:c.duration,bytes:c.byteLength,accepted:false,outputMs:performance.now(),submitted:own.submitted,next:own.next,flushing:own.flushing};codecTrace.push(row)
- try{const p=new Uint8Array(c.byteLength);c.copyTo(p);row.accepted=own.output(c.timestamp,c.duration,p);if(row.accepted){const seq=(c.timestamp-own.offset)/20000;row.seq=seq;row.encodeMs=inputTimes.has(seq)?performance.now()-inputTimes.get(seq):null}else{row.terminalPadding=true}}catch(e){row.error=String(e);own.error=String(e)}},error:e=>{if(!own.closed)own.error=String(e)}})
+ try{const p=new Uint8Array(c.byteLength);c.copyTo(p);row.accepted=own.output(c.timestamp,c.duration,p);if(row.accepted){const seq=own.lastOutputSeq;row.seq=seq;row.timestampErrorUs=c.timestamp-(own.offset+seq*20000);row.encodeMs=inputTimes.has(seq)?performance.now()-inputTimes.get(seq):null}else{row.terminalPadding=true}}catch(e){row.error=String(e);own.error=String(e)}},error:e=>{if(!own.closed)own.error=String(e)}})
  enc.configure({...config,bitrate:48000,opus:{frameDuration:20000}})
  own.inputTimes=inputTimes
  }}
