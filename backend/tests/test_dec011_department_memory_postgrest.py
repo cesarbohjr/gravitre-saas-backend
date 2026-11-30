@@ -229,6 +229,7 @@ def test_durable_generation_concurrent_mutations_and_retrieval_latency(memory_ap
     rounds = 12
     workers = 4
     seen = set()
+    round_evidence = []
     initial = service.rpc("read_memory_cache_generation", {"p_org_id": ORG}).execute().data
     other = service.rpc("read_memory_cache_generation", {"p_org_id": OTHER_ORG}).execute().data
 
@@ -254,7 +255,10 @@ def test_durable_generation_concurrent_mutations_and_retrieval_latency(memory_ap
             seen.update(tokens)
             current = service.rpc("read_memory_cache_generation", {"p_org_id": ORG}).execute().data
             assert current in tokens and current != initial
-            assert service.rpc("read_memory_cache_generation", {"p_org_id": OTHER_ORG}).execute().data == other
+            other_current = service.rpc("read_memory_cache_generation", {"p_org_id": OTHER_ORG}).execute().data
+            assert other_current == other
+            round_evidence.append({"round": round_id, "committed_generations": tokens,
+                                   "observed_generation": current, "other_tenant_unchanged": True})
 
     assert len(seen) == workers * rounds
 
@@ -276,7 +280,8 @@ def test_durable_generation_concurrent_mutations_and_retrieval_latency(memory_ap
     report = {"finding": "DEC-011", "scope": "isolated_local_postgrest",
               "concurrent_writers": workers, "committed_mutations": workers * rounds,
               "distinct_generations": len(seen), "tenant_isolation": True,
-              "authority_read_latency": timings, "certifies_whole_finding": False}
+              "authority_read_latency": timings, "rounds": round_evidence,
+              "initial_generation": initial, "certifies_whole_finding": False}
     print(json.dumps(report, sort_keys=True))
     evidence_path = os.environ.get("DEC011_CONCURRENCY_EVIDENCE_PATH")
     if evidence_path:

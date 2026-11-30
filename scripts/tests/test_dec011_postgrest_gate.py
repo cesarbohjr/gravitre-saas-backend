@@ -159,3 +159,51 @@ class DepartmentGate(unittest.TestCase):
         self.assertEqual(artifact['if'],'${{ always() }}')
         self.assertEqual(artifact['with']['if-no-files-found'],'error')
         self.assertEqual(artifact['with']['path'],'backend/dec011-postgrest-evidence.json')
+
+
+class ConcurrencyEvidence(unittest.TestCase):
+    def setUp(self):
+        from uuid import UUID
+        spec = importlib.util.spec_from_file_location(
+            "dec011_runner", ROOT/"backend/scripts/run_dec011_postgrest_gate.py")
+        self.runner = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"run_dec008_postgrest_gate": gate}):
+            spec.loader.exec_module(self.runner)
+        rounds = []
+        for index in range(12):
+            tokens = [str(UUID(int=index*4+i+1)) for i in range(4)]
+            rounds.append({"round": index, "committed_generations": tokens,
+                           "observed_generation": tokens[-1], "other_tenant_unchanged": True})
+        self.report = {"finding": "DEC-011", "scope": "isolated_local_postgrest",
+                       "concurrent_writers": 4, "committed_mutations": 48,
+                       "distinct_generations": 48, "tenant_isolation": True,
+                       "certifies_whole_finding": False, "initial_generation": "initial-v1",
+                       "rounds": rounds, "authority_read_latency": {
+                           "samples": 100, "p50_ms": 1, "p95_ms": 2, "p99_ms": 3}}
+
+    def test_valid_evidence(self):
+        self.runner.validate_concurrency(self.report)
+
+    def test_repeated_generation_rejected(self):
+        self.report["rounds"][1]["committed_generations"][0] = self.report["rounds"][0]["committed_generations"][0]
+        with self.assertRaises(ValueError):
+            self.runner.validate_concurrency(self.report)
+
+    def test_bad_latency_rejected(self):
+        self.report["authority_read_latency"]["p99_ms"] = float("nan")
+        with self.assertRaises(ValueError):
+            self.runner.validate_concurrency(self.report)
+
+    def test_missing_report_cannot_pass_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = Path.cwd()
+            try:
+                os.chdir(directory)
+                def fake_gate(**kwargs):
+                    Path(kwargs["output_name"]).write_text(json.dumps({"status": "PASS", "tests": 9}))
+                    return 0
+                with patch.object(self.runner, "run_gate", side_effect=fake_gate), redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.runner.main(), 1)
+                self.assertEqual(json.loads(Path("dec011-postgrest-evidence.json").read_text())["status"], "FAILED")
+            finally:
+                os.chdir(previous)
