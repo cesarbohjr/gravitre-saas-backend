@@ -207,3 +207,80 @@ def test_durable_generation_rollback_and_committed_mutations(memory_api):
     conn.execute("UPDATE agent_memories SET is_active=false WHERE id=%s", (str(UUID(int=1)),))
     assert read() not in (initial, changed)
     assert read(OTHER_ORG) == other
+
+
+def test_durable_generation_concurrent_mutations_and_retrieval_latency(memory_api, mock_settings):
+    """Actual concurrent SQL writers and independent HTTP generation reader.
+
+    Timings describe this isolated fixture, not production latency or a release SLA.
+    Every committed mutation must change the generation observed by the reader.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from time import perf_counter_ns
+    from statistics import median
+    from app.services.tier0_cache import capture_tier0_epoch
+    import asyncio
+    import json
+
+    conn = memory_api.conn
+    service = _generation_client(memory_api, "service_role")
+    dsn = conn.info.dsn
+    rounds = 12
+    workers = 4
+    seen = set()
+    initial = service.rpc("read_memory_cache_generation", {"p_org_id": ORG}).execute().data
+    other = service.rpc("read_memory_cache_generation", {"p_org_id": OTHER_ORG}).execute().data
+
+    def mutate(index, barrier, round_id):
+        with psycopg.connect(dsn) as writer:
+            writer.execute("SET LOCAL lock_timeout = '5s'")
+            writer.execute("SET LOCAL statement_timeout = '10s'")
+            barrier.wait(timeout=10)
+            writer.execute("UPDATE agent_memories SET content=%s WHERE id=%s AND org_id=%s",
+                           (f"concurrent-{round_id}-{index}", str(UUID(int=index+1)), ORG))
+            generation = writer.execute(
+                "SELECT generation::text FROM memory_cache_generations WHERE org_id=%s", (ORG,)
+            ).fetchone()[0]
+        return generation
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for round_id in range(rounds):
+            barrier = Barrier(workers)
+            futures = [pool.submit(mutate, index, barrier, round_id) for index in range(workers)]
+            tokens = [future.result(timeout=20) for future in futures]
+            assert len(set(tokens)) == workers
+            assert not seen.intersection(tokens)
+            seen.update(tokens)
+            current = service.rpc("read_memory_cache_generation", {"p_org_id": ORG}).execute().data
+            assert current in tokens and current != initial
+            assert service.rpc("read_memory_cache_generation", {"p_org_id": OTHER_ORG}).execute().data == other
+
+    assert len(seen) == workers * rounds
+
+    async def sample():
+        # Warm transport before measurement. Measure the actual application
+        # authority helper, including thread dispatch and PostgREST RPC.
+        for _ in range(5):
+            assert await capture_tier0_epoch(mock_settings, ORG, client=service) is not None
+        samples = []
+        for _ in range(100):
+            start = perf_counter_ns()
+            assert await capture_tier0_epoch(mock_settings, ORG, client=service) is not None
+            samples.append((perf_counter_ns() - start) / 1e6)
+        ordered = sorted(samples)
+        return {"samples": len(samples), "p50_ms": median(samples),
+                "p95_ms": ordered[94], "p99_ms": ordered[98]}
+
+    timings = asyncio.run(sample())
+    report = {"finding": "DEC-011", "scope": "isolated_local_postgrest",
+              "concurrent_writers": workers, "committed_mutations": workers * rounds,
+              "distinct_generations": len(seen), "tenant_isolation": True,
+              "authority_read_latency": timings, "certifies_whole_finding": False}
+    print(json.dumps(report, sort_keys=True))
+    evidence_path = os.environ.get("DEC011_CONCURRENCY_EVIDENCE_PATH")
+    if evidence_path:
+        from pathlib import Path
+        output = Path(evidence_path)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2) + "\n")
