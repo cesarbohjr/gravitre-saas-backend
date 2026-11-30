@@ -3,6 +3,7 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import {modes} from './reference-codec-contract.mjs'
 const source=readFileSync(new URL('./reference-codec-contract.mjs',import.meta.url),'utf8'),base=readFileSync(new URL('./reference-media-identity.mjs',import.meta.url),'utf8')
 const lifecycle=readFileSync(new URL('./reference-opus-lifecycle.mjs',import.meta.url),'utf8')
+const identity=readFileSync(new URL('./opus_decoder_identity.mjs',import.meta.url),'utf8')
 const diagnostics=readFileSync(new URL('./reference-codec-diagnostics.mjs',import.meta.url),'utf8')
 const browser=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']})
 const trials=[]
@@ -11,7 +12,8 @@ try{
  const page=await browser.newPage()
  try{
  await page.goto('http://127.0.0.1:8797/')
- const result=await page.evaluate(async({source,base,diagnostics,lifecycle,mode,fence})=>{
+ const result=await page.evaluate(async({source,base,diagnostics,lifecycle,identity,mode,fence})=>{
+ const {DecoderIdentity}=await import(URL.createObjectURL(new Blob([identity],{type:'text/javascript'})))
  const {OpusOutputLedger,generationAccounting}=await import(URL.createObjectURL(new Blob([lifecycle],{type:'text/javascript'})))
  const {summarizePackets,selectRTCStats}=await import(URL.createObjectURL(new Blob([diagnostics],{type:'text/javascript'})))
  const {wrap,unwrap,GenerationInbox,DecodeFence,mediaOptions}=await import(URL.createObjectURL(new Blob([source],{type:'text/javascript'})))
@@ -21,18 +23,24 @@ try{
  const ctx=new AudioContext({sampleRate:48000});await ctx.resume();await ctx.audioWorklet.addModule('/reference-worklet.js')
  const bus=ctx.createGain(),tap=new AudioWorkletNode(ctx,'reference-measurement'),silent=ctx.createGain(),rendered=[];silent.gain.value=0;bus.connect(ctx.destination);bus.connect(tap).connect(silent).connect(ctx.destination);tap.port.onmessage=e=>rendered.push(e.data)
  let fault=null,ack=0,active=1,next=0,cutAt=null,firstAt=null,accepted=0,missing=0,stale=0,oldAfterCut=0,maxBuffered=0,maxHorizon=0,payloadBytes=0,oldEnd=0,processing=false
- const nodes=new Set(),trace=[],arrivalTrace=[],transportStats=[],playedTrace=[],missingTrace=[],codecTrace=[]
+ const nodes=new Set(),trace=[],arrivalTrace=[],transportStats=[],playedTrace=[],missingTrace=[],codecTrace=[],decoderTrace=[]
  const snapshot=async(label)=>{try{transportStats.push({label,at:performance.now(),sender:selectRTCStats(await a.getStats()),receiver:selectRTCStats(await b.getStats())})}catch(e){transportStats.push({label,error:String(e)})}}
- const evidence=()=>({trace,arrivalTrace,transportStats,timing:summarizePackets(trace,arrivalTrace),payloadBytes,codecTrace,generationAccounting:generationAccounting(arrivalTrace,playedTrace,missingTrace,{1:13,2:100})})
+ const evidence=()=>({trace,arrivalTrace,transportStats,timing:summarizePackets(trace,arrivalTrace),payloadBytes,codecTrace,decoderTrace,generationAccounting:generationAccounting(arrivalTrace,playedTrace,missingTrace,{1:13,2:100})})
  const config={codec:'opus',sampleRate:48000,numberOfChannels:1}
  const decoder=new DecodeFence(inbox,()=>{
  if(mode.codec==='pcm')return {close(){},async decode(p){const v=new DataView(p.payload.buffer,p.payload.byteOffset,p.payload.byteLength);return Float32Array.from({length:960},(_,i)=>v.getInt16(i*2,true)/32768)}}
- let resolve,reject;const d=new AudioDecoder({output:data=>{try{const out=new Float32Array(data.numberOfFrames);data.copyTo(out,{planeIndex:0,format:'f32-planar'});resolve(out)}catch(e){reject(e)}finally{data.close()}},error:e=>reject?.(e)});d.configure(config)
- return {close(){if(d.state!=='closed')d.close();reject?.(Error('retired decoder'))},decode(p){return new Promise((r,j)=>{resolve=r;reject=j;d.decode(new EncodedAudioChunk({type:'key',timestamp:p.seq*20000,duration:20000,data:p.payload}));d.flush().catch(j)})}}
+ // The inbox authorizes ordered packets and explicit deadline losses.
+ // Keep codec state within an epoch; never flush individual packets.
+ const own=inbox.epoch,g=inbox.generation,ledger=new DecoderIdentity(own,{streaming:true,allowGaps:true})
+ let pending=null,closed=false,failure=null
+ const fail=e=>{failure=e;if(pending){const q=pending;pending=null;clearTimeout(q.timer);q.reject(e)}}
+ const d=new AudioDecoder({output:data=>{const q=pending,expected=q?q.p.seq*20000:null,row={g,epoch:own,currentEpoch:inbox.epoch,seq:q?.p.seq??null,expectedTimestamp:expected,actualTimestamp:data.timestamp,residualUs:expected===null?null:data.timestamp-expected,duration:data.duration,frames:data.numberOfFrames,accepted:false,callbackMs:performance.now()};decoderTrace.push(row)
+ try{if(closed||!inbox.current(own))return;if(!ledger.output(own,data.timestamp,data.numberOfFrames,data.duration)||!q)throw Error('unexpected decoder output');const out=new Float32Array(data.numberOfFrames);data.copyTo(out,{planeIndex:0,format:'f32-planar'});let sum=0,peak=0;for(const v of out){sum+=v*v;peak=Math.max(peak,Math.abs(v))}row.rms=Math.sqrt(sum/out.length);row.peak=peak;row.accepted=true;pending=null;clearTimeout(q.timer);q.resolve(out)}catch(e){row.error=String(e);fail(e);if(inbox.current(own))fault=String(e)}finally{data.close()}},error:e=>{if(!closed&&inbox.current(own)){fail(e);fault=String(e)}}});d.configure(config)
+ return {close(){closed=true;ledger.retire();fail(Error('retired decoder'));if(d.state!=='closed')d.close()},decode(p){return new Promise((resolve,reject)=>{if(closed||failure||!inbox.current(own)||p.generation!==g){reject(failure||Error('retired decoder'));return}try{ledger.submit(p.seq);pending={p,resolve,reject,timer:setTimeout(()=>fail(Error('decoder output timeout')),2000)};d.decode(new EncodedAudioChunk({type:'key',timestamp:p.seq*20000,duration:20000,data:p.payload}))}catch(e){fail(e);reject(e)}})}}
  })
  const stop=()=>{inbox.cut();decoder.retire();for(const n of nodes){try{n.stop()}catch{}}nodes.clear();next=ctx.currentTime}
  const drain=async()=>{if(processing)return;processing=true;try{for(;;){const item=inbox.take(performance.now());if(!item)break;if(item.kind==='missing'){missing++;missingTrace.push({g:inbox.generation,seq:item.seq});continue}const p=item.packet,decodeStart=performance.now(),samples=await decoder.decode(item);const row=arrivalTrace.find(x=>x.g===p.generation&&x.seq===p.seq&&x.accepted);if(row)row.decodeMs=performance.now()-decodeStart;if(!samples||!inbox.current(item.epoch))continue;if(samples.length!==960)throw Error('unexpected decoded frame length')
- const at=generationSlot(ctx.currentTime,next,fence&&p.generation===2&&p.seq===0);if(at===null){stop();throw Error('playback horizon exceeded')}const buf=ctx.createBuffer(1,960,48000);buf.copyToChannel(samples,0);const node=ctx.createBufferSource();node.buffer=buf;node.connect(bus);next=at+.02;maxHorizon=Math.max(maxHorizon,next-ctx.currentTime);nodes.add(node);node.onended=()=>nodes.delete(node);node.start(at);playedTrace.push({g:p.generation,seq:p.seq});if(p.generation===1){oldEnd=next;if(cutAt!==null)oldAfterCut++}else accepted++
+ const at=generationSlot(ctx.currentTime,next,fence&&p.generation===2&&p.seq===0);if(at===null){stop();throw Error('playback horizon exceeded')}const buf=ctx.createBuffer(1,960,48000);buf.copyToChannel(samples,0);const node=ctx.createBufferSource();node.buffer=buf;node.connect(bus);next=at+.02;maxHorizon=Math.max(maxHorizon,next-ctx.currentTime);nodes.add(node);node.onended=()=>nodes.delete(node);node.start(at);playedTrace.push({g:p.generation,seq:p.seq,scheduledMs:at*1000});if(p.generation===1){oldEnd=next;if(cutAt!==null)oldAfterCut++}else accepted++
  }}catch(e){fault=String(e);stop()}finally{processing=false}}
  const timer=setInterval(()=>void drain(),5)
  a.onicecandidate=e=>{if(e.candidate)b.addIceCandidate(e.candidate).catch(()=>{})};b.onicecandidate=e=>{if(e.candidate)a.addIceCandidate(e.candidate).catch(()=>{})}
@@ -73,7 +81,7 @@ try{
  const old=rendered.filter(x=>x.oldEnergy>.015&&x.oldEnergy>2*x.newEnergy),fresh=rendered.filter(x=>x.newEnergy>.015&&x.newEnergy>2*x.oldEnergy);if(!old.length||!fresh.length)throw Error('missing rendered audio')
  return {accepted,missing,stale,oldAfterCut,maxBuffered,maxHorizon,...evidence(),firstAudioMs:old[0].startMs-firstAt*1000,residualMs:Math.max(0,old.at(-1).endMs-cutAt*1000),secondAudioMs:fresh[0].startMs-cutAt*1000,secondGapMs:Math.max(0,...fresh.slice(1).map((x,i)=>x.startMs-fresh[i].endMs)),renderedSpanMs:fresh.at(-1).endMs-fresh[0].startMs,oldAfterNew:rendered.some(x=>x.startMs>=fresh[0].startMs&&x.oldEnergy>.015),rendered}
  }catch(e){await snapshot('failure');return {error:String(e),accepted,missing,stale,maxBuffered,maxHorizon,...evidence()}}finally{clearInterval(timer);stop();retireEncoder();ctl.close();media.close();a.close();b.close();await ctx.close()}
- },{source,base,diagnostics,lifecycle,mode,fence});trials.push({repeat,mode:mode.id,fence,...result})
+ },{source,base,diagnostics,lifecycle,identity,mode,fence});trials.push({repeat,mode:mode.id,fence,...result})
  }catch(e){trials.push({repeat,mode:mode.id,fence,error:String(e)})}finally{await page.close()}
  }
  const q=(rows,k,p)=>rows.map(x=>x[k]).sort((a,b)=>a-b)[Math.ceil(rows.length*p)-1]

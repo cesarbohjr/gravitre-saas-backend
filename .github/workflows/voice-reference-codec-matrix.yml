@@ -27,7 +27,7 @@ jobs:
       - name: Verify exact source and deterministic contracts
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node --test backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/test_reference_network_matrix.mjs backend/tests/e2e/test_reference_codec_contract.mjs backend/tests/e2e/test_reference_codec_diagnostics.mjs backend/tests/e2e/test_reference_opus_lifecycle.mjs
+          node --test backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/test_reference_network_matrix.mjs backend/tests/e2e/test_reference_codec_contract.mjs backend/tests/e2e/test_reference_codec_diagnostics.mjs backend/tests/e2e/test_reference_opus_lifecycle.mjs backend/tests/e2e/opus_decoder_identity.test.mjs
       - name: Install browser dependencies
         run: |
           npm install
@@ -72,7 +72,7 @@ jobs:
       - name: Verify exact source and deterministic contracts
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node --test backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/test_reference_network_matrix.mjs backend/tests/e2e/test_reference_codec_contract.mjs backend/tests/e2e/test_reference_codec_diagnostics.mjs backend/tests/e2e/test_reference_opus_lifecycle.mjs
+          node --test backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/test_reference_network_matrix.mjs backend/tests/e2e/test_reference_codec_contract.mjs backend/tests/e2e/test_reference_codec_diagnostics.mjs backend/tests/e2e/test_reference_opus_lifecycle.mjs backend/tests/e2e/opus_decoder_identity.test.mjs
       - name: Install browser dependencies
         run: |
           npm install
