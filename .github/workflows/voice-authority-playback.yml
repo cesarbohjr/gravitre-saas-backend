@@ -1,0 +1,43 @@
+name: Voice explicit authority playback cancellation
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+    paths:
+      - 'backend/tests/e2e/reference-authority-gate.js'
+      - 'backend/tests/e2e/run_authority_playback.mjs'
+      - '.github/workflows/voice-authority-playback.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  playback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --check backend/tests/e2e/run_authority_playback.mjs
+          npm install
+          npx playwright install --with-deps chromium
+      - run: |
+          mkdir -p /tmp/authority-fixture
+          cp backend/tests/e2e/reference-authority-gate.js /tmp/authority-fixture/authority-gate.js
+          cp backend/tests/e2e/reference-measurement-worklet.js /tmp/authority-fixture/reference-worklet.js
+          echo '<!doctype html><title>Authority fixture</title>' > /tmp/authority-fixture/index.html
+          python3 -m http.server 8797 --bind 127.0.0.1 --directory /tmp/authority-fixture &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8797/ && break; sleep 1; done
+          node backend/tests/e2e/run_authority_playback.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: authority-playback-${{ github.sha }}
+          path: authority-playback.json
+          if-no-files-found: error
