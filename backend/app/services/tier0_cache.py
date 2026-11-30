@@ -13,6 +13,29 @@ logger = get_logger(__name__)
 
 TIER0_TTL_SECONDS = 3600
 
+
+async def capture_tier0_epoch(settings: Any, org_id: str, *, client: Any | None = None) -> tuple[str, ...] | None:
+    """Combine durable memory authority with existing source invalidation epochs."""
+    import asyncio
+    from uuid import UUID
+    from app.services.memory_source_liveness import epoch_parts
+
+    def read():
+        try:
+            db = client if client is not None else get_supabase_client(settings)
+            token = db.rpc("read_memory_cache_generation", {"p_org_id": org_id}).execute().data
+            if token != "initial-v1":
+                if not isinstance(token, str):
+                    return None
+                token = str(UUID(token))
+            return (*epoch_parts(org_id, settings), f"memory-db-v1:{token}")
+        except Exception:
+            logger.warning("tier0 durable memory authority unavailable org_id=%s", org_id)
+            return None
+
+    return await asyncio.to_thread(read)
+
+
 # Confirm/decline utterances are conversation-state dependent. Caching them by
 # normalized query alone poisons org-wide "yes"/"no" into unrelated threads
 # (orchestration awaiting_plan_confirm never runs).
@@ -68,17 +91,17 @@ async def get_tier0_answer(
     normalized = normalize_query(query)
     if not normalized:
         return None
-    from app.services.memory_source_liveness import epoch_parts
-
     cache = get_cache_service(settings)
-    read_epoch = epoch_parts(org_id, settings)
+    read_epoch = await capture_tier0_epoch(settings, org_id, client=client)
+    if read_epoch is None:
+        return None
     cached = await cache.get("tier0_answer", org_id, normalized, *read_epoch)
     if not isinstance(cached, dict):
         return None
     if await is_cache_entry_stale(settings, cached, org_id, client=client):
         return None
     await cache.record_hit("tier0_answer")
-    if read_epoch != epoch_parts(org_id, settings):
+    if read_epoch != await capture_tier0_epoch(settings, org_id, client=client):
         return None
     return cached
 
@@ -94,18 +117,19 @@ async def set_tier0_answer(
     answer_explanation: str | None = None,
     ttl_seconds: int = TIER0_TTL_SECONDS,
     source_epoch: tuple[str, ...] | None = None,
+    client: Any | None = None,
 ) -> None:
     if is_tier0_ineligible_query(query):
         return
     normalized = normalize_query(query)
     if not normalized or not (answer or "").strip():
         return
-    from app.services.memory_source_liveness import epoch_parts
-
-    write_epoch = source_epoch if source_epoch is not None else epoch_parts(org_id, settings)
+    write_epoch = source_epoch if source_epoch is not None else await capture_tier0_epoch(settings, org_id, client=client)
+    if write_epoch is None:
+        return
     cache = get_cache_service(settings)
     fingerprint = await _source_fingerprint(settings, org_id, source_document_ids)
-    if write_epoch != epoch_parts(org_id, settings):
+    if write_epoch != await capture_tier0_epoch(settings, org_id, client=client):
         return
     payload = {
         "answer": answer.strip(),

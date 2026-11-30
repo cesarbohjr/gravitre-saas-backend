@@ -2873,11 +2873,11 @@ class AgentIntelligence:
         tier0_started = time.monotonic()
         tier0_source_epoch: tuple[str, ...] | None = None
         if tier0_enabled(engine_settings):
-            from app.services.memory_source_liveness import epoch_parts
+            from app.services.tier0_cache import capture_tier0_epoch
 
             # Capture before recall/generation, not after the streamed answer:
             # an intervening memory mutation must fence a late cache fill.
-            tier0_source_epoch = epoch_parts(org_id, active_settings)
+            tier0_source_epoch = await capture_tier0_epoch(active_settings, org_id, client=client)
         # Voice turns must run the spoken-aware reasoning path. Tier-0 cache can
         # return text-formatted copy (lists/markdown) that sounds like a transcriber.
         tier0_skip = bool(spoken_mode) or mode_key in {"reasoning", "agent"}
@@ -6807,7 +6807,7 @@ class AgentIntelligence:
             else None,
         )
 
-        if tier0_enabled(engine_settings) and full_content.strip():
+        if tier0_enabled(engine_settings) and full_content.strip() and tier0_source_epoch is not None:
             await set_tier0_answer(
                 active_settings,
                 org_id=org_id,
@@ -6818,6 +6818,7 @@ class AgentIntelligence:
                 answer_explanation=finalized["explanation"],
                 ttl_seconds=tier0_ttl_seconds(engine_settings),
                 source_epoch=tier0_source_epoch,
+                client=client,
             )
 
         from app.services.outcome_tracker import get_outcome_tracker

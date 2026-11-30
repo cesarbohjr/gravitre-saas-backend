@@ -59,6 +59,11 @@ def cache(monkeypatch,mock_settings):
     monkeypatch.setattr(cache_service,"get_cache_service",lambda settings=None:cache)
     monkeypatch.setattr(tier0,"get_cache_service",lambda settings=None:cache)
     monkeypatch.setattr(memory,"get_embedding",lambda *_args,**_kwargs:[0.1])
+    # These tests exercise the legacy local epoch boundary; durable SQL is
+    # independently exercised by the cross-process integration suite.
+    async def authority(settings, org_id, **kwargs):
+        return (*liveness.epoch_parts(org_id, settings), 'memory-db-v1:initial-v1')
+    monkeypatch.setattr(tier0, 'capture_tier0_epoch', authority)
     return cache
 
 
@@ -136,12 +141,12 @@ async def test_failed_mutation_does_not_invalidate_unchanged_memory(cache,mock_s
 
 @pytest.mark.asyncio
 async def test_late_generation_fill_uses_its_original_epoch(cache,mock_settings):
-    original=liveness.epoch_parts(ORG,mock_settings)
+    original=await tier0.capture_tier0_epoch(mock_settings,ORG)
     mutate("delete",mock_settings,DB())
     await tier0.set_tier0_answer(mock_settings,org_id=ORG,query=QUERY,
         answer="old generation",source_document_ids=[],source_epoch=original)
     assert await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY) is None
-    fresh=liveness.epoch_parts(ORG,mock_settings)
+    fresh=await tier0.capture_tier0_epoch(mock_settings,ORG)
     await tier0.set_tier0_answer(mock_settings,org_id=ORG,query=QUERY,
         answer="new generation",source_document_ids=[],source_epoch=fresh)
     assert (await tier0.get_tier0_answer(mock_settings,org_id=ORG,query=QUERY))["answer"]=="new generation"
@@ -174,7 +179,7 @@ async def test_actual_streaming_caller_fences_cache_fill_after_context_change(ca
     from tests.operators.test_typed_live_streaming import _run_typed_turn
 
     query="Explain a synthetic support policy in two sentences."
-    original=liveness.epoch_parts("org-1",mock_settings)
+    original=await tier0.capture_tier0_epoch(mock_settings,"org-1")
     async def live(**_kwargs):return None
     async def react(**_kwargs):
         liveness.invalidate_org_retrieval_cache("org-1",reason="synthetic mutation during generation")

@@ -274,18 +274,35 @@ def _dec011_replica(pipe, url, sock, port):
             return SimpleNamespace(data=rows)
 
     class DB:
+        def rpc(self, name, params):
+            assert name == "read_memory_cache_generation"
+            class RPC:
+                def execute(self):
+                    with psycopg.connect(host=sock, port=port, user="postgres", dbname="postgres") as conn:
+                        value = conn.execute("SELECT public.read_memory_cache_generation(%s)", (params["p_org_id"],)).fetchone()[0]
+                    return SimpleNamespace(data=value)
+            return RPC()
+
         def table(self, name):
             assert name == "agent_memories"
             return Query()
 
+    captured = {}
     async def run(op, org):
         query = "Explain the synthetic support policy"
+        if op == "capture":
+            captured[org] = await tier0_cache.capture_tier0_epoch(settings, org, client=DB())
+            return captured[org] is not None
+        if op == "late_fill":
+            await tier0_cache.set_tier0_answer(settings, org_id=org, query=query,
+                answer="stale-in-flight", source_document_ids=[], source_epoch=captured[org], client=DB())
+            return True
         if op == "seed":
             await tier0_cache.set_tier0_answer(settings, org_id=org, query=query,
-                answer="synthetic-old-policy", source_document_ids=[])
+                answer="synthetic-old-policy", source_document_ids=[], client=DB())
             return True
         if op == "read":
-            result = await tier0_cache.get_tier0_answer(settings, org_id=org, query=query)
+            result = await tier0_cache.get_tier0_answer(settings, org_id=org, query=query, client=DB())
             return result["answer"] if result else None
         if op == "deactivate":
             return memory_lifecycle_service.deactivate_memory(DB(), org_id=org,
@@ -307,8 +324,8 @@ def _dec011_replica(pipe, url, sock, port):
             pipe.close()
 
 
-def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
-    """Reproduce the known unsafe baseline; a PASS here is NOT a safety certificate.
+def test_dec011_durable_generation_rejects_stale_answer_after_redis_outage(tmp_path):
+    """Verify the repaired invariant with retained Redis data.
 
     Own Redis process, retained keys via explicit RDB snapshot and restart, two spawned OS
     processes and committed disposable PG rows. No network provider or external DB.
@@ -320,7 +337,7 @@ def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
     import subprocess
     import time
     import redis
-    from tests.db.pg_harness import PG_BIN, pg_cluster
+    from tests.db.pg_harness import PG_BIN, pg_cluster, MIGRATIONS
 
     if PG_BIN is None or not shutil.which("redis-server"):
         if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
@@ -356,13 +373,14 @@ def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
 
             with pg_cluster("""
                 CREATE TABLE agent_memories (
-                    id text, org_id text, is_active boolean, is_current boolean,
+                    id text, org_id uuid, is_active boolean, is_current boolean,
                     valid_until timestamptz, updated_at timestamptz,
                     PRIMARY KEY(id,org_id));
                 INSERT INTO agent_memories VALUES
-                    ('fixture-memory','dec011-a',true,true,NULL,now()),
-                    ('fixture-memory','dec011-b',true,true,NULL,now());
-            """) as pg:
+                    ('fixture-memory','00000000-0000-4000-8000-000000000011',true,true,NULL,now()),
+                    ('fixture-memory','00000000-0000-4000-8000-000000000012',true,true,NULL,now());
+            """, "CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;",
+                (MIGRATIONS / "20261130180000_dec011_memory_generation.sql").read_text()) as pg:
                 ctx = mp.get_context("spawn")
                 for _ in range(2):
                     parent, child = ctx.Pipe()
@@ -381,9 +399,12 @@ def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
                     return result
 
                 assert processes[0][0].pid != processes[1][0].pid
-                for org in ("dec011-a", "dec011-b"):
+                for org in ("00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000012"):
                     assert ask(0, "seed", org)
                     assert ask(1, "read", org) == "synthetic-old-policy"
+                assert ask(1, "capture", "00000000-0000-4000-8000-000000000011")
+                original_keys = set(probe.scan_iter("gie:tier0_answer:*"))
+                assert len(original_keys) == 2
                 # Persist the old shared cache, then remove the listener entirely.
                 # A paused server could execute buffered SETEX on resume, masking
                 # the missed invalidation this diagnostic is intended to exercise.
@@ -392,22 +413,22 @@ def test_dec011_baseline_diagnostic_stale_answer_after_redis_outage(tmp_path):
                 server.wait(timeout=10)
                 with pytest.raises(redis.RedisError):
                     probe.ping()
-                assert ask(0, "deactivate", "dec011-a") is True
-                assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='dec011-a'") == "f"
-                assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='dec011-b'") == "t"
+                assert ask(0, "deactivate", "00000000-0000-4000-8000-000000000011") is True
+                assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='00000000-0000-4000-8000-000000000011'") == "f"
+                assert pg.value("SELECT is_active FROM agent_memories WHERE org_id='00000000-0000-4000-8000-000000000012'") == "t"
                 server = start_redis()
                 wait_ready(server, probe)
-                observed = ask(1, "read", "dec011-a")
-                other = ask(1, "read", "dec011-b")
-                print(json.dumps({"finding": "DEC-011", "classification": "BASELINE_DIAGNOSTIC_ONLY",
+                assert original_keys <= set(probe.scan_iter("gie:tier0_answer:*"))
+                assert ask(1, "late_fill", "00000000-0000-4000-8000-000000000011")
+                observed = ask(1, "read", "00000000-0000-4000-8000-000000000011")
+                other = ask(1, "read", "00000000-0000-4000-8000-000000000012")
+                print(json.dumps({"finding": "DEC-011", "classification": "DURABLE_GENERATION_REGRESSION",
                     "replica_pids": [w.pid for w, _ in processes],
                     "mutation_committed": True, "stale_answer_after_recovery": observed is not None,
                     "other_tenant_unchanged": other == "synthetic-old-policy",
                     "certifies_whole_finding": False}))
                 assert other == "synthetic-old-policy"
-                # This is a reproduction assertion, NOT the desired invariant.
-                # Replace with 'observed is None' only in the repair batch.
-                assert observed == "synthetic-old-policy", "Baseline defect not reproduced; investigate"
+                assert observed is None, "Stale cached answer survived durable invalidation"
                 for worker, pipe in processes:
                     pipe.send(("stop", ""))
                     worker.join(10)
