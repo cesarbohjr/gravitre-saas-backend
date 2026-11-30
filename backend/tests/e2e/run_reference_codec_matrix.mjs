@@ -47,7 +47,11 @@ try{
  const begin=async g=>{retireEncoder();ctl.send(JSON.stringify({type:'begin',session,generation:g}));await until(()=>ack===g);if(mode.codec==='opus'){
  const own=new OpusOutputLedger(g,g===1?13:100);ledger=own
  const inputTimes=new Map()
- enc=new AudioEncoder({output:c=>{if(own.closed)return;try{const p=new Uint8Array(c.byteLength);c.copyTo(p);const accepted=own.output(c.timestamp,c.duration,p);const seq=(c.timestamp-own.offset)/20000;codecTrace.push({g,seq,timestamp:c.timestamp,duration:c.duration,bytes:c.byteLength,accepted,outputMs:performance.now(),encodeMs:inputTimes.has(seq)?performance.now()-inputTimes.get(seq):null})}catch(e){own.error=String(e)}},error:e=>{if(!own.closed)own.error=String(e)}})
+ enc=new AudioEncoder({output:c=>{if(own.closed)return;
+ // Record the raw callback before validation so a rejected timestamp survives
+ // in the artifact. Do not infer a sequence for malformed codec output.
+ const row={g,timestamp:c.timestamp,duration:c.duration,bytes:c.byteLength,accepted:false,outputMs:performance.now(),submitted:own.submitted,next:own.next,flushing:flushPromise!==null};codecTrace.push(row)
+ try{const p=new Uint8Array(c.byteLength);c.copyTo(p);row.accepted=own.output(c.timestamp,c.duration,p);const seq=(c.timestamp-own.offset)/20000;row.seq=seq;row.encodeMs=inputTimes.has(seq)?performance.now()-inputTimes.get(seq):null}catch(e){row.error=String(e);own.error=String(e)}},error:e=>{if(!own.closed)own.error=String(e)}})
  enc.configure({...config,bitrate:48000,opus:{frameDuration:20000}})
  own.inputTimes=inputTimes
  }}
