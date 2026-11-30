@@ -39,11 +39,11 @@ try{
  ctl.onmessage=e=>{const m=JSON.parse(e.data);if(m.session===session&&m.type==='ack')ack=m.generation}
  b.ondatachannel=e=>{const ch=e.channel;ch.binaryType='arraybuffer';if(ch.label==='control')ch.onmessage=e=>{const m=JSON.parse(e.data);if(m.session===session&&m.type==='begin'&&inbox.begin(m.generation)){decoder.retire();ch.send(JSON.stringify({type:'ack',session,generation:m.generation}))}};else ch.onmessage=e=>{const p=unwrap(e.data),arrived=performance.now(),ok=inbox.accept(p,arrived);if(p)arrivalTrace.push({g:p.generation,seq:p.seq,arrived,accepted:ok,bytes:e.data.byteLength});if(!ok){if(p&&p.generation<=inbox.retired)stale++;return}void drain()}}
  let enc=null,ledger=null,flushPromise=null
+ const retireEncoder=()=>{ledger?.retire();if(enc&&enc.state!=='closed')enc.close();enc=null;ledger=null;flushPromise=null}
  try{
  if(mode.codec==='opus'){if(typeof AudioEncoder==='undefined'||typeof AudioDecoder==='undefined')throw Error('WebCodecs unavailable');if(!(await AudioEncoder.isConfigSupported({...config,bitrate:48000})).supported||!(await AudioDecoder.isConfigSupported(config)).supported)throw Error('Opus unsupported')}
  await a.setLocalDescription(await a.createOffer());await b.setRemoteDescription(a.localDescription);await b.setLocalDescription(await b.createAnswer());await a.setRemoteDescription(b.localDescription);await until(()=>ctl.readyState==='open'&&media.readyState==='open')
  const samplesFor=(g,seq)=>Float32Array.from({length:960},(_,i)=>.1*Math.sin(2*Math.PI*(g===1?1100:1700)*(seq*960+i)/48000))
- const retireEncoder=()=>{ledger?.retire();if(enc&&enc.state!=='closed')enc.close();enc=null;ledger=null;flushPromise=null}
  const begin=async g=>{retireEncoder();ctl.send(JSON.stringify({type:'begin',session,generation:g}));await until(()=>ack===g);if(mode.codec==='opus'){
  const own=new OpusOutputLedger(g,g===1?13:100);ledger=own
  const inputTimes=new Map()

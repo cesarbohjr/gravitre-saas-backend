@@ -48,6 +48,11 @@ jobs:
           python3 -m http.server 8797 --bind 127.0.0.1 --directory /tmp/reference-network-fixture > /tmp/reference-network-http.log 2>&1 &
           pid=$!
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8797/ >/dev/null && break; sleep 1; done
+          # Fail fast on fixture-level exceptions before spending the full matrix budget.
+          REFERENCE_OUTPUT=/tmp/codec-smoke.json node backend/tests/e2e/run_reference_codec_matrix.mjs || true
+          mkdir -p reference-codec-evidence
+          cp /tmp/codec-smoke.json reference-codec-evidence/smoke.json
+          node --input-type=module -e 'import fs from "node:fs"; const x=JSON.parse(fs.readFileSync("/tmp/codec-smoke.json")); if(x.trials.length!==24 || x.trials.some(t=>/ReferenceError|SyntaxError/.test(t.error||""))) process.exit(1)'
           node backend/tests/e2e/run_reference_network_matrix.mjs
       - uses: actions/upload-artifact@v4
         if: always()
