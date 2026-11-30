@@ -1,0 +1,63 @@
+name: Voice bounded preauthorization holding
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+    paths:
+      - 'backend/tests/e2e/voice_preauth_holding_diagnostic.mjs'
+      - 'backend/tests/e2e/reference-preauth-holding.mjs'
+      - 'backend/tests/e2e/voice_preauth_holding.test.mjs'
+      - '.github/workflows/voice-preauth-holding.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [clean, delay-200, jitter-50, loss-3, combined]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --check backend/tests/e2e/voice_preauth_holding_diagnostic.mjs
+          node --test backend/tests/e2e/voice_preauth_holding.test.mjs
+          npm install
+          npx playwright install --with-deps chromium
+          sudo apt-get update -q
+          sudo apt-get install -y iproute2
+      - run: |
+          mkdir -p /tmp/voice-control-fixture evidence
+          cp backend/tests/e2e/reference-measurement-worklet.js /tmp/voice-control-fixture/reference-worklet.js
+          printf '<!doctype html><title>Control path test</title>' > /tmp/voice-control-fixture/index.html
+          python3 -m http.server 8797 --bind 127.0.0.1 --directory /tmp/voice-control-fixture >/tmp/voice-control-http.log 2>&1 &
+          pid=$!
+          trap 'sudo tc qdisc del dev lo root 2>/dev/null || true; kill "$pid" || true' EXIT
+          for i in $(seq 1 20); do if curl -fsS http://127.0.0.1:8797/reference-worklet.js >/dev/null; then break; fi; sleep 1; done
+          curl -fsS http://127.0.0.1:8797/reference-worklet.js >/dev/null
+          sudo tc qdisc show dev lo | grep 'qdisc noqueue '
+          case "${{ matrix.profile }}" in
+            clean) ;;
+            delay-200) sudo tc qdisc replace dev lo root netem limit 1000 delay 200ms ;;
+            jitter-50) sudo tc qdisc replace dev lo root netem limit 1000 delay 100ms 50ms ;;
+            loss-3) sudo tc qdisc replace dev lo root netem limit 1000 loss 3% ;;
+            combined) sudo tc qdisc replace dev lo root netem limit 1000 delay 100ms 30ms loss 3% rate 1024kbit ;;
+          esac
+          sudo tc -s qdisc show dev lo > evidence/qdisc-before.txt
+          status=0
+          REFERENCE_NETWORK_PROFILE=${{ matrix.profile }} REFERENCE_OUTPUT=evidence/paired.json node backend/tests/e2e/voice_preauth_holding_diagnostic.mjs || status=$?
+          sudo tc -s qdisc show dev lo > evidence/qdisc-after.txt
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-preauth-holding-${{ matrix.profile }}-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
