@@ -37,6 +37,10 @@ class Source(MediaStreamTrack):
             await self.state['ready'].wait()
             self.start = time.monotonic()
         await asyncio.sleep(max(0, self.start + self.pts / 48000 - time.monotonic()))
+        if self.state.get("pendingGeneration") is not None:
+            await self.state["activation"].wait()
+            # Resume the real-time source clock without emitting a catch-up burst.
+            self.start = time.monotonic() - self.pts / 48000
         generation = self.state["generation"]
         pts = self.pts
         self.pts += 960
@@ -123,6 +127,10 @@ async def offer(body: dict):
     state['channel']=None
     state['ready']=asyncio.Event()
     state['readiness']=[]
+    state['pendingGeneration']=None
+    state['activation']=asyncio.Event()
+    state['activation'].set()
+    state['activationEvents']=[]
     def push(message):
         wire=json.dumps(message,separators=(',',':'))
         ch=state['channel']
@@ -153,6 +161,9 @@ async def offer(body: dict):
         def ready_message(raw):
             try:
                 message=json.loads(raw)
+                if isinstance(message,list) and len(message)==4 and message[:3]==['activate',token,state['capability']]:
+                    activate_generation(state,message[3])
+                    return
                 if message != ['ready',token,state['capability']] or ch.readyState!='open' or state['ready'].is_set():
                     raise ValueError('invalid readiness')
                 ch.send(json.dumps(['ready-ack',token],separators=(',',':')))
@@ -313,12 +324,32 @@ async def module(name: str):
         raise HTTPException(404)
     return FileResponse(ROOT / name,media_type="application/javascript")
 
+def activate_generation(state,generation):
+    if type(generation) is not int or state["pendingGeneration"] != generation or generation != state["generation"]+1:
+        raise HTTPException(409,"invalid pending generation")
+    state["generation"]=generation
+    state["pendingGeneration"]=None
+    state["activationEvents"].append(dict(generation=generation,at=time.monotonic(),sourceCount=len(state["source"]),packetCount=len(state["packets"])))
+    state["activation"].set()
+
 @app.post("/cut/{token}")
-async def cut(token: str, x_capability: str=Header(default="")):
+async def cut(token: str, defer: bool=False, x_capability: str=Header(default="")):
     state=authorized(token,x_capability)
+    if state["pendingGeneration"] is not None or state["freeze"] is not None:
+        raise HTTPException(409,"generation transition unavailable")
     state["cuts"].append(dict(retired=state["generation"], nextSourcePts=state["source"][-1]["pts"]+960 if state["source"] else 0))
+    if defer:
+        state["activation"].clear()
+        state["pendingGeneration"]=state["generation"]+1
+        return dict(generation=state["pendingGeneration"],deferred=True)
     state["generation"]+=1
     return dict(generation=state["generation"])
+
+@app.post("/activate/{token}/{generation}")
+async def activate(token: str,generation: int,x_capability: str=Header(default="")):
+    state=authorized(token,x_capability)
+    activate_generation(state,generation)
+    return dict(generation=generation,activated=True)
 
 @app.post("/freeze/{token}")
 async def freeze(token: str, x_capability: str=Header(default="")):
@@ -334,4 +365,4 @@ async def freeze(token: str, x_capability: str=Header(default="")):
 @app.get("/evidence/{token}")
 async def evidence(token: str, x_capability: str=Header(default="")):
     state=authorized(token,x_capability)
-    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures","freeze","proofs","rtpOrigin","proofResponseBytes","proofMode","pushBytes","pushMessages","readiness") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])
+    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures","freeze","proofs","rtpOrigin","proofResponseBytes","proofMode","pushBytes","pushMessages","readiness","activationEvents") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])
