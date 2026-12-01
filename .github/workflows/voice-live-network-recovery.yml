@@ -1,0 +1,96 @@
+name: Voice full network adaptive recovery comparison
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+    paths:
+      - 'backend/tests/e2e/run_live_network_recovery.mjs'
+      - 'backend/tests/e2e/native_live_epoch.py'
+      - 'backend/tests/e2e/live-epoch-receiver.mjs'
+      - 'backend/tests/e2e/live-authority-credit-gate.js'
+      - 'backend/tests/e2e/test_live_epoch_receiver.mjs'
+      - 'backend/tests/e2e/run_live_network_recovery.mjs'
+      - '.github/workflows/voice-live-network-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deterministic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --check backend/tests/e2e/run_live_network_recovery.mjs
+          node backend/tests/e2e/test_live_epoch_receiver.mjs | tee deterministic.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-network-deterministic-${{ github.sha }}
+          path: deterministic.txt
+  matrix:
+    needs: deterministic
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [clean, delay, jitter, loss, combined]
+        recovery: [serialized, deadline]
+    env:
+      PROFILE: ${{ matrix.profile }}
+      PROOF_MODE: push
+      CLOCK_MODE: continuous
+      RECOVERY: ${{ matrix.recovery }}
+      GRAVITRE_REFERENCE_LIVE: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m pip install -r backend/requirements-voice-reference.txt -c backend/tests/e2e/native-rtp-constraints.txt
+          python -m pip freeze > live-dependencies.txt
+          node --check backend/tests/e2e/run_live_network_recovery.mjs
+          node backend/tests/e2e/test_live_epoch_receiver.mjs
+          npm install
+          npx playwright install --with-deps chromium
+      - run: |
+          cd backend
+          python -m uvicorn tests.e2e.native_live_epoch:app --host 127.0.0.1 --port 8797 > ../live-server.log 2>&1 &
+          pid=$!
+          trap 'sudo tc qdisc del dev lo root 2>/dev/null || true; kill "$pid" || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8797/ >/dev/null && break; sleep 1; done
+          cd ..
+          case "$PROFILE" in
+            clean) ;;
+            delay) sudo tc qdisc replace dev lo root netem delay 200ms ;;
+            jitter) sudo tc qdisc replace dev lo root netem delay 100ms 50ms ;;
+            loss) sudo tc qdisc replace dev lo root netem loss 3% ;;
+            combined) sudo tc qdisc replace dev lo root netem delay 100ms 30ms loss 3% rate 1024kbit ;;
+            *) exit 2 ;;
+          esac
+          sudo tc -s qdisc show dev lo > live-qdisc-before.txt
+          status=0
+          node backend/tests/e2e/run_live_network_recovery.mjs || status=$?
+          sudo tc -s qdisc show dev lo > live-qdisc-after.txt
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-network-${{ github.sha }}-${{ matrix.profile }}-${{ matrix.recovery }}
+          path: |
+            live-network-recovery.json
+            live-dependencies.txt
+            live-server.log
+            live-qdisc-before.txt
+            live-qdisc-after.txt
