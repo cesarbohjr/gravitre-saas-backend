@@ -68,6 +68,8 @@ async def offer(body: dict):
         state['states'].append(dict(connection=pc.connectionState, ice=pc.iceConnectionState, signaling=pc.signalingState, at=time.monotonic()))
     source = Source(state)
     sender = pc.addTrack(source)
+    state['sender'] = sender
+    state['freeze'] = None
     mode=state['mode']
     if mode not in ('baseline','lifecycle','encoder-only','rtp-only','full'):
         await pc.close()
@@ -174,7 +176,18 @@ async def cut(token: str):
     state["generation"]+=1
     return dict(generation=state["generation"])
 
+@app.post("/freeze/{token}")
+async def freeze(token: str):
+    state = sessions[token]
+    if state["freeze"] is not None:
+        return state["freeze"]
+    before = dict(source=len(state["source"]), encoded=len(state["encoded"]), packets=len(state["packets"]))
+    await asyncio.wait_for(state["sender"].stop(), timeout=5)
+    after = dict(source=len(state["source"]), encoded=len(state["encoded"]), packets=len(state["packets"]))
+    state["freeze"] = dict(before=before, after=after, monotonic=time.monotonic(), senderStopped=True)
+    return state["freeze"]
+
 @app.get("/evidence/{token}")
 async def evidence(token: str):
     state=sessions[token]
-    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])
+    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures","freeze") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])

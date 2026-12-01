@@ -5,6 +5,7 @@ on:
     paths:
       - 'backend/tests/e2e/native_sender_activation.py'
       - 'backend/tests/e2e/run_native_sender_activation.mjs'
+      - 'backend/tests/e2e/native-rtp-identity-worker.js'
       - '.github/workflows/voice-native-sender-activation.yml'
   workflow_dispatch:
 permissions:
