@@ -48,7 +48,7 @@ Spoken and typed "increase sales by 15% this month" -> canonical metric/time win
 - [Platform cohesion](PLATFORM_COHESION.md)
 - [Voice parity standard](voice-parity-standard.md) (also on Track A)
 - [Nexus architecture](gravitre-nexus-architecture.md)
-- [Historical Master Plan completion matrix](MASTER_PLAN_COMPLETION_MATRIX.md) (historical evidence; reconcile before treating as current)
+- Historical release/UX plans: preserved verbatim in the historical annexes below; no independent sequencing authority.
 The linked documents retain all detailed scope; inventory their transitive references and active PR scopes before claiming full coverage. No new QA lane or historical finding denominator.
 
 ## Resume checkpoint — observed 2026-12-01 UTC
@@ -68,3 +68,748 @@ First shared action: reconcile actual SQL-backed DEC-011 failure from job 143076
 
 ## Status vocabulary
 NOT STARTED / IMPLEMENTED / CI PENDING / CI FAILED / TARGETED PASS / INTEGRATED PASS / LIVE NOT RUN / CERTIFIED. A documentation commit is not runtime certification; a synthetic test does not establish live results. No production promotion until all applicable gates pass and owner approval is recorded.
+
+
+## Document consolidation and supersession
+
+The Gravitre Master Plan is the only active execution plan. Detailed linked technical requirements, architecture specifications, machine-readable registers and CI evidence remain binding inputs, not independent scheduling authorities. Historical annexes below preserve original content without granting authority to historical instructions, status labels, release approval, branch targets or priority order. All unresolved requirements must be mapped into Voice/Core/Nexus and the dependency graph before marking them satisfied. Old approvals do not authorize new production changes. The annexes intentionally preserve original wording and historical relative links; resolve relative references from each original source path and pinned source commit. For safe compatibility, old master-plan paths remain as clearly labeled redirect stubs until all repository and CI references are audited; original text is retained here and in Git history. Do not delete machine-readable registers, CI contracts, architecture specifications or unique evidence. Future retirement requires complete reference census, exact content preservation, regression proof and expected-head update.
+
+### Consolidated legacy scope mapping (not certification)
+
+| Legacy scope | Destination / priority |
+|---|---|
+| Release security, auth, credential scope, MSP delegation and tenant isolation | Core foundations before dependent execution |
+| Approval binding, idempotency, queues, lifecycle, recovery, billing and usage | Core/Nexus durable execution before rollout |
+| Chat/voice/context/ML/revocation | Voice/Core shared authority, privacy and measured quality |
+| Webhooks, Freshservice, metering, ROI, model catalog and routing economics | Core/Nexus governed integration and measured optimization |
+| External MCP, API keys, OAuth, marketplace and distribution | Core security and execution prerequisites before distribution |
+| I1/I2 intelligence, A1/A2 activity, navigation, CES 2.0, UX/UI 3.0 Plus | Core product integration, preserve prior design decisions and reconcile actual authenticated browser evidence |
+| Historical migrations, flags, deployment alignment and acceptance receipts | Evidence only; refresh live state and do not reapply historical migrations |
+
+## Historical annexes — retired master-plan content (verbatim)
+
+These are preserved source records, not current engineering instructions. No historical status is automatically promoted to current PASS. The full dependency reconciliation remains outstanding.
+
+### Historical annex 1: docs/delivery/MASTER_EXECUTION_PLAN_STATUS.md
+
+Original blob: `5cb0a3b7e0485c2f2538ab20d70f2e7dc1a73d47`; source commit: `41b8b883fe7f8aed2ac1c18b2aa340fd013950a2` ([original source](https://github.com/cesarbohjr/gravitre-saas-backend/blob/41b8b883fe7f8aed2ac1c18b2aa340fd013950a2/docs/delivery/MASTER_EXECUTION_PLAN_STATUS.md)).
+
+<!-- BEGIN RETIRED SOURCE 1 -->
+# Master execution plan — cross-reference (2026-10-14, reconciled)
+
+**Authoritative per-item matrix (implementation vs production acceptance):** [`MASTER_PLAN_COMPLETION_MATRIX.md`](./MASTER_PLAN_COMPLETION_MATRIX.md)
+
+**Authoritative code:** `origin/main` @ `ce9c53b36`.  
+**Merged implementation train:** PRs **#401–#421** (21 branches); **#422** adds migration `20261013081000` (same merge window as #421).
+
+Legend: **COMPLETE** · **PARTIAL** · **NOT RUN** · **NOT STARTED** · **BLOCKED**
+
+---
+
+## 1. Baseline
+
+| Item | Status | Evidence |
+|------|--------|----------|
+| Repo / PR heads match published locals | COMPLETE | All `claude/*` release tips are ancestors of `main` |
+| Production Supabase migrations | COMPLETE (operator) | Through **`20261013080000`** applied; **`20261013081000`** applied (see below) |
+| Web deploy | PARTIAL | Operator report: Vercel prod **`4a4397bb0`**; Cloud Agent HTML fetch shows `dpl_9P2FDxLiSMf9uV8ZvZAhy3zUwxWw` @ gravitre.app (2026-10-14) — confirm SHA in Vercel dashboard |
+| Backend deploy commit | **VERIFIED (this session)** | `GET https://api.gravitre.app/health` and Railway host → **`git_sha=b642dd156`** @ `2026-10-14T05:25:02Z` |
+| Pair alignment (web SHA = backend SHA = main) | **PARTIAL / mismatch risk** | Backend **`b642dd156`** (#427 automate) is **ahead of** reported web **`4a4397b`** (#423 illustrations). Reconcile before acceptance sign-off. |
+| Railway flag effective values | PARTIAL | `/health` exposes unified-turn flags only; `DOMAIN_EVENT_RELAY_ENABLED` not in JSON — needs Railway dashboard or `railway_safety_vars` audit job |
+| Vercel `SUPABASE_SERVICE_ROLE_KEY` presence-only | BLOCKED | Operator presence check |
+| Post-merge production traffic | NOT RUN | Operator: last workflow run / model call **~14:09 UTC**, merge train **~17:54 UTC** — no proof new backend paths exercised in prod |
+
+### Migration `20261013081000` (not in original six-pack)
+
+**Source:** PR **#422** — *Make connector_action_availability read-only for org members* (`claude/project-thread-nokq9w`, merged 2026-10-13T17:54:53Z).
+
+**Purpose:** Drop member **write** policies on `connector_action_availability`; members **SELECT** only. Prevents tampering with planner availability snapshots. File header notes it mirrors SQL already recorded in prod `schema_migrations`.
+
+**Related migrations on main:** `20261013070000` (event trigger types), `20261013080000` (model_calls `run_id` / `turn_id` columns).
+
+---
+
+## 2. Release 1
+
+| Item | Status | Evidence |
+|------|--------|----------|
+| **A. Publish** | COMPLETE (code) | Six fixes + four follow-ups **#401–#411**; merged in one batch (~2 min), not emergency-first with pause |
+| **B. Scope review** | COMPLETE (code) | Pre-merge review / tests |
+| **C. Migrations** | COMPLETE (prod) | `005000`–`060000` numeric order + operator postchecks; retrieval backfill counted; relay **off** |
+| **C. Deploy** | PARTIAL | Web deployed; backend **`b642dd156`** verified via `/health` |
+| **D. Production acceptance** | **NOT RUN** (app-level) | DB-only: member membership INSERT/UPDATE refused. Missing: anonymous `/api/sessions`, role changes, MCP stdio, retrieval +6m, watcher, regression |
+| **E1–E5 follow-ups** | COMPLETE (code) | #402, #408–#410 + route audit / grants |
+| **E. Vercel key** | BLOCKED | Operator |
+| **E. Incident review** | NOT STARTED | — |
+| **Product: member agent tool authority** | OPEN | Decision required |
+
+**Release 1 gate:** **OPEN** (acceptance evidence missing).
+
+Automated anonymous smoke: `scripts/verify-release1-production-smoke.py` → `docs/delivery/release1-production-smoke.json` (**PASS** for anon slice @ prod `b642dd156`, 2026-10-14).
+
+---
+
+## 3. Release 2
+
+| Item | Status | PR / notes |
+|------|--------|------------|
+| Admin approvals bound to exact args, once, audited | COMPLETE (code) | #413 |
+| Equivalent external sends same policy class | COMPLETE (code) | #412 |
+| One policy check at provider boundary | **PARTIAL** | #414 **shadow** — logs, does not deny |
+| No duplicate writes after 5xx | COMPLETE (code) | #415 |
+| Background read-back updates chat | COMPLETE (code) | #416 |
+| Stale run recovery | PARTIAL | #421 merged, feature **off**; ~19 stuck runs remain |
+| Workflow approval bound to reviewed definition | **COMPLETE (code)** | Branch `cursor/full-release-implementation-6b92`: `workflow_approval_scope.py`, canvas gate |
+| Stable logical action id + provider idempotency keys | **COMPLETE (code)** | `logical_action_id`, `write_invoke_idempotency` + migration `20261014100000`, `Idempotency-Key` on catalog HTTP |
+| Unified lifecycle envelope + durable voice effects | **PARTIAL** | `lifecycle_envelope.py` persisted on task state; voice durable effects unchanged |
+| Read-back by prioritized customer use | **PARTIAL** | Existing `write_success_verification` catalog; no new prioritization layer |
+| Relay handler readiness + backlog dry run | **PARTIAL** | Handlers registered; `scripts/domain-event-relay-backlog-report.py` (read-only); relay **off**; prod backlog dry-run **NOT RUN** |
+| Release 2 acceptance | NOT RUN | — |
+
+---
+
+## 4. Parallel track (conversation / intelligence / memory)
+
+**NOT STARTED** — turn tracing + shared context artifact, P50/P95 latency, Railway LIVE/ranking flags proof, connector lineage enablement, two legacy external memories disposition, document lineage, resurfacing routes (snapshot, glossary, embeddings, tier0, voice prompt, summaries, history).
+
+---
+
+## 5. Release 3
+
+| Item | Status | PR / notes |
+|------|--------|------------|
+| Signed webhooks, replay dedupe | COMPLETE (code) | #418 |
+| SF/Segment/PagerDuty trigger constraints | COMPLETE | #418 + migration **070000** applied |
+| HubSpot signature (full URI) | COMPLETE (code) | #417 — **real test delivery NOT RUN** |
+| Encrypted signing secrets | COMPLETE (code) | 0 plaintext at seal time (operator) |
+| Dedicated automation identity | PARTIAL | Runs credited to configuring admin |
+| Freshservice → run → approval → read-back | COMPLETE (code) | #419 — **E2E BLOCKED** (no prod Freshservice connector) |
+| Queue long work off inbound HTTP | **COMPLETE (code)** | `event_trigger_use_workflow_queue` + `try_enqueue_workflow_run` |
+| Config UI, rotation, test-delivery status | **PARTIAL** | Workflow webhook config API + tests; Freshservice triggers panel; HubSpot test delivery **NOT RUN** |
+| Assistant usage per turn | COMPLETE (code) | #411 — billing backfill is operator decision |
+| Per-run time and cost | COMPLETE (code) | #420 + **080000** applied |
+| model_calls `turn_id` populated | **COMPLETE (code)** | `bind_turn_attribution` on chat streaming path (branch) |
+| Metering reconciliation, ROI caps, PSA baselines | NOT STARTED | — |
+| Release 3 acceptance | NOT RUN | — |
+
+---
+
+## 6. Release 7 — model routing / economics
+
+**NOT STARTED** (budget caps, adaptive routing gate, packaging from measured economics). Catalog/tier unit tests exist only.
+
+---
+
+## 7. Release 4 — MSP / external MCP
+
+**PARTIAL — Option A decided; MSP partner program CODE COMPLETE, NOT APPLIED** (2026-10-19). MSPs pay Gravitre wholesale per client workspace and rebill clients. Code: `/api/msp/program` (enroll, create/link client, client-owner approval with full or health-only access, detach, rebilling list + CSV), one wholesale Stripe subscription per MSP with per-tier quantities, webhook status mirroring to clients, Settings › Clients, "Billed through" billing view, white label inheritance, pricing `#msp`, public docs. Migration `20261019120000_msp_partner_program.sql` **not applied** (needs approval); wholesale Stripe Prices **not created**; authenticated production acceptance **NOT RUN**. Parent link still grants no access; `MSP_PARENT_ORG_ENABLED` stays `false`. The parent RLS path (`20261014110000`) remains **withdrawn**. External MCP API **NOT STARTED**. See `docs/design/RELEASE_4_MSP_CLIENT_MODEL_OPTIONS.md`.
+
+---
+
+## 8. What blocks “plan complete”
+
+1. **Deploy pair + Release 1 acceptance** — confirm Vercel SHA vs backend **`b642dd156`**, then run full matrix with test orgs (`docs/delivery/release1-production-acceptance.md`). Requires `SUPABASE_*` + mint script or human SSO.
+2. **Operator decisions** — Vercel key presence, incident review, agent tool authority, billing missed turns, stuck-run cleanup (#421), write-authority enforce flip.
+3. **Release 3 fixtures** — Freshservice connector + HubSpot test delivery.
+4. **Remaining engineering (order)** — parallel intelligence track → Release 3 metering/ROI → HubSpot/Freshservice prod acceptance → Release 4 product (switcher, external MCP) → Release 7 routing. **Code train on branch `cursor/full-release-implementation-6b92`** covers approval scope, idempotency, lifecycle envelope, event queue, turn_id, MSP scaffold.
+
+**Do not enable `DOMAIN_EVENT_RELAY_ENABLED` until handler idempotency and backlog dry run are approved.**
+<!-- END RETIRED SOURCE 1 -->
+
+
+### Historical annex 2: docs/delivery/MASTER_PLAN_CLOSEOUT_2026-10-15.md
+
+Original blob: `b5039aeb1ee6271fd1d3b397ac1274306a0a4f57`; source commit: `41b8b883fe7f8aed2ac1c18b2aa340fd013950a2` ([original source](https://github.com/cesarbohjr/gravitre-saas-backend/blob/41b8b883fe7f8aed2ac1c18b2aa340fd013950a2/docs/delivery/MASTER_PLAN_CLOSEOUT_2026-10-15.md)).
+
+<!-- BEGIN RETIRED SOURCE 2 -->
+# Master-plan engineering closeout
+
+The user authorized completion of the existing plan on 2026-10-15. Continue
+implementation on draft #431 without asking which track to implement next.
+Keep production evidence separate from code/test completion. Existing release
+instructions still govern exact migration approval and production activation.
+
+## Production schema checkpoint — 2026-10-16 UTC
+
+The owner explicitly instructed running the six pending migrations. All six are
+applied. The [apply receipt](./supabase-migrations-applied-2026-10-16.json) maps
+original review versions to Supabase-assigned versions; SQL bytes are unchanged.
+Never reapply the original filenames or repair/delete the new remote history.
+Flag activation and application acceptance remain separate, uncompleted steps.
+No account links, idempotency entries, allowance records or historical charges
+were created by this schema release. All nine new RPCs are backend-only.
+
+## Current evidence
+
+At `7ad397d`, CI run 38817159040 passed 11,006 backend tests (7 unrelated skips),
+web tests/lint/typecheck/build, text/voice parity, integration smoke, PostgreSQL
+idempotency and billing gates, and Redis recovery. Billing Playwright skipped.
+The historical `20250220000006` reset failure remains a release blocker;
+do not edit applied history or silently disable its CI gate.
+
+## Execution order and remaining deliverables
+
+| Order | Existing platform capability to extend | Engineering closeout | Acceptance still required |
+|---|---|---|---|
+| 1 | Billing/model_calls/usage scheduler | Durable recovery with immutable per-call evidence, bounded retries and allowance consistency; closed-period handling and historical audit | New PG gates, staging, ledger/Stripe reconciliation |
+| 2 | Shared write governance/lifecycle | Dynamic resolved-argument review across chat/voice/MCP; durable verification and stale-run proof | Provider commit/timeout and late UI/voice/ROI proof |
+| 3 | Source lifecycle/intelligence | Complete document/memory/snapshot revocation and consent lineage; correlated context spans and latency report | Source delete/disconnect through every recall path; P50/P95 evidence |
+| 4 | Existing service-desk outcomes | PSA baseline/time-entry coverage, per-run actual cost, measured versus estimated ROI | Freshservice and HubSpot live fixtures, baseline comparison |
+| 5 | Existing org membership | Explicit MSP grants and client switching across credentials/runs/approvals/audit | Real-DB cross-client denials and authenticated UI |
+| 6 | Existing workflow runner | Scoped hashed API credentials, external MCP over the governed runner, OAuth lifecycle | Revocation/rotation/scope tests and external client proof |
+| 7 | Model catalog/router/guardrails | Quality evaluation harness, atomic budget reservations, routing eligibility | Measured workflow quality/cost/latency and concurrency |
+| 8 | Release verification | Reconcile migration history, prepare exact flag/migration rollout and rollback package | Release 1 authenticated matrix, production deployment alignment, vendor reviews |
+
+## Durable recovery draft
+
+Migration `20261015232327` adds billing evidence/retry columns to `model_calls`,
+a service-only period allowance contract, and RPCs that reuse the existing
+atomic ledger functions. Client writes to `model_calls` are revoked so tenant
+admins cannot forge billable evidence. Inspect direct client writers in staging
+before applying that change; existing backend writes keep service-role access.
+
+When the recovery flag is enabled, the streamed chat/voice context reads the
+plan before dispatch and persists the included allowance and computed credits
+with each billable model call. Local response-cache hits and embeddings billed
+by the RAG path do not receive assistant recovery evidence. Missing schema or
+cross-org attribution never falls back to untagged recovery evidence.
+
+The usage scheduler settles at most 100 calls per tick using row locks with
+SKIP LOCKED, the same allowance advisory lock, and atomic usage/overage writes.
+Calls must be at least ten minutes old and within the current UTC month. Failed
+calls back off for up to eight attempts; errors retain SQLSTATE only. Legacy
+untagged calls, poison rows after the retry limit, and closed billing months
+require an explicit reconciliation report; the sweep never guesses charges.
+
+Rollout order: reviewed migrations `20261015032117` then `20261015222156` then
+`20261015232327`; schema-compatible app; `USAGE_ATOMIC_ENABLED=true`, then
+`ASSISTANT_BILLING_ATOMIC_ENABLED=true`, finally
+`ASSISTANT_BILLING_RECOVERY_ENABLED=true` after staging acceptance. All remain
+off in production here. A mid-period allowance change blocks settlement;
+proration/credit adjustments need a defined business rule and reconciliation.
+
+## Completion rule
+
+No row is shipped solely because its code is merged or CI passes. Close each
+row against its user-facing consumers and cited production acceptance. Keep
+engineering work moving while named credential/vendor/product decisions remain
+in the final operator package.
+<!-- END RETIRED SOURCE 2 -->
+
+
+### Historical annex 3: docs/delivery/MASTER_PLAN_COMPLETION_MATRIX.md
+
+Original blob: `88bacdc606cef7caa526b1ce881af4779200f761`; source commit: `41b8b883fe7f8aed2ac1c18b2aa340fd013950a2` ([original source](https://github.com/cesarbohjr/gravitre-saas-backend/blob/41b8b883fe7f8aed2ac1c18b2aa340fd013950a2/docs/delivery/MASTER_PLAN_COMPLETION_MATRIX.md)).
+
+<!-- BEGIN RETIRED SOURCE 3 -->
+# Master plan completion matrix (authoritative)
+
+**Branch / draft:** [`cursor/full-release-implementation-6b92`](https://github.com/cesarbohjr/gravitre-saas-backend/pull/429)  
+**Cohesion rules:** [`PLATFORM_COHESION.md`](./PLATFORM_COHESION.md) · **Split plan:** [`PR429_DEPENDENT_SPLIT.md`](./PR429_DEPENDENT_SPLIT.md)  
+**Current implementation:** `codex/master-plan-completion-20261014` (based on #429 at `7fd10c4a`); see [Codex implementation evidence](./CODEX_IMPLEMENTATION_2026-10-14.md). Earlier row statuses below require reconciliation against that increment.
+
+**2026-10-16 resolved MCP approvals (draft):** the existing shared approval
+queue now reviews the exact persisted MCP arguments and dispatches through the
+existing single-use consume path. Tool schema/name, server endpoint/transport and
+credential version are bound to consent; changes require fresh review. An approved
+but unconsumed proposal can resume; a consumed proposal cannot be sent twice.
+Agent permission is revalidated. MCP write acceptance never claims independent
+verification. Local focused tests pass; real-DB race and production acceptance
+remain open. Dynamic workflow argument pause/review/resume is still open.
+The model-evaluation warning-log defect is corrected locally; full CI must rerun.
+
+**Railway configuration setup (2026-10-16 UTC):** nine previously absent
+production backend variables are now explicitly set, with deployments skipped.
+New feature activation is pinned off, write authority is `shadow`, and queue
+fail-closed is `true`. Names were verified after the write; OAuth redacts value
+readback. Existing flags were not overwritten. Running deployment remains
+`b642dd156`; saved values apply on the next deployment. This does not activate
+the new release. See [configuration receipt](./railway-production-flags-2026-10-16.json).
+
+**Production migration update (2026-10-16 UTC):** all six approved migrations
+are applied and schema/role grants verified in `smyeexlrqdpymwjmgzqu`. Supabase
+assigned versions `20261016032007`, `032018`, `032029`, `032039`, `032048`, and
+`032109` (same date prefix). Repository files are renamed to those exact versions
+without SQL changes; DB test paths follow them. Earlier pending-migration labels
+below are historical and superseded by this update. No activation flags were
+changed and no historical billing recovery was run. This is schema acceptance,
+not full application acceptance. See [apply receipt](./supabase-migrations-applied-2026-10-16.json).
+Current CI at `eacb3d57` passed all dedicated PG/Redis and focused gates, but the
+full backend finished **11,066 passed, 7 skipped, 1 failure**: missing warning
+logging in the model evaluation harness. Clean reset still fails at the older
+`20250220000006` function return-type change. Both release gates remain open.
+
+**Current closeout evidence (2026-10-15):** #431 at `7ad397d` passed full backend
+CI (**11,006 passed, 7 skipped**), web lint/typecheck/build/tests, shared text/voice,
+integration smoke, required PostgreSQL billing/idempotency gates and Redis gates
+in [38817159040](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/38817159040).
+Billing Playwright was skipped. Migration validation passed; the clean reset
+remains blocked at historical `20250220000006`. Earlier red CI entries below
+are historical evidence, superseded by this run, not current blockers.
+
+**Latest full regression:** #431 at `312fe812` passed CI run 38824440821 with
+**11,027 backend tests passed, 7 skipped**, web tests/lint/typecheck/build,
+shared text/voice and integration smoke. Dedicated recovery (6 PG + 11 context/
+scheduler tests) and company source revocation (15 focused tests) passed.
+Billing Playwright remains skipped; production acceptance remains open.
+
+**Segment regression integrity:** invalid identify/group user/group IDs are
+refused before HTTP dispatch. Ten synthetic tests passed with `_request` mocked
+and invalid requests asserting no call. The broad local connector run was
+stopped after automatic approval review blocked an unverified Segment request;
+no broad-suite PASS is claimed. Full CI remains required.
+
+**2026-10-16 focused acceptance:** 178 local tests passed across credential
+scope/disconnect, memory lineage/liveness, approval projection/fingerprints and
+run authority. The writer inventory decreases by exactly four removed untagged
+fallback sites; its exact-count guard is retained. Production schema read-only
+checks show none of the six repository migrations dated October 14 onward
+recorded, no new ledger tables or recovery columns, and existing run/turn IDs.
+See [evidence](./platform-integrity-closeout-2026-10-16.json). Full CI remains pending.
+
+**2026-10-16 run-authority revalidation:** the shared catalog invoke spine
+revalidates declared run authority against an org-scoped, live approved run with
+at least one required approval. A missing/rejected run or mismatched reference
+cannot bypass scope validation; the loaded row is reused for argument checks.
+Unit and invoke-spine tests added; CI pending. Human/policy/compensation authority
+semantics are unchanged. No schema or runtime flag changes.
+
+**2026-10-16 lineage integrity correction:** tagged agent/workspace/temporal
+memories and entity observations no longer retry failed writes with their source
+columns removed. External agent-memory creation also requires valid lineage
+before embedding when the flag is on, matching workspace promotion; user-direct
+memories keep their existing behavior. This preserves future disconnect/revocation filtering when
+`MEMORY_SOURCE_LINEAGE_ENABLED` is enabled. Untagged legacy writes retain their
+existing compatibility behavior. Missing-schema and commit/timeout tests enforce
+one tagged attempt and no untagged fallback. No migration or flag change; focused
+and full CI acceptance pending. Document lineage and legacy classification remain
+open and are not claimed closed by this correction.
+
+**2026-10-16 approval loader correction:** the canonical run loader now selects
+`definition_snapshot`, which canvas/ReAct/tool invocation use to verify the
+reviewed definition digest. Projection-aware ReAct tests exercise the real loader:
+reviewed arguments reach the registry once; changed arguments or definitions
+never reach it; a foreign-org run is not returned. No schema or flag change.
+CI run 38841395865 at `004d0118` passed the PG gates and 54 credential-focused
+tests, but failed one old disconnect mock lacking the new required `org_id`.
+The mock now asserts tenant scope explicitly; the full suite still needs rerun.
+
+**Next draft increment:** durable assistant recovery snapshots credits and
+allowance on `model_calls`; the existing usage scheduler invokes a bounded,
+replica-safe recovery RPC. Migration `20261015232327` and default-off
+`ASSISTANT_BILLING_RECOVERY_ENABLED` are not applied/activated. Its required
+PostgreSQL gate passed in CI run 38823949550 at `8038f11b`; full regression
+acceptance is separate. A changed period allowance blocks settlement for review; old calls,
+closed-month recovery, historical overage and plan-change economics remain open.
+See [closeout queue](./MASTER_PLAN_CLOSEOUT_2026-10-15.md).
+
+**2026-10-15 draft extension:** atomic assistant usage + overage RPC migration
+`20261015032117` and default-off `ASSISTANT_BILLING_ATOMIC_ENABLED`; real-Postgres
+acceptance passed in CI [38678073767](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/38678073767), not applied. All other usage sources still
+use the legacy nontransactional path. A crash-gap report exists, but automated
+recovery (manual bounded command only), historical backfill, plan changes within a period and production
+acceptance remain open. Do not count this as fully reconciled billing.
+
+`20261015222156` and default-off `USAGE_ATOMIC_ENABLED` extend the transaction
+lock to other app writers. The mixed-source Postgres gate, historical overage
+audit and production acceptance remain open. The generic flag must be enabled
+before assistant-specific atomic billing, after both migrations pass staging.
+
+The bounded recovery command on #431 now compares assistant usage rows with
+measured calls, refuses mismatched or truncated preflight windows, and flags
+zero-token charges. Workflow ROI reads paginate, and mark costs, counts and
+wait time unknown when coverage is incomplete. CI [38678073767](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/38678073767)
+had **10,994 backend passes, 7 skips and one row-cap boundary failure**;
+that boundary fix is on #431 pending a complete rerun. None of this is
+production acceptance. The old `20250220000006` migration still blocks a
+clean `supabase db reset` replay; the new SQL passed migration validation and
+its dedicated disposable-Postgres test.
+
+**Last updated:** 2026-10-14 (CI fixes pushed `8d990d685`; prior evidence `617c0a10d`)  
+**Legend — implementation:** `NOT STARTED` · `PARTIAL` · `CODE COMPLETE` · `MERGED` · `DEPLOYED`  
+**Legend — acceptance:** `NOT RUN` · `PARTIAL` · `PASS` (evidence-linked only)
+
+Columns: **Impl** · **PR / commit** · **Tests executed** · **Migrations** · **Config / flags** · **Production acceptance** · **Blocker**
+
+**Latest draft evidence:** [#431](https://github.com/cesarbohjr/gravitre-saas-backend/pull/431) at `f7585d8a`. CI [38600879096](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/38600879096) passed web tests, typecheck/build, 9 real-Postgres claim tests and 9 real-Redis queue tests; full backend had **83 failures, 10,886 passes, 7 skips**. Scenario fake-PostgREST revision handling and approval test fixtures caused most new failures and are corrected in the next draft increment pending CI. The [migration replay run 38600880008](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/38600880008) passed validation but clean `supabase db reset` failed at the older `20250220000006` migration attempting to change a function's return type via CREATE OR REPLACE. Production acceptance and migration application remain open.
+
+---
+
+## 1. Release 1 — security and authenticated acceptance
+
+| Item | Impl | PR / commit | Tests executed | Migrations | Config | Prod acceptance | Blocker |
+|------|------|-------------|----------------|------------|--------|-----------------|---------|
+| Anonymous `/api/sessions` no org without auth | CODE COMPLETE | #429 `eb4b16c93` | Vitest `sessions-route-auth`, `require-authenticated-org` (CI `pnpm test` **NOT RUN** locally) | — | — | NOT RUN | Merge + gravitre.app matrix |
+| Sanitized session errors (no DB leak) | CODE COMPLETE | `eb4b16c93` | Same | — | — | NOT RUN | — |
+| Member / non-member / admin org gate | CODE COMPLETE | `requireAuthenticatedOrg` | Vitest (above) | — | — | NOT RUN | — |
+| Role change / MCP stdio / retrieval +6m / watcher | PARTIAL (main) | #401–#411 merged | Various unit; full matrix NOT RUN | Through `20261013081000` applied | Relay off | NOT RUN | `release1-production-acceptance.md` + creds |
+| Vercel `SUPABASE_SERVICE_ROLE_KEY` presence | NOT STARTED | — | — | — | — | NOT RUN | Operator |
+| Deploy pair (web SHA = backend SHA) | PARTIAL | main vs #427 backend | `/health` `b642dd156` | — | — | PARTIAL | Vercel SHA reconcile |
+| Canonical connector-secret tenant scope | CODE COMPLETE (draft) | Required org_id for single/bulk secret, OAuth and masking helpers; 126 app callsites updated | Syntax + scope inventory passed; focused tenant/mixed-bulk tests pending CI | None | Mandatory scoping, no flag | NOT RUN | Full vendor regression and authenticated connector proof |
+
+**Release 1 gate:** OPEN — authenticated prod matrix not evidence-linked.
+
+---
+
+## 2. Release 2 — approvals, binding, idempotency, queue, lifecycle, durability
+
+| Item | Impl | PR / commit | Tests executed | Migrations | Config | Prod acceptance | Blocker |
+|------|------|-------------|----------------|------------|--------|-----------------|---------|
+| Workflow approval digest + missing scope | CODE COMPLETE | #429 | `test_workflow_approval_scope_audit.py` (local PASS via gates script) | — | — | NOT RUN | Merge |
+| Action-specific argument sealing | CODE COMPLETE | `eb4b16c93` | `test_write_approval_fingerprints.py` | — | — | NOT RUN | Dynamic chat/voice still OPEN |
+| Claim token + stale finalize fence | CODE COMPLETE | `eb4b16c93` | PG `test_write_invoke_idempotency_pg.py` (CI gate; local skip) | `20261014100000` + `100001` grants | `WRITE_INVOKE_IDEMPOTENCY_ENABLED=false` | NOT RUN | Migration not applied prod |
+| Expired lease → uncertain / reconcile | CODE COMPLETE | `eb4b16c93` | PG tests | Same | Same | NOT RUN | — |
+| Redis queue ownership / ack / recovery | CODE COMPLETE (single Redis) | Codex branch | Real Redis: atomic movement, process kill, stale owner, competing consumers, poisoned job | — | Queue off; queued writes require idempotency enabled | NOT RUN | Staging rollout; legacy processing reconciliation; Redis Cluster not supported |
+| Lifecycle envelope backend | CODE COMPLETE | `617c0a10d` | `test_lifecycle_envelope.py` | — | — | NOT RUN | — |
+| Lifecycle consumers (web) | CODE COMPLETE | Codex branch | Full web suite 1,735 passed; typecheck/build pass | — | — | NOT RUN | Authenticated UI and late verification proof |
+| Write authority enforce (not shadow) | PARTIAL (main) | #414 shadow | — | — | — | NOT RUN | Product flip |
+| Stale run recovery (#421) | PARTIAL | main, flag off | — | — | — | NOT RUN | ~19 stuck runs disposition |
+
+**Release 2 gate:** OPEN — PG/Redis CI green + prod trace after merge/apply.
+
+---
+
+## 3. Chat / voice quality, latency, context, sentiment, ML, revocation
+
+| Item | Impl | PR / commit | Tests executed | Migrations | Config | Prod acceptance | Blocker |
+|------|------|-------------|----------------|------------|--------|-----------------|---------|
+| Turn tracing + shared context artifact | PARTIAL | Existing cognitive trace/critical-path audits + #431 model-call correlation; no separate context artifact | Existing trace tests; context manifest still open | — | — | PARTIAL | Root-to-provider spans and context coverage |
+| P50/P95 latency proof | PARTIAL | Existing baseline reporter; read-only 30-day production aggregate in latency-production-baseline-2026-10-15.json | 1,059 text / 364 voice correlated turns | — | No flags changed | PARTIAL | Compose timing only; browser/first-audio and same-revision SLO proof open |
+| Connector lineage enablement | NOT STARTED | — | — | — | — | NOT RUN | — |
+| Memory / document lineage / resurfacing | PARTIAL | Existing recall liveness; draft company snapshot fingerprint/liveness recheck | New snapshot revoke/edit/retire tests pending CI | Existing lineage migration | MEMORY_SOURCE_LINEAGE_ENABLED unchanged | NOT RUN | Document lineage, historical summaries, other cache paths; STA-312 / Memory Option B |
+| Source revocation complete | PARTIAL | main | Partial unit | — | — | NOT RUN | Audit paths |
+
+---
+
+## 4. Release 3 — webhooks, Freshservice, usage, metering, ROI
+
+| Item | Impl | PR / commit | Tests executed | Migrations | Config | Prod acceptance | Blocker |
+|------|------|-------------|----------------|------------|--------|-----------------|---------|
+| Signed webhooks + replay dedupe | MERGED (main) | #418 | Unit | `070000` applied | — | NOT RUN | — |
+| HubSpot signature + test delivery | CODE COMPLETE (main) | #417 | Unit | — | — | NOT RUN | Live delivery |
+| Freshservice trigger → run → approval | CODE COMPLETE (main) | #419 + UI panel | Unit | — | — | NOT RUN | No prod Freshservice connector |
+| Event → workflow queue | CODE COMPLETE | #429 | `test_event_trigger_queue.py` | — | `EVENT_TRIGGER_USE_WORKFLOW_QUEUE=false` | NOT RUN | Flag off |
+| `model_calls.turn_id` chat streaming | CODE COMPLETE | #429 branch | Unit | `080000` applied | — | NOT RUN | DB verify |
+| ReAct / unified-turn tool metering | PARTIAL | Codex branch | Canonical writer, cache tokens, turn/run context tests pass | Existing attribution migration | — | NOT RUN | Failure/cancel usage; billing reconciliation; production row proof |
+| Streamed-turn charge from persisted model calls | PARTIAL (per-call measured credits in next draft) | #431 follow-on | Focused mocked route and ledger tests | Existing `model_calls`/usage schema | — | NOT RUN | Durable crash reconciliation; historical backfill; DB concurrency |
+| Metering reconciliation / ROI caps / PSA | PARTIAL (streamed charge only) | #431 follow-on | Focused unit | — | — | NOT RUN | Durable sweep, ROI/PSA baselines, production evidence |
+
+---
+
+## 5. Model catalog, pricing, evaluations, routing economics
+
+| Item | Impl | PR / commit | Tests executed | Migrations | Config | Prod acceptance | Blocker |
+|------|------|-------------|----------------|------------|--------|-----------------|---------|
+| Catalog / pricing | CODE COMPLETE for Haiku/Sonnet slice | Codex branch | Haiku 100k threshold and cache-write pricing; selector/catalog parity | — | Existing routing defaults | NOT RUN | Model quality evaluations and complete pricing refresh |
+| Budget caps + adaptive routing | PARTIAL (existing non-atomic policy/budget checks; new direct-provider gate in draft) | #431 next increment | Targeted regressions pending | — | No production activation | NOT RUN | Policy lookup is best effort; no atomic budget reservations or quality evidence |
+| Briefing evals (Haiku / Argon / etc.) | PARTIAL | Draft bounded synthetic workflow comparison using existing ModelRouter/model_calls | Focused evaluation tests pending CI; no live model requests | — | Explicit CLI --run only | NOT RUN | Representative task corpus, live provider evidence, routing thresholds; no routing change |
+
+---
+
+## 6. Release 4 — MSP delegation, switching, isolation
+
+| Item | Impl | PR / commit | Tests executed | Migrations | Config | Prod acceptance | Blocker |
+|------|------|-------------|----------------|------------|--------|-----------------|---------|
+| `parent_org_id` scaffold | PARTIAL (relationship only; explicit client membership required) | #429 + Codex branch | `test_msp_org_context.py` denies parent-only access | `20261014060000` (review) | `MSP_PARENT_ORG_ENABLED=false` | NOT RUN | Apply authorization |
+| Parent RLS path | WITHDRAWN | `MSP_RLS_PARENT_ACCESS_DEFERRED.md` | — | `20261014110000` removed | — | N/A | Product Option A/B |
+| Workspace/client selection for explicit memberships | CODE COMPLETE (existing) | workspace-switcher.tsx + organizations switch route; no implicit parent delegation | Existing suite; authenticated switching acceptance open | None | Existing membership authority | NOT RUN | Cross-org cache/credential acceptance |
+| MSP partner program (wholesale + rebilling, client consent, health-only delegation) | CODE COMPLETE | `routers/msp_program.py`, `billing/msp_billing.py`, Settings › Clients | `test_msp_program.py`, `db/test_msp_partner_program_pg.py`, `msp-clients.test.tsx` | `20261019120000` (not applied) | `STRIPE_PRICE_ID_MSP_*_WHOLESALE` unset = "not set up" state | NOT RUN | Apply migration (approval), create wholesale Prices, two-client acceptance on gravitre.app |
+| External MCP product for MSPs | NOT STARTED | — | — | — | — | NOT RUN | External auth design |
+
+---
+
+## 7. External MCP, API keys, OAuth, plugins, distribution
+
+| Item | Impl | PR / commit | Tests executed | Migrations | Config | Prod acceptance | Blocker |
+|------|------|-------------|----------------|------------|--------|-----------------|---------|
+| MCP tool bridge (backend) | PARTIAL | main | `test_react_mcp_tools.py` | — | — | NOT RUN | Distribution |
+| API keys / OAuth surfaces | NOT STARTED for backend authorization | Frontend scaffolds only | No external-auth acceptance | — | — | NOT RUN | Secure backend key/token lifecycle and OAuth implementation |
+| Marketplace / plugins distribution | NOT STARTED | — | — | — | — | NOT RUN | — |
+
+---
+
+## 8. Briefing-linked evaluations and competitive comparisons
+
+| Item | Impl | PR / commit | Tests executed | Migrations | Config | Prod acceptance | Blocker |
+|------|------|-------------|----------------|------------|--------|-----------------|---------|
+| Competitive comparison artifacts | NOT STARTED | — | — | — | — | NOT RUN | Briefing sign-off |
+| Third-party dependency proofs | NOT STARTED | — | — | — | — | NOT RUN | Vendor creds |
+
+---
+
+## CI / evidence checklist (#429)
+
+Commit **`617c0a10d`** — run [38538270578](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/38538270578) @ `617c0a10df1dac8de82ed50e68d2a551f352c19c`
+
+| Gate | Status | Evidence (counts) | Next action |
+|------|--------|-------------------|-------------|
+| `validate-migrations` | **PASS** | Job `115766653265` @ `617c0a10d` | — |
+| PG idempotency acceptance | **PASS (0 skip)** | **9 passed** in job step (log ~08:57:11Z) | — |
+| Redis queue integration | **PASS (0 skip)** | **5 passed** in job step (log ~08:57:18Z) | — |
+| Full Backend pytest | **FAIL** | **10946 passed, 7 skipped, 1 failed** — `test_react_canvas_write_gate.py::test_canvas_run_approved_allows_write` (`approval_scope_missing`) | Fixed in working tree; re-run CI |
+| Web unit tests | **FAIL** | **1726 passed, 1 failed** — `sessions-route-auth.test.ts` POST 503 vs 201 | Fixed in working tree |
+| Shared runtime text/voice gate | **PASS** | Same run | — |
+| Engineering gates script | **PASS (local)** | 52 passed — `release-engineering-gates.json` | Refresh on push |
+
+**Migration apply order (not prod):** `20261014100000` → `20261014100001` (grants). Flags remain **off**.
+
+---
+
+## Stopping condition (not met)
+
+Executable engineering continues on #429 until each row is **PASS** in production or carries a **named owner + handoff** for an external blocker. **Code complete ≠ merged ≠ deployed ≠ production accepted.**
+<!-- END RETIRED SOURCE 3 -->
+
+
+### Historical annex 4: docs/design/GRAVITRE_MASTER_EXECUTION_TRACKER.md
+
+Original blob: `652f9ec1a47282e93b54f2f5a6a00b2aef242cd2`; source commit: `41b8b883fe7f8aed2ac1c18b2aa340fd013950a2` ([original source](https://github.com/cesarbohjr/gravitre-saas-backend/blob/41b8b883fe7f8aed2ac1c18b2aa340fd013950a2/docs/design/GRAVITRE_MASTER_EXECUTION_TRACKER.md)).
+
+<!-- BEGIN RETIRED SOURCE 4 -->
+# Gravitre Master Execution Tracker
+
+**Authority:** Cesar master directive 2026-09-20 — UX Reset 2.0 + UX/UI 3.0 Plus + CES 2.0  
+**Statuses:** `NOT STARTED` · `IN PROGRESS` · `IMPLEMENTED — NOT PROVEN` · `VERIFIED` · `BLOCKED`  
+**Also used for browser rows:** `PASS` · `FAIL` · `BLOCKED` · `NOT PROVEN`
+
+---
+
+## Document conflicts
+
+| Conflict | Resolution |
+|----------|------------|
+| Activity-first vs Intelligence-first | Intelligence first (master directive) |
+| Cesar I1+I2 design gate | **CLOSED — approved** — do not reopen |
+
+---
+
+## Phase 2 — Intelligence I1 + I2
+
+### Reconciliation (2026-09-21 — Workstream C mandatory first step)
+
+| Question | Answer |
+|----------|--------|
+| Is design I1/I2 the same as shipped OverviewLivingMap? | **YES (A)** — `overview-living-map.tsx` is the production I1 Field Topology + collapsible I2 Change Stream on `/intelligence`. |
+| Is `GravitreIntelligenceCoreLive` that surface? | **NO** — orphaned Phase-2 radial; not mounted by `intelligence/page.tsx`. |
+| Rebuild / replace / duplicate? | **NO** — design gate CLOSED; do not reopen. |
+| “0 entities · 32 relationships” | **OUTDATED** as systemic live bug (KG SELECT fix + `i1-i2-live-recount.json` 4/3). Harness `CurrentProductionStub` may still paint 0/32 as a compare stub — not prod truth. |
+
+### Deployment / API (accepted baseline)
+
+| REQUIREMENT | STATUS | EVIDENCE |
+|-------------|--------|----------|
+| Cesar design approval | VERIFIED | Approval directive · gate CLOSED |
+| KG SELECT + field sample | VERIFIED (API) | tip `61f75c4f` · `docs/delivery/i1-i2-live-recount.json` |
+| Prod OverviewLivingMap I1+I2 | VERIFIED (load + lenses) / IMPLEMENTED for deep node/I2 inspect | Auth matrix map + Learns→Predicts PASS 2026-09-21 · commits `22c59fae`…`61f75c4f` |
+| G8 live API | VERIFIED | `docs/delivery/g8-intelligence-hub-live.json` PASS |
+
+### Authenticated browser matrix (`https://gravitre.app/intelligence`)
+
+| Check | Result | Notes |
+|-------|--------|-------|
+| Session available | **VERIFIED** | Mint + surface matrix 2026-09-21 |
+| Initial field / map canvas | **PASS** | `intelligence-map-canvas` visible |
+| KNOWS / LEARNS / PREDICTS lenses | **PASS** | Learns → Predicts switch |
+| Node / relationship / I2 / Ask / list-spatial / search | PARTIAL | Load proven; deep inspect not fully matrix-covered |
+| Loading / empty / sparse / error / mobile / reduced | NOT PROVEN | Remaining depth |
+| Old IntelligenceGraphStage not default | PASS (code) | OverviewLivingMap mounted |
+| KG counts visible in UI (org-specific) | PARTIAL | API recount isolated org; UI shows canonical metrics |
+
+**Intelligence production:** OverviewLivingMap is the approved I1+I2 — do not rebuild as a second field.
+
+---
+
+## Phase 3 — Activity A1 + A2
+
+| REQUIREMENT | STATUS | FILES | TEST |
+|-------------|--------|-------|------|
+| A1 TRACE rail + story on `/activity` | IMPLEMENTED — load VERIFIED | `components/activity/activity-trace-panel.tsx` · wired in `app/activity/page.tsx` | vitest + auth matrix `/activity` PASS |
+| A2 timeline on demand | IMPLEMENTED — NOT PROVEN (deep) | same panel · Story/Timeline toggle | unit |
+| Reuse P-1 grammar | VERIFIED (reuse) | EvidenceChip + grammarToneForStepStatus | — |
+| Prod browser Activity | VERIFIED (heading load) | surface matrix 2026-09-21 | — |
+
+---
+
+## Authenticated browser verification
+
+**AUTHENTICATED BROWSER VERIFICATION — UNBLOCKED (2026-09-21).**
+
+Session mint via `token_hash` callback + `e2e/.fixtures/gravitre-e2e-storage.json`. Surface matrix `e2e/gravitre-authenticated-surface-matrix.spec.ts` **14/14 PASS** against `https://gravitre.app` (isolated org). Intelligence / Activity / Navigation pin / Agents / Relationships / Workflows / Connectors / Sources / Approvals / Marketplace / Models / Settings / AI Workspace each loaded without login bounce.
+
+Applies to: Intelligence, Activity, Navigation, and Phase-5 surfaces listed above.
+
+---
+
+## Phase 4 — Navigation B (expandable labeled rail)
+
+Commit `7c9ac89e` is on `main`.
+
+| REQUIREMENT | STATUS | EVIDENCE |
+|-------------|--------|----------|
+| Click expand (not hover-only) | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | `app-shell.tsx` hamburger + persisted `gravitre-nav-expanded` |
+| Pin labels | VERIFIED (auth browser) | `data-testid=nav-pin-labels` clicked on `/home` in surface matrix 2026-09-21 |
+| Keyboard arrows | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | `cycleNavFocus` + sidebar keydown · vitest 3/3 `nav-rail-focus.test.ts` |
+| Mobile drawer | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | Existing overlay; hamburger opens drawer <768 |
+| Destinations / org / admin-lite / notifications / AI / palette | PRESERVED | No second nav architecture; top bar unchanged |
+| Authenticated browser | VERIFIED (load + pin) | Surface matrix PASS; expand/hamburger not fully exercised (AI helper intercept) |
+
+---
+
+## Phase 5 — Requirements matrix
+
+Authenticated browser load gate: **VERIFIED** via `e2e/gravitre-authenticated-surface-matrix.spec.ts` **14/14** on `https://gravitre.app` (isolated org, 2026-09-21). Row-level interaction depth beyond load remains as noted.
+
+| SURFACE | APPROVED REQUIREMENT | CURRENT IMPLEMENTATION | CATEGORY | CHANGE MADE | TEST EVIDENCE | BROWSER EVIDENCE | STATUS | NEXT ACTION |
+|---------|----------------------|------------------------|----------|-------------|---------------|------------------|--------|-------------|
+| Agents | Operate team; open profile/handoff; animate delegate edge only on a real handoff; remove giant avatar orbs | Team view is default (compact identity, no hub). Graph edges from parent, swarm, connectors. Inspector opens on select. | A implemented. C: no new fleet spatial model. | Graph sweep runs only when `edge.active` (in-flight swarm). Idle edges stay still. | `phase-3-product-ia.test.ts` asserts `sweep={active}` and no hub on team | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None until a session exists |
+| Relationships | Edge + provenance inspect; trace on select; canvas idle | `RelationshipsWorkspace` graph/table + inspector provenance copy and `TracePath`. Mounted from Intelligence learning and admin intelligence. | A already present. C: do not replace the canvas with another spatial model. | None. Working canvas preserved. | Existing IA test: graph mode, selection, no metrics dashboard | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+| Workflows | Author/verify; configure/run; execution overlay only on a real run; remove decorative chrome | Builder canvas, node inspect, `traceOverlay`. Connection particles previously looped on idle edges. | A | Glow and flow particles render only when the source node is running, success, or evaluating (or a chosen decision path). | `phase-3-product-ia.test.ts` asserts `isActive && !isDimmedPath` | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+| Connectors | Discover then manage; connect/repair; animate only real OAuth; no logo-wall default | Default `viewMode` is the compact list. Topology is opt-in. | A already present. | None. | Existing IA test: default `"grid"`, `variant="list"`, discovery strip | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+| Sources | Ingest/verify; remove card-first grids where a table wins; pulse only on a real syncing job | Table of existing source fields. `rag_sources.status` is set to `syncing` by `source_sync_service` during a sync. | A | Category list is a table. Status cell pulses only when `status === "syncing"` (`motion-safe`). Last sync and generic connected/error do not pulse. Selected row still opens the existing tile. | `phase-3-product-ia.test.ts` asserts `<table`, no `xl:grid-cols-4`, and `data-source-ingest="syncing"` | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+| Approvals | One primary Approve; continue the same run; remove multi-CTA clutter | Queue selects; inspector Approve is primary; row says “Select to decide”; same-path chip when `runId` exists. | A | Desktop inspector keeps Approve. Mobile uses only the sticky bar (`lg:flex` footer hidden below `lg`) so Approve is not shown twice. | Existing IA test plus `hidden items-center gap-3 lg:flex` | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+| Marketplace | Scan catalog packs without a card wall; keep real prices, filters, install, and detail | Scan list: title, department, connector summary, price, Install, Details, Clone. Extra metadata is behind “More about this pack.” | A — list-first disclosure, not a new product model | `b20ef799` inside deployed `a47e002e` | `phase-3` and `phase-6` assert `More about this pack` and no `2xl:grid-cols-4` | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+| Models | Honest readiness; no fake TRAINED; no decorative motion | Catalog/studio are list + inspector. No `TRAINED` string on `/models` or the built-in brain. | A already present. | None. | Existing IA test: list + inspector, not card grids | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+| Settings | Shared shell and Navigation B. No separate settings spatial model in the approved surface table. | Settings routes already use `AppShell`. Org switch stays inspector-on-selection. | B already present. | None. | Existing IA test: settings orgs inspect, no card chrome | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+| AI Workspace | Morph the existing workspace; one `useChat`; voice uses the existing visualizer, not the marketing orb | `useChat({` is called in `ai-workspace.tsx` only. Voice comments keep the orb as presentation, not a second runtime. | A already present. C: no second runtime and no marketing-orb import. | None. | `selected-entity-context.test.ts` reads that `useChat({` transport body | NOT RUN — login wall | IMPLEMENTED — NOT AUTHENTICATED-BROWSER-PROVEN | None |
+
+### Category C
+
+1. **Marketplace discovery density — closed as list-first disclosure.** The catalog is a scan list. A different marketplace product model was not introduced.
+2. **Sources ingest pulse — closed.** `source_sync_service` writes `rag_sources.status = "syncing"` for a real sync. The table pulses only on that status. Last-sync text does not drive motion.
+3. **Agents and Relationships spatial models — closed by preservation.** Team, list, graph, and the relationships canvas stay. No additional model was added.
+
+Do not reopen Intelligence I1/I2, Activity A1/A2, or Navigation B.
+
+Phase 5 commit `a550ad18` is on `origin/main` and is contained in tip `69593acc`.
+
+| Check | Result |
+|-------|--------|
+| Main CI `35563489574` | **success** on `69593acc` (all jobs, not only Web) |
+| Marketing Lighthouse `35563489629` | **success** |
+| Railway workflow `35563489624` | **success** |
+| Railway `/health` | `git_sha=69593acc` `status=ok` at `2026-09-21T05:29:42Z` |
+| Vercel | commit status **success** on `69593acc` |
+| Authenticated browser | **BLOCKED: NO AUTHORIZED SESSION** |
+
+`69593acc` is cognitive-runtime 2.0 K/L/M wiring. It is not UX/UI 3.0 Plus proof and not a live business-path PASS. K/L/M stay TEST PROVEN / live NOT_RUN in `docs/delivery/GRAVITRE_PLATFORM_EXECUTION_2.0_COMPLETION.md`.
+
+Marketplace discovery is a scan list with price and install on the row; pack metadata is behind “More about this pack”. Connector and workflow detail pages use sections instead of card stacks. CES orchestration and governance scenes link to existing docs and can Step one beat, which pauses autoplay. Technology ships the KF-A workbench.
+
+### Deployed tip after the lint fix
+
+| Check | Result |
+|-------|--------|
+| Commit | `a47e002e` (`fix(creative): use Next links for orchestration and approval docs.`) |
+| Main CI | **success** [35566326468](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35566326468) — Web, Backend pytest, dependency audit, shared runtime gate, integration smoke. Billing E2E skipped. |
+| Marketing Lighthouse | **success** [35566326356](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35566326356) |
+| Vercel | **success** — “Deployment has completed” on `a47e002e`: https://vercel.com/gravitre-ai/gravitre-saas-backend/DwA5z5vF1u4ptYHftHLqoxNKjjr1 |
+| Railway | Not redeployed. Commit status: “No deployment needed - watched paths not modified.” `/health` `git_sha=eea0b633` `status=ok` at `2026-09-21T06:06:55Z`. That SHA is the last backend commit, not a new 2.0 live proof. |
+| Authenticated browser | **BLOCKED: NO AUTHORIZED SESSION** |
+
+### Deployed tip after orchestration Step
+
+| Check | Result |
+|-------|--------|
+| Commit | `b8aab980` (`feat(creative): let orchestration and governance step one beat.`) |
+| Main CI | **success** [35567453840](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35567453840) — Web, Backend pytest, dependency audit, shared runtime gate, integration smoke. Billing E2E skipped. |
+| Marketing Lighthouse | **success** [35567453851](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35567453851) |
+| Vercel | **success** — “Deployment has completed” on `b8aab980`: https://vercel.com/gravitre-ai/gravitre-saas-backend/91Un3edbuaWKh5ytc1ifa7ejPrFE |
+| Railway | Not redeployed for this frontend commit (“No deployment needed - watched paths not modified.”). Backend commit `6cd43ae3` Railway workflow **success** [35566969691](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35566969691). `/health` `git_sha=6cd43ae3` `status=ok` at `2026-09-21T06:31:13Z`. That SHA is compiled HubSpot READ, not a live connected-system business-path PASS. |
+| Authenticated browser | **BLOCKED: NO AUTHORIZED SESSION** |
+
+### Deployed tip after remaining CES scene agency
+
+| Check | Result |
+|-------|--------|
+| Commit | `d198f372` (`feat(creative): add inspect, Step, and Reset on the remaining scenes.`) |
+| Main CI | **success** [35569135055](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35569135055) — Web, Backend pytest, dependency audit, shared runtime gate, integration smoke. Billing E2E skipped. |
+| Marketing Lighthouse | **success** [35569135078](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35569135078) |
+| Vercel | **success** — “Deployment has completed” on `d198f372`: https://vercel.com/gravitre-ai/gravitre-saas-backend/5mVjWW5VR6DwA3CKxTgKECe5uCdU |
+| Railway | Not redeployed for this frontend commit (“No deployment needed - watched paths not modified.”). `/health` `git_sha=6cd43ae3` `status=ok` at `2026-09-21T06:55:04Z`. Backend remains the last watched-path deploy; not a live connected-system business-path PASS. |
+| Authenticated browser | **SESSION UNBLOCKED** — `token_hash` callback mint + consume landed `/ai` with `hasCookieSession=true` / `hasSession=true` (2026-09-21). Playwright: 2/3 pass on production (`typed hello` + window controls stay on `/ai`); landing marker `[data-gravitre-ai-landing]` not always mounted (selector drift, not session). |
+
+No further safe implementation remains for Technology thinning or the KF-A production scene; both are verified on `720a0650`. Google consent (GA4/GSC) and a physical microphone remain required for those live 2.0 proofs. Milestone 1 live reverify [35615787164](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35615787164) on `720a0650` failed `wave67_spotcheck`, `routing_wave_abcd`, and `retrieval_ab`.
+
+### Auth session blocker (fixed 2026-09-21)
+
+| Check | Result |
+|-------|--------|
+| Root cause | Admin `generate_link` with `redirect_to=/ai` put hash tokens on an auth-gated route. `proxy.ts` 302 to `/login` discarded the fragment (`hasSession=false`). Server `/auth/callback` also 302'd to `/complete`, dropping `location.hash`. |
+| Fix | Mint via `/auth/callback?token_hash=…&type=magiclink&next=/ai` (`scripts/e2e-mint-smoke-session.py` + `e2e/consume-smoke-session.mjs`). HTML hash handoff on `/auth/callback` when neither `code` nor `token_hash` is present (`cbe0a1d0`). |
+| Live proof | Consume JSON: `path=/ai`, `hasCookieSession=true`, `hasSession=true`. Storage at gitignored `e2e/.fixtures/gravitre-e2e-storage.json`. |
+
+### Retrieval A — confident connector list without live check (release-blocking)
+
+| Check | Result |
+|-------|--------|
+| Incident | Live probe A on `720a0650` at `2026-09-21T15:25:18Z`, org `f07e57c0…`, text `You have Apollo, Google Ads, Google Search Console, and Hubspot connected.` with `tool_names: []`. Root cause: intent-gateway `connector_status` shortcut used routing `connected_integrations` / non-live availability instead of `tool_connector_status` (`getConnectorStatus`, `force_live=True`). |
+| Fix commits | `6e070c07` (require live status before naming connectors) + `0b5d2567` (emit `getConnectorStatus` fingerprint + real fast-mode `simple` tier on the shortcut) + `5c9d8735` / `166759e7` (named regression fixtures). |
+| Named fixtures | `test_retrieval_ab_a_slug_list_is_not_a_connector_status_claim`, `test_retrieval_ab_a_list_names_only_getconnectorstatus_executable_rows`, `test_retrieval_ab_a_format_ignores_routing_slugs`, `test_retrieval_ab_a_shortcut_emits_getconnectorstatus_tool_name`, `test_retrieval_ab_a_fast_route_is_simple`, `test_retrieval_ab_a_20260921_live_false_claim_blocked_without_getconnectorstatus`. Smoke forbids the exact false claim string. |
+| CI | Clay retarget tip **success** [35625685819](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/35625685819) on `5c9d8735`. |
+| Live re-run | `scripts/smoke-retrieval-ab-live.py --min-sha 0b5d2567` **pass** at `2026-09-21T16:48:54Z` against health `git_sha=6d563e3d` (ancestor of the fix). Query A: `tool_names=["getConnectorStatus"]`, `routing_tiers=["simple"]`, `effective_modes=["fast"]`. Text named executable live rows only; the four-slug routing sentence did not recur. Artifact `e2e/.fixtures/m1/retrieval-ab-live-post-fix.json`. |
+
+### Milestone 1 deferred probes (re-run 2026-09-21)
+
+| Probe | Result |
+|-------|--------|
+| `routing_wave_abcd` | **PASS** on health `8ee2ae00` — A `fast`+`simple`, B `multi_step`+pending, C `research`. Artifact `docs/delivery/routing-wave-prod-live.json`. |
+| `wave67_spotcheck` | Claims **1–4 PASS** on health `7a2eaaab` (2026-09-21). Claim 2 failure chip: `slack_post_message` `errorCode=auth_expired` at `2026-09-21T19:58:19Z`. Root cause class: unit fixture tested `_rule_based_trigger` only; live path short-circuited via `resolution_trace` then crashed on `UnboundLocalError` for `sse_react_tool_start`. Fixes `16c74153` + `7a2eaaab`. Artifact `docs/delivery/wave67-spotcheck-latest.json`. |
+| HubSpot continuity (H) | **PASS** on health `4f98e744`, conv `8600c818…`, `hubspot.deals.list`. |
+| K/L/M + 3.0-J + golden traffic units | **34 passed** (`test_platform_execution_2_0_klm_invariants`, `test_platform_execution_3_0_j_attention`, `test_golden_benchmark_traffic`). |
+
+---
+
+## Phase 6 — CES 2.0
+
+| REQUIREMENT | STATUS |
+|-------------|--------|
+| KF-A stable workbench on Technology | VERIFIED — `/features/technology` mounts stable `EntityConvergenceWorkbenchField` (`data-kf-production="workbench"`). |
+| KF-A **refined** preview (arrive→…→knowledge) | **IMPLEMENTED — AWAITING PROMOTE** — harness only: `/dev/ai-workspace-preview?s=creative&scene=refined` (also on `compare`). Technology unchanged until Cesar confirms. |
+| Pilot 1 mobile ring-spin removal | **VERIFIED (code)** — `department-network-mobile.tsx` uses Relational Topology; vitest forbids `animate-spin`. Concept locked. |
+| SceneController foundation | **VERIFIED (code)** — `scene-controller.ts` + `useSceneController`; KF-A stable + refined stepped modes. |
+| P-1 TRACE grammar on Activity | **IMPLEMENTED — PARTIAL browser** — `activity-trace-panel.tsx` + `EvidenceChip` / `grammarToneForStepStatus`; auth matrix loads `/activity`. |
+| Orchestration / governance Step | IMPLEMENTED in `d198f372` — visitor Step pauses autoplay and advances one beat. |
+| Connector fabric select | IMPLEMENTED in `d198f372`. |
+| GIBE and voice Step | IMPLEMENTED in `d198f372`. |
+| Outcomes activity link | IMPLEMENTED in `d198f372`. |
+| Technology page thinning | VERIFIED on production `720a0650`. |
+| Production Pilot 3 / stable KF-A promote | VERIFIED — Technology already on stable workbench. **Refined edition not promoted.** |
+| Pilot 1 / 2 concept reopen | Locked — do not reopen |
+
+### KF-A refined — STOP before Technology
+
+Preview URL (post-deploy): `https://gravitre.app/dev/ai-workspace-preview?s=creative&scene=refined`  
+Compare: `…&scene=compare`  
+**Do not swap Technology to refined until Cesar confirms.**
+
+---
+
+## Phase 2 — Final 2.0 / 3.0 ledger (2026-09-21 tip / health `7a2eaaab`)
+
+Evidence tiers: **VERIFIED** = live API or public production proof with pointer. **IMPLEMENTED — NOT PROVEN** = code + unit/integration, no qualifying live proof. **EXTERNALLY BLOCKED** = needs provider OAuth, device, or human consent outside this program.
+
+| Item | Tier | Evidence / blocker |
+|------|------|--------------------|
+| Auth browser session | VERIFIED | `hasSession=true` mint + consume; storage `e2e/.fixtures/gravitre-e2e-storage.json`. |
+| Authenticated surface matrix | VERIFIED (isolated org) | Playwright `e2e/gravitre-authenticated-surface-matrix.spec.ts` vs `https://gravitre.app` — 14/14 PASS after selector alignment (Intelligence map+lenses, Activity, Navigation pin, Agents, Relationships, Workflows, Connectors, Sources, Approvals, Marketplace, Models, Settings sections, AI Workspace). |
+| retrieval_ab A | VERIFIED | Live PASS `6d563e3d` + fixtures; tool `getConnectorStatus`, tier `simple`. |
+| routing_wave_abcd | VERIFIED | Live PASS `8ee2ae00` A/B/C. |
+| wave67 claims 1–4 | VERIFIED | Live PASS `7a2eaaab`; claim 2 `slack_post_message`/`auth_expired` @ `2026-09-21T19:58:19Z`. |
+| wave67 claim 2 Slack chip | VERIFIED | Same as above — no longer NOT PROVEN. |
+| A0/A traffic golden | EXTERNALLY BLOCKED | GA4 `pending_auth` on isolated org. Units PASS (34 golden+KLM+J). |
+| B identity | IMPLEMENTED — NOT PROVEN (multi-OAuth) | Alpha seed + bindings TEST-PROVEN; QBO/Zendesk OAuth pending. |
+| C recipes live | EXTERNALLY BLOCKED | GSC reconnect-required; GA pending. |
+| D READ | VERIFIED (HubSpot) / EXTERNALLY BLOCKED (Gmail/GA) | HubSpot deals.list continuity PASS `4f98e744` conv `8600c818`. |
+| F WRITE compile | EXTERNALLY BLOCKED | Gmail OAuth absent; Apollo write gate live PASS in wave67 claim 3. |
+| G multi-source | EXTERNALLY BLOCKED | Needs second live provider (Zendesk/GA). |
+| H continuity | VERIFIED | Re-PASS `4f98e744` / `hubspot.deals.list`. |
+| I text/voice parity | IMPLEMENTED — NOT PROVEN (PCM) | Shared-runtime CI + units; live mic PCM blocked. |
+| K outcome learning | IMPLEMENTED — NOT PROVEN (prod KPI loop) | Units PASS; no live business-metric loop claimed. |
+| L scorecard | VERIFIED (isolated) | Automated isolated scorecard; no customer Certified badge. |
+| M / 3.0-J proactive | IMPLEMENTED — NOT PROVEN (live notices) | Units PASS (`test_platform_execution_3_0_j_attention`); live opt-in notices NOT RUN. |
+| OAuth GA4/GSC/Gmail | EXTERNALLY BLOCKED | Interactive Google consent + Gmail connector on isolated org. |
+| Voice PCM / mic | EXTERNALLY BLOCKED | Physical microphone + human VOICE_C. |
+
+**Does Phase 0 unlock prior NOT PROVEN browser items?** Yes — session mint unblocked. Authenticated surface matrix **14/14 PASS** on production against the smoke storage state (2026-09-21). Wave67 claim 2 also LIVE-PROVEN on `7a2eaaab`.
+
+<!-- END RETIRED SOURCE 4 -->
