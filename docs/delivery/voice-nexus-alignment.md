@@ -1,0 +1,4 @@
+# Track A — Nexus alignment (2026-12-01)
+
+Canonical architecture: [Master Plan Nexus amendment at c87a7ae](https://github.com/cesarbohjr/gravitre-saas-backend/blob/c87a7ae1bf9fbbb0668a5a2a982fad3033515888/docs/delivery/gravitre-nexus-architecture.md).
+PR #610 retains voice implementation ownership; #611 owns shared event and execution contracts. No parallel reasoning or PCM journal. Current N1/N4 dependency: repair objective metric recognition, certify actual PCM -> shared objective composer -> durable plan, then correlate turn/objective/run/receipt and verify interruption/revision with governed effects. All existing transport/codec promotion blockers remain. Sales is interpreted as CRM won revenue for this existing objective contract, not recognized accounting revenue or unit volume; expose metric definition and clarify when ambiguous. Target is not achieved until evidence supports it.

@@ -314,6 +314,9 @@ def test_revenue_objective_never_uses_spoken_lite(message):
         is_operator_task_shaped, resolve_voice_session_intelligence_mode, use_spoken_lite_path,
     )
     assert oc.looks_like_objective(message)
+    parsed = oc.parse_objective(message)
+    assert parsed['candidates'][0]['metricKey'] == 'won_revenue'
+    assert parsed['target'] == 15 and parsed['relative'] and parsed['period'] == 'month'
     assert is_operator_task_shaped(message)
     assert resolve_voice_session_intelligence_mode(message) == "agent"
     assert not use_spoken_lite_path(spoken_mode=True, routing_tier="simple", message=message)
