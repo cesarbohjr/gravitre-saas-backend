@@ -1,0 +1,3 @@
+# Track B — Nexus alignment (2026-12-01)
+
+See [governing Nexus architecture, c87a7ae](https://github.com/cesarbohjr/gravitre-saas-backend/blob/c87a7ae1bf9fbbb0668a5a2a982fad3033515888/docs/delivery/gravitre-nexus-architecture.md). DEC-011 contributes to N2 durable delivery/recovery. Use real migration-backed SQL ledger and actual Redis; notification is acceleration, not authority. No competing broker, production migration, or new release authorization. Prior four real-service tests passed on 3c10d43; this new SQL-backed acceptance remains pending. PostgREST HTTP transport remains a separate existing acceptance gate.

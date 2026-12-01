@@ -230,3 +230,105 @@ async def test_real_listener_reconnect_and_missed_hint_replay(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await task
         await admin.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_backed_ledger_commit_rollback_and_restart(monkeypatch):
+    """Actual migration trigger + service-role SQL RPC + real Redis.
+    
+    The Python RPC adapter replaces only PostgREST HTTP transport, not SQL
+    results. This is a disposable CI database, never a deployed migration.
+    """
+    import psycopg
+    import redis
+    from pathlib import Path
+    from psycopg.rows import dict_row
+    from uuid import UUID
+    from app.services.cache_service import tier0_generation_prefix
+
+    dsn = os.environ["DEC011_TEST_POSTGRES_DSN"]
+    url = os.environ["DEC011_TEST_REDIS_URL"]
+    admin = await asyncpg.connect(dsn)
+    shared = redis.Redis.from_url(url, decode_responses=True)
+    org, other = UUID(int=301), UUID(int=302)
+    victim = tier0_generation_prefix(str(org), "initial-v1") + "ledger-victim"
+    late = tier0_generation_prefix(str(org), "initial-v1") + "ledger-late"
+    control = tier0_generation_prefix(str(other), "initial-v1") + "ledger-control"
+    migrations = Path(__file__).resolve().parents[3] / "supabase" / "migrations"
+    task = None
+    reads = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    try:
+        assert await admin.fetchval("SELECT current_database()") == "dec011"
+        # Minimal agent_memories schema required by the real migration; no
+        # copied retirement, obligation or notification SQL.
+        for role in ("anon", "authenticated", "service_role"):
+            await admin.execute(f"CREATE ROLE {role} NOLOGIN")
+        await admin.execute("CREATE TABLE public.agent_memories (id uuid PRIMARY KEY, org_id uuid NOT NULL, content text NOT NULL, usage_count integer DEFAULT 0)")
+        for filename in (
+            "20261130180000_dec011_memory_generation.sql",
+            "20261130190000_dec011_cache_erasure.sql",
+            "20261201010000_dec011_erasure_commit_hint.sql",
+        ):
+            await admin.execute((migrations / filename).read_text())
+        class SQLLedger:
+            def rpc(self, name, args):
+                assert name == "list_memory_cache_erasure_obligations"
+                class Result:
+                    def execute(self):
+                        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+                            conn.execute("SET LOCAL ROLE service_role")
+                            rows = conn.execute(
+                                "SELECT id, org_id::text AS org_id, retired_generation FROM public.list_memory_cache_erasure_obligations(%s, %s)",
+                                (args["p_after"], args["p_limit"]),
+                            ).fetchall()
+                        loop.call_soon_threadsafe(reads.put_nowait, len(rows))
+                        return SimpleNamespace(data=rows)
+                return Result()
+        monkeypatch.setattr(scheduler, "get_supabase_client", lambda _: SQLLedger())
+        settings = SimpleNamespace(database_url=dsn, redis_url=url)
+        task = asyncio.create_task(scheduler._loop(settings))
+        assert await asyncio.wait_for(reads.get(), 5) == 0
+        assert await asyncio.wait_for(reads.get(), 5) == 0
+        shared.set(victim, "retired", ex=120)
+        shared.set(control, "other-tenant", ex=120)
+        tx = admin.transaction()
+        await tx.start()
+        await admin.execute("INSERT INTO public.agent_memories VALUES ($1,$2,'rollback',0)", uuid4(), org)
+        await tx.rollback()
+        assert await admin.fetchval("SELECT count(*) FROM public.memory_cache_erasure_obligations") == 0
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(reads.get(), .2)
+        assert shared.get(victim) == "retired"
+        async with admin.transaction():
+            await admin.execute("INSERT INTO public.agent_memories VALUES ($1,$2,'committed',0)", uuid4(), org)
+            assert shared.exists(victim)
+        committed = time.perf_counter()
+        while shared.exists(victim) and time.perf_counter() - committed < 5:
+            await asyncio.sleep(.01)
+        latency = (time.perf_counter() - committed) * 1000
+        assert not shared.exists(victim)
+        assert latency < 1000
+        assert await admin.fetchval("SELECT count(*) FROM public.memory_cache_erasure_obligations WHERE org_id=$1 AND retired_generation='initial-v1'", org) == 1
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        task = None
+        shared.set(late, "late-after-stop", ex=120)
+        task = asyncio.create_task(scheduler._loop(settings))
+        deadline = time.perf_counter() + 5
+        while shared.exists(late) and time.perf_counter() < deadline:
+            await asyncio.sleep(.01)
+        assert not shared.exists(late)
+        assert shared.get(control) == "other-tenant"
+        assert await admin.fetchval("SELECT count(*) FROM public.memory_cache_erasure_obligations") == 1
+        print(f"DEC011_ACTUAL_SQL_LEDGER_ERASURE_MS={latency:.3f}")
+        print("DEC011_ACTUAL_SQL_LEDGER_ROLLBACK_RESTART_ISOLATION=passed")
+    finally:
+        if task is not None:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        shared.delete(victim, late, control)
+        shared.close()
+        await admin.close()
