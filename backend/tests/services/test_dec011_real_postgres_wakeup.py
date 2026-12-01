@@ -119,3 +119,67 @@ async def test_committed_hint_removes_real_redis_payload_and_preserves_other_ten
         await admin.execute(f'DROP TABLE IF EXISTS "{table}"')
         await admin.execute(f'DROP FUNCTION IF EXISTS {function}()')
         await admin.close()
+
+
+@pytest.mark.asyncio
+async def test_lost_hint_periodic_replay_and_restart_recover_retired_redis(monkeypatch):
+    """Real Redis erasure after a missed notification, then after a scheduler restart."""
+    import redis
+    from uuid import UUID
+    from app.services.cache_service import tier0_generation_prefix
+
+    url = os.environ["DEC011_TEST_REDIS_URL"]
+    shared = redis.Redis.from_url(url, decode_responses=True)
+    org, other = str(UUID(int=201)), str(UUID(int=202))
+    prefix = tier0_generation_prefix(org, "initial-v1")
+    other_prefix = tier0_generation_prefix(other, "initial-v1")
+    victim = prefix + "missed-notification"
+    restart_victim = prefix + "restart-recovery"
+    control = other_prefix + "untouched"
+    class Ledger:
+        def rpc(self, name, args):
+            assert name == "list_memory_cache_erasure_obligations"
+            class Result:
+                def execute(self):
+                    return SimpleNamespace(data=[{"id": 1, "org_id": org,
+                        "retired_generation": "initial-v1"}] if args["p_after"] == 0 else [])
+            return Result()
+    monkeypatch.setattr(scheduler, "get_supabase_client", lambda _: Ledger())
+    settings = SimpleNamespace(database_url="", redis_url=url)
+    # Preserve the 30-second production interval. Accelerate only the wait
+    # inside this deterministic test, and assert that the fallback requested 30.
+    actual_wait_for = asyncio.wait_for
+    delays = []
+    async def accelerated_wait_for(awaitable, timeout):
+        if timeout == 30:
+            delays.append(timeout)
+            return await actual_wait_for(awaitable, .1)
+        return await actual_wait_for(awaitable, timeout)
+    monkeypatch.setattr(scheduler.asyncio, "wait_for", accelerated_wait_for)
+    shared.set(control, "other-tenant", ex=120)
+    task = asyncio.create_task(scheduler._loop(settings))
+    try:
+        await asyncio.sleep(.05)
+        shared.set(victim, "retired", ex=120)
+        assert shared.exists(victim)
+        for _ in range(100):
+            if not shared.exists(victim): break
+            await asyncio.sleep(.02)
+        assert not shared.exists(victim), "missed hint not recovered by replay"
+        assert 30 in delays, "scheduler did not retain 30-second fallback"
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError): await task
+        shared.set(restart_victim, "retired-after-stop", ex=120)
+        assert shared.exists(restart_victim)
+        task = asyncio.create_task(scheduler._loop(settings))
+        for _ in range(100):
+            if not shared.exists(restart_victim): break
+            await asyncio.sleep(.02)
+        assert not shared.exists(restart_victim), "startup replay failed"
+        assert shared.get(control) == "other-tenant"
+        print("DEC011_MISSED_HINT_AND_RESTART_REPLAY=passed")
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError): await task
+        shared.delete(victim, restart_victim, control)
+        shared.close()
