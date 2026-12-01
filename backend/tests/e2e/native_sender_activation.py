@@ -1,6 +1,7 @@
 """Isolated aiortc loopback: actual RTP capture, not a production hook."""
 import asyncio
 import inspect
+import logging
 import math
 import struct
 import time
@@ -55,9 +56,11 @@ async def offer(body: dict):
     # One trial at a time. Keep diagnostics bounded and dispose previous sessions.
     for old in list(sessions.values()):
         await old["pc"].close()
+        if "logHandler" in old:
+            logging.getLogger("aiortc.rtcrtpsender").removeHandler(old["logHandler"])
     sessions.clear()
     pc = RTCPeerConnection()
-    state = dict(pc=pc, generation=1, ledger=Ledger(), source=[], encoded=[], packets=[], cuts=[], errors=[], states=[], lifecycle=[], negotiation=[], mode=body.get('mode','full'))
+    state = dict(pc=pc, generation=1, ledger=Ledger(), source=[], encoded=[], packets=[], cuts=[], errors=[], states=[], lifecycle=[], negotiation=[], mode=body.get('mode','full'), sdkLogs=[], hookSignatures={})
     token = body["session"]
     sessions[token] = state
     @pc.on('connectionstatechange')
@@ -66,7 +69,7 @@ async def offer(body: dict):
     source = Source(state)
     sender = pc.addTrack(source)
     mode=state['mode']
-    if mode not in ('baseline','lifecycle','full'):
+    if mode not in ('baseline','lifecycle','encoder-only','rtp-only','full'):
         await pc.close()
         raise ValueError('invalid mode')
     def snapshot(phase):
@@ -96,10 +99,21 @@ async def offer(body: dict):
     if not callable(original_next) or not callable(original_send):
         await pc.close()
         raise RuntimeError("unsupported aiortc instrumentation contract")
+    state['hookSignatures'] = {name: str(inspect.signature(method)) for name,method in [('next', original_next), ('sendRtp', original_send)]}
+    # aiortc may consume an exception inside its RTP task. Retain its warning/traceback.
+    logger = logging.getLogger('aiortc.rtcrtpsender')
+    class Capture(logging.Handler):
+        def emit(self, record):
+            if len(state['sdkLogs']) < 100:
+                state['sdkLogs'].append(self.format(record))
+    handler = Capture(level=logging.WARNING)
+    logger.addHandler(handler)
+    state['logHandler'] = handler
     pending = []
-    async def next_encoded(codec):
+    async def next_encoded(*args, **kwargs):
+        state['lifecycle'].append(dict(event='encoder-hook-enter',argsCount=len(args),keywordNames=sorted(kwargs),at=time.monotonic()))
         try:
-            encoded = await original_next(codec)
+            encoded = await original_next(*args, **kwargs)
         except Exception as exc:
             state['errors'].append('encoder: '+repr(exc))
             raise
@@ -117,7 +131,13 @@ async def offer(body: dict):
                 state["errors"].append("pending encoder ledger overflow")
                 del pending[:-512]
         return encoded
-    async def send_rtp(data):
+    async def send_rtp(*args, **kwargs):
+        try:
+            bound = inspect.signature(original_send).bind(*args, **kwargs)
+            data = next(iter(bound.arguments.values()))
+        except Exception as exc:
+            state['errors'].append('RTP hook argument binding: '+repr(exc))
+            return await original_send(*args, **kwargs)
         import hashlib
         try:
             if len(data)>=12 and not 192 <= data[1] <= 223:
@@ -134,9 +154,10 @@ async def offer(body: dict):
                 state["packets"].append(dict(row, encoderTimestamp=candidate, encoderMatchCount=len(matches)))
         except Exception as exc:
             state["errors"].append(repr(exc))
-        return await original_send(data)
-    if mode == 'full':
+        return await original_send(*args, **kwargs)
+    if mode in ('encoder-only','full'):
         sender._next_encoded_frame = next_encoded
+    if mode in ('rtp-only','full'):
         sender.transport._send_rtp = send_rtp
     await pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"],type=body["type"]))
     snapshot('after-remote')
@@ -156,4 +177,4 @@ async def cut(token: str):
 @app.get("/evidence/{token}")
 async def evidence(token: str):
     state=sessions[token]
-    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])
+    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])

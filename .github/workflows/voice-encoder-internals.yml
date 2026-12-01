@@ -21,7 +21,7 @@ jobs:
           python-version: "3.12"
       - run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m pip install -r backend/tests/e2e/native-rtp-constraints.txt
+          python -m pip install -r backend/tests/e2e/native-rtp-constraints.txt numpy==2.5.5
           python -m pip freeze > encoder-dependencies.txt
           cd backend
           ENCODER_OUTPUT=../encoder-internals.json python -m tests.e2e.encoder_internal_provenance

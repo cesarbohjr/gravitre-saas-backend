@@ -54,7 +54,7 @@ def run(rate,ms,switch,reset,prior_variant):
     except Exception as e:errors.append(dict(error=repr(e),traceback=traceback.format_exc()))
     return dict(rate=rate,frameMs=ms,switch=switch,reset=reset,priorVariant=prior_variant,inputs=inputs,events=events,outputs=outputs,decoded=decoded,errors=errors)
 def main():
-    versions={k:version(k) for k in ("aiortc","av")};assert versions=={"aiortc":"1.17.0","av":"19.0.2"}
+    versions={k:version(k) for k in ("aiortc","av","numpy")};assert versions=={"aiortc":"1.17.0","av":"19.0.2","numpy":"2.5.5"}
     cases=[]
     try:
         for rate in (24000,48000):
@@ -64,9 +64,10 @@ def main():
                     a,b=pair
                     def replacement(c):return [p for o in c["outputs"] if o["index"]>=5 for p in o["payloads"]]
                     def replacement_decoded(c):return [d["digest"] for d in c["decoded"] if d["index"]>=5]
-                    cases.append(dict(rate=rate,frameMs=ms,reset=reset,variants=pair,replacementPayloadEqual=replacement(a)==replacement(b),replacementDecodedEqual=replacement_decoded(a)==replacement_decoded(b)))
+                    cases.append(dict(rate=rate,frameMs=ms,reset=reset,variants=pair,replacementPayloadCounts=[len(replacement(a)),len(replacement(b))],replacementDecodedCounts=[len(replacement_decoded(a)),len(replacement_decoded(b))],replacementPayloadEqual=bool(replacement(a)) and replacement(a)==replacement(b),replacementDecodedEqual=bool(replacement_decoded(a)) and replacement_decoded(a)==replacement_decoded(b)))
     finally:
         with open(os.getenv("ENCODER_OUTPUT","encoder-internals.json"),"w") as f:json.dump(dict(sourceSha=os.getenv("GITHUB_SHA"),versions=versions,cases=cases,generationFeasible=False,promotionEligible=False,scope="counterfactual retired-input influence; equality is not universal independence proof"),f,indent=2)
-    assert len(cases)==12 and all(not v["errors"] and v["decoded"] and v["events"] for c in cases for v in c["variants"])
+    assert len(cases)==12 and all(not v["errors"] and len(v["inputs"])==16 and len(v["outputs"])==16 and v["decoded"] and v["events"] for c in cases for v in c["variants"])
+    assert all(min(c["replacementPayloadCounts"])>0 and min(c["replacementDecodedCounts"])>0 for c in cases)
     assert all(c["replacementPayloadEqual"] and c["replacementDecodedEqual"] for c in cases if c["reset"])
 if __name__=="__main__":main()

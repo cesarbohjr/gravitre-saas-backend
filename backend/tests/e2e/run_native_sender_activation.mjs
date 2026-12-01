@@ -3,7 +3,7 @@ import {writeFileSync} from 'node:fs'
 const browser=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']})
 const trials=[]
 try{
- for(let repeat=1;repeat<=3;repeat++)for(const mode of (repeat%2?['baseline','lifecycle','full']:['full','lifecycle','baseline']))for(const transform of [false,true]){
+ for(let repeat=1;repeat<=3;repeat++)for(const mode of (repeat%2?['baseline','lifecycle','encoder-only','rtp-only','full']:['full','rtp-only','encoder-only','lifecycle','baseline']))for(const transform of [false,true]){
   let page=null;const browserErrors=[]
   try{
    page=await browser.newPage();page.on('pageerror',e=>browserErrors.push(String(e)));page.on('console',m=>{if(m.type()==='error')browserErrors.push(m.text())});
@@ -41,9 +41,10 @@ try{
    trials.push({repeat,mode,transform,...result,browserErrors,matches,transportIdentityMatched:matches.filter(m=>m.candidates===1).length,generationProvenanceEstablished:matches.filter(m=>m.candidates===1&&m.generation!==null).length})
   }catch(e){trials.push({repeat,mode,transform,error:String(e),browserErrors})}finally{await page?.close();writeFileSync('native-sender-activation.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,complete:false,promotionEligible:false,trials},null,2))}
  }
- const complete=trials.length===18&&trials.every(t=>t.sender&&t.stats&&t.sender.negotiation?.length===3)
+ const complete=trials.length===30&&trials.every(t=>t.sender&&t.stats&&t.sender.negotiation?.length===3)
  const media=t=>t.sender?.source?.length>0&&t.stats?.some(s=>s.type==='inbound-rtp'&&s.packetsReceived>0)
- const summary=Object.fromEntries(['baseline','lifecycle','full'].flatMap(mode=>[false,true].map(transform=>[mode+':'+transform,{total:trials.filter(t=>t.mode===mode&&t.transform===transform).length,media:trials.filter(t=>t.mode===mode&&t.transform===transform&&media(t)).length}])))
+ const summary=Object.fromEntries(['baseline','lifecycle','encoder-only','rtp-only','full'].flatMap(mode=>[false,true].map(transform=>[mode+':'+transform,{total:trials.filter(t=>t.mode===mode&&t.transform===transform).length,media:trials.filter(t=>t.mode===mode&&t.transform===transform&&media(t)).length}])))
  writeFileSync('native-sender-activation.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,complete,summary,promotionEligible:false,trials},null,2))
- if(!complete||!trials.every(media))process.exitCode=1
+ const full=trials.filter(t=>t.mode==='full'&&t.transform);const identity=full.length===3&&full.every(t=>t.matches?.length>=10&&t.matches.every(m=>m.candidates===1));
+ if(!complete||!trials.every(media)||!identity)process.exitCode=1
 }finally{await browser.close()}
