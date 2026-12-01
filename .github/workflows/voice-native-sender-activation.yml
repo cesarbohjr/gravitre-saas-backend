@@ -1,0 +1,53 @@
+name: Voice native sender activation diagnostic
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+    paths:
+      - 'backend/tests/e2e/native_sender_activation.py'
+      - 'backend/tests/e2e/run_native_sender_activation.mjs'
+      - '.github/workflows/voice-native-sender-activation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GRAVITRE_REFERENCE_LIVE: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m pip install -r backend/requirements-voice-reference.txt -c backend/tests/e2e/native-rtp-constraints.txt
+          python -m pip freeze > native-rtp-dependencies.txt
+          cd backend
+          python -m unittest tests.e2e.test_rtp_provenance_ledger -v
+      - run: |
+          npm install
+          npx playwright install --with-deps chromium
+          node --check backend/tests/e2e/run_native_sender_activation.mjs
+      - run: |
+          cd backend
+          python -m uvicorn tests.e2e.native_sender_activation:app --host 127.0.0.1 --port 8797 > ../native-rtp-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8797/ && break; sleep 1; done
+          cd ..
+          node backend/tests/e2e/run_native_sender_activation.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-sender-activation-${{ github.sha }}
+          path: |
+            native-sender-activation.json
+            native-rtp-dependencies.txt
+            native-rtp-server.log
