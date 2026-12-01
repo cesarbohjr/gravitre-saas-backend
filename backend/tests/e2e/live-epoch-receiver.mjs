@@ -11,8 +11,9 @@ export function decoderSlot(outputs,actual){
  return candidates.length===1?candidates[0]:null
 }
 export class LiveReceiver{
- constructor({session,port,makeDecoder,now=()=>performance.now(),limit=32,deadline=180,clockMode='continuous'}){
-  Object.assign(this,{session,port,makeDecoder,now,limit,deadline,clockMode,submission:0,discontinuous:false,active:0,retired:0,epoch:0,next:0,pcmSeq:0,decoder:null,rows:new Map(),proofs:new Map(),ready:new Map(),outputs:new Map(),trace:[],errors:[],peak:0,credits:new Set(),lastProof:null});
+ constructor({session,port,makeDecoder,now=()=>performance.now(),limit=32,deadline=180,clockMode='continuous',recovery='serialized'}){
+  Object.assign(this,{session,port,makeDecoder,now,limit,deadline,clockMode,recovery,missing:new Map(),lastPCM:null,lastPCMIndex:-1,concealedRun:0,horizon:null,submission:0,discontinuous:false,active:0,retired:0,epoch:0,next:0,pcmSeq:0,decoder:null,rows:new Map(),proofs:new Map(),ready:new Map(),outputs:new Map(),trace:[],errors:[],peak:0,credits:new Set(),lastProof:null});
+  if(!['serialized','deadline','conceal'].includes(recovery))throw Error('invalid recovery');
   if(!['continuous','reset'].includes(clockMode))throw Error('invalid decoder clock mode');
   port.postMessage({type:'init',session})
  }
@@ -22,10 +23,10 @@ export class LiveReceiver{
  size(){return this.rows.size+this.proofs.size+this.ready.size+this.outputs.size}
  capacity(){return this.size()<this.limit}
  highwater(){this.peak=Math.max(this.peak,this.size())}
- rendered(event){if(event.generation!==this.active)return;if(event.type==='rendered'){if(!this.credits.delete(event.seq))this.errors.push('unexpected render credit');else this.event('rendered',{seq:event.seq,frame:event.frame})}else if(event.type==='reject'){this.errors.push('worklet rejected PCM');this.event('render-reject',{seq:event.seq})}}
+ rendered(event){if(event.generation!==this.active)return;if(event.type==='horizon'){this.horizon={at:this.now(),frames:event.remainingFrames,frame:event.frame};return;}if(event.type==='rendered'){if(!this.credits.delete(event.seq))this.errors.push('unexpected render credit');else this.event('rendered',{seq:event.seq,frame:event.frame})}else if(event.type==='reject'){this.errors.push('worklet rejected PCM');this.event('render-reject',{seq:event.seq})}}
  begin(g){
   if(this.active||g!==this.retired+1)throw Error('invalid BEGIN');
-  this.active=g;this.next=0;this.pcmSeq=0;this.discontinuous=false;
+  this.active=g;this.next=0;this.pcmSeq=0;this.discontinuous=false;this.missing.clear();this.lastPCM=null;this.lastPCMIndex=-1;this.concealedRun=0;this.horizon=null;
   this.port.postMessage({type:'begin',session:this.session,generation:g});
   this.openDecoder();this.event('begin')
  }
@@ -33,9 +34,10 @@ export class LiveReceiver{
  }
  cut(){
   const g=this.active;if(!g)throw Error('no active generation');
+  for(const [ts,p] of this.outputs)this.event('decode-cancelled',{...p,ts,reason:'cut'});
   this.active=0;this.retired=g;this.epoch++;this.port.postMessage({type:'cut',session:this.session,generation:g});
   const decoder=this.decoder;this.decoder=null;decoder?.reset();decoder?.close();
-  this.ready.clear();this.outputs.clear();this.proofs.clear();this.rows.clear();this.credits.clear();this.lastProof=null;this.event('cut',{retired:g})
+  this.ready.clear();this.outputs.clear();this.proofs.clear();this.rows.clear();this.credits.clear();this.lastProof=null;this.missing.clear();this.lastPCM=null;this.lastPCMIndex=-1;this.concealedRun=0;this.horizon=null;this.event('cut',{retired:g})
  }
  reject(reason,extra={}){this.event('reject',{reason,...extra});return false}
  proof(p,session){
@@ -64,16 +66,38 @@ export class LiveReceiver{
   const p=b.p,q=p.provenance;
   if(a.row.sequence!==null&&a.row.sequence!==p.sequence){this.errors.push('sequence mismatch');return}
   if(q.generation!==this.active||q.index<this.next||this.ready.has(q.index)){this.reject('stale-or-duplicate');return}
-  this.ready.set(q.index,{row:a.row,p,at:Math.min(a.at,b.at)});this.event('matched',{index:q.index,sourcePts:q.source_pts})
+  if(Math.abs(a.at-b.at)>=this.deadline){this.event('unmatched-expired',{side:'late-pair',age:Math.abs(a.at-b.at)});return}
+  this.ready.set(q.index,{row:a.row,p,at:Math.min(a.at,b.at),matchedAt:this.now()});this.event('matched',{index:q.index,sourcePts:q.source_pts})
  }
  tick(){
   const t=this.now();
   for(const map of [this.rows,this.proofs])for(const [k,v] of map)if(t-v.at>=this.deadline){map.delete(k);this.event('unmatched-expired',{side:map===this.rows?'media':'proof',age:t-v.at})}
   if(!this.decoder)return;
+  const horizonMs=this.horizon?Math.max(0,this.horizon.frames/48-(t-this.horizon.at)):null;
+  // Observe only holes within the existing 32-slot window. Their ages run concurrently.
+  if(this.recovery!=='serialized')for(const [i,v] of this.ready){for(let k=this.next;k<i&&k<this.next+this.limit;k++){if(!this.ready.has(k)&&!this.missing.has(k))this.missing.set(k,v.matchedAt)}}
+  for(const k of this.missing.keys())if(k<this.next||this.ready.has(k))this.missing.delete(k);
   for(let n=0;n<8;n++){
    if(this.errors.length||this.decoder.decodeQueueSize>=4||this.outputs.size>=4||this.outputs.size+this.credits.size>=8)return;
    let v=this.ready.get(this.next);
-   if(!v){const higher=[...this.ready].filter(([i])=>i>this.next).sort((a,b)=>a[0]-b[0])[0];if(!higher||t-higher[1].at<this.deadline)return;this.event('gap',{index:this.next});this.next++;this.discontinuous=true;continue}
+   if(!v){
+    const higher=[...this.ready].filter(([i])=>i>this.next).sort((a,b)=>a[0]-b[0])[0];if(!higher)return;
+    const observed=this.recovery==='serialized'?higher[1].at:(this.missing.get(this.next)??higher[1].matchedAt);
+    const age=t-observed,waitMs=this.recovery==='serialized'?this.deadline:Math.min(80,Math.max(20,(horizonMs??40)-20));
+    if(age<waitMs)return;
+    // Concealment is explicitly synthetic, never attributed to missing encoded bytes.
+    // Only a previously decoded frame of this same active generation can seed it.
+    if(this.recovery==='conceal'&&this.outputs.size)return;
+    const index=this.next;this.event('gap',{index,waitMs:age,policyMs:waitMs,readyAge:t-higher[1].matchedAt,decoderQueue:this.decoder.decodeQueueSize,pending:this.outputs.size,horizonMs});
+    this.next++;this.missing.delete(index);this.discontinuous=true;
+    if(this.recovery==='conceal'&&this.lastPCM&&this.lastPCMIndex===index-1&&this.concealedRun<2){
+     const samples=this.lastPCM.map((x,i)=>x*.65*(1-i/960)),seq=this.pcmSeq++;
+     this.lastPCM=samples.slice();this.lastPCMIndex=index;this.concealedRun++;this.credits.add(seq);
+     this.port.postMessage({type:'pcm',session:this.session,generation:this.active,seq,samples,concealed:true},[samples.buffer]);
+     this.event('conceal',{seq,index,synthetic:true,epoch:this.epoch});
+    }
+    continue
+   }
    if(this.discontinuous&&this.clockMode==='reset'){
     if(this.outputs.size||this.decoder.decodeQueueSize)return;
     const old=this.decoder;this.epoch++;old.reset();old.close();this.openDecoder();this.event('decoder-discontinuity-reset',{index:this.next});
@@ -82,7 +106,7 @@ export class LiveReceiver{
    const q=v.p.provenance,sourceUs=sampleTimestamp(q.source_pts),ts=this.submission*20000;
    if(q.generation!==this.active){this.reject('stale');continue}
    this.outputs.set(ts,Object.freeze({g:this.active,epoch:this.epoch,index:this.next,sourceUs,sourcePts:q.source_pts,digest:q.digest,at:t}));this.next++;this.submission++;
-   try{this.decoder.decode(new EncodedAudioChunk({type:'key',timestamp:ts,duration:20000,data:Uint8Array.from(v.row.payload)}));this.event('decode',{index:q.index,ts,sourceUs,epoch:this.epoch,digest:q.digest})}catch(e){this.outputs.delete(ts);this.errors.push(String(e))}
+   try{this.decoder.decode(new EncodedAudioChunk({type:'key',timestamp:ts,duration:20000,data:Uint8Array.from(v.row.payload)}));this.event('decode',{index:q.index,ts,sourceUs,epoch:this.epoch,digest:q.digest,readyAge:t-v.matchedAt,decoderQueue:this.decoder.decodeQueueSize,pending:this.outputs.size,horizonMs})}catch(e){this.outputs.delete(ts);this.errors.push(String(e))}
   }
  }
  decoded(d,g,epoch){
@@ -94,6 +118,7 @@ export class LiveReceiver{
    if(canonical!==d.timestamp)this.event('timestamp-quantized',{actual:d.timestamp,canonical,index:expected.index});
    const samples=new Float32Array(960);d.copyTo(samples,{planeIndex:0,format:'f32-planar'});
    if(!samples.every(x=>Number.isFinite(x)&&Math.abs(x)<=1)){this.errors.push('invalid PCM');return}
+   this.lastPCM=samples.slice();this.lastPCMIndex=expected.index;this.concealedRun=0;
    const seq=this.pcmSeq++;this.credits.add(seq);this.port.postMessage({type:'pcm',session:this.session,generation:g,seq,samples},[samples.buffer]);this.event('pcm',{seq,index:expected.index,ts:canonical,actualTs:d.timestamp,sourceUs:expected.sourceUs,sourcePts:expected.sourcePts,epoch,digest:expected.digest})
   }catch(e){this.errors.push(String(e))}finally{d.close()}
  }

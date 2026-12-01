@@ -309,7 +309,7 @@ async def live_proofs(token: str, after: int=0, x_capability: str=Header(default
 
 @app.get("/live-module/{name}")
 async def module(name: str):
-    if name not in ("live-epoch-receiver.mjs","reference-authority-gate.js","live-authority-credit-gate.js","reference-measurement-worklet.js"):
+    if name not in ("live-epoch-receiver.mjs","live-loss-schedule.mjs","reference-authority-gate.js","live-authority-credit-gate.js","reference-measurement-worklet.js"):
         raise HTTPException(404)
     return FileResponse(ROOT / name,media_type="application/javascript")
 

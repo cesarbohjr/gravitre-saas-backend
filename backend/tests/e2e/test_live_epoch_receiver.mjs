@@ -29,3 +29,14 @@ for(const clockMode of ['continuous','reset']){
  x.cut();output(last,0);assert.equal(x.trace.filter(e=>e.type==='pcm').length,2);
 }
 console.log('missing-packet clock separation and discontinuity retirement passed');
+
+for(const recovery of ['deadline','conceal']){
+ let t=0;const messages=[],decoders=[];
+ const x=new LiveReceiver({session:'s',recovery,now:()=>t,port:{postMessage:m=>messages.push(m)},makeDecoder:out=>{const d={out,inputs:[],decodeQueueSize:0,decode(v){this.inputs.push(v)},reset(){},close(){}};decoders.push(d);return d}});
+ const put=i=>{const p=proof(1,i);assert(x.proof(p,'s'));assert(x.media({...p,payload:[1]},'s'))};
+ x.begin(1);put(0);x.tick();decoders[0].out({timestamp:0,numberOfFrames:960,sampleRate:48000,copyTo(a){a.fill(.1)},close(){}});
+ put(2);t=21;x.tick();assert.equal(x.next,3);assert.equal(x.trace.filter(e=>e.type==='gap').length,1);
+ assert.equal(x.trace.filter(e=>e.type==='conceal').length,recovery==='conceal'?1:0);
+ assert.equal(decoders[0].inputs[1].timestamp,20000);x.cut();assert.equal(x.trace.filter(e=>e.type==='decode-cancelled').length,1);assert.equal(x.lastPCM,null);
+}
+console.log('bounded recovery, synthetic concealment and explicit cancellation accounting passed');
