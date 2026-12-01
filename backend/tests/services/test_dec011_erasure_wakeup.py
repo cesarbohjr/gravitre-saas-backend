@@ -15,7 +15,9 @@ async def test_notification_wakes_scheduler_without_waiting_for_replay(monkeypat
             nonlocal callback
             assert channel == scheduler.CHANNEL
             callback = cb
-        async def close(self): pass
+        def add_termination_listener(self, cb): pass
+        def is_closed(self): return False
+        async def close(self, **kwargs): pass
     class AsyncPG:
         async def connect(self, **kwargs): return Listener()
     import sys

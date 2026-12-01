@@ -17,19 +17,43 @@ async def _loop(settings):
     wake = asyncio.Event()
     listener = None
     dsn = (getattr(settings, "database_url", "") or "").strip()
-    if dsn:
-        try:
-            import asyncpg
-            listener = await asyncpg.connect(dsn=dsn, timeout=2)
-            await listener.add_listener(CHANNEL, lambda *_: wake.set())
-        except Exception as exc:
-            logger.warning("tier0_erasure_hint_unavailable error=%s", type(exc).__name__)
-            if listener is not None:
-                await listener.close()
-            listener = None
+    retry_at = 0.0
+    retry_delay = 1.0
+    clock = asyncio.get_running_loop().time
+
+    def disconnected(connection):
+        if connection is listener:
+            wake.set()
+
     try:
-        # Startup replay covers notifications lost while this replica was down.
+        # Startup and reconnect replay recover notifications lost offline.
         while True:
+            if listener is not None and listener.is_closed():
+                listener = None
+                retry_at = 0.0
+            if dsn and listener is None and clock() >= retry_at:
+                candidate = None
+                try:
+                    import asyncpg
+                    candidate = await asyncpg.connect(dsn=dsn, timeout=2)
+                    candidate.add_termination_listener(disconnected)
+                    await asyncio.wait_for(candidate.add_listener(CHANNEL, lambda *_: wake.set()), timeout=2)
+                    if candidate.is_closed():
+                        raise ConnectionError("listener closed during subscription")
+                    listener = candidate
+                    retry_delay = 1.0
+                    # Revisit all durable obligations after a missed-hint window.
+                    cursor = reconcile_after = scan_cursor = 0
+                except asyncio.CancelledError:
+                    if candidate is not None:
+                        candidate.terminate()
+                    raise
+                except Exception as exc:
+                    logger.warning("tier0_erasure_hint_unavailable error=%s", type(exc).__name__)
+                    if candidate is not None:
+                        candidate.terminate()
+                    retry_at = clock() + retry_delay
+                    retry_delay = min(30.0, retry_delay * 2)
             # Consume only hints observed before this sweep. Hints arriving
             # during I/O remain set and trigger another immediate replay.
             wake.clear()
@@ -50,6 +74,10 @@ async def _loop(settings):
             except Exception as exc:
                 logger.warning("tier0_erasure_reconciliation_retry error=%s", type(exc).__name__)
             delay = 30 if cursor == 0 and reconcile_after == 0 and scan_cursor == 0 else 1
+            if dsn and listener is None:
+                delay = min(delay, max(0.01, retry_at - clock()))
+            if listener is not None and listener.is_closed():
+                continue
             if wake.is_set():
                 continue
             try:
@@ -58,7 +86,10 @@ async def _loop(settings):
                 pass
     finally:
         if listener is not None:
-            await listener.close()
+            try:
+                await listener.close(timeout=2)
+            except Exception:
+                listener.terminate()
 
 
 def start_cache_erasure_scheduler():

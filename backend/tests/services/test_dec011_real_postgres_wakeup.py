@@ -24,8 +24,9 @@ async def test_real_commit_wakes_scheduler_and_rollback_does_not(monkeypatch):
     await admin.execute(f'CREATE TRIGGER erasure_hint AFTER INSERT ON "{table}" '
                         f'FOR EACH ROW EXECUTE FUNCTION {function}()')
     sweeps = asyncio.Queue()
+    loop = asyncio.get_running_loop()
     def sweep(*_args):
-        sweeps.put_nowait(time.perf_counter())
+        loop.call_soon_threadsafe(sweeps.put_nowait, time.perf_counter())
         return {"next_cursor": 0, "local_removed": 0, "redis_removed": 0}
     monkeypatch.setattr(scheduler, "get_supabase_client", lambda _: object())
     monkeypatch.setattr(scheduler, "sweep_cache_erasure_page", sweep)
@@ -183,3 +184,49 @@ async def test_lost_hint_periodic_replay_and_restart_recover_retired_redis(monke
         with pytest.raises(asyncio.CancelledError): await task
         shared.delete(victim, restart_victim, control)
         shared.close()
+
+
+@pytest.mark.asyncio
+async def test_real_listener_reconnect_and_missed_hint_replay(monkeypatch):
+    """Terminate the actual LISTEN connection and prove a fresh notification wakes it."""
+    dsn = os.environ["DEC011_TEST_POSTGRES_DSN"]
+    admin = await asyncpg.connect(dsn)
+    real_connect = asyncpg.connect
+    connections = []
+    sweeps = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    async def tracked_connect(*args, **kwargs):
+        conn = await real_connect(*args, **kwargs)
+        connections.append(conn)
+        return conn
+    def sweep(*_args):
+        loop.call_soon_threadsafe(sweeps.put_nowait, time.perf_counter())
+        return {"next_cursor": 0, "local_removed": 0, "redis_removed": 0}
+    monkeypatch.setattr(asyncpg, "connect", tracked_connect)
+    monkeypatch.setattr(scheduler, "get_supabase_client", lambda _: object())
+    monkeypatch.setattr(scheduler, "sweep_cache_erasure_page", sweep)
+    monkeypatch.setattr(scheduler, "reconcile_cache_erasure_page",
+                        lambda *_: {"next_cursor": 0, "scan_cursor": 0})
+    task = asyncio.create_task(scheduler._loop(SimpleNamespace(database_url=dsn)))
+    try:
+        await asyncio.wait_for(sweeps.get(), 5)
+        assert len(connections) == 1
+        old = connections[0]
+        await admin.execute("SELECT pg_terminate_backend($1)", old.get_server_pid())
+        await asyncio.wait_for(sweeps.get(), 5)
+        assert old.is_closed()
+        assert len(connections) >= 2
+        assert not connections[-1].is_closed()
+        # Exclude a queued recovery sweep from satisfying the next assertion.
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(sweeps.get(), .2)
+        started = time.perf_counter()
+        await admin.execute("SELECT pg_notify($1, '')", scheduler.CHANNEL)
+        woke = await asyncio.wait_for(sweeps.get(), 2)
+        assert 0 <= woke - started < 1
+        print(f"DEC011_RECONNECTED_WAKEUP_MS={(woke-started)*1000:.3f}")
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await admin.close()
