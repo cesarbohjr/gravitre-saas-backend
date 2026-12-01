@@ -13,6 +13,7 @@ from aiortc.codecs.opus import OpusEncoder
 from dataclasses import dataclass, asdict
 import hashlib
 import secrets
+import json
 from aiortc import RTCPeerConnection, RTCSessionDescription, MediaStreamTrack
 from aiortc.rtp import RtpPacket
 from fastapi import FastAPI, Header, HTTPException
@@ -112,6 +113,42 @@ async def offer(body: dict):
         raise ValueError('invalid session')
     state['capability']=secrets.token_hex(32)
     state['proofResponseBytes']=0
+    state['proofMode']=body.get('proofMode','poll')
+    if state['proofMode'] not in ('poll','push'):
+        raise HTTPException(400,'invalid proof mode')
+    state['pushBytes']=0
+    state['pushMessages']=0
+    state['pushQueue']=[]
+    state['channel']=None
+    def push(message):
+        wire=json.dumps(message,separators=(',',':'))
+        ch=state['channel']
+        if ch is None or ch.readyState!='open':
+            if len(state['pushQueue'])>=32:
+                state['errors'].append('proof startup queue overflow')
+                return
+            state['pushQueue'].append(wire)
+            return
+        if ch.bufferedAmount+len(wire)>16384:
+            state['errors'].append('proof channel buffer overflow')
+            return
+        ch.send(wire)
+        state['pushBytes']+=len(wire.encode())
+        state['pushMessages']+=1
+    @pc.on('datachannel')
+    def on_channel(ch):
+        if state['proofMode']!='push' or ch.label!='epoch-proof' or state['channel'] is not None:
+            ch.close();return
+        state['channel']=ch
+        def drain():
+            for wire in state['pushQueue']:
+                if ch.bufferedAmount+len(wire)>16384:
+                    state['errors'].append('proof channel startup overflow');break
+                ch.send(wire);state['pushBytes']+=len(wire.encode());state['pushMessages']+=1
+            state['pushQueue'].clear()
+        @ch.on('open')
+        def opened():drain()
+        if ch.readyState=='open':drain()
     sessions[token] = state
     @pc.on('connectionstatechange')
     async def state_change():
@@ -217,6 +254,8 @@ async def offer(body: dict):
                     raise RuntimeError("RTP origin discontinuity")
                 row = state["ledger"].packet(packet.ssrc, packet.timestamp, packet.sequence_number, packet.payload, proof["generation"])
                 state["packets"].append(dict(row, encoderTimestamp=candidate, encoderMatchCount=len(matches),provenance=proof))
+                if state['proofMode']=='push':
+                    push([token,packet.ssrc,packet.timestamp,packet.sequence_number,proof['generation'],proof['index'],proof['source_pts'],digest])
         except Exception as exc:
             state["errors"].append(repr(exc))
         return await original_send(*args, **kwargs)
@@ -250,7 +289,7 @@ async def live_proofs(token: str, after: int=0, x_capability: str=Header(default
 
 @app.get("/live-module/{name}")
 async def module(name: str):
-    if name not in ("live-epoch-receiver.mjs","reference-authority-gate.js","reference-measurement-worklet.js"):
+    if name not in ("live-epoch-receiver.mjs","reference-authority-gate.js","live-authority-credit-gate.js","reference-measurement-worklet.js"):
         raise HTTPException(404)
     return FileResponse(ROOT / name,media_type="application/javascript")
 
@@ -275,4 +314,4 @@ async def freeze(token: str, x_capability: str=Header(default="")):
 @app.get("/evidence/{token}")
 async def evidence(token: str, x_capability: str=Header(default="")):
     state=authorized(token,x_capability)
-    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures","freeze","proofs","rtpOrigin","proofResponseBytes") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])
+    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures","freeze","proofs","rtpOrigin","proofResponseBytes","proofMode","pushBytes","pushMessages") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])
