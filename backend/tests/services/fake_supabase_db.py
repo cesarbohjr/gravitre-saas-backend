@@ -137,6 +137,9 @@ class _Rpc:
 
     def execute(self) -> SimpleNamespace:
         with self._db.lock:
+            if self._name == "read_memory_cache_generation":
+                self._db.reads.append((self._name, copy.deepcopy(self._params)))
+                return SimpleNamespace(data="initial-v1")
             self._db.writes.append(("rpc", self._name, copy.deepcopy(self._params), []))
         return SimpleNamespace(data=None)
 
@@ -145,6 +148,7 @@ class FakeSupabaseDB:
     def __init__(self, *, range_filters: bool = False) -> None:
         self.range_filters = range_filters
         self.tables: dict[str, list[dict[str, Any]]] = {}
+        self.reads: list[tuple[str, Any]] = []
         self.writes: list[tuple[str, str, Any, list[tuple[str, Any]]]] = []
         self.lock = threading.RLock()
 

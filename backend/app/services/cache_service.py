@@ -36,6 +36,31 @@ def tier0_generation_prefix(org_id: str, generation: str) -> str:
     return f'gie:tier0_answer:v2:{tenant}:{generation}:'
 
 
+def tier0_index_key(prefix: str) -> str:
+    return "gie:tier0_index:v1:" + prefix.removeprefix("gie:tier0_answer:v2:")
+
+
+_REGISTER_TIER0 = """
+local ttl = tonumber(ARGV[1])
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+redis.call('ZADD', KEYS[2], now + ttl, KEYS[1])
+local current = redis.call('TTL', KEYS[2])
+if current < ttl + 60 then redis.call('EXPIRE', KEYS[2], ttl + 60) end
+redis.call('SETEX', KEYS[1], ttl, ARGV[2])
+return 1
+"""
+
+
+def register_tier0_payload(redis_client: Any, key: str, payload: str, ttl: int) -> None:
+    """Atomic standalone Redis registration; index errors never bypass registration."""
+    prefix = key.rsplit(":", 1)[0] + ":"
+    if not prefix.startswith("gie:tier0_answer:v2:"):
+        raise ValueError("Invalid scoped Tier-0 key")
+    redis_client.eval(_REGISTER_TIER0, 2, key, tier0_index_key(prefix), max(1, int(ttl)), payload)
+
+
 def evict_retired_local(prefixes: set[str]) -> int:
     with _MEMORY_LOCK:
         keys = [key for key in _MEMORY if key.startswith(tuple(prefixes))] if prefixes else []
@@ -110,7 +135,10 @@ class CacheService:
         payload = json.dumps(value, default=str)
         if self._redis:
             try:
-                self._redis.setex(key, max(1, int(ttl_seconds)), payload)
+                if key.startswith("gie:tier0_answer:v2:"):
+                    register_tier0_payload(self._redis, key, payload, ttl_seconds)
+                else:
+                    self._redis.setex(key, max(1, int(ttl_seconds)), payload)
                 return
             except Exception as exc:  # noqa: BLE001
                 logger.debug("cache redis set failed namespace=%s error=%s", namespace, exc)

@@ -315,6 +315,18 @@ def _dec011_replica(pipe, url, sock, port, erasure=False):
     async def run(op, org):
         query = "Explain the synthetic support policy"
         marker = ("DEC011-ERASURE-CANARY-" + org) if erasure else "synthetic-old-policy"
+        if op == "reconcile":
+            from app.services.cache_erasure_service import reconcile_cache_erasure_page
+            after = cursor = removed = scanned = steps = 0
+            for _ in range(2000):
+                result = reconcile_cache_erasure_page(DB(), settings, after, cursor)
+                after, cursor = result["next_cursor"], result["scan_cursor"]
+                removed += result["redis_removed"]
+                scanned += result["scanned_keys"]
+                steps += 1
+                if after == 0 and cursor == 0:
+                    return {"redis_removed": removed, "scanned_keys": scanned, "steps": steps}
+            raise AssertionError("Reconciliation did not converge")
         if op == "sweep_cycle":
             from app.services.cache_erasure_service import sweep_cache_erasure_page
             totals = {"pages": 0, "obligations": 0, "redis_removed": 0,
@@ -717,6 +729,28 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                     assert raw_count(marker) == 0 and raw_count(control) == 1
                     assert ask(first, "read", target) is None
                     assert marker.encode() in snapshot.read_bytes()
+                    # A corrupt index may not delete foreign keys; missing index
+                    # membership must be recovered independently of the fast path.
+                    from app.services.cache_service import tier0_generation_prefix, tier0_index_key, register_tier0_payload
+                    retired_prefix = tier0_generation_prefix(target, "initial-v1")
+                    foreign_key = tier0_generation_prefix(other, "initial-v1") + "foreign-control"
+                    orphan = retired_prefix + "unindexed"
+                    probe.setex(foreign_key, 120, control)
+                    probe.setex(orphan, 120, marker)
+                    probe.zadd(tier0_index_key(retired_prefix), {foreign_key: time.time() + 120})
+                    assert ask(first, "sweep", target)["rejected_index_members"] == 1
+                    assert probe.get(foreign_key) == control.encode()
+                    assert probe.exists(orphan)
+                    assert ask(first, "reconcile", target)["redis_removed"] == 1
+                    assert not probe.exists(orphan) and probe.exists(foreign_key)
+                    probe.delete(foreign_key)
+                    # More than one bounded batch must converge on repeated replay.
+                    for i in range(129):
+                        register_tier0_payload(probe, retired_prefix + f"batch-{i}", marker, 120)
+                    receipt = ask(first, "sweep", target)
+                    assert receipt["redis_removed"] == 128 and receipt["remaining_index_members"] == 1
+                    assert ask(first, "sweep", target)["redis_removed"] == 1
+                    assert not list(probe.scan_iter(retired_prefix + "batch-*"))
                     # Benchmark repeated empty-target sweeps with a realistic synthetic
                     # shared-cache population; retain actual timings, not an SLA.
                     from statistics import median
@@ -768,7 +802,7 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                         for trial in range(30):
                             with probe.pipeline(transaction=False) as batch:
                                 for prefix in retired:
-                                    batch.setex(prefix + "scale-retired", 1800, marker)
+                                    register_tier0_payload(batch, prefix + "scale-retired", marker, 1800)
                                 batch.execute()
                             started = time.perf_counter()
                             cycle = ask(first, "sweep_cycle", target)
@@ -789,6 +823,10 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                                       "p95_ms": sorted_ms[28], "max_ms": sorted_ms[-1],
                                       "unintended_control_key_deletions": 0})
                     timings["scalability"] = scale
+                    timings["algorithm"] = "generation_index"
+                    timings["unindexed_reconciliation_verified"] = True
+                    timings["foreign_index_member_rejected"] = True
+                    timings["bounded_index_batch_replay_verified"] = True
                     if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
                         (Path("../autonomous-write-evidence") / "dec011-cache-erasure.json").write_text(json.dumps({
                             "finding": "DEC-011", "classification": "ACTIVE_CACHE_CLEANUP_ONLY",

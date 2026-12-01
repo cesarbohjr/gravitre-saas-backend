@@ -4,7 +4,7 @@ import asyncio
 
 from app.config import get_settings
 from app.core.logging import get_logger
-from app.services.cache_erasure_service import sweep_cache_erasure_page
+from app.services.cache_erasure_service import sweep_cache_erasure_page, reconcile_cache_erasure_page
 from app.workflows.repository import get_supabase_client
 
 logger = get_logger(__name__)
@@ -12,6 +12,7 @@ logger = get_logger(__name__)
 
 async def _loop(settings):
     cursor = 0
+    reconcile_after = scan_cursor = 0
     await asyncio.sleep(30)
     while True:
         try:
@@ -25,7 +26,14 @@ async def _loop(settings):
         except Exception as exc:
             # Keep the cursor on the failed page; no durable obligation is removed.
             logger.warning("tier0_erasure_sweep_retry error=%s", type(exc).__name__)
-        await asyncio.sleep(30 if cursor == 0 else 1)
+        try:
+            result = await asyncio.to_thread(
+                lambda: reconcile_cache_erasure_page(get_supabase_client(settings),
+                                                     settings, reconcile_after, scan_cursor))
+            reconcile_after, scan_cursor = result["next_cursor"], result["scan_cursor"]
+        except Exception as exc:
+            logger.warning("tier0_erasure_reconciliation_retry error=%s", type(exc).__name__)
+        await asyncio.sleep(30 if cursor == 0 and reconcile_after == 0 and scan_cursor == 0 else 1)
 
 
 def start_cache_erasure_scheduler():
