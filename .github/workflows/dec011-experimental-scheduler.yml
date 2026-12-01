@@ -49,6 +49,8 @@ jobs:
           python -m pip install -r requirements-dev.txt
           redis-server --bind 127.0.0.1 --port 16379 --save '' --appendonly no --daemonize yes
           redis-cli -p 16379 ping | grep -qx PONG
+      - name: Verify targeted Redis filter regression
+        run: python -m pytest -q tests/services/test_dec011_reconciliation_filter.py
       - name: Execute mandatory real scheduler and matched resource experiment
         run: |
           set -euo pipefail
