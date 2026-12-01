@@ -93,10 +93,15 @@ def reconcile_cache_erasure_page(client: Any, settings: Any, after: int = 0,
     prefixes, cursor = _prefixes(rows, after)
     removed = scanned = 0
     if prefixes and (getattr(settings, "redis_url", "") or "").strip():
+        # Push the filter into Redis for a single retired generation. Prefixes
+        # are canonical UUID/hash strings without Redis glob metacharacters.
+        # For multiple generations retain the existing one-pass scan; never
+        # multiply full keyspace traversals by the number of obligations.
+        pattern = next(iter(prefixes)) + "*" if len(prefixes) == 1 else "gie:tier0_answer:v2:*"
         with _redis(settings) as shared:
             for _ in range(RECONCILE_SCAN_STEPS):
                 scan_cursor, keys = shared.scan(cursor=scan_cursor,
-                    match="gie:tier0_answer:v2:*", count=256)
+                    match=pattern, count=256)
                 scanned += len(keys)
                 matching = [key for key in keys if key.startswith(tuple(prefixes))]
                 for offset in range(0, len(matching), INDEX_BATCH):
