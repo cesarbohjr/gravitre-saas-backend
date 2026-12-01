@@ -186,3 +186,8 @@ Shared gate: PR #611 governs this document and cross-surface contracts; PR #610
 owns Voice 3.0 implementation. Each independently publishable change carries
 expected-head safety check, exact-SHA tests, explicit failures and evidence.
 Nexus is the shared architecture, not a third implementation track.
+
+
+## Umbrella plan and resume authority
+
+[Gravitre Master Plan — Voice, Core and Nexus](GRAVITRE_MASTER_PLAN.md) is the canonical cross-project entry point and resume checkpoint. Follow its dependency-first sequence and refresh live branch/CI evidence. This document retains its detailed scope and acceptance obligations.
