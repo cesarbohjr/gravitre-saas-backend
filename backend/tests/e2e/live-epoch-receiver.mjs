@@ -12,7 +12,7 @@ export function decoderSlot(outputs,actual){
 }
 export class LiveReceiver{
  constructor({session,port,makeDecoder,now=()=>performance.now(),limit=32,deadline=180,clockMode='continuous',recovery='serialized'}){
-  Object.assign(this,{session,port,makeDecoder,now,limit,deadline,clockMode,recovery,missing:new Map(),lastPCM:null,lastPCMIndex:-1,concealedRun:0,horizon:null,submission:0,discontinuous:false,active:0,retired:0,epoch:0,next:0,pcmSeq:0,decoder:null,rows:new Map(),proofs:new Map(),ready:new Map(),outputs:new Map(),trace:[],errors:[],peak:0,credits:new Set(),lastProof:null});
+  Object.assign(this,{session,port,makeDecoder,now,limit,deadline,clockMode,recovery,handoff:0,missing:new Map(),lastPCM:null,lastPCMIndex:-1,concealedRun:0,horizon:null,submission:0,discontinuous:false,active:0,retired:0,epoch:0,next:0,pcmSeq:0,decoder:null,rows:new Map(),proofs:new Map(),ready:new Map(),outputs:new Map(),trace:[],errors:[],peak:0,credits:new Set(),lastProof:null});
   if(!['serialized','deadline','conceal'].includes(recovery))throw Error('invalid recovery');
   if(!['continuous','reset'].includes(clockMode))throw Error('invalid decoder clock mode');
   port.postMessage({type:'init',session})
@@ -24,11 +24,41 @@ export class LiveReceiver{
  capacity(){return this.size()<this.limit}
  highwater(){this.peak=Math.max(this.peak,this.size())}
  rendered(event){if(event.generation!==this.active)return;if(event.type==='horizon'){this.horizon={at:this.now(),frames:event.remainingFrames,frame:event.frame};return;}if(event.type==='rendered'){if(!this.credits.delete(event.seq))this.errors.push('unexpected render credit');else this.event('rendered',{seq:event.seq,frame:event.frame})}else if(event.type==='reject'){this.errors.push('worklet rejected PCM');this.event('render-reject',{seq:event.seq})}}
+ armHandoff(g){
+  if(this.active||!this.retired||this.handoff||g!==this.retired+1)throw Error('invalid handoff');
+  this.handoff=g;this.event('handoff-armed',{generation:g})
+ }
+ abortHandoff(){
+  if(!this.handoff)return;
+  this.rows.clear();this.proofs.clear();this.handoff=0;this.event('handoff-aborted')
+ }
+ stageProof(p,session){
+  if(!this.handoff||this.active||session!==this.session)return this.reject('handoff-not-armed');
+  const q=p?.provenance;
+  if(!this.validIdentity(p)||!q||q.digest!==p.digest||q.generation!==p.generation||q.epoch!==q.generation||!Number.isSafeInteger(q.index)||q.index<0||q.encoder_pts!==q.index*960)return this.reject('invalid-proof');
+  try{sampleTimestamp(q.source_pts)}catch{return this.reject('invalid-timestamp')}
+  const k=this.key(p);
+  if(q.generation!==this.handoff){if(q.generation<=this.retired)this.rows.delete(k);return this.reject('handoff-generation')}
+  if(this.proofs.has(k))return this.reject('duplicate-proof');
+  if(!this.capacity())return this.reject('handoff-capacity');
+  this.proofs.set(k,{p:Object.freeze({...p,provenance:Object.freeze({...q})}),at:this.now()});
+  this.event('handoff-proof',{index:q.index,key:k});this.highwater();return true
+ }
+ stageMedia(row,session){
+  if(!this.handoff||this.active||session!==this.session)return this.reject('handoff-not-armed');
+  if(!this.validIdentity(row)||!Array.isArray(row.payload)||row.payload.length<1||row.payload.length>4096)return this.reject('invalid-media');
+  const k=this.key(row);if(this.rows.has(k))return this.reject('duplicate-media');
+  if(!this.capacity())return this.reject('handoff-capacity');
+  this.rows.set(k,{row,at:this.now()});this.event('handoff-media',{key:k});this.highwater();return true
+ }
  begin(g){
-  if(this.active||g!==this.retired+1)throw Error('invalid BEGIN');
+  if(this.active||g!==this.retired+1||(this.handoff&&this.handoff!==g))throw Error('invalid BEGIN');
+  this.tick();
+  const staged=this.handoff===g;this.handoff=0;
   this.active=g;this.next=0;this.pcmSeq=0;this.discontinuous=false;this.missing.clear();this.lastPCM=null;this.lastPCMIndex=-1;this.concealedRun=0;this.horizon=null;
   this.port.postMessage({type:'begin',session:this.session,generation:g});
-  this.openDecoder();this.event('begin')
+  this.openDecoder();this.event('begin');
+  if(staged){for(const [k,v] of this.proofs){this.lastProof=v.p;this.join(k)}this.event('handoff-released')}
  }
  openDecoder(){const g=this.active,epoch=++this.epoch;this.submission=0;this.decoder=this.makeDecoder(d=>this.decoded(d,g,epoch),e=>{if(this.active===g&&this.epoch===epoch)this.errors.push(String(e))})
  }

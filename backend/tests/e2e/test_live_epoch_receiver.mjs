@@ -68,3 +68,23 @@ for(const side of ['proof','media','none'])for(const arrives of [true,false]){
  assert.equal(x.errors.length,0);x.cut();
 }
 console.log('bounded one-sided reconciliation grace passed');
+
+// Early replacement transport data is staged, never admitted before BEGIN.
+{
+ let t=0;const inputs=[],messages=[];
+ const x=new LiveReceiver({session:'s',recovery:'deadline',now:()=>t,port:{postMessage:m=>messages.push(m)},makeDecoder:()=>({decodeQueueSize:0,decode(v){inputs.push(v)},reset(){},close(){}})});
+ x.begin(1);x.cut();x.armHandoff(2);const p=proof(2,0),old=proof(1,1);
+ assert.equal(x.proof(p,'s'),false);assert.equal(x.stageProof(p,'foreign'),false);
+ assert.equal(x.stageProof(proof(3,0),'s'),false);
+ assert(x.stageMedia({...old,payload:[1]},'s'));assert.equal(x.stageProof(old,'s'),false);
+ assert(x.stageMedia({...p,payload:[1]},'s'));t=20;assert(x.stageProof(p,'s'));x.tick();
+ assert.equal(x.active,0);assert.equal(inputs.length,0);assert.equal(messages.filter(m=>m.type==='pcm').length,0);
+ assert.throws(()=>x.begin(3));x.begin(2);x.tick();assert.equal(inputs.length,1);
+ assert.equal(x.trace.find(e=>e.type==='matched').mediaAt,0);assert.equal(x.trace.find(e=>e.type==='matched').proofAt,20);
+ x.cut();x.armHandoff(3);assert(x.stageProof(proof(3,0),'s'));t=201;x.tick();assert.equal(x.size(),0);x.abortHandoff();assert.equal(x.handoff,0);
+}
+{
+ const x=new LiveReceiver({session:'s',limit:2,now:()=>0,port:{postMessage(){}},makeDecoder:()=>({decodeQueueSize:0,reset(){},close(){}})});
+ x.begin(1);x.cut();x.armHandoff(2);assert(x.stageProof(proof(2,0),'s'));assert(x.stageProof(proof(2,1),'s'));assert.equal(x.stageProof(proof(2,2),'s'),false);assert.equal(x.size(),2);x.abortHandoff();assert.equal(x.size(),0);
+}
+console.log('bounded inactive generation handoff and abort passed');

@@ -22,7 +22,9 @@ try{
     const errors=[],rows=[],worklet=[],windows=[],probes=[],stats=[],control=[];let pc,worker,ctx,gate,receiver,capability,freeze,sender,cursor=0,done=false,poller,clock,proofBytes=0,requests=0,cutFrame=null,cutAt=null,pushBytes=0,pushMessages=0,channel=null,readyAck=false;
     const headers=()=>({'x-capability':capability});
     const api=async(path,opts={})=>{const res=await fetch(path,{...opts,headers:{...headers(),...opts.headers},signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error(path+' '+res.status);return res.json()};
-    const poll=async()=>{while(!done){try{const res=await fetch('/live-proofs/'+session+'?after='+cursor,{headers:headers(),signal:AbortSignal.timeout(3000)});if(!res.ok)throw Error('proof fetch '+res.status);const body=await res.text();proofBytes+=new TextEncoder().encode(body).length;requests++;const data=JSON.parse(body);if(data.session!==session||data.after!==cursor||data.next!==cursor+data.packets.length||data.packets.length>32)throw Error('proof cursor');cursor=data.next;for(const p of data.packets)receiver.proof(p,data.session)}catch(e){errors.push(String(e));break}await wait(20)}};
+    const acceptProof=(p,s)=>receiver.handoff?receiver.stageProof(p,s):receiver.proof(p,s);
+    const acceptMedia=(p,s)=>receiver.handoff?receiver.stageMedia(p,s):receiver.media(p,s);
+    const poll=async()=>{while(!done){try{const res=await fetch('/live-proofs/'+session+'?after='+cursor,{headers:headers(),signal:AbortSignal.timeout(3000)});if(!res.ok)throw Error('proof fetch '+res.status);const body=await res.text();proofBytes+=new TextEncoder().encode(body).length;requests++;const data=JSON.parse(body);if(data.session!==session||data.after!==cursor||data.next!==cursor+data.packets.length||data.packets.length>32)throw Error('proof cursor');cursor=data.next;for(const p of data.packets)acceptProof(p,data.session)}catch(e){errors.push(String(e));break}await wait(20)}};
     try{
      const config={codec:'opus',sampleRate:48000,numberOfChannels:2};
      if(!(await AudioDecoder.isConfigSupported(config)).supported)throw Error('Opus unsupported');
@@ -31,8 +33,8 @@ try{
      gate=new AudioWorkletNode(ctx,'authority-gate',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});const meter=new AudioWorkletNode(ctx,'reference-measurement',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
      gate.port.onmessage=e=>{worklet.push(e.data);receiver?.rendered(e.data)};meter.port.onmessage=e=>windows.push(e.data);gate.connect(ctx.destination);gate.connect(meter);meter.connect(ctx.destination);await ctx.resume();
      receiver=new LiveReceiver({session,clockMode,recovery,port:gate.port,makeDecoder:(output,error)=>{const d=new AudioDecoder({output,error});d.configure(config);return d}});
-     pc=new RTCPeerConnection({iceServers:[]});if(proofMode==='push'){channel=pc.createDataChannel('epoch-proof',{ordered:proofOrdered});channel.onmessage=e=>{try{pushBytes+=new TextEncoder().encode(e.data).length;pushMessages++;const value=JSON.parse(e.data);if(value[0]==='ready-ack'){if(value[1]!==session||readyAck)throw Error('invalid ready ack');readyAck=true;return}const [s,ssrc,timestamp,sequence,generation,index,source_pts,digest]=value;const p={ssrc,timestamp,sequence,generation,digest,provenance:{generation,epoch:generation,index,source_pts,encoder_pts:index*960,digest}};if(s!==session)throw Error('foreign proof channel');receiver.proof(p,s)}catch(x){errors.push(String(x))}}}worker=new Worker('/identity-worker.js');worker.onerror=e=>errors.push(e.message);
-     worker.onmessage=e=>{const r=e.data;rows.push(r);if(r.error)errors.push(r.error);if(r.digest)receiver.media(r,session)};
+     pc=new RTCPeerConnection({iceServers:[]});if(proofMode==='push'){channel=pc.createDataChannel('epoch-proof',{ordered:proofOrdered});channel.onmessage=e=>{try{pushBytes+=new TextEncoder().encode(e.data).length;pushMessages++;const value=JSON.parse(e.data);if(value[0]==='ready-ack'){if(value[1]!==session||readyAck)throw Error('invalid ready ack');readyAck=true;return}const [s,ssrc,timestamp,sequence,generation,index,source_pts,digest]=value;const p={ssrc,timestamp,sequence,generation,digest,provenance:{generation,epoch:generation,index,source_pts,encoder_pts:index*960,digest}};if(s!==session)throw Error('foreign proof channel');acceptProof(p,s)}catch(x){errors.push(String(x))}}}worker=new Worker('/identity-worker.js');worker.onerror=e=>errors.push(e.message);
+     worker.onmessage=e=>{const r=e.data;rows.push(r);if(r.error)errors.push(r.error);if(r.digest)acceptMedia(r,session)};
      const tr=pc.addTransceiver('audio',{direction:'recvonly'});tr.setCodecPreferences(RTCRtpReceiver.getCapabilities('audio').codecs.filter(c=>c.mimeType.toLowerCase()==='audio/opus'));tr.receiver.transform=new RTCRtpScriptTransform(worker,{capturePayload:true});
      // No media element, MediaStreamAudioSourceNode, or native audible path.
      await pc.setLocalDescription(await pc.createOffer());for(let i=0;i<200&&pc.iceGatheringState!=='complete';i++)await wait(20);if(pc.iceGatheringState!=='complete')throw Error('ICE gathering');
@@ -49,12 +51,12 @@ try{
      cutFrame=Math.round(ctx.currentTime*48000);cutAt=performance.now();receiver.cut();control.push({type:'local-cut',frame:cutFrame,at:cutAt});
      const fake=(g)=>({ssrc:sample.ssrc,timestamp:sample.timestamp,digest:sample.digest,sequence:sample.sequence,generation:g,provenance:{generation:g,epoch:g,index:0,source_pts:0,encoder_pts:0,digest:sample.digest}});
      probes.push({kind:'stale',accepted:receiver.proof(fake(1),session)},{kind:'future',accepted:receiver.proof(fake(2),session)},{kind:'foreign',accepted:receiver.proof(fake(2),'foreign')});
-     const cut=await api('/cut/'+session,{method:'POST'});if(cut.generation!==2)throw Error('cut generation');receiver.begin(2);control.push({type:'begin',frame:Math.round(ctx.currentTime*48000),at:performance.now()});
+     receiver.armHandoff(2);const cut=await api('/cut/'+session,{method:'POST'});if(cut.generation!==2)throw Error('cut generation');receiver.begin(2);control.push({type:'begin',frame:Math.round(ctx.currentTime*48000),at:performance.now()});
      const end=performance.now()+2000;
      while(performance.now()<end){if(!probes.some(p=>p.kind==='duplicate')&&receiver.lastProof?.generation===2){const p=receiver.lastProof;probes.push({kind:'duplicate',accepted:receiver.proof(p,session)})}await wait(10)}
     }catch(e){errors.push(String(e))}finally{
      if(capability){try{freeze=await api('/freeze/'+session,{method:'POST'});await wait(500)}catch(e){errors.push(String(e))}}
-     done=true;await poller;clearInterval(clock);
+     done=true;await poller;clearInterval(clock);receiver?.abortHandoff();
      if(pc){for(const s of (await pc.getStats()).values())stats.push({...s});pc.close()}
      worker?.terminate();
      if(receiver?.active){receiver.cut();await wait(50)}
