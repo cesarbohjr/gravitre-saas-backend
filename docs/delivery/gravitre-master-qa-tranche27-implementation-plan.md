@@ -203,3 +203,8 @@ Do not manufacture a full QA system from just this document. Planned tasks must 
 **Required cross-chat reporting:** Present ECO (15), DEC (20), and overall original findings (43, including 8 P27) with separate addressed, verification-pending, and certified-closed counts and progress bars. Explain that 0 certified is not 0 engineering progress. Last reported *unaudited* baseline: ECO 15/15 engineering-addressed; DEC 9/20 engineering-addressed; overall at least 24/43 engineering-addressed; certified closed 0/43. Reconcile against the authoritative register before treating any count as current. Every handoff records exact PR head SHA, CI status per required workflow, outstanding gates/blockers, evidence links, and **one specific next engineering action**. Resume from the latest verified checkpoint without restarting completed work.
 
 Scope discussion: https://github.com/cesarbohjr/gravitre-saas-backend/pull/611#issuecomment-7019767986
+
+
+## 2026-12-01 — Gravitre Nexus architectural amendment (owner-directed)
+
+The [Gravitre Nexus architecture and incremental implementation gates](gravitre-nexus-architecture.md) are a governing forward product architecture for Tracks A (#610) and B (#611). Reuse existing domain outbox, relay, objective, approval and outcome owners; no competing runtime. Required practical outcome, benchmark protocol, eight proprietary capabilities, portfolio, safety invariants and N0–N7 gates are specified there. All historical 43 findings, twelve QA lanes, ownership, release thresholds and live acceptance remain unchanged. This amendment is NOT CERTIFIED and does not authorize merge/deployment. Begin with the named Track A objective failure and Track B actual durable SQL ledger acceptance, then shared event ownership inventory.
