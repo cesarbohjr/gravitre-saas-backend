@@ -312,7 +312,51 @@ def _dec011_replica(pipe, url, sock, port, erasure=False):
             return Query(name)
 
     captured = {}
+    scheduler_task = None
+    scheduler_metrics = []
     async def run(op, org):
+        nonlocal scheduler_task
+        if op == "scheduler_start":
+            from app.schedulers import cache_erasure_scheduler as scheduler
+            import time
+            import os
+            original_sweep = scheduler.sweep_cache_erasure_page
+            original_reconcile = scheduler.reconcile_cache_erasure_page
+            def instrument(kind, fn):
+                def call(*args):
+                    started = time.perf_counter()
+                    cpu = time.thread_time()
+                    try:
+                        result = fn(*args)
+                        scheduler_metrics.append({"kind": kind, "elapsed_ms": (time.perf_counter()-started)*1000,
+                            "thread_cpu_ms": (time.thread_time()-cpu)*1000, "receipt": result})
+                        return result
+                    except Exception as exc:
+                        scheduler_metrics.append({"kind": kind, "error": type(exc).__name__})
+                        raise
+                return call
+            scheduler.get_supabase_client = lambda _: DB()
+            scheduler.get_settings = lambda: settings
+            scheduler.sweep_cache_erasure_page = instrument("indexed", original_sweep)
+            scheduler.reconcile_cache_erasure_page = instrument("reconciliation", original_reconcile)
+            assert scheduler_task is None
+            scheduler_task = scheduler.start_cache_erasure_scheduler()
+            return os.getpid()
+        if op == "scheduler_metrics":
+            assert scheduler_task is not None and not scheduler_task.done()
+            return list(scheduler_metrics)
+        if op == "scheduler_stop":
+            from app.schedulers.cache_erasure_scheduler import stop_cache_erasure_scheduler
+            await stop_cache_erasure_scheduler(scheduler_task)
+            scheduler_task = None
+            return True
+        if op == "scheduler_local_seed":
+            import time
+            key = cache_service.tier0_generation_prefix(org, "initial-v1") + "scheduler-local"
+            with cache_service._MEMORY_LOCK:
+                cache_service._MEMORY[key] = (time.time()+600, "DEC011-ERASURE-CANARY-" + org)
+            return True
+
         query = "Explain the synthetic support policy"
         marker = ("DEC011-ERASURE-CANARY-" + org) if erasure else "synthetic-old-policy"
         if op == "reconcile":
@@ -385,17 +429,22 @@ def _dec011_replica(pipe, url, sock, port, erasure=False):
 
     with patch.object(cache_service, "get_cache_service", return_value=cache), \
          patch.object(tier0_cache, "get_cache_service", return_value=cache):
-        try:
-            while True:
-                op, org = pipe.recv()
-                if op == "stop":
-                    break
-                try:
-                    pipe.send(("ok", asyncio.run(run(op, org))))
-                except Exception as exc:
-                    pipe.send(("error", repr(exc)))
-        finally:
-            pipe.close()
+        async def serve():
+            try:
+                while True:
+                    op, org = await asyncio.to_thread(pipe.recv)
+                    if op == "stop":
+                        break
+                    try:
+                        pipe.send(("ok", await run(op, org)))
+                    except Exception as exc:
+                        pipe.send(("error", repr(exc)))
+            finally:
+                if scheduler_task is not None:
+                    from app.schedulers.cache_erasure_scheduler import stop_cache_erasure_scheduler
+                    await stop_cache_erasure_scheduler(scheduler_task)
+                pipe.close()
+        asyncio.run(serve())
 
 
 def test_dec011_durable_generation_rejects_stale_answer_after_redis_outage(tmp_path):
@@ -751,6 +800,101 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                     assert receipt["redis_removed"] == 128 and receipt["remaining_index_members"] == 1
                     assert ask(first, "sweep", target)["redis_removed"] == 1
                     assert not list(probe.scan_iter(retired_prefix + "batch-*"))
+                    # Actual scheduler acceptance: real production cadence, no
+                    # direct sweep/reconcile calls during this phase.
+                    from concurrent.futures import ThreadPoolExecutor
+                    from threading import Event
+                    from statistics import median
+                    scheduler_samples = []
+                    traffic_stop = Event()
+                    traffic_ready = Event()
+                    retired_key = retired_prefix + "scheduler-indexed"
+                    orphan_key = retired_prefix + "scheduler-orphan"
+                    control_key = tier0_generation_prefix(other, "initial-v1") + "scheduler-control"
+                    for replica in (first, replacement):
+                        assert ask(replica, "scheduler_local_seed", target)
+                        assert ask(replica, "local_count", target) == 1
+                        assert ask(replica, "scheduler_local_seed", other)
+                    register_tier0_payload(probe, retired_key, marker, 600)
+                    register_tier0_payload(probe, orphan_key, marker, 600)
+                    # Deterministic index eviction fault (not maxmemory simulation).
+                    assert probe.delete(tier0_index_key(retired_prefix)) == 1
+                    assert probe.exists(orphan_key)
+                    register_tier0_payload(probe, retired_key, marker, 600)
+                    probe.setex(control_key, 600, control)
+                    def traffic():
+                        with redis.Redis.from_url(url, socket_timeout=2) as client:
+                            while not traffic_stop.is_set():
+                                started = time.perf_counter()
+                                register_tier0_payload(client, control_key, control, 600)
+                                assert client.get(control_key) == control.encode()
+                                scheduler_samples.append((time.perf_counter()-started)*1000)
+                                traffic_ready.set()
+                                traffic_stop.wait(.05)
+                    def await_convergence(keys, deadline):
+                        started = time.perf_counter()
+                        while time.perf_counter() < deadline:
+                            if not probe.exists(*keys) and all(
+                                ask(replica, "local_count", target) == 0
+                                for replica in (first, replacement)):
+                                return (time.perf_counter()-started)*1000
+                            time.sleep(.1)
+                        pytest.fail("Background scheduler did not converge within fixture deadline")
+                    def network():
+                        stats = probe.info("stats")
+                        cpu = probe.info("cpu")
+                        return {"input_bytes": stats["total_net_input_bytes"],
+                                "output_bytes": stats["total_net_output_bytes"],
+                                "commands": stats["total_commands_processed"],
+                                "redis_cpu_seconds": cpu["used_cpu_sys"] + cpu["used_cpu_user"]}
+                    before = network()
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        future = pool.submit(traffic)
+                        try:
+                            assert traffic_ready.wait(5)
+                            pids = [ask(replica, "scheduler_start", target)
+                                    for replica in (first, replacement)]
+                            assert len(set(pids)) == 2
+                            initial_ms = await_convergence([retired_key, orphan_key], time.perf_counter()+75)
+                            # Late writes after verified convergence, while schedulers and
+                            # unrelated tenant traffic remain active.
+                            late_keys = [retired_prefix + f"scheduler-late-{i}" for i in range(20)]
+                            for key in late_keys:
+                                register_tier0_payload(probe, key, marker, 600)
+                            assert probe.exists(*late_keys) > 0
+                            late_ms = await_convergence(late_keys, time.perf_counter()+75)
+                            assert probe.get(control_key) == control.encode()
+                            for replica in (first, replacement):
+                                assert ask(replica, "local_count", other) >= 1
+                            metrics = [ask(replica, "scheduler_metrics", target)
+                                       for replica in (first, replacement)]
+                            assert all({row["kind"] for row in rows if "receipt" in row}
+                                       == {"indexed", "reconciliation"} for rows in metrics)
+                            assert not any("error" in row for rows in metrics for row in rows)
+                            assert sum(row["receipt"]["redis_removed"] for rows in metrics for row in rows
+                                       if row["kind"] == "reconciliation") >= 1
+                        finally:
+                            traffic_stop.set()
+                            future.result(timeout=10)
+                            for replica in (first, replacement):
+                                ask(replica, "scheduler_stop", target)
+                    after = network()
+                    assert len(scheduler_samples) >= 30
+                    assert probe.get(control_key) == control.encode()
+                    probe.delete(control_key)
+                    scheduler_report = {"finding": "DEC-011", "scope": "isolated real scheduler",
+                        "replica_pids": pids, "initial_convergence_ms": initial_ms,
+                        "late_write_convergence_ms": late_ms, "late_write_count": len(late_keys),
+                        "index_eviction_injected": True, "unaffected_tenant_preserved": True,
+                        "replica_metrics": metrics, "control_traffic_samples_ms": scheduler_samples,
+                        "control_traffic_p50_ms": median(scheduler_samples),
+                        "control_traffic_p95_ms": sorted(scheduler_samples)[(95*len(scheduler_samples)+99)//100-1],
+                        "combined_fixture_resource_deltas": {k: after[k]-before[k] for k in before},
+                        "resource_scope": "scheduler plus traffic plus observer; not isolated incremental overhead",
+                        "certifies_whole_finding": False}
+                    if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
+                        (evidence_root / "dec011-scheduler-concurrency.json").write_text(
+                            json.dumps(scheduler_report, indent=2)+"\n")
                     # Benchmark repeated empty-target sweeps with a realistic synthetic
                     # shared-cache population; retain actual timings, not an SLA.
                     from statistics import median
