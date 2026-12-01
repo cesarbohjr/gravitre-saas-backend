@@ -1,8 +1,6 @@
 # Experimental lane only; not a canonical certification or deployment workflow.
 name: DEC-011 experimental scheduler acceptance
 on:
-  push:
-    branches: [experiment/dec011-scheduler-resource-acceptance]
   pull_request:
     types: [opened, reopened, synchronize]
     branches: [feat/master-qa-tranche27-orchestration]
@@ -13,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   matched-scheduler:
-    if: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/dec011-scheduler-resource-acceptance') }}
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/dec011-scheduler-resource-acceptance' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
