@@ -10,3 +10,22 @@ console.log('timestamp, authority, retirement, capacity and expiry checks passed
 
 const slots=new Map([[260000,{}],[280000,{}]]);assert.equal(decoderSlot(slots,259999),260000);assert.equal(decoderSlot(slots,260000),260000);assert.equal(decoderSlot(slots,259998),null);assert.equal(decoderSlot(new Map([[259999,{}],[260000,{}]]),259999),null);
 const pair=new LiveReceiver({session:'s',port:{postMessage(){}},limit:1,makeDecoder:()=>({decodeQueueSize:0}),now:()=>0});pair.begin(1);const p=proof(1);assert(pair.proof(p,'s'));assert(pair.media({...p,payload:[1]},'s'));assert.equal(pair.ready.size,1);assert.equal(pair.size(),1);
+
+// Missing source index must not create a decoder clock hole. A reset waits for pending output.
+globalThis.EncodedAudioChunk=class{constructor(v){Object.assign(this,v)}};
+for(const clockMode of ['continuous','reset']){
+ let time=0;const ds=[],msgs=[];
+ const x=new LiveReceiver({session:'s',clockMode,now:()=>time,port:{postMessage:m=>msgs.push(m)},makeDecoder:out=>{const d={out,inputs:[],decodeQueueSize:0,decode(v){this.inputs.push(v)},reset(){},close(){this.closed=true}};ds.push(d);return d}});
+ const put=i=>{const p=proof(1,i);assert(x.proof(p,'s'));assert(x.media({...p,payload:[1]},'s'))};
+ const output=(d,ts)=>d.out({timestamp:ts,numberOfFrames:960,sampleRate:48000,copyTo(a){a.fill(.1)},close(){}});
+ x.begin(1);put(0);x.tick();assert.equal(ds[0].inputs[0].timestamp,0);
+ put(2);time=180;x.tick();
+ if(clockMode==='reset'){assert.equal(ds.length,1);assert.equal(ds[0].inputs.length,1)}
+ output(ds[0],0);x.tick();
+ const last=ds.at(-1);assert.equal(last.inputs.at(-1).timestamp,clockMode==='reset'?0:20000);
+ output(last,last.inputs.at(-1).timestamp);assert.equal(x.errors.length,0);
+ const pcm=x.trace.filter(e=>e.type==='pcm');assert.deepEqual(pcm.map(e=>e.sourceUs),[0,40000]);assert.deepEqual(pcm.map(e=>e.index),[0,2]);
+ if(clockMode==='reset'){assert(ds[0].closed);output(ds[0],0);assert.equal(x.trace.filter(e=>e.type==='pcm').length,2)}
+ x.cut();output(last,0);assert.equal(x.trace.filter(e=>e.type==='pcm').length,2);
+}
+console.log('missing-packet clock separation and discontinuity retirement passed');

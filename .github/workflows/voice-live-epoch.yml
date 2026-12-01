@@ -13,7 +13,25 @@ on:
 permissions:
   contents: read
 jobs:
+  deterministic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --check backend/tests/e2e/run_live_epoch_matrix.mjs
+          node backend/tests/e2e/test_live_epoch_receiver.mjs | tee deterministic.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-epoch-deterministic-${{ github.sha }}
+          path: deterministic.txt
   matrix:
+    needs: deterministic
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -21,9 +39,11 @@ jobs:
       matrix:
         profile: [clean, delay, jitter, loss, combined]
         proof: [poll, push]
+        clock: [continuous, reset]
     env:
       PROFILE: ${{ matrix.profile }}
       PROOF_MODE: ${{ matrix.proof }}
+      CLOCK_MODE: ${{ matrix.clock }}
       GRAVITRE_REFERENCE_LIVE: "0"
     steps:
       - uses: actions/checkout@v4
@@ -66,7 +86,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-epoch-${{ github.sha }}-${{ matrix.profile }}-${{ matrix.proof }}
+          name: live-epoch-${{ github.sha }}-${{ matrix.profile }}-${{ matrix.proof }}-${{ matrix.clock }}
           path: |
             live-epoch-matrix.json
             live-dependencies.txt

@@ -34,6 +34,7 @@ class Source(MediaStreamTrack):
     async def recv(self):
         self.state['lifecycle'].append(dict(event='recv-enter',pts=self.pts,at=time.monotonic()))
         if self.start is None:
+            await self.state['ready'].wait()
             self.start = time.monotonic()
         await asyncio.sleep(max(0, self.start + self.pts / 48000 - time.monotonic()))
         generation = self.state["generation"]
@@ -120,6 +121,8 @@ async def offer(body: dict):
     state['pushMessages']=0
     state['pushQueue']=[]
     state['channel']=None
+    state['ready']=asyncio.Event()
+    state['readiness']=[]
     def push(message):
         wire=json.dumps(message,separators=(',',':'))
         ch=state['channel']
@@ -146,9 +149,17 @@ async def offer(body: dict):
                     state['errors'].append('proof channel startup overflow');break
                 ch.send(wire);state['pushBytes']+=len(wire.encode());state['pushMessages']+=1
             state['pushQueue'].clear()
-        @ch.on('open')
-        def opened():drain()
-        if ch.readyState=='open':drain()
+        @ch.on('message')
+        def ready_message(raw):
+            try:
+                message=json.loads(raw)
+                if message != ['ready',token,state['capability']] or ch.readyState!='open' or state['ready'].is_set():
+                    raise ValueError('invalid readiness')
+                ch.send(json.dumps(['ready-ack',token],separators=(',',':')))
+                state['readiness'].append(dict(mode='push',at=time.monotonic(),sourceCount=len(state['source'])))
+                state['ready'].set()
+            except Exception as exc:
+                state['errors'].append('readiness: '+repr(exc))
     sessions[token] = state
     @pc.on('connectionstatechange')
     async def state_change():
@@ -277,6 +288,15 @@ def authorized(token, capability):
         raise HTTPException(403,"invalid diagnostic capability")
     return state
 
+@app.post("/ready/{token}")
+async def ready(token: str, x_capability: str=Header(default="")):
+    state=authorized(token,x_capability)
+    if state["proofMode"]!="poll" or state["ready"].is_set():
+        raise HTTPException(409,"invalid readiness")
+    state["readiness"].append(dict(mode="poll",at=time.monotonic(),sourceCount=len(state["source"])))
+    state["ready"].set()
+    return dict(session=token,ready=True)
+
 @app.get("/live-proofs/{token}")
 async def live_proofs(token: str, after: int=0, x_capability: str=Header(default="")):
     state=authorized(token,x_capability)
@@ -314,4 +334,4 @@ async def freeze(token: str, x_capability: str=Header(default="")):
 @app.get("/evidence/{token}")
 async def evidence(token: str, x_capability: str=Header(default="")):
     state=authorized(token,x_capability)
-    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures","freeze","proofs","rtpOrigin","proofResponseBytes","proofMode","pushBytes","pushMessages") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])
+    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states","lifecycle","negotiation","mode","offerSdp","answerSdp","sdkLogs","hookSignatures","freeze","proofs","rtpOrigin","proofResponseBytes","proofMode","pushBytes","pushMessages","readiness") if k in state}, senderStats=[dict(type=s.type,id=s.id,packetsSent=getattr(s,"packetsSent",None),bytesSent=getattr(s,"bytesSent",None)) for s in (await state["pc"].getStats()).values()])

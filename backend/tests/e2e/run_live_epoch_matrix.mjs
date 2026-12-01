@@ -1,16 +1,16 @@
 import {chromium} from 'playwright';
 import {writeFileSync} from 'node:fs';
-const profile=process.env.PROFILE??'clean',proofMode=process.env.PROOF_MODE??'poll',trials=[];
+const profile=process.env.PROFILE??'clean',proofMode=process.env.PROOF_MODE??'poll',clockMode=process.env.CLOCK_MODE??'continuous',trials=[];
 const browser=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']});
 try{
  for(let repeat=1;repeat<=6;repeat++){
   const page=await browser.newPage();
   try{
    await page.goto('http://127.0.0.1:8797/');
-   const result=await page.evaluate(async(proofMode)=>{
+   const result=await page.evaluate(async({proofMode,clockMode})=>{
     const {LiveReceiver}=await import('/live-module/live-epoch-receiver.mjs');
     const session=crypto.randomUUID().replaceAll('-',''),wait=ms=>new Promise(r=>setTimeout(r,ms));
-    const errors=[],rows=[],worklet=[],windows=[],probes=[],stats=[],control=[];let pc,worker,ctx,gate,receiver,capability,freeze,sender,cursor=0,done=false,poller,clock,proofBytes=0,requests=0,cutFrame=null,cutAt=null,pushBytes=0,pushMessages=0,channel=null;
+    const errors=[],rows=[],worklet=[],windows=[],probes=[],stats=[],control=[];let pc,worker,ctx,gate,receiver,capability,freeze,sender,cursor=0,done=false,poller,clock,proofBytes=0,requests=0,cutFrame=null,cutAt=null,pushBytes=0,pushMessages=0,channel=null,readyAck=false;
     const headers=()=>({'x-capability':capability});
     const api=async(path,opts={})=>{const res=await fetch(path,{...opts,headers:{...headers(),...opts.headers},signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error(path+' '+res.status);return res.json()};
     const poll=async()=>{while(!done){try{const res=await fetch('/live-proofs/'+session+'?after='+cursor,{headers:headers(),signal:AbortSignal.timeout(3000)});if(!res.ok)throw Error('proof fetch '+res.status);const body=await res.text();proofBytes+=new TextEncoder().encode(body).length;requests++;const data=JSON.parse(body);if(data.session!==session||data.after!==cursor||data.next!==cursor+data.packets.length||data.packets.length>32)throw Error('proof cursor');cursor=data.next;for(const p of data.packets)receiver.proof(p,data.session)}catch(e){errors.push(String(e));break}await wait(20)}};
@@ -21,15 +21,15 @@ try{
      await ctx.audioWorklet.addModule('/live-module/live-authority-credit-gate.js');await ctx.audioWorklet.addModule('/live-module/reference-measurement-worklet.js');
      gate=new AudioWorkletNode(ctx,'authority-gate',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});const meter=new AudioWorkletNode(ctx,'reference-measurement',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
      gate.port.onmessage=e=>{worklet.push(e.data);receiver?.rendered(e.data)};meter.port.onmessage=e=>windows.push(e.data);gate.connect(ctx.destination);gate.connect(meter);meter.connect(ctx.destination);await ctx.resume();
-     receiver=new LiveReceiver({session,port:gate.port,makeDecoder:(output,error)=>{const d=new AudioDecoder({output,error});d.configure(config);return d}});
-     pc=new RTCPeerConnection({iceServers:[]});if(proofMode==='push'){channel=pc.createDataChannel('epoch-proof',{ordered:true});channel.onmessage=e=>{try{pushBytes+=new TextEncoder().encode(e.data).length;pushMessages++;const [s,ssrc,timestamp,sequence,generation,index,source_pts,digest]=JSON.parse(e.data);receiver.proof({ssrc,timestamp,sequence,generation,digest,provenance:{generation,epoch:generation,index,source_pts,encoder_pts:index*960,digest}},s)}catch(x){errors.push(String(x))}}}worker=new Worker('/identity-worker.js');worker.onerror=e=>errors.push(e.message);
+     receiver=new LiveReceiver({session,clockMode,port:gate.port,makeDecoder:(output,error)=>{const d=new AudioDecoder({output,error});d.configure(config);return d}});
+     pc=new RTCPeerConnection({iceServers:[]});if(proofMode==='push'){channel=pc.createDataChannel('epoch-proof',{ordered:true});channel.onmessage=e=>{try{pushBytes+=new TextEncoder().encode(e.data).length;pushMessages++;const value=JSON.parse(e.data);if(value[0]==='ready-ack'){if(value[1]!==session||readyAck)throw Error('invalid ready ack');readyAck=true;return}const [s,ssrc,timestamp,sequence,generation,index,source_pts,digest]=value;receiver.proof({ssrc,timestamp,sequence,generation,digest,provenance:{generation,epoch:generation,index,source_pts,encoder_pts:index*960,digest}},s)}catch(x){errors.push(String(x))}}}worker=new Worker('/identity-worker.js');worker.onerror=e=>errors.push(e.message);
      worker.onmessage=e=>{const r=e.data;rows.push(r);if(r.error)errors.push(r.error);if(r.digest)receiver.media(r,session)};
      const tr=pc.addTransceiver('audio',{direction:'recvonly'});tr.setCodecPreferences(RTCRtpReceiver.getCapabilities('audio').codecs.filter(c=>c.mimeType.toLowerCase()==='audio/opus'));tr.receiver.transform=new RTCRtpScriptTransform(worker,{capturePayload:true});
      // No media element, MediaStreamAudioSourceNode, or native audible path.
      await pc.setLocalDescription(await pc.createOffer());for(let i=0;i<200&&pc.iceGatheringState!=='complete';i++)await wait(20);if(pc.iceGatheringState!=='complete')throw Error('ICE gathering');
      const offer=await api('/offer',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session,proofMode,mode:'full',sdp:pc.localDescription.sdp,type:pc.localDescription.type})});
      capability=offer.capability;receiver.begin(1);await pc.setRemoteDescription({sdp:offer.sdp,type:offer.type});
-     if(proofMode==='poll')poller=poll();clock=setInterval(()=>receiver.tick(),5);
+     if(proofMode==='poll'){poller=poll();const ready=await api('/ready/'+session,{method:'POST'});if(!ready.ready||ready.session!==session)throw Error('invalid poll readiness');readyAck=true}else{for(let i=0;i<400&&channel.readyState!=='open';i++)await wait(20);if(channel.readyState!=='open')throw Error('proof channel not open');channel.send(JSON.stringify(['ready',session,capability]));for(let i=0;i<400&&!readyAck;i++)await wait(20);if(!readyAck)throw Error('readiness ack timeout')}control.push({type:'ready',at:performance.now()});clock=setInterval(()=>receiver.tick(),5);
      for(let i=0;i<300&&!windows.some(w=>w.oldEnergy>.025);i++)await wait(20);
      if(!windows.some(w=>w.oldEnergy>.025))throw Error('initial audio unavailable');
      await wait(300);
@@ -55,14 +55,15 @@ try{
     const cutEvent=worklet.find(e=>e.type==='cut'&&e.generation===1),begin=worklet.find(e=>e.type==='begin'&&e.generation===2);
     const quiet=windows.find(w=>cutEvent&&w.startFrame>=cutEvent.frame&&w.peak<1e-5);
     const replacement=windows.find(w=>begin&&w.startFrame>=begin.frame&&w.newEnergy>.025);
+    const cessation=worklet.find(e=>e.type==='cessation'&&e.generation===1),first=worklet.find(e=>e.type==='first-sample'&&e.generation===2);
     const stale=windows.filter(w=>cutEvent&&w.startFrame>=cutEvent.frame&&w.oldEnergy>.025);
     const post=windows.filter(w=>replacement&&w.startFrame>=replacement.startFrame&&w.endFrameExclusive<=replacement.startFrame+48000);
     let maxGap=0,gap=0;for(const w of post){gap=w.newEnergy>.025?0:gap+10;maxGap=Math.max(maxGap,gap)}
-    return {session,errors,rows,worklet,windows,probes,stats,control,freeze,sender,trace:receiver?.trace??[],receiverErrors:receiver?.errors??[],peak:receiver?.peak,proofMode,proofBytes,requests,pushBytes,pushMessages,metrics:{precutActive:cutFrame!==null&&windows.some(w=>w.oldEnergy>.025&&w.endFrameExclusive<=cutFrame&&w.endFrameExclusive>cutFrame-960),requestToSilenceMs:quiet&&cutFrame!==null?(quiet.startFrame-cutFrame)/48:null,requestToReplacementMs:replacement&&cutFrame!==null?(replacement.startFrame-cutFrame)/48:null,maxGapMs:post.length>=90?maxGap:null,staleWindows:stale.length,replacementWindows:post.filter(w=>w.newEnergy>.025).length}}
-   },proofMode);
+    return {session,errors,rows,worklet,windows,probes,stats,control,freeze,sender,trace:receiver?.trace??[],receiverErrors:receiver?.errors??[],peak:receiver?.peak,proofMode,clockMode,readyAck,proofBytes,requests,pushBytes,pushMessages,metrics:{lastOriginalFrame:cessation?.lastRenderedFrame??null,firstReplacementFrame:first?.frame??null,requestToCessationMs:cessation&&cessation.lastRenderedFrame>=0&&cutFrame!==null?Math.max(0,(cessation.lastRenderedFrame+1-cutFrame)/48):null,cutToCessationMs:cessation&&cessation.lastRenderedFrame>=0?Math.max(0,(cessation.lastRenderedFrame+1-cessation.frame)/48):null,sampleGapMs:cessation&&first?(first.frame-cessation.lastRenderedFrame-1)/48:null,requestToFirstSampleMs:first&&cutFrame!==null?(first.frame-cutFrame)/48:null,precutActive:cutFrame!==null&&windows.some(w=>w.oldEnergy>.025&&w.endFrameExclusive<=cutFrame&&w.endFrameExclusive>cutFrame-960),requestToSilenceMs:quiet&&cutFrame!==null?(quiet.startFrame-cutFrame)/48:null,requestToReplacementMs:replacement&&cutFrame!==null?(replacement.startFrame-cutFrame)/48:null,maxGapMs:post.length>=90?maxGap:null,staleWindows:stale.length,replacementWindows:post.filter(w=>w.newEnergy>.025).length}}
+   },{proofMode,clockMode});
    trials.push({repeat,...result})
-  }catch(e){trials.push({repeat,errors:[String(e)]})}finally{await page.close();writeFileSync('live-epoch-matrix.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,proofMode,promotionEligible:false,trials},null,2))}
+  }catch(e){trials.push({repeat,errors:[String(e)]})}finally{await page.close();writeFileSync('live-epoch-matrix.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,proofMode,clockMode,promotionEligible:false,trials},null,2))}
  }
- const passed=trials.length===6&&trials.every(t=>!t.errors.length&&!t.receiverErrors?.length&&t.freeze?.senderStopped&&t.probes?.length===4&&t.probes.every(p=>!p.accepted)&&t.metrics?.precutActive===true&&t.metrics?.staleWindows===0&&!t.worklet.some(e=>e.type==='reject')&&!t.sender?.errors?.length&&Number.isFinite(t.metrics.requestToSilenceMs)&&t.metrics.requestToSilenceMs<=300&&Number.isFinite(t.metrics.requestToReplacementMs)&&Number.isFinite(t.metrics.maxGapMs)&&t.metrics.maxGapMs<=100&&t.peak<=32);
- writeFileSync('live-epoch-matrix.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,proofMode,passed,promotionEligible:false,trials},null,2));if(!passed)process.exitCode=1
+ const passed=trials.length===6&&trials.every(t=>!t.errors.length&&!t.receiverErrors?.length&&t.freeze?.senderStopped&&t.probes?.length===4&&t.probes.every(p=>!p.accepted)&&t.metrics?.precutActive===true&&t.metrics?.staleWindows===0&&!t.worklet.some(e=>e.type==='reject')&&!t.sender?.errors?.length&&t.readyAck===true&&t.sender?.readiness?.length===1&&t.sender.readiness[0].sourceCount===0&&Number.isFinite(t.metrics.requestToCessationMs)&&t.metrics.requestToCessationMs<=300&&t.metrics.cutToCessationMs===0&&Number.isFinite(t.metrics.requestToFirstSampleMs)&&Number.isFinite(t.metrics.requestToReplacementMs)&&Number.isFinite(t.metrics.maxGapMs)&&t.metrics.maxGapMs<=100&&t.peak<=32);
+ writeFileSync('live-epoch-matrix.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,proofMode,clockMode,passed,promotionEligible:false,trials},null,2));if(!passed)process.exitCode=1
 }finally{await browser.close()}
