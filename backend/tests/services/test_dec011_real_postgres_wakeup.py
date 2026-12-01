@@ -57,3 +57,65 @@ async def test_real_commit_wakes_scheduler_and_rollback_does_not(monkeypatch):
         await admin.execute(f'DROP TABLE IF EXISTS "{table}"')
         await admin.execute(f'DROP FUNCTION IF EXISTS {function}()')
         await admin.close()
+
+
+@pytest.mark.asyncio
+async def test_committed_hint_removes_real_redis_payload_and_preserves_other_tenant(monkeypatch):
+    """End-to-end scheduler -> actual erasure service -> Redis DEL."""
+    import redis
+    from uuid import UUID
+    from app.services.cache_service import tier0_generation_prefix
+    from app.services import cache_erasure_service
+
+    dsn = os.environ["DEC011_TEST_POSTGRES_DSN"]
+    url = os.environ["DEC011_TEST_REDIS_URL"]
+    admin = await asyncpg.connect(dsn)
+    shared = redis.Redis.from_url(url, decode_responses=True)
+    table = "dec011_live_" + uuid4().hex
+    function = "dec011_live_emit_" + uuid4().hex
+    org, other = str(UUID(int=101)), str(UUID(int=102))
+    prefix = tier0_generation_prefix(org, "initial-v1")
+    other_prefix = tier0_generation_prefix(other, "initial-v1")
+    victim, control = prefix + "late-payload", other_prefix + "control-payload"
+    await admin.execute(f'CREATE TABLE "{table}" (id integer PRIMARY KEY)')
+    await admin.execute(f'''CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_notify('memory_cache_erasure_committed', ''); RETURN NEW; END $$''')
+    await admin.execute(f'CREATE TRIGGER erasure_hint AFTER INSERT ON "{table}" '
+                        f'FOR EACH ROW EXECUTE FUNCTION {function}()')
+    class Ledger:
+        def rpc(self, name, args):
+            assert name == "list_memory_cache_erasure_obligations"
+            class Result:
+                def execute(self):
+                    return SimpleNamespace(data=[{"id": 1, "org_id": org,
+                        "retired_generation": "initial-v1"}] if args["p_after"] == 0 else [])
+            return Result()
+    monkeypatch.setattr(scheduler, "get_supabase_client", lambda _: Ledger())
+    # Seed *after* the initial sweep to simulate a late unindexed write.
+    settings = SimpleNamespace(database_url=dsn, redis_url=url)
+    task = asyncio.create_task(scheduler._loop(settings))
+    try:
+        await asyncio.sleep(.4)
+        shared.set(victim, "synthetic-retired-payload", ex=120)
+        shared.set(control, "synthetic-other-tenant", ex=120)
+        assert shared.exists(victim) and shared.exists(control)
+        async with admin.transaction():
+            await admin.execute(f'INSERT INTO "{table}" VALUES (1)')
+            assert shared.exists(victim), "precommit notification deleted payload"
+        committed = time.perf_counter()
+        while shared.exists(victim) and time.perf_counter() - committed < 5:
+            await asyncio.sleep(.01)
+        latency_ms = (time.perf_counter() - committed) * 1000
+        assert not shared.exists(victim), f"redis_erasure_timeout_ms={latency_ms:.1f}"
+        assert shared.get(control) == "synthetic-other-tenant"
+        assert latency_ms < 1000, f"redis_erasure_latency_ms={latency_ms:.1f}"
+        print(f"DEC011_REAL_REDIS_ERASURE_MS={latency_ms:.3f}")
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        shared.delete(victim, control)
+        shared.close()
+        await admin.execute(f'DROP TABLE IF EXISTS "{table}"')
+        await admin.execute(f'DROP FUNCTION IF EXISTS {function}()')
+        await admin.close()

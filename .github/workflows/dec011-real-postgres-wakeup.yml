@@ -20,10 +20,17 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres -d dec011"
           --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: backend
     env:
+      DEC011_TEST_REDIS_URL: redis://localhost:6379/15
       DEC011_TEST_POSTGRES_DSN: postgresql://postgres:test@localhost:5432/dec011
       APP_ENV: dev
       SUPABASE_URL: https://test.supabase.co
