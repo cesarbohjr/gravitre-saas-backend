@@ -40,3 +40,17 @@ for(const recovery of ['deadline','conceal']){
  assert.equal(decoders[0].inputs[1].timestamp,20000);x.cut();assert.equal(x.trace.filter(e=>e.type==='decode-cancelled').length,1);assert.equal(x.lastPCM,null);
 }
 console.log('bounded recovery, synthetic concealment and explicit cancellation accounting passed');
+
+// Reliable unordered proofs are independent; a later index can reconcile first,
+// but only the active generation, exact packet identity and source order decode.
+{
+ const inputs=[];const x=new LiveReceiver({session:'s',now:()=>0,port:{postMessage(){}},makeDecoder:()=>({decodeQueueSize:0,decode(v){inputs.push(v)},reset(){},close(){}})});
+ x.begin(1);const p0=proof(1,0),p1=proof(1,1),p2=proof(1,2);
+ assert(x.media({...p0,payload:[1]},'s'));assert(x.media({...p1,payload:[1]},'s'));assert(x.media({...p2,payload:[1]},'s'));
+ assert(x.proof(p2,'s'));assert(x.proof(p1,'s'));x.tick();assert.equal(inputs.length,0);
+ assert.equal(x.proof(proof(2,0),'s'),false);assert(x.proof(p0,'s'));x.tick();
+ assert.deepEqual(x.trace.filter(e=>e.type==='decode').map(e=>e.index),[0,1,2]);
+ assert.deepEqual(inputs.map(v=>v.timestamp),[0,20000,40000]);assert.equal(x.proof(p1,'s'),false);
+ assert.equal(x.errors.length,0);x.cut();assert.equal(x.proof(p2,'s'),false);
+}
+console.log('unordered proof delivery preserves exact authority and decode order');

@@ -50,7 +50,7 @@ export class LiveReceiver{
   if(q.index<this.next||this.ready.has(q.index))return this.reject('duplicate');
   const k=this.key(p);if(this.proofs.has(k))return this.reject('duplicate-proof');
   if(!this.rows.has(k)&&!this.capacity())return this.reject('capacity');
-  this.lastProof=p;this.proofs.set(k,{p:Object.freeze({...p,provenance:Object.freeze({...q})}),at:this.now()});this.join(k);this.highwater();return true
+  this.lastProof=p;this.proofs.set(k,{p:Object.freeze({...p,provenance:Object.freeze({...q})}),at:this.now()});this.event('proof-arrival',{index:q.index,key:k});this.join(k);this.highwater();return true
  }
  media(row,session){
   if(session!==this.session)return this.reject('foreign');
@@ -58,7 +58,7 @@ export class LiveReceiver{
   if(!this.validIdentity(row)||!Array.isArray(row.payload)||row.payload.length<1||row.payload.length>4096)return this.reject('invalid-media');
   const k=this.key(row);if(this.rows.has(k))return this.reject('duplicate-media');
   if(!this.proofs.has(k)&&!this.capacity())return this.reject('capacity');
-  this.rows.set(k,{row,at:this.now()});this.join(k);this.highwater();return true
+  this.rows.set(k,{row,at:this.now()});this.event('media-arrival',{key:k});this.join(k);this.highwater();return true
  }
  join(k){
   const a=this.rows.get(k),b=this.proofs.get(k);if(!a||!b)return;
@@ -67,11 +67,11 @@ export class LiveReceiver{
   if(a.row.sequence!==null&&a.row.sequence!==p.sequence){this.errors.push('sequence mismatch');return}
   if(q.generation!==this.active||q.index<this.next||this.ready.has(q.index)){this.reject('stale-or-duplicate');return}
   if(Math.abs(a.at-b.at)>=this.deadline){this.event('unmatched-expired',{side:'late-pair',age:Math.abs(a.at-b.at)});return}
-  this.ready.set(q.index,{row:a.row,p,at:Math.min(a.at,b.at),matchedAt:this.now()});this.event('matched',{index:q.index,sourcePts:q.source_pts})
+  this.ready.set(q.index,{row:a.row,p,at:Math.min(a.at,b.at),matchedAt:this.now()});this.event('matched',{index:q.index,sourcePts:q.source_pts,key:k,mediaAt:a.at,proofAt:b.at})
  }
  tick(){
   const t=this.now();
-  for(const map of [this.rows,this.proofs])for(const [k,v] of map)if(t-v.at>=this.deadline){map.delete(k);this.event('unmatched-expired',{side:map===this.rows?'media':'proof',age:t-v.at})}
+  for(const map of [this.rows,this.proofs])for(const [k,v] of map)if(t-v.at>=this.deadline){map.delete(k);this.event('unmatched-expired',{side:map===this.rows?'media':'proof',age:t-v.at,key:k,index:v.p?.provenance.index??null})}
   if(!this.decoder)return;
   const horizonMs=this.horizon?Math.max(0,this.horizon.frames/48-(t-this.horizon.at)):null;
   // Observe only holes within the existing 32-slot window. Their ages run concurrently.

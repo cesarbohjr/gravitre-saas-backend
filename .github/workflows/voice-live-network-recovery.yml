@@ -46,6 +46,8 @@ jobs:
       CLOCK_MODE: continuous
       RECOVERY: ${{ matrix.recovery }}
       GRAVITRE_REFERENCE_LIVE: "0"
+      SEED_NETEM: "1"
+      PROOF_ORDERED: "0"
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,13 +1,21 @@
 import {chromium} from 'playwright';
 import {writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 const profile=process.env.PROFILE??'clean',proofMode=process.env.PROOF_MODE??'poll',clockMode=process.env.CLOCK_MODE??'continuous',recovery=process.env.RECOVERY??'serialized',trials=[];
 const browser=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']});
 try{
  for(let repeat=1;repeat<=6;repeat++){
+  const seed=41000+repeat;
+  const args={delay:['delay','200ms'],jitter:['delay','100ms','50ms'],loss:['loss','3%'],combined:['delay','100ms','30ms','loss','3%','rate','1024kbit']}[profile];
+  const tc=(...a)=>execFileSync('sudo',['tc',...a],{encoding:'utf8'});
+  const seeded=process.env.SEED_NETEM==='1';
+  if(seeded&&args){tc('qdisc','del','dev','lo','root');tc('qdisc','replace','dev','lo','root','netem',...args,'seed',String(seed));}
+  const qdiscBefore=seeded?tc('-s','qdisc','show','dev','lo'):null;
+  const proofOrdered=process.env.PROOF_ORDERED!=='0';
   const page=await browser.newPage();
   try{
    await page.goto('http://127.0.0.1:8797/');
-   const result=await page.evaluate(async({proofMode,clockMode,recovery,profile,repeat})=>{
+   const result=await page.evaluate(async({proofMode,clockMode,recovery,profile,repeat,proofOrdered})=>{
     const {LiveReceiver}=await import('/live-module/live-epoch-receiver.mjs');
     const scheduled=[]; // No synthetic ingress impairment; native RTP and SCTP traverse tc netem.
     const session=crypto.randomUUID().replaceAll('-',''),wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -23,7 +31,7 @@ try{
      gate=new AudioWorkletNode(ctx,'authority-gate',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});const meter=new AudioWorkletNode(ctx,'reference-measurement',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
      gate.port.onmessage=e=>{worklet.push(e.data);receiver?.rendered(e.data)};meter.port.onmessage=e=>windows.push(e.data);gate.connect(ctx.destination);gate.connect(meter);meter.connect(ctx.destination);await ctx.resume();
      receiver=new LiveReceiver({session,clockMode,recovery,port:gate.port,makeDecoder:(output,error)=>{const d=new AudioDecoder({output,error});d.configure(config);return d}});
-     pc=new RTCPeerConnection({iceServers:[]});if(proofMode==='push'){channel=pc.createDataChannel('epoch-proof',{ordered:true});channel.onmessage=e=>{try{pushBytes+=new TextEncoder().encode(e.data).length;pushMessages++;const value=JSON.parse(e.data);if(value[0]==='ready-ack'){if(value[1]!==session||readyAck)throw Error('invalid ready ack');readyAck=true;return}const [s,ssrc,timestamp,sequence,generation,index,source_pts,digest]=value;const p={ssrc,timestamp,sequence,generation,digest,provenance:{generation,epoch:generation,index,source_pts,encoder_pts:index*960,digest}};if(s!==session)throw Error('foreign proof channel');receiver.proof(p,s)}catch(x){errors.push(String(x))}}}worker=new Worker('/identity-worker.js');worker.onerror=e=>errors.push(e.message);
+     pc=new RTCPeerConnection({iceServers:[]});if(proofMode==='push'){channel=pc.createDataChannel('epoch-proof',{ordered:proofOrdered});channel.onmessage=e=>{try{pushBytes+=new TextEncoder().encode(e.data).length;pushMessages++;const value=JSON.parse(e.data);if(value[0]==='ready-ack'){if(value[1]!==session||readyAck)throw Error('invalid ready ack');readyAck=true;return}const [s,ssrc,timestamp,sequence,generation,index,source_pts,digest]=value;const p={ssrc,timestamp,sequence,generation,digest,provenance:{generation,epoch:generation,index,source_pts,encoder_pts:index*960,digest}};if(s!==session)throw Error('foreign proof channel');receiver.proof(p,s)}catch(x){errors.push(String(x))}}}worker=new Worker('/identity-worker.js');worker.onerror=e=>errors.push(e.message);
      worker.onmessage=e=>{const r=e.data;rows.push(r);if(r.error)errors.push(r.error);if(r.digest)receiver.media(r,session)};
      const tr=pc.addTransceiver('audio',{direction:'recvonly'});tr.setCodecPreferences(RTCRtpReceiver.getCapabilities('audio').codecs.filter(c=>c.mimeType.toLowerCase()==='audio/opus'));tr.receiver.transform=new RTCRtpScriptTransform(worker,{capturePayload:true});
      // No media element, MediaStreamAudioSourceNode, or native audible path.
@@ -61,9 +69,9 @@ try{
     const post=windows.filter(w=>replacement&&w.startFrame>=replacement.startFrame&&w.endFrameExclusive<=replacement.startFrame+48000);
     let maxGap=0,gap=0;for(const w of post){gap=w.newEnergy>.025?0:gap+10;maxGap=Math.max(maxGap,gap)}
     return {session,recovery,scheduled,errors,rows,worklet,windows,probes,stats,control,freeze,sender,trace:receiver?.trace??[],receiverErrors:receiver?.errors??[],peak:receiver?.peak,proofMode,clockMode,readyAck,proofBytes,requests,pushBytes,pushMessages,metrics:{lastOriginalFrame:cessation?.lastRenderedFrame??null,firstReplacementFrame:first?.frame??null,requestToCessationMs:cessation&&cessation.lastRenderedFrame>=0&&cutFrame!==null?Math.max(0,(cessation.lastRenderedFrame+1-cutFrame)/48):null,cutToCessationMs:cessation&&cessation.lastRenderedFrame>=0?Math.max(0,(cessation.lastRenderedFrame+1-cessation.frame)/48):null,sampleGapMs:cessation&&first?(first.frame-cessation.lastRenderedFrame-1)/48:null,requestToFirstSampleMs:first&&cutFrame!==null?(first.frame-cutFrame)/48:null,precutActive:cutFrame!==null&&windows.some(w=>w.oldEnergy>.025&&w.endFrameExclusive<=cutFrame&&w.endFrameExclusive>cutFrame-960),requestToSilenceMs:quiet&&cutFrame!==null?(quiet.startFrame-cutFrame)/48:null,requestToReplacementMs:replacement&&cutFrame!==null?(replacement.startFrame-cutFrame)/48:null,maxGapMs:post.length>=90?maxGap:null,staleWindows:stale.length,replacementWindows:post.filter(w=>w.newEnergy>.025).length}}
-   },{proofMode,clockMode,recovery,profile,repeat});
-   trials.push({repeat,...result})
-  }catch(e){trials.push({repeat,errors:[String(e)]})}finally{await page.close();writeFileSync('live-network-recovery.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,proofMode,clockMode,recovery,impairment:'native-loopback-netem',promotionEligible:false,trials},null,2))}
+   },{proofMode,clockMode,recovery,profile,repeat,proofOrdered});
+   trials.push({repeat,...result,proofOrdered,netemSeed:seeded&&args?seed:null,qdiscBefore,qdiscAfter:seeded?tc('-s','qdisc','show','dev','lo'):null})
+  }catch(e){trials.push({repeat,proofOrdered,netemSeed:seeded&&args?seed:null,errors:[String(e)]})}finally{await page.close();writeFileSync('live-network-recovery.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,proofMode,clockMode,recovery,impairment:'native-loopback-netem',promotionEligible:false,trials},null,2))}
  }
  const passed=trials.length===6&&trials.every(t=>!t.errors.length&&!t.receiverErrors?.length&&t.freeze?.senderStopped&&t.probes?.length===4&&t.probes.every(p=>!p.accepted)&&t.metrics?.precutActive===true&&t.metrics?.staleWindows===0&&!t.worklet.some(e=>e.type==='reject')&&!t.sender?.errors?.length&&t.readyAck===true&&t.sender?.readiness?.length===1&&t.sender.readiness[0].sourceCount===0&&Number.isFinite(t.metrics.requestToCessationMs)&&t.metrics.requestToCessationMs<=300&&t.metrics.cutToCessationMs===0&&Number.isFinite(t.metrics.requestToFirstSampleMs)&&Number.isFinite(t.metrics.requestToReplacementMs)&&Number.isFinite(t.metrics.maxGapMs)&&t.metrics.maxGapMs<=100&&t.peak<=32);
  writeFileSync('live-network-recovery.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,proofMode,clockMode,recovery,impairment:'native-loopback-netem',passed,promotionEligible:false,trials},null,2));if(!passed)process.exitCode=1
