@@ -1,0 +1,66 @@
+import {chromium} from 'playwright';
+import {writeFileSync} from 'node:fs';
+const profile=process.env.PROFILE??'clean',trials=[];
+const browser=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']});
+try{
+ for(let repeat=1;repeat<=6;repeat++){
+  const page=await browser.newPage();
+  try{
+   await page.goto('http://127.0.0.1:8797/');
+   const result=await page.evaluate(async()=>{
+    const {LiveReceiver}=await import('/live-module/live-epoch-receiver.mjs');
+    const session=crypto.randomUUID().replaceAll('-',''),wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const errors=[],rows=[],worklet=[],windows=[],probes=[],stats=[],control=[];let pc,worker,ctx,gate,receiver,capability,freeze,sender,cursor=0,done=false,poller,clock,proofBytes=0,requests=0,cutFrame=null,cutAt=null;
+    const headers=()=>({'x-capability':capability});
+    const api=async(path,opts={})=>{const res=await fetch(path,{...opts,headers:{...headers(),...opts.headers},signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error(path+' '+res.status);return res.json()};
+    const poll=async()=>{while(!done){try{const res=await fetch('/live-proofs/'+session+'?after='+cursor,{headers:headers(),signal:AbortSignal.timeout(3000)});if(!res.ok)throw Error('proof fetch '+res.status);const body=await res.text();proofBytes+=new TextEncoder().encode(body).length;requests++;const data=JSON.parse(body);if(data.session!==session||data.after!==cursor||data.next!==cursor+data.packets.length||data.packets.length>32)throw Error('proof cursor');cursor=data.next;for(const p of data.packets)receiver.proof(p,data.session)}catch(e){errors.push(String(e));break}await wait(20)}};
+    try{
+     const config={codec:'opus',sampleRate:48000,numberOfChannels:2};
+     if(!(await AudioDecoder.isConfigSupported(config)).supported)throw Error('Opus unsupported');
+     ctx=new AudioContext({sampleRate:48000});if(ctx.sampleRate!==48000)throw Error('sample rate');
+     await ctx.audioWorklet.addModule('/live-module/reference-authority-gate.js');await ctx.audioWorklet.addModule('/live-module/reference-measurement-worklet.js');
+     gate=new AudioWorkletNode(ctx,'authority-gate',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});const meter=new AudioWorkletNode(ctx,'reference-measurement',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+     gate.port.onmessage=e=>worklet.push(e.data);meter.port.onmessage=e=>windows.push(e.data);gate.connect(ctx.destination);gate.connect(meter);meter.connect(ctx.destination);await ctx.resume();
+     receiver=new LiveReceiver({session,port:gate.port,makeDecoder:(output,error)=>{const d=new AudioDecoder({output,error});d.configure(config);return d}});
+     pc=new RTCPeerConnection({iceServers:[]});worker=new Worker('/identity-worker.js');worker.onerror=e=>errors.push(e.message);
+     worker.onmessage=e=>{const r=e.data;rows.push(r);if(r.error)errors.push(r.error);if(r.digest)receiver.media(r,session)};
+     const tr=pc.addTransceiver('audio',{direction:'recvonly'});tr.setCodecPreferences(RTCRtpReceiver.getCapabilities('audio').codecs.filter(c=>c.mimeType.toLowerCase()==='audio/opus'));tr.receiver.transform=new RTCRtpScriptTransform(worker,{capturePayload:true});
+     // No media element, MediaStreamAudioSourceNode, or native audible path.
+     await pc.setLocalDescription(await pc.createOffer());for(let i=0;i<200&&pc.iceGatheringState!=='complete';i++)await wait(20);if(pc.iceGatheringState!=='complete')throw Error('ICE gathering');
+     const offer=await api('/offer',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session,mode:'full',sdp:pc.localDescription.sdp,type:pc.localDescription.type})});
+     capability=offer.capability;receiver.begin(1);await pc.setRemoteDescription({sdp:offer.sdp,type:offer.type});
+     poller=poll();clock=setInterval(()=>receiver.tick(),5);
+     for(let i=0;i<300&&!windows.some(w=>w.oldEnergy>.025);i++)await wait(20);
+     if(!windows.some(w=>w.oldEnergy>.025))throw Error('initial audio unavailable');
+     await wait(300);
+     const old=receiver.trace.find(e=>e.type==='decode');const sample=rows.find(r=>r.digest);
+     cutFrame=Math.round(ctx.currentTime*48000);cutAt=performance.now();receiver.cut();control.push({type:'local-cut',frame:cutFrame,at:cutAt});
+     const fake=(g)=>({ssrc:sample.ssrc,timestamp:sample.timestamp,digest:sample.digest,sequence:sample.sequence,generation:g,provenance:{generation:g,epoch:g,index:0,source_pts:0,encoder_pts:0,digest:sample.digest}});
+     probes.push({kind:'stale',accepted:receiver.proof(fake(1),session)},{kind:'future',accepted:receiver.proof(fake(2),session)},{kind:'foreign',accepted:receiver.proof(fake(2),'foreign')});
+     const cut=await api('/cut/'+session,{method:'POST'});if(cut.generation!==2)throw Error('cut generation');receiver.begin(2);control.push({type:'begin',frame:Math.round(ctx.currentTime*48000),at:performance.now()});
+     // Duplicate probe uses real previously observed identity, without injecting PCM.
+     probes.push({kind:'duplicate-or-stale',accepted:receiver.proof(fake(1),session)});
+     await wait(2000);
+    }catch(e){errors.push(String(e))}finally{
+     if(capability){try{freeze=await api('/freeze/'+session,{method:'POST'});await wait(500)}catch(e){errors.push(String(e))}}
+     done=true;await poller;clearInterval(clock);
+     if(pc){for(const s of (await pc.getStats()).values())stats.push({...s});pc.close()}
+     worker?.terminate();
+     if(receiver?.active){receiver.cut();await wait(50)}
+     if(capability){try{sender=await api('/evidence/'+session)}catch(e){errors.push(String(e))}}
+     await ctx?.close()
+    }
+    const cutEvent=worklet.find(e=>e.type==='cut'&&e.generation===1),begin=worklet.find(e=>e.type==='begin'&&e.generation===2);
+    const quiet=windows.find(w=>cutEvent&&w.startFrame>=cutEvent.frame&&w.peak<1e-5);
+    const replacement=windows.find(w=>begin&&w.startFrame>=begin.frame&&w.newEnergy>.025);
+    const stale=windows.filter(w=>cutEvent&&w.startFrame>=cutEvent.frame&&w.oldEnergy>.025);
+    const post=windows.filter(w=>replacement&&w.startFrame>=replacement.startFrame&&w.endFrameExclusive<=replacement.startFrame+48000);
+    let maxGap=0,gap=0;for(const w of post){gap=w.newEnergy>.025?0:gap+10;maxGap=Math.max(maxGap,gap)}
+    return {session,errors,rows,worklet,windows,probes,stats,control,freeze,sender,trace:receiver?.trace??[],receiverErrors:receiver?.errors??[],peak:receiver?.peak,proofBytes,requests,metrics:{requestToSilenceMs:quiet&&cutFrame!==null?(quiet.startFrame-cutFrame)/48:null,requestToReplacementMs:replacement&&cutFrame!==null?(replacement.startFrame-cutFrame)/48:null,maxGapMs:post.length>=90?maxGap:null,staleWindows:stale.length,replacementWindows:post.filter(w=>w.newEnergy>.025).length}}
+   });
+   trials.push({repeat,...result})
+  }catch(e){trials.push({repeat,errors:[String(e)]})}finally{await page.close();writeFileSync('live-epoch-matrix.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,promotionEligible:false,trials},null,2))}
+ }
+ const passed=trials.length===6&&trials.every(t=>!t.errors.length&&!t.receiverErrors?.length&&t.freeze?.senderStopped&&t.probes?.length===4&&t.probes.every(p=>!p.accepted)&&t.metrics?.staleWindows===0&&Number.isFinite(t.metrics.requestToSilenceMs)&&t.metrics.requestToSilenceMs<=300&&Number.isFinite(t.metrics.requestToReplacementMs)&&Number.isFinite(t.metrics.maxGapMs)&&t.metrics.maxGapMs<=100&&t.peak<=32);
+ writeFileSync('live-epoch-matrix.json',JSON.stringify({sourceSha:process.env.GITHUB_SHA,profile,passed,promotionEligible:false,trials},null,2));if(!passed)process.exitCode=1
+}finally{await browser.close()}

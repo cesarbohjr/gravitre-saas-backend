@@ -1,0 +1,83 @@
+// Diagnostic only: capability-bound proof stream from trusted loopback server.
+export function sampleTimestamp(pts){
+ if(!Number.isSafeInteger(pts)||pts<0||pts%960!==0)throw Error('invalid source PTS');
+ const us=pts/960*20000;if(!Number.isSafeInteger(us))throw Error('timestamp overflow');return us
+}
+export class LiveReceiver{
+ constructor({session,port,makeDecoder,now=()=>performance.now(),limit=32,deadline=180}){
+  Object.assign(this,{session,port,makeDecoder,now,limit,deadline,active:0,retired:0,epoch:0,next:0,pcmSeq:0,decoder:null,rows:new Map(),proofs:new Map(),ready:new Map(),outputs:new Map(),trace:[],errors:[],peak:0});
+  port.postMessage({type:'init',session})
+ }
+ event(type,extra={}){this.trace.push({type,at:this.now(),g:this.active,...extra})}
+ key(p){return [p.ssrc,p.timestamp,p.digest].join(':')}
+ validIdentity(p){return Number.isInteger(p?.ssrc)&&p.ssrc>=0&&p.ssrc<=0xffffffff&&Number.isInteger(p.timestamp)&&p.timestamp>=0&&p.timestamp<=0xffffffff&&/^[0-9a-f]{64}$/.test(p.digest)}
+ size(){return this.rows.size+this.proofs.size+this.ready.size+this.outputs.size}
+ capacity(){this.peak=Math.max(this.peak,this.size());return this.size()<this.limit}
+ begin(g){
+  if(this.active||g!==this.retired+1)throw Error('invalid BEGIN');
+  this.active=g;this.next=0;this.pcmSeq=0;const epoch=++this.epoch;
+  this.port.postMessage({type:'begin',session:this.session,generation:g});
+  this.decoder=this.makeDecoder(d=>this.decoded(d,g,epoch),e=>{if(this.active===g&&this.epoch===epoch)this.errors.push(String(e))});
+  this.event('begin')
+ }
+ cut(){
+  const g=this.active;if(!g)throw Error('no active generation');
+  this.active=0;this.retired=g;this.epoch++;this.port.postMessage({type:'cut',session:this.session,generation:g});
+  const decoder=this.decoder;this.decoder=null;decoder?.reset();decoder?.close();
+  this.ready.clear();this.outputs.clear();this.proofs.clear();this.rows.clear();this.event('cut',{retired:g})
+ }
+ reject(reason,extra={}){this.event('reject',{reason,...extra});return false}
+ proof(p,session){
+  if(session!==this.session)return this.reject('foreign');
+  const q=p?.provenance;
+  if(!this.validIdentity(p)||!q||q.digest!==p.digest||q.generation!==p.generation||q.epoch!==q.generation||!Number.isSafeInteger(q.index)||q.index<0||q.encoder_pts!==q.index*960)return this.reject('invalid-proof');
+  try{sampleTimestamp(q.source_pts)}catch{return this.reject('invalid-timestamp')}
+  if(q.generation<=this.retired)return this.reject('stale');
+  if(q.generation!==this.active)return this.reject('future');
+  if(q.index<this.next||this.ready.has(q.index))return this.reject('duplicate');
+  const k=this.key(p);if(this.proofs.has(k))return this.reject('duplicate-proof');
+  if(!this.capacity())return this.reject('capacity');
+  this.proofs.set(k,{p:Object.freeze({...p,provenance:Object.freeze({...q})}),at:this.now()});this.join(k);return true
+ }
+ media(row,session){
+  if(session!==this.session)return this.reject('foreign');
+  if(!this.active)return this.reject('no-active');
+  if(!this.validIdentity(row)||!Array.isArray(row.payload)||row.payload.length<1||row.payload.length>4096)return this.reject('invalid-media');
+  const k=this.key(row);if(this.rows.has(k))return this.reject('duplicate-media');
+  if(!this.capacity())return this.reject('capacity');
+  this.rows.set(k,{row,at:this.now()});this.join(k);return true
+ }
+ join(k){
+  const a=this.rows.get(k),b=this.proofs.get(k);if(!a||!b)return;
+  this.rows.delete(k);this.proofs.delete(k);
+  const p=b.p,q=p.provenance;
+  if(a.row.sequence!==null&&a.row.sequence!==p.sequence){this.errors.push('sequence mismatch');return}
+  if(q.generation!==this.active||q.index<this.next||this.ready.has(q.index)){this.reject('stale-or-duplicate');return}
+  this.ready.set(q.index,{row:a.row,p,at:Math.min(a.at,b.at)});this.event('matched',{index:q.index,sourcePts:q.source_pts})
+ }
+ tick(){
+  const t=this.now();
+  for(const map of [this.rows,this.proofs])for(const [k,v] of map)if(t-v.at>=this.deadline){map.delete(k);this.event('unmatched-expired')}
+  if(!this.decoder)return;
+  for(let n=0;n<8;n++){
+   if(this.decoder.decodeQueueSize>=4||this.outputs.size>=4)return;
+   let v=this.ready.get(this.next);
+   if(!v){const higher=[...this.ready].filter(([i])=>i>this.next).sort((a,b)=>a[0]-b[0])[0];if(!higher||t-higher[1].at<this.deadline)return;this.event('gap',{index:this.next});this.next++;continue}
+   this.ready.delete(this.next);
+   const q=v.p.provenance,ts=sampleTimestamp(q.source_pts);
+   if(q.generation!==this.active){this.reject('stale');continue}
+   this.outputs.set(ts,{g:this.active,epoch:this.epoch,index:this.next,at:t});this.next++;
+   try{this.decoder.decode(new EncodedAudioChunk({type:'key',timestamp:ts,duration:20000,data:Uint8Array.from(v.row.payload)}));this.event('decode',{index:q.index,ts})}catch(e){this.outputs.delete(ts);this.errors.push(String(e))}
+  }
+ }
+ decoded(d,g,epoch){
+  try{
+   if(this.active!==g||this.epoch!==epoch){this.event('retired-output',{retired:g});return}
+   const expected=this.outputs.get(d.timestamp);if(!expected||expected.epoch!==epoch||d.numberOfFrames!==960||d.sampleRate!==48000){this.errors.push('invalid decoder output');return}
+   this.outputs.delete(d.timestamp);
+   const samples=new Float32Array(960);d.copyTo(samples,{planeIndex:0,format:'f32-planar'});
+   if(!samples.every(x=>Number.isFinite(x)&&Math.abs(x)<=1)){this.errors.push('invalid PCM');return}
+   const seq=this.pcmSeq++;this.port.postMessage({type:'pcm',session:this.session,generation:g,seq,samples},[samples.buffer]);this.event('pcm',{seq,index:expected.index,ts:d.timestamp})
+  }catch(e){this.errors.push(String(e))}finally{d.close()}
+ }
+}
