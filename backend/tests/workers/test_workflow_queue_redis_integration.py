@@ -320,8 +320,8 @@ def _dec011_replica(pipe, url, sock, port, erasure=False):
             from app.schedulers import cache_erasure_scheduler as scheduler
             import time
             import os
-            original_sweep = scheduler.sweep_cache_erasure_page
-            original_reconcile = scheduler.reconcile_cache_erasure_page
+            from app.services.cache_erasure_service import sweep_cache_erasure_page as original_sweep
+            from app.services.cache_erasure_service import reconcile_cache_erasure_page as original_reconcile
             def instrument(kind, fn):
                 def call(*args):
                     started = time.perf_counter()
@@ -340,6 +340,7 @@ def _dec011_replica(pipe, url, sock, port, erasure=False):
             scheduler.sweep_cache_erasure_page = instrument("indexed", original_sweep)
             scheduler.reconcile_cache_erasure_page = instrument("reconciliation", original_reconcile)
             assert scheduler_task is None
+            scheduler_metrics.clear()
             scheduler_task = scheduler.start_cache_erasure_scheduler()
             return os.getpid()
         if op == "scheduler_metrics":
@@ -882,6 +883,80 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                     assert len(scheduler_samples) >= 30
                     assert probe.get(control_key) == control.encode()
                     probe.delete(control_key)
+                    # Paired steady-state resource experiment, separate from fault
+                    # convergence. Same traffic schedule, observers, seed set and
+                    # duration; alternate order to mitigate runner drift.
+                    paired = []
+                    phase_seconds = 34
+                    traffic_count = 680
+                    interval = phase_seconds / traffic_count
+                    paired_prefix = tier0_generation_prefix(other, "initial-v1") + "paired-"
+                    paired_keys = [paired_prefix + str(i) for i in range(10000)]
+                    def phase(enabled):
+                        for offset in range(0, len(paired_keys), 500):
+                            with probe.pipeline(transaction=False) as batch:
+                                for key in paired_keys[offset:offset+500]:
+                                    batch.setex(key, 600, control)
+                                batch.execute()
+                        # Start both schedulers only for treatment; 34 seconds
+                        # includes a real 30-second scheduler startup interval.
+                        started_replicas = []
+                        records = []
+                        pre = network()
+                        start = time.perf_counter()
+                        try:
+                            if enabled:
+                                for replica in (first, replacement):
+                                    ask(replica, "scheduler_start", target)
+                                    started_replicas.append(replica)
+                            start_traffic = time.perf_counter()
+                            for i in range(traffic_count):
+                                due = start_traffic + i * interval
+                                time.sleep(max(0, due-time.perf_counter()))
+                                tick = time.perf_counter()
+                                key = paired_keys[i % len(paired_keys)]
+                                # Identical request mix, no retired writes in this
+                                # steady-state experiment. Fault replay is tested above.
+                                probe.setex(key, 600, control)
+                                assert probe.get(key) == control.encode()
+                                records.append({"latency_ms": (time.perf_counter()-tick)*1000,
+                                                "schedule_lag_ms": max(0, (tick-due)*1000)})
+                                if i % 20 == 0:
+                                    assert probe.exists(key)
+                                    for replica in (first, replacement):
+                                        assert ask(replica, "local_count", target) == 0
+                            time.sleep(max(0, start_traffic+phase_seconds-time.perf_counter()))
+                            rows = ([ask(replica, "scheduler_metrics", target)
+                                     for replica in started_replicas] if enabled else [])
+                        finally:
+                            for replica in started_replicas:
+                                ask(replica, "scheduler_stop", target)
+                        elapsed = time.perf_counter()-start
+                        post = network()
+                        assert len(records) == traffic_count
+                        assert sum(1 for _ in probe.scan_iter(paired_prefix+"*")) == len(paired_keys)
+                        if enabled:
+                            assert all({"indexed", "reconciliation"} <= {row["kind"] for row in replica_rows
+                                if "receipt" in row} for replica_rows in rows)
+                            assert not any("error" in row for replica_rows in rows for row in replica_rows)
+                        latencies = sorted(row["latency_ms"] for row in records)
+                        return {"scheduler_enabled": enabled, "elapsed_seconds": elapsed,
+                                "traffic_count": traffic_count, "control_keys": len(paired_keys),
+                                "records": records, "p50_ms": median(latencies),
+                                "p95_ms": latencies[(95*len(latencies)+99)//100-1],
+                                "resource_before": pre, "resource_after": post,
+                                "resource_deltas": {k: post[k]-pre[k] for k in pre},
+                                "scheduler_records": rows}
+                    for order in ((False, True), (True, False)):
+                        phases = [phase(enabled) for enabled in order]
+                        paired.append({"order": list(order), "phases": phases})
+                    for offset in range(0, len(paired_keys), 500):
+                        probe.delete(*paired_keys[offset:offset+500])
+                    if os.environ.get("GRAVITRE_REQUIRE_REDIS") == "1":
+                        (evidence_root / "dec011-scheduler-matched-overhead.json").write_text(
+                            json.dumps({"finding": "DEC-011", "scope": "paired steady-state diagnostic",
+                                        "phase_seconds": phase_seconds, "pairs": paired,
+                                        "certifies_whole_finding": False}, indent=2)+"\n")
                     scheduler_report = {"finding": "DEC-011", "scope": "isolated real scheduler",
                         "replica_pids": pids, "initial_convergence_ms": initial_ms,
                         "late_write_convergence_ms": late_ms, "late_write_count": len(late_keys),
