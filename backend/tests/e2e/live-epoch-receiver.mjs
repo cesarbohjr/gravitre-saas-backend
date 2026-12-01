@@ -83,12 +83,19 @@ export class LiveReceiver{
    if(!v){
     const higher=[...this.ready].filter(([i])=>i>this.next).sort((a,b)=>a[0]-b[0])[0];if(!higher)return;
     const observed=this.recovery==='serialized'?higher[1].at:(this.missing.get(this.next)??higher[1].matchedAt);
-    const age=t-observed,waitMs=this.recovery==='serialized'?this.deadline:Math.min(80,Math.max(20,(horizonMs??40)-20));
+    const age=t-observed,baseWait=this.recovery==='serialized'?this.deadline:Math.min(80,Math.max(20,(horizonMs??40)-20));
+    // A one-sided arrival is evidence of a possibly delayed join, not authority
+    // to decode. RTP timestamp inference affects waiting only, never admission.
+    const p=higher[1].p,expectedTimestamp=(p.timestamp-(p.provenance.index-this.next)*960)>>>0;
+    const pendingProof=[...this.proofs.values()].some(v=>v.p.provenance.index===this.next);
+    const pendingMedia=[...this.rows.values()].some(v=>v.row.ssrc===p.ssrc&&v.row.timestamp===expectedTimestamp);
+    const grace=this.recovery==='deadline'&&(pendingProof||pendingMedia)?40:0;
+    const waitMs=Math.min(this.deadline,baseWait+grace);
     if(age<waitMs)return;
     // Concealment is explicitly synthetic, never attributed to missing encoded bytes.
     // Only a previously decoded frame of this same active generation can seed it.
     if(this.recovery==='conceal'&&this.outputs.size)return;
-    const index=this.next;this.event('gap',{index,waitMs:age,policyMs:waitMs,readyAge:t-higher[1].matchedAt,decoderQueue:this.decoder.decodeQueueSize,pending:this.outputs.size,horizonMs});
+    const index=this.next;this.event('gap',{index,waitMs:age,policyMs:waitMs,readyAge:t-higher[1].matchedAt,pendingProof,pendingMedia,graceMs:grace,decoderQueue:this.decoder.decodeQueueSize,pending:this.outputs.size,horizonMs});
     this.next++;this.missing.delete(index);this.discontinuous=true;
     if(this.recovery==='conceal'&&this.lastPCM&&this.lastPCMIndex===index-1&&this.concealedRun<2){
      const samples=this.lastPCM.map((x,i)=>x*.65*(1-i/960)),seq=this.pcmSeq++;

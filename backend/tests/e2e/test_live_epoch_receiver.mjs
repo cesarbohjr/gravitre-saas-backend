@@ -54,3 +54,17 @@ console.log('bounded recovery, synthetic concealment and explicit cancellation a
  assert.equal(x.errors.length,0);x.cut();assert.equal(x.proof(p2,'s'),false);
 }
 console.log('unordered proof delivery preserves exact authority and decode order');
+
+// One-sided arrivals get a bounded grace; completely absent slots do not.
+for(const side of ['proof','media','none'])for(const arrives of [true,false]){
+ let t=0;const inputs=[];const x=new LiveReceiver({session:'s',recovery:'deadline',now:()=>t,port:{postMessage(){}},makeDecoder:()=>({decodeQueueSize:0,decode(v){inputs.push(v)},reset(){},close(){}})});
+ x.begin(1);const p0=proof(1,0),p1=proof(1,1);
+ if(side==='proof')assert(x.proof(p0,'s'));if(side==='media')assert(x.media({...p0,payload:[1]},'s'));
+ assert(x.proof(p1,'s'));assert(x.media({...p1,payload:[1]},'s'));x.tick();t=21;x.tick();
+ if(side==='none'){assert.equal(x.next,2);continue;}
+ assert.equal(x.next,0);
+ if(arrives){t=50;if(side==='proof')assert(x.media({...p0,payload:[1]},'s'));else assert(x.proof(p0,'s'));x.tick();assert.deepEqual(x.trace.filter(e=>e.type==='decode').map(e=>e.index),[0,1]);}
+ else{t=61;x.tick();assert.equal(x.next,2);assert.equal(x.trace.find(e=>e.type==='gap').graceMs,40);assert.equal(x.proof(p0,'s'),false);}
+ assert.equal(x.errors.length,0);x.cut();
+}
+console.log('bounded one-sided reconciliation grace passed');

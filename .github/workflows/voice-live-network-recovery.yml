@@ -8,7 +8,6 @@ on:
       - 'backend/tests/e2e/live-epoch-receiver.mjs'
       - 'backend/tests/e2e/live-authority-credit-gate.js'
       - 'backend/tests/e2e/test_live_epoch_receiver.mjs'
-      - 'backend/tests/e2e/run_live_network_recovery.mjs'
       - '.github/workflows/voice-live-network-recovery.yml'
   workflow_dispatch:
 permissions:
