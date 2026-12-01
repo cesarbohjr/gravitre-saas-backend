@@ -1,0 +1,51 @@
+name: Voice shared objective regression
+on:
+  push:
+    branches: [feat/qa-master-voice-parity-gates]
+  pull_request:
+    paths:
+      - 'backend/app/services/operator_task_intent.py'
+      - 'backend/app/services/objective_capability_composer.py'
+      - 'backend/tests/outcome_packs/test_objective_parity.py'
+      - 'backend/tests/operators/test_agent_intelligence.py'
+      - 'scripts/verify-voice-revenue-objective-live.py'
+      - '.github/workflows/voice-objective-regression.yml'
+permissions:
+  contents: read
+jobs:
+  objective:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_ENV: dev
+      CI: "true"
+      SUPABASE_URL: https://test.supabase.co
+      SUPABASE_ANON_KEY: anon-test
+      SUPABASE_SERVICE_ROLE_KEY: service-role-test
+      SUPABASE_JWT_SECRET: jwt-secret-test
+      OPENAI_API_KEY: sk-test-openai
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev
+          python -m pip install --no-cache-dir -r backend/requirements-dev.txt
+      - name: Objective routing and shared engine
+        run: |
+          mkdir -p evidence/voice-objective
+          git rev-parse HEAD > evidence/voice-objective/source-sha.txt
+          python -m py_compile scripts/verify-voice-revenue-objective-live.py
+          cd backend
+          python -m pytest -q tests/outcome_packs/test_objective_parity.py tests/test_spoken_lite_path_regression.py tests/operators/test_agent_intelligence.py -k 'objective or revenue or spoken_lite or spoken_turn or light_medium_deep or shared_kernel' --junitxml=../evidence/voice-objective/pytest.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-objective-${{ github.event.pull_request.head.sha || github.sha }}
+          path: evidence/voice-objective/
+          if-no-files-found: error
