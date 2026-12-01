@@ -1,0 +1,43 @@
+name: DEC-011 real PostgreSQL wake-up acceptance
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    branches: [feat/master-qa-tranche27-orchestration]
+permissions:
+  contents: read
+jobs:
+  real-postgres-wakeup:
+    if: ${{ github.head_ref == 'experiment/dec011-event-wakeup' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: dec011
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dec011"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DEC011_TEST_POSTGRES_DSN: postgresql://postgres:test@localhost:5432/dec011
+      APP_ENV: dev
+      SUPABASE_URL: https://test.supabase.co
+      SUPABASE_ANON_KEY: anon-test
+      SUPABASE_SERVICE_ROLE_KEY: service-role-test
+      SUPABASE_JWT_SECRET: jwt-secret-test
+      OPENAI_API_KEY: sk-test-openai
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Measure real post-commit wake-up and rollback suppression
+        run: python -m pytest -q -s tests/services/test_dec011_real_postgres_wakeup.py
