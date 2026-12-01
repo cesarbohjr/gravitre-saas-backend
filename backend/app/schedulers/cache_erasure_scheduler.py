@@ -30,6 +30,9 @@ async def _loop(settings):
     try:
         # Startup replay covers notifications lost while this replica was down.
         while True:
+            # Consume only hints observed before this sweep. Hints arriving
+            # during I/O remain set and trigger another immediate replay.
+            wake.clear()
             try:
                 receipt = await asyncio.to_thread(
                     lambda: sweep_cache_erasure_page(get_supabase_client(settings), settings, cursor))
@@ -48,13 +51,11 @@ async def _loop(settings):
                 logger.warning("tier0_erasure_reconciliation_retry error=%s", type(exc).__name__)
             delay = 30 if cursor == 0 and reconcile_after == 0 and scan_cursor == 0 else 1
             if wake.is_set():
-                wake.clear()
                 continue
             try:
                 await asyncio.wait_for(wake.wait(), timeout=delay)
             except asyncio.TimeoutError:
                 pass
-            wake.clear()
     finally:
         if listener is not None:
             await listener.close()
