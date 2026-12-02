@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { analyze, attributeTrial } from './analyze-native-receiver-continuity.mjs'
+import { analyze, attributeTrial, summarizeSameClockContinuity } from './analyze-native-receiver-continuity.mjs'
 const a = { newEnergy:.17,oldEnergy:0 }
 const tap = (start,end,next=true) => ({startFrame:start,endFrameExclusive:end,sampleRate:48000,...(next?a:{newEnergy:0,oldEnergy:0})})
 function fixture() {
@@ -47,4 +47,32 @@ test('exact render audit counts only muted portions of next-bearing rejected win
  assert.throws(()=>attributeTrial(t),/reconcile/)
  t.gateSnapshots[0].frameAudit.truncated=true
  assert.throws(()=>attributeTrial(t),/incomplete/)
+})
+
+test('pairs delayed output with the corresponding input bins without browser callbacks',()=>{
+ const tone={...a,rms:.1},quiet={oldEnergy:0,newEnergy:0,rms:0}
+ const flags=[true,true,false,true,true,true]
+ const rows=flags.map((flag,i)=>({startFrame:i*240,endFrameExclusive:(i+1)*240,
+   pre:flag?tone:quiet,post:[false,true,false,false,true,true][i]?tone:quiet}))
+ const t={config:{sameClockContinuity:true},interrupt:0,receiverGate:true,gateEvents:[{generation:2,type:'release',frame:239}],
+   pairedSnapshot:{sampleRate:48000,width:240,complete:true,truncated:false,rows}}
+ const x=summarizeSameClockContinuity(t)
+ assert.deepEqual(x.upstreamNoTone,{bins:1,longestMs:5})
+ assert.deepEqual(x.downstreamNoTone,{bins:2,longestMs:10})
+ assert.deepEqual(x.downstreamOnlyNoTone,{bins:1,longestMs:5})
+ assert.equal(x.delayFrames,240)
+ t.pairedSnapshot.rows.splice(3,1)
+ assert.throws(()=>summarizeSameClockContinuity(t),/Invalid same-clock/)
+})
+
+test('requires complete, untruncated paired evidence and an agreeing bypass control',()=>{
+ const tone={...a,rms:.1},quiet={oldEnergy:0,newEnergy:0,rms:0}
+ const rows=[tone,quiet,tone].map((v,i)=>({startFrame:i*240,endFrameExclusive:(i+1)*240,pre:v,post:v}))
+ const t={config:{sameClockContinuity:true},receiverGate:false,interrupt:0,
+   pairedSnapshot:{sampleRate:48000,width:240,complete:true,truncated:false,rows}}
+ assert.equal(summarizeSameClockContinuity(t).downstreamOnlyNoTone.bins,0)
+ rows[1].pre=tone
+ assert.throws(()=>summarizeSameClockContinuity(t),/bypass/)
+ t.pairedSnapshot.truncated=true
+ assert.throws(()=>summarizeSameClockContinuity(t),/incomplete/)
 })

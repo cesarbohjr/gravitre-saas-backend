@@ -18,3 +18,65 @@ class ReferenceMeasurement extends AudioWorkletProcessor {
   }
 }
 registerProcessor('reference-measurement',ReferenceMeasurement)
+
+// Synthetic-only simultaneous observation. Both inputs are binned on the
+// absolute AudioContext frame lattice; no callback clock or PCM leaves it.
+class ReferencePairedMeasurement extends AudioWorkletProcessor {
+  constructor() {
+    super()
+    this.width = Math.round(sampleRate*.005)
+    this.buf = [new Float32Array(this.width), new Float32Array(this.width)]
+    this.rows = []
+    this.start = -1
+    this.next = -1
+    this.complete = true
+    this.truncated = false
+    this.basis = [1100,1700].map(hz => {
+      const c=[],s=[]
+      let norm=0
+      for(let i=0;i<this.width;i++){
+        const w=.5-.5*Math.cos(2*Math.PI*i/(this.width-1)), a=2*Math.PI*hz*i/sampleRate
+        c.push(w*Math.cos(a));s.push(w*Math.sin(a));norm+=w
+      }
+      return {c,s,norm}
+    })
+    this.port.onmessage=({data})=>{
+      if(data==='snapshot')this.port.postMessage({sampleRate,width:this.width,complete:this.complete,truncated:this.truncated,rows:this.rows})
+    }
+  }
+  measure(x){
+    const tones=this.basis.map(({c,s,norm})=>{
+      let re=0,im=0
+      for(let i=0;i<x.length;i++){re+=x[i]*c[i];im+=x[i]*s[i]}
+      return 2*Math.hypot(re,im)/norm
+    })
+    let sq=0
+    for(const v of x)sq+=v*v
+    return {oldEnergy:tones[0],newEnergy:tones[1],rms:Math.sqrt(sq/x.length)}
+  }
+  process(inputs,outputs){
+    const n=outputs[0]?.[0]?.length
+    if(!n)return true
+    const pre=inputs[0]?.[0],post=inputs[1]?.[0]
+    if(!pre||!post||pre.length!==n||post.length!==n){
+      if(this.rows.length||this.start>=0)this.complete=false
+      this.start=-1;this.next=-1
+      return true
+    }
+    if(this.next>=0&&this.next!==currentFrame){this.complete=false;this.start=-1}
+    this.next=currentFrame+n
+    for(let k=0;k<n;k++){
+      const frame=currentFrame+k,i=frame%this.width
+      if(i===0)this.start=frame
+      if(this.start<0)continue
+      this.buf[0][i]=pre[k];this.buf[1][i]=post[k]
+      if(i===this.width-1){
+        if(this.rows.length>=1600)this.truncated=true
+        else this.rows.push({startFrame:this.start,endFrameExclusive:frame+1,pre:this.measure(this.buf[0]),post:this.measure(this.buf[1])})
+        this.start=-1
+      }
+    }
+    return true
+  }
+}
+registerProcessor('reference-paired-measurement',ReferencePairedMeasurement)

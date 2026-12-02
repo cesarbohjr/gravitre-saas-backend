@@ -51,6 +51,48 @@ export function summarizeFrameAudit(trial) {
     exactSuppression }
 }
 
+// Compare matched content windows, accounting for the gate's fixed one-window
+// delay after release. A bin lacking the synthetic tone is not physical silence.
+export function summarizeSameClockContinuity(t) {
+  if (!t.config?.sameClockContinuity) return null
+  const snapshot = t.pairedSnapshot
+  if (!snapshot || snapshot.sampleRate !== 48000 || snapshot.width !== WINDOW ||
+      snapshot.complete !== true || snapshot.truncated !== false ||
+      !Array.isArray(snapshot.rows) || snapshot.rows.length > 1600) throw Error('Missing or incomplete same-clock paired tap')
+  const rows = snapshot.rows
+  let end = null
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.startFrame) || row.startFrame < 0 || row.startFrame % WINDOW !== 0 ||
+        row.endFrameExclusive !== row.startFrame+WINDOW || (end !== null && row.startFrame !== end) ||
+        ![row.pre?.oldEnergy,row.pre?.newEnergy,row.pre?.rms,row.post?.oldEnergy,row.post?.newEnergy,row.post?.rms]
+          .every(v => Number.isFinite(v)&&v>=0)) throw Error('Invalid same-clock paired tap frames or energy')
+    end = row.endFrameExclusive
+  }
+  const release = t.receiverGate ? t.gateEvents?.filter(x => x.type==='release'&&x.generation===2) : []
+  if (t.receiverGate && (release?.length !== 1 || !Number.isSafeInteger(release[0].frame))) throw Error('Missing paired tap release marker')
+  if (!Number.isFinite(t.interrupt) || t.interrupt<0) throw Error('Missing paired tap interruption reference')
+  const delay = t.receiverGate ? WINDOW : 0
+  const lower = Math.max(Math.ceil(t.interrupt*RATE), t.receiverGate ? release[0].frame+1 : 0)
+  const aligned = rows.flatMap((row,i) => i>=delay/WINDOW && row.startFrame>=lower ?
+    [{ startFrame:row.startFrame, pre:knownNext(rows[i-delay/WINDOW].pre), post:knownNext(row.post) }] : [])
+  const first = aligned.findIndex(row=>row.pre&&row.post)
+  const last = aligned.findLastIndex(row=>row.pre&&row.post)
+  if (first < 0 || last <= first) throw Error('Missing common second-reply window for paired continuity')
+  const inside = aligned.slice(first,last+1)
+  const runs = predicate => {
+    let count=0, current=0, longest=0
+    for(const row of inside) {
+      if(predicate(row)){count++;current++;longest=Math.max(longest,current)}else current=0
+    }
+    return {bins:count,longestMs:round(longest*WINDOW/RATE)}
+  }
+  const downstream = runs(row=>row.pre&&!row.post)
+  if(!t.receiverGate && (downstream.bins || inside.some(row=>!row.pre&&row.post))) throw Error('Paired bypass taps disagree')
+  return { delayFrames:delay, binFrames:WINDOW, comparedBins:inside.length,
+    firstOutputFrame:inside[0].startFrame, endOutputFrameExclusive:inside.at(-1).startFrame+WINDOW,
+    upstreamNoTone:runs(row=>!row.pre), downstreamNoTone:runs(row=>!row.post), downstreamOnlyNoTone:downstream }
+}
+
 export function attributeTrial(t) {
   if (!Array.isArray(t.samples) || !Array.isArray(t.preGateSamples) ||
       !Array.isArray(t.workletSamples) || !t.preGateSamples.length || !t.workletSamples.length || !Number.isFinite(t.interrupt) ||
@@ -81,6 +123,7 @@ export function attributeTrial(t) {
     postGate: taps(t.workletSamples,worst.start,worst.end),
     rejectedWindowsNearGap: associated,
     frameAudit: summarizeFrameAudit(t),
+    sameClockContinuity: summarizeSameClockContinuity(t),
   }
 }
 
@@ -96,7 +139,7 @@ export function analyze(data, sha) {
   }
   const rows = data.trials.map(attributeTrial)
   return { sourceSha: sha, syntheticOnly: true, promotionEligible: false,
-    method: 'Largest callback gap; overlapping worklet tap windows; rejected-window correlation within one callback block',
+    method: 'Largest callback gap; overlapping worklet tap windows; rejected-window correlation within one callback block; optional same-frame paired tone measurements',
     pairs: Array.from({length:20},(_,i) => rows.filter(r => r.repeat === i+1)),
   }
 }

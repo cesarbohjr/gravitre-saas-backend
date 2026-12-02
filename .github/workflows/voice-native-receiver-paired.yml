@@ -1,7 +1,7 @@
 name: Voice native receiver generation gate paired
 on:
   push:
-    branches: [feat/qa-master-voice-parity-gates, experiment/voice-receiver-continuity-20261202]
+    branches: [feat/qa-master-voice-parity-gates, experiment/voice-receiver-continuity-20261202, experiment/voice-receiver-clock-align-20261202]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 22
       - name: Deterministic receiver generation regressions
-        run: node --test backend/tests/e2e/test_reference_generation_gate.mjs backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/analyze-native-receiver-continuity.test.mjs
+        run: node --test backend/tests/e2e/test_reference_generation_gate.mjs backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/analyze-native-receiver-continuity.test.mjs backend/tests/e2e/test_reference_paired_measurement.mjs
       - name: Install browser test dependencies
         run: |
           npm --prefix backend/tests/e2e ci
