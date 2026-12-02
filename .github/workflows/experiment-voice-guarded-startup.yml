@@ -1,0 +1,93 @@
+name: Voice guarded startup exact-source experiment
+
+on:
+  push:
+    branches: [experiment/voice-guarded-hosted-20261202]
+
+permissions:
+  contents: read
+
+env:
+  VOICE_DUPLEX_SOURCE_SHA: 1624c4b09f7a93e8e1186ec19351929f63c416eb
+
+jobs:
+  playback:
+    name: Chromium playback seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3]
+    env:
+      VOICE_COMPARISON_SEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1624c4b09f7a93e8e1186ec19351929f63c416eb
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$VOICE_DUPLEX_SOURCE_SHA"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: pnpm --dir apps/web install --frozen-lockfile
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Run exact-source paired playback
+        working-directory: apps/web
+        run: node scripts/voice-playback-continuity/run.mjs --compare-policies --guarded-startup-timeout --out ../../buffer-shard-${{ matrix.seed }}.json
+      - name: Verify scenario provenance
+        run: |
+          node - 'buffer-shard-${{ matrix.seed }}.json' <<'JS'
+          const x = require('./' + process.argv[2])
+          if (x.candidate !== 'guarded-timeout-380-300' || x.sourceSha !== process.env.VOICE_DUPLEX_SOURCE_SHA ||
+              x.results.length !== 72 || x.results.some(r => r.scenario.startupCandidate !==
+                (r.scenario.policy === 'adaptive' ? x.candidate : undefined))) throw Error('Invalid guarded experiment data')
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-guarded-shard-${{ github.run_attempt }}-${{ matrix.seed }}
+          path: buffer-shard-${{ matrix.seed }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  verdict:
+    name: Full matrix and unchanged promotion gate
+    needs: playback
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1624c4b09f7a93e8e1186ec19351929f63c416eb
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$VOICE_DUPLEX_SOURCE_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: voice-guarded-shard-${{ github.run_attempt }}-*
+          path: validated
+          merge-multiple: true
+      - run: node apps/web/scripts/voice-playback-continuity/merge-shards.mjs validated comparison.json
+      - name: Apply unchanged promotion gate
+        shell: bash
+        run: |
+          rc=0
+          node apps/web/scripts/voice-playback-continuity/promotion-gate.mjs comparison.json verdict.json || rc=$?
+          sha256sum comparison.json verdict.json > evidence.sha256
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-guarded-verdict-${{ github.run_attempt }}
+          path: |
+            comparison.json
+            verdict.json
+            evidence.sha256
+          if-no-files-found: error
+          retention-days: 14
