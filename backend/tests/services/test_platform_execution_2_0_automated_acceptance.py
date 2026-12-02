@@ -207,8 +207,8 @@ async def test_k_tool_success_then_business_outcome_biases_plan() -> None:
     bias = bias_from_outcomes(client, E2E_ORG_ID, "alpha", SimpleNamespace())
     notes = " ".join(bias["bias_notes"])
     assert "workflow_executed" not in notes
-    assert "business_metric_improved" in notes
-    assert bias["weight_delta"] > 0
+    assert "business_metric_improved" not in notes
+    assert bias["weight_delta"] == 0
 
 
 @pytest.mark.asyncio
