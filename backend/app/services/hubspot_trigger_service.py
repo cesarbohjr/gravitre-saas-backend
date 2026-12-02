@@ -200,6 +200,16 @@ def maybe_emit_crm_outcome_from_hubspot_event(
         "pipeline": evidence.get("pipeline"),
         "closedate": evidence.get("closedate"),
     }
+    # The independently fetched deal must agree with the webhook label.
+    readback = None
+    if (access_token and evidence.get("system") == "hubspot" and evidence.get("record_type") == "deal"
+            and str(evidence.get("record_id")) == ext_id
+            and evidence.get("stage_outcome") == mapped["outcome_type"]
+            and evidence.get("dealstage") == str(event.get("propertyValue") or "")
+            and evidence.get("observed_at")):
+        readback = {"observed_at": evidence["observed_at"], "external_record_id": ext_id,
+                    "outcome_type": mapped["outcome_type"], "connector_type": "hubspot",
+                    "verification_method": "hubspot_deal_readback"}
     try:
         result = ingest_crm_recommendation_outcome(
             client,
@@ -209,6 +219,9 @@ def maybe_emit_crm_outcome_from_hubspot_event(
             external_record_id=ext_id,
             metadata=metadata,
         )
+        if readback and result.get("id"):
+            # Only this internal readback path writes the service-role-only attestation.
+            client.table("nexus_crm_verified_readbacks").insert({**readback, "id": result["id"], "org_id": org_id}).execute()
     except Exception as exc:  # noqa: BLE001
         logger.warning("hubspot_crm_outcome_emit_failed org_id=%s err=%s", org_id, exc)
         return None

@@ -38,8 +38,8 @@ OUTCOME_EVENT_SIGNAL_MAP: dict[str, tuple[str, str]] = {
     "workflow_failed": ("workflow_failed", "negative"),
     "business_metric_improved": ("explicit_helpful", "positive"),
     "business_metric_declined": ("explicit_not_helpful", "negative"),
-    "prediction_validated": ("explicit_helpful", "positive"),
-    "prediction_missed": ("explicit_not_helpful", "negative"),
+    "crm_won": ("crm_won", "positive"),
+    "crm_lost": ("crm_lost", "negative"),
 }
 
 

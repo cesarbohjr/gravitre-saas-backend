@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
+from math import isfinite
 from typing import Any
 
 MEASURED_EVENTS = frozenset({
@@ -46,6 +48,8 @@ def verified_business_outcome(client: Any, org_id: str, row: dict[str, Any]) -> 
     if not org_id or row.get("org_id") != org_id or client is None:
         return False
     event = row.get("outcome_event")
+    if event in CRM_EVENTS:
+        return verified_crm_outcome(client, org_id, row)
     if event not in RESULT_EVENTS.values():
         return False
     meta = row.get("metadata")
@@ -90,4 +94,101 @@ def verified_business_outcome(client: Any, org_id: str, row: dict[str, Any]) -> 
         and row.get("entity_type") == source.get("entity_type")
         and meta.get("metric_key") == source_meta.get("metric_key")
         and meta.get("play_key") == source_meta.get("play_key")
+    )
+
+
+PREDICTION_EVENTS = frozenset({"prediction_validated", "prediction_missed"})
+CRM_EVENTS = frozenset({"crm_won", "crm_lost"})
+PREDICTION_NAMESPACE = uuid.UUID("b0b8f0a4-0f55-4a43-9a8e-5d3e2f6c7a91")
+
+
+def _lookup(client: Any, table: str, org_id: str, record_id: str) -> dict[str, Any] | None:
+    if not org_id or not isinstance(record_id, str) or not record_id:
+        return None
+    try:
+        rows = (client.table(table).select("*").eq("org_id", org_id)
+                .eq("id", record_id).limit(1).execute().data or [])
+    except Exception:
+        return None
+    if len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    row = rows[0]
+    return row if row.get("org_id") == org_id and str(row.get("id")) == record_id else None
+
+
+def _timestamp(value: Any) -> datetime | None:
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return stamp if stamp.tzinfo is not None else None
+    except (ValueError, TypeError):
+        return None
+
+
+def verified_prediction_outcome(client: Any, org_id: str, row: dict[str, Any]) -> bool:
+    """Validate execution forecasts only; never promote them to business impact."""
+    if row.get("org_id") != org_id or row.get("outcome_event") not in PREDICTION_EVENTS:
+        return False
+    meta = row.get("metadata")
+    pid = row.get("prediction_id")
+    if not isinstance(meta, dict) or not isinstance(pid, str) or not pid:
+        return False
+    if (row.get("entity_type") != "prediction" or row.get("entity_id") != pid
+            or row.get("id") != str(uuid.uuid5(PREDICTION_NAMESPACE, f"prediction:{pid}"))
+            or row.get("measurement_status") != "recorded"):
+        return False
+    pred = _lookup(client, "model_predictions", org_id, pid)
+    run = _lookup(client, "workflow_runs", org_id, meta.get("workflow_run_id"))
+    if pred is None or run is None:
+        return False
+    subject = pred.get("subject_type")
+    target = run.get("id") if subject == "workflow_run" else run.get("workflow_id") if subject == "workflow" else None
+    if not target or str(pred.get("subject_id")) != str(target):
+        return False
+    observed = {"completed": "success", "failed": "failure"}.get(run.get("status"))
+    label = str(pred.get("predicted_label") or "").lower().strip()
+    predicted = ("success" if label in {"success", "succeeded", "completed", "complete", "pass", "passed"}
+                 else "failure" if label in {"failure", "failed", "fail", "error"} else None)
+    made, completed, measured = map(_timestamp, (pred.get("created_at"), run.get("completed_at"), row.get("measured_at")))
+    try:
+        horizon = int(pred.get("horizon_days") or 0)
+        score = float(pred["predicted_score"]) if pred.get("predicted_score") is not None else 1.0
+        if not (isfinite(score) and 0 <= score <= 1 and made and completed and measured
+                and 0 < horizon <= 36500 and made < completed <= made + timedelta(days=horizon)
+                and completed <= measured):
+            return False
+        matched = predicted == observed
+        return bool(observed and predicted and meta.get("observed") == observed
+                    and pred.get("model_id") and str(pred["model_id"]) == row.get("model_name")
+                    and row.get("before_value") == score and row.get("after_value") == float(matched)
+                    and row.get("outcome_event") == ("prediction_validated" if matched else "prediction_missed"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def verified_crm_outcome(client: Any, org_id: str, row: dict[str, Any]) -> bool:
+    """Resolve a protected HubSpot readback attestation and its captured label."""
+    if row.get("org_id") != org_id or row.get("outcome_event") not in CRM_EVENTS:
+        return False
+    meta = row.get("metadata")
+    if not isinstance(meta, dict):
+        return False
+    source = _lookup(client, "crm_recommendation_outcomes", org_id, meta.get("crm_outcome_id"))
+    evidence = _lookup(client, "nexus_crm_verified_readbacks", org_id, meta.get("crm_outcome_id"))
+    if source is None or evidence is None:
+        return False
+    outcome = row["outcome_event"].removeprefix("crm_")
+    external = source.get("external_record_id")
+    recommendation = source.get("recommendation_id")
+    identity = recommendation or external
+    return bool(
+        external and source.get("connector_type") == evidence.get("connector_type") == "hubspot"
+        and source.get("outcome_type") == evidence.get("outcome_type") == outcome
+        and evidence.get("external_record_id") == external
+        and evidence.get("verification_method") == "hubspot_deal_readback"
+        and _timestamp(evidence.get("observed_at")) and _timestamp(source.get("occurred_at"))
+        and row.get("measurement_status") == "recorded"
+        and _timestamp(row.get("measured_at")) == _timestamp(source.get("occurred_at"))
+        and row.get("entity_type") == ("recommendation" if recommendation else "crm_deal")
+        and row.get("entity_id") == identity and row.get("recommendation_id") == identity
+        and meta.get("connector_type") == "hubspot"
     )

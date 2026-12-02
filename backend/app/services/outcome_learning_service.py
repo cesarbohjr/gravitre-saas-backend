@@ -11,7 +11,7 @@ from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.workflows.repository import get_supabase_client
 
-from app.services.nexus_outcome_provenance import verified_business_outcome
+from app.services.nexus_outcome_provenance import verified_business_outcome, verified_prediction_outcome
 
 logger = get_logger(__name__)
 
@@ -440,7 +440,7 @@ class OutcomeLearningService:
             if not verified_business_outcome(client, org_id, row):
                 continue
             meta = row['metadata']
-            key = meta.get('verified_result_id') or meta.get('source_play_result_id')
+            key = meta.get('verified_result_id') or meta.get('source_play_result_id') or meta.get('crm_outcome_id')
             if key not in seen:
                 eligible.append(row)
                 seen.add(key)
@@ -475,13 +475,23 @@ class OutcomeLearningService:
 
     async def get_model_outcome_score(self, org_id: str, model_name: str) -> dict[str, Any]:
         rows = await self._fetch_events(org_id)
-        model_rows = self._eligible_business_rows(org_id, [r for r in rows if str(r.get("model_name") or "") == model_name])
+        # Forecast accuracy is a separate population from business outcomes.
+        try:
+            client = self._client()
+        except Exception:
+            client = None
+        unique = {}
+        for row in rows:
+            if str(row.get("model_name") or "") == model_name and verified_prediction_outcome(client, org_id, row):
+                unique.setdefault(row["prediction_id"], row)
+        model_rows = list(unique.values())
         if len(model_rows) < MIN_OUTCOMES:
             return {"status": "insufficient_data", "min_required": MIN_OUTCOMES, "model_name": model_name}
         positive = sum(1 for row in model_rows if row.get("outcome_event") in POSITIVE_EVENTS)
         return {
             "status": "ok",
             "model_name": model_name,
+            "evidence_kind": "execution_forecast_accuracy",
             "score": round(positive / len(model_rows), 4),
             "events_count": len(model_rows),
         }
