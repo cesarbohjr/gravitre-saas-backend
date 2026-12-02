@@ -1589,7 +1589,10 @@ class GravitreCognitiveLLMService(LLMService):
             with contextlib.suppress(Exception):
                 self._speculative_coordinator.cancel()
         coordinator = self._speculative_coordinator
-        revisions_v1 = voice_request_revisions_enabled(self._app_settings)
+        revisions_v1 = (voice_request_revisions_enabled(self._app_settings)
+                        or bool(getattr(coordinator, 'require_committed_provider_turn', False)))
+        if getattr(coordinator, 'require_committed_provider_turn', False):
+            prefix_extra = 0
         confirmed_versions = None
         if coordinator is not None and revision_state is not None and coordinator.has_pending_run:
             # The run may be adopted only if the conversation, principal,

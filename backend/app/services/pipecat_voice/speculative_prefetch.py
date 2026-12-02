@@ -148,7 +148,8 @@ class SpeculativePrefetchProcessor(FrameProcessor):
         # Always-on run bounds, versioned request revisions and the strict
         # adoption check.
         self._spec_bounds = resolve_voice_speculative_bounds(app_settings)
-        self._revisions_v1 = voice_request_revisions_enabled(app_settings)
+        self._revisions_v1 = (voice_request_revisions_enabled(app_settings)
+                              or bool(getattr(speculative_coordinator, 'require_committed_provider_turn', False)))
         self._interim_cache_warming = interim_cache_warming
         self._last_partial = ""
         self._task: asyncio.Task[None] | None = None
@@ -170,6 +171,9 @@ class SpeculativePrefetchProcessor(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if direction != FrameDirection.DOWNSTREAM:
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterimTranscriptionFrame) and not getattr(frame, "gravitre_turn_control_only", False):
             text = (frame.text or "").strip()
             if len(text) >= self._min_chars and text != self._last_partial:
@@ -199,6 +203,13 @@ class SpeculativePrefetchProcessor(FrameProcessor):
             # Flux's eager end of turn: the earliest "probably done" signal,
             # 200-400 ms before the committed EndOfTurn. Its transcript is the
             # best text for the turn so far.
+            identity = getattr(frame, 'gravitre_provider_turn', None)
+            coordinator = self._speculative_coordinator
+            if coordinator is not None and coordinator.require_committed_provider_turn:
+                if identity is None:
+                    await self.push_frame(frame, direction)
+                    return
+                coordinator.begin_provider_candidate(identity)
             text = (frame.text or "").strip()
             if text:
                 self._last_partial = text
@@ -209,10 +220,12 @@ class SpeculativePrefetchProcessor(FrameProcessor):
             # The user kept talking. Free the run now; the next eager or
             # committed end of turn starts a fresh one.
             if self._speculative_coordinator is not None:
-                self._speculative_coordinator.cancel()
+                self._speculative_coordinator.invalidate_provider_candidate()
             self._last_speculative_text = ""
+            self._last_partial = ""
         elif isinstance(frame, ProposedUserStoppedSpeakingFrame):
-            self._maybe_start_speculative_generation()
+            if not getattr(self._speculative_coordinator, 'require_committed_provider_turn', False):
+                self._maybe_start_speculative_generation()
         await self.push_frame(frame, direction)
 
     def _prefix_extra_words(self) -> int:

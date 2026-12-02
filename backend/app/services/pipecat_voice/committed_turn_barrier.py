@@ -35,12 +35,15 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
     def __init__(self, *, clock: Callable[[], float] = time.perf_counter,
                  evidence: Any | None = None, voice_session: Any | None = None,
                  dispatch_diagnostic_sink: Any | None = None,
+                 speculative_coordinator: Any | None = None,
                  **kwargs):
         super().__init__(**kwargs)
         self._hold_clock = clock
         self._evidence = evidence
         self._voice_session = voice_session
         self._filler_at_start = 0
+        self._speculative_coordinator = speculative_coordinator
+        self._final_identity = None
         self._pending_stop: Frame | None = None
         self._pending_stop_at: float | None = None
         self._last_stop_hold_ms: float | None = None
@@ -78,6 +81,7 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
             if self._evidence is not None:
                 self._evidence.eager()
             self._final_seen = False
+            self._final_identity = None
             self._suppressed_eager += 1
             self._dispatch_note("eager_suppressed", frame)
             return
@@ -89,6 +93,9 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
             self._pending_stop = None
             self._pending_stop_at = None
             self._final_seen = False
+            self._final_identity = None
+            if self._speculative_coordinator is not None:
+                self._speculative_coordinator.invalidate_provider_candidate()
             await self.push_frame(frame, direction)
             return
 
@@ -103,6 +110,9 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
             self._pending_stop_at = None
             self._final_seen = False
             self._stop_forwarded = False
+            self._final_identity = None
+            if self._speculative_coordinator is not None:
+                self._speculative_coordinator.invalidate_provider_candidate()
             await self.push_frame(frame, direction)
             return
 
@@ -131,6 +141,8 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
                 self._dispatch_note("stop_held", frame)
                 return
             self._stop_forwarded = True
+            if self._speculative_coordinator is not None:
+                self._speculative_coordinator.commit_provider_candidate(self._final_identity if self._final_identity == getattr(frame, 'gravitre_provider_turn', None) else None)
             if self._evidence is not None:
                 self._evidence.stop()
             self._dispatch_note("stop_forwarded", frame)
@@ -140,6 +152,7 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
         if isinstance(frame, TranscriptionFrame):
             # A retransmitted provider final must not enter the LLM context
             # twice. Identical text at a NEW timestamp remains a new utterance.
+            self._final_identity = getattr(frame, 'gravitre_provider_turn', None)
             timestamp = str(getattr(frame, "timestamp", "") or "")
             if timestamp:
                 key = (
@@ -166,6 +179,8 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
                     )
                 self._pending_stop_at = None
                 self._dispatch_note("stop_forwarded", pending)
+                if self._speculative_coordinator is not None:
+                    self._speculative_coordinator.commit_provider_candidate(self._final_identity if self._final_identity == getattr(pending, 'gravitre_provider_turn', None) else None)
                 await self.push_frame(pending, direction)
                 self._stop_forwarded = True
                 if self._evidence is not None:

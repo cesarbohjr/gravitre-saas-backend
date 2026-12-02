@@ -258,7 +258,7 @@ def build_pipecat_voice_task(
     # non-Flux STT, so this is a genuine no-op there, not a silently-broken
     # feature.
     context = LLMContext()
-    speculative_coordinator = SpeculativeGenerationCoordinator() if use_flux else None
+    speculative_coordinator = SpeculativeGenerationCoordinator(require_committed_provider_turn=True) if use_flux else None
     llm = GravitreCognitiveLLMService(
         app_settings=settings,
         org_id=org_id,
@@ -422,6 +422,7 @@ def build_pipecat_voice_task(
             *([CommittedTurnBarrierProcessor(
                 evidence=boundary_evidence, voice_session=voice_session,
                 dispatch_diagnostic_sink=dispatch_diagnostic_sink,
+                speculative_coordinator=speculative_coordinator,
             )] if use_flux else []),
             # Disabled by default: only opt-in Flux hard-final stabilizes
             # the canonical words + stop together; raw interruption proceeds.

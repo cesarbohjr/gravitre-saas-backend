@@ -6,6 +6,7 @@ an unambiguous stop waits for EndOfTurn. These ordered hooks emit interims only;
 the SDK retains sole ownership of final transcription and turn commitment.
 """
 import time
+from uuid import uuid4
 
 from pipecat.frames.frames import InterimTranscriptionFrame, ProposedUserStartedSpeakingFrame
 from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
@@ -22,6 +23,7 @@ class InterimAwareFluxSTTService(DeepgramFluxSTTService):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._provider_connection_id = uuid4().hex
         self._early_control_turn_index = None
         self._dispatch_turn_index = None
         self._committed_turn_index = -1
@@ -34,6 +36,7 @@ class InterimAwareFluxSTTService(DeepgramFluxSTTService):
         # invoking _connect. Reset before the new receiver can dispatch a
         # connection-scoped index; an already-open connection is a no-op.
         if not self._websocket or self._websocket.state is not State.OPEN:
+            self._provider_connection_id = uuid4().hex
             self._early_control_turn_index = None
             self._dispatch_turn_index = None
             self._committed_turn_index = -1
@@ -44,6 +47,9 @@ class InterimAwareFluxSTTService(DeepgramFluxSTTService):
         index = data.get('turn_index')
         self._dispatch_turn_index = index if type(index) is int and index >= 0 else None
         event, transcript = data.get('event'), data.get('transcript', '')
+        if self._dispatch_turn_index is not None and index <= self._committed_turn_index:
+            # Provider replay cannot create another final, stop or speculative candidate.
+            return
         if (event in ('Update', 'StartOfTurn') and isinstance(transcript, str)
                 and classify_interrupt_intent(transcript) is InterruptIntent.TASK_CANCEL
                 and self.partial_control_enabled()
@@ -75,6 +81,16 @@ class InterimAwareFluxSTTService(DeepgramFluxSTTService):
             if self._dispatch_turn_index is not None:
                 self._committed_turn_index = max(self._committed_turn_index, index)
             self._early_control_turn_index = None
+
+    async def push_frame(self, frame, *args, **kwargs):
+        from pipecat.frames.frames import (EagerTranscriptionFrame, EagerEndOfTurnCancelFrame,
+                                           TranscriptionFrame, ProposedUserStoppedSpeakingFrame,
+                                           ProposedUserStartedSpeakingFrame)
+        if isinstance(frame, (EagerTranscriptionFrame, EagerEndOfTurnCancelFrame,
+                              TranscriptionFrame, ProposedUserStoppedSpeakingFrame,
+                              ProposedUserStartedSpeakingFrame)) and self._dispatch_turn_index is not None:
+            frame.gravitre_provider_turn = (self._provider_connection_id, self._dispatch_turn_index)
+        await super().push_frame(frame, *args, **kwargs)
 
     async def _push_partial(self, transcript: str, *, before_native_start=False) -> None:
         if ((self._user_is_speaking or before_native_start) and self.partial_control_enabled()
