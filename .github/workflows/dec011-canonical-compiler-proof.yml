@@ -87,15 +87,37 @@ jobs:
           event['pull_request']['base']['ref'] = 'unrelated'
           assert not set(names) & set(router['select'](report['sources'],'03-data-recovery','pull_request',event,paths=[])['selected'])
           print('DEC011_CANONICAL_ROUTING_AND_JOB_PARITY=PASS')
-          # Emit only the changed lane and small new source/record fragments.
-          data = {'candidate':(root/'.github/workflow-candidates/qa-03-data-recovery.yml').read_text(),
-                  'installed':(root/'.github/workflows/qa-03-data-recovery.yml').read_text(),
-                  'new_contracts':{n:contracts[n] for n in names},
-                  'new_records':[r for r in report['sources'] if pathlib.Path(r['source']).stem in names]}
-          for key,value in data.items():
-              raw=json.dumps(value,ensure_ascii=True,separators=(',',':'))
-              chunks=[raw[i:i+1800] for i in range(0,len(raw),1800)]
-              for i,chunk in enumerate(chunks):
-                  print('DEC011_GENERATED '+key+' '+str(i)+' '+json.dumps(chunk))
-              print('DEC011_GENERATED_END '+key+' '+str(len(chunks))+' '+hashlib.sha256(raw.encode()).hexdigest())
+          # Export exact compiler outputs; never reconstruct files from masked logs.
+          import shutil
+          export = root / 'dec011-compiler-export'
+          export.mkdir()
+          files = [
+              '.github/workflow-candidates/qa-03-data-recovery.yml',
+              '.github/workflows/qa-03-data-recovery.yml',
+              'docs/delivery/master-qa-workflow-source-contracts.json',
+              'docs/delivery/master-qa-workflow-replacement-parity.json',
+              'scripts/audit-workflow-migration.py',
+              'scripts/tests/test_canonical_workflows.py',
+              'scripts/tests/test_workflow_event_router.py',
+          ]
+          manifest = {'schema_version':1,'proof_sha':'','core_baseline':'33b78a0aa6c4890fc00a2ac5993605157e529ccf','files':{},'remove':['.github/workflows/'+n+'.yml' for n in names]}
+          import os
+          manifest['proof_sha'] = os.environ['GITHUB_HEAD_REF'] and os.environ['PROOF_SHA']
+          for file in files:
+              dst = export / file
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(root/file,dst)
+              manifest['files'][file] = {'sha256':hashlib.sha256(dst.read_bytes()).hexdigest(),'bytes':dst.stat().st_size}
+          (export/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          print('DEC011_CHECKSUMMED_EXPORT=PASS',len(files))
           PY
+        env:
+          PROOF_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Upload checksummed compiler export
+        uses: actions/upload-artifact@v4
+        with:
+          name: dec011-canonical-compiler-export
+          path: dec011-compiler-export/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
