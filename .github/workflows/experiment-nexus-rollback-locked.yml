@@ -1,0 +1,58 @@
+name: Nexus rollback locked acceptance
+
+on:
+  push:
+    branches: [experiment/nexus-rollback-hosted-20261202]
+
+permissions:
+  contents: read
+
+env:
+  TESTED_SHA: 1cabb4c509d3fa723e076b4e86d49e679847b5be
+
+jobs:
+  locked:
+    name: Locked Core Voice and Nexus acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1cabb4c509d3fa723e076b4e86d49e679847b5be
+          persist-credentials: false
+      - name: Check immutable candidate
+        run: test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+      - name: Run unchanged isolated acceptance entry point
+        run: bash scripts/acceptance/run.sh integrated "$TESTED_SHA" "$RUNNER_TEMP/gravitre-nexus-acceptance"
+      - name: Require exact decision reuse and rollback evidence
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "gravitre-nexus-acceptance"
+          r = json.loads((p / "report.json").read_text())
+          assert (p / "source-sha.txt").read_text().strip() == r["source_sha"] == os.environ["TESTED_SHA"]
+          assert r["passed"] is True and r["tracks"] == ["core", "voice", "nexus"]
+          assert (p / "image-id.txt").stat().st_size and (p / "runner-sha256.txt").stat().st_size
+          checks = {entry["name"]: entry for entry in r["checks"]}
+          for key, count in (("lineage", 14), ("learning", 6), ("learning-decision", 1)):
+              entry = checks[key]
+              assert entry["passed"] is True and entry["cases"] == count
+              assert entry["skipped"] == entry["failure"] == entry["error"] == 0
+              assert (p / (key + ".xml")).stat().st_size
+          (p / "verified-summary.json").write_text(json.dumps(dict(
+              sourceSha=r["source_sha"], runnerSha=os.environ["GITHUB_SHA"], checks=checks,
+              scope="network-disabled synthetic and disposable PostgreSQL/Redis, not live certification",
+          ),indent=2)+"\n")
+          print(json.dumps(checks["learning-decision"]))
+          PY
+      - name: Upload acceptance provenance
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-rollback-locked-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gravitre-nexus-acceptance/
+          if-no-files-found: warn
+          retention-days: 14
