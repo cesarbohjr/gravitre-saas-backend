@@ -16,6 +16,7 @@ name: QA 01-core
   pull_request:
     branches:
     - main
+    - feat/master-qa-tranche27-orchestration
     types:
     - opened
     - reopened
