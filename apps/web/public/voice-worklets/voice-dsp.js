@@ -176,7 +176,7 @@ export class StreamingResampler {
  */
 export class PcmPlayoutQueue {
   /**
-   * @param {{ sampleRate: number, initialLeadS?: number, maxLeadS?: number, leadStepS?: number, sameReplyGapS?: number, fadeS?: number, flushFadeS?: number, adaptiveStartup?: boolean }} options
+   * @param {{ sampleRate: number, initialLeadS?: number, maxLeadS?: number, leadStepS?: number, sameReplyGapS?: number, fadeS?: number, flushFadeS?: number, adaptiveStartup?: boolean, acceptanceGuardedStartupTimeout?: boolean }} options
    */
   constructor(options) {
     const rate = options.sampleRate
@@ -189,6 +189,11 @@ export class PcmPlayoutQueue {
     this.flushFadeFrames = Math.max(1, Math.round((options.flushFadeS ?? 0.012) * rate))
     this.lead = this.initialLead
     this.adaptiveStartup = options.adaptiveStartup === true
+    // Experiment only: admit an initial start at 380 ms with >=300 ms
+    // already playable. No early exit for thin buffers or same-reply recovery.
+    const guardedTimeout = this.adaptiveStartup && options.acceptanceGuardedStartupTimeout === true
+    this.guardedStartupWait = guardedTimeout ? Math.round(0.380 * rate) : Infinity
+    this.guardedStartupReserve = Math.round(0.300 * rate)
     this.arrivalFirst = null
     this.arrivalFrames = 0
     this.arrivalDeficit = 0
@@ -372,7 +377,8 @@ export class PcmPlayoutQueue {
       const waited = nowFrame + i - this.primeStart
       if (this.state === "priming" && this.buffered > 0 &&
           ((this.buffered >= this.lead && (this.recovering || waited >= this.initialLead)) ||
-           waited >= this.maxLead)) {
+           waited >= this.maxLead ||
+           (!this.recovering && waited >= this.guardedStartupWait && this.buffered >= this.guardedStartupReserve))) {
         this.state = "playing"
         started = true
         if (onStartup && !this.recovering) {

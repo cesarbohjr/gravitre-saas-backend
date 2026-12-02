@@ -1,0 +1,7 @@
+# Voice guarded startup timeout experiment
+
+The [worklet trace](gravitre-voice-worklet-startup-diagnostics-20261202.md) found both adaptive replies in one real-time uniform-jitter fixture reached the 480 ms timeout with 348–357 ms already playable. Cutting the reserve alone had increased gaps in replay. This candidate leaves the original adaptive target intact but permits a fresh adaptive reply to start at or after 380 ms if at least 300 ms is currently playable. The 480 ms maximum, accelerated-delivery path, same-reply recovery, default fixed policy and acceptance thresholds stay unchanged.
+
+From `apps/web`, using locked dependencies and Chromium, run `node scripts/voice-playback-continuity/run.mjs --compare-policies --guarded-startup-timeout --out comparison.json` with `VOICE_DUPLEX_SOURCE_SHA` set to the full source identifier. The adaptive arm is explicitly marked `guarded-timeout-380-300`; the baseline and fixed controls remain unmodified. For six-way sharding use pairs of `VOICE_COMPARISON_SEED` (1–3) and `VOICE_COMPARISON_PACING` (1–2), output `buffer-SEED-PACING.json`, then run `merge-guarded-shards.mjs RAW VALIDATED` and the existing `merge-shards.mjs VALIDATED comparison.json`. Evaluate using the unchanged `promotion-gate.mjs comparison.json verdict.json`.
+
+The matrix remains 216 synthetic scenarios, varying sample rate, packet splitting, delivery pacing, arrival jitter and seeds. A guard-failure result is not a reason to weaken a threshold. This experiment does not provide native, physical-device or provider certification.

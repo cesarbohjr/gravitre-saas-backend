@@ -26,6 +26,7 @@ export type Scenario = {
   /** Server send rate relative to real time (Pipecat 1.x: 2; a real-time-bound TTS: 1). */
   pacing: number
   startupTrace?: boolean
+  startupCandidate?: "guarded-timeout-380-300"
   policy?: "baseline" | "fixed" | "adaptive"
   jitterProfile?: "uniform" | "burst" | "clean"
 }
@@ -134,8 +135,8 @@ function beforePlayer(ctx: AudioContext, dest: AudioNode): Player {
   }
 }
 
-async function afterPlayer(ctx: AudioContext, dest: AudioNode, policy?: Scenario["policy"], onAcceptanceStartupTrace?: VoicePcmPlayerOptions["onAcceptanceStartupTrace"]): Promise<Player & { kind: string }> {
-  const player = await createVoicePcmPlayer(ctx, { destination: dest, acceptanceBufferPolicy: policy, onAcceptanceStartupTrace })
+async function afterPlayer(ctx: AudioContext, dest: AudioNode, policy?: Scenario["policy"], acceptanceGuardedStartupTimeout?: boolean, onAcceptanceStartupTrace?: VoicePcmPlayerOptions["onAcceptanceStartupTrace"]): Promise<Player & { kind: string }> {
+  const player = await createVoicePcmPlayer(ctx, { destination: dest, acceptanceBufferPolicy: policy, acceptanceGuardedStartupTimeout, onAcceptanceStartupTrace })
   const decoder = createPcm16StreamDecoder()
   return {
     kind: player.kind,
@@ -169,7 +170,7 @@ export async function runScenario(sc: Scenario) {
   })
   const startupTrace: AcceptanceStartupTrace[] = []
   const onStartupTrace = sc.startupTrace ? (trace: AcceptanceStartupTrace) => startupTrace.push(trace) : undefined
-  const player = sc.impl === "before" ? beforePlayer(ctx, bus) : await afterPlayer(ctx, bus, sc.policy, onStartupTrace)
+  const player = sc.impl === "before" ? beforePlayer(ctx, bus) : await afterPlayer(ctx, bus, sc.policy, sc.startupCandidate === "guarded-timeout-380-300", onStartupTrace)
   const rand = rng(sc.seed)
   const t0 = performance.now()
 

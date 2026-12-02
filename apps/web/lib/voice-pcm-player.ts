@@ -64,6 +64,8 @@ export type VoicePcmPlayerOptions = {
   destination?: AudioNode
   /** Explicit isolated comparison only; default remains fixed control. */
   acceptanceBufferPolicy?: "baseline" | "fixed" | "adaptive"
+  /** Enable only in the synthetic adaptive comparison arm. */
+  acceptanceGuardedStartupTimeout?: boolean
   /**
    * Explicit acceptance-test output tap, AFTER overlap ducking. Must be an
    * AudioNode in the same AudioContext (e.g. a MediaStreamDestination).
@@ -145,7 +147,7 @@ export function createWorkletPcmPlayer(
     numberOfInputs: 0,
     numberOfOutputs: 1,
     outputChannelCount: [1],
-    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, initialLeadS, maxLeadS, adaptiveStartup: policy === "adaptive", acceptanceStartupTrace: Boolean(onStartupTrace) },
+    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, initialLeadS, maxLeadS, adaptiveStartup: policy === "adaptive", acceptanceGuardedStartupTimeout: policy === "adaptive" && options.acceptanceGuardedStartupTimeout === true, acceptanceStartupTrace: Boolean(onStartupTrace) },
   })
   // Overlap ducking sits after the player, so it lowers what is already queued.
   const duck = createDuckControl(ctx, options.destination ?? ctx.destination, options.acceptanceOutputTap)

@@ -31,9 +31,13 @@ const quick = args.includes("--quick")
 const enforce = args.includes("--enforce")
 const startupTrace = args.includes("--startup-trace")
 const compare = args.includes("--compare-policies")
+const guardedTimeout = args.includes("--guarded-startup-timeout")
+if (guardedTimeout && !compare) throw new Error("The guarded startup candidate requires paired comparison")
 if (startupTrace && (compare || enforce)) throw new Error("Startup trace runs cannot be used as promotion or certification evidence")
 const shardSeed = process.env.VOICE_COMPARISON_SEED === undefined ? null : Number(process.env.VOICE_COMPARISON_SEED)
 if (shardSeed !== null && (!compare || !comparisonSeeds.includes(shardSeed))) throw new Error("Invalid comparison seed shard")
+const shardPacing = process.env.VOICE_COMPARISON_PACING === undefined ? null : Number(process.env.VOICE_COMPARISON_PACING)
+if (shardPacing !== null && (!guardedTimeout || shardSeed === null || !comparisonPacing.includes(shardPacing))) throw new Error("Invalid comparison pacing shard")
 if (compare && (enforce || process.env.SCENARIO_FILTER)) throw new Error("Paired comparison must run unfiltered, independently of standing gate")
 if (enforce && process.env.SCENARIO_FILTER) throw new Error("Enforced matrix cannot be filtered")
 
@@ -206,14 +210,15 @@ for (const pacing of [2, 1])
 
 if (compare) {
   matrix.length = 0
-  for (const pacing of comparisonPacing)
+  for (const pacing of (shardPacing === null ? comparisonPacing : [shardPacing]))
     for (const ctxRate of [44100, 48000])
       for (const oddSplit of [false, true])
         for (const seed of (shardSeed === null ? comparisonSeeds : [shardSeed]))
           for (const jitterProfile of comparisonJitter)
             // Rotate policy order deterministically to reduce systematic runner bias.
             for (const policy of comparisonPolicies.map((_, i, a) => a[(i + seed) % a.length]))
-              matrix.push({ ...comparisonFixture, policy, jitterProfile, pacing, ctxRate, oddSplit, seed })
+              matrix.push({ ...comparisonFixture, policy, jitterProfile, pacing, ctxRate, oddSplit, seed,
+                ...(guardedTimeout && policy === "adaptive" ? { startupCandidate: "guarded-timeout-380-300" } : {}) })
 }
 if (startupTrace) {
   matrix.length = 0
@@ -268,7 +273,7 @@ const comparison = compare ? Object.fromEntries(comparisonPolicies.map(policy =>
   const failures = violations.filter(v => v.scenario?.policy === policy)
   return [policy, { scenarios: rows.length, p50StartupMs: percentile(.5), p95StartupMs: percentile(.95), failedScenarios: new Set(failures.map(v => JSON.stringify(v.scenario))).size, totalGapMs: rows.reduce((s,r) => s+r.metrics.totals.gapMs,0), maxResidualMs: Math.max(0,...rows.map(r=>r.metrics.residualMs)) }]
 })) : null
-if (outPath) await writeFile(outPath, JSON.stringify({ synthetic: true, ...(startupTrace ? { diagnosticOnly: true } : {}), enforced: enforce, comparison, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null, shardSeed, violations, generatedAt: new Date().toISOString(), results }, null, 2))
+if (outPath) await writeFile(outPath, JSON.stringify({ synthetic: true, ...(startupTrace ? { diagnosticOnly: true } : {}), enforced: enforce, comparison, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null, shardSeed, ...(guardedTimeout ? { candidate: "guarded-timeout-380-300", shardPacing } : {}), violations, generatedAt: new Date().toISOString(), results }, null, 2))
 if (violations.length && !compare) {
   console.error(JSON.stringify(violations))
   process.exitCode = 1
