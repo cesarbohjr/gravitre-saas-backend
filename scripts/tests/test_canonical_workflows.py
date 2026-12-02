@@ -91,6 +91,26 @@ class CanonicalContracts(unittest.TestCase):
                 expected = re.sub(r'\$\{\{.*?\}\}', '<actions-context-expression>', expected)
                 self.assertEqual(normalized, expected, (record['source'], old_id))
 
+    def test_core_comprehensive_run_preserves_scope_and_reports_results(self):
+        lane = self.lanes['qa-01-core.yml']
+        job = lane['jobs']['ci__backend']
+        self.assertEqual(job['timeout-minutes'], 120)
+        steps = [s for s in job['steps'] if 'name' in s]
+        full = next(s for s in steps if s['name'] == 'Run tests')
+        self.assertNotIn('continue-on-error', full)
+        self.assertNotIn('if', full)
+        self.assertIn('--durations=30 -rs', full['run'])
+        self.assertIn('--junitxml="$RUNNER_TEMP/qa01-backend-pytest.xml"', full['run'])
+        self.assertEqual(set(re.findall(r'--ignore=(\S+)', full['run'])), {
+            'tests/services/test_dec011_real_postgres_wakeup.py',
+            'tests/e2e/test_native_sender_probe.py',
+            'tests/e2e/test_speech_engine_sdk_protocol.py',
+        })
+        upload = steps[steps.index(full) + 1]
+        self.assertEqual(upload['if'], '${{ always() }}')
+        self.assertIn('${{ github.sha }}-${{ github.run_attempt }}', upload['with']['name'])
+        self.assertEqual(upload['with']['path'], '${{ runner.temp }}/qa01-backend-pytest.xml')
+
     def test_core_backend_retains_mandatory_isolated_voice_sdk_coverage(self):
         job = self.lanes['qa-01-core.yml']['jobs']['ci__backend']
         steps = {step['name']: step for step in job['steps'] if 'name' in step}

@@ -42,7 +42,8 @@
         "push": {
           "branches": [
             "main",
-            "preview/core-voice-nexus-reconciliation-20261202"
+            "preview/core-voice-nexus-reconciliation-20261202",
+            "experiment/core-qa01-budget-20261202"
           ]
         },
         "pull_request": {

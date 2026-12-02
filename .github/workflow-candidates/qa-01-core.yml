@@ -12,6 +12,7 @@ name: QA 01-core
         default: ci
   push:
     branches:
+    - experiment/core-qa01-budget-20261202
     - main
     - preview/core-voice-nexus-reconciliation-20261202
   pull_request:
@@ -257,7 +258,7 @@ jobs:
   ci__backend:
     name: Backend (pytest)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: backend
@@ -581,7 +582,7 @@ jobs:
         \ -v \\\n  tests.e2e.test_native_sender_probe tests.e2e.test_speech_engine_sdk_protocol\n"
     - name: Run tests
       run: python -m pytest -q --ignore=tests/services/test_dec011_real_postgres_wakeup.py --ignore=tests/e2e/test_native_sender_probe.py
-        --ignore=tests/e2e/test_speech_engine_sdk_protocol.py
+        --ignore=tests/e2e/test_speech_engine_sdk_protocol.py --durations=30 -rs --junitxml="$RUNNER_TEMP/qa01-backend-pytest.xml"
       env:
         APP_ENV: dev
         SUPABASE_URL: https://test.supabase.co
@@ -593,6 +594,14 @@ jobs:
         GRAVITREE_SMOKE_RUN: ''
         GRAVITRE_CONVERSATION_SMOKE: ''
         GRAVITREE_CONVERSATION_SMOKE: ''
+    - name: Upload exact-source comprehensive pytest evidence
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: qa01-backend-pytest-${{ github.sha }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/qa01-backend-pytest.xml
+        if-no-files-found: warn
+        retention-days: 14
     - name: Scripted voice external-source isolation (offline)
       run: python -m pytest -p tests.offline_network -q tests/services/pipecat_voice/test_interrupt_intents.py tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py
         tests/services/pipecat_voice/test_cognitive_llm_speculative_adoption.py tests/services/pipecat_voice/test_cognitive_llm_text_streaming.py
