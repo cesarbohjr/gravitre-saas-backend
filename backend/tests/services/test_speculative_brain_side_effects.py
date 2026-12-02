@@ -63,6 +63,7 @@ def _intelligence() -> AgentIntelligence:
     intel = AgentIntelligence(settings=settings, react_engine=MagicMock(), rag_service=rag, unified_retrieval=unified)
     intel.tool_registry = MagicMock()
     intel.tool_registry.list_connected_integrations.return_value = ["hubspot"]
+    intel.tool_registry.get_available_tools = AsyncMock(return_value=[])
     intel.tool_registry.enrich_connected_integrations = AsyncMock(side_effect=lambda _c, _o, connected: connected)
 
     async def fake_streaming(**_kwargs):
@@ -92,7 +93,7 @@ async def _settle_background() -> None:
         await asyncio.wait(pending, timeout=1.0)
 
 
-async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None, *, adversary=None) -> AssistantStreamComplete:
+async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None, *, query: str = QUERY, adversary=None) -> AssistantStreamComplete:
     from app.services.intent_gateway import GatewayDecision
     from app.services.response_composer import ComposerPacked as Packed
     from app.operators.stream_events import AssistantStreamEvent
@@ -125,7 +126,7 @@ async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None, *, adver
         async for event in intel.execute_task_streaming(
             org_id=ORG,
             user_id=USER,
-            query=QUERY,
+            query=query,
             mode="fast",
             conversation_id=CONV,
             client=db,
@@ -301,7 +302,7 @@ async def test_v2_governed_brain_speculative_provider_effect_and_approval_are_re
                 begin_write_effect(ctx, "hubspot.contact.update")
         observed.append("effect_refused")
 
-    await _run_turn(db, scope, adversary=adversary)
+    await _run_turn(db, scope, query="Update the HubSpot contact named Jordan.", adversary=adversary)
     assert observed == ["approval_refused", "effect_refused"], "adversary did not reach actual governed boundaries"
     assert scope.blocked
     assert db.writes == []

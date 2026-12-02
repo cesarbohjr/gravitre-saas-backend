@@ -284,8 +284,18 @@ def parse_objective(text: str) -> dict[str, Any]:
     period = next((p for pattern, p in _PERIOD_PATTERNS if re.search(pattern, lowered)), None)
     direction_hint = "decrease" if any(w in lowered for w in _DECREASE_WORDS) else None
 
+    ranked = match_metrics(raw, limit=4)
+    if match and relative:
+        # Rank what the user wants to change by the stated percentage before
+        # considering metrics mentioned as follow-up analysis or actions.
+        target_clause = re.split(r"[.!?;]\s+", target_text[:match.start()])[-1]
+        target_metrics = match_metrics(target_clause, limit=4)
+        if target_metrics:
+            target_keys = {key for key, _ in target_metrics}
+            ranked = (target_metrics + [item for item in ranked if item[0] not in target_keys])[:4]
+
     candidates = []
-    for key, score in match_metrics(raw, limit=4):
+    for key, score in ranked:
         definition = metric_definition(key) or {}
         candidates.append({"metricKey": key, "label": definition.get("label") or key, "score": round(score, 3)})
     return {

@@ -6,6 +6,7 @@ from app.services.pipecat_voice.speculative_generation import SpeculativeGenerat
 def pending(coordinator):
     run = MagicMock()
     run.consumed = False
+    run.text = "same transcript"
     coordinator.set_run(run)
     return run
 
