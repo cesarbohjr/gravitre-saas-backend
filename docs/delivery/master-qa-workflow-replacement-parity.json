@@ -46,7 +46,8 @@
         },
         "pull_request": {
           "branches": [
-            "main"
+            "main",
+            "feat/master-qa-tranche27-orchestration"
           ]
         },
         "workflow_dispatch": null
@@ -2340,7 +2341,7 @@
     },
     {
       "source": ".github/workflows/master-qa-p0-synthetic.yml",
-      "display_name": "Master QA | QA00\u2013QA90 Core Evidence & Runtime",
+      "display_name": "Master QA | QA00–QA90 Core Evidence & Runtime",
       "lane": "12-independent-acceptance",
       "jobs": {
         "synthetic-fixtures": "master_qa_p0_synthetic__synthetic-fixtures",
