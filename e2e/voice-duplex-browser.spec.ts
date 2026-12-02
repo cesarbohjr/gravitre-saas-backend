@@ -337,7 +337,10 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
   test("missing original PCM, duplicate recovery and late context fencing", async ({ page, request }) => {
     test.skip(process.env.VOICE_BROWSER_LIVE_PROVIDER === "1", "Synthetic fault injection only")
     const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
-    await page.goto("/e2e/voice-duplex")
+    await page.goto(`/e2e/voice-duplex?transport=pipecat&ws=${encodeURIComponent(base)}`)
+    const harness = page.getByTestId("voice-duplex-harness")
+    await expect(harness).toHaveAttribute("data-transport", "pipecat")
+    await expect(harness).toHaveAttribute("data-ready", "true")
     const before = await (await request.get(base + "/harness/state")).json()
     const result = await page.evaluate(async (base) => {
       const url = new URL("/api/voice/pipecat/ws?recovery_fault=1", base)
