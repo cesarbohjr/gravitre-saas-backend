@@ -2,11 +2,10 @@
 // exact samples; adjacent tap windows are corroboration, not causality proof.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { REFERENCE_CALLBACK_FRAMES as CALLBACK, hasReferenceNextTone as knownNext } from './reference-tone-observation.mjs'
 
 const RATE = 48 // frames per millisecond at the fixed 48 kHz fixture rate
 const WINDOW = 240 // classifier input and delayed output window, in frames
-const CALLBACK = 1024
-const knownNext = s => s.newEnergy > .015 && s.newEnergy > 2*s.oldEnergy
 const overlap = (lo, hi, start, end) => lo < end && hi > start
 const round = n => Math.round(n * 1000) / 1000
 
@@ -93,17 +92,36 @@ export function summarizeSameClockContinuity(t) {
     upstreamNoTone:runs(row=>!row.pre), downstreamNoTone:runs(row=>!row.post), downstreamOnlyNoTone:downstream }
 }
 
+// A skipped callback measurement means "did not meet the tone predicate",
+// not "the speaker was silent". Timestamp cadence is a separate residual.
+export function decomposeCallbackGap(samples, interrupt) {
+  if (!Number.isFinite(interrupt) || !Array.isArray(samples)) throw Error('Missing callback evidence')
+  let prior = -Infinity
+  const qualified = []
+  for (const [ordinal, sample] of samples.entries()) {
+    if (![sample.t,sample.newEnergy,sample.oldEnergy].every(Number.isFinite) || sample.t < prior ||
+        sample.newEnergy < 0 || sample.oldEnergy < 0) throw Error('Invalid callback timing or tone energy')
+    prior = sample.t
+    if(sample.t>=interrupt && knownNext(sample)) qualified.push({ordinal,frame:sample.t*RATE})
+  }
+  if (qualified.length < 2) throw Error('Missing second-reply samples')
+  let worst = {start:0,end:0,gap:0,skipped:[],skippedFrames:0,cadenceFrames:0}
+  for(let i=1;i<qualified.length;i++){
+    const a=qualified[i-1],b=qualified[i],start=a.frame+CALLBACK,end=b.frame
+    const gap=end-start
+    if(gap<=worst.gap)continue
+    const skipped=samples.slice(a.ordinal+1,b.ordinal)
+    const skippedFrames=skipped.length*CALLBACK
+    worst={start,end,gap,skipped,skippedFrames,cadenceFrames:gap-skippedFrames}
+  }
+  return worst
+}
+
 export function attributeTrial(t) {
   if (!Array.isArray(t.samples) || !Array.isArray(t.preGateSamples) ||
       !Array.isArray(t.workletSamples) || !t.preGateSamples.length || !t.workletSamples.length || !Number.isFinite(t.interrupt) ||
       !Number.isFinite(t.secondGapMs)) throw Error('Missing browser or paired tap evidence')
-  const browser = t.samples.filter(s => s.t >= t.interrupt && knownNext(s))
-  if (browser.length < 2) throw Error('Missing second-reply samples')
-  let worst = { start: 0, end: 0, gap: 0 }
-  for (let i = 1; i < browser.length; i++) {
-    const start = browser[i-1].t * RATE + CALLBACK, end = browser[i].t * RATE
-    if (end-start > worst.gap) worst = { start, end, gap: end-start }
-  }
+  const worst = decomposeCallbackGap(t.samples,t.interrupt)
   if (Math.abs(worst.gap / RATE - t.secondGapMs) > .001) throw Error('Callback gap does not reconcile')
   const taps = (samples, lo, hi) => {
     const nearby = samples.filter(s => overlap(lo,hi,s.startFrame,s.endFrameExclusive))
@@ -118,6 +136,11 @@ export function attributeTrial(t) {
     .map(e => ({ reason: e.reason, outputStartFrame: e.frame+1,
       outputEndFrameExclusive: e.frame+1+WINDOW, old: e.full?.old ?? null, next: e.full?.next ?? null }))
   return { repeat: t.repeat, receiverGate: t.receiverGate, callbackGapMs: round(worst.gap/RATE),
+    callbackAttribution: {
+      belowThresholdBlocks:worst.skipped.length, nominalSkippedBlockMs:round(worst.skippedFrames/RATE),
+      cadenceResidualMs:round(worst.cadenceFrames/RATE),
+      skippedRms:worst.skipped.map(s=>Number.isFinite(s.rms)?s.rms:null),
+    },
     callbackGapFrames: [round(worst.start),round(worst.end)],
     preGate: taps(t.preGateSamples,worst.start,worst.end),
     postGate: taps(t.workletSamples,worst.start,worst.end),

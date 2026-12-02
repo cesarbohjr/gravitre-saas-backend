@@ -1,7 +1,7 @@
 name: Voice native receiver generation gate paired
 on:
   push:
-    branches: [feat/qa-master-voice-parity-gates, experiment/voice-receiver-continuity-20261202, experiment/voice-receiver-clock-align-20261202]
+    branches: [feat/qa-master-voice-parity-gates, experiment/voice-receiver-continuity-20261202, experiment/voice-receiver-clock-align-20261202, experiment/voice-receiver-callback-calibration-20261202]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,7 +29,9 @@ jobs:
         with:
           node-version: 22
       - name: Deterministic receiver generation regressions
-        run: node --test backend/tests/e2e/test_reference_generation_gate.mjs backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/analyze-native-receiver-continuity.test.mjs backend/tests/e2e/test_reference_paired_measurement.mjs
+        run: node --test backend/tests/e2e/test_reference_generation_gate.mjs backend/tests/e2e/test_reference_media_identity.mjs backend/tests/e2e/analyze-native-receiver-continuity.test.mjs backend/tests/e2e/test_reference_paired_measurement.mjs backend/tests/e2e/calibrate-native-receiver-callback.test.mjs
+      - name: Calibrate legacy detector using known synthetic mono gaps
+        run: node backend/tests/e2e/calibrate-native-receiver-callback.mjs native-receiver-callback-calibration.json
       - name: Install browser test dependencies
         run: |
           npm --prefix backend/tests/e2e ci
@@ -63,6 +65,7 @@ jobs:
           path: |
             native-receiver-paired.json
             native-receiver-continuity.json
+            native-receiver-callback-calibration.json
             reference-media-identity-paired.json
             native-reference-server.log
             native-reference-sdk.json
