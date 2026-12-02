@@ -509,7 +509,7 @@ def test_dec011_durable_generation_rejects_stale_answer_after_redis_outage(tmp_p
                 for _ in range(2):
                     parent, child = ctx.Pipe()
                     worker = ctx.Process(target=_dec011_replica,
-                        args=(child, url, str(pg.sock), pg.port))
+                        args=(child, url, pg.host, pg.port))
                     worker.start()
                     child.close()
                     processes.append((worker, parent))
@@ -655,7 +655,7 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                 def spawn():
                     parent, child = ctx.Pipe()
                     worker = ctx.Process(target=_dec011_replica,
-                        args=(child, url, str(pg.sock), pg.port, True))
+                        args=(child, url, pg.host, pg.port, True))
                     worker.start()
                     child.close()
                     processes.append((worker, parent))
@@ -688,7 +688,7 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
 
                 if cleanup:
                     import psycopg
-                    with psycopg.connect(host=pg.sock, port=pg.port, user="postgres", dbname="postgres") as tx:
+                    with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as tx:
                         tx.execute("DELETE FROM agent_memories WHERE org_id=%s AND id=%s", (target, "fixture-memory"))
                         assert tx.execute("SELECT count(*) FROM memory_cache_erasure_obligations").fetchone()[0] == 1
                         tx.rollback()
@@ -995,7 +995,7 @@ def test_dec011_physical_payload_retention_diagnostic(tmp_path, cleanup):
                     scale = []
                     existing_controls = 1000
                     for key_count, obligation_count in ((10000, 100), (100000, 100), (100000, 500)):
-                        with psycopg.connect(host=pg.sock, port=pg.port, user="postgres", dbname="postgres") as tx:
+                        with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as tx:
                             for i in range(1, obligation_count):
                                 tx.execute(
                                     "INSERT INTO memory_cache_erasure_obligations(org_id, retired_generation) "

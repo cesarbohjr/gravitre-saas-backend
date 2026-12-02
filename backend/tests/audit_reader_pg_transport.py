@@ -30,7 +30,7 @@ def tcp_pg_cluster():
     """Loopback-only disposable cluster; this sandbox disallows Unix sockets."""
     root = Path(tempfile.mkdtemp(prefix="dec008-pg-"))
     pg = Pg(root, [])
-    pg.sock = "127.0.0.1"
+    pg.host = "127.0.0.1"
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         pg.port = str(reservation.getsockname()[1])
@@ -76,7 +76,7 @@ def postgres_transport(pg, monkeypatch):
     from app.audit import query
 
     state = SimpleNamespace(rows=[], requests=[], persisted_counts=[])
-    with psycopg.connect(host=str(pg.sock), port=pg.port, dbname="postgres", user="postgres",
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres",
                          autocommit=True, row_factory=dict_row) as conn:
         conn.execute("""CREATE TABLE audit_events (
             id uuid PRIMARY KEY, org_id uuid NOT NULL, created_at timestamptz NOT NULL,

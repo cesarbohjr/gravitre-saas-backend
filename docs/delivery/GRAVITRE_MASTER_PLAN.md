@@ -101,9 +101,17 @@ The accepted runner candidate pins its Linux amd64 Python base by digest and one
 
 No hosted push or PR run was returned for the current Core checkpoint or repaired Voice head at observation. The independent comprehensive Core backend attempt exposed a loopback fixture incompatibility. A focused reproduction confirmed `test_atomic_approval_revocation_and_replay` hardcodes a Unix socket on restart even when the shared fixture is configured for TCP. Other comprehensive pytest failures require triage. No comprehensive QA01 pass, common-baseline pass or M1 certification is recorded.
 
+### Core shared PostgreSQL transport repair — 2026-12-02 UTC
+
+PR #611's independent QA path exposed fixtures that bypassed the selected PostgreSQL connection host. Shared test clients now use the fixture host across audit, governance, persistence and worker tests. PostgreSQL restart reuses the original listener settings and data directory. The default remains Unix sockets and the offline executor uses loopback TCP.
+
+The [transport evidence](gravitre-qa01-loopback-evidence-20261202.json) identifies the tested tree and locked local environment. The compiler check and 27 unit cases passed, along with 14 joined lineage and five DEC-011 recovery cases. All 48 real PostgREST v16.6 cases across DEC-008, DEC-011 and ECO-013 passed without skips. The qa01-regressions selection recorded 12 passed, 0 failed, 0 errors and 0 skipped. The qa01-subprocess-fixed selection recorded 2 passed, 0 failed, 0 errors and 0 skipped. The broader selection reproduced a timezone-sensitive assertion in the terminal retry test. The fixture's PostgreSQL timezone displayed midnight UTC as the previous local date. A follow-up change compares the exact stored instant and passed on rerun. Two process-recovery cases exposed stale socket attributes in child-process fixtures. That wiring now passes the fixture host through to the existing client. Comprehensive hosted QA01 and exact-head hosted Voice coverage remain open.
+
+A merge preview of PR #610 against the Core candidate found three retired workflow files with modify/delete conflicts and source conflicts in app startup and Agent tests. Preserve canonical workflow ownership when reconciling that branch. The Nexus learning source preview was conflict-free. Acceptance on a common source tree remains pending.
+
 ## Next eligible engineering work
 
-Core engineering owns comprehensive QA01 and consistent shared PostgreSQL test transport, plus building the locked Docker image. Voice engineering owns refreshed hosted coverage and physical/provider audio acceptance. When these shared CI prerequisites pass, integrate verified Voice and Nexus changes with Core and execute all three tracks on one source tree. M1 remains open. The governing documents currently provide downstream requirements without an explicit M2 or M3 checklist.
+Core engineering owns comprehensive QA01 on the current candidate and the locked Docker image build. Voice engineering owns PR #610 hosted coverage and physical/provider audio acceptance. Reconcile the Voice differences through the existing Core owners and verify one common Voice/Core/Nexus baseline after its required checks pass. Continue from the upstream dependency order and retain all 43 finding records and certification criteria.
 
 ## Status vocabulary
 NOT STARTED / IMPLEMENTED / CI PENDING / CI FAILED / TARGETED PASS / INTEGRATED PASS / LIVE NOT RUN / CERTIFIED. A documentation commit is not runtime certification; a synthetic test does not establish live results. No production promotion until all applicable gates pass and owner approval is recorded.

@@ -36,12 +36,7 @@ def test_atomic_approval_revocation_and_replay(tmp_path):
         assert denied["outcome"] == "blocked"
         assert denied["reason"] == "approval_revoked_or_missing"
         assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency;") == "1"
-        pg.stop()
-        opts=f"-k {pg.sock} -p {pg.port} -c listen_addresses='' -c fsync=off"
-        import subprocess
-        subprocess.run(pg._cmd("pg_ctl", "-D", str(pg.data), "-o", opts, "-w",
-                               "-l", str(pg.root / "restart.log"), "start"),
-                       check=True, capture_output=True)
+        pg.restart()
         assert _call(pg, "atomic-first")["outcome"] == "blocked"
         assert _call(pg, "atomic-second")["outcome"] == "blocked"
 

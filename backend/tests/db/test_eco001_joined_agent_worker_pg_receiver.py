@@ -91,7 +91,7 @@ def test_authorized_agent_worker_matches_independent_receiver_and_durable_ledger
         """
         with pg_cluster(BOOTSTRAP_SQL + AUTH_ROLE_SQL, run_sql, migration, grants,
                         ATOMIC.read_text(), CONTEXT_SQL, DISPATCH.read_text()) as pg:
-            ledger = PgClient(str(pg.sock), pg.port)
+            ledger = PgClient(pg.host, pg.port)
 
             def rpc(name, params):
                 if name == "claim_approved_autonomous_write":

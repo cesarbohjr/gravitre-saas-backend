@@ -194,7 +194,7 @@ def _start(pg, origin, stage, marker):
     cmd = [sys.executable, "-c",
            "from tests.db.test_autonomous_full_dispatcher_pg import child_worker; "
            "import sys; child_worker(*sys.argv[1:])",
-           str(pg.sock), pg.port, origin, stage, str(marker)]
+           pg.host, pg.port, origin, stage, str(marker)]
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 

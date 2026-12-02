@@ -136,7 +136,7 @@ class SqlConversationState:
                          (CONVERSATION, ORG_A, Jsonb(state)))
 
     def connect(self):
-        return psycopg.connect(host=str(self.pg.sock), port=self.pg.port, dbname="postgres", user="postgres")
+        return psycopg.connect(host=self.pg.host, port=self.pg.port, dbname="postgres", user="postgres")
 
     async def get_task_state(self, conversation_id, org_id, **_kwargs):
         with self.connect() as conn:
@@ -247,7 +247,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                 # Use the approved Chat action, not the generic PostgreSQL
                 # fixture's hardcoded hubspot.contacts.update. Recovery must
                 # reject action mismatches before any provider dispatch.
-                with psycopg.connect(host=str(pg.sock), port=pg.port,
+                with psycopg.connect(host=pg.host, port=pg.port,
                                      dbname="postgres", user="postgres") as conn:
                     conn.execute("SET ROLE service_role")
                     result = conn.execute(
@@ -265,7 +265,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
 
             def finalize(_client, *, org_id, idempotency_key, claim_token, status, **_kw):
                 assert org_id == ORG_A and status == "completed"
-                with psycopg.connect(host=str(pg.sock), port=pg.port,
+                with psycopg.connect(host=pg.host, port=pg.port,
                                      dbname="postgres", user="postgres") as conn:
                     conn.execute("SET ROLE service_role")
                     result = conn.execute(

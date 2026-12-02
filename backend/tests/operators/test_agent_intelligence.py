@@ -1439,7 +1439,7 @@ async def test_dec012_agent_write_to_durable_outcome(
                 "finished_at timestamptz, updated_at timestamptz, started_at timestamptz, attempts integer DEFAULT 0);")
         pg.psql((MIGRATIONS / "20261125040000_agent_job_run_binding.sql").read_text())
         pg.psql((MIGRATIONS / "20260606200000_agent_execution_interrupts.sql").read_text())
-        ledger = PgClient(str(pg.sock), pg.port)
+        ledger = PgClient(pg.host, pg.port)
         repository_rpc = client.rpc
 
         def rpc(name, params):

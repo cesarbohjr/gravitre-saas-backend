@@ -20,7 +20,7 @@ def main() -> None:
     from app.services.outcome_reconciliation import ReconciliationResult
     from app.workflows import execution_engine_runtime as runtime, repository
 
-    pg = SimpleNamespace(sock=os.environ["P27_PG_SOCK"], port=os.environ["P27_PG_PORT"])
+    pg = SimpleNamespace(host=os.environ["P27_PG_SOCK"], port=os.environ["P27_PG_PORT"])
     run_id = os.environ["P27_RUN_ID"]
     org_id = os.environ["P27_ORG_ID"]
     key = f"{run_id}:write"
@@ -42,7 +42,7 @@ def main() -> None:
         assert invoke_action == "hubspot.contacts.create"
         assert args["email"] == "qa-restart@example.invalid"
         from psycopg import connect
-        with connect(host=str(pg.sock), port=pg.port, user="postgres",
+        with connect(host=pg.host, port=pg.port, user="postgres",
                      dbname="postgres") as conn:
             with conn.cursor() as cursor:
                 cursor.execute(

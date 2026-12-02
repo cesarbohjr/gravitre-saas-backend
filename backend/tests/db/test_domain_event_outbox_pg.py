@@ -271,7 +271,7 @@ def test_claim_skips_rows_locked_by_another_session(pg):
     _seed(pg, 3)
     # Session A holds a row lock on the first event for 2s while B claims.
     holder = subprocess.Popen(
-        [str(PG_BIN / "psql"), "-h", str(pg.sock), "-p", pg.port, "-U", "postgres", "-d", "postgres",
+        [str(PG_BIN / "psql"), "-h", pg.host, "-p", pg.port, "-U", "postgres", "-d", "postgres",
          "-X", "-q", "-At", "-c",
          "BEGIN; SELECT id FROM public.domain_event_outbox ORDER BY id LIMIT 1 FOR UPDATE; SELECT pg_sleep(2); COMMIT;"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

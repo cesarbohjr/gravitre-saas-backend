@@ -24,7 +24,7 @@ def bind_recovery_context(
     if not connector_id or not isinstance(original_args, dict):
         return False
     with psycopg.connect(
-        host=str(pg.sock), port=pg.port, dbname="postgres", user="postgres",
+        host=pg.host, port=pg.port, dbname="postgres", user="postgres",
     ) as conn:
         conn.execute("SET ROLE service_role")
         conn.execute("SET request.jwt.claim.role = 'service_role'")
@@ -49,7 +49,7 @@ class PgRecoveryClient:
 
     def _connect(self):
         connection = psycopg.connect(
-            host=str(self.pg.sock), port=self.pg.port,
+            host=self.pg.host, port=self.pg.port,
             dbname="postgres", user="postgres",
         )
         connection.execute("SET ROLE service_role")

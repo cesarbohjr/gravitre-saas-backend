@@ -75,7 +75,7 @@ os._exit(91)
 """
         child = subprocess.run(
             [sys.executable, "-c", script], capture_output=True, text=True,
-            env={**os.environ, "PG_SOCK": str(pg.sock), "PG_PORT": pg.port,
+            env={**os.environ, "PG_SOCK": pg.host, "PG_PORT": pg.port,
                  "ACTION_KEY": f"{run_id}:write"}, timeout=20)
         assert child.returncode == 91, child.stderr
         assert pg.value(f"SELECT status FROM public.workflow_runs WHERE id='{run_id}'") == "running"

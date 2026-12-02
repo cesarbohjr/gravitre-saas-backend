@@ -88,7 +88,7 @@ os._exit(88)
         action_key = f"{run_id}:write"
         child = subprocess.run(
             [sys.executable, "-c", script], capture_output=True, text=True,
-            env={**os.environ, "P27_SOCK": str(pg.sock), "P27_PORT": pg.port,
+            env={**os.environ, "P27_SOCK": pg.host, "P27_PORT": pg.port,
                  "P27_APPLY": "yes" if provider_result in {"applied", "unverified_applied"} else "no",
                  "P27_ACTION": action_key}, timeout=20)
         assert child.returncode == 88, child.stderr

@@ -41,7 +41,7 @@ def memory_api(monkeypatch):
 
     monkeypatch.setattr(service, "datetime", Clock)
     with tcp_pg_cluster() as pg:
-        with psycopg.connect(host=pg.sock, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as conn:
+        with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as conn:
             conn.execute("""
                 CREATE ROLE memory_reader NOLOGIN;
                 CREATE ROLE memory_authenticator LOGIN NOINHERIT;

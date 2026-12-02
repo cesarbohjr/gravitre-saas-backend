@@ -310,7 +310,7 @@ with psycopg.connect(host=os.environ['P27_PG_SOCK'],
 os._exit(73)
 """
         import os
-        env = {**os.environ, "P27_PG_SOCK": str(pg.sock), "P27_PG_PORT": pg.port}
+        env = {**os.environ, "P27_PG_SOCK": pg.host, "P27_PG_PORT": pg.port}
         child = subprocess.run([sys.executable, "-c", script], env=env,
                                capture_output=True, text=True, timeout=20)
         assert child.returncode == 73, child.stderr
@@ -359,7 +359,7 @@ def test_concurrent_parameter_patches_survive_independent_connections():
             barrier.wait(timeout=20)
             return repository.merge_run_parameters(
                 PgRepositoryClient(pg), run_id, {f"checkpoint_{index}": {"ack": True}})
-        with psycopg.connect(host=str(pg.sock), port=pg.port, dbname="postgres", user="postgres") as blocker:
+        with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as blocker:
             blocker.execute("SELECT id FROM public.workflow_runs WHERE id=%s FOR UPDATE", (run_id,))
             with ThreadPoolExecutor(max_workers=16) as pool:
                 futures = [pool.submit(write, index) for index in range(16)]
@@ -390,7 +390,7 @@ def test_atomic_parameter_merge_preserves_legacy_normalization(legacy):
     from app.workflows import repository
     with canonical_pg_cluster() as pg:
         run_id, _ = _fanout_run(pg)
-        with psycopg.connect(host=str(pg.sock), port=pg.port, dbname="postgres", user="postgres") as conn:
+        with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as conn:
             conn.execute("UPDATE public.workflow_runs SET parameters=%s WHERE id=%s", (Jsonb(legacy), run_id))
         result = repository.merge_run_parameters(PgRepositoryClient(pg), run_id, {"new": 1})
         expected = {"old": True, "new": 1} if legacy in ('{"old":true}', {"old": True}) else {"new": 1}
@@ -406,7 +406,7 @@ def test_atomic_parameter_rpc_rejects_nonobjects_without_mutation(bad_patch):
         run_id, _ = _fanout_run(pg)
         before = pg.value(f"SELECT parameters FROM public.workflow_runs WHERE id='{run_id}'")
         with pytest.raises(psycopg.errors.InvalidParameterValue):
-            with psycopg.connect(host=str(pg.sock), port=pg.port, dbname="postgres", user="postgres") as conn:
+            with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as conn:
                 conn.execute("SELECT public.merge_workflow_run_parameters(%s,%s)", (run_id, Jsonb(bad_patch)))
         assert pg.value(f"SELECT parameters FROM public.workflow_runs WHERE id='{run_id}'") == before
 
@@ -477,7 +477,10 @@ def test_same_terminal_retry_preserves_first_proof_actor_and_timestamp():
             completed_at="2026-11-17T00:00:00Z")
         assert first["parameters"] == second["parameters"]
         assert second["parameters"]["outcome_actor_id"] == "synthetic-actor"
-        assert pg.value(f"SELECT completed_at::date FROM public.workflow_runs WHERE id='{run_id}'") == "2026-11-16"
+        assert pg.value(
+            "SELECT completed_at = TIMESTAMPTZ '2026-11-16T00:00:00Z' "
+            f"FROM public.workflow_runs WHERE id='{run_id}'"
+        ) == "t"
         assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "1"
 
 
@@ -723,7 +726,7 @@ def test_projection_refresh_serializes_late_caller_after_new_terminal_commit():
         run_id, _ = _fanout_run(pg)
         # Hold an uncommitted new source state. The late refresh has no stale
         # snapshot payload; it must block on this lock, then read the new truth.
-        with psycopg.connect(host=str(pg.sock), port=pg.port, dbname="postgres", user="postgres") as owner:
+        with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as owner:
             owner.execute("UPDATE public.workflow_runs SET status='cancelled',error_message='cancel won' WHERE id=%s", (run_id,))
             with ThreadPoolExecutor(max_workers=1) as pool:
                 pending = pool.submit(mirror_legacy_run_to_contract, PgRepositoryClient(pg), run_id)
@@ -1009,7 +1012,7 @@ UPDATE public.run_steps SET status='running',metadata=metadata||'{{"consumer_not
 
 def _historical_connection(pg):
     import psycopg
-    return psycopg.connect(host=str(pg.sock), port=pg.port, dbname='postgres', user='postgres', autocommit=True)
+    return psycopg.connect(host=pg.host, port=pg.port, dbname='postgres', user='postgres', autocommit=True)
 
 
 def _historical_call(pg, mode='preview', plan=None, **overrides):

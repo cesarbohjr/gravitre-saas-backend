@@ -87,7 +87,7 @@ def test_atomic_tracking_job_rolls_back_and_preserves_no_write_authority():
         row = {"org_id": ORG, "created_by": USER, "environment": "synthetic",
                "kind": "operator_task", "payload": {"run_id": "forged"}, "max_attempts": 0}
         def create(data):
-            with psycopg.connect(host=str(pg.sock), port=pg.port, dbname="postgres", user="postgres") as conn:
+            with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as conn:
                 return conn.execute("SELECT public.create_assignment_tracking_job(%s)", (Jsonb(data),)).fetchone()[0]
         with pytest.raises(psycopg.errors.CheckViolation):
             create(row)

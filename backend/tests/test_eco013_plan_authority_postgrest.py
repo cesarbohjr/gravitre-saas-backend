@@ -36,7 +36,7 @@ ORG, OTHER_ORG, CONV, OTHER_CONV = [str(UUID(int=i)) for i in range(201, 205)]
 @pytest.fixture
 def plan_api(request):
     with tcp_pg_cluster() as pg:
-        with psycopg.connect(host=pg.sock, port=pg.port, user="postgres", dbname="postgres",
+        with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres",
                              autocommit=True) as conn:
             conn.execute("""
                 CREATE ROLE plan_writer NOLOGIN;

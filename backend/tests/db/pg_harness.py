@@ -60,9 +60,17 @@ class Pg:
             check=True,
             capture_output=True,
         )
+        self._start_server("log")
+
+    def restart(self) -> None:
+        """Restart the existing data directory using the same transport."""
+        self.stop()
+        self._start_server("restart.log")
+
+    def _start_server(self, log: str) -> None:
         opts = f"{self.listen_options} -p {self.port} -c fsync=off"
         subprocess.run(
-            self._cmd("pg_ctl", "-D", str(self.data), "-o", opts, "-w", "-l", str(self.root / "log"), "start"),
+            self._cmd("pg_ctl", "-D", str(self.data), "-o", opts, "-w", "-l", str(self.root / log), "start"),
             check=True,
             capture_output=True,
         )

@@ -83,7 +83,7 @@ with psycopg.connect(host=os.environ["P27_SOCK"], port=os.environ["P27_PORT"],
             "INSERT INTO public.qa_checkpointed_provider_effects "
             "(action_key,run_id,provider_id) VALUES (%s,%s,%s)",
             (os.environ["P27_KEY"],os.environ["P27_RUN"],"sandbox-fixture-1"))
-pg = SimpleNamespace(sock=os.environ["P27_SOCK"], port=os.environ["P27_PORT"])
+pg = SimpleNamespace(host=os.environ["P27_SOCK"], port=os.environ["P27_PORT"])
 client = PgRepositoryClient(pg)
 repository.merge_run_parameters(
     client, os.environ["P27_RUN"],
@@ -92,7 +92,7 @@ repository.update_run(client, os.environ["P27_RUN"], "paused")
 os._exit(79)
 """
         env = {
-            **os.environ, "P27_SOCK": str(pg.sock), "P27_PORT": pg.port,
+            **os.environ, "P27_SOCK": pg.host, "P27_PORT": pg.port,
             "P27_KEY": f"{run_id}:write", "P27_RUN": run_id,
             "P27_ORG": ORG, "P27_CHECKPOINT": json.dumps(checkpoint),
         }

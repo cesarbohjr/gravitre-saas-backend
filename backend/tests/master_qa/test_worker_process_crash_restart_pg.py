@@ -71,7 +71,7 @@ def test_worker_process_crash_then_new_worker_recovers_applied_write_once():
             f"VALUES ('{run_id}:write','provider-contact-1')")
         environment = {
             **os.environ,
-            "P27_PG_SOCK": str(pg.sock), "P27_PG_PORT": pg.port,
+            "P27_PG_SOCK": pg.host, "P27_PG_PORT": pg.port,
             "P27_RUN_ID": run_id, "P27_ORG_ID": ORG,
         }
         cmd = [sys.executable, "-m", "tests.master_qa._p27_worker_subprocess"]

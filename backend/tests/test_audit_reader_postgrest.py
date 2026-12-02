@@ -40,7 +40,7 @@ EXPECTED = [str(UUID(int=i)) for i in [90, 15, 14, 13, 12, 11, 1]]
 @pytest.fixture
 def real_audit_api(monkeypatch, request):
     with tcp_pg_cluster() as pg:
-        with psycopg.connect(host=pg.sock, port=pg.port, user="postgres", dbname="postgres",
+        with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres",
                              autocommit=True) as conn:
             conn.execute("""
                 CREATE ROLE audit_member NOLOGIN;
