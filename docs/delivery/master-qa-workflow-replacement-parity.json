@@ -1,11 +1,11 @@
 {
-  "source_count": 99,
+  "source_count": 100,
   "candidate_count": 12,
-  "source_job_count": 131,
+  "source_job_count": 132,
   "static_contract_parity": "PASS",
   "runtime_parity": "REQUIRES_INDEPENDENT_RUN_EVIDENCE",
   "automatic_trigger_parity": "STATIC_REPLAY_PASS_RUNTIME_PENDING",
-  "automatic_source_event_contract_count": 104,
+  "automatic_source_event_contract_count": 105,
   "required_checks": "VERIFIED_ADMIN_UI",
   "retirement_authorized": false,
   "required_contexts": [
@@ -2428,6 +2428,23 @@
             }
           }
         }
+      },
+      "manual_dispatch_supported": true
+    },
+    {
+      "source": ".github/workflows/integrated-offline-acceptance.yml",
+      "display_name": "Integrated offline engineering acceptance",
+      "lane": "12-independent-acceptance",
+      "jobs": {
+        "common-tree": "integrated_offline_acceptance__common-tree"
+      },
+      "automatic_trigger_contract": {
+        "push": {
+          "branches": [
+            "preview/core-voice-nexus-reconciliation-20261202"
+          ]
+        },
+        "workflow_dispatch": null
       },
       "manual_dispatch_supported": true
     },

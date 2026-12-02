@@ -30,8 +30,8 @@ class CanonicalContracts(unittest.TestCase):
                                {'.github/workflows/' + filename for filename in self.lanes}])
         # Main's disposable fixture registration replaces two manual token jobs
         # with offline contracts, owner authorization and the signed fixture.
-        self.assertEqual(len(self.records), 99)
-        self.assertEqual(sum(len(r['jobs']) for r in self.records), 131)
+        self.assertEqual(len(self.records), 100)
+        self.assertEqual(sum(len(r['jobs']) for r in self.records), 132)
         for name in ('dec011-event-wakeup-acceptance', 'dec011-real-postgres-wakeup'):
             record = next(r for r in self.records if Path(r['source']).stem == name)
             self.assertEqual(record['lane'], '03-data-recovery')

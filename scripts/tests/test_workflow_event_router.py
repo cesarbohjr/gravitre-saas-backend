@@ -47,7 +47,21 @@ class EventRouting(unittest.TestCase):
                 self.assertIn(Path(record['source']).stem, result['selected'], (record['source'], event_name, paths))
                 replays += 1
         # Each registered automatic source event must route independently.
-        self.assertEqual(replays, 104)
+        self.assertEqual(replays, 105)
+
+    def test_common_preview_push_selects_only_integrated_offline_acceptance(self):
+        lane = '12-independent-acceptance'
+        branch = 'preview/core-voice-nexus-reconciliation-20261202'
+        event = {'repository': REPO, 'ref': 'refs/heads/' + branch}
+        # This path normally selects a live check on main. The preview
+        # still routes only to the offline runner for that same change.
+        paths = ['backend/app/services/research_manager.py']
+        result = router.select(self.records, lane, 'push', event, paths)
+        self.assertEqual(result['selected'], ['integrated-offline-acceptance'])
+        for other in ('main', 'preview/unrelated'):
+            event['ref'] = 'refs/heads/' + other
+            self.assertNotIn('integrated-offline-acceptance',
+                             router.select(self.records, lane, 'push', event, paths)['selected'])
 
     def test_dec011_recovery_sources_route_to_qa03_only(self):
         names = {'dec011-event-wakeup-acceptance', 'dec011-real-postgres-wakeup'}

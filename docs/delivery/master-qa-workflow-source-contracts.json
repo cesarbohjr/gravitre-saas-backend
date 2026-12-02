@@ -9690,5 +9690,51 @@
         }
       }
     }
+  },
+  "integrated-offline-acceptance": {
+    "name": "Integrated offline engineering acceptance",
+    "on": {
+      "push": {
+        "branches": [
+          "preview/core-voice-nexus-reconciliation-20261202"
+        ]
+      },
+      "workflow_dispatch": null
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "common-tree": {
+        "name": "Locked Core, Voice and Nexus acceptance",
+        "if": "${{ github.ref == 'refs/heads/preview/core-voice-nexus-reconciliation-20261202' }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 60,
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Build locked image and run integrated acceptance",
+            "run": "test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nbash scripts/acceptance/run.sh integrated \"$GITHUB_SHA\" \"$RUNNER_TEMP/gravitre-integrated-evidence\""
+          },
+          {
+            "name": "Upload isolated acceptance evidence",
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "integrated-offline-${{ github.sha }}-${{ github.run_attempt }}",
+              "path": "${{ runner.temp }}/gravitre-integrated-evidence/",
+              "if-no-files-found": "warn",
+              "retention-days": 14
+            }
+          }
+        ]
+      }
+    }
   }
 }

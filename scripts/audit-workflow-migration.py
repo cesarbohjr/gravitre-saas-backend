@@ -25,7 +25,7 @@ LANES = {
     '09-marketing': 'indexnow-on-publish marketing-lighthouse seo-publishing social-intelligence-regression',
     '10-operations': 'chat-history-hygiene-live connector-health knowledge-sync metrics-rollup msp-enrichment-workflow-live native-workers-offline platform-cs-backfill probe-gmail-live-bugs-audit smoke-conversation-pollution-cleanup unified-turn-ops-gates usage-sync workflow-schedules',
     '11-release': 'production-hardening-smoke production-release-verification railway-backend-production railway-safety-vars release1-production-smoke unified-turn-phase4-cutover',
-    '12-independent-acceptance': 'eco-001-deployed-ingress isolated-acceptance master-qa-p0-synthetic master-qa-p27-sandbox-readback milestone1-live-reverify plays-datasets-live-proof plays-production-acceptance release1-live-memory-liveness release1-live-public-mcp',
+    '12-independent-acceptance': 'eco-001-deployed-ingress isolated-acceptance integrated-offline-acceptance master-qa-p0-synthetic master-qa-p27-sandbox-readback milestone1-live-reverify plays-datasets-live-proof plays-production-acceptance release1-live-memory-liveness release1-live-public-mcp',
 }
 
 
