@@ -721,14 +721,89 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert vendor.call_count == receiver.writes == expected_provider_calls
 
     pg.psql("CREATE TABLE public.qa_p27_joined_effects ("
-            "event_id bigint PRIMARY KEY, org_id uuid NOT NULL, run_id uuid NOT NULL)")
+            "event_id bigint PRIMARY KEY, org_id uuid NOT NULL, run_id uuid NOT NULL, "
+            "status text NOT NULL, verified_write boolean NOT NULL)")
     def consumer(_client, event):
+        # Verify the durable chain again at delivery, including on replay.
+        # This is a test observer, not another production outcome authority.
+        # Do not trust the approval route response or its in-memory snapshots.
+        from app.operators.agent_run_binding import resolve_completed_agent_play_lineage
+        from app.services.workflow_approval_scope import scope_from_run_parameters
+
         assert event["org_id"] == ORG and event["aggregate_id"] == run_id
         assert event["payload"]["run_id"] == run_id
-        assert event["payload"]["status"] == terminal
-        pg.psql("INSERT INTO public.qa_p27_joined_effects (event_id,org_id,run_id) "
-                f"VALUES ({int(event['id'])},'{ORG}','{run_id}') "
-                "ON CONFLICT (event_id) DO NOTHING")
+        reader = PgRepositoryClient(pg)
+        durable = repository.get_run_with_steps(reader, event["org_id"],
+                                                event["aggregate_id"], "synthetic")
+        assert durable is not None
+        assert durable["status"] == event["payload"]["status"] == terminal
+        assert durable["parameters"]["outcome_finalized"] is True
+        foreign = "99999999-9999-4999-8999-999999999999"
+        assert repository.get_run_with_steps(reader, foreign, run_id, "synthetic") is None
+        assert repository.get_run_with_steps(reader, ORG, run_id, "other") is None
+        play = reader.table("play_runs").select("*").eq(
+            "org_id", ORG).eq("id", response["playRunId"]).execute().data
+        assert len(play) == 1 and play[0]["workflow_run_ids"] == [run_id]
+        assert play[0]["created_by"] == member[0]["user_id"]
+        metadata = play[0]["metadata"]
+        play_context = durable["parameters"]["play"]
+        for key in ("opportunity_id", "source_run_ids"):
+            assert metadata[key] == play_context[key]
+        if agent_handoff:
+            lineage = metadata["agent_lineage"]
+            assert lineage == play_context["agent_lineage"]
+            assert lineage["agent_run_id"] != run_id
+            assert lineage == resolve_completed_agent_play_lineage(
+                reader, org_id=ORG, actor_id=play[0]["created_by"],
+                environment="synthetic", job_id=lineage["agent_job_id"],
+                opportunity_id=metadata["opportunity_id"],
+                source_run_ids=metadata["source_run_ids"],
+                play_key=play[0]["play_key"], installation_id=play[0]["installation_id"],
+                workflow_id=workflow_id,
+            )
+            assert lineage["authority"] == "advisory_only"
+        approvals = reader.table("run_approvals").select("*").eq(
+            "org_id", ORG).eq("run_id", run_id).execute().data
+        assert len(approvals) == 1
+        assert approvals[0]["status"] == "approved"
+        assert approvals[0]["approver_id"] == "44444444-4444-4444-8444-444444444444"
+        assert len(durable["steps"]) == len(durable["definition_snapshot"]["steps"]) == 1
+        observed_step = durable["steps"][0]
+        assert observed_step["status"] == step_status
+        verified_write = False
+        if approve_write:
+            assert durable["approval_status"] == "approved"
+            scope = scope_from_run_parameters(durable["parameters"])
+            assert scope and scope["allowed_invoke_actions"] == ["hubspot.contacts.create"]
+            observation = observed_step["output_snapshot"]
+            assert observation["outcome_verified"] is True
+            verification = observation["verification"]
+            assert verification["read_action"] == "hubspot.contacts.get"
+            assert verification["resource_id"] == "1"
+            # Query the separately persisted receiver again at consumption,
+            # not just the execution handler's verification flag.
+            get_request = urllib.request.Request(
+                receiver.origin + "/records/" + verification["resource_id"],
+                headers={"X-QA-Capability": "joined-agent-cap"},
+            )
+            with urllib.request.urlopen(get_request, timeout=5) as reply:
+                assert reply.status == 200
+                assert isinstance(json.load(reply), dict)
+            assert pg.value(
+                "SELECT count(*) FROM public.write_invoke_idempotency "
+                f"WHERE org_id='{ORG}' AND status='completed' "
+                "AND invoke_action='hubspot.contacts.create' AND result #>> '{data,id}'='1'"
+            ) == "1"
+            verified_write = True
+        elif governed_write:
+            assert durable["status"] != "completed"
+            assert not (observed_step.get("output_snapshot") or {}).get("outcome_verified")
+            assert receiver.writes == 0
+        assert receiver.writes == expected_provider_calls
+        pg.psql("INSERT INTO public.qa_p27_joined_effects "
+                "(event_id,org_id,run_id,status,verified_write) "
+                f"VALUES ({int(event['id'])},'{ORG}','{run_id}','{terminal}',"
+                f"{str(verified_write).lower()}) ON CONFLICT (event_id) DO NOTHING")
     domain_events.reset_domain_event_handlers_for_tests()
     domain_events.register_domain_event_handler(
         domain_events.EVENT_EXECUTION_OUTCOME_FINALIZED, "qa_p27_joined_consumer", consumer)
@@ -754,6 +829,10 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         current = repository.get_run_with_steps(PgRepositoryClient(pg), ORG, run_id, "synthetic")
         assert (current["status"], current["approval_status"]) == ("failed", "revoked")
     assert pg.value("SELECT count(*) FROM public.qa_p27_joined_effects") == "1"
+    assert pg.value("SELECT status FROM public.qa_p27_joined_effects") == terminal
+    assert pg.value("SELECT verified_write::text FROM public.qa_p27_joined_effects") == (
+        "true" if approve_write else "false"
+    )
     assert pg.value(
         f"SELECT count(*) FROM public.domain_event_outbox "
         f"WHERE aggregate_id='{run_id}' AND status='delivered'") == "1"
