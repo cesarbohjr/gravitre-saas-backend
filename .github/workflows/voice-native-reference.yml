@@ -1,7 +1,7 @@
 name: Voice native reference compatibility
 on:
   push:
-    branches: [feat/qa-master-voice-parity-gates]
+    branches: [feat/qa-master-voice-parity-gates, experiment/voice-native-screening-20261202]
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Verify fail-closed screening and timing attribution
+        run: node --test backend/tests/e2e/native-reference-screening.test.mjs
       - name: Install browser test dependencies
         run: |
           npm --prefix backend/tests/e2e ci
