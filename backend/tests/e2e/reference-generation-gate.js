@@ -1,8 +1,9 @@
 // Synthetic reference only: acoustic marker identity is not a production
 // speech generation protocol. Never load in production playback.
 class ReferenceGenerationGate extends AudioWorkletProcessor {
-  constructor(){
+  constructor(options){
     super()
+    this.frameAudit=options?.processorOptions?.frameAudit===true?{rows:[],truncated:false,pending:null}:null
     this.generation=1
     this.cut=false
     // Initial reply has no classification delay. After a cut, classify 5 ms
@@ -22,12 +23,13 @@ class ReferenceGenerationGate extends AudioWorkletProcessor {
     this.classify(0,this.size-Math.floor(this.size/2))
     this.port.onmessage=({data:m})=>{
       if(m?.type==='snapshot'){
-        this.port.postMessage({type:'diagnosticSnapshot',windowCounts:this.windowCounts,renderStats:this.renderStats,diagnosticsCount:this.diagnosticsCount})
+        this.port.postMessage({type:'diagnosticSnapshot',windowCounts:this.windowCounts,renderStats:this.renderStats,diagnosticsCount:this.diagnosticsCount,...(this.frameAudit?{frameAudit:{rows:this.frameAudit.rows,truncated:this.frameAudit.truncated,renderedThroughFrame:this.lastEnd}}:{})})
         return
       }
       if(m?.type!=='cut'||!Number.isSafeInteger(m.generation)||m.generation!==this.generation+1)return
       this.generation=m.generation
       this.cut=true
+      if(this.frameAudit)this.frameAudit.pending=null
       this.pending.fill(0);this.ready.fill(0);this.index=0
       this.port.postMessage({type:'cut',generation:this.generation,frame:currentFrame})
     }
@@ -89,6 +91,14 @@ class ReferenceGenerationGate extends AudioWorkletProcessor {
       }
     }
     if(accepted>0)counts.recovered++
+    // Hold a diagnostic until the delayed output window has actually rendered.
+    // No audio samples leave this worklet. Clean or quiet windows need no row.
+    if(this.frameAudit){
+      this.frameAudit.pending={generation:this.generation,phase,reason,
+        inputStartFrame:frame-this.size+1,inputEndFrameExclusive:frame+1,
+        outputStartFrame:frame+1,old:full.old,next:full.next,
+        admittedMask:halves.reduce((mask,fit,i)=>fit.eligible?mask|(1<<i):mask,0)}
+    }
     // Bounded synthetic-only diagnostics, separate from lifecycle events.
     if(this.diagnosticsCount<1000){
       this.diagnosticsCount++
@@ -112,6 +122,13 @@ class ReferenceGenerationGate extends AudioWorkletProcessor {
       out[k]=this.ready[this.index]
       this.pending[this.index++]=x?.[k]??0
       if(this.index===this.size){
+        if(this.frameAudit?.pending){
+          const end=currentFrame+k+1, row=this.frameAudit.pending
+          if(this.frameAudit.rows.length>=128 || end!==row.outputStartFrame+this.size){
+            this.frameAudit.truncated=true
+          }else this.frameAudit.rows.push({...row,outputEndFrameExclusive:end})
+          this.frameAudit.pending=null
+        }
         const eligible=this.selectWindow(currentFrame+k)
         if(eligible&&this.cut){
           this.cut=false

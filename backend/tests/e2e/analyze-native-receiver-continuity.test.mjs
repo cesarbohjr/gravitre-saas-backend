@@ -27,3 +27,24 @@ test('rejects mismatched gap and unpaired or stale artifacts',()=>{
  trials[39]=trials[0]
  assert.throws(()=>analyze({sourceSha:sha,synthetic:true,trials},sha),/matched/)
 })
+
+test('exact render audit counts only muted portions of next-bearing rejected windows',()=>{
+ const t=fixture()
+ t.config={frameAudit:true}
+ t.gateSnapshots=[{renderStats:{frameDiscontinuities:0},frameAudit:{truncated:false,renderedThroughFrame:1744,rows:[
+   {phase:'postRelease',generation:2,reason:'mixed',inputStartFrame:1264,inputEndFrameExclusive:1504,
+    outputStartFrame:1504,outputEndFrameExclusive:1744,old:.02,next:.08,admittedMask:0}
+ ]}}]
+ // Keep one matching classifier event for the actual input window.
+ t.gateClassifications=t.gateClassifications.slice(0,1)
+ const actual=attributeTrial(t).frameAudit
+ assert.deepEqual(actual,{observations:1,rejectedNextBearingFrames:240,longestRejectedNextBearingMs:5,
+   exactSuppression:[{startFrame:1504,endFrameExclusive:1744}]})
+ const original=t.gateSnapshots[0].frameAudit.rows.splice(0,1)[0]
+ assert.throws(()=>attributeTrial(t),/Missing completed/)
+ t.gateSnapshots[0].frameAudit.rows.push(original)
+ t.gateSnapshots[0].frameAudit.rows[0].outputEndFrameExclusive+=1
+ assert.throws(()=>attributeTrial(t),/reconcile/)
+ t.gateSnapshots[0].frameAudit.truncated=true
+ assert.throws(()=>attributeTrial(t),/incomplete/)
+})

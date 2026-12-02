@@ -9,7 +9,7 @@ try {
    try{
     await page.goto('http://127.0.0.1:8797/')
     await page.waitForFunction(()=>typeof window.runReference==='function')
-    const result=await page.evaluate(c=>window.runReference(c),{chunkMs:10,targetMs:0,senderClear:true,confirmationFrames:2,receiverGate,worklet:true,preGateTap:true,negativeProbe:true})
+    const result=await page.evaluate(c=>window.runReference(c),{chunkMs:10,targetMs:0,senderClear:true,confirmationFrames:2,receiverGate,frameAudit:receiverGate,worklet:true,preGateTap:true,negativeProbe:true})
     trials.push({repeat,receiverGate,...result})
    }catch(e){trials.push({repeat,receiverGate,error:String(e)})}
    finally{await page.close()}

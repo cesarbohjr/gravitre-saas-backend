@@ -10,6 +10,47 @@ const knownNext = s => s.newEnergy > .015 && s.newEnergy > 2*s.oldEnergy
 const overlap = (lo, hi, start, end) => lo < end && hi > start
 const round = n => Math.round(n * 1000) / 1000
 
+export function summarizeFrameAudit(trial) {
+  if (!trial.config?.frameAudit) return null // Historic artifacts are still replayable.
+  const snapshots = trial.gateSnapshots ?? []
+  const audit = snapshots.at(-1)?.frameAudit
+  if (!audit || audit.truncated !== false || !Array.isArray(audit.rows) || audit.rows.length > 128 ||
+      snapshots.at(-1)?.renderStats?.frameDiscontinuities !== 0 || !Number.isSafeInteger(audit.renderedThroughFrame)) throw Error('Missing or incomplete render audit')
+  const classifications = new Map((trial.gateClassifications ?? []).map(e => [e.frame,e]))
+  if (classifications.size !== (trial.gateClassifications ?? []).length) throw Error('Duplicate classifier frame')
+  const expected = new Set([...classifications.values()].filter(e =>
+    e.generation===2 && e.frame+1+WINDOW<=audit.renderedThroughFrame).map(e=>e.frame))
+  let previousEnd = -1, rejectedNextBearingFrames = 0
+  const exactSuppression = []
+  for (const r of audit.rows) {
+    const classified = classifications.get(r.inputEndFrameExclusive-1)
+    if (![r.inputStartFrame,r.inputEndFrameExclusive,r.outputStartFrame,r.outputEndFrameExclusive].every(Number.isSafeInteger) ||
+        r.inputStartFrame < 0 || r.inputEndFrameExclusive !== r.inputStartFrame+WINDOW ||
+        r.outputStartFrame !== r.inputEndFrameExclusive || r.outputEndFrameExclusive !== r.outputStartFrame+WINDOW ||
+        r.outputStartFrame < previousEnd || !Number.isSafeInteger(r.admittedMask) || r.admittedMask<0 || r.admittedMask>3 ||
+        !classified || classified.reason!==r.reason || classified.phase!==r.phase || classified.generation!==r.generation ||
+        !Number.isFinite(r.old) || !Number.isFinite(r.next) || classified.full?.old!==r.old || classified.full?.next!==r.next ||
+        classified.accepted!==(((r.admittedMask&1)+((r.admittedMask>>1)&1))*WINDOW/2)) {
+      throw Error('Render audit does not reconcile with classifier or contiguous audio frames')
+    }
+    if (!expected.delete(r.inputEndFrameExclusive-1)) throw Error('Unexpected audited output window')
+    previousEnd = r.outputEndFrameExclusive
+    if (r.phase !== 'postRelease' || r.next <= .015 || r.admittedMask === 3) continue
+    const half = WINDOW/2
+    for (let i=0;i<2;i++) if (!(r.admittedMask & (1<<i))) {
+      const startFrame=r.outputStartFrame+i*half, endFrameExclusive=startFrame+half
+      const last=exactSuppression.at(-1)
+      if(last?.endFrameExclusive===startFrame) last.endFrameExclusive=endFrameExclusive
+      else exactSuppression.push({startFrame,endFrameExclusive})
+      rejectedNextBearingFrames+=half
+    }
+  }
+  if (expected.size) throw Error('Missing completed output audit windows')
+  return { observations: audit.rows.length, rejectedNextBearingFrames,
+    longestRejectedNextBearingMs: round(Math.max(0,...exactSuppression.map(r=>r.endFrameExclusive-r.startFrame))/RATE),
+    exactSuppression }
+}
+
 export function attributeTrial(t) {
   if (!Array.isArray(t.samples) || !Array.isArray(t.preGateSamples) ||
       !Array.isArray(t.workletSamples) || !t.preGateSamples.length || !t.workletSamples.length || !Number.isFinite(t.interrupt) ||
@@ -39,6 +80,7 @@ export function attributeTrial(t) {
     preGate: taps(t.preGateSamples,worst.start,worst.end),
     postGate: taps(t.workletSamples,worst.start,worst.end),
     rejectedWindowsNearGap: associated,
+    frameAudit: summarizeFrameAudit(t),
   }
 }
 

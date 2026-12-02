@@ -41,7 +41,7 @@ window.runReference=async(config={})=>{
    // the HTML element must not provide a bypass around the measured output.
    remoteElement.muted=true
    await ctx.audioWorklet.addModule('/reference-gate.js')
-   receiverGate=new AudioWorkletNode(ctx,'reference-generation-gate',{outputChannelCount:[1]})
+   receiverGate=new AudioWorkletNode(ctx,'reference-generation-gate',{outputChannelCount:[1],processorOptions:{frameAudit:config.frameAudit===true}})
    receiverGate.port.onmessage=e=>{if(e.data?.type==='classification')gateClassifications.push(e.data);else if(e.data?.type==='diagnosticSnapshot'){gateSnapshots.push(e.data);gateSnapshotResolve?.()}else gateEvents.push(e.data)}
    remoteSource.connect(receiverGate)
    receiverGate.connect(ctx.destination)
