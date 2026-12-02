@@ -143,7 +143,10 @@ class StrategyPerformanceLedger:
         losses = sum(1 for r in rows if r.get("outcome_polarity") == "loss")
         decided = wins + losses
         latencies = [int(r["latency_ms"]) for r in rows if r.get("latency_ms") is not None]
-        ucb = _ucb_score(wins, losses, max(len(rows), 1))
+        # Neutral rows are retained for audit (including rollbacks), not
+        # evidence for exploring a strategy. Counting them would let a
+        # rolled-back win keep raising the strategy's exploration score.
+        ucb = _ucb_score(wins, losses, max(decided, 1))
         return {
             "strategy_key": strategy_key,
             "sample_size": len(rows),
@@ -172,7 +175,7 @@ class StrategyPerformanceLedger:
             key=lambda item: (
                 item.get("win_rate") is not None,
                 item.get("win_rate") or 0.0,
-                item.get("sample_size") or 0,
+                item.get("decided_samples") or 0,
             ),
             reverse=True,
         )
