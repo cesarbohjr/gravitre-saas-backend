@@ -13,11 +13,18 @@ mkdir -p "$out"; out="$(cd "$out" && pwd)"
 [[ -z "$(ls -A "$out")" ]] || { echo "Evidence directory must be empty"; exit 2; }
 context="$(mktemp -d)"
 trap 'rm -rf "$context"' EXIT
-git -C "$root" archive "$sha" | tar -x -C "$context"
+mkdir "$context/source" "$context/runner"
+git -C "$root" archive "$sha" | tar -x -C "$context/source"
+if ! (cd "$context/source" && sha256sum --check "$runner/requirements-inputs.sha256"); then
+    echo "Target requirements differ from the acceptance lock inputs" >&2
+    exit 2
+fi
+cp "$runner/requirements-linux-amd64.lock" "$context/runner/"
 # Do not import local untracked files, host environment variables or credentials.
 # Docker build only uses committed sources and the reviewed runner definition.
 tag="gravitre-acceptance:${sha:0:12}-$(date +%s)-$$"
-docker build --file "$runner/Dockerfile" --tag "$tag" "$context"
+docker build --platform linux/amd64 --file "$runner/Dockerfile" --tag "$tag" "$context"
 docker image inspect "$tag" --format '{{.Id}}' > "$out/image-id.txt"
-sha256sum "$runner/Dockerfile" "$runner/entrypoint.py" > "$out/runner-sha256.txt"
+(cd "$runner" && sha256sum Dockerfile run.sh entrypoint.py requirements-inputs.sha256 requirements-linux-amd64.lock) \
+    > "$out/runner-sha256.txt"
 docker run --rm --network none --mount "type=bind,src=$runner/entrypoint.py,dst=/opt/acceptance/entrypoint.py,readonly" --mount "type=bind,src=$out,dst=/evidence" "$tag" "$suite" --source-sha "$sha"

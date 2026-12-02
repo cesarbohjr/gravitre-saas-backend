@@ -93,9 +93,17 @@ Voice branch published at `a2bb7b69a8946a06a8c34071460c70cf781e7665` using an ex
 
 Independent verification on the identical published source tree `4b4cc4eb7e1e77653887da552aff9f334086e00e`: 6 Voice pipeline cases, 28 governance cases and 44 shared objective and routing cases passed, with zero skips. [Voice repair evidence](gravitre-voice-acceptance-repair-20261202.json) records the test and published source identities and output digests. Broader hosted Voice lanes and physical/provider audio remain open.
 
+### M1 independent runner dependency lock — 2026-12-02 UTC
+
+The accepted runner candidate pins its Linux amd64 Python base by digest and one SHA-256-verified distribution per Python package. A clean installation of 224 distributions passed `pip check`. The runner checks the source archive's requirement files against the lock inputs and records the lock hash with its evidence. The input guard accepted matching requirements and rejected missing inputs before image build. Debian package resolution still varies across builds. Docker image build and container execution remain open.
+
+[Locked environment acceptance evidence](gravitre-runner-lock-evidence-20261202.json) records independent passes on the separate committed Core, Voice and Nexus source trees with the same locked dependencies. Core compiler `--check` found 12 lanes, 96 sources and 125 jobs. Core passed 27 compiler and routing unit tests, 14 joined lineage cases and 5 real recovery cases. Voice passed 6 pipeline and 28 governance cases. Nexus passed 6 PostgreSQL learning and 13 provenance cases. The runs used private loopback-only namespaces and disposable PostgreSQL and Redis.
+
+No hosted push or PR run was returned for the current Core checkpoint or repaired Voice head at observation. The independent comprehensive Core backend attempt exposed a loopback fixture incompatibility. A focused reproduction confirmed `test_atomic_approval_revocation_and_replay` hardcodes a Unix socket on restart even when the shared fixture is configured for TCP. Other comprehensive pytest failures require triage. No comprehensive QA01 pass, common-baseline pass or M1 certification is recorded.
+
 ## Next eligible engineering work
 
-Refresh the hosted Voice checks on the repaired head and obtain comprehensive QA01 on the current Core runtime candidate. Core engineering retains Docker build and immutable dependency resolution. When the shared CI prerequisites pass, integrate the verified Voice and Nexus changes with Core's security resolution and rerun all three acceptance tracks on the common baseline. M1 remains open.
+Core engineering owns comprehensive QA01 and consistent shared PostgreSQL test transport, plus building the locked Docker image. Voice engineering owns refreshed hosted coverage and physical/provider audio acceptance. When these shared CI prerequisites pass, integrate verified Voice and Nexus changes with Core and execute all three tracks on one source tree. M1 remains open. The governing documents currently provide downstream requirements without an explicit M2 or M3 checklist.
 
 ## Status vocabulary
 NOT STARTED / IMPLEMENTED / CI PENDING / CI FAILED / TARGETED PASS / INTEGRATED PASS / LIVE NOT RUN / CERTIFIED. A documentation commit is not runtime certification; a synthetic test does not establish live results. No production promotion until all applicable gates pass and owner approval is recorded.
