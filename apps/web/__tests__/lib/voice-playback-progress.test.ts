@@ -176,14 +176,18 @@ describe("worklet player playedSeconds", () => {
   it("restarts at a flush and ignores progress from the previous epoch", () => {
     const { ctx, emit, posted } = fakeWorkletEnv()
     const player = createWorkletPcmPlayer(ctx)
-    player.enqueue(new Int16Array(24000), 24000)
+    player.enqueue(new Int16Array(24000), 24000, 7)
     emit({ type: "progress", epoch: 0, played: 24000, frame: 0 })
     player.flush()
-    expect(posted).toContainEqual({ type: "flush", epoch: 1 })
+    expect(posted).toContainEqual({ type: "flush", epoch: 1, cancelledThrough: 7 })
     expect(player.playedSeconds()).toBe(0)
     emit({ type: "progress", epoch: 0, played: 48000, frame: 0 }) // stale
     expect(player.playedSeconds()).toBe(0)
-    player.enqueue(new Int16Array(24000), 24000)
+    const postsAfterFlush = posted.length
+    player.enqueue(new Int16Array(24000), 24000, 7)
+    expect(posted).toHaveLength(postsAfterFlush)
+    player.enqueue(new Int16Array(24000), 24000, 8)
+    expect(posted.at(-1)).toMatchObject({ type: "pcm", epoch: 1, replyId: 8 })
     emit({ type: "progress", epoch: 1, played: 4800, frame: 0 })
     expect(player.playedSeconds()).toBeCloseTo(0.1, 5)
   })
