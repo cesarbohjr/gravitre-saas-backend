@@ -345,11 +345,18 @@ jobs:
           '
         if-no-files-found: warn
     - name: Provision FFmpeg for bounded media decoder tests
-      timeout-minutes: 7
-      run: "set -euo pipefail\nif ! command -v ffmpeg >/dev/null 2>&1; then\n  sudo env DEBIAN_FRONTEND=noninteractive timeout\
-        \ 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update -y -q\n  sudo env DEBIAN_FRONTEND=noninteractive\
-        \ timeout 240s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y -q --no-install-recommends ffmpeg\n\
-        fi\n"
+      timeout-minutes: 24
+      run: |
+        set -euo pipefail
+        if ! command -v ffmpeg >/dev/null 2>&1; then
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -y -q
+          for attempt in 1 2; do
+            if sudo env DEBIAN_FRONTEND=noninteractive timeout 600s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y -q --no-install-recommends ffmpeg; then break; fi
+            if [ "$attempt" = 2 ]; then exit 1; fi
+            sleep 5
+          done
+        fi
+        command -v ffmpeg
     - name: Verify bounded media decoder
       timeout-minutes: 1
       run: 'set -euo pipefail
