@@ -51,7 +51,7 @@ jobs:
       - name: V2 governed brain and side-effect acceptance
         working-directory: backend
         run: |
-          python -m pytest -q tests/services/test_speculative_brain_side_effects.py tests/services/test_speculative_execution.py tests/services/pipecat_voice/test_provider_turn_adoption.py --junitxml=../evidence/voice-objective/voice-v2-governance.xml
+          python -m pytest -p tests.offline_network -q tests/services/test_speculative_brain_side_effects.py tests/services/test_speculative_execution.py tests/services/pipecat_voice/test_provider_turn_adoption.py --junitxml=../evidence/voice-objective/voice-v2-governance.xml
           python -c "import xml.etree.ElementTree as E; s=E.parse('../evidence/voice-objective/voice-v2-governance.xml').findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)>0 and all(int(x.get(k,0))==0 for x in s for k in ('skipped','failures','errors'))"
       - uses: actions/upload-artifact@v4
         if: always()

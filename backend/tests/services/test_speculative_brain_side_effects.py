@@ -98,6 +98,12 @@ async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None, *, query
     from app.services.response_composer import ComposerPacked as Packed
     from app.operators.stream_events import AssistantStreamEvent
 
+    from app.services.schema_param_extractor import extract_action_args
+
+    async def fixture_extract_args(*args, **kwargs):
+        kwargs["use_model"] = False
+        return await extract_action_args(*args, **kwargs)
+
     intel = _intelligence()
     if adversary is not None:
         original_stream = intel.react_engine.run_streaming
@@ -153,6 +159,8 @@ async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None, *, query
         patch("app.services.mcp_client_service.get_mcp_client_service") as mcp_svc,
         patch("app.services.risk_approval_evaluator.assert_org_not_blocked"),
         patch("app.operators.agent_intelligence.compose_reply_events", AsyncMock(return_value=packed)),
+        patch("app.services.schema_param_extractor.extract_action_args", fixture_extract_args),
+        patch("app.services.ai_guardrails._moderation_flagged", AsyncMock(return_value=False)),
         patch_agent_streaming_dialogue_pipeline(),
     ):
         mcp_svc.return_value.get_enabled_tools_for_org = AsyncMock(return_value=[])

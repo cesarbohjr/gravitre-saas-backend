@@ -1,0 +1,10 @@
+{
+  "name": "gravitre-native-voice-fixtures",
+  "private": true,
+  "devDependencies": {
+    "@pipecat-ai/client-js": "1.18.0",
+    "@pipecat-ai/small-webrtc-transport": "1.11.4",
+    "esbuild": "0.25.12",
+    "playwright": "1.61.1"
+  }
+}
