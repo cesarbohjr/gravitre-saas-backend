@@ -84,7 +84,8 @@ test.describe("Voice duplex browser pipeline", () => {
         captureCtx: await harness.getAttribute("data-capture-ctx-state"),
       })
       const explain = (what: string) => async (err: unknown) => {
-        throw new Error(`${what}. Harness state: ${JSON.stringify(await snapshot())}\n${err instanceof Error ? err.message : String(err)}`)
+        const server = await (await request.get(`${wsBase}/harness/state`)).json()
+        throw new Error(`${what}. Harness state: ${JSON.stringify(await snapshot())}\nDispatch: ${JSON.stringify(server.dispatch_events ?? [])}\n${err instanceof Error ? err.message : String(err)}`)
       }
 
       await expect
@@ -137,11 +138,23 @@ test.describe("Voice duplex browser pipeline", () => {
       const conversationId = after.seeded_conversation_id as string
       await expect(harness).toHaveAttribute("data-conversation-id", conversationId)
       expect(after.pcm_bytes_in).toBeGreaterThan(0)
+      expect(after.live_acoustic_analysis_calls).toBe(0)
+      expect(after.live_acoustic_observation).toMatchObject({ enabled: false, max_seconds: 0, learning_eligible: false, reason: "retired_from_live_pipeline" })
       expect(after.llm_queries.length).toBeGreaterThan(before.llm_queries.length)
+      const stages = (after.dispatch_events as Array<{stage: string; provisional?: boolean}> )
+      expect(stages.filter(e => e.stage === "context_received" && !e.provisional)).toHaveLength(1)
+      expect(stages.filter(e => e.stage === "context_accepted")).toHaveLength(1)
+      expect(stages.filter(e => e.stage === "final_forwarded")).toHaveLength(1)
+      expect(stages.filter(e => e.stage === "stop_forwarded")).toHaveLength(1)
+      expect(after.prompt_calls).toBeGreaterThan(before.prompt_calls ?? 0)
+      expect(after.guard_passes).toBeGreaterThan(before.guard_passes ?? 0)
       expect(after.durable_history_seen.at(-1)).toEqual([
         "Remember that Acme is the priority account.",
         "Noted, Acme is the priority.",
       ])
+      const state = after.conversation_task_states.find((row: {id: string}) => row.id === conversationId)?.task_state
+      expect(state?.recent_user_messages).toContain("which account is our priority this quarter")
+      expect(state?.task_revision).toBeGreaterThan(0)
       const persisted = (after.conversation_messages as Array<{ conversation_id: string; role: string; content: string }>)
         .filter((row) => row.conversation_id === conversationId)
         .map((row) => [row.role, row.content])
@@ -152,5 +165,277 @@ test.describe("Voice duplex browser pipeline", () => {
         ]),
       )
     })
+  })
+})
+
+
+test.describe("isolated live candidate browser journey", () => {
+  test.use({ bypassCSP: true })
+  test("live provider: browser PCM interruption and recovery", async ({ page,context,request }) => {
+    test.skip(process.env.VOICE_BROWSER_LIVE_PROVIDER !== "1", "Explicit isolated provider run only")
+    const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+    const health = await (await request.get(base+"/health")).json()
+    expect(health.mode).toBe("live")
+    await context.grantPermissions(["microphone"])
+    await page.goto("/e2e/voice-duplex?transport=pipecat&ws="+encodeURIComponent(base))
+    const h = page.getByTestId("voice-duplex-harness")
+    await expect(h).toHaveAttribute("data-ready","true")
+    await page.getByTestId("voice-duplex-start").click()
+    await expect(h).toHaveAttribute("data-session-ready","true")
+    await page.getByTestId("acoustic-capture-start").click()
+    await expect.poll(async()=>Number(await h.getAttribute("data-pcm-bytes"))).toBeGreaterThan(0)
+    await expect.poll(async()=>Number(await h.getAttribute("data-latest-audio-reply")),{timeout:40000}).toBeGreaterThan(0)
+    const old = Number(await h.getAttribute("data-latest-audio-reply"))
+    await page.getByTestId("voice-duplex-interrupt").click()
+    await expect.poll(async()=>Number(await h.getAttribute("data-interrupted-reply"))).toBeGreaterThanOrEqual(old)
+    await page.evaluate(()=>window.__voiceDuplexHarness?.submitFinal("please give me the recovery status"))
+    await expect.poll(async()=>Number(await h.getAttribute("data-latest-audio-reply")),{timeout:40000}).toBeGreaterThan(old)
+    await expect(h).toHaveAttribute("data-assistant-text","The recovery response is ready. Thank you for waiting.",{timeout:40000})
+    await expect(h).toHaveAttribute("data-ws-open","true")
+    await expect(h).toHaveAttribute("data-stale-audio-frames","0")
+    // Allow the short recovery reply to drain before stopping the local capture.
+    await expect(h).toHaveAttribute("data-presence","listening",{timeout:40000})
+    await page.getByTestId("acoustic-capture-stop").click()
+    const manifestLink = page.getByRole("link",{name:"Save timing manifest"})
+    await expect(manifestLink).toBeVisible()
+    const manifest = await manifestLink.evaluate(async el=>await (await fetch((el as HTMLAnchorElement).href)).json())
+    expect(manifest.limits.observations_truncated).toBe(false)
+    const observations = manifest.observations as Array<{event:string;monotonic_ms:number;reply_id?:number}>
+    const interrupt = observations.find(e=>e.event==="server_interrupted" && e.reply_id===old)
+    expect(interrupt).toBeDefined()
+    expect(observations.some(e=>e.event==="playback_started" && e.monotonic_ms<interrupt!.monotonic_ms)).toBe(true)
+    expect(observations.some(e=>e.event==="playback_started" && e.monotonic_ms>interrupt!.monotonic_ms)).toBe(true)
+    const state = await (await request.get(base+"/harness/state")).json()
+    expect(state.provider_mode).toBe("live")
+    expect(state.candidate_id).toBe(process.env.VOICE_BROWSER_CANDIDATE_ID)
+    expect(state.candidate_model).toBe(process.env.VOICE_BROWSER_MODEL)
+    expect(state.llm_queries).toContain("please give me the recovery status")
+    await test.info().attach("live-browser-timing",{body:JSON.stringify({source_sha:process.env.GITHUB_SHA,candidate_id:state.candidate_id,model:state.candidate_model,manifest}),contentType:"application/json"})
+  })
+})
+
+
+// Isolate receiver protocol and real WebAudio from synthetic upstream TTS.
+// Playwright intercepts the WebSocket; no provider or production endpoint is used.
+test.describe("strict generation browser acceptance", () => {
+  test.use({ bypassCSP: true })
+  for (const fallback of [false, true]) {
+    test(`strict generation recovery and reconnect (${fallback ? "buffer-source" : "worklet"})`, async ({ page, context }) => {
+      await context.grantPermissions(["microphone"])
+      await page.addInitScript(({ fallback }) => {
+        const w = window as any
+        w.__generationPlayback = { worklet: [], buffers: [], starts: 0 }
+        const Native = window.AudioWorkletNode
+        if (fallback) {
+          w.AudioWorkletNode = class extends Native {
+            constructor(ctx: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+              if (name === "gravitre-pcm-player") throw new Error("forced acceptance fallback")
+              super(ctx, name, options)
+            }
+          }
+        } else {
+          w.AudioWorkletNode = class extends Native {
+            constructor(ctx: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+              super(ctx, name, options)
+              if (name === "gravitre-pcm-player") {
+                const original = this.port.postMessage.bind(this.port)
+                this.port.postMessage = ((msg: any, ...args: any[]) => {
+                  w.__generationPlayback.worklet.push({ type: msg.type, replyId: msg.replyId, epoch: msg.epoch })
+                  return (original as any)(msg, ...args)
+                }) as typeof this.port.postMessage
+              }
+            }
+          }
+        }
+        const start = AudioBufferSourceNode.prototype.start
+        AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
+          if (this.buffer) {
+            const samples = this.buffer.getChannelData(0)
+            // unlockVoicePlayback primes the graph with one silent sample.
+            // Exclude precisely that known control buffer, not arbitrary PCM.
+            if (!(samples.length === 1 && samples[0] === 0 && this.buffer.sampleRate === 22050)) {
+              w.__generationPlayback.buffers.push(samples[Math.floor(samples.length / 2)])
+            }
+          }
+          return start.apply(this, args)
+        }
+      }, { fallback })
+      const sockets: import("@playwright/test").WebSocketRoute[] = []
+      await page.routeWebSocket(/\/api\/voice\/pipecat\/ws/, socket => { sockets.push(socket) })
+      const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+      await page.goto("/e2e/voice-duplex?transport=pipecat&ws=" + encodeURIComponent(base))
+      const h = page.getByTestId("voice-duplex-harness")
+      const toggle = page.getByTestId("voice-duplex-start")
+      await expect(h).toHaveAttribute("data-ready", "true")
+      await toggle.click()
+      await expect.poll(() => sockets.length).toBe(1)
+      const ready = (s: import("@playwright/test").WebSocketRoute) => s.send(JSON.stringify({type:"session.ready",strict_audio_generation:true}))
+      const audio = (s: import("@playwright/test").WebSocketRoute, reply_id: number | undefined, value: number) => {
+        const pcm = Buffer.alloc(4800)
+        for(let i=0;i<pcm.length;i+=2) pcm.writeInt16LE(value,i)
+        s.send(JSON.stringify({type:"audio",reply_id,pcm16_b64:pcm.toString("base64"),sample_rate:24000,num_channels:1}))
+      }
+      const cut = (s: import("@playwright/test").WebSocketRoute, reply_id:number) => s.send(JSON.stringify({type:"speech.interrupted",reply_id}))
+      const accepted = () => page.evaluate(fallback => {
+        const m = (window as any).__generationPlayback
+        return fallback ? m.buffers.length : m.worklet.filter((x:any)=>x.type==="pcm").length
+      },fallback)
+      const initial = await accepted()
+      audio(sockets[0],1,8192)
+      ready(sockets[0])
+      await expect(h).toHaveAttribute("data-session-ready","true")
+      expect(await accepted()).toBe(initial)
+      audio(sockets[0],1,8192)
+      await expect.poll(accepted).toBeGreaterThan(initial)
+      for (const id of [1,2,3]) {
+        await page.evaluate(async()=>await window.__voiceDuplexHarness?.suspendOutput?.())
+        await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.outputState?.())).toBe("suspended")
+        const before = await accepted()
+        audio(sockets[0],id,8192)
+        cut(sockets[0],id)
+        audio(sockets[0],id,8192)
+        audio(sockets[0],undefined,8192)
+        audio(sockets[0],id+1,-8192)
+        await expect(h).toHaveAttribute("data-interrupted-reply",String(id))
+        await expect(h).toHaveAttribute("data-latest-audio-reply",String(id+1))
+        expect(await accepted()).toBe(before)
+        await page.evaluate(async()=>await window.__voiceDuplexHarness?.resumeOutput?.())
+        await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.outputState?.())).toBe("running")
+        await expect.poll(accepted).toBeGreaterThan(before)
+        expect(await accepted()).toBe(before+1)
+        if (fallback) {
+          const last = await page.evaluate(() => (window as any).__generationPlayback.buffers.at(-1))
+          expect(last).toBeLessThan(-0.1)
+        } else {
+          const last = await page.evaluate(() => (window as any).__generationPlayback.worklet.filter((x:any)=>x.type==="pcm").at(-1))
+          expect(last.replyId).toBe(id+1)
+        }
+      }
+      const beforeReconnect = await accepted()
+      await toggle.click()
+      await expect(h).toHaveAttribute("data-active","false")
+      await toggle.click()
+      await expect.poll(()=>sockets.length).toBe(2)
+      ready(sockets[1])
+      audio(sockets[1],1,-8192)
+      await expect.poll(accepted).toBeGreaterThan(beforeReconnect)
+      const beforeDowngrade = await accepted()
+      sockets[1].send(JSON.stringify({type:"session.ready",strict_audio_generation:false}))
+      audio(sockets[1],2,8192)
+      // Send a second ready to prove the fault is latched.
+      ready(sockets[1])
+      audio(sockets[1],99,8192)
+      await expect(h).toHaveAttribute("data-latest-audio-reply","99")
+      expect(await accepted()).toBe(beforeDowngrade)
+    })
+  }
+})
+
+
+test.describe("canonical PCM recovery over real WebSocket", () => {
+  test.use({ bypassCSP: true })
+  test("missing original PCM, duplicate recovery and late context fencing", async ({ page, request }) => {
+    test.skip(process.env.VOICE_BROWSER_LIVE_PROVIDER === "1", "Synthetic fault injection only")
+    const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+    await page.goto("/e2e/voice-duplex")
+    const before = await (await request.get(base + "/harness/state")).json()
+    const result = await page.evaluate(async (base) => {
+      const url = new URL("/api/voice/pipecat/ws?recovery_fault=1", base)
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+      const ws = new WebSocket(url)
+      const messages: any[] = []
+      let completion: any
+      const wait = async (predicate: () => boolean, label: string) => {
+        const deadline = Date.now() + 20000
+        while (!predicate()) {
+          if (Date.now() >= deadline) throw new Error(label + ": " + JSON.stringify(messages.map(m => m.type)))
+          await new Promise(resolve => setTimeout(resolve, 25))
+        }
+      }
+      ws.onmessage = event => messages.push(JSON.parse(event.data))
+      try {
+        await wait(() => messages.some(m => m.type === "session.ready" && m.strict_audio_generation), "strict ready")
+        // Feed the same deterministic PCM-triggered Flux path as the browser guard.
+        const pcm = btoa(String.fromCharCode(...new Uint8Array(8000)))
+        for (let i = 0; i < 4; i++) {
+          ws.send(JSON.stringify({type:"audio", pcm16_b64:pcm, sample_rate:16000, num_channels:1}))
+          await new Promise(resolve => setTimeout(resolve, 60))
+        }
+        await wait(() => !!messages.find(m => m.type === "assistant_turn.complete"), "completion")
+        completion = messages.find(m => m.type === "assistant_turn.complete")
+        if (!Number.isInteger(completion.reply_id) || !completion.connection_token) throw new Error("missing generation identity")
+        const originalAudio = messages.filter(m => m.type === "audio").length
+        const beforeRecovery = await (await fetch(new URL("/harness/state", base))).json()
+        const invocationIds = (beforeRecovery.cognitive_invocations ?? []).map((row: any) => row.invocation_id)
+        const beforeRows = beforeRecovery.conversation_messages
+          .filter((row: any) => row.conversation_id === beforeRecovery.seeded_conversation_id)
+          .map((row: any) => row.id).sort()
+        const payload = JSON.stringify({type:"reply.recover", reply_id:completion.reply_id, connection_token:completion.connection_token})
+        // The urgent completion may precede the downstream settlement fence.
+        // Bounded duplicate requests exercise both early refusal and atomic reservation.
+        const deadline = Date.now() + 12000
+        while (!messages.some(m => m.type === "audio") && Date.now() < deadline) {
+          ws.send(payload)
+          ws.send(payload)
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        await wait(() => messages.some(m => m.type === "audio"), "recovered PCM")
+        ws.send(JSON.stringify({type:"interrupt"}))
+        const isAck = (m: any) => m.type === "speech.interrupted" && m.reply_id === completion.reply_id
+        await wait(() => messages.some(isAck), "authoritative cancellation acknowledgement")
+        const ackIndex = messages.findIndex(isAck)
+        // The test-only provider sends an additional identifiable PCM frame
+        // after the server's cancellation fence, even if its generator stopped.
+        let postCancelInjected = false
+        const cancelDeadline = Date.now() + 10000
+        while (Date.now() < cancelDeadline) {
+          const state = await (await fetch(new URL("/harness/state", base))).json()
+          if (state.recovery_post_cancel_injected === 1 && state.recovery_cancelled_reply === completion.reply_id) {
+            postCancelInjected = true
+            break
+          }
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        if (!postCancelInjected) throw new Error("post-cancel provider fault was not exercised")
+        await new Promise(resolve => setTimeout(resolve, 600))
+        const afterRecovery = await (await fetch(new URL("/harness/state", base))).json()
+        const afterIds = (afterRecovery.cognitive_invocations ?? []).map((row: any) => row.invocation_id)
+        const afterRows = afterRecovery.conversation_messages
+          .filter((row: any) => row.conversation_id === beforeRecovery.seeded_conversation_id)
+          .map((row: any) => row.id).sort()
+        const audio = messages.filter(m => m.type === "audio")
+        return {invocationIds, afterIds, beforeRows, afterRows,
+          initialInvocations: (beforeRecovery.cognitive_invocations ?? []),
+          originalAudio, count:audio.length, identities:audio.map(m=>m.reply_id), replyId:completion.reply_id,
+          late:audio.some(m=>atob(m.pcm16_b64).includes(String.fromCharCode(127).repeat(32))),
+          postCancelMarker:audio.some(m=>atob(m.pcm16_b64).includes(String.fromCharCode(85).repeat(32))),
+          postAckAudio:messages.slice(ackIndex + 1).filter(m=>m.type==="audio" && m.reply_id===completion.reply_id).length,
+          completions:messages.filter(m=>m.type==="assistant_turn.complete").length}
+      } finally { ws.close() }
+    }, base)
+    expect(result.originalAudio).toBe(0)
+    expect(result.count).toBeGreaterThan(0)
+    expect(result.identities.every(id => id === result.replyId)).toBe(true)
+    expect(result.late).toBe(false)
+    expect(result.postCancelMarker).toBe(false)
+    expect(result.postAckAudio).toBe(0)
+    expect(result.completions).toBe(1)
+    const after = await (await request.get(base + "/harness/state")).json()
+    expect(after.recovery_original_calls).toBeGreaterThan(0)
+    expect(after.recovery_synthesis_calls).toBe(1)
+    expect(after.recovery_late_frames).toBeGreaterThan(0)
+    expect(after.recovery_cancelled_reply).toBe(result.replyId)
+    expect(after.recovery_post_cancel_injected).toBe(1)
+    expect(result.afterIds).toEqual(result.invocationIds)
+    expect(result.afterRows).toEqual(result.beforeRows)
+    const initial = result.initialInvocations.slice((before.cognitive_invocations ?? []).length)
+    expect(initial.length).toBeGreaterThan(0)
+    expect(initial.filter((row: any) => !row.speculative).length).toBeLessThanOrEqual(1)
+    const accepted = after.dispatch_events.filter((row: any) => row.stage === "context_accepted")
+    expect(accepted).toHaveLength(1)
+    expect((after.cognitive_invocations ?? []).map((row: any) => row.invocation_id)).toEqual(result.afterIds)
+    const rows = after.conversation_messages.filter((row: any) => row.conversation_id === after.seeded_conversation_id)
+    expect(rows.filter((row: any) => row.role === "assistant")).toHaveLength(2)
+    expect(rows.filter((row: any) => row.role === "user")).toHaveLength(2)
   })
 })

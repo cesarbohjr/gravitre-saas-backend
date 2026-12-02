@@ -805,7 +805,10 @@ class SpeculativeGenerationCoordinator:
     former can be adopted by the latter.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, require_committed_provider_turn: bool = False) -> None:
+        self.require_committed_provider_turn = require_committed_provider_turn
+        self._provider_turn = None
+        self._committed_provider_turn = None
         self._run: SpeculativeGenerationRun | None = None
         self.stats = SpeculativeStats()
         self._revision = 0
@@ -821,6 +824,22 @@ class SpeculativeGenerationCoordinator:
     @property
     def pending_run(self) -> SpeculativeGenerationRun | None:
         return self._run
+
+    def begin_provider_candidate(self, identity) -> None:
+        if identity != self._provider_turn:
+            self.invalidate_provider_candidate()
+            self._provider_turn = identity
+
+    def invalidate_provider_candidate(self) -> None:
+        self.cancel()
+        self._provider_turn = None
+        self._committed_provider_turn = None
+
+    def commit_provider_candidate(self, identity) -> None:
+        if identity is None or identity != self._provider_turn:
+            self.invalidate_provider_candidate()
+            return
+        self._committed_provider_turn = identity
 
     # -- revisions -------------------------------------------------------------
     def note_transcript(self, text: str) -> RequestRevision:
@@ -911,6 +930,17 @@ class SpeculativeGenerationCoordinator:
         """
         run = self._run
         self._run = None
+        if self.require_committed_provider_turn:
+            authorized = self._provider_turn is not None and self._committed_provider_turn == self._provider_turn
+            self._provider_turn = None
+            self._committed_provider_turn = None
+            if not authorized:
+                if run is not None:
+                    run.cancel()
+                self.last_reject_reason = "provider_turn_uncommitted"
+                return None
+            strict = True
+            prefix_max_extra_words = 0
         self.last_reject_reason = None
         self.last_revision_delta = None
         if run is None or run.consumed:

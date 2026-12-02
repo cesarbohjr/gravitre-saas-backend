@@ -14,6 +14,8 @@ from app.services.outcome_learning_service import (
     classify_outcome_layer,
 )
 
+from app.services.nexus_outcome_provenance import MEASURED_EVENTS, verified_business_outcome, business_evidence_key
+
 logger = get_logger(__name__)
 
 
@@ -37,7 +39,7 @@ def bias_from_outcomes(
     try:
         rows = (
             client.table("intelligence_outcome_events")
-            .select("outcome_event, entity_type, entity_id, confidence_score, recommendation_id, created_at")
+            .select("*")
             .eq("org_id", org_id)
             .order("created_at", desc=True)
             .limit(25)
@@ -50,20 +52,25 @@ def bias_from_outcomes(
         return {"bias_notes": bias_notes, "weight_delta": weight_delta}
 
     needle = (query or "").strip().lower()
-    return bias_notes_from_event_rows(rows, needle)
+    return bias_notes_from_event_rows(rows, needle, client=client, org_id=org_id)
 
 
-def bias_notes_from_event_rows(rows: list[Any], query: str = "") -> dict[str, Any]:
+def bias_notes_from_event_rows(rows: list[Any], query: str = "", *, client: Any = None, org_id: str = "") -> dict[str, Any]:
     """PLAN bias from already-fetched outcome rows. TOOL_SUCCESS never injects."""
     bias_notes: list[str] = []
     weight_delta = 0.0
     needle = (query or "").strip().lower()
     positive = 0
     negative = 0
+    seen = set()
     for row in rows:
         if not isinstance(row, dict):
             continue
         event = str(row.get("outcome_event") or "")
+        if org_id and row.get("org_id") != org_id:
+            continue
+        if event in MEASURED_EVENTS and not verified_business_outcome(client, org_id, row):
+            continue
         if event in TOOL_SUCCESS_EVENTS:
             continue
         layer = classify_outcome_layer(event)
@@ -75,6 +82,11 @@ def bias_notes_from_event_rows(rows: list[Any], query: str = "") -> dict[str, An
                     or bool(entity and re.search(r"(?<!\w)" + re.escape(entity.lower()) + r"(?!\w)", needle)))
         if not relevant:
             continue
+        if event in MEASURED_EVENTS:
+            key = business_evidence_key(row)
+            if not key or key in seen:
+                continue
+            seen.add(key)
         bias_notes.append(note)
         if event in POSITIVE_EVENTS or event in {"business_metric_improved"}:
             positive += 1
@@ -87,16 +99,6 @@ def bias_notes_from_event_rows(rows: list[Any], query: str = "") -> dict[str, An
 
     if needle and not bias_notes:
         return {"bias_notes": [], "weight_delta": 0.0}
-
-    if not bias_notes and any(
-        classify_outcome_layer(str(row.get("outcome_event") or "")) in {"business_outcomes", "decisions"}
-        for row in rows
-        if isinstance(row, dict)
-    ):
-        bias_notes.append(
-            f"Org has recent measured outcomes "
-            f"({positive} positive-leaning, {negative} negative-leaning)."
-        )
 
     if positive or negative:
         weight_delta = round((positive - negative) / max(positive + negative, 1) * 0.1, 4)
@@ -121,7 +123,7 @@ async def record_closed_loop(
     domain_context: dict[str, Any] | None = None,
     retrieval_effectiveness: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Wrap OutcomeLearningService.record_recommendation_outcome (best-effort)."""
+    """Report success only after the canonical outcome ledger insert succeeds."""
     active = settings or get_settings()
     try:
         from app.services.outcome_learning_service import get_outcome_learning_service
@@ -141,6 +143,7 @@ async def record_closed_loop(
             strategy_key=strategy_key,
             domain_context=domain_context,
             retrieval_effectiveness=retrieval_effectiveness,
+            strict=True,
         )
         return {"ok": True, "recommendation_id": recommendation_id, "outcome_event": outcome_event}
     except Exception as exc:  # noqa: BLE001

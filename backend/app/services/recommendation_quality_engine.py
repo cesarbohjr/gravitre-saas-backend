@@ -9,6 +9,7 @@ from uuid import uuid4
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.services.outcome_learning_service import get_outcome_learning_service
+from app.services.nexus_outcome_provenance import verified_play_result, recommendation_learning_id
 
 logger = get_logger(__name__)
 
@@ -165,7 +166,7 @@ class RecommendationQualityEngine:
 
         rows = (
             client.table("intelligence_outcome_events")
-            .select("id, metadata")
+            .select("*")
             .eq("org_id", org_id)
             .eq("workflow_run_id", run_id)
             .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
@@ -178,11 +179,12 @@ class RecommendationQualityEngine:
         for row in rows:
             meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             event = _PLAY_RESULT_LEARNING_EVENTS.get(str(meta.get("verification_state") or ""))
-            key = str(play_key or meta.get("play_key") or "").strip()
-            if event is None or meta.get("verified") is not True or not key or not row.get("id"):
+            key = str(meta.get("play_key") or "").strip()
+            if (event is None or not key or (play_key and play_key != key)
+                    or row.get("workflow_run_id") != run_id or not verified_play_result(row, org_id, event)):
                 counts["not_verified"] += 1
                 continue
-            learning_id = str(uuid.uuid5(_LEARNING_ID_NAMESPACE, f"play_result:{row['id']}"))
+            learning_id = recommendation_learning_id(str(row["id"]))
             existing = (
                 client.table("intelligence_outcome_events")
                 .select("id")
@@ -202,6 +204,9 @@ class RecommendationQualityEngine:
                 event,
                 department=department,
                 task_type="play_business_result",
+                before_value=row.get("before_value"),
+                after_value=row.get("after_value"),
+                measured_at=row.get("measured_at"),
                 metadata={"source_play_result_id": str(row["id"]), "workflow_run_id": run_id},
                 outcome_id=learning_id,
                 client=client,

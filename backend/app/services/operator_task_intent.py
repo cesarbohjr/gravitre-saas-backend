@@ -63,6 +63,11 @@ def looks_like_operator_task(message: str) -> bool:
     text = (message or "").strip()
     if not text:
         return False
+    # Business objectives must use the same reasoning path on every surface.
+    from app.services.objective_capability_composer import looks_like_objective
+
+    if looks_like_objective(text):
+        return True
     try:
         from app.services.connector_status_reply_service import parse_connector_status_question
 

@@ -183,8 +183,8 @@ def test_outcome_bias_ignores_tool_success() -> None:
     bias = bias_from_outcomes(client, "org-1", "pipeline", SimpleNamespace())
     notes = " ".join(bias["bias_notes"])
     assert "connector_action_executed" not in notes
-    assert "business_metric_improved" in notes
-    assert bias["weight_delta"] > 0
+    assert "business_metric_improved" not in notes
+    assert bias["weight_delta"] == 0
 
 
 def test_availability_row_carries_internal_scorecard() -> None:

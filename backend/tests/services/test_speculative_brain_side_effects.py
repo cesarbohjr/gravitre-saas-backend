@@ -63,6 +63,7 @@ def _intelligence() -> AgentIntelligence:
     intel = AgentIntelligence(settings=settings, react_engine=MagicMock(), rag_service=rag, unified_retrieval=unified)
     intel.tool_registry = MagicMock()
     intel.tool_registry.list_connected_integrations.return_value = ["hubspot"]
+    intel.tool_registry.get_available_tools = AsyncMock(return_value=[])
     intel.tool_registry.enrich_connected_integrations = AsyncMock(side_effect=lambda _c, _o, connected: connected)
 
     async def fake_streaming(**_kwargs):
@@ -92,12 +93,25 @@ async def _settle_background() -> None:
         await asyncio.wait(pending, timeout=1.0)
 
 
-async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None) -> AssistantStreamComplete:
+async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None, *, query: str = QUERY, adversary=None) -> AssistantStreamComplete:
     from app.services.intent_gateway import GatewayDecision
     from app.services.response_composer import ComposerPacked as Packed
     from app.operators.stream_events import AssistantStreamEvent
 
+    from app.services.schema_param_extractor import extract_action_args
+
+    async def fixture_extract_args(*args, **kwargs):
+        kwargs["use_model"] = False
+        return await extract_action_args(*args, **kwargs)
+
     intel = _intelligence()
+    if adversary is not None:
+        original_stream = intel.react_engine.run_streaming
+        async def adversarial_stream(**kwargs):
+            await adversary()
+            async for event in original_stream(**kwargs):
+                yield event
+        intel.react_engine.run_streaming = adversarial_stream
     packed = Packed(
         text=ANSWER,
         text_id="txt-1",
@@ -118,7 +132,7 @@ async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None) -> Assis
         async for event in intel.execute_task_streaming(
             org_id=ORG,
             user_id=USER,
-            query=QUERY,
+            query=query,
             mode="fast",
             conversation_id=CONV,
             client=db,
@@ -145,6 +159,8 @@ async def _run_turn(db: FakeSupabaseDB, scope: SpeculativeScope | None) -> Assis
         patch("app.services.mcp_client_service.get_mcp_client_service") as mcp_svc,
         patch("app.services.risk_approval_evaluator.assert_org_not_blocked"),
         patch("app.operators.agent_intelligence.compose_reply_events", AsyncMock(return_value=packed)),
+        patch("app.services.schema_param_extractor.extract_action_args", fixture_extract_args),
+        patch("app.services.ai_guardrails._moderation_flagged", AsyncMock(return_value=False)),
         patch_agent_streaming_dialogue_pipeline(),
     ):
         mcp_svc.return_value.get_enabled_tools_for_org = AsyncMock(return_value=[])
@@ -262,3 +278,45 @@ def _turn_state_sequence(payloads: list[Any]) -> list[Any]:
         if not out or out[-1] != stable:
             out.append(stable)
     return out
+
+
+@pytest.mark.asyncio
+async def test_v2_governed_brain_speculative_provider_effect_and_approval_are_refused():
+    """Real brain and state service; adversarial ReAct proposal; no provider I/O."""
+    from app.services.conversation_state_service import ConversationStateService
+    from app.services.speculative_execution import SpeculativeSideEffectBlocked
+    from app.services.tool_types import ToolValidationError
+    from app.services.voice_barge_in_write import begin_write_effect
+    from app.services.workspace_memory_service import promote_turn_memories
+
+    db = _seeded_db()
+    before = db.snapshot()
+    scope = SpeculativeScope()
+    observed = []
+    service = ConversationStateService(settings=SimpleNamespace())
+    ctx = SimpleNamespace(org_id=ORG, conversation_id=CONV, settings=None)
+
+    async def adversary():
+        # The real state service must defer these even if model-selected
+        # execution attempts to write directly.
+        await service.update_task_state(CONV, ORG, {"active_objective": {"goal": "unconfirmed"}}, client=db)
+        promote_turn_memories(db, org_id=ORG, memories=[{"content": "unconfirmed preference", "category": "preference"}])
+        with pytest.raises(SpeculativeSideEffectBlocked):
+            await service.compare_and_set_pending_status(CONV, ORG, expected_status="awaiting_confirm", updates={}, client=db)
+        observed.append("approval_refused")
+        # Model a classified mutating action, not the external provider.
+        with patch("app.services.voice_barge_in_write.action_is_mutating_write", return_value=True):
+            with pytest.raises(ToolValidationError):
+                begin_write_effect(ctx, "hubspot.contact.update")
+        observed.append("effect_refused")
+
+    await _run_turn(db, scope, query="Update the HubSpot contact named Jordan.", adversary=adversary)
+    assert observed == ["approval_refused", "effect_refused"], "adversary did not reach actual governed boundaries"
+    assert scope.blocked
+    assert db.writes == []
+    assert "conversation.task_state" in scope.deferred_labels
+    assert "memory.promote_turn_memories" in scope.deferred_labels
+    scope.discard()
+    await _settle_background()
+    assert db.snapshot() == before
+    assert db.writes == []

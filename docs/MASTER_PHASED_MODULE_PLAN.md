@@ -1379,3 +1379,24 @@ The following are **not** included in this plan because SYSTEM.md does not expli
 | **Components** | Cards, tables, simple charts (existing stack) |
 | **Filters** | 7d / 30d / 90d |
 | **Acceptance** | Dashboard renders; empty org handled gracefully |
+
+
+---
+
+## NEXUS-LEARN-001 — Proprietary intelligence utilization and verified learning (proposed; not yet accepted)
+
+**Purpose:** Nexus is Gravitre's proprietary *learning* intelligence system, not merely a connector, router, or inference façade. Existing and future eligible capabilities must contribute to decisions **and** to a governed, measurable learning cycle. This is a requirement, not a statement that production learning has been certified.
+
+**Required sequence (do not omit learning):**
+
+1. **Recall and establish context:** Within tenant, consent, retention and freshness constraints, retrieve relevant current evidence and prior work, decisions, corrections, actions, and verified outcomes.
+2. **Determine applicability:** Via the canonical Nexus intelligence path, identify all relevant, enabled, authorized, data-ready capabilities (graph, memory, retrieval, contextual, sentiment, causal, temporal, relational, adaptive, predictive, model catalog and future capabilities). Record eligibility, gating, skip/fallback reasons, model/version and evidence provenance. Do not run every model indiscriminately.
+3. **Invoke and influence:** Invoke applicable capabilities and prove that their results actually influence Nexus's reasoning, recommendations, planning or confidence. Registration, connection, routing, dashboards, and invocation counts alone do not pass.
+4. **Execute under Core governance:** For external effects, preserve Core approvals, permission checks, idempotency, cancellation, revocation and tenant isolation. Nexus cannot bypass Core or auto-approve writes.
+5. **Observe and independently verify:** Link durable action and provider readback to actual business outcomes. Distinguish tool/API success from business success, correlation from causation, and synthetic observations from customer evidence.
+6. **Learn from actions and outcomes:** Route eligible positive and negative outcomes, human corrections and feedback into the correct tenant-scoped learning mechanism. Persist and version the resulting strategy preference, ranking, memory, calibration, model update or training candidate; validate quality and protect against poisoning, drift and unapproved promotion. Non-learning components must contribute signals to an appropriate learner rather than pretend to update weights.
+7. **Reuse and prove improvement:** On later applicable work, demonstrate retrieval and use of the updated state, changed decision behavior and measured quality improvement or safe correction. Preserve traceable attribution and support replay, rollback and audit.
+
+**Acceptance matrix per capability:** registered → eligible → invoked → decision-influencing → action/outcome linked → independently verified outcome → eligible learning update → later decision influenced → measured improvement/correction. Mark each step PASS, FAIL, BLOCKED or NOT APPLICABLE with reproducible evidence; explicitly test negative outcomes, corrections, no-data paths, feature flags, model artifacts, tenant boundaries, replay and approval revocation.
+
+**Boundaries:** Federated learning, neural RL and world models remain gated or disabled until separately approved prerequisites are met. No blanket model activation, autonomous training/promotion or cross-tenant learning. Preserve existing Core/DEC-012 acceptance sequence: document this requirement on an isolated branch, review separately, and do not merge or activate runtime behavior as part of this documentation change.

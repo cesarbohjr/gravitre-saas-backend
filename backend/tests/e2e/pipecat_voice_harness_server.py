@@ -14,6 +14,8 @@ What is replaced, and why:
   browser capture reaches the server.
 - ElevenLabs TTS → ``ToneTTS``, which synthesizes an audible tone per sentence.
 - The reasoning model → a scripted ``execute_task_streaming``.
+- Canonical prompt and external guardrail/embedding I/O → deterministic fixtures.
+  The cognitive bridge still runs its preparation and output gate.
 - Supabase → ``FakeSupabase`` (filters honoured), so persistence is observable.
 - Auth, org resolution and the production router are not exercised; the
   socket is accepted without a token check.
@@ -23,8 +25,10 @@ Run from ``backend/``: ``python -m tests.e2e.pipecat_voice_harness_server --port
 from __future__ import annotations
 
 import argparse
+import asyncio
 import math
 import os
+import re
 import struct
 import uuid
 from typing import Any, AsyncGenerator
@@ -67,6 +71,10 @@ ORG_ID = "00000000-0000-4000-8000-0000000000a1"
 USER_ID = "00000000-0000-4000-8000-0000000000c3"
 USER_UTTERANCE = "which account is our priority this quarter"
 ASSISTANT_REPLY = "Acme is the priority account this quarter. Northwind comes next."
+RECOVERY_QUERY = "please give me the recovery status"
+RECOVERY_REPLY = "The recovery response is ready. Thank you for waiting."
+LIVE_REPLY = ASSISTANT_REPLY + " We can review the current account priorities and discuss the next steps." * 5
+LIVE_MODE = os.getenv("VOICE_BROWSER_LIVE_PROVIDER") == "1"
 # 16 kHz mono int16: 32000 bytes per second of captured audio.
 START_AFTER_BYTES = 8_000
 FINAL_AFTER_BYTES = 24_000
@@ -109,7 +117,11 @@ class ScriptedFluxSTT(FrameProcessor):
 class ToneTTS(TTSService):
     """Synthesizes an audible 330 Hz tone, 40 ms per word."""
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, *, recovery_fault: bool = False, **kwargs: Any) -> None:
+        self.recovery_fault = recovery_fault
+        self.recovery_context: str | None = None
+        self.original_contexts: set[str] = set()
+        self.session = None
         from pipecat.services.settings import TTSSettings
 
         super().__init__(
@@ -120,14 +132,31 @@ class ToneTTS(TTSService):
         )
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
+        if self.recovery_fault:
+            if not self.session.recovery_attempted:
+                self.original_contexts.add(context_id)
+                STATE["recovery_original_calls"] += 1
+                return
+            STATE["recovery_synthesis_calls"] += 1
+            self.recovery_context = context_id
+            # Inject provider-late PCM under its original immutable context,
+            # after recovery is reserved. It must never reach the socket.
+            for old in self.original_contexts:
+                await self.push_frame(TTSAudioRawFrame(b"\\x7f\\x7f" * 240, 24000, 1, context_id=old))
+                STATE["recovery_late_frames"] += 1
+            self.original_contexts.clear()
         rate = self.sample_rate or 24000
         samples = max(1, len(text.split())) * rate // 25
+        if self.recovery_fault:
+            samples = max(samples, rate * 3)
         pcm = b"".join(
             struct.pack("<h", int(6000 * math.sin(2 * math.pi * 330 * i / rate))) for i in range(samples)
         )
         await self.stop_ttfb_metrics()
         chunk = rate // 10 * 2
         for offset in range(0, len(pcm), chunk):
+            if self.recovery_fault:
+                await asyncio.sleep(0.08)
             yield TTSAudioRawFrame(pcm[offset : offset + chunk], rate, 1, context_id=context_id)
 
 
@@ -135,14 +164,25 @@ class ScriptedIntelligence:
     """Stands in for the reasoning model; records what the voice path sent it."""
 
     async def execute_task_streaming(self, **kwargs: Any):
+        from app.services.speculative_execution import current_scope, is_speculative
+
+        scope = current_scope()
+        STATE.setdefault("cognitive_invocations", []).append({
+            "invocation_id": str(uuid.uuid4()),
+            "speculative": is_speculative(),
+            "scope_present": scope is not None,
+            "conversation_id": str(kwargs.get("conversation_id") or ""),
+        })
         STATE["llm_queries"].append(kwargs.get("query"))
         STATE["durable_history_seen"].append(
             [m.get("content") for m in (kwargs.get("conversation_history") or [])]
         )
-        for word in ASSISTANT_REPLY.split(" "):
+        query = str(kwargs.get("query") or "").lower()
+        reply = RECOVERY_REPLY if LIVE_MODE and RECOVERY_QUERY in query else (LIVE_REPLY if LIVE_MODE else ASSISTANT_REPLY)
+        for word in reply.split(" "):
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": word + " "})
         yield AssistantStreamComplete(
-            full_content=ASSISTANT_REPLY,
+            full_content=reply,
             tool_results=[],
             react_result=None,
             model="harness",
@@ -154,9 +194,50 @@ def _install_fakes() -> None:
     import app.operators.agent_intelligence as agent_intelligence
     import app.routers.assistant as assistant_router
     import app.workflows.repository as repository
-    from app.services import chat_turn_cancel_service
+    from app.services import chat_turn_cancel_service, shared_turn_preparation, conversation_state_service
+    from app.services import unified_turn_tool_retrieval
+    from app.rag import tool_retrieval_embedding
+    from app.services.pipecat_voice import speculative_prefetch
+    from app.services import voice_acoustic_signal
+
+    # Only the harness replaces dependency boundaries. Keep the real bridge,
+    # speculative coordinator, guard sequencing, history and persistence.
+    def synthetic_prompt(*args: Any, **kwargs: Any) -> str:
+        STATE["prompt_calls"] = STATE.get("prompt_calls", 0) + 1
+        return "Answer the caller using the seeded conversation context."
+
+    async def synthetic_guard(*args: Any, **kwargs: Any) -> None:
+        STATE["guard_calls"] = STATE.get("guard_calls", 0) + 1
+        await asyncio.sleep(0)
+        STATE["guard_passes"] = STATE.get("guard_passes", 0) + 1
+
+    def synthetic_query_embedding(*args: Any, **kwargs: Any):
+        STATE["embedding_calls"] = STATE.get("embedding_calls", 0) + 1
+        return [1.0, 0.0], {}
+
+    def synthetic_document_warm(*args: Any, **kwargs: Any) -> int:
+        STATE["document_warm_calls"] = STATE.get("document_warm_calls", 0) + 1
+        return 0
+
+    def synthetic_knowledge_warm(*args: Any, **kwargs: Any) -> None:
+        STATE["knowledge_warm_calls"] = STATE.get("knowledge_warm_calls", 0) + 1
+
+    # Count any unexpected acoustic scheduling at the real pipeline boundary.
+    # Keep the isolated harness free of background analysis and audit writes.
+    def unexpected_acoustic_analysis(**kwargs: Any) -> None:
+        STATE["live_acoustic_analysis_calls"] = STATE.get("live_acoustic_analysis_calls", 0) + 1
+
+    STATE["live_acoustic_analysis_calls"] = 0
+    voice_acoustic_signal.schedule_acoustic_analysis = unexpected_acoustic_analysis
+    shared_turn_preparation.build_turn_system_prompt = synthetic_prompt
+    shared_turn_preparation.enforce_turn_guardrails = synthetic_guard
+    tool_retrieval_embedding.embed_tool_retrieval_query_timed = synthetic_query_embedding
+    unified_turn_tool_retrieval.warm_tool_document_embeddings = synthetic_document_warm
+    speculative_prefetch._warm_knowledge_blocking = synthetic_knowledge_warm
 
     repository.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
+    # This module captures the factory at import time, before repository is patched.
+    conversation_state_service.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
     assistant_router.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
     assistant_router._remember_completed_turn = lambda **_kwargs: None  # type: ignore[assignment]
     chat_turn_cancel_service.get_redis_client = lambda _settings=None: None  # type: ignore[assignment]
@@ -175,19 +256,25 @@ def _seed() -> str:
 
 
 def build_app() -> FastAPI:
+    if LIVE_MODE and (not os.getenv("VOICE_BROWSER_ACCEPTANCE_KEY") or not re.fullmatch(r"[A-Za-z0-9]{16,64}", os.getenv("VOICE_BROWSER_CANDIDATE_ID","")) or os.getenv("VOICE_BROWSER_MODEL") not in {"eleven_v3","eleven_flash_v2_5"}):
+        raise RuntimeError("Invalid isolated browser provider configuration")
     _install_fakes()
     app = FastAPI()
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"ok": "true"}
+        return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic"}
 
     @app.get("/harness/state")
     async def state() -> dict[str, Any]:
         return {
             **STATE,
             "seeded_conversation_id": STATE.get("seeded_conversation_id"),
+            "conversation_task_states": [
+                {"id": row.get("id"), "task_state": row.get("task_state")}
+                for row in DB.tables.get("conversations", [])
+            ],
             "conversation_messages": [
                 {k: row.get(k) for k in ("id", "conversation_id", "role", "content")}
                 for row in DB.tables.get("conversation_messages", [])
@@ -203,10 +290,28 @@ def build_app() -> FastAPI:
         from app.services.pipecat_voice.stt_factory import STT_FLUX
 
         await websocket.accept()
+        recovery_fault = not LIVE_MODE and websocket.query_params.get("recovery_fault") == "1"
+        if recovery_fault:
+            STATE.update(recovery_original_calls=0, recovery_synthesis_calls=0, recovery_late_frames=0,
+                         recovery_cancelled_reply=None, recovery_post_cancel_injected=0)
+        tts = ToneTTS(sample_rate=24000, recovery_fault=recovery_fault)
+        if LIVE_MODE:
+            from app.services.pipecat_voice.tts_factory import build_live_tts_service
+            tts = build_live_tts_service(api_key=os.environ["VOICE_BROWSER_ACCEPTANCE_KEY"],
+                voice_id=os.environ["VOICE_BROWSER_CANDIDATE_ID"], model=os.environ["VOICE_BROWSER_MODEL"], sample_rate=24000)
+            STATE["provider_mode"] = "live"
+            STATE["candidate_id"] = os.environ["VOICE_BROWSER_CANDIDATE_ID"]
+            STATE["candidate_model"] = os.environ["VOICE_BROWSER_MODEL"]
         # Each socket resumes its own freshly seeded conversation, so durable
         # history and persistence can be asserted per session.
         conversation_id = websocket.query_params.get("conversation_id") or _seed()
         STATE["seeded_conversation_id"] = conversation_id
+        STATE["dispatch_events"] = []
+        def record_dispatch(stage: str, meta: dict[str, Any]) -> None:
+            row = {"stage": stage, **meta}
+            STATE["dispatch_events"].append(row)
+            print(f"voice_dispatch {row}", flush=True)
+
         task, _meta = build_pipecat_voice_task(
             websocket=websocket,
             settings=get_settings(),
@@ -215,9 +320,33 @@ def build_app() -> FastAPI:
             conversation_id=conversation_id,
             stt_service=ScriptedFluxSTT(),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
-            tts_service=ToneTTS(sample_rate=24000),
+            tts_service=tts,
+            strict_injected_tts_generation=recovery_fault,
+            dispatch_diagnostic_sink=record_dispatch,
         )
-        await PipelineRunner(handle_sigint=False).run(task)
+        if recovery_fault:
+            tts.session = task.gravitre_voice_session
+        STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
+        async def probe_cancelled_recovery() -> None:
+            # Inject a deliberately late provider frame AFTER the authoritative
+            # cancellation fence, independent of SDK generator cancellation.
+            while True:
+                rid = tts.session.reply_id
+                if tts.recovery_context and tts.session.cancelled_through_reply_id >= rid:
+                    STATE["recovery_cancelled_reply"] = rid
+                    await tts.push_frame(TTSAudioRawFrame(
+                        b"\\x55\\x55" * 240, 24000, 1, context_id=tts.recovery_context))
+                    STATE["recovery_post_cancel_injected"] += 1
+                    return
+                await asyncio.sleep(0.01)
+
+        probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
+        try:
+            await PipelineRunner(handle_sigint=False).run(task)
+        finally:
+            if probe is not None:
+                probe.cancel()
+                await asyncio.gather(probe, return_exceptions=True)
 
     return app
 

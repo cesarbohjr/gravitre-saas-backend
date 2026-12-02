@@ -1504,7 +1504,7 @@ async def test_dec012_agent_write_to_durable_outcome(
                 return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
                     content="" if calls else "Finished the fixture task.", tool_calls=calls), finish_reason="stop")])
             monkeypatch.setattr(engine, "_chat_with_tools", AsyncMock(side_effect=[reply([call]), reply([])]))
-            return await intelligence.execute_task(
+            return await original_execute(
                 org_id=ORG, actor_id=USER, agent=agent_row, task="Create the fixture contact",
                 run_id=run_id, task_id=run_id, environment_name="synthetic", client=client,
                 parameters={"include_task_history": False, "knowledge_assignments": []}, max_iterations=2,
@@ -1527,7 +1527,24 @@ async def test_dec012_agent_write_to_durable_outcome(
         monkeypatch.setattr(agent_jobs, "_notify_swarm_job_finished", AsyncMock())
         monkeypatch.setattr("app.services.approval_record_service.maybe_create_agent_job_approval", lambda *a: None)
         if approval_status == "approved":
-            assert await agent_jobs._process_job_id(settings, job["id"])
+            notify = agent_jobs._notify_operator_job_finished
+
+            async def verify_replay_then_finish(*notify_args):
+                replay = await execute_agent()
+                assert replay.outcome_verified
+                assert replay.tool_calls[0]["result"]["verification"]["resource_id"] == "1"
+                assert receiver.writes == 1
+                changed = {**args, "email": "different@example.invalid",
+                           "properties": {"email": "different@example.invalid"}}
+                rejected = await execute_agent(changed)
+                assert rejected.tool_calls[0]["result"]["error_code"] == "approval_scope_args_mismatch"
+                assert not rejected.outcome_verified
+                assert receiver.writes == 1
+                assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "1"
+                await notify(*notify_args)
+
+            with patch.object(agent_jobs, "_notify_operator_job_finished", verify_replay_then_finish):
+                assert await agent_jobs._process_job_id(settings, job["id"])
             job = agent_jobs.get_job(client, ORG, job["id"])
             assert job["status"] == "completed" and job["attempts"] == 1
             worker_result = job["result"]
@@ -1567,17 +1584,10 @@ async def test_dec012_agent_write_to_durable_outcome(
         for table in ("notifications", "intelligence_outcome_events"):
             assert pg.value(f"SELECT count(*) FROM public.{table}") == "1"
 
-        replay = await execute_agent()
-        assert replay.outcome_verified
-        assert replay.tool_calls[0]["result"]["verification"]["resource_id"] == "1"
+        terminal_retry = await execute_agent()
+        assert not terminal_retry.outcome_verified
+        assert terminal_retry.tool_calls[0]["result"]["error_code"] == "canvas_write_authority_blocked"
         assert receiver.writes == 1
-        changed = {**args, "email": "different@example.invalid",
-                   "properties": {"email": "different@example.invalid"}}
-        rejected = await execute_agent(changed)
-        assert rejected.tool_calls[0]["result"]["error_code"] == "approval_scope_args_mismatch"
-        assert not rejected.outcome_verified
-        assert receiver.writes == 1
-        assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "1"
         # Separate threads and database connections exercise the completion replay race.
         def complete_again():
             asyncio.run(agent_jobs._notify_operator_job_finished(settings, PgRepositoryClient(pg), job, worker_result))
@@ -1611,3 +1621,56 @@ async def test_dec012_agent_write_to_durable_outcome(
         for table in ("notifications", "intelligence_outcome_events"):
             assert pg.value(f"SELECT count(*) FROM public.{table}") == "1"
         assert pg.value("SELECT count(*) FROM public.domain_event_outbox WHERE status='delivered'") == "1"
+
+
+@pytest.mark.asyncio
+async def test_spoken_revenue_objective_reaches_real_composer(intelligence, monkeypatch):
+    """Exercise streaming and the real kernel/composer; external model output is scripted."""
+    from app.outcome_packs.memory_store import MemoryStore
+    from app.services.cognitive_turn_kernel import CognitiveTurnKernel
+    from app.services.operator_task_intent import resolve_voice_session_intelligence_mode
+    query = "I want to increase sales by 15% this month. Analyze my business, identify the best opportunities and determine what actions we should take."
+    store = MemoryStore()
+    monkeypatch.setattr("app.middleware.entitlements.get_supabase_client", lambda *_: store)
+    monkeypatch.setattr(
+        "app.services.model_router.ModelRouter.complete",
+        AsyncMock(return_value=SimpleNamespace(parsed={}, content="{}")),
+    )
+    monkeypatch.setattr(
+        "app.services.conversation_state_service.ConversationStateService._client",
+        lambda _self, client=None: store if client is None else client,
+    )
+    kernel = CognitiveTurnKernel(intelligence.settings)
+    kernel._recall = AsyncMock(return_value={})
+    kernel._persist_trace = AsyncMock()
+    real_run = kernel.run_pre_act
+    observed = []
+    async def capture(request):
+        ctx = await real_run(request)
+        observed.append((request, ctx))
+        return ctx
+    kernel.run_pre_act = capture
+    async def fake_streaming(**kwargs):
+        yield SimpleNamespace(kind="done", react_result=ReActResult(status=ReActStatus.COMPLETED, answer="Review the proposed growth plan before execution."))
+    intelligence.react_engine.run_streaming = fake_streaming
+    with (
+        patch("app.services.cognitive_turn_kernel.get_cognitive_turn_kernel", return_value=kernel),
+        patch("app.capabilities.registry.connected_vendors", return_value={"hubspot"}),
+        patch("app.services.capability_availability.web_research_available", return_value=False),
+        patch("app.services.cognitive_knowledge_layer.merge", AsyncMock(return_value={"prompt_section": ""})),
+        patch("app.services.mcp_client_service.get_mcp_client_service") as mcp,
+        patch("app.services.risk_approval_evaluator.assert_org_not_blocked"),
+        patch("app.operators.agent_intelligence.compose_reply_events", AsyncMock(return_value=_packed_reply("Review the proposed growth plan before execution.", "objective-test", "plan"))),
+        patch_agent_streaming_dialogue_pipeline(),
+    ):
+        mcp.return_value.get_enabled_tools_for_org = AsyncMock(return_value=[])
+        events = [event async for event in intelligence.execute_task_streaming(
+            org_id="org-1", user_id="user-1", query=query, mode=resolve_voice_session_intelligence_mode(query),
+            conversation_id="conv-revenue", client=store, spoken_mode=True,
+        )]
+    assert observed, "streaming bypassed the kernel"
+    request, ctx = observed[0]
+    assert request.spoken_mode and request.reasoning_depth == "full"
+    assert ctx.plan["objective"]["contract"]["target"]["requested"] == 15
+    assert ctx.plan["objective"]["plan"]["capabilityLedger"]
+    assert any(isinstance(e, AssistantStreamComplete) for e in events)

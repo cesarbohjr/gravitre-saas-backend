@@ -25,6 +25,12 @@ const require = createRequire(import.meta.url)
 const args = process.argv.slice(2)
 const outPath = args.includes("--out") ? args[args.indexOf("--out") + 1] : null
 const quick = args.includes("--quick")
+const enforce = args.includes("--enforce")
+const compare = args.includes("--compare-policies")
+const shardSeed = process.env.VOICE_COMPARISON_SEED === undefined ? null : Number(process.env.VOICE_COMPARISON_SEED)
+if (shardSeed !== null && (!compare || ![1, 2, 3].includes(shardSeed))) throw new Error("Invalid comparison seed shard")
+if (compare && (enforce || process.env.SCENARIO_FILTER)) throw new Error("Paired comparison must run unfiltered, independently of standing gate")
+if (enforce && process.env.SCENARIO_FILTER) throw new Error("Enforced matrix cannot be filtered")
 
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "@playwright/test")
 function loadEsbuild() {
@@ -91,7 +97,8 @@ function maxSignalStep(rate) {
 /** About -46 dBFS: a step into or out of silence larger than this is audible. */
 const HARD_EDGE = 0.005
 
-function analyse({ samples, sampleRate, flushFrame }) {
+function analyse({ samples, sampleRate, firstPushFrame, flushFrame, secondPushFrame, arrivals }) {
+  if (!Number.isInteger(flushFrame) || !Number.isInteger(secondPushFrame) || flushFrame <= 0 || secondPushFrame <= flushFrame || secondPushFrame >= samples.length || samples.some(v => !Number.isFinite(v))) throw new Error("Invalid captured audio or clock bounds")
   const x = Float32Array.from(samples)
   const thr = 2 * maxSignalStep(sampleRate)
   const nz = (v) => Math.abs(v) > 1e-5
@@ -103,15 +110,19 @@ function analyse({ samples, sampleRate, flushFrame }) {
   }
   let last = -1
   for (let i = x.length - 1; i >= 0; i--) if (nz(x[i])) { last = i; break }
-  const r1Start = firstFrom(0)
+  if (!Number.isInteger(firstPushFrame) || firstPushFrame < 0 || firstPushFrame >= flushFrame) throw new Error("Invalid first push boundary")
+  const r1Start = firstFrom(firstPushFrame)
   const flushGuard = Math.round(0.35 * sampleRate)
-  const r2Start = firstFrom(flushFrame + flushGuard)
+  const r2Start = firstFrom(secondPushFrame)
+  let lastResidual = flushFrame - 1
+  for (let i = flushFrame; i < secondPushFrame; i++) if (Math.abs(x[i]) > HARD_EDGE) lastResidual = i
+  const residualMs = Math.max(0, lastResidual - flushFrame + 1) * 1000 / sampleRate
   const windows = [
     ["reply1", r1Start, flushFrame - Math.round(0.02 * sampleRate)],
     ["reply2", r2Start, last],
   ]
   const minGap = Math.round(0.001 * sampleRate)
-  const res = { threshold: thr }
+  const res = { threshold: thr, residualMs, firstStartupMs: r1Start < 0 ? null : (r1Start-firstPushFrame)*1000/sampleRate, secondStartupMs: r2Start < 0 ? null : (r2Start-secondPushFrame)*1000/sampleRate, secondReplySpanMs: r2Start < 0 ? 0 : (last - r2Start + 1) * 1000 / sampleRate }
   let jumpsTotal = 0
   let hardEdgesTotal = 0
   let gapsTotal = 0
@@ -165,6 +176,32 @@ function analyse({ samples, sampleRate, flushFrame }) {
   }
   res.flush = { jumps: flushJumps, maxJump: +flushMax.toFixed(4) }
   res.totals = { jumps: jumpsTotal + flushJumps, hardGapEdges: hardEdgesTotal, gaps: gapsTotal, gapMs: +gapMsTotal.toFixed(1) }
+  // Optimistic supply-only counterfactual, not a DSP simulation. Actual
+  // main-thread arrival frames include scheduling jitter; worklet dispatch
+  // and FIR lookahead can only reduce the available reserve further.
+  // Compare a constant minimum rate from audible onset, which bounds what
+  // a causal controller constrained to that rate could possibly save.
+  if (!Array.isArray(arrivals) || arrivals.length === 0) throw Error("Missing packet arrival evidence")
+  const startFrames = [r1Start, r2Start]
+  res.rateFeasibility = [0, 1].map(reply => {
+    const packets = arrivals.filter(a => a.reply === reply)
+    if (!packets.length || packets.some((a,i) => !Number.isSafeInteger(a.frame) || a.frame < 0 || !Number.isSafeInteger(a.byteLength) || a.byteLength <= 0 || (i && a.frame < packets[i-1].frame))) throw Error("Invalid packet arrival evidence")
+    const start = startFrames[reply]
+    const end = reply === 0 ? flushFrame : last
+    const bounds = [1, .99, .97, .95].map(rate => {
+      let bytes = 0, maxDeficitFrames = 0
+      for (const a of packets) {
+        if (a.frame > end) break
+        if (start >= 0 && a.frame > start) {
+          const supplied = Math.floor(bytes / 2) * sampleRate / 24000
+          maxDeficitFrames = Math.max(maxDeficitFrames, (a.frame-start)*rate-supplied)
+        }
+        bytes += a.byteLength
+      }
+      return { rate, maxSupplyDeficitMs: maxDeficitFrames * 1000 / sampleRate }
+    })
+    return { reply, audibleStartFrame: start, packetCount: packets.length, bounds }
+  })
   return res
 }
 
@@ -174,23 +211,60 @@ for (const pacing of [2, 1])
   for (const ctxRate of [48000, 44100])
     for (const oddSplit of [false, true])
       for (const seed of seeds)
-        for (const impl of ["before", "after"])
+        for (const impl of enforce ? ["after"] : ["before", "after"])
           matrix.push({ impl, ctxRate, seed, oddSplit, pacing, replyS: 6, flushAtS: 3.2, secondReplyDelayS: 0.4, secondReplyS: 2.5, jitterMaxMs: 300 })
 
+if (compare) {
+  matrix.length = 0
+  for (const pacing of [1, 2])
+    for (const ctxRate of [44100, 48000])
+      for (const oddSplit of [false, true])
+        for (const seed of (shardSeed === null ? [1, 2, 3] : [shardSeed]))
+          for (const jitterProfile of ["clean", "uniform", "burst"])
+            // Rotate policy order deterministically to reduce systematic runner bias.
+            for (const policy of ["baseline", "fixed", "adaptive"].map((_, i, a) => a[(i + seed) % a.length]))
+              matrix.push({ impl: "after", policy, jitterProfile, pacing, ctxRate, oddSplit, seed, replyS: 6, flushAtS: 3.2, secondReplyDelayS: 0.4, secondReplyS: 2.5, jitterMaxMs: 300 })
+}
 const results = []
-const label = (sc) => `${sc.impl} x${sc.pacing} ${sc.ctxRate} ${sc.oddSplit ? "odd" : "even"} seed=${sc.seed}`
+const label = (sc) => `${sc.impl} x${sc.pacing} ${sc.ctxRate} ${sc.oddSplit ? "odd" : "even"} seed=${sc.seed} policy=${sc.policy ?? "default"} jitter=${sc.jitterProfile ?? "uniform"}`
 const filter = process.env.SCENARIO_FILTER ? new RegExp(process.env.SCENARIO_FILTER) : null
 for (const sc of matrix) {
   if (filter && !filter.test(label(sc))) continue
   const raw = await page.evaluate((s) => window.runScenario(s), sc)
   const metrics = analyse(raw)
-  results.push({ scenario: sc, playerKind: raw.playerKind, recordedS: +(raw.samples.length / raw.sampleRate).toFixed(2), metrics })
+  results.push({ scenario: sc, playerKind: raw.playerKind, recordedS: +(raw.samples.length / raw.sampleRate).toFixed(2), metrics, arrivals: raw.arrivals })
   console.log(
-    `${sc.impl.padEnd(6)} x${sc.pacing} ${sc.ctxRate} ${sc.oddSplit ? "odd " : "even"} seed=${sc.seed} [${raw.playerKind}]`,
+    `${label(sc)} [${results.length}/${matrix.length}] [${raw.playerKind}]`,
     `jumps=${metrics.totals.jumps} hardGapEdges=${metrics.totals.hardGapEdges} gaps=${metrics.totals.gaps} gapMs=${metrics.totals.gapMs}`,
-    `flushJumps=${metrics.flush.jumps} flushMax=${metrics.flush.maxJump}`,
+    `flushJumps=${metrics.flush.jumps} flushMax=${metrics.flush.maxJump} startupMs=${metrics.firstStartupMs}/${metrics.secondStartupMs} replyGapMs=${metrics.reply1.gapMs}/${metrics.reply2.gapMs}`,
   )
 }
 await browser.close()
 server.close()
-if (outPath) await writeFile(outPath, JSON.stringify({ synthetic: true, generatedAt: new Date().toISOString(), results }, null, 2))
+const violations = []
+if (enforce || compare) {
+  for (const { scenario, playerKind, metrics } of results) {
+    const fail = (reason) => violations.push({ scenario, reason })
+    if (playerKind !== "worklet") fail("expected AudioWorklet player")
+    if (metrics.reply1.missing || metrics.reply2.missing) fail("missing audible reply")
+    if (metrics.totals.jumps !== 0) fail("waveform discontinuity")
+    if (metrics.totals.hardGapEdges !== 0) fail("hard silence edge")
+    if (metrics.totals.gapMs > 20) fail("synthetic in-reply silence exceeds 20 ms")
+    if (metrics.flush.jumps !== 0) fail("interruption discontinuity")
+    if (metrics.residualMs > 50) fail("old reply audible more than 50 ms after flush")
+    if (metrics.secondReplySpanMs < scenario.secondReplyS * 1000 - 50) fail("second reply truncated")
+  }
+  if (results.length !== matrix.length || !results.length) violations.push({ reason: "incomplete matrix" })
+}
+const comparison = compare ? Object.fromEntries(["baseline", "fixed", "adaptive"].map(policy => {
+  const rows = results.filter(r => r.scenario.policy === policy)
+  const startup = rows.flatMap(r => [r.metrics.firstStartupMs, r.metrics.secondStartupMs]).filter(Number.isFinite).sort((a,b) => a-b)
+  const percentile = p => startup.length ? startup[Math.ceil(startup.length*p)-1] : null
+  const failures = violations.filter(v => v.scenario?.policy === policy)
+  return [policy, { scenarios: rows.length, p50StartupMs: percentile(.5), p95StartupMs: percentile(.95), failedScenarios: new Set(failures.map(v => JSON.stringify(v.scenario))).size, totalGapMs: rows.reduce((s,r) => s+r.metrics.totals.gapMs,0), maxResidualMs: Math.max(0,...rows.map(r=>r.metrics.residualMs)) }]
+})) : null
+if (outPath) await writeFile(outPath, JSON.stringify({ synthetic: true, enforced: enforce, comparison, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null, shardSeed, violations, generatedAt: new Date().toISOString(), results }, null, 2))
+if (violations.length && !compare) {
+  console.error(JSON.stringify(violations))
+  process.exitCode = 1
+}

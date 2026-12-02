@@ -1,0 +1,142 @@
+"""Nexus measured-outcome provenance and tenant isolation."""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from app.services.nexus_outcome_provenance import recommendation_learning_id, verified_business_outcome
+from app.services.cognitive_outcome_loop import bias_from_outcomes
+from app.services.outcome_learning_service import OutcomeLearningService
+from app.services.learning_signal_aggregator import LearningSignalAggregator
+
+
+class Ledger:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def table(self, name):
+        assert name == "intelligence_outcome_events"
+        return Query(self.rows)
+
+
+class Query:
+    def __init__(self, rows):
+        self.rows = rows
+        self.filters = {}
+
+    def select(self, fields):
+        return self
+
+    def eq(self, key, value):
+        self.filters[key] = value
+        return self
+
+    def order(self, *args, **kwargs):
+        return self
+
+    def limit(self, count):
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=[row for row in self.rows if all(
+            row.get(key) == value for key, value in self.filters.items()
+        )])
+
+
+def source(org="org-a", source_id="s1", success=True):
+    return {
+        "id": source_id, "org_id": org, "outcome_event": "play_business_result",
+        "entity_type": "account", "entity_id": "account-a", "workflow_run_id": "run-1",
+        "before_value": 10, "after_value": 20 if success else 5,
+        "measured_at": "2026-12-02T00:00:00Z", "measurement_status": "recorded",
+        "metadata": {
+            "verified": True, "source_of_record_verified": True,
+            "provider_acceptance_is_business_verification": False,
+            "verified_from_actioned_outcome_id": "actioned-1",
+            "verification_state": "VERIFIED SUCCESS" if success else "VERIFIED FAILURE",
+            "verification_method": "independent_readback", "metric_key": "revenue",
+            "outcome_type": "business_metric", "play_key": "renewal", "play_version": "1",
+            "source_records": [{"system": "crm", "record_type": "deal", "record_id": "d1"}],
+        },
+    }
+
+
+def derived(src):
+    return {
+        **{key: src[key] for key in ("org_id", "before_value", "after_value", "measured_at", "measurement_status")},
+        "id": recommendation_learning_id(src["id"]), "entity_type": "recommendation",
+        "entity_id": "play:renewal", "recommendation_id": "play:renewal",
+        "outcome_event": "business_metric_improved" if src["metadata"]["verification_state"] == "VERIFIED SUCCESS" else "business_metric_declined",
+        "department": "sales", "model_name": "model-a",
+        "metadata": {"source_play_result_id": src["id"], "workflow_run_id": "run-1", "strategy_key": "route-a"},
+    }
+
+
+@pytest.mark.parametrize("success, delta", [(True, .1), (False, -.1)])
+def test_derived_identity_is_bound_to_verified_play_and_changes_relevant_plan(success, delta):
+    src = source(success=success)
+    row = derived(src)
+    assert verified_business_outcome(Ledger([src]), "org-a", row)
+    assert bias_from_outcomes(Ledger([src, row]), "org-a", "renewal", object())["weight_delta"] == delta
+    assert bias_from_outcomes(Ledger([row]), "org-a", "renewal", object())["weight_delta"] == 0
+    assert bias_from_outcomes(Ledger([src, row]), "org-b", "renewal", object())["weight_delta"] == 0
+    assert bias_from_outcomes(Ledger([src, row]), "org-a", "payroll", object())["weight_delta"] == 0
+
+
+@pytest.mark.parametrize("override", [
+    {"entity_id": "play:other"}, {"recommendation_id": "play:other"},
+    {"id": "forged"}, {"after_value": 999}, {"org_id": "org-b"},
+    {"metadata": {"source_play_result_id": "s1", "workflow_run_id": "foreign-run"}},
+])
+def test_forged_projection_is_ineligible(override):
+    src = source()
+    assert not verified_business_outcome(Ledger([src]), "org-a", {**derived(src), **override})
+
+
+@pytest.mark.asyncio
+async def test_scoring_and_training_ignore_unverified_foreign_and_execution_rows():
+    sources = [source(source_id=f"s{i}", success=i != 4) for i in range(5)]
+    rows = [derived(src) for src in sources]
+    garbage = [dict(rows[0], id="forged"), dict(rows[0], org_id="org-b"),
+               {"org_id": "org-a", "outcome_event": "workflow_executed"}]
+    service = OutcomeLearningService(SimpleNamespace())
+    with patch.object(service, "_client", return_value=Ledger(sources)), patch.object(
+        service, "_fetch_events", AsyncMock(return_value=rows + garbage + [rows[0]])
+    ):
+        score = await service.calculate_outcome_score("org-a", "recommendation", "play:renewal")
+        assert score["score"] == .8 and score["events_count"] == 5
+        assert len(await service.get_training_signal_candidates("org-a")) == 5
+
+
+@pytest.mark.asyncio
+async def test_strategy_ingestion_requires_resolved_source():
+    src = source()
+    row = derived(src)
+    service = LearningSignalAggregator(SimpleNamespace())
+    service.ingest = AsyncMock()
+    with patch.object(service, "_client", return_value=Ledger([])):
+        await service.ingest_outcome_event(row)
+    service.ingest.assert_not_awaited()
+    with patch.object(service, "_client", return_value=Ledger([src])):
+        await service.ingest_outcome_event(row)
+    # No legacy mutable weight update even when the transactional RPC is unavailable.
+    service.ingest.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_verified_strategy_uses_canonical_rpc_and_never_legacy_weight_write():
+    from unittest.mock import MagicMock
+    src = source()
+    row = derived(src)
+    client = MagicMock()
+    client.table.side_effect = Ledger([src]).table
+    service = LearningSignalAggregator(SimpleNamespace())
+    service.ingest = AsyncMock()
+    with patch.object(service, "_client", return_value=client):
+        await service.ingest_outcome_event(row)
+        await service.ingest_outcome_event(row)
+    expected = {"p_org": "org-a", "p_segment": "sales", "p_strategy": "route-a",
+                "p_source": "play:s1", "p_polarity": "positive"}
+    assert client.rpc.call_count == 2
+    assert all(call.args == ("nexus_apply_verified_strategy", expected) for call in client.rpc.call_args_list)
+    service.ingest.assert_not_awaited()

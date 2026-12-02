@@ -23,9 +23,11 @@ from pipecat.frames.frames import (
     LLMTextFrame,
     OutputTransportMessageUrgentFrame,
     TTSUpdateSettingsFrame,
+    TTSSpeakFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.llm_service import LLMService
+from pipecat.services.settings import LLMSettings
 from pipecat.utils.text.base_text_aggregator import AggregationType
 
 from app.core.logging import get_logger
@@ -459,7 +461,16 @@ class GravitreCognitiveLLMService(LLMService):
         speculative_coordinator: SpeculativeGenerationCoordinator | None = None,
         **kwargs: Any,
     ) -> None:
+        # This bridge delegates model selection to One Brain, not a Pipecat
+        # provider adapter. Explicitly initialize all unsupported settings.
+        kwargs.setdefault("settings", LLMSettings(
+            model=None, system_instruction=None, temperature=None,
+            max_tokens=None, top_p=None, top_k=None, frequency_penalty=None,
+            presence_penalty=None, seed=None, filter_incomplete_user_turns=False,
+            user_turn_completion_config=None,
+        ))
         super().__init__(**kwargs)
+        self._dispatch_diagnostic_sink = None
         # Never assign to self._settings — AIService owns that for Pipecat ServiceSettings.
         self._app_settings = app_settings
         self._org_id = org_id
@@ -767,7 +778,31 @@ class GravitreCognitiveLLMService(LLMService):
         response = query.order("created_at", desc=False).limit(48).execute()
         return list(getattr(response, "data", None) or [])
 
+    def _dispatch_note(self, stage: str, **meta: Any) -> None:
+        sink = self._dispatch_diagnostic_sink
+        if sink is not None:
+            try:
+                sink(stage, meta)
+            except Exception:
+                logger.debug("voice_dispatch_diagnostic_failed", exc_info=True)
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        from app.services.pipecat_voice.json_audio_serializer import ReplyRecoveryRequestFrame
+
+        if isinstance(frame, ReplyRecoveryRequestFrame):
+            await super().process_frame(frame, direction)
+            session = self._voice_session()
+            if session is not None and direction == FrameDirection.DOWNSTREAM:
+                text = session.reserve_reply_recovery(frame.reply_id, frame.connection_token)
+                if text is not None:
+                    speak = TTSSpeakFrame(text=text, append_to_context=False)
+                    setattr(speak, "gravitre_reply_id", frame.reply_id)
+                    setattr(speak, "gravitre_pcm_recovery", True)
+                    await self.push_frame(speak, direction)
+            return
+        if isinstance(frame, LLMContextFrame):
+            self._dispatch_note("context_received", provisional=bool(getattr(frame, "speculation", False)),
+                                direction=direction.name, frame_id=frame.id)
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             # A real barge-in cuts an aside off too.
@@ -780,6 +815,7 @@ class GravitreCognitiveLLMService(LLMService):
             logger.info("pipecat_voice_provisional_context_ignored org_id=%s", self._org_id)
             return
         if isinstance(frame, LLMContextFrame):
+            self._dispatch_note("context_accepted", frame_id=frame.id)
             # The reply id is bound here, on the frame that opens this reply's
             # TTS context, so its audio keeps this id however late it arrives.
             start = LLMFullResponseStartFrame()
@@ -880,7 +916,9 @@ class GravitreCognitiveLLMService(LLMService):
                 # is closed after it, never in the middle of it.
                 await self._await_aside()
                 self._turn_active = False
-                await self.push_frame(LLMFullResponseEndFrame())
+                end = LLMFullResponseEndFrame()
+                setattr(end, "gravitre_reply_id", self._reply_id)
+                await self.push_frame(end)
                 self._finish_turn_trace()
                 self._note_undelivered_outcome()
             return
@@ -1261,6 +1299,7 @@ class GravitreCognitiveLLMService(LLMService):
             raise RuntimeError(VOICE_TURN_FAILURE_MESSAGE)
 
         user_text, history = _messages_from_context(context)
+        self._dispatch_note("context_decoded", has_user_text=bool(user_text), history_count=len(history))
         if not user_text:
             return
         if is_filler_only(user_text):
@@ -1316,11 +1355,15 @@ class GravitreCognitiveLLMService(LLMService):
             await self._interrupt_reporter.settle_barge_in()
             if self._interrupt_reporter.conversation_id:
                 self._conversation_id = self._interrupt_reporter.conversation_id
+        self._dispatch_note("durable_load_start")
         await self._ensure_durable_context()
+        self._dispatch_note("durable_load_done")
         # Same conversation row and ledger ingest text runs before the brain,
         # so the first turn's approvals persist (minted ids get their row now).
         await self._prepare_conversation(user_text)
+        self._dispatch_note("conversation_prepared")
         await self._refresh_durable_tail()
+        self._dispatch_note("durable_tail_done")
         if trace is not None:
             trace.note("durable_ready")
         history = self._merge_durable_and_socket_history(
@@ -1398,7 +1441,9 @@ class GravitreCognitiveLLMService(LLMService):
                     self._app_settings, org_id=self._org_id, conversation_id=self._conversation_id
                 )
             )
+        self._dispatch_note("prompt_start")
         turn_inputs = await self.shared_turn_inputs(user_text)
+        self._dispatch_note("prompt_done")
         if recovered:
             turn_inputs = dict(turn_inputs)
             note = (
@@ -1462,6 +1507,7 @@ class GravitreCognitiveLLMService(LLMService):
             task, guard_task = guard_task, None
             try:
                 await task
+                self._dispatch_note("guard_passed")
             except TurnGuardrailBlocked as blocked:
                 logger.info("pipecat_voice_guardrail_blocked org_id=%s kind=%s", self._org_id, blocked.kind)
                 # The refusal is this turn's answer.
@@ -1543,7 +1589,10 @@ class GravitreCognitiveLLMService(LLMService):
             with contextlib.suppress(Exception):
                 self._speculative_coordinator.cancel()
         coordinator = self._speculative_coordinator
-        revisions_v1 = voice_request_revisions_enabled(self._app_settings)
+        revisions_v1 = (voice_request_revisions_enabled(self._app_settings)
+                        or bool(getattr(coordinator, 'require_committed_provider_turn', False)))
+        if getattr(coordinator, 'require_committed_provider_turn', False):
+            prefix_extra = 0
         confirmed_versions = None
         if coordinator is not None and revision_state is not None and coordinator.has_pending_run:
             # The run may be adopted only if the conversation, principal,
@@ -2007,6 +2056,9 @@ class GravitreCognitiveLLMService(LLMService):
                             conversation_id=persisted_id,
                             assistant_message_id=assistant_id,
                         )
+            session = self._voice_session()
+            if session is not None and not turn_stopped and self._reply_id is not None:
+                session.remember_completed_reply(self._reply_id, self._sanitize_for_tts(durable_assistant_text))
             # The websocket stays open across many spoken turns. The browser therefore
             # cannot use socket close as a turn boundary. Emit an explicit completion
             # marker after the final assistant text has been flushed so the live UI can
@@ -2015,6 +2067,8 @@ class GravitreCognitiveLLMService(LLMService):
                 OutputTransportMessageUrgentFrame(
                     message={
                         "type": "assistant_turn.complete",
+                        "reply_id": self._reply_id,
+                        "connection_token": session.connection_token if session is not None else None,
                         "turn_id": str(getattr(complete_event, "message_id", None) or ""),
                         "conversation_id": self._conversation_id,
                         # Client text deltas remain the primary transcript because they

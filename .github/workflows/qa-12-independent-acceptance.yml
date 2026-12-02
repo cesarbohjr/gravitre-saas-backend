@@ -439,7 +439,7 @@ jobs:
       == '' || (inputs.isolated_acceptance__suite || inputs.suite) == 'all' || (inputs.isolated_acceptance__suite || inputs.suite)
       == 'voice'))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 125
     environment: acceptance
     steps:
     - uses: actions/checkout@v4
@@ -466,12 +466,51 @@ jobs:
         python scripts/verify-voice-provider-roundtrip.py --output acceptance-results/provider-roundtrip.json
 
         '
+    - name: Validate individually configured Voice 3.0 candidate IDs
+      if: ${{ vars.VOICE_3_APPROVED_VOICE_IDS != '' }}
+      env:
+        ELEVENLABS_API_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
+        VOICE_3_APPROVED_VOICE_IDS: ${{ vars.VOICE_3_APPROVED_VOICE_IDS }}
+      run: python scripts/verify-voice-catalog.py --output acceptance-results/voice-catalog.json
+    - name: Validate automated catalog proposal contracts
+      working-directory: backend
+      env:
+        APP_ENV: dev
+      run: python -m pytest -q tests/scripts/test_voice3_catalog_proposal.py tests/scripts/test_voice3_acoustic_eval.py tests/scripts/test_voice3_provider_quality.py
+        tests/scripts/test_voice3_pipecat_probe.py tests/scripts/test_voice3_blind_review.py
+    - name: Discover and propose Voice 3.0 catalog from acceptance account
+      env:
+        APP_ENV: dev
+        ELEVENLABS_API_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
+        DEEPGRAM_API_KEY: ${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}
+      run: python scripts/propose-voice3-catalog.py --output acceptance-results/voice-catalog-proposal.json
+    - name: Probe candidate Pipecat Dialogue adapter and interruption
+      if: ${{ !cancelled() }}
+      env:
+        APP_ENV: dev
+        ELEVENLABS_API_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
+        DEEPGRAM_API_KEY: ${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}
+      run: python scripts/voice3_pipecat_probe.py --manifest acceptance-results/voice-catalog-proposal.json --output acceptance-results/voice-pipecat-probe.json
+    - name: Consolidate candidate certification evidence
+      if: ${{ !cancelled() }}
+      run: python scripts/voice3_certification.py --proposal acceptance-results/voice-catalog-proposal.json --probe acceptance-results/voice-pipecat-probe.json
+        --output acceptance-results/voice-certification.json
     - name: Publish sanitized voice evidence
       if: always()
       uses: actions/upload-artifact@v4
       with:
         name: voice-provider-${{ github.sha }}
-        path: acceptance-results/provider-roundtrip.json
+        path: 'acceptance-results/provider-roundtrip.json
+
+          acceptance-results/voice-catalog.json
+
+          acceptance-results/voice-catalog-proposal.json
+
+          acceptance-results/voice-pipecat-probe.json
+
+          acceptance-results/voice-certification.json
+
+          '
         if-no-files-found: ignore
         retention-days: 7
     needs:
@@ -687,20 +726,15 @@ jobs:
 
         '
     - name: Joined Agent Play PostgreSQL acceptance (14 named cases, zero skips)
-      run: |-
-        set -euo pipefail
-        python -m pytest -vv -rs tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml=joined-agent-play.xml
-        python - <<'PY'
-        import xml.etree.ElementTree as ET
-        root=ET.parse("joined-agent-play.xml").getroot()
-        cases=list(root.iter("testcase"))
-        expected={f"test_agent_play_approval_real_step_to_durable_consumer[{decision}-{flag}]" for flag, decisions in (
-            ("False", ("approve","approve_write","reject","forbidden_approver","foreign_tenant","cancel_before_dispatch","cancel_write_before_dispatch","revoke_before_dispatch","cancel_during_finalize","terminal_persistence_failure")),
-            ("True", ("approve_write","cancel_write_before_dispatch","revoke_before_dispatch","foreign_tenant"))) for decision in decisions}
-        assert len(cases)==14 and {c.get("name") for c in cases}==expected
-        assert not any(c.find(k) is not None for c in cases for k in ("failure","error","skipped"))
-        print("Joined Agent Play: 14 named cases passed; zero failures, errors or skips")
-        PY
+      run: "set -euo pipefail\npython -m pytest -vv -rs tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml=joined-agent-play.xml\n\
+        python - <<'PY'\nimport xml.etree.ElementTree as ET\nroot=ET.parse(\"joined-agent-play.xml\").getroot()\ncases=list(root.iter(\"\
+        testcase\"))\nexpected={f\"test_agent_play_approval_real_step_to_durable_consumer[{decision}-{flag}]\" for flag, decisions\
+        \ in (\n    (\"False\", (\"approve\",\"approve_write\",\"reject\",\"forbidden_approver\",\"foreign_tenant\",\"cancel_before_dispatch\"\
+        ,\"cancel_write_before_dispatch\",\"revoke_before_dispatch\",\"cancel_during_finalize\",\"terminal_persistence_failure\"\
+        )),\n    (\"True\", (\"approve_write\",\"cancel_write_before_dispatch\",\"revoke_before_dispatch\",\"foreign_tenant\"\
+        ))) for decision in decisions}\nassert len(cases)==14 and {c.get(\"name\") for c in cases}==expected\nassert not any(c.find(k)\
+        \ is not None for c in cases for k in (\"failure\",\"error\",\"skipped\"))\nprint(\"Joined Agent Play: 14 named cases\
+        \ passed; zero failures, errors or skips\")\nPY"
     - name: Certify disposable PostgreSQL trigger, relay and idempotency
       run: "python - <<'PY'\nfrom tests.db.pg_harness import PG_BIN\nif PG_BIN is None:\n    raise SystemExit(\"PostgreSQL\
         \ unavailable: not certifying skipped tests\")\nPY\npython -m pytest -q -rs tests/db/test_domain_event_outbox_pg.py\

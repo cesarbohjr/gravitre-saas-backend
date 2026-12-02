@@ -923,6 +923,12 @@ class Settings(BaseSettings):
         default="eleven_flash_v2_5",
         validation_alias=AliasChoices("ELEVENLABS_TTS_MODEL", "elevenlabs_tts_model"),
     )
+    # Explicit operator-approved catalog for new Voice 3.0 selections.
+    # Empty preserves existing discovery until replacement voices are validated.
+    voice_3_approved_voice_ids: str = Field(
+        default="",
+        validation_alias=AliasChoices("VOICE_3_APPROVED_VOICE_IDS", "voice_3_approved_voice_ids"),
+    )
     elevenlabs_default_voice: str = Field(
         default="sarah",
         validation_alias=AliasChoices(
@@ -1196,6 +1202,24 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices(
             "VOICE_REQUEST_REVISIONS_V1", "voice_request_revisions_v1"
+        ),
+    )
+    # Voice V2: hard provider-final stabilization remains off until paired
+    # latency, short-approval and live-acoustic acceptance is certified.
+    voice_final_stability_v2: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("VOICE_FINAL_STABILITY_V2", "voice_final_stability_v2"),
+    )
+    voice_final_stability_normal_ms: int = Field(
+        default=400, ge=0, le=1500,
+        validation_alias=AliasChoices(
+            "VOICE_FINAL_STABILITY_NORMAL_MS", "voice_final_stability_normal_ms",
+        ),
+    )
+    voice_final_stability_approval_ms: int = Field(
+        default=1200, ge=0, le=1500,
+        validation_alias=AliasChoices(
+            "VOICE_FINAL_STABILITY_APPROVAL_MS", "voice_final_stability_approval_ms",
         ),
     )
     voice_tts_chunk_v2: bool = Field(

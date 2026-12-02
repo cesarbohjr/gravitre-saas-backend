@@ -7,6 +7,7 @@ import {
   int16ArrayToFloat,
 } from "@/public/voice-worklets/voice-dsp.js"
 import { base64ToPcm16, createPcm16StreamDecoder, pcm16ToBase64 } from "@/lib/pipecat-voice-client"
+import { PCM_WORKLET_CANDIDATE_LEAD_S, PCM_WORKLET_CANDIDATE_MAX_LEAD_S } from "@/lib/voice-pcm-player"
 
 function tone(freq: number, rate: number, n: number, amp = 0.5, phase0 = 0): Float32Array {
   const out = new Float32Array(n)
@@ -237,12 +238,42 @@ describe("PcmPlayoutQueue", () => {
     expect(q.rebufferFrames / RATE).toBeLessThan(0.07)
     // No hard edge anywhere: every transition is a ramp.
     expect(maxJump(out)).toBeLessThan(0.5 / 100)
-    // There is a silent gap, and the restart waited the grown lead (180 ms).
+    // Recovery already has 200 ms of PCM, so do not add a second 180 ms wait.
     const firstEnd = out.findIndex((v, i) => i > RATE * 0.12 && v === 0)
     expect(firstEnd).toBeGreaterThan(RATE * 0.41)
     const restart = out.findIndex((v, i) => i > firstEnd && v !== 0)
-    expect(restart - latePush).toBeGreaterThanOrEqual(Math.round(0.18 * RATE) - Q)
-    expect(restart - latePush).toBeLessThanOrEqual(Math.round(0.18 * RATE) + 2 * Q)
+    expect(restart - latePush).toBeGreaterThanOrEqual(0)
+    expect(restart - latePush).toBeLessThanOrEqual(2 * Q)
+  })
+
+  it("does not start a thin queue merely because 120 ms elapsed", () => {
+    const q = new PcmPlayoutQueue({ sampleRate: 1000 })
+    q.push(new Float32Array(40).fill(0.5), 0)
+    const before = new Float32Array(180)
+    expect(q.process(before, 0).started).toBe(false)
+    expect(q.playedFrames).toBe(0)
+    q.push(new Float32Array(100).fill(0.5), 180)
+    expect(q.process(new Float32Array(10), 180).started).toBe(true)
+  })
+
+  it("plays an isolated short utterance by the bounded startup timeout", () => {
+    const q = new PcmPlayoutQueue({ sampleRate: 1000 })
+    q.push(new Float32Array(20).fill(0.5), 0)
+    expect(q.process(new Float32Array(320), 0).started).toBe(false)
+    expect(q.process(new Float32Array(30), 320).started).toBe(true)
+    expect(q.playedFrames).toBe(20)
+  })
+
+  it("flush during priming discards all queued samples", () => {
+    const q = new PcmPlayoutQueue({ sampleRate: 1000 })
+    q.push(new Float32Array(40).fill(0.5), 0)
+    q.process(new Float32Array(100), 0)
+    q.flush()
+    const out = new Float32Array(400)
+    q.process(out, 100)
+    expect(out.every(v => v === 0)).toBe(true)
+    expect(q.playedFrames).toBe(0)
+    expect(q.isActive()).toBe(false)
   })
 
   it("does not classify a new reply after a long silent gap as recovered starvation", () => {
@@ -300,6 +331,94 @@ describe("PcmPlayoutQueue", () => {
     expect(baselineDelayed.rebufferEvents).toBeGreaterThan(0)
     expect(alternativeDelayed.rebufferEvents).toBeLessThan(baselineDelayed.rebufferEvents)
     // Do not silently promote a slower first-audio policy based on synthetic data.
+  })
+
+  it("candidate reserve prevents deterministic real-time jitter starvation while bounding startup", () => {
+    const simulate = (initialLeadS: number, maxLeadS: number, odd: boolean, pacing: number) => {
+      let seed = 1
+      const rand = () => {
+        seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5
+        return (seed >>> 0) / 4294967296
+      }
+      const q = new PcmPlayoutQueue({ sampleRate: 1000, initialLeadS, maxLeadS })
+      const packets: Array<{ at: number; frames: number }> = []
+      let firstArrival = 0
+      let lastArrival = 0
+      let send = 0
+      let remaining = 6 * 48000
+      let bytesReceived = 0
+      while (remaining > 0 && send < 3200) {
+        const bytes = Math.min(remaining, odd ? 2 * Math.floor(150 + rand() * 1350) + 1 : 1920)
+        lastArrival = Math.max(lastArrival, send + rand() * 300)
+        const before = Math.floor(bytesReceived / 48)
+        bytesReceived += bytes
+        packets.push({ at: Math.min(lastArrival, 3199), frames: Math.floor(bytesReceived / 48) - before })
+        send += bytes / 48 / pacing
+        remaining -= bytes
+      }
+      firstArrival = Math.ceil(packets[0].at)
+      let startedAt = -1
+      let next = 0
+      for (let frame = 0; frame < 3200; frame++) {
+        while (next < packets.length && packets[next].at <= frame) {
+          q.push(new Float32Array(packets[next++].frames).fill(0.25), frame)
+        }
+        if (q.process(new Float32Array(1), frame).started && startedAt < 0) startedAt = frame
+      }
+      return { gaps: q.rebufferEvents, startup: startedAt - firstArrival }
+    }
+    expect(simulate(0.12, 0.32, false, 1).gaps).toBeGreaterThan(0)
+    for (const odd of [false, true]) for (const pacing of [1, 2]) {
+      const result = simulate(PCM_WORKLET_CANDIDATE_LEAD_S, PCM_WORKLET_CANDIDATE_MAX_LEAD_S, odd, pacing)
+      expect(result.gaps).toBe(0)
+      expect(result.startup).toBeGreaterThanOrEqual(0)
+      expect(result.startup).toBeLessThanOrEqual(PCM_WORKLET_CANDIDATE_MAX_LEAD_S * 1000)
+    }
+  })
+
+  it("adaptive startup recognizes sustained accelerated delivery without counting the newest burst", () => {
+    const q = new PcmPlayoutQueue({ sampleRate: 1000, adaptiveStartup: true, maxLeadS: 0.48 })
+    const packet = new Float32Array(50).fill(0.25)
+    for (const at of [0, 25, 50]) {
+      q.push(packet, at)
+      expect(q.lead).toBeGreaterThanOrEqual(340)
+    }
+    q.push(packet, 80)
+    expect(q.lead).toBe(120)
+    expect(q.process(new Float32Array(40), 80).started).toBe(false)
+    expect(q.process(new Float32Array(1), 120).started).toBe(true)
+    expect(q.playedFrames).toBe(1)
+  })
+
+  it("adaptive startup rejects misleading bursts and retains the conservative reserve", () => {
+    const q = new PcmPlayoutQueue({ sampleRate: 1000, adaptiveStartup: true, maxLeadS: 0.48 })
+    for (let i = 0; i < 6; i++) q.push(new Float32Array(10), 0)
+    q.push(new Float32Array(300), 80)
+    expect(q.lead).toBeGreaterThanOrEqual(340)
+    q.flush()
+    expect(q.arrivalDistinct).toBe(0)
+    for (const at of [100, 125, 150, 180]) q.push(new Float32Array(25), at)
+    expect(q.lead).toBeGreaterThanOrEqual(340)
+  })
+
+  it("adaptive short starvation recovery does not repeat the full startup reserve", () => {
+    const rate = 48000
+    const q = new PcmPlayoutQueue({ sampleRate: rate, adaptiveStartup: true, maxLeadS: 0.48 })
+    // Prime at 120 ms with 360 ms of PCM. Refresh the same reply before
+    // its last-packet age reaches 400 ms, then drain it completely.
+    q.push(new Float32Array(Math.round(rate * 0.36)).fill(0.25), 0)
+    const refresh = Math.ceil(rate * 0.30 / 128) * 128
+    for (let f = 0; f < refresh; f += 128) q.process(new Float32Array(128), f)
+    q.push(new Float32Array(Math.round(rate * 0.06)).fill(0.25), refresh)
+    const resume = Math.ceil(rate * 0.60 / 128) * 128
+    for (let f = refresh; f < resume; f += 128) q.process(new Float32Array(128), f)
+    expect(q.buffered).toBe(0)
+    expect(q.state).toBe("starved")
+    q.push(new Float32Array(Math.round(rate * 0.06)).fill(0.25), resume)
+    expect(q.rebufferEvents).toBe(1)
+    expect(q.process(new Float32Array(128), resume).started).toBe(true)
+    q.flush()
+    expect(q.buffered).toBe(0)
   })
 
   it("flush fades out over ~12 ms and drops the rest", () => {
@@ -370,7 +489,7 @@ describe("pcm-player worklet processor", () => {
     const source = floatArrayToInt16(tone(440, 24000, 1920))
     g.currentFrame = 0
     proc.port.onmessage?.({
-      data: { type: "pcm", pcm: source.slice(0, 960), sampleRate: 24000, seq: 1 },
+      data: { type: "pcm", pcm: source.slice(0, 960), sampleRate: 24000, seq: 1, epoch: 0 },
     })
     const firstCount = proc.resampler.outCount
     expect(firstCount).toBeGreaterThan(1000)
@@ -383,16 +502,62 @@ describe("pcm-player worklet processor", () => {
     expect(proc.resampler.outCount).toBe(firstCount)
     g.currentFrame = 44100 * 0.3
     proc.port.onmessage?.({
-      data: { type: "pcm", pcm: source.slice(960), sampleRate: 24000, seq: 2 },
+      data: { type: "pcm", pcm: source.slice(960), sampleRate: 24000, seq: 2, epoch: 0 },
     })
     expect(proc.resampler.outCount).toBeGreaterThan(firstCount + 1000)
 
     // A real cancellation must still clear DSP state for the next reply.
     proc.port.onmessage?.({ data: { type: "flush", epoch: 1 } })
     proc.port.onmessage?.({
-      data: { type: "pcm", pcm: source.slice(0, 960), sampleRate: 24000, seq: 3 },
+      data: { type: "pcm", pcm: source.slice(0, 960), sampleRate: 24000, seq: 3, epoch: 1 },
     })
     expect(proc.resampler.outCount).toBeLessThan(firstCount + 100)
+  })
+
+  it("rejects old, future and duplicate PCM across repeated interruptions", () => {
+    const Proc = registered["gravitre-pcm-player"]
+    const proc = new Proc({ processorOptions: {} }) as InstanceType<typeof Proc> & {
+      queue: PcmPlayoutQueue; resampler: { outCount: number }; epoch: number
+    }
+    const send = (data: unknown) => proc.port.onmessage?.({ data })
+    const pcm = new Int16Array(960).fill(8192)
+    g.currentFrame = 0
+    send({ type: "pcm", pcm, sampleRate: 24000, seq: 1, epoch: 0 })
+    expect(proc.queue.buffered).toBeGreaterThan(0)
+    for (const epoch of [1, 2, 3]) {
+      send({ type: "flush", epoch })
+      expect(proc.queue.buffered).toBe(0)
+      const before = proc.resampler.outCount
+      for (const invalid of [epoch - 1, epoch + 1, undefined, NaN]) {
+        send({ type: "pcm", pcm, sampleRate: 24000, seq: epoch + 1, epoch: invalid })
+      }
+      expect(proc.queue.buffered).toBe(0)
+      expect(proc.resampler.outCount).toBe(before)
+      send({ type: "pcm", pcm, sampleRate: 24000, seq: epoch + 1, epoch })
+      const buffered = proc.queue.buffered
+      expect(buffered).toBeGreaterThan(0)
+      send({ type: "pcm", pcm, sampleRate: 24000, seq: epoch + 1, epoch })
+      send({ type: "flush", epoch: epoch - 1 })
+      send({ type: "flush", epoch })
+      expect(proc.queue.buffered).toBe(buffered)
+      expect(proc.epoch).toBe(epoch)
+    }
+  })
+
+  it("rejects a cancelled server reply even with a fresh local epoch", () => {
+    const Proc = registered["gravitre-pcm-player"]
+    const proc = new Proc({ processorOptions: {} }) as InstanceType<typeof Proc> & { queue: PcmPlayoutQueue }
+    const send = (data: unknown) => proc.port.onmessage?.({ data })
+    const pcm = new Int16Array(960).fill(8192)
+    send({ type: "pcm", pcm, sampleRate: 24000, seq: 1, epoch: 0, replyId: 1 })
+    expect(proc.queue.buffered).toBeGreaterThan(0)
+    send({ type: "flush", epoch: 1, cancelledThrough: 1 })
+    for (const replyId of [1, undefined, NaN, -1]) {
+      send({ type: "pcm", pcm, sampleRate: 24000, seq: 2, epoch: 1, replyId })
+      expect(proc.queue.buffered).toBe(0)
+    }
+    send({ type: "pcm", pcm, sampleRate: 24000, seq: 2, epoch: 1, replyId: 2 })
+    expect(proc.queue.buffered).toBeGreaterThan(0)
   })
 
   it("plays 24 kHz chunks on a 44.1 kHz context without boundary clicks", () => {
@@ -407,7 +572,7 @@ describe("pcm-player worklet processor", () => {
       // One 40 ms chunk (odd sample count on purpose) every 40 ms of output.
       while (next < source.length && frame >= (next / 24000) * 44100) {
         const chunk = source.slice(next, next + 961)
-        proc.port.onmessage?.({ data: { type: "pcm", pcm: chunk, sampleRate: 24000 } })
+        proc.port.onmessage?.({ data: { type: "pcm", pcm: chunk, sampleRate: 24000, epoch: 0, seq: next + 1 } })
         next += 961
       }
       const block = new Float32Array(128)

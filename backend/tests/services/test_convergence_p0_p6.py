@@ -283,8 +283,7 @@ def test_p6_tool_success_is_not_plan_bias() -> None:
         ],
         "deals",
     )
-    assert labeled["bias_notes"]
-    assert "business_outcomes" in labeled["bias_notes"][0] or "Prior" in labeled["bias_notes"][0]
+    assert labeled == {"bias_notes": [], "weight_delta": 0.0}
     unrelated = bias_notes_from_event_rows(
         [
             {

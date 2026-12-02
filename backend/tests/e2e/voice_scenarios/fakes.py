@@ -179,6 +179,12 @@ class BenchSupabase(FakeSupabase):
         super().__init__()
         self._clock = clock
         self._seq = 0
+        self.mutations = []
+        self.hooks.append(self._record_mutation)
+
+    def _record_mutation(self, query):
+        if query.op in ('insert', 'update', 'upsert', 'delete'):
+            self.mutations.append((self._clock.now, query.table, query.op))
 
     def table(self, name: str) -> BenchQuery:
         return BenchQuery(self, name)
@@ -431,12 +437,22 @@ class ScriptedFluxSTT(FrameProcessor):
         self.emit_interims = emit_interims
         self.eager_enabled = eager_enabled
         self._eager_pending = False
+        self._provider_connection_id = uuid.uuid4().hex
+        self._turn_index = -1
+
+    async def push_frame(self, frame, *args, **kwargs):
+        if isinstance(frame, (EagerTranscriptionFrame, EagerEndOfTurnCancelFrame,
+                              TranscriptionFrame, ProposedUserStartedSpeakingFrame,
+                              ProposedUserStoppedSpeakingFrame)):
+            frame.gravitre_provider_turn = (self._provider_connection_id, self._turn_index)
+        await super().push_frame(frame, *args, **kwargs)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         await self.push_frame(frame, direction)
 
     async def start_of_turn(self) -> None:
+        self._turn_index += 1
         self.rec.log("stt_start_of_turn")
         await self.broadcast_frame(ProposedUserStartedSpeakingFrame)
 

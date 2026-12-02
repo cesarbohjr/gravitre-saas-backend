@@ -29,12 +29,18 @@ type HarnessMetrics = {
   sessionReady: boolean
   audioFramesReceived: number
   turnCompleteMessages: number
+  interruptedReply: number
+  latestAudioReply: number
+  staleAudioFrames: number
 }
 
 declare global {
   interface Window {
     __voiceDuplexHarness?: HarnessMetrics & {
       submitFinal: (text: string) => void
+      suspendOutput?: () => Promise<void>
+      resumeOutput?: () => Promise<void>
+      outputState?: () => string
     }
     __GRAVITRE_VOICE_DUPLEX_HARNESS?: boolean
   }
@@ -49,6 +55,9 @@ const EMPTY_METRICS: HarnessMetrics = {
   sessionReady: false,
   audioFramesReceived: 0,
   turnCompleteMessages: 0,
+  interruptedReply: -1,
+  latestAudioReply: -1,
+  staleAudioFrames: 0,
 }
 
 function readTransport(): { transport: HarnessTransport; wsBase: string } {
@@ -59,6 +68,8 @@ function readTransport(): { transport: HarnessTransport; wsBase: string } {
 
 export function VoiceDuplexHarness() {
   const [metrics, setMetrics] = useState<HarnessMetrics>(EMPTY_METRICS)
+  const acceptanceContextRef = useRef<AudioContext | null>(null)
+  const restoreAcceptanceResumeRef = useRef<(() => void) | null>(null)
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
   const [recording, setRecording] = useState(false)
   const [captureError, setCaptureError] = useState("")
@@ -90,6 +101,9 @@ export function VoiceDuplexHarness() {
       sessionReady: false,
       audioFrames: 0,
       turnComplete: 0,
+      interruptedReply: -1,
+      latestAudioReply: -1,
+      staleAudioFrames: 0,
     }
     const NativeWebSocket = window.WebSocket
     const origFetch = window.fetch
@@ -155,9 +169,16 @@ export function VoiceDuplexHarness() {
           })
           this.addEventListener("message", (ev: MessageEvent) => {
             try {
-              const msg = JSON.parse(String(ev.data)) as { type?: string }
+              const msg = JSON.parse(String(ev.data)) as { type?: string; reply_id?: number }
               if (msg.type === "session.ready") pcm.sessionReady = true
-              if (msg.type === "audio") pcm.audioFrames += 1
+              if (msg.type === "speech.interrupted" && typeof msg.reply_id === "number") pcm.interruptedReply = Math.max(pcm.interruptedReply, msg.reply_id)
+              if (msg.type === "audio") {
+                pcm.audioFrames += 1
+                if (typeof msg.reply_id === "number") {
+                  pcm.latestAudioReply = Math.max(pcm.latestAudioReply, msg.reply_id)
+                  if (msg.reply_id <= pcm.interruptedReply) pcm.staleAudioFrames += 1
+                } else if (pcm.interruptedReply >= 0) pcm.staleAudioFrames += 1
+              }
               if (msg.type === "assistant_turn.complete") pcm.turnComplete += 1
             } catch {
               /* non-JSON frames are not part of this protocol */
@@ -311,6 +332,9 @@ export function VoiceDuplexHarness() {
         sessionReady: pcm.sessionReady,
         audioFramesReceived: pcm.audioFrames,
         turnCompleteMessages: pcm.turnComplete,
+        interruptedReply: pcm.interruptedReply,
+        latestAudioReply: pcm.latestAudioReply,
+        staleAudioFrames: pcm.staleAudioFrames,
       }))
     }, 100)
 
@@ -329,6 +353,8 @@ export function VoiceDuplexHarness() {
 
   const duplex = useVoiceDuplexSession({
     acousticAcceptanceFactory: (ctx) => {
+      acceptanceContextRef.current = ctx
+      restoreAcceptanceResumeRef.current?.()
       acousticCaptureRef.current?.dispose()
       const capture = createAcousticAcceptanceCapture(ctx)
       acousticCaptureRef.current = capture
@@ -385,6 +411,7 @@ export function VoiceDuplexHarness() {
 
   useEffect(() => {
     return () => {
+      restoreAcceptanceResumeRef.current?.()
       acousticCaptureRef.current?.dispose()
     }
   }, [])
@@ -392,6 +419,30 @@ export function VoiceDuplexHarness() {
   useEffect(() => {
     window.__voiceDuplexHarness = {
       ...metrics,
+      suspendOutput: async () => {
+        const ctx = acceptanceContextRef.current
+        if (!ctx) throw new Error("No acceptance audio context")
+        restoreAcceptanceResumeRef.current?.()
+        // Simulate a real autoplay restriction while actually suspending
+        // Chromium's audio clock. The production statechange handler may
+        // attempt resume, but cannot unlock until the test's explicit gesture.
+        const descriptor = Object.getOwnPropertyDescriptor(ctx, "resume")
+        Object.defineProperty(ctx, "resume", {
+          configurable: true,
+          value: async () => { throw new DOMException("Acceptance autoplay restriction", "NotAllowedError") },
+        })
+        restoreAcceptanceResumeRef.current = () => {
+          if (descriptor) Object.defineProperty(ctx, "resume", descriptor)
+          else Reflect.deleteProperty(ctx, "resume")
+          restoreAcceptanceResumeRef.current = null
+        }
+        await ctx.suspend()
+      },
+      resumeOutput: async () => {
+        restoreAcceptanceResumeRef.current?.()
+        await duplex.resumeBlockedPlayback()
+      },
+      outputState: () => acceptanceContextRef.current?.state ?? "absent",
       submitFinal: (text: string) => {
         void duplex.submitFinalTranscript(text)
       },
@@ -411,6 +462,9 @@ export function VoiceDuplexHarness() {
       data-session-ready={metrics.sessionReady ? "true" : "false"}
       data-audio-frames={metrics.audioFramesReceived}
       data-turn-complete-messages={metrics.turnCompleteMessages}
+      data-interrupted-reply={metrics.interruptedReply}
+      data-latest-audio-reply={metrics.latestAudioReply}
+      data-stale-audio-frames={metrics.staleAudioFrames}
       data-user-text={turn.userText}
       data-assistant-text={turn.assistantText}
       data-conversation-id={turn.conversationId}
@@ -443,6 +497,8 @@ export function VoiceDuplexHarness() {
           <a href={captureArtifacts.manifestUrl} download="gravitre-acoustic-timeline.json">Save timing manifest</a>
         </div>
       )}
+      <button type="button" data-testid="voice-duplex-interrupt" disabled={!duplex.isActive}
+        onClick={() => void duplex.bargeIn()}>Interrupt reply</button>
       <button
         type="button"
         data-testid="voice-duplex-start"
