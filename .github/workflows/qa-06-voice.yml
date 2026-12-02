@@ -46,6 +46,7 @@ name: QA 06-voice
     branches:
     - feat/qa-master-voice-parity-gates
     - main
+    - preview/core-voice-nexus-reconciliation-20261202
   pull_request:
     types:
     - opened

@@ -4,7 +4,8 @@
     "on": {
       "push": {
         "branches": [
-          "main"
+          "main",
+          "preview/core-voice-nexus-reconciliation-20261202"
         ]
       },
       "pull_request": {
@@ -4206,7 +4207,8 @@
     "on": {
       "push": {
         "branches": [
-          "feat/qa-master-voice-parity-gates"
+          "feat/qa-master-voice-parity-gates",
+          "preview/core-voice-nexus-reconciliation-20261202"
         ]
       },
       "pull_request": {
@@ -9501,7 +9503,8 @@
     "on": {
       "push": {
         "branches": [
-          "feat/qa-master-voice-parity-gates"
+          "feat/qa-master-voice-parity-gates",
+          "preview/core-voice-nexus-reconciliation-20261202"
         ]
       },
       "pull_request": {
@@ -9580,7 +9583,8 @@
     "on": {
       "push": {
         "branches": [
-          "feat/qa-master-voice-parity-gates"
+          "feat/qa-master-voice-parity-gates",
+          "preview/core-voice-nexus-reconciliation-20261202"
         ]
       },
       "workflow_dispatch": null
@@ -9646,7 +9650,12 @@
           ".github/workflows/voice3-preference-migration.yml"
         ]
       },
-      "workflow_dispatch": null
+      "workflow_dispatch": null,
+      "push": {
+        "branches": [
+          "preview/core-voice-nexus-reconciliation-20261202"
+        ]
+      }
     },
     "permissions": {
       "contents": "read"

@@ -13,6 +13,7 @@ name: QA 01-core
   push:
     branches:
     - main
+    - preview/core-voice-nexus-reconciliation-20261202
   pull_request:
     branches:
     - feat/master-qa-tranche27-orchestration

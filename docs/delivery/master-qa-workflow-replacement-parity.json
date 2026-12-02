@@ -5,7 +5,7 @@
   "static_contract_parity": "PASS",
   "runtime_parity": "REQUIRES_INDEPENDENT_RUN_EVIDENCE",
   "automatic_trigger_parity": "STATIC_REPLAY_PASS_RUNTIME_PENDING",
-  "automatic_source_event_contract_count": 105,
+  "automatic_source_event_contract_count": 106,
   "required_checks": "VERIFIED_ADMIN_UI",
   "retirement_authorized": false,
   "required_contexts": [
@@ -41,7 +41,8 @@
       "automatic_trigger_contract": {
         "push": {
           "branches": [
-            "main"
+            "main",
+            "preview/core-voice-nexus-reconciliation-20261202"
           ]
         },
         "pull_request": {
@@ -1250,7 +1251,8 @@
       "automatic_trigger_contract": {
         "push": {
           "branches": [
-            "feat/qa-master-voice-parity-gates"
+            "feat/qa-master-voice-parity-gates",
+            "preview/core-voice-nexus-reconciliation-20261202"
           ]
         },
         "pull_request": {
@@ -1471,7 +1473,8 @@
       "automatic_trigger_contract": {
         "push": {
           "branches": [
-            "feat/qa-master-voice-parity-gates"
+            "feat/qa-master-voice-parity-gates",
+            "preview/core-voice-nexus-reconciliation-20261202"
           ]
         },
         "pull_request": {
@@ -1497,7 +1500,8 @@
       "automatic_trigger_contract": {
         "push": {
           "branches": [
-            "feat/qa-master-voice-parity-gates"
+            "feat/qa-master-voice-parity-gates",
+            "preview/core-voice-nexus-reconciliation-20261202"
           ]
         },
         "workflow_dispatch": null
@@ -1520,7 +1524,12 @@
             ".github/workflows/voice3-preference-migration.yml"
           ]
         },
-        "workflow_dispatch": null
+        "workflow_dispatch": null,
+        "push": {
+          "branches": [
+            "preview/core-voice-nexus-reconciliation-20261202"
+          ]
+        }
       },
       "manual_dispatch_supported": true
     },
