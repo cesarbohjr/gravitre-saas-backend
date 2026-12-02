@@ -493,7 +493,9 @@ jobs:
     - name: Assemble exact-SHA comparison
       run: node apps/web/scripts/voice-playback-continuity/merge-shards.mjs buffer-shards buffer-comparison.json
     - name: Mandatory synthetic candidate promotion gate
-      run: node apps/web/scripts/voice-playback-continuity/promotion-gate.mjs buffer-comparison.json buffer-promotion.json
+      run: 'node --test apps/web/scripts/voice-playback-continuity/promotion-gate.test.mjs
+
+        node apps/web/scripts/voice-playback-continuity/promotion-gate.mjs buffer-comparison.json buffer-promotion.json'
     - uses: actions/upload-artifact@v4
       if: always()
       with:

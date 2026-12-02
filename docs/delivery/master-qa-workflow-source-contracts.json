@@ -4492,7 +4492,7 @@
           },
           {
             "name": "Mandatory synthetic candidate promotion gate",
-            "run": "node apps/web/scripts/voice-playback-continuity/promotion-gate.mjs buffer-comparison.json buffer-promotion.json"
+            "run": "node --test apps/web/scripts/voice-playback-continuity/promotion-gate.test.mjs\nnode apps/web/scripts/voice-playback-continuity/promotion-gate.mjs buffer-comparison.json buffer-promotion.json"
           },
           {
             "uses": "actions/upload-artifact@v4",

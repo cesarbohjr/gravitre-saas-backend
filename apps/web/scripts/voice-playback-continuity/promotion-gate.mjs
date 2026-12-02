@@ -1,21 +1,32 @@
 import { readFileSync, writeFileSync } from "node:fs"
+import { comparisonJitter, comparisonKey as id, comparisonPacing, comparisonPolicies, expectedComparisonKeys, matchesComparisonFixture } from "./comparison-matrix.mjs"
 const [input, output] = process.argv.slice(2)
 const x = JSON.parse(readFileSync(input, "utf8"))
-const policies = ["baseline","fixed","adaptive"]
-const expected = new Set()
-for (const policy of policies) for (const jitter of ["clean","uniform","burst"]) for (const seed of [1,2,3]) for (const rate of [44100,48000]) for (const odd of [false,true]) for (const pace of [1,2]) expected.add(JSON.stringify([policy,jitter,seed,rate,odd,pace]))
-const id = s => JSON.stringify([s.policy,s.jitterProfile,s.seed,s.ctxRate,s.oddSplit,s.pacing])
+const expected = expectedComparisonKeys()
 const issues = []
 const seen = new Set()
 const summaries = {}
+const pairedStartupByDelivery = []
+const startupPairs = new Map()
 const syntheticStartupSupply = {}
-if (x.sourceSha !== process.env.VOICE_DUPLEX_SOURCE_SHA || x.synthetic !== true || x.results.length !== expected.size) issues.push("invalid evidence identity or count")
+const sourceSha = process.env.VOICE_DUPLEX_SOURCE_SHA
+if (!/^[a-f0-9]{40}$/.test(sourceSha ?? "") || x.sourceSha !== sourceSha ||
+    x.synthetic !== true || x.results.length !== expected.size) issues.push("invalid evidence identity or count")
 for (const row of x.results) {
   const key = id(row.scenario)
-  if (!expected.has(key) || seen.has(key)) issues.push("invalid or duplicate scenario "+key)
+  if (!expected.has(key) || seen.has(key) || !matchesComparisonFixture(row.scenario)) {
+    issues.push("invalid or duplicate scenario " + key)
+    continue
+  }
   seen.add(key)
+  const { policy, jitterProfile, seed, ctxRate, oddSplit, pacing } = row.scenario
+  if (policy !== "fixed" && policy !== "adaptive") continue
+  const pairKey = JSON.stringify([jitterProfile, seed, ctxRate, oddSplit, pacing])
+  const pair = startupPairs.get(pairKey) ?? { pacing, jitterProfile }
+  pair[policy] = [row.metrics.firstStartupMs, row.metrics.secondStartupMs]
+  startupPairs.set(pairKey, pair)
 }
-for (const policy of policies) {
+for (const policy of comparisonPolicies) {
   const rows = x.results.filter(r=>r.scenario.policy===policy)
   const starts = []
   let failures = 0, gap = 0, maxResidual = 0
@@ -35,7 +46,7 @@ for (const policy of policies) {
   const q = p=>starts[Math.ceil(starts.length*p)-1]
   summaries[policy]={scenarios:rows.length,observations:starts.length,p50:q(.5),p95:q(.95),failures,gap,maxResidual}
   const byJitter = {}
-  for (const jitter of ["clean", "uniform", "burst"]) {
+  for (const jitter of comparisonJitter) {
     const replies = rows.filter(row => row.scenario.jitterProfile === jitter)
       .flatMap(row => row.metrics.rateFeasibility ?? [])
     const stats = {}
@@ -51,13 +62,31 @@ for (const policy of policies) {
   }
   if (Object.keys(byJitter).length) syntheticStartupSupply[policy] = byJitter
 }
+// Compare like-for-like scenarios without hiding real-time sender regressions
+// behind accelerated delivery. These diagnostics do not change thresholds.
+const percentile = (values, p) => {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted.length ? sorted[Math.ceil(sorted.length * p) - 1] : null
+}
+for (const pacing of comparisonPacing) for (const jitterProfile of comparisonJitter) {
+  const pairs = [...startupPairs.values()].filter(pair => pair.pacing === pacing && pair.jitterProfile === jitterProfile &&
+    pair.fixed?.every(v => Number.isFinite(v) && v >= 0) && pair.adaptive?.every(v => Number.isFinite(v) && v >= 0))
+  const fixed = pairs.flatMap(pair => pair.fixed)
+  const adaptive = pairs.flatMap(pair => pair.adaptive)
+  const deltas = adaptive.map((ms, index) => ms - fixed[index])
+  pairedStartupByDelivery.push({
+    pacing, jitterProfile, observations: deltas.length,
+    fixedP95Ms: percentile(fixed, .95), adaptiveP95Ms: percentile(adaptive, .95),
+    pairedDeltaP50Ms: percentile(deltas, .5), pairedDeltaP95Ms: percentile(deltas, .95),
+  })
+}
 const a=summaries.adaptive,f=summaries.fixed
 if (!(a.p50<f.p50)) issues.push("adaptive p50 not superior")
 if (!(a.p95<f.p95)) issues.push("adaptive p95 not superior")
 if (a.failures!==0) issues.push("adaptive acoustic acceptance failures")
 if (!(a.gap<=f.gap)) issues.push("adaptive accumulated silence regression")
 if (!(a.maxResidual<=50)) issues.push("adaptive interruption residual exceeds bound")
-const report={sourceSha:x.sourceSha,syntheticOnly:true,promotionEligible:issues.length===0,issues,summaries,syntheticStartupSupply,liveCertification:"NOT RUN"}
+const report={sourceSha:x.sourceSha,syntheticOnly:true,promotionEligible:issues.length===0,issues,summaries,syntheticStartupSupply,pairedStartupByDelivery,liveCertification:"NOT RUN"}
 writeFileSync(output,JSON.stringify(report,null,2)+"\n")
 console.log(JSON.stringify(report,null,2))
 if (!report.promotionEligible) process.exitCode=1

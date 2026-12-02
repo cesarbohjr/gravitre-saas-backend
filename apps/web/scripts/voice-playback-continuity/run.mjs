@@ -19,6 +19,7 @@ import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { measureSupplyWindow } from "./packet-supply.mjs"
+import { comparisonFixture, comparisonJitter, comparisonPacing, comparisonPolicies, comparisonSeeds } from "./comparison-matrix.mjs"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.resolve(here, "../..")
@@ -29,7 +30,7 @@ const quick = args.includes("--quick")
 const enforce = args.includes("--enforce")
 const compare = args.includes("--compare-policies")
 const shardSeed = process.env.VOICE_COMPARISON_SEED === undefined ? null : Number(process.env.VOICE_COMPARISON_SEED)
-if (shardSeed !== null && (!compare || ![1, 2, 3].includes(shardSeed))) throw new Error("Invalid comparison seed shard")
+if (shardSeed !== null && (!compare || !comparisonSeeds.includes(shardSeed))) throw new Error("Invalid comparison seed shard")
 if (compare && (enforce || process.env.SCENARIO_FILTER)) throw new Error("Paired comparison must run unfiltered, independently of standing gate")
 if (enforce && process.env.SCENARIO_FILTER) throw new Error("Enforced matrix cannot be filtered")
 
@@ -202,14 +203,14 @@ for (const pacing of [2, 1])
 
 if (compare) {
   matrix.length = 0
-  for (const pacing of [1, 2])
+  for (const pacing of comparisonPacing)
     for (const ctxRate of [44100, 48000])
       for (const oddSplit of [false, true])
-        for (const seed of (shardSeed === null ? [1, 2, 3] : [shardSeed]))
-          for (const jitterProfile of ["clean", "uniform", "burst"])
+        for (const seed of (shardSeed === null ? comparisonSeeds : [shardSeed]))
+          for (const jitterProfile of comparisonJitter)
             // Rotate policy order deterministically to reduce systematic runner bias.
-            for (const policy of ["baseline", "fixed", "adaptive"].map((_, i, a) => a[(i + seed) % a.length]))
-              matrix.push({ impl: "after", policy, jitterProfile, pacing, ctxRate, oddSplit, seed, replyS: 6, flushAtS: 3.2, secondReplyDelayS: 0.4, secondReplyS: 2.5, jitterMaxMs: 300 })
+            for (const policy of comparisonPolicies.map((_, i, a) => a[(i + seed) % a.length]))
+              matrix.push({ ...comparisonFixture, policy, jitterProfile, pacing, ctxRate, oddSplit, seed })
 }
 const results = []
 const label = (sc) => `${sc.impl} x${sc.pacing} ${sc.ctxRate} ${sc.oddSplit ? "odd" : "even"} seed=${sc.seed} policy=${sc.policy ?? "default"} jitter=${sc.jitterProfile ?? "uniform"}`
@@ -242,7 +243,7 @@ if (enforce || compare) {
   }
   if (results.length !== matrix.length || !results.length) violations.push({ reason: "incomplete matrix" })
 }
-const comparison = compare ? Object.fromEntries(["baseline", "fixed", "adaptive"].map(policy => {
+const comparison = compare ? Object.fromEntries(comparisonPolicies.map(policy => {
   const rows = results.filter(r => r.scenario.policy === policy)
   const startup = rows.flatMap(r => [r.metrics.firstStartupMs, r.metrics.secondStartupMs]).filter(Number.isFinite).sort((a,b) => a-b)
   const percentile = p => startup.length ? startup[Math.ceil(startup.length*p)-1] : null
