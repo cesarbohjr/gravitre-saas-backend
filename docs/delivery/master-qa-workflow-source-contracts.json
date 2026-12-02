@@ -8195,7 +8195,8 @@
     "on": {
       "pull_request": {
         "branches": [
-          "main"
+          "main",
+          "feat/master-qa-tranche27-orchestration"
         ],
         "paths": [
           "backend/tests/master_qa/**",
