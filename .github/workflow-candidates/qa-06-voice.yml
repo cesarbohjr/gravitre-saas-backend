@@ -18,6 +18,8 @@ name: QA 06-voice
         - voice-slo-gates
         - voice-stt-control-latency
         - release1-chat-voice-revocation-e2e
+        - voice-speech-engine-reference
+        - voice3-preference-migration
         default: master-qa-qa30-acoustic-qualification
       voice_duplex_guard__live_candidate:
         description: 'voice-duplex-guard: Optional isolated ElevenLabs candidate ID (blank = synthetic only)'
@@ -108,10 +110,10 @@ jobs:
           (never enabled on PR pushes)", "type": "boolean", "required": true, "default": false}}, "voice-livekit-candidate":
           {}, "voice-slo-gates": {}, "voice-stt-control-latency": {"run_paid_provider_tests": {"description": "Explicit authorization
           for billable provider calls (default OFF)", "required": true, "type": "boolean", "default": false}}, "release1-chat-voice-revocation-e2e":
-          {}}'
+          {}, "voice-objective-regression": {}, "voice-speech-engine-reference": {}, "voice3-preference-migration": {}}'
         MANUAL_SOURCES: '["master-qa-qa30-acoustic-qualification", "master-qa-qa30-offline-cancellation", "master-qa-qa30-voice-confirmed-turns",
           "run-acceptance-voice", "voice-duplex-guard", "voice-gates-2-3", "voice-livekit-candidate", "voice-slo-gates", "voice-stt-control-latency",
-          "release1-chat-voice-revocation-e2e"]'
+          "release1-chat-voice-revocation-e2e", "voice-speech-engine-reference", "voice3-preference-migration"]'
         DISPATCH_VALUES: ${{ toJSON(inputs) }}
         EVENT_NAME: ${{ github.event_name }}
         CANONICAL_LANE: 06-voice
@@ -1140,6 +1142,149 @@ jobs:
       'release1-chat-voice-revocation-e2e') && ((!cancelled() && (true))) }}
     permissions:
       contents: read
+  voice_objective_regression__objective:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_ENV: dev
+      CI: 'true'
+      SUPABASE_URL: https://test.supabase.co
+      SUPABASE_ANON_KEY: anon-test
+      SUPABASE_SERVICE_ROLE_KEY: service-role-test
+      SUPABASE_JWT_SECRET: jwt-secret-test
+      OPENAI_API_KEY: sk-test-openai
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: 'sudo apt-get update -q
+
+        sudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev
+
+        python -m pip install --no-cache-dir -r backend/requirements-dev.txt
+
+        '
+    - name: Objective routing and shared engine
+      run: 'mkdir -p evidence/voice-objective
+
+        git rev-parse HEAD > evidence/voice-objective/source-sha.txt
+
+        python -m py_compile scripts/verify-voice-revenue-objective-live.py
+
+        cd backend
+
+        python -m pytest -p tests.offline_network -q tests/outcome_packs/test_objective_parity.py tests/test_spoken_lite_path_regression.py
+        tests/operators/test_agent_intelligence.py -k ''objective or revenue or spoken_lite or spoken_turn or light_medium_deep
+        or shared_kernel'' --junitxml=../evidence/voice-objective/pytest.xml
+
+        '
+    - name: V2 full pipeline containment (six tests, zero skips)
+      working-directory: backend
+      run: 'python -m pytest -q tests/e2e/voice_scenarios/test_voice_scenarios.py -k ''test_v2_full_pipeline'' --junitxml=../evidence/voice-objective/voice-v2.xml
+
+        python -c "import xml.etree.ElementTree as E; s=E.parse(''../evidence/voice-objective/voice-v2.xml'').findall(''.//testsuite'');
+        assert sum(int(x.get(''tests'',0)) for x in s)==6 and all(int(x.get(k,0))==0 for x in s for k in (''skipped'',''failures'',''errors''))"
+
+        '
+    - name: V2 governed brain and side-effect acceptance
+      working-directory: backend
+      run: 'python -m pytest -p tests.offline_network -q tests/services/test_speculative_brain_side_effects.py tests/services/test_speculative_execution.py
+        tests/services/pipecat_voice/test_provider_turn_adoption.py --junitxml=../evidence/voice-objective/voice-v2-governance.xml
+
+        python -c "import xml.etree.ElementTree as E; s=E.parse(''../evidence/voice-objective/voice-v2-governance.xml'').findall(''.//testsuite'');
+        assert sum(int(x.get(''tests'',0)) for x in s)>0 and all(int(x.get(k,0))==0 for x in s for k in (''skipped'',''failures'',''errors''))"
+
+        '
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: voice-objective-${{ github.event.pull_request.head.sha || github.sha }}
+        path: evidence/voice-objective/
+        if-no-files-found: error
+    name: objective
+    needs:
+    - dispatch_contract
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice-objective-regression') && ((!cancelled() && (true))) }}
+    permissions:
+      contents: read
+  voice_speech_engine_reference__isolated-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+    - name: Test bridge contracts without provider activation
+      working-directory: backend
+      run: python -m unittest tests.e2e.test_speech_engine_reference -v
+    - name: Check official SDK imports
+      run: 'python -m pip install elevenlabs==2.77.0
+
+        python -c ''from elevenlabs import AsyncElevenLabs; from elevenlabs.speech_engine import SpeechEngineSession; assert
+        callable(AsyncElevenLabs); assert callable(SpeechEngineSession.send_response)''
+
+        '
+    - name: Exercise actual SDK wire protocol locally
+      working-directory: backend
+      run: 'python -m pip install fastapi httpx
+
+        SPEECH_REFERENCE_EVIDENCE=../speech-reference-evidence.json timeout 180s python -m unittest tests.e2e.test_speech_engine_sdk_protocol
+        -v
+
+        '
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: speech-reference-${{ github.sha }}
+        path: speech-reference-evidence.json
+        if-no-files-found: error
+    name: isolated-contract
+    needs:
+    - dispatch_contract
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice-speech-engine-reference') && ((!cancelled() && (true))) }}
+    permissions:
+      contents: read
+  voice3_preference_migration__isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+    - name: Verify selected source
+      run: test "$(git rev-parse HEAD)" = "$VOICE_PREFERENCE_SOURCE_SHA"
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: sudo apt-get update -qq && sudo apt-get install -y postgresql postgresql-client
+    - run: python -m pip install pytest
+    - name: Verify migration and rollback on throwaway PostgreSQL
+      working-directory: backend
+      run: 'python -c ''from tests.db.pg_harness import PG_BIN; assert PG_BIN is not None''
+
+        python -m pytest --noconftest -q tests/db/test_voice3_preference_migration_pg.py
+
+        '
+    env:
+      VOICE_PREFERENCE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    name: isolated-postgres
+    needs:
+    - dispatch_contract
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice3-preference-migration') && ((!cancelled() && (true))) }}
+    permissions:
+      contents: read
   source_outcomes:
     name: Record independent source workflow outcomes
     if: ${{ always() && needs.dispatch_contract.result == 'success' }}
@@ -1166,6 +1311,9 @@ jobs:
     - voice_slo_gates__voice-slo
     - voice_stt_control_latency__control-latency
     - release1_chat_voice_revocation_e2e__revocation-e2e
+    - voice_objective_regression__objective
+    - voice_speech_engine_reference__isolated-contract
+    - voice3_preference_migration__isolated-postgres
     steps:
     - name: Bind source outcomes to this run
       shell: python
@@ -1191,7 +1339,10 @@ jobs:
           "voice_livekit_candidate__connected-rtc"]}, "voice-slo-gates": {"display_name": "Voice SLO two-metric gates", "jobs":
           ["voice_slo_gates__voice-slo"]}, "voice-stt-control-latency": {"display_name": "Voice provider control latency diagnosis",
           "jobs": ["voice_stt_control_latency__control-latency"]}, "release1-chat-voice-revocation-e2e": {"display_name":
-          "Release 1 chat and voice revocation end to end", "jobs": ["release1_chat_voice_revocation_e2e__revocation-e2e"]}}'
+          "Release 1 chat and voice revocation end to end", "jobs": ["release1_chat_voice_revocation_e2e__revocation-e2e"]},
+          "voice-objective-regression": {"display_name": "Voice shared objective regression", "jobs": ["voice_objective_regression__objective"]},
+          "voice-speech-engine-reference": {"display_name": "Voice Speech Engine reference contracts", "jobs": ["voice_speech_engine_reference__isolated-contract"]},
+          "voice3-preference-migration": {"display_name": "Voice 3 isolated preference migration", "jobs": ["voice3_preference_migration__isolated-postgres"]}}'
         JOB_RESULTS: '{"master_qa_qa30_acoustic_qualification__kws-qualification": {"result": "${{ needs.master_qa_qa30_acoustic_qualification__kws-qualification.result
           }}"}, "master_qa_qa30_offline_cancellation__inspect-without-paid-providers": {"result": "${{ needs.master_qa_qa30_offline_cancellation__inspect-without-paid-providers.result
           }}"}, "master_qa_qa30_voice_confirmed_turns__replay": {"result": "${{ needs.master_qa_qa30_voice_confirmed_turns__replay.result
@@ -1207,7 +1358,10 @@ jobs:
           }}"}, "voice_livekit_candidate__connected-rtc": {"result": "${{ needs.voice_livekit_candidate__connected-rtc.result
           }}"}, "voice_slo_gates__voice-slo": {"result": "${{ needs.voice_slo_gates__voice-slo.result }}"}, "voice_stt_control_latency__control-latency":
           {"result": "${{ needs.voice_stt_control_latency__control-latency.result }}"}, "release1_chat_voice_revocation_e2e__revocation-e2e":
-          {"result": "${{ needs.release1_chat_voice_revocation_e2e__revocation-e2e.result }}"}}'
+          {"result": "${{ needs.release1_chat_voice_revocation_e2e__revocation-e2e.result }}"}, "voice_objective_regression__objective":
+          {"result": "${{ needs.voice_objective_regression__objective.result }}"}, "voice_speech_engine_reference__isolated-contract":
+          {"result": "${{ needs.voice_speech_engine_reference__isolated-contract.result }}"}, "voice3_preference_migration__isolated-postgres":
+          {"result": "${{ needs.voice3_preference_migration__isolated-postgres.result }}"}}'
         SELECTED: ${{ needs.dispatch_contract.outputs.selected }}
     - uses: actions/upload-artifact@v4
       with:

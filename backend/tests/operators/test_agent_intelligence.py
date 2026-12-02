@@ -666,7 +666,9 @@ def _packed_reply(text: str, text_id: str, kind: str) -> object:
 
 
 @pytest.mark.asyncio
-async def test_shared_kernel_typed_and_spoken_plan_hold_both_complete(intelligence: AgentIntelligence):
+async def test_shared_kernel_typed_and_spoken_plan_hold_both_complete(
+    intelligence: AgentIntelligence, monkeypatch: pytest.MonkeyPatch
+):
     """Typed and spoken plan-hold take the SAME path: intent gateway, kernel, ReAct, Composer.
 
     Spoken "show me the plan before you execute" used to short-circuit into a
@@ -674,7 +676,11 @@ async def test_shared_kernel_typed_and_spoken_plan_hold_both_complete(intelligen
     modalities reach the gateway, run the shared engine and finish with the
     same model label.
     """
+    from app.outcome_packs.memory_store import MemoryStore
     from app.services.intent_gateway import GatewayDecision
+
+    store = MemoryStore()
+    monkeypatch.setattr("app.workflows.repository.get_supabase_client", lambda *_: store)
 
     client = MagicMock()
     state_svc = MagicMock()

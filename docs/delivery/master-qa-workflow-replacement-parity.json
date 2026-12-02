@@ -1,11 +1,11 @@
 {
-  "source_count": 96,
+  "source_count": 99,
   "candidate_count": 12,
-  "source_job_count": 128,
+  "source_job_count": 131,
   "static_contract_parity": "PASS",
   "runtime_parity": "REQUIRES_INDEPENDENT_RUN_EVIDENCE",
   "automatic_trigger_parity": "STATIC_REPLAY_PASS_RUNTIME_PENDING",
-  "automatic_source_event_contract_count": 100,
+  "automatic_source_event_contract_count": 104,
   "required_checks": "VERIFIED_ADMIN_UI",
   "retirement_authorized": false,
   "required_contexts": [
@@ -1455,6 +1455,69 @@
           "paths": [
             "scripts/verify_release1_chat_voice_e2e.py",
             ".github/workflows/release1-chat-voice-revocation-e2e.yml"
+          ]
+        },
+        "workflow_dispatch": null
+      },
+      "manual_dispatch_supported": true
+    },
+    {
+      "source": ".github/workflows/voice-objective-regression.yml",
+      "display_name": "Voice shared objective regression",
+      "lane": "06-voice",
+      "jobs": {
+        "objective": "voice_objective_regression__objective"
+      },
+      "automatic_trigger_contract": {
+        "push": {
+          "branches": [
+            "feat/qa-master-voice-parity-gates"
+          ]
+        },
+        "pull_request": {
+          "paths": [
+            "backend/app/services/operator_task_intent.py",
+            "backend/app/services/objective_capability_composer.py",
+            "backend/tests/outcome_packs/test_objective_parity.py",
+            "backend/tests/operators/test_agent_intelligence.py",
+            "scripts/verify-voice-revenue-objective-live.py",
+            ".github/workflows/voice-objective-regression.yml"
+          ]
+        }
+      },
+      "manual_dispatch_supported": false
+    },
+    {
+      "source": ".github/workflows/voice-speech-engine-reference.yml",
+      "display_name": "Voice Speech Engine reference contracts",
+      "lane": "06-voice",
+      "jobs": {
+        "isolated-contract": "voice_speech_engine_reference__isolated-contract"
+      },
+      "automatic_trigger_contract": {
+        "push": {
+          "branches": [
+            "feat/qa-master-voice-parity-gates"
+          ]
+        },
+        "workflow_dispatch": null
+      },
+      "manual_dispatch_supported": true
+    },
+    {
+      "source": ".github/workflows/voice3-preference-migration.yml",
+      "display_name": "Voice 3 isolated preference migration",
+      "lane": "06-voice",
+      "jobs": {
+        "isolated-postgres": "voice3_preference_migration__isolated-postgres"
+      },
+      "automatic_trigger_contract": {
+        "pull_request": {
+          "paths": [
+            "supabase/migrations/20261127010000_voice3_preference_journal.sql",
+            "backend/tests/db/test_voice3_preference_migration_pg.py",
+            "backend/tests/db/pg_harness.py",
+            ".github/workflows/voice3-preference-migration.yml"
           ]
         },
         "workflow_dispatch": null

@@ -46,8 +46,8 @@ class EventRouting(unittest.TestCase):
                 result = router.select(self.records, record['lane'], event_name, event, paths)
                 self.assertIn(Path(record['source']).stem, result['selected'], (record['source'], event_name, paths))
                 replays += 1
-        # Main's signed fixture registration adds one offline PR event contract.
-        self.assertEqual(replays, 100)
+        # Each registered automatic source event must route independently.
+        self.assertEqual(replays, 104)
 
     def test_dec011_recovery_sources_route_to_qa03_only(self):
         names = {'dec011-event-wakeup-acceptance', 'dec011-real-postgres-wakeup'}

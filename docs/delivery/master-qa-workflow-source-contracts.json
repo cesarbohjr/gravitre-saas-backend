@@ -9495,5 +9495,200 @@
         ]
       }
     }
+  },
+  "voice-objective-regression": {
+    "name": "Voice shared objective regression",
+    "on": {
+      "push": {
+        "branches": [
+          "feat/qa-master-voice-parity-gates"
+        ]
+      },
+      "pull_request": {
+        "paths": [
+          "backend/app/services/operator_task_intent.py",
+          "backend/app/services/objective_capability_composer.py",
+          "backend/tests/outcome_packs/test_objective_parity.py",
+          "backend/tests/operators/test_agent_intelligence.py",
+          "scripts/verify-voice-revenue-objective-live.py",
+          ".github/workflows/voice-objective-regression.yml"
+        ]
+      }
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "objective": {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 30,
+        "env": {
+          "APP_ENV": "dev",
+          "CI": "true",
+          "SUPABASE_URL": "https://test.supabase.co",
+          "SUPABASE_ANON_KEY": "anon-test",
+          "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
+          "SUPABASE_JWT_SECRET": "jwt-secret-test",
+          "OPENAI_API_KEY": "sk-test-openai"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "run": "sudo apt-get update -q\nsudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev\npython -m pip install --no-cache-dir -r backend/requirements-dev.txt\n"
+          },
+          {
+            "name": "Objective routing and shared engine",
+            "run": "mkdir -p evidence/voice-objective\ngit rev-parse HEAD > evidence/voice-objective/source-sha.txt\npython -m py_compile scripts/verify-voice-revenue-objective-live.py\ncd backend\npython -m pytest -p tests.offline_network -q tests/outcome_packs/test_objective_parity.py tests/test_spoken_lite_path_regression.py tests/operators/test_agent_intelligence.py -k 'objective or revenue or spoken_lite or spoken_turn or light_medium_deep or shared_kernel' --junitxml=../evidence/voice-objective/pytest.xml\n"
+          },
+          {
+            "name": "V2 full pipeline containment (six tests, zero skips)",
+            "working-directory": "backend",
+            "run": "python -m pytest -q tests/e2e/voice_scenarios/test_voice_scenarios.py -k 'test_v2_full_pipeline' --junitxml=../evidence/voice-objective/voice-v2.xml\npython -c \"import xml.etree.ElementTree as E; s=E.parse('../evidence/voice-objective/voice-v2.xml').findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)==6 and all(int(x.get(k,0))==0 for x in s for k in ('skipped','failures','errors'))\"\n"
+          },
+          {
+            "name": "V2 governed brain and side-effect acceptance",
+            "working-directory": "backend",
+            "run": "python -m pytest -p tests.offline_network -q tests/services/test_speculative_brain_side_effects.py tests/services/test_speculative_execution.py tests/services/pipecat_voice/test_provider_turn_adoption.py --junitxml=../evidence/voice-objective/voice-v2-governance.xml\npython -c \"import xml.etree.ElementTree as E; s=E.parse('../evidence/voice-objective/voice-v2-governance.xml').findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)>0 and all(int(x.get(k,0))==0 for x in s for k in ('skipped','failures','errors'))\"\n"
+          },
+          {
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "voice-objective-${{ github.event.pull_request.head.sha || github.sha }}",
+              "path": "evidence/voice-objective/",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "voice-speech-engine-reference": {
+    "name": "Voice Speech Engine reference contracts",
+    "on": {
+      "push": {
+        "branches": [
+          "feat/qa-master-voice-parity-gates"
+        ]
+      },
+      "workflow_dispatch": null
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "isolated-contract": {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 10,
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "run": "test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\""
+          },
+          {
+            "name": "Test bridge contracts without provider activation",
+            "working-directory": "backend",
+            "run": "python -m unittest tests.e2e.test_speech_engine_reference -v"
+          },
+          {
+            "name": "Check official SDK imports",
+            "run": "python -m pip install elevenlabs==2.77.0\npython -c 'from elevenlabs import AsyncElevenLabs; from elevenlabs.speech_engine import SpeechEngineSession; assert callable(AsyncElevenLabs); assert callable(SpeechEngineSession.send_response)'\n"
+          },
+          {
+            "name": "Exercise actual SDK wire protocol locally",
+            "working-directory": "backend",
+            "run": "python -m pip install fastapi httpx\nSPEECH_REFERENCE_EVIDENCE=../speech-reference-evidence.json timeout 180s python -m unittest tests.e2e.test_speech_engine_sdk_protocol -v\n"
+          },
+          {
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "speech-reference-${{ github.sha }}",
+              "path": "speech-reference-evidence.json",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "voice3-preference-migration": {
+    "name": "Voice 3 isolated preference migration",
+    "on": {
+      "pull_request": {
+        "paths": [
+          "supabase/migrations/20261127010000_voice3_preference_journal.sql",
+          "backend/tests/db/test_voice3_preference_migration_pg.py",
+          "backend/tests/db/pg_harness.py",
+          ".github/workflows/voice3-preference-migration.yml"
+        ]
+      },
+      "workflow_dispatch": null
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "isolated-postgres": {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 20,
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "persist-credentials": false,
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}"
+            }
+          },
+          {
+            "name": "Verify selected source",
+            "run": "test \"$(git rev-parse HEAD)\" = \"$VOICE_PREFERENCE_SOURCE_SHA\""
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "run": "sudo apt-get update -qq && sudo apt-get install -y postgresql postgresql-client"
+          },
+          {
+            "run": "python -m pip install pytest"
+          },
+          {
+            "name": "Verify migration and rollback on throwaway PostgreSQL",
+            "working-directory": "backend",
+            "run": "python -c 'from tests.db.pg_harness import PG_BIN; assert PG_BIN is not None'\npython -m pytest --noconftest -q tests/db/test_voice3_preference_migration_pg.py\n"
+          }
+        ],
+        "env": {
+          "VOICE_PREFERENCE_SOURCE_SHA": "${{ github.event.pull_request.head.sha || github.sha }}"
+        }
+      }
+    }
   }
 }
