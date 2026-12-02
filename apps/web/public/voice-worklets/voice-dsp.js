@@ -345,9 +345,10 @@ export class PcmPlayoutQueue {
    * @param {Float32Array} out
    * @param {number} nowFrame frame index of out[0]
    * @param {() => void} [beforeUnderrun]
+   * @param {(frame: number, reason: "reserve_ready" | "timeout", buffered: number, lead: number, waited: number) => void} [onStartup]
    * @returns {{ started: boolean, underrun: boolean }}
    */
-  process(out, nowFrame, beforeUnderrun) {
+  process(out, nowFrame, beforeUnderrun, onStartup) {
     const n = out.length
     let started = false
     let underrun = false
@@ -374,6 +375,9 @@ export class PcmPlayoutQueue {
            waited >= this.maxLead)) {
         this.state = "playing"
         started = true
+        if (onStartup && !this.recovering) {
+          onStartup(nowFrame + i, this.buffered >= this.lead && waited >= this.initialLead ? "reserve_ready" : "timeout", this.buffered, this.lead, waited)
+        }
       }
       if (this.state === "playing") {
         if (this.buffered > 0) {

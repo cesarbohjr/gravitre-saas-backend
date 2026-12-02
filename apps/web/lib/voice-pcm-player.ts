@@ -49,7 +49,17 @@ export type AcousticTimingEvent = {
   buffered_ms?: number
 }
 
+export type AcceptanceStartupTrace = {
+  type: "startup_trace"
+  epoch: number
+  decision: { frame: number; reason: "reserve_ready" | "timeout"; buffered: number; lead: number; waited: number }
+  admissions: Array<{ seq: number; postedFrame: number; admittedFrame: number; frames: number }>
+  truncated: boolean
+}
+
 export type VoicePcmPlayerOptions = {
+  /** Synthetic-only, bounded and content-free. Never used by the application. */
+  onAcceptanceStartupTrace?: (trace: AcceptanceStartupTrace) => void
   /** Where audio goes; defaults to ctx.destination. */
   destination?: AudioNode
   /** Explicit isolated comparison only; default remains fixed control. */
@@ -130,11 +140,12 @@ export function createWorkletPcmPlayer(
   const policy = options.acceptanceBufferPolicy ?? "fixed"
   const initialLeadS = policy === "fixed" ? PCM_WORKLET_CANDIDATE_LEAD_S : 0.12
   const maxLeadS = policy === "baseline" ? 0.32 : policy === "adaptive" ? 0.48 : PCM_WORKLET_CANDIDATE_MAX_LEAD_S
+  const onStartupTrace = options.onAcceptanceStartupTrace
   const node = new AudioWorkletNode(ctx, VOICE_PCM_PLAYER_PROCESSOR, {
     numberOfInputs: 0,
     numberOfOutputs: 1,
     outputChannelCount: [1],
-    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, initialLeadS, maxLeadS, adaptiveStartup: policy === "adaptive" },
+    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, initialLeadS, maxLeadS, adaptiveStartup: policy === "adaptive", acceptanceStartupTrace: Boolean(onStartupTrace) },
   })
   // Overlap ducking sits after the player, so it lowers what is already queued.
   const duck = createDuckControl(ctx, options.destination ?? ctx.destination, options.acceptanceOutputTap)
@@ -181,6 +192,12 @@ export function createWorkletPcmPlayer(
       buffered_frames?: number
       rebuffer_events?: number
       rebuffer_frames?: number
+    }
+    if (msg?.type === "startup_trace") {
+      // A synthetic capture includes the completed epoch even if flush raced
+      // the port response. Do not use this trace for player state.
+      try { onStartupTrace?.(event.data as AcceptanceStartupTrace) } catch { /* diagnostic only */ }
+      return
     }
     if (msg?.type === "progress") {
       if (msg.epoch !== epoch || typeof msg.played !== "number") return
@@ -232,7 +249,8 @@ export function createWorkletPcmPlayer(
       posted += 1
       postedSeconds += pcm.length / (sampleRate || 16000)
       node.port.postMessage(
-        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted, epoch, replyId },
+        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted, epoch, replyId,
+          ...(onStartupTrace ? { postedFrame: Math.round(ctx.currentTime * ctx.sampleRate) } : {}) },
         [copy.buffer],
       )
     },

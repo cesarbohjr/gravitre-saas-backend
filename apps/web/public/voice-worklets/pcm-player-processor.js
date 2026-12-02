@@ -10,6 +10,7 @@
  * Messages in:  { type: "pcm", pcm: Int16Array, sampleRate, seq, epoch } | { type: "flush", epoch } | { type: "dispose" }
  * Messages out: { type: "started", frame } | { type: "active", active, underruns, seq }
  *               | { type: "progress", epoch, played, frame }
+ *               | { type: "startup_trace", ... } (synthetic acceptance opt-in only)
  *
  * `seq` echoes the last pcm message processed, so the main thread can ignore an
  * "inactive" report that was overtaken by audio it has already posted.
@@ -35,6 +36,13 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     this.cancelledThrough = -1
     this.epochBase = 0
     this.lastProgress = 0
+    this.startupAdmissions = opts.acceptanceStartupTrace === true ? [] : null
+    this.startupReported = false
+    this.startupTruncated = false
+    this.startupDecision = null
+    this.captureStartup = this.startupAdmissions ? (frame, reason, buffered, lead, waited) => {
+      this.startupDecision = { frame, reason, buffered, lead, waited }
+    } : undefined
     this.progressFrames = Math.max(128, Math.round(0.05 * sampleRate))
     this.port.onmessage = (event) => this.onMessage(event.data)
   }
@@ -55,6 +63,13 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
       }
       const samples = this.resampler.process(int16ArrayToFloat(msg.pcm))
       this.queue.push(samples, currentFrame)
+      if (this.startupAdmissions && !this.startupReported && samples.length) {
+        if (this.startupAdmissions.length < 64) {
+          this.startupAdmissions.push({ seq: this.seq, postedFrame: msg.postedFrame, admittedFrame: currentFrame, frames: samples.length })
+        } else {
+          this.startupTruncated = true
+        }
+      }
       this.reportActive()
     } else if (msg.type === "flush") {
       if (!Number.isSafeInteger(msg.epoch) || msg.epoch <= this.epoch) return
@@ -62,6 +77,12 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
       this.queue.flush()
       if (this.resampler) this.resampler.reset()
       this.epoch = msg.epoch
+      if (this.startupAdmissions) {
+        this.startupAdmissions.length = 0
+        this.startupReported = false
+        this.startupTruncated = false
+        this.startupDecision = null
+      }
       this.epochBase = this.queue.playedFrames
       this.lastProgress = 0
       this.reportProgress()
@@ -95,9 +116,16 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     // The queue already fades a true underrun and re-primes on recovery.
     // Retain the sub-millisecond FIR lookahead until the next PCM message;
     // an explicit barge-in flush still resets the resampler below.
-    const { started } = this.queue.process(out, currentFrame)
+    const { started } = this.queue.process(out, currentFrame, undefined, this.startupReported ? undefined : this.captureStartup)
     for (let c = 1; c < outputs[0].length; c++) outputs[0][c].set(out)
     if (started) this.port.postMessage({ type: "started", frame: currentFrame, epoch: this.epoch })
+    if (this.startupDecision) {
+      this.port.postMessage({ type: "startup_trace", epoch: this.epoch, decision: this.startupDecision,
+        admissions: this.startupAdmissions, truncated: this.startupTruncated })
+      this.startupAdmissions.length = 0
+      this.startupDecision = null
+      this.startupReported = true
+    }
     const played = this.queue.playedFrames - this.epochBase
     if (played - this.lastProgress >= this.progressFrames || (played > this.lastProgress && !this.queue.isActive())) {
       this.reportProgress()

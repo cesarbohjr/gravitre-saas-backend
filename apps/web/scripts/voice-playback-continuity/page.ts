@@ -10,7 +10,7 @@
  */
 import { base64ToPcm16, createPcm16StreamDecoder } from "@/lib/pipecat-voice-client"
 import { createPcmJitterState, schedulePcmStart } from "@/lib/voice-pcm-jitter"
-import { createVoicePcmPlayer } from "@/lib/voice-pcm-player"
+import { createVoicePcmPlayer, type AcceptanceStartupTrace, type VoicePcmPlayerOptions } from "@/lib/voice-pcm-player"
 
 type Impl = "before" | "after"
 export type Scenario = {
@@ -25,6 +25,7 @@ export type Scenario = {
   jitterMaxMs: number
   /** Server send rate relative to real time (Pipecat 1.x: 2; a real-time-bound TTS: 1). */
   pacing: number
+  startupTrace?: boolean
   policy?: "baseline" | "fixed" | "adaptive"
   jitterProfile?: "uniform" | "burst" | "clean"
 }
@@ -133,8 +134,8 @@ function beforePlayer(ctx: AudioContext, dest: AudioNode): Player {
   }
 }
 
-async function afterPlayer(ctx: AudioContext, dest: AudioNode, policy?: Scenario["policy"]): Promise<Player & { kind: string }> {
-  const player = await createVoicePcmPlayer(ctx, { destination: dest, acceptanceBufferPolicy: policy })
+async function afterPlayer(ctx: AudioContext, dest: AudioNode, policy?: Scenario["policy"], onAcceptanceStartupTrace?: VoicePcmPlayerOptions["onAcceptanceStartupTrace"]): Promise<Player & { kind: string }> {
+  const player = await createVoicePcmPlayer(ctx, { destination: dest, acceptanceBufferPolicy: policy, onAcceptanceStartupTrace })
   const decoder = createPcm16StreamDecoder()
   return {
     kind: player.kind,
@@ -166,7 +167,9 @@ export async function runScenario(sc: Scenario) {
       if (e.data.done) resolve()
     }
   })
-  const player = sc.impl === "before" ? beforePlayer(ctx, bus) : await afterPlayer(ctx, bus, sc.policy)
+  const startupTrace: AcceptanceStartupTrace[] = []
+  const onStartupTrace = sc.startupTrace ? (trace: AcceptanceStartupTrace) => startupTrace.push(trace) : undefined
+  const player = sc.impl === "before" ? beforePlayer(ctx, bus) : await afterPlayer(ctx, bus, sc.policy, onStartupTrace)
   const rand = rng(sc.seed)
   const t0 = performance.now()
 
@@ -239,6 +242,13 @@ export async function runScenario(sc: Scenario) {
   }
   return {
     samples: Array.from(out),
+    ...(sc.startupTrace ? { startupTrace: startupTrace.map(t => ({
+      ...t,
+      decision: { ...t.decision, frame: t.decision.frame - recordingFirstFrame! },
+      admissions: t.admissions.map(a => ({
+        ...a, postedFrame: a.postedFrame - recordingFirstFrame!, admittedFrame: a.admittedFrame - recordingFirstFrame!,
+      })),
+    })) } : {}),
     arrivals: arrivals.map(a => ({ ...a, frame: a.frame - recordingFirstFrame! })),
     sampleRate: sc.ctxRate,
     firstPushFrame: firstPushFrame - recordingFirstFrame,

@@ -9,7 +9,7 @@
  * recorded with an AudioWorklet tap and scanned for discontinuities.
  *
  * Usage (from apps/web):
- *   node scripts/voice-playback-continuity/run.mjs [--out results.json] [--quick]
+ *   node scripts/voice-playback-continuity/run.mjs [--out results.json] [--quick] [--startup-trace]
  * Env: PLAYWRIGHT_MODULE (path to a playwright / @playwright/test package),
  *      CHROMIUM_PATH (browser executable; default: Playwright's bundled one).
  */
@@ -18,6 +18,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { summarizeStartupTrace } from "./startup-trace.mjs"
 import { measureSupplyWindow } from "./packet-supply.mjs"
 import { comparisonFixture, comparisonJitter, comparisonPacing, comparisonPolicies, comparisonSeeds } from "./comparison-matrix.mjs"
 
@@ -28,7 +29,9 @@ const args = process.argv.slice(2)
 const outPath = args.includes("--out") ? args[args.indexOf("--out") + 1] : null
 const quick = args.includes("--quick")
 const enforce = args.includes("--enforce")
+const startupTrace = args.includes("--startup-trace")
 const compare = args.includes("--compare-policies")
+if (startupTrace && (compare || enforce)) throw new Error("Startup trace runs cannot be used as promotion or certification evidence")
 const shardSeed = process.env.VOICE_COMPARISON_SEED === undefined ? null : Number(process.env.VOICE_COMPARISON_SEED)
 if (shardSeed !== null && (!compare || !comparisonSeeds.includes(shardSeed))) throw new Error("Invalid comparison seed shard")
 if (compare && (enforce || process.env.SCENARIO_FILTER)) throw new Error("Paired comparison must run unfiltered, independently of standing gate")
@@ -212,22 +215,37 @@ if (compare) {
             for (const policy of comparisonPolicies.map((_, i, a) => a[(i + seed) % a.length]))
               matrix.push({ ...comparisonFixture, policy, jitterProfile, pacing, ctxRate, oddSplit, seed })
 }
+if (startupTrace) {
+  matrix.length = 0
+  for (const pacing of comparisonPacing)
+    for (const jitterProfile of comparisonJitter)
+      for (const policy of ["fixed", "adaptive"])
+        matrix.push({ ...comparisonFixture, seed: 1, ctxRate: 48000, oddSplit: true, pacing, jitterProfile, policy, startupTrace: true })
+}
 const results = []
 const label = (sc) => `${sc.impl} x${sc.pacing} ${sc.ctxRate} ${sc.oddSplit ? "odd" : "even"} seed=${sc.seed} policy=${sc.policy ?? "default"} jitter=${sc.jitterProfile ?? "uniform"}`
 const filter = process.env.SCENARIO_FILTER ? new RegExp(process.env.SCENARIO_FILTER) : null
-for (const sc of matrix) {
-  if (filter && !filter.test(label(sc))) continue
-  const raw = await page.evaluate((s) => window.runScenario(s), sc)
-  const metrics = analyse(raw)
-  results.push({ scenario: sc, playerKind: raw.playerKind, recordedS: +(raw.samples.length / raw.sampleRate).toFixed(2), metrics, arrivals: raw.arrivals })
-  console.log(
-    `${label(sc)} [${results.length}/${matrix.length}] [${raw.playerKind}]`,
-    `jumps=${metrics.totals.jumps} hardGapEdges=${metrics.totals.hardGapEdges} gaps=${metrics.totals.gaps} gapMs=${metrics.totals.gapMs}`,
-    `flushJumps=${metrics.flush.jumps} flushMax=${metrics.flush.maxJump} startupMs=${metrics.firstStartupMs}/${metrics.secondStartupMs} replyGapMs=${metrics.reply1.gapMs}/${metrics.reply2.gapMs}`,
-  )
+try {
+  for (const sc of matrix) {
+    if (filter && !filter.test(label(sc))) continue
+    const raw = await page.evaluate((s) => window.runScenario(s), sc)
+    const metrics = analyse(raw)
+    if (startupTrace) {
+      if (raw.playerKind !== "worklet") throw new Error("Startup trace requires the AudioWorklet player")
+      metrics.startupTrace = summarizeStartupTrace(raw)
+    }
+    results.push({ ...(startupTrace ? { startupTrace: raw.startupTrace } : {}), scenario: sc, playerKind: raw.playerKind, recordedS: +(raw.samples.length / raw.sampleRate).toFixed(2), metrics, arrivals: raw.arrivals })
+    console.log(
+      `${label(sc)} [${results.length}/${matrix.length}] [${raw.playerKind}]`,
+      `jumps=${metrics.totals.jumps} hardGapEdges=${metrics.totals.hardGapEdges} gaps=${metrics.totals.gaps} gapMs=${metrics.totals.gapMs}`,
+      `flushJumps=${metrics.flush.jumps} flushMax=${metrics.flush.maxJump} startupMs=${metrics.firstStartupMs}/${metrics.secondStartupMs} replyGapMs=${metrics.reply1.gapMs}/${metrics.reply2.gapMs}`,
+    )
+  }
+  if (startupTrace && !results.length) throw new Error("No startup trace scenarios ran")
+} finally {
+  await browser.close()
+  server.close()
 }
-await browser.close()
-server.close()
 const violations = []
 if (enforce || compare) {
   for (const { scenario, playerKind, metrics } of results) {
@@ -250,7 +268,7 @@ const comparison = compare ? Object.fromEntries(comparisonPolicies.map(policy =>
   const failures = violations.filter(v => v.scenario?.policy === policy)
   return [policy, { scenarios: rows.length, p50StartupMs: percentile(.5), p95StartupMs: percentile(.95), failedScenarios: new Set(failures.map(v => JSON.stringify(v.scenario))).size, totalGapMs: rows.reduce((s,r) => s+r.metrics.totals.gapMs,0), maxResidualMs: Math.max(0,...rows.map(r=>r.metrics.residualMs)) }]
 })) : null
-if (outPath) await writeFile(outPath, JSON.stringify({ synthetic: true, enforced: enforce, comparison, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null, shardSeed, violations, generatedAt: new Date().toISOString(), results }, null, 2))
+if (outPath) await writeFile(outPath, JSON.stringify({ synthetic: true, ...(startupTrace ? { diagnosticOnly: true } : {}), enforced: enforce, comparison, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null, shardSeed, violations, generatedAt: new Date().toISOString(), results }, null, 2))
 if (violations.length && !compare) {
   console.error(JSON.stringify(violations))
   process.exitCode = 1
