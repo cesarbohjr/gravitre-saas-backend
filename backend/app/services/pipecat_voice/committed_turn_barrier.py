@@ -44,6 +44,7 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
         self._filler_at_start = 0
         self._speculative_coordinator = speculative_coordinator
         self._final_identity = None
+        self._recent_provider_finals = deque(maxlen=128)
         self._pending_stop: Frame | None = None
         self._pending_stop_at: float | None = None
         self._last_stop_hold_ms: float | None = None
@@ -152,7 +153,11 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
         if isinstance(frame, TranscriptionFrame):
             # A retransmitted provider final must not enter the LLM context
             # twice. Identical text at a NEW timestamp remains a new utterance.
-            self._final_identity = getattr(frame, 'gravitre_provider_turn', None)
+            identity = getattr(frame, 'gravitre_provider_turn', None)
+            if identity is not None and identity in self._recent_provider_finals:
+                if self._evidence is not None:
+                    self._evidence.duplicate_final()
+                return
             timestamp = str(getattr(frame, "timestamp", "") or "")
             if timestamp:
                 key = (
@@ -165,6 +170,9 @@ class CommittedTurnBarrierProcessor(FrameProcessor):
                         self._evidence.duplicate_final()
                     return
                 self._recent_final_keys.append(key)
+            self._final_identity = identity
+            if identity is not None:
+                self._recent_provider_finals.append(identity)
             self._dispatch_note("final_forwarded", frame)
             # Pipecat must receive authoritative words before resolving stop.
             if self._evidence is not None:

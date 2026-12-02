@@ -38,6 +38,7 @@ from pipecat.frames.frames import (
     Frame,
     InterimTranscriptionFrame,
     ProposedUserStoppedSpeakingFrame,
+    ProposedUserStartedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -174,6 +175,9 @@ class SpeculativePrefetchProcessor(FrameProcessor):
         if direction != FrameDirection.DOWNSTREAM:
             await self.push_frame(frame, direction)
             return
+        if isinstance(frame, ProposedUserStartedSpeakingFrame):
+            self._last_partial = ""
+            self._last_speculative_text = ""
         if isinstance(frame, InterimTranscriptionFrame) and not getattr(frame, "gravitre_turn_control_only", False):
             text = (frame.text or "").strip()
             if len(text) >= self._min_chars and text != self._last_partial:

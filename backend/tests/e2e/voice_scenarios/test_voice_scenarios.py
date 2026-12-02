@@ -288,3 +288,72 @@ def test_final_stability_bare_yes_still_commits_exactly_once(
     )
     assert result.error is None, result.error
     assert len(_committed(result)) == 1
+
+
+# V2 executable containment gate: real Pipecat processing, simulated providers.
+@pytest.mark.parametrize("pause_s", [0.4, 0.8, 1.2])
+def test_v2_full_pipeline_pause_containment(bench, pause_s):
+    from tests.e2e.voice_scenarios.fakes import Say
+    from tests.e2e.voice_scenarios.harness import Conditions
+
+    class Pause(bench["scenarios"].Scenario):
+        id = "V2-pause"
+        def planner(self, query, history, run):
+            return [Say("The complete answer is forty two.", token_s=0.01)]
+        async def script(self, run):
+            utt = await run.say("What is the answer to this arithmetic question",
+                                pauses={3: pause_s})
+            run.notes["commit_at"] = utt.final_at
+            await run.settle()
+
+    result = bench["harness"].run_scenario(Pause(), seed=1234,
+        conditions=Conditions(jitter=0, brain_first_token_s=0.01, tts_first_byte_s=0.01),
+        settings=bench["settings"])
+    assert result.error is None, result.error
+    run = result.run
+    commit = run.notes["commit_at"]
+    assert not run.notes.get("settle_timeout")
+    assert any(kind == "stt_turn_resumed" for _, kind, _ in run.rec.events)
+    assert run.rec.spec_runs, "speculative path was never exercised"
+    chunks = [c for sock in run.sockets for c in sock.browser.chunks]
+    assert chunks, "silencing the entire pipeline is not acceptance"
+    assert all(c["recv"] >= commit for c in chunks)
+    assert all(t >= commit for t, kind, _ in run.rec.events if kind == "tts_request")
+    assert not any(w["committed"] for w in run.rec.writes)
+    assert not any(t < commit and table == "conversation_messages"
+                   for t, table, _ in run.db.mutations)
+    users = [r for r in run.db.tables.get("conversation_messages", []) if r["role"] == "user"]
+    assert len(users) == 1
+    assert "arithmetic question" in users[0]["content"].lower()
+
+
+def test_v2_full_pipeline_duplicate_final_is_one_turn(bench):
+    from tests.e2e.voice_scenarios.fakes import Say
+    class Duplicate(bench["scenarios"].Scenario):
+        id = "V2-duplicate"
+        def planner(self, query, history, run):
+            return [Say("The answer is forty two.")]
+        async def script(self, run):
+            await run.say("What is the answer to this arithmetic question")
+            await run.settle()
+            # A retransmission carries a new SDK timestamp but identical provider identity.
+            await run.socket.stt.end_of_turn("What is the answer to this arithmetic question")
+            await run.settle()
+    result = bench["harness"].run_scenario(Duplicate(), seed=1234, settings=bench["settings"])
+    assert result.error is None, result.error
+    run = result.run
+    assert not run.notes.get("settle_timeout")
+    users = [r for r in run.db.tables.get("conversation_messages", []) if r["role"] == "user"]
+    assert len(users) == 1
+    assert any(sock.browser.chunks for sock in run.sockets)
+    assert not any(w["committed"] for w in run.rec.writes)
+
+
+def test_v2_full_pipeline_barge_in_preserves_real_followup(bench):
+    scenario, = bench["scenarios"].get_scenarios(["S4"])
+    result = bench["harness"].run_scenario(scenario, seed=1234, settings=bench["settings"])
+    assert result.error is None, result.error
+    metrics = bench["metrics"].run_metrics(result)
+    assert metrics["passed"] is True, metrics
+    assert metrics["barge_to_quiet_ms"] is not None
+    assert not any(w["committed"] for w in result.run.rec.writes)
