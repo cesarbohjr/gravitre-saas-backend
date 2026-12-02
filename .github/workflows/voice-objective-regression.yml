@@ -43,11 +43,16 @@ jobs:
           python -m py_compile scripts/verify-voice-revenue-objective-live.py
           cd backend
           python -m pytest -q tests/outcome_packs/test_objective_parity.py tests/test_spoken_lite_path_regression.py tests/operators/test_agent_intelligence.py -k 'objective or revenue or spoken_lite or spoken_turn or light_medium_deep or shared_kernel' --junitxml=../evidence/voice-objective/pytest.xml
-      - name: V2 full pipeline containment (five tests, zero skips)
+      - name: V2 full pipeline containment (six tests, zero skips)
         working-directory: backend
         run: |
           python -m pytest -q tests/e2e/voice_scenarios/test_voice_scenarios.py -k 'test_v2_full_pipeline' --junitxml=../evidence/voice-objective/voice-v2.xml
-          python -c "import xml.etree.ElementTree as E; s=E.parse('../evidence/voice-objective/voice-v2.xml').findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)==5 and all(int(x.get(k,0))==0 for x in s for k in ('skipped','failures','errors'))"
+          python -c "import xml.etree.ElementTree as E; s=E.parse('../evidence/voice-objective/voice-v2.xml').findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)==6 and all(int(x.get(k,0))==0 for x in s for k in ('skipped','failures','errors'))"
+      - name: V2 governed brain and side-effect acceptance
+        working-directory: backend
+        run: |
+          python -m pytest -q tests/services/test_speculative_brain_side_effects.py tests/services/test_speculative_execution.py tests/services/pipecat_voice/test_provider_turn_adoption.py --junitxml=../evidence/voice-objective/voice-v2-governance.xml
+          python -c "import xml.etree.ElementTree as E; s=E.parse('../evidence/voice-objective/voice-v2-governance.xml').findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)>0 and all(int(x.get(k,0))==0 for x in s for k in ('skipped','failures','errors'))"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
