@@ -18,6 +18,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { measureSupplyWindow } from "./packet-supply.mjs"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.resolve(here, "../..")
@@ -183,25 +184,10 @@ function analyse({ samples, sampleRate, firstPushFrame, flushFrame, secondPushFr
   // a causal controller constrained to that rate could possibly save.
   if (!Array.isArray(arrivals) || arrivals.length === 0) throw Error("Missing packet arrival evidence")
   const startFrames = [r1Start, r2Start]
-  res.rateFeasibility = [0, 1].map(reply => {
-    const packets = arrivals.filter(a => a.reply === reply)
-    if (!packets.length || packets.some((a,i) => !Number.isSafeInteger(a.frame) || a.frame < 0 || !Number.isSafeInteger(a.byteLength) || a.byteLength <= 0 || (i && a.frame < packets[i-1].frame))) throw Error("Invalid packet arrival evidence")
-    const start = startFrames[reply]
-    const end = reply === 0 ? flushFrame : last
-    const bounds = [1, .99, .97, .95].map(rate => {
-      let bytes = 0, maxDeficitFrames = 0
-      for (const a of packets) {
-        if (a.frame > end) break
-        if (start >= 0 && a.frame > start) {
-          const supplied = Math.floor(bytes / 2) * sampleRate / 24000
-          maxDeficitFrames = Math.max(maxDeficitFrames, (a.frame-start)*rate-supplied)
-        }
-        bytes += a.byteLength
-      }
-      return { rate, maxSupplyDeficitMs: maxDeficitFrames * 1000 / sampleRate }
-    })
-    return { reply, audibleStartFrame: start, packetCount: packets.length, bounds }
-  })
+  res.rateFeasibility = startFrames.map((start, reply) => ({
+    reply,
+    ...measureSupplyWindow(arrivals.filter(a => a.reply === reply), start, reply === 0 ? flushFrame : last, sampleRate),
+  }))
   return res
 }
 

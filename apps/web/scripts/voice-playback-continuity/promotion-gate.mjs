@@ -8,6 +8,7 @@ const id = s => JSON.stringify([s.policy,s.jitterProfile,s.seed,s.ctxRate,s.oddS
 const issues = []
 const seen = new Set()
 const summaries = {}
+const syntheticStartupSupply = {}
 if (x.sourceSha !== process.env.VOICE_DUPLEX_SOURCE_SHA || x.synthetic !== true || x.results.length !== expected.size) issues.push("invalid evidence identity or count")
 for (const row of x.results) {
   const key = id(row.scenario)
@@ -33,6 +34,22 @@ for (const policy of policies) {
   starts.sort((a,b)=>a-b)
   const q = p=>starts[Math.ceil(starts.length*p)-1]
   summaries[policy]={scenarios:rows.length,observations:starts.length,p50:q(.5),p95:q(.95),failures,gap,maxResidual}
+  const byJitter = {}
+  for (const jitter of ["clean", "uniform", "burst"]) {
+    const replies = rows.filter(row => row.scenario.jitterProfile === jitter)
+      .flatMap(row => row.metrics.rateFeasibility ?? [])
+    const stats = {}
+    for (const field of ["observedStartupMs", "supplyRequiredWaitMs", "startupAboveSupplyBoundMs"]) {
+      const values = replies.map(reply => reply[field]).filter(Number.isFinite).sort((a, b) => a - b)
+      if (values.length) stats[field] = {
+        observations: values.length,
+        p50: values[Math.ceil(values.length * .5) - 1],
+        p95: values[Math.ceil(values.length * .95) - 1],
+      }
+    }
+    if (Object.keys(stats).length) byJitter[jitter] = stats
+  }
+  if (Object.keys(byJitter).length) syntheticStartupSupply[policy] = byJitter
 }
 const a=summaries.adaptive,f=summaries.fixed
 if (!(a.p50<f.p50)) issues.push("adaptive p50 not superior")
@@ -40,7 +57,7 @@ if (!(a.p95<f.p95)) issues.push("adaptive p95 not superior")
 if (a.failures!==0) issues.push("adaptive acoustic acceptance failures")
 if (!(a.gap<=f.gap)) issues.push("adaptive accumulated silence regression")
 if (!(a.maxResidual<=50)) issues.push("adaptive interruption residual exceeds bound")
-const report={sourceSha:x.sourceSha,syntheticOnly:true,promotionEligible:issues.length===0,issues,summaries,liveCertification:"NOT RUN"}
+const report={sourceSha:x.sourceSha,syntheticOnly:true,promotionEligible:issues.length===0,issues,summaries,syntheticStartupSupply,liveCertification:"NOT RUN"}
 writeFileSync(output,JSON.stringify(report,null,2)+"\n")
 console.log(JSON.stringify(report,null,2))
 if (!report.promotionEligible) process.exitCode=1
