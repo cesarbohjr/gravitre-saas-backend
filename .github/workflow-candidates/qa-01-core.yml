@@ -15,6 +15,7 @@ name: QA 01-core
     - main
   pull_request:
     branches:
+    - feat/master-qa-tranche27-orchestration
     - main
     types:
     - opened
@@ -583,7 +584,7 @@ jobs:
         GRAVITRE_CONVERSATION_SMOKE: ''
         GRAVITREE_CONVERSATION_SMOKE: ''
     - name: Run tests
-      run: python -m pytest -q
+      run: python -m pytest -q --ignore=tests/services/test_dec011_real_postgres_wakeup.py
       env:
         APP_ENV: dev
         SUPABASE_URL: https://test.supabase.co
