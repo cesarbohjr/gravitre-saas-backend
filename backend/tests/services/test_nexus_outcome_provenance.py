@@ -119,4 +119,24 @@ async def test_strategy_ingestion_requires_resolved_source():
     service.ingest.assert_not_awaited()
     with patch.object(service, "_client", return_value=Ledger([src])):
         await service.ingest_outcome_event(row)
-    service.ingest.assert_awaited_once()
+    # No legacy mutable weight update even when the transactional RPC is unavailable.
+    service.ingest.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_verified_strategy_uses_canonical_rpc_and_never_legacy_weight_write():
+    from unittest.mock import MagicMock
+    src = source()
+    row = derived(src)
+    client = MagicMock()
+    client.table.side_effect = Ledger([src]).table
+    service = LearningSignalAggregator(SimpleNamespace())
+    service.ingest = AsyncMock()
+    with patch.object(service, "_client", return_value=client):
+        await service.ingest_outcome_event(row)
+        await service.ingest_outcome_event(row)
+    expected = {"p_org": "org-a", "p_segment": "sales", "p_strategy": "route-a",
+                "p_source": "play:s1", "p_polarity": "positive"}
+    assert client.rpc.call_count == 2
+    assert all(call.args == ("nexus_apply_verified_strategy", expected) for call in client.rpc.call_args_list)
+    service.ingest.assert_not_awaited()

@@ -122,6 +122,21 @@ class LearningSignalAggregator:
                 return
         meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         strategy_key = meta.get("strategy_key") or payload.get("strategy_key")
+        if event in MEASURED_EVENTS and strategy_key:
+            from app.services.nexus_outcome_provenance import business_evidence_key
+
+            source_key = business_evidence_key(payload)
+            if not source_key:
+                return
+            # Never fall back to the nontransactional legacy weight updater.
+            try:
+                self._client().rpc("nexus_apply_verified_strategy", {
+                    "p_org": str(payload["org_id"]), "p_segment": str(payload.get("department") or "default"),
+                    "p_strategy": str(strategy_key), "p_source": source_key, "p_polarity": polarity,
+                }).execute()
+            except Exception as exc:
+                logger.warning("nexus_verified_strategy_apply_failed error=%s", type(exc).__name__)
+            return
         await self.ingest(
             org_id=str(payload.get("org_id") or ""),
             signal_type=signal_type,

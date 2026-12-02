@@ -28,8 +28,10 @@ class Ledger:
         return self
     def execute(self):
         if self.pending is not None:
-            self.rows.append(self.pending)
+            inserted = self.pending
+            self.rows.append(inserted)
             self.pending = None
+            return SimpleNamespace(data=[inserted])
         return SimpleNamespace(data=[r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())])
 
 

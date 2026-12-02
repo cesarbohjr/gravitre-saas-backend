@@ -244,6 +244,13 @@ class StrategyPerformanceLedger:
         segment_weights = (
             (profile.get("segments") or {}).get(segment_key, {}).get("strategy_weights") or {}
         )
+        # Versioned weights take precedence over legacy mutable profile weights.
+        try:
+            versioned = await run_io(lambda: self._client().table("nexus_strategy_learning_state")
+                .select("strategy_key,weight").eq("org_id", org_id).eq("segment_key", segment_key).execute().data or [])
+            segment_weights = {**segment_weights, **{r["strategy_key"]: r["weight"] for r in versioned}}
+        except Exception:
+            pass
         default_stats = next((item for item in ranked if item["strategy_key"] == default_key), None)
         default_rate = (default_stats or {}).get("win_rate") or 0.0
         for item in ranked:

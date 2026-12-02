@@ -192,3 +192,17 @@ def verified_crm_outcome(client: Any, org_id: str, row: dict[str, Any]) -> bool:
         and row.get("entity_id") == identity and row.get("recommendation_id") == identity
         and meta.get("connector_type") == "hubspot"
     )
+
+
+def business_evidence_key(row: dict[str, Any]) -> str | None:
+    """Canonical replay identity shared by raw and projected Play outcomes."""
+    meta = row.get("metadata")
+    if not isinstance(meta, dict):
+        return None
+    if row.get("outcome_event") in CRM_EVENTS:
+        source = meta.get("crm_outcome_id")
+        return f"crm:{source}" if isinstance(source, str) and source else None
+    if row.get("outcome_event") in RESULT_EVENTS.values():
+        source = meta.get("verified_result_id") or meta.get("source_play_result_id")
+        return f"play:{source}" if isinstance(source, str) and source else None
+    return None

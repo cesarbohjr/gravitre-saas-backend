@@ -14,7 +14,7 @@ from app.services.outcome_learning_service import (
     classify_outcome_layer,
 )
 
-from app.services.nexus_outcome_provenance import MEASURED_EVENTS, verified_business_outcome
+from app.services.nexus_outcome_provenance import MEASURED_EVENTS, verified_business_outcome, business_evidence_key
 
 logger = get_logger(__name__)
 
@@ -62,6 +62,7 @@ def bias_notes_from_event_rows(rows: list[Any], query: str = "", *, client: Any 
     needle = (query or "").strip().lower()
     positive = 0
     negative = 0
+    seen = set()
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -81,6 +82,11 @@ def bias_notes_from_event_rows(rows: list[Any], query: str = "", *, client: Any 
                     or bool(entity and re.search(r"(?<!\w)" + re.escape(entity.lower()) + r"(?!\w)", needle)))
         if not relevant:
             continue
+        if event in MEASURED_EVENTS:
+            key = business_evidence_key(row)
+            if not key or key in seen:
+                continue
+            seen.add(key)
         bias_notes.append(note)
         if event in POSITIVE_EVENTS or event in {"business_metric_improved"}:
             positive += 1
