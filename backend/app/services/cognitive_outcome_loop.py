@@ -121,7 +121,7 @@ async def record_closed_loop(
     domain_context: dict[str, Any] | None = None,
     retrieval_effectiveness: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Wrap OutcomeLearningService.record_recommendation_outcome (best-effort)."""
+    """Report success only after the canonical outcome ledger insert succeeds."""
     active = settings or get_settings()
     try:
         from app.services.outcome_learning_service import get_outcome_learning_service
@@ -141,6 +141,7 @@ async def record_closed_loop(
             strategy_key=strategy_key,
             domain_context=domain_context,
             retrieval_effectiveness=retrieval_effectiveness,
+            strict=True,
         )
         return {"ok": True, "recommendation_id": recommendation_id, "outcome_event": outcome_event}
     except Exception as exc:  # noqa: BLE001
