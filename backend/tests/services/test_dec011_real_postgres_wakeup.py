@@ -262,8 +262,13 @@ async def test_migration_backed_ledger_commit_rollback_and_restart(monkeypatch):
         assert await admin.fetchval("SELECT current_database()") == "dec011"
         # Minimal agent_memories schema required by the real migration; no
         # copied retirement, obligation or notification SQL.
-        for role in ("anon", "authenticated", "service_role"):
-            await admin.execute(f"CREATE ROLE {role} NOLOGIN")
+        for role in ("anon", "authenticated"):
+            await admin.execute(f"CREATE ROLE {role} NOLOGIN NOBYPASSRLS")
+        # Supabase service_role bypasses RLS; a SELECT grant alone cannot
+        # expose rows through the SECURITY INVOKER ledger RPC.
+        await admin.execute("CREATE ROLE service_role NOLOGIN BYPASSRLS")
+        assert await admin.fetchval("SELECT rolbypassrls FROM pg_roles WHERE rolname = 'service_role'")
+        assert not await admin.fetchval("SELECT bool_or(rolbypassrls) FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")
         await admin.execute("CREATE TABLE public.agent_memories (id uuid PRIMARY KEY, org_id uuid NOT NULL, content text NOT NULL, usage_count integer DEFAULT 0)")
         for filename in (
             "20261130180000_dec011_memory_generation.sql",
@@ -304,6 +309,18 @@ async def test_migration_backed_ledger_commit_rollback_and_restart(monkeypatch):
             await admin.execute("INSERT INTO public.agent_memories VALUES ($1,$2,'committed',0)", uuid4(), org)
             assert shared.exists(victim)
         committed = time.perf_counter()
+        # Verify the committed obligation is visible to the actual RPC role,
+        # independently of the scheduler, before attributing any failure to Redis.
+        async with admin.transaction():
+            await admin.execute("SET LOCAL ROLE service_role")
+            visible = await admin.fetch("SELECT * FROM public.list_memory_cache_erasure_obligations(0, 100)")
+            assert [(row["org_id"], row["retired_generation"]) for row in visible] == [(org, "initial-v1")]
+            assert await admin.fetchval("SELECT count(*) FROM public.list_memory_cache_erasure_obligations($1, 100)", visible[0]["id"]) == 0
+        for role in ("anon", "authenticated"):
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                async with admin.transaction():
+                    await admin.execute(f"SET LOCAL ROLE {role}")
+                    await admin.fetch("SELECT * FROM public.list_memory_cache_erasure_obligations(0, 100)")
         while shared.exists(victim) and time.perf_counter() - committed < 5:
             await asyncio.sleep(.01)
         latency = (time.perf_counter() - committed) * 1000
