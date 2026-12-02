@@ -14,6 +14,8 @@ from app.services.outcome_learning_service import (
     classify_outcome_layer,
 )
 
+from app.services.nexus_outcome_provenance import MEASURED_EVENTS, verified_business_outcome
+
 logger = get_logger(__name__)
 
 
@@ -37,7 +39,7 @@ def bias_from_outcomes(
     try:
         rows = (
             client.table("intelligence_outcome_events")
-            .select("outcome_event, entity_type, entity_id, confidence_score, recommendation_id, created_at")
+            .select("*")
             .eq("org_id", org_id)
             .order("created_at", desc=True)
             .limit(25)
@@ -50,10 +52,10 @@ def bias_from_outcomes(
         return {"bias_notes": bias_notes, "weight_delta": weight_delta}
 
     needle = (query or "").strip().lower()
-    return bias_notes_from_event_rows(rows, needle)
+    return bias_notes_from_event_rows(rows, needle, client=client, org_id=org_id)
 
 
-def bias_notes_from_event_rows(rows: list[Any], query: str = "") -> dict[str, Any]:
+def bias_notes_from_event_rows(rows: list[Any], query: str = "", *, client: Any = None, org_id: str = "") -> dict[str, Any]:
     """PLAN bias from already-fetched outcome rows. TOOL_SUCCESS never injects."""
     bias_notes: list[str] = []
     weight_delta = 0.0
@@ -64,6 +66,10 @@ def bias_notes_from_event_rows(rows: list[Any], query: str = "") -> dict[str, An
         if not isinstance(row, dict):
             continue
         event = str(row.get("outcome_event") or "")
+        if org_id and row.get("org_id") != org_id:
+            continue
+        if event in MEASURED_EVENTS and not verified_business_outcome(client, org_id, row):
+            continue
         if event in TOOL_SUCCESS_EVENTS:
             continue
         layer = classify_outcome_layer(event)
@@ -87,16 +93,6 @@ def bias_notes_from_event_rows(rows: list[Any], query: str = "") -> dict[str, An
 
     if needle and not bias_notes:
         return {"bias_notes": [], "weight_delta": 0.0}
-
-    if not bias_notes and any(
-        classify_outcome_layer(str(row.get("outcome_event") or "")) in {"business_outcomes", "decisions"}
-        for row in rows
-        if isinstance(row, dict)
-    ):
-        bias_notes.append(
-            f"Org has recent measured outcomes "
-            f"({positive} positive-leaning, {negative} negative-leaning)."
-        )
 
     if positive or negative:
         weight_delta = round((positive - negative) / max(positive + negative, 1) * 0.1, 4)

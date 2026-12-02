@@ -285,6 +285,10 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     event = signals.get("improved_event" if success else "declined_event")
     if not event:
         return
+    from app.services.nexus_outcome_provenance import verified_play_result
+
+    if not verified_play_result(verified, org_id, event):
+        return
     now = _now().isoformat()
     try:
         client.table(LEDGER).insert(

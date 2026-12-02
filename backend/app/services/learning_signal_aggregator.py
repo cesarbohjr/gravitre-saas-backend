@@ -9,6 +9,8 @@ from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.workflows.repository import get_supabase_client
 
+from app.services.nexus_outcome_provenance import MEASURED_EVENTS, verified_business_outcome
+
 logger = get_logger(__name__)
 
 SIGNAL_WEIGHTS: dict[str, float] = {
@@ -112,6 +114,12 @@ class LearningSignalAggregator:
         if not mapped:
             return
         signal_type, polarity = mapped
+        if event in MEASURED_EVENTS:
+            try:
+                if not verified_business_outcome(self._client(), str(payload.get('org_id') or ''), payload):
+                    return
+            except Exception:
+                return
         meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         strategy_key = meta.get("strategy_key") or payload.get("strategy_key")
         await self.ingest(
@@ -124,7 +132,7 @@ class LearningSignalAggregator:
             entity_type=payload.get("entity_type"),
             entity_id=str(payload.get("entity_id") or payload.get("recommendation_id") or ""),
             confidence_delta=None,
-            metadata={"outcome_event": event, **meta},
+            metadata={**meta, "outcome_event": event},
         )
 
     async def ingest_feedback(
