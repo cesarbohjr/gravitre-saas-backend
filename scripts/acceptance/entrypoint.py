@@ -26,6 +26,7 @@ SUITES = {
     "nexus": [
         ("learning", ["tests/db/test_nexus_versioned_strategy_learning_pg.py"], "backend", 6),
         ("learning-decision", ["tests/db/test_nexus_verified_learning_decision_pg.py"], "backend", 1),
+        ("learning-planner-reuse", ["tests/db/test_nexus_planner_learning_reuse_pg.py"], "backend", 2),
         ("provenance", ["tests/services/test_nexus_outcome_provenance.py", "tests/services/test_nexus_prediction_crm_provenance.py"], "backend", 1),
     ],
 }
