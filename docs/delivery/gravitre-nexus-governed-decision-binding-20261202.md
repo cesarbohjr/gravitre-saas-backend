@@ -27,3 +27,24 @@ The selector may learn only the originally chosen eligible key, in the same exac
 ## Acceptance slice
 
 Use one existing Agent → Play governed-write journey with a successful atomic claim and verified write, then a separately measured logical outcome. Assert credit with no skips across the exact selector and a later decision, plus deduplicated replay and rollback to its original preference. In the same fixture, confirm that provider acceptance with no independent result, missing/ambiguous or stale binding, a different tenant/environment/intent, an unapproved strategy, revocation before dispatch, or withdrawn consent produce zero preference update. If the projection was persisted before its learning attempt, durable retry applies exactly one update; retries after a successful update apply none. Cover two legitimate steps against the same entity so the run-level ID cannot pick the wrong decision. Then extend to negative outcomes and held-out decision quality without equating the test fixture with customer uplift.
+
+## Inert resolver proof
+
+[`resolve_attribution`](../../backend/app/services/nexus_governed_decision_binding.py)
+tests the join and eligibility contract over normalized immutable records. It is
+not called by runtime code, and it does not read or write any learning ledger.
+In particular, the positive flags supplied to this function represent proofs
+that a future authoritative storage adapter must establish; request metadata
+cannot be used to construct those inputs. The test compares two writes to the
+same record and requires the exact receipt, claim generation, action, connector,
+plan revision and step before using the original selection. Missing, duplicate,
+uncertain, cross-environment, broader-segment and ineligible evidence produce no
+attribution. Repeated resolution returns stable canonical evidence identity but
+does not provide persistent deduplication.
+
+Run from `backend`:
+`python -m unittest tests.services.test_nexus_governed_decision_binding`.
+
+Before activation, join the real Core-owned records, prove environment-scoped
+learning updates and reads, and run the joined rollback/approval acceptance
+slice above. No existing data is migrated or backfilled by this proof.
