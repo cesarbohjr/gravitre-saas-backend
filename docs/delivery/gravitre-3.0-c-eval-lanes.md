@@ -20,3 +20,15 @@ Benchmark dimensions (A and B latency separate; no blended SLO): semantic accura
 - Metric A SLO @ re-probe: **PASS** (p50 **425** / p95 **521**).
 - Metric B SLO: **NOT MET** (p50 **22729** / p95 **41933**) — documented, not blended with A.
 - Barge-in WRITE: **LIVE_USER_PROVEN** — `voice.barge_in.write_gate` @ `2026-09-20T05:51:27.253Z`.
+
+## Follow-on provider bake-off — after current A/B/C evaluation (proposed, not run)
+
+**Sequence gate:** Complete and document the existing cascade/native/hybrid A/B/C bake-off first. Do not replace, restart, or relabel that evaluation. Only then conduct a second, provider-specific comparison to select the final voice technology or hybrid composition. This section is a planned acceptance gate, not evidence that testing or selection has occurred.
+
+**Candidates:** (1) OpenAI native realtime speech-to-speech API, (2) Google Gemini Live API, and (3) Gravitre's best validated existing Deepgram Flux + ElevenLabs pipeline (Pipecat/LiveKit transport chosen from measured evidence). Evaluate native and hybrid configurations where feasible; retain the current cascade as control and fallback. Verify exact available API/model versions, pricing, limits, and data handling at execution time rather than freezing marketing names now.
+
+**Method:** Same recorded and live prompts, devices, network conditions, business vocabulary, connector fixtures, and scoring rubric. Include at least one 20-minute physical iPhone session per finalist plus desktop, five-turn continuity, pauses/backchannels, repeated barge-in and correction, reconnect, text↔voice context parity, tool selection, approval/cancellation, and failure recovery. Capture end-of-user-speech to audible first response (p50/p95), interruption-to-playback-stop, task success, naturalness in blinded listening, error rates, provider/network breakdown, traceability, and total cost per successful conversation. Synthetic PCM or CI alone cannot certify physical audibility.
+
+**Non-negotiable architecture:** Voice providers are conversation/media interfaces only. Nexus remains the shared intelligence, memory and learning layer; Core remains the canonical governed tool execution, HMAC/approval/cancellation and outcome authority. No provider-native direct business writes, speculative writes, or separate voice brain. Compare vendor-native tool delegation only through the canonical kernel.
+
+**Decision gate:** Record reproducible runs, sample counts, confidence/variance, failure cases, independent write audits, security/privacy review, costs, and a signed winner/fallback decision. A candidate must show material end-user improvement without governance or continuity regression. Otherwise retain the incumbent and report NO_SWITCH. Owner approval and production physical acceptance are required before any rollout; no automatic production change from evaluation flags.
