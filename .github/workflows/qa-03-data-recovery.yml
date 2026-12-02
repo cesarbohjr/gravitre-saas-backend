@@ -721,6 +721,7 @@ jobs:
   dec011_real_postgres_wakeup__real-postgres-wakeup:
     if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
       'dec011-real-postgres-wakeup') && (!cancelled() && (true) && ((github.head_ref == 'experiment/dec011-event-wakeup' &&
+      github.base_ref == 'feat/master-qa-tranche27-orchestration') || (github.head_ref == 'fix/qa01-dec011-isolated-collection-20261202' &&
       github.base_ref == 'feat/master-qa-tranche27-orchestration') || (github.head_ref == 'feat/master-qa-tranche27-orchestration'
       && github.base_ref == 'main'))) }}
     runs-on: ubuntu-latest
