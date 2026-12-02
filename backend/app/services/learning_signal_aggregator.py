@@ -169,12 +169,15 @@ class LearningSignalAggregator:
                 metadata=feedback_data,
             )
         elif feedback_type == "action_outcome":
-            success = feedback_data.get("success") is True
+            success = feedback_data.get("success")
+            if success is not True and success is not False:
+                return
+            # Execution telemetry is distinct from verified business impact.
             await self.ingest(
                 org_id,
                 "workflow_executed" if success else "workflow_failed",
-                "positive" if success else "negative",
-                metadata=feedback_data,
+                "neutral",
+                metadata={**feedback_data, "evidence_kind": "execution_observation"},
             )
 
     async def load_summary(self, org_id: str, *, since_days: int = 30) -> dict[str, Any]:
