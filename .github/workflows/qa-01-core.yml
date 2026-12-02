@@ -582,8 +582,10 @@ jobs:
         GRAVITREE_SMOKE_RUN: ''
         GRAVITRE_CONVERSATION_SMOKE: ''
         GRAVITREE_CONVERSATION_SMOKE: ''
+    # DEC-011 real PostgreSQL/Redis tests run as mandatory provisioned QA03
+    # acceptance; QA01 has no DEC011_TEST_* services and must not collect them.
     - name: Run tests
-      run: python -m pytest -q
+      run: python -m pytest -q --ignore=tests/services/test_dec011_real_postgres_wakeup.py
       env:
         APP_ENV: dev
         SUPABASE_URL: https://test.supabase.co
