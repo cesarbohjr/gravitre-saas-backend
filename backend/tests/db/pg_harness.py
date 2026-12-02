@@ -2,6 +2,7 @@
 
 Shared by the tests in this package. Skips when no PostgreSQL server binaries are
 installed; GRAVITRE_PG_BIN points at a specific bin directory.
+GRAVITRE_PG_LOOPBACK=1 enables TCP for a private acceptance network namespace.
 """
 from __future__ import annotations
 
@@ -41,6 +42,11 @@ class Pg:
         self.sock = root / "sock"
         self.run_as = run_as
         self.port = "54329"
+        self.host = str(self.sock)
+        self.listen_options = f"-k {self.sock} -c listen_addresses=''"
+        if os.environ.get("GRAVITRE_PG_LOOPBACK") == "1":
+            self.host = "127.0.0.1"
+            self.listen_options = "-c listen_addresses=127.0.0.1 -c unix_socket_directories="
 
     def _cmd(self, binary: str, *args: str) -> list[str]:
         return [*self.run_as, str(PG_BIN / binary), *args]
@@ -54,7 +60,7 @@ class Pg:
             check=True,
             capture_output=True,
         )
-        opts = f"-k {self.sock} -p {self.port} -c listen_addresses='' -c fsync=off"
+        opts = f"{self.listen_options} -p {self.port} -c fsync=off"
         subprocess.run(
             self._cmd("pg_ctl", "-D", str(self.data), "-o", opts, "-w", "-l", str(self.root / "log"), "start"),
             check=True,
@@ -72,7 +78,7 @@ class Pg:
         return subprocess.run(
             [
                 str(PG_BIN / "psql"),
-                "-h", str(self.sock), "-p", self.port, "-U", "postgres", "-d", "postgres",
+                "-h", self.host, "-p", self.port, "-U", "postgres", "-d", "postgres",
                 "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1",
             ],
             input=sql,

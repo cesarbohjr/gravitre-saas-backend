@@ -212,7 +212,7 @@ class PgTable:
         if self.verb == "update":
             stmt += sql.SQL(" RETURNING *")
         with psycopg.connect(
-            host=str(self.pg.sock), port=self.pg.port, dbname="postgres", user="postgres",
+            host=self.pg.host, port=self.pg.port, dbname="postgres", user="postgres",
             row_factory=dict_row,
         ) as conn:
             with conn.cursor() as cur:
@@ -268,7 +268,7 @@ class PgRepositoryClient:
         class Call:
             def execute(self):
                 with psycopg.connect(
-                    host=str(pg.sock), port=pg.port, dbname="postgres",
+                    host=pg.host, port=pg.port, dbname="postgres",
                     user="postgres", row_factory=dict_row,
                 ) as conn:
                     with conn.cursor() as cur:

@@ -121,7 +121,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             pg.psql((MIGRATIONS / migration).read_text())
         pg.psql(CONTEXT_SQL)
         pg.psql((MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql").read_text())
-        ledger = PgClient(str(pg.sock), pg.port)
+        ledger = PgClient(pg.host, pg.port)
         repository_rpc = client.rpc
         ledger_rpcs = {
             "claim_approved_autonomous_write", "bind_write_recovery_context",

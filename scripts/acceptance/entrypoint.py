@@ -69,8 +69,9 @@ def main():
     # Both services are private to this container, not the host or production.
     subprocess.run(["runuser", "-u", "postgres", "--", "/usr/lib/postgresql/15/bin/initdb", "-D", "/tmp/acceptance-pg", "-A", "trust"], check=True)
     subprocess.run(["runuser", "-u", "postgres", "--", "/usr/lib/postgresql/15/bin/pg_ctl", "-D", "/tmp/acceptance-pg", "-o", "-h 127.0.0.1 -p 55432 -k /tmp", "-w", "-l", "/tmp/acceptance-pg.log", "start"], check=True)
+    subprocess.run(["/usr/lib/postgresql/15/bin/createdb", "-h", "127.0.0.1", "-p", "55432", "-U", "postgres", "dec011"], check=True)
     subprocess.run(["redis-server", "--bind", "127.0.0.1", "--port", "56379", "--save", "", "--appendonly", "no", "--daemonize", "yes"], check=True)
-    os.environ.update(DEC011_TEST_POSTGRES_DSN="postgresql://postgres@127.0.0.1:55432/postgres", DEC011_TEST_REDIS_URL="redis://127.0.0.1:56379/0")
+    os.environ.update(DEC011_TEST_POSTGRES_DSN="postgresql://postgres@127.0.0.1:55432/dec011", DEC011_TEST_REDIS_URL="redis://127.0.0.1:56379/0")
     records = [execute(*spec) for spec in SUITES[args.suite]]
     report = {"source_sha": args.source_sha, "suite": args.suite, "scope": "offline synthetic and disposable PostgreSQL/Redis; not live certification", "passed": all(x["passed"] for x in records), "checks": records}
     (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n")
