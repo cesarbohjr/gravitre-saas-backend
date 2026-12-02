@@ -2,12 +2,12 @@ name: DEC-011 real PostgreSQL wake-up acceptance
 on:
   pull_request:
     types: [opened, reopened, synchronize]
-    branches: [feat/master-qa-tranche27-orchestration]
+    branches: [main, feat/master-qa-tranche27-orchestration]
 permissions:
   contents: read
 jobs:
   real-postgres-wakeup:
-    if: ${{ github.head_ref == 'experiment/dec011-event-wakeup' }}
+    if: ${{ (github.head_ref == 'experiment/dec011-event-wakeup' && github.base_ref == 'feat/master-qa-tranche27-orchestration') || (github.head_ref == 'feat/master-qa-tranche27-orchestration' && github.base_ref == 'main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
