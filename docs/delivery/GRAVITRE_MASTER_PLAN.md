@@ -87,9 +87,15 @@ The published runner head was `5e31504f31f00507f51552a47eb812f3b5da19fb`. This e
 
 [Independent runner execution evidence](gravitre-independent-runner-evidence-20261202.json) records source trees, suite verdicts, case counts, failure details, dependency versions and output digests. The historical register retains ECO 15, DEC 20 and P27 8. All 43 entries remain below certification. The single administrative consolidation is not a remediated finding. DEC-011 and DEC-012 received bounded execution evidence. P27-02 and P27-03 retain downstream certification gates.
 
+### Voice governance and shared objective repair — 2026-12-02 UTC
+
+Voice branch published at `a2bb7b69a8946a06a8c34071460c70cf781e7665` using an expected-head update from `fdd33ffa8a0b1764bf29340ba686658efd9d811c`. The shared objective composer prioritizes the metric in the clause containing the relative target before considering metrics named in the surrounding analysis. The governance fixtures now run the simulated adversarial proposal through ReAct and supply transcript text to the strict provider-adoption check. Approval, provider effect, durable state and strict revision assertions executed as before.
+
+Independent verification on the identical published source tree `4b4cc4eb7e1e77653887da552aff9f334086e00e`: 6 Voice pipeline cases, 28 governance cases and 44 shared objective and routing cases passed, with zero skips. [Voice repair evidence](gravitre-voice-acceptance-repair-20261202.json) records the test and published source identities and output digests. Broader hosted Voice lanes and physical/provider audio remain open.
+
 ## Next eligible engineering work
 
-Voice engineering owns the two offline governance failures and the shared objective ranking regression. Restore the governed-path assertions and rerun the exact Voice suite, objective parity, and affected hosted checks. Core engineering owns comprehensive QA01 on the current runtime candidate and the Docker build and dependency lock. Nexus engineering owns rerunning learning and provenance on the eventual common baseline carrying the Core security resolution. Common-baseline integration and M1 remain gated by Voice and the outstanding shared CI evidence.
+Refresh the hosted Voice checks on the repaired head and obtain comprehensive QA01 on the current Core runtime candidate. Core engineering retains Docker build and immutable dependency resolution. When the shared CI prerequisites pass, integrate the verified Voice and Nexus changes with Core's security resolution and rerun all three acceptance tracks on the common baseline. M1 remains open.
 
 ## Status vocabulary
 NOT STARTED / IMPLEMENTED / CI PENDING / CI FAILED / TARGETED PASS / INTEGRATED PASS / LIVE NOT RUN / CERTIFIED. A documentation commit is not runtime certification; a synthetic test does not establish live results. No production promotion until all applicable gates pass and owner approval is recorded.
