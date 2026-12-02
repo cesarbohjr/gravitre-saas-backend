@@ -47,7 +47,18 @@ class EventRouting(unittest.TestCase):
                 self.assertIn(Path(record['source']).stem, result['selected'], (record['source'], event_name, paths))
                 replays += 1
         # Main's signed fixture registration adds one offline PR event contract.
-        self.assertEqual(replays, 97)
+        self.assertEqual(replays, 99)
+
+    def test_dec011_recovery_sources_route_to_qa03_only(self):
+        names = {'dec011-event-wakeup-acceptance', 'dec011-real-postgres-wakeup'}
+        event = {'repository': REPO, 'action': 'synchronize',
+                 'pull_request': {'base': {'ref': 'main'}}}
+        for base in ('main', 'feat/master-qa-tranche27-orchestration'):
+            event['pull_request']['base']['ref'] = base
+            self.assertTrue(names <= set(router.select(self.records, '03-data-recovery', 'pull_request', event, [])['selected']))
+            self.assertFalse(names & set(router.select(self.records, '12-independent-acceptance', 'pull_request', event, [])['selected']))
+        event['pull_request']['base']['ref'] = 'unrelated'
+        self.assertFalse(names & set(router.select(self.records, '03-data-recovery', 'pull_request', event, [])['selected']))
 
     def test_globs_respect_directories_literal_parentheses_and_ordered_exclusions(self):
         self.assertTrue(router.glob_match('backend/tests/a.py', 'backend/**'))

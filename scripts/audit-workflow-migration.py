@@ -16,7 +16,7 @@ import yaml
 LANES = {
     '01-core': 'ci repair-root-npm-lock',
     '02-identity-privacy': 'auth-config-sync credential-db-bypass-daily deletion-lifecycle-readiness msp-isolated-database-security snowflake-isolated-security release1-role-execution-matrix',
-    '03-data-recovery': 'acceptance-db-preflight migration-history-recovery supabase-migration-safety pr605-gate26-postgres-outbox',
+    '03-data-recovery': 'acceptance-db-preflight migration-history-recovery supabase-migration-safety pr605-gate26-postgres-outbox dec011-event-wakeup-acceptance dec011-real-postgres-wakeup',
     '04-governed-execution': 'autonomous-write-certification connector-governance connector-verified-writes-live outcome-ownership-contract pr605-cross-surface-ownership pr605-run-status-contract pr605-runtime-edge-contract release1-execution-revocation-audit release1-live-approval-denial',
     '05-intelligence': 'agent-roi-live catalog-enrichment-nl-variance conversation-engineering conversation-parity-contract department-eval-suites federated-runtime golden-benchmark-live intelligence-lifecycle-e2e intelligence-offline-acceptance live-generated-response-quality milestone2-latency-ab milestone2-performance-audit native-langfuse-certification phase3-intelligence-coverage phase3-offline-12-scenarios phase3-phase5-evidence research-cascade-prod-smoke unified-turn-phase2-live unified-turn-standing-batteries',
     '06-voice': 'master-qa-qa30-acoustic-qualification master-qa-qa30-offline-cancellation master-qa-qa30-voice-confirmed-turns run-acceptance-voice voice-duplex-guard voice-gates-2-3 voice-livekit-candidate voice-slo-gates voice-stt-control-latency release1-chat-voice-revocation-e2e',

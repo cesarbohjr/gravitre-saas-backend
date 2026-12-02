@@ -1,11 +1,11 @@
 {
-  "source_count": 94,
+  "source_count": 96,
   "candidate_count": 12,
-  "source_job_count": 123,
+  "source_job_count": 125,
   "static_contract_parity": "PASS",
   "runtime_parity": "REQUIRES_INDEPENDENT_RUN_EVIDENCE",
   "automatic_trigger_parity": "STATIC_REPLAY_PASS_RUNTIME_PENDING",
-  "automatic_source_event_contract_count": 97,
+  "automatic_source_event_contract_count": 99,
   "required_checks": "VERIFIED_ADMIN_UI",
   "retirement_authorized": false,
   "required_contexts": [
@@ -317,6 +317,50 @@
         "workflow_dispatch": null
       },
       "manual_dispatch_supported": true
+    },
+    {
+      "source": ".github/workflows/dec011-event-wakeup-acceptance.yml",
+      "display_name": "DEC-011 wake-up targeted acceptance",
+      "lane": "03-data-recovery",
+      "jobs": {
+        "wake-up-regression": "dec011_event_wakeup_acceptance__wake-up-regression"
+      },
+      "automatic_trigger_contract": {
+        "pull_request": {
+          "types": [
+            "opened",
+            "reopened",
+            "synchronize"
+          ],
+          "branches": [
+            "main",
+            "feat/master-qa-tranche27-orchestration"
+          ]
+        }
+      },
+      "manual_dispatch_supported": false
+    },
+    {
+      "source": ".github/workflows/dec011-real-postgres-wakeup.yml",
+      "display_name": "DEC-011 real PostgreSQL wake-up acceptance",
+      "lane": "03-data-recovery",
+      "jobs": {
+        "real-postgres-wakeup": "dec011_real_postgres_wakeup__real-postgres-wakeup"
+      },
+      "automatic_trigger_contract": {
+        "pull_request": {
+          "types": [
+            "opened",
+            "reopened",
+            "synchronize"
+          ],
+          "branches": [
+            "main",
+            "feat/master-qa-tranche27-orchestration"
+          ]
+        }
+      },
+      "manual_dispatch_supported": false
     },
     {
       "source": ".github/workflows/autonomous-write-certification.yml",
