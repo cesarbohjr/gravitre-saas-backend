@@ -47,10 +47,10 @@ on:
         type: string
         required: false
       live_model:
-        description: "Isolated candidate synthesis model"
+        description: "Flash product baseline; choose v3 only for a separate Dialogue experiment"
         type: choice
         options: [eleven_v3, eleven_flash_v2_5]
-        default: eleven_v3
+        default: eleven_flash_v2_5
 
 permissions:
   contents: read
@@ -319,7 +319,7 @@ jobs:
           DEEPGRAM_API_KEY: ${{ (inputs.matched_live || github.event_name == 'push') && secrets.ACCEPTANCE_DEEPGRAM_API_KEY || '' }}
           VOICE_BROWSER_ACCEPTANCE_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
           VOICE_BROWSER_CANDIDATE_ID: ${{ inputs.live_candidate || vars.ACCEPTANCE_ELEVENLABS_VOICE_ID }}
-          VOICE_BROWSER_MODEL: ${{ inputs.live_model || 'eleven_v3' }}
+          VOICE_BROWSER_MODEL: ${{ inputs.live_model || 'eleven_flash_v2_5' }}
           SUPABASE_URL: https://test.supabase.co
           SUPABASE_ANON_KEY: anon-test
           SUPABASE_SERVICE_ROLE_KEY: service-role-test
