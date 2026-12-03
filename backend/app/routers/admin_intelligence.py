@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_org_context, require_admin, require_org_member
+from app.auth.dependencies import get_environment_context, get_org_context, require_admin, require_org_member
 from app.config import Settings, get_settings
 from app.services.knowledge_intelligence_service import load_admin_intelligence_snapshot
 from app.services.response_evaluation_service import load_admin_response_evaluations
@@ -877,6 +877,7 @@ async def accept_process_sequence_suggestion_admin(
     suggestion_id: str,
     org_id: Annotated[str, Depends(get_org_context)],
     admin: Annotated[tuple, Depends(require_admin)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
     body: AcceptProcessSequenceRequest | None = None,
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
@@ -890,6 +891,7 @@ async def accept_process_sequence_suggestion_admin(
         return await get_process_mining_service(settings).accept_process_sequence_suggestion(
             org_id,
             suggestion_id,
+            environment_name=environment_name,
             reviewed_by=user_id,
             department=payload.department,
             process_name=payload.process_name,

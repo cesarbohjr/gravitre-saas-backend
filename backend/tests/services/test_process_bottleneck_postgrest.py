@@ -26,15 +26,19 @@ async def test_real_postgrest_bottleneck_joins_live_parent_before_limit():
             CREATE ROLE evidence_reader NOLOGIN;
             CREATE ROLE evidence_authenticator LOGIN NOINHERIT;
             GRANT evidence_reader TO evidence_authenticator;
-            CREATE TABLE workflow_runs(id int PRIMARY KEY, org_id text NOT NULL, run_type text NOT NULL);
+            CREATE TABLE workflow_runs(
+                id int PRIMARY KEY, org_id text NOT NULL, run_type text NOT NULL,
+                environment text NOT NULL DEFAULT 'production', status text NOT NULL DEFAULT 'completed'
+            );
             CREATE TABLE workflow_steps(
                 id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                 run_id int REFERENCES workflow_runs(id),
+                step_index int NOT NULL DEFAULT 0, step_id text NOT NULL DEFAULT 'fixture',
                 org_id text NOT NULL, step_name text NOT NULL, step_type text NOT NULL,
                 created_at timestamptz DEFAULT now(), status text NOT NULL,
                 started_at timestamptz NOT NULL, completed_at timestamptz NOT NULL
             );
-            INSERT INTO workflow_runs VALUES
+            INSERT INTO workflow_runs(id,org_id,run_type) VALUES
                 (1,'org-a','digital_twin'), (2,'org-a','dry_run'),
                 (3,'org-b','execute'), (4,'org-a','execute');
             INSERT INTO workflow_steps(run_id,org_id,step_name,step_type,status,started_at,completed_at)
@@ -80,6 +84,20 @@ async def test_real_postgrest_bottleneck_joins_live_parent_before_limit():
                         patch.object(optimization, "_insert_suggestion", AsyncMock(return_value={})) as write,
                     ):
                         await optimization._detect_process_mining_bottlenecks("org-a")
+                        pg.psql("""
+                            INSERT INTO workflow_runs(id,org_id,run_type,environment)
+                            VALUES (10,'org-a','execute','sandbox'), (11,'org-a','execute','sandbox'),
+                                   (12,'org-a','execute','sandbox'), (13,'org-a','digital_twin','production'),
+                                   (14,'org-a','execute','production'), (15,'org-a','execute','production'),
+                                   (16,'org-a','execute','production');
+                            INSERT INTO workflow_steps(
+                                run_id,step_index,org_id,step_name,step_type,status,started_at,completed_at)
+                            SELECT id,x.idx,'org-a',x.name,'tool','completed',now(),now()+interval '1 second'
+                              FROM workflow_runs CROSS JOIN (VALUES (1,'B'),(0,'A')) x(idx,name) WHERE id>=10;
+                        """)
+                        assert mining._current_sequence_occurrences(db, "org-a", "production", ["A", "B"]) == 3
+                        assert mining._current_sequence_occurrences(db, "org-a", "stage", ["A", "B"]) == 0
+
                     write.assert_awaited_once()
                     assert write.await_args.kwargs["target_entity_id"] == "Qualifying step"
                     assert write.await_args.kwargs["evidence"]["occurrences"] == 3

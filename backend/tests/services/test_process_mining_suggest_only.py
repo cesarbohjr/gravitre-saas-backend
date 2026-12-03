@@ -135,12 +135,17 @@ async def test_accept_copies_to_inventory_only_on_admin_accept():
 
     client.table.side_effect = _table
 
-    with patch.object(svc, "_client", return_value=client):
+    with (
+        patch.object(svc, "_client", return_value=client),
+        patch.object(svc, "_current_sequence_occurrences", return_value=3) as occurrences,
+    ):
         result = await svc.accept_process_sequence_suggestion(
             "org-1",
             "sug-1",
             reviewed_by="admin-1",
+            environment_name="production",
         )
+    occurrences.assert_called_once_with(client, "org-1", "production", ["A", "B", "C"])
 
     assert result["advisory_only"] is True
     assert result["auto_adopted"] is False
@@ -151,3 +156,17 @@ def test_process_mining_has_no_auto_adopt_method():
     svc = ProcessMiningService(settings=_settings())
     assert not hasattr(svc, "auto_adopt_process_sequences")
     assert not hasattr(svc, "auto_apply_to_inventory")
+
+
+@pytest.mark.asyncio
+async def test_legacy_sequence_without_matching_current_execution_cannot_write_inventory():
+    svc = ProcessMiningService(settings=_settings())
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+        {"id": "legacy", "org_id": "org-1", "status": "pending_review",
+         "suggestion_type": "process_sequence", "evidence": {"steps": ["A", "B"], "occurrences": 99}}
+    ]
+    with patch.object(svc, "_client", return_value=client):
+        with pytest.raises(ValueError, match="current executions"):
+            await svc.accept_process_sequence_suggestion("org-1", "legacy", reviewed_by="admin", environment_name="production")
+    assert all(call.args[0] != "organization_process_inventory" for call in client.table.call_args_list)

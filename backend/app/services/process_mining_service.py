@@ -8,6 +8,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.ml.feature_extraction import collect_workflow_run_features
+from app.workflows.constants import RUN_TYPE_EXECUTE
 from app.workflows.repository import get_supabase_client, read_observed_completed_steps
 
 CONFORMANCE_NOTE = "Conformance compares observed workflow sequences to declared process inventory."
@@ -148,11 +149,53 @@ class ProcessMiningService:
             ),
         }
 
+    def _current_sequence_occurrences(
+        self, client: Any, org_id: str, environment_name: str, steps: list[str],
+    ) -> int:
+        """Count recent, ordered prefixes from distinct completed executions."""
+        if not org_id or not environment_name or not 2 <= len(steps) <= 6:
+            return 0
+        since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        cap = 500
+        result = (
+            client.table("workflow_steps")
+            .select("org_id,run_id,step_index,step_name,run:workflow_runs!inner(id,org_id,environment,run_type,status)")
+            .eq("org_id", org_id)
+            .eq("run.org_id", org_id)
+            .eq("run.environment", environment_name)
+            .eq("run.run_type", RUN_TYPE_EXECUTE)
+            .eq("run.status", "completed")
+            .gte("created_at", since)
+            .eq("status", "completed")
+            .lt("step_index", 6)
+            .order("run_id").order("step_index")
+            .limit(cap).execute()
+        )
+        rows = result.data or []
+        grouped: dict[str, list[tuple[int, str]]] = defaultdict(list)
+        for row in rows:
+            parent = row.get("run") if isinstance(row, dict) else None
+            if (
+                not isinstance(parent, dict) or row.get("org_id") != org_id
+                or not row.get("run_id") or parent.get("id") != row["run_id"]
+                or parent.get("org_id") != org_id or parent.get("environment") != environment_name
+                or parent.get("run_type") != RUN_TYPE_EXECUTE or parent.get("status") != "completed"
+                or type(row.get("step_index")) is not int
+            ):
+                continue
+            grouped[row["run_id"]].append((row["step_index"], str(row.get("step_name") or "")))
+        if len(rows) >= cap:
+            # An ordered page can end mid-run. Never count that final run.
+            grouped.pop(rows[-1].get("run_id") if isinstance(rows[-1], dict) else None, None)
+        expected = list(enumerate(steps))
+        return sum(sorted(atoms) == expected for atoms in grouped.values())
+
     async def accept_process_sequence_suggestion(
         self,
         org_id: str,
         suggestion_id: str,
         *,
+        environment_name: str,
         reviewed_by: str | None = None,
         department: str | None = None,
         process_name: str | None = None,
@@ -175,6 +218,8 @@ class ProcessMiningService:
         if not rows:
             raise ValueError("Optimization suggestion not found")
         suggestion = rows[0]
+        if not isinstance(suggestion, dict) or suggestion.get("org_id") != org_id or suggestion.get("id") != suggestion_id:
+            raise ValueError("Optimization suggestion not found")
         if str(suggestion.get("suggestion_type") or "") != "process_sequence":
             raise ValueError("Suggestion is not a process_sequence type")
         if str(suggestion.get("status") or "") != "pending_review":
@@ -187,6 +232,13 @@ class ProcessMiningService:
         sequence = str(evidence.get("sequence") or suggestion.get("target_entity_id") or "")
         if not steps and sequence:
             steps = [s.strip() for s in sequence.split("→") if s.strip()]
+        if (
+            not isinstance(steps, list)
+            or any(not isinstance(step, str) or not step.strip() for step in steps)
+            or (evidence.get("sequence") and sequence != " → ".join(steps))
+            or self._current_sequence_occurrences(client, org_id, environment_name, steps) < 3
+        ):
+            raise ValueError("Process sequence needs support from three current executions in this environment")
         dept = (department or evidence.get("department") or "Operations").strip() or "Operations"
         name = (process_name or f"Observed: {sequence[:80]}").strip()
 

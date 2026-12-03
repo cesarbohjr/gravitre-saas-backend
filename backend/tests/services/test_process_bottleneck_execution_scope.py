@@ -120,3 +120,46 @@ async def test_slow_step_and_sequence_advice_exclude_simulation_steps():
     insert.assert_awaited_once()
     assert insert.await_args.kwargs["target_entity_id"] == "actual scan"
     assert all(q["run.run_type"] == "eq.execute" and q["run.org_id"] == "eq.org-a" for q in requests)
+
+
+@pytest.mark.parametrize("matching_runs", [0, 2, 3])
+def test_legacy_sequence_recheck_counts_only_ordered_current_environment_runs(matching_runs):
+    requests = []
+
+    def step(run_id, index, name, *, org="org-a", env="production", kind="execute", status="completed"):
+        return {
+            "org_id": "org-a", "run_id": run_id, "step_index": index, "step_name": name,
+            "run": {"id": run_id, "org_id": org, "environment": env, "run_type": kind, "status": status},
+        }
+
+    rows = []
+    for run_id, invalid in [
+        ("tie", {}), ("wrong-env", {"env": "sandbox"}),
+        ("wrong-org", {"org": "org-b"}), ("twin", {"kind": "digital_twin"}),
+        ("unfinished", {"status": "running"}), ("reverse", {}), ("missing", {}),
+    ]:
+        rows.extend([
+            step(run_id, 1 if run_id == "tie" else 0, "B" if run_id == "reverse" else "A", **invalid),
+            step(run_id, 2 if run_id == "missing" else 1, "A" if run_id == "reverse" else "B", **invalid),
+        ])
+    for i in range(matching_runs):
+        rows.extend([step(f"actual-{i}", 1, "B"), step(f"actual-{i}", 0, "A")])
+
+    def respond(request):
+        q = request.url.params
+        requests.append(q)
+        assert q["run.environment"] == "eq.production"
+        assert q["run.org_id"] == q["org_id"] == "eq.org-a"
+        assert q["run.run_type"] == "eq.execute"
+        assert q["run.status"] == q["status"] == "eq.completed"
+        assert q["step_index"] == "lt.6" and q["limit"] == "500"
+        assert "run_id" in q["order"] and "step_index" in q["order"]
+        return httpx.Response(200, json=rows)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(respond)) as http,
+        SyncPostgrestClient("http://process-fixture.test", http_client=http) as db,
+    ):
+        service = ProcessMiningService(SimpleNamespace())
+        assert service._current_sequence_occurrences(db, "org-a", "production", ["A", "B"]) == matching_runs
+    assert len(requests) == 1
