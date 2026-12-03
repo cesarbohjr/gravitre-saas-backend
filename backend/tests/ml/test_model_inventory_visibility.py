@@ -96,3 +96,28 @@ def test_technical_inventory_and_training_enforce_actual_member_role():
         assert client.get('/api/admin/ml/lifecycle').status_code == 403
         build.assert_not_awaited()
         train.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("name", "status", "activation"), [
+    ("active_learning", "planned", "on_demand"),
+    ("agentic_planning", "planned", "automatic_after_consent"),
+    ("graph_neural_network", "planned", "automatic_after_consent"),
+    ("meta_learning", "planned", "automatic_after_consent"),
+    ("neuro_symbolic", "planned", "on_demand"),
+    ("retrieval_memory_learner", "trained", "automatic_after_consent"),
+    ("self_supervised_embeddings", "planned", "automatic_after_consent"),
+])
+def test_audited_catalog_only_bindings_do_not_imply_activation(name, status, activation):
+    from app.ml.model_catalog import get_catalog
+
+    registry = get_catalog()[name]
+    inventory = model_inventory_definition(name)
+    assert registry["status"] == status
+    assert inventory["implementation_status"] == "implemented"
+    assert inventory["activation_mode"] == activation
+    assert inventory["customer_activation_control"] is False
+    if name == "retrieval_memory_learner":
+        assert inventory["composition_of"] == ["retrieval_ranker", "query_clusterer", "memory_promotion_scorer"]
+    else:
+        assert inventory["visibility"] == "admin_technical"
+        assert inventory["manual_training_supported"] is False

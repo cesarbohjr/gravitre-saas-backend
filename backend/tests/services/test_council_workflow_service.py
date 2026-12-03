@@ -123,3 +123,51 @@ async def test_execute_council_step_escalates_and_branches():
     assert result["escalated"] is True
     assert result["branch"] == "nurture"
     council.start_council.assert_awaited_once()
+
+
+@pytest.mark.parametrize("confidence", [
+    float("nan"), float("inf"), float("-inf"), "NaN", "Infinity", True, False,
+    101, -0.01, "unavailable", {"confidence": 95},
+])
+def test_uncertain_confidence_never_bypasses_council(confidence):
+    assert should_escalate_to_council({"confidence": confidence}, threshold=0.75)
+
+
+@pytest.mark.parametrize("threshold", ["NaN", "invalid", float("inf"), -0.001, 1.01, True])
+def test_invalid_threshold_does_not_certify_qualification(threshold):
+    assert should_escalate_to_council({"confidence": 90}, threshold=threshold)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(90, False), ("90", False), (0.9, False), (74, True), (0, True)])
+def test_finite_fraction_and_percent_keep_established_threshold(raw, expected):
+    assert should_escalate_to_council({"source_output": {"confidence": raw}}, threshold=0.75) is expected
+
+
+@pytest.mark.asyncio
+async def test_current_council_path_changes_branch_when_confidence_is_unusable():
+    # Same verified input record, options and default; vary only the model's
+    # confidence. The execution entry point (not a legacy swarm) selects the branch.
+    council = MagicMock()
+    council.start_council = AsyncMock(return_value=MagicMock(
+        id="fixture-council", final_recommendation="nurture", final_confidence=0.83,
+        dissenting_opinions=[], decision_method=MagicMock(value="majority_vote"),
+    ))
+    common = dict(
+        org_id=str(uuid.uuid4()), user_id="user-1", run_id="run-1", workflow_id="wf-1", step_id="council",
+        config={"source_step_id": "sales_qualify", "default_branch": "enroll",
+                "options": ["enroll", "nurture"], "confidence_threshold": .75},
+        parameters={}, client=MagicMock(), council_service=council,
+    )
+
+    async def run(raw):
+        return await execute_council_step(MagicMock(), **common, step_outputs={
+            "sales_qualify": {"confidence": raw, "summary": "enroll", "crm_record_id": "lead-1"},
+        })
+
+    strong = await run(92)
+    assert (strong["branch"], strong["escalated"], strong["final_confidence"]) == ("enroll", False, .92)
+    council.start_council.assert_not_awaited()
+    uncertain = await run(float("inf"))
+    assert (uncertain["branch"], uncertain["escalated"]) == ("nurture", True)
+    council.start_council.assert_awaited_once()
+    assert council.start_council.call_args.kwargs["org_id"] == common["org_id"]
