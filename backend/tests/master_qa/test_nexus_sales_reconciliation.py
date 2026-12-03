@@ -1,0 +1,107 @@
+from dataclasses import asdict, replace
+
+import pytest
+
+from tests.master_qa.nexus_sales_benchmark import ARMS, Usage
+from tests.master_qa.nexus_sales_evidence import EvaluationScope
+from tests.master_qa.nexus_sales_reconciliation import (
+    FrozenCohort, Invocation, MeterEntry, Trace, assemble_blind_run, canonical_digest,
+    cases_digest, committed_blind_digest, labels_digest, score_frozen_run,
+)
+from tests.master_qa.test_nexus_sales_benchmark import CASE, CUTOFF, LABELS, LATER, VERIFIERS
+
+CASES = (CASE, LATER)
+PLAN = FrozenCohort("offline-run", EvaluationScope("tenant", "env-uuid", "sandbox"), "f" * 40, "e" * 64,
+                    "a" * 64, ("training-only",), CUTOFF, cases_digest(CASES), labels_digest(LABELS),
+                    tuple(sorted(VERIFIERS)), Usage(2, 60, 10), tuple(zip(sorted(ARMS), ["b" * 64, "c" * 64, "d" * 64], strict=True)))
+APPROVED = canonical_digest(asdict(PLAN))
+KEYS = tuple(Invocation(PLAN.run_id, PLAN.scope, c.case_id, arm) for c in CASES for arm in sorted(ARMS))
+PINS = dict(PLAN.arm_pins)
+TRACES = tuple(Trace(k, PINS[k.arm], (f"attempt-{i}-first", f"attempt-{i}-retry"), True)
+               if k.arm != "current-nexus" else Trace(k, PINS[k.arm], (), True)
+               for i, k in enumerate(KEYS))
+ENTRIES = tuple(MeterEntry(t.invocation, attempt, f"receipt-{attempt}", 20, 2)
+                for t in TRACES for attempt in t.observed_attempt_ids)
+REPLAY_TRACE = next(t for t in TRACES if t.observed_attempt_ids)
+ANSWERS = {k: (None, 0.0) if k.arm == "current-nexus" else ("qualify", 0.75) for k in KEYS}
+
+
+def _assemble(*, plan=PLAN, cases=CASES, **kwargs):
+    defaults = dict(approved_manifest_digest=APPROVED, observed_source_sha=PLAN.source_sha,
+                    observed_runner_sha256=PLAN.runner_sha256, traces=TRACES,
+                    meter_entries=ENTRIES, answers=ANSWERS, blind_key=b"fixture-key-not-secret")
+    return assemble_blind_run(plan, cases, **(defaults | kwargs))
+
+
+def test_both_attempts_count_and_completed_zero_call_arm_remains_matched():
+    run, reveal = _assemble(cases=CASES[::-1], meter_entries=ENTRIES[::-1])
+    for blind_arm, rows in run.predictions:
+        expected = Usage(0, 0, 0) if reveal[blind_arm] == "current-nexus" else Usage(2, 40, 4)
+        assert len(rows) == 2 and all(row.usage == expected for row in rows)
+    scores = score_frozen_run(PLAN, run, LABELS[::-1], approved_manifest_digest=APPROVED,
+                              prelabel_run_digest=committed_blind_digest(run))
+    assert len(scores) == 3 and all(score.total == 2 for score in scores.values())
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"plan": replace(PLAN, budget=Usage(2, 61, 10))},
+    {"plan": replace(PLAN, rubric_sha256="5" * 64)},
+    {"observed_source_sha": "a" * 40},
+    {"observed_runner_sha256": "a" * 64},
+    {"cases": (CASE, replace(LATER, objective="Different question"))},
+])
+def test_run_must_match_frozen_inputs_code_rubric_runner_and_budget(kwargs):
+    with pytest.raises(ValueError, match="frozen reviewed manifest"):
+        _assemble(**kwargs)
+
+
+@pytest.mark.parametrize("traces", [
+    TRACES[:-1],
+    TRACES + TRACES[:1],
+    (replace(TRACES[0], complete=False), *TRACES[1:]),
+    (replace(TRACES[0], arm_pin="5" * 64), *TRACES[1:]),
+    tuple(replace(t, observed_attempt_ids=t.observed_attempt_ids * 2) if t == REPLAY_TRACE else t for t in TRACES),
+])
+def test_missing_incomplete_or_replayed_attempt_trace_fails(traces):
+    with pytest.raises(ValueError):
+        _assemble(traces=traces)
+
+
+@pytest.mark.parametrize("entries", [
+    ENTRIES[:-1],
+    ENTRIES + ENTRIES[:1],
+    (replace(ENTRIES[0], receipt_id=ENTRIES[1].receipt_id), *ENTRIES[1:]),
+    (replace(ENTRIES[0], invocation=replace(ENTRIES[0].invocation, arm="current-nexus")), *ENTRIES[1:]),
+    (replace(ENTRIES[0], invocation=replace(ENTRIES[0].invocation,
+             scope=replace(PLAN.scope, environment_id="other-same-name"))), *ENTRIES[1:]),
+    (replace(ENTRIES[0], attempt_id="not-observed"), *ENTRIES[1:]),
+    (replace(ENTRIES[0], tokens=-1), *ENTRIES[1:]),
+    (replace(ENTRIES[0], tokens=50), *ENTRIES[1:]),  # both calls are within cap individually
+    (replace(ENTRIES[0], cost_micros=9), *ENTRIES[1:]),
+])
+def test_missing_cross_scope_replayed_and_over_budget_usage_fails(entries):
+    with pytest.raises(ValueError):
+        _assemble(meter_entries=entries)
+
+
+def test_a_metered_invocation_cannot_be_omitted_from_answers():
+    with pytest.raises(ValueError, match="answers must cover"):
+        _assemble(answers={k: v for k, v in ANSWERS.items() if k != KEYS[0]})
+
+
+def test_labels_cannot_be_changed_after_the_recommendations_are_frozen():
+    run, _ = _assemble()
+    labels = (replace(LABELS[0], correct_options=("qualify",)), LABELS[1])
+    with pytest.raises(ValueError, match="frozen reviewed manifest"):
+        score_frozen_run(PLAN, run, labels, approved_manifest_digest=APPROVED,
+                         prelabel_run_digest=committed_blind_digest(run))
+
+
+def test_answer_changes_after_commitment_are_rejected():
+    run, _ = _assemble()
+    commitment = committed_blind_digest(run)
+    arm_id, values = run.predictions[0]
+    changed = replace(run, predictions=((arm_id, (replace(values[0], option="defer", confidence=0.9),
+                                                  *values[1:])), *run.predictions[1:]))
+    with pytest.raises(ValueError, match="pre-label commitment"):
+        score_frozen_run(PLAN, changed, LABELS, approved_manifest_digest=APPROVED, prelabel_run_digest=commitment)

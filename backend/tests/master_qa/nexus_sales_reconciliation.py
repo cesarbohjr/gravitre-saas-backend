@@ -1,0 +1,173 @@
+"""Offline-only whole-arm run reconciliation and frozen cohort manifest validation.
+
+Run envelopes must come from a trusted execution observer, not a model adapter.
+No adapter here collects live data or invokes a provider.
+"""
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import re
+
+from tests.master_qa.nexus_sales_benchmark import (
+    ARMS, BlindRun, Case, Label, Prediction, Usage, _budget_contains, collect_blind, score_blind,
+)
+from tests.master_qa.nexus_sales_evidence import EvaluationScope
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenCohort:
+    run_id: str
+    scope: EvaluationScope
+    source_sha: str
+    runner_sha256: str
+    rubric_sha256: str
+    training_entities: tuple[str, ...]
+    training_closed_at: datetime
+    inputs_sha256: str
+    labels_sha256: str
+    independent_verifiers: tuple[str, ...]
+    budget: Usage
+    # Trusted pre-run configuration digests, including each arm's model/cache/retry policy.
+    arm_pins: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Invocation:
+    run_id: str
+    scope: EvaluationScope
+    case_id: str
+    arm: str
+
+
+@dataclass(frozen=True, slots=True)
+class Trace:
+    invocation: Invocation
+    arm_pin: str
+    observed_attempt_ids: tuple[str, ...]
+    complete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MeterEntry:
+    invocation: Invocation
+    attempt_id: str
+    receipt_id: str
+    # A trusted meter must explicitly account for failed or billable retries too.
+    tokens: int
+    cost_micros: int
+
+
+def canonical_digest(value) -> str:
+    def serialize(obj):
+        if isinstance(obj, datetime) and obj.utcoffset() is not None:
+            return obj.astimezone(timezone.utc).isoformat()
+        raise TypeError("manifest requires canonical, timezone-aware values")
+
+    encoded = json.dumps(value, default=serialize, sort_keys=True, ensure_ascii=False,
+                         allow_nan=False, separators=(",", ":")).encode("utf-8")
+    return sha256(encoded).hexdigest()
+
+
+def cases_digest(cases: tuple[Case, ...]) -> str:
+    return canonical_digest([asdict(c) for c in sorted(cases, key=lambda c: c.case_id)])
+
+
+def labels_digest(labels: tuple[Label, ...]) -> str:
+    return canonical_digest([asdict(label) for label in sorted(labels, key=lambda x: x.case_id)])
+
+
+def verify_frozen_cohort(plan: FrozenCohort, cases: tuple[Case, ...], *,
+                         approved_manifest_digest: str, observed_source_sha: str,
+                         observed_runner_sha256: str) -> dict[str, str]:
+    pins = dict(plan.arm_pins)
+    hashes = (*pins.values(), plan.runner_sha256, plan.rubric_sha256, plan.inputs_sha256, plan.labels_sha256)
+    if (not re.fullmatch(r"[0-9a-f]{40}", plan.source_sha)
+            or not all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in hashes)
+            or len(plan.arm_pins) != len(ARMS) or set(pins) != ARMS or not plan.run_id
+            or len(set(plan.training_entities)) != len(plan.training_entities)
+            or not plan.independent_verifiers or ARMS.intersection(plan.independent_verifiers)
+            or not all(plan.independent_verifiers)
+            or len(set(plan.independent_verifiers)) != len(plan.independent_verifiers)
+            or not all((plan.scope.org_id, plan.scope.environment_id, plan.scope.environment))
+            or canonical_digest(asdict(plan)) != approved_manifest_digest
+            or observed_source_sha != plan.source_sha or observed_runner_sha256 != plan.runner_sha256
+            or cases_digest(cases) != plan.inputs_sha256):
+        raise ValueError("run does not match the frozen reviewed manifest")
+    return pins
+
+
+def reconcile_meter(plan: FrozenCohort, cases: tuple[Case, ...], pins: dict[str, str],
+                    traces: tuple[Trace, ...], entries: tuple[MeterEntry, ...]) -> dict[Invocation, Usage]:
+    invocations = {Invocation(plan.run_id, plan.scope, case.case_id, arm)
+                   for case in cases for arm in ARMS}
+    by_invocation = {trace.invocation: trace for trace in traces}
+    if len(by_invocation) != len(traces) or set(by_invocation) != invocations:
+        raise ValueError("meter traces must cover every arm and case exactly once")
+    observed: dict[str, Invocation] = {}
+    totals = dict.fromkeys(invocations, Usage(0, 0, 0))
+    for invocation, trace in by_invocation.items():
+        if trace.complete is not True or trace.arm_pin != pins[invocation.arm]:
+            raise ValueError("incomplete trace or wrong arm configuration")
+        for attempt in trace.observed_attempt_ids:
+            if not attempt or attempt in observed:
+                raise ValueError("attempt is missing or replayed")
+            observed[attempt] = invocation
+
+    seen_attempts, seen_receipts = set(), set()
+    for row in entries:
+        if (not row.receipt_id or row.receipt_id in seen_receipts or row.attempt_id in seen_attempts
+                or row.attempt_id not in observed or observed[row.attempt_id] != row.invocation):
+            raise ValueError("meter receipt is extra, duplicated, or from another invocation")
+        if type(row.tokens) is not int or type(row.cost_micros) is not int or min(row.tokens, row.cost_micros) < 0:
+            raise ValueError("meter receipt is missing valid usage")
+        seen_attempts.add(row.attempt_id)
+        seen_receipts.add(row.receipt_id)
+        total = totals[row.invocation]
+        totals[row.invocation] = Usage(total.calls + 1, total.tokens + row.tokens,
+                                       total.cost_micros + row.cost_micros)
+    if seen_attempts != set(observed):
+        raise ValueError("a recorded attempt has no meter receipt")
+    if not all(_budget_contains(plan.budget, usage) for usage in totals.values()):
+        raise ValueError("reconciled total exceeds the common budget")
+    return totals
+
+
+def assemble_blind_run(
+    plan: FrozenCohort, cases: tuple[Case, ...], *, approved_manifest_digest: str,
+    observed_source_sha: str, observed_runner_sha256: str,
+    traces: tuple[Trace, ...], meter_entries: tuple[MeterEntry, ...],
+    answers: Mapping[Invocation, tuple[str | None, float]], blind_key: bytes,
+) -> tuple[BlindRun, dict[str, str]]:
+    """Assemble a matched run from independent trace/meter artifacts and frozen answers."""
+    pins = verify_frozen_cohort(plan, cases, approved_manifest_digest=approved_manifest_digest,
+                                observed_source_sha=observed_source_sha, observed_runner_sha256=observed_runner_sha256)
+    totals = reconcile_meter(plan, cases, pins, traces, meter_entries)
+    if set(answers) != set(totals):
+        raise ValueError("answers must cover the exact metered cohort")
+
+    def arm_adapter(arm):
+        def read_answer(case, _budget):
+            key = Invocation(plan.run_id, plan.scope, case.case_id, arm)
+            option, confidence = answers[key]
+            return Prediction(option, confidence, totals[key])
+        return read_answer
+
+    return collect_blind(cases, training_entities=frozenset(plan.training_entities),
+                         training_closed_at=plan.training_closed_at, common_budget=plan.budget,
+                         arms={name: arm_adapter(name) for name in ARMS}, blind_key=blind_key)
+
+
+def committed_blind_digest(run: BlindRun) -> str:
+    return canonical_digest(asdict(run))
+
+
+def score_frozen_run(plan: FrozenCohort, run: BlindRun, labels: tuple[Label, ...], *,
+                     approved_manifest_digest: str, prelabel_run_digest: str):
+    if (canonical_digest(asdict(plan)) != approved_manifest_digest
+            or cases_digest(run.cases) != plan.inputs_sha256 or labels_digest(labels) != plan.labels_sha256):
+        raise ValueError("scoring cohort or labels differ from the frozen reviewed manifest")
+    if committed_blind_digest(run) != prelabel_run_digest:
+        raise ValueError("blinded answers differ from the pre-label commitment")
+    return score_blind(run, labels, independent_verifiers=frozenset(plan.independent_verifiers))

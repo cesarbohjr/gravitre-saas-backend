@@ -183,3 +183,26 @@ An independent preregistered review still has to identify acceptable options;
 the fixture review only tests the binding and does not prove actual sales
 quality. Scope and timestamp claims on a real export must be checked against
 its authoritative records before use. No learning publisher was installed.
+
+## Frozen cohort and whole-arm usage reconciliation
+
+The new offline gate pins the exact tenant/environment, reviewed inputs and
+training boundary, rubric, independent reviewer list, evaluator labels, runner,
+source revision, arm configurations, and common budget. A separate digest pins
+the blinded answers before labels are opened. A changed case, label, answer,
+budget, runner, source revision, or arm configuration fails the comparison.
+
+Every case and arm must have one complete, independently supplied attempt
+trace. Each attempted call, including a retry, needs exactly one meter
+receipt with matching run, case, arm, and tenant/environment. Missing, extra,
+reused and cross-scope receipts fail, and costs and tokens are totaled before
+the budget check. An independently observed zero-call path is still a matched
+arm; an absent trace is not. The comparator derives usage from meter artifacts,
+not a recommendation adapter's claimed cost.
+
+The new trace and meter tests are synthetic controls, not a live collector.
+Real evaluation still requires a consent-cleared cohort, approved rubric and
+outcome review, and trusted transport-level observation of all actual calls
+(including failed attempts). The one known Core ledger binding is proven by
+the preceding joined test; this rehearsal does not establish measured sales
+lift, runtime performance, or readiness to switch production learning on.
