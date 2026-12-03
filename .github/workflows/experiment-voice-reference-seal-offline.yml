@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -19,7 +19,7 @@ jobs:
       - name: Verify exact source and workflow contracts
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "c9a0f23c609c6b5d8269bf4366b00d5c380d84f8"
+          test "$(git rev-parse HEAD^^)" = "c9a0f23c609c6b5d8269bf4366b00d5c380d84f8"
           git checkout --detach "c9a0f23c609c6b5d8269bf4366b00d5c380d84f8"
           test "$(git rev-parse HEAD^{tree})" = "2ffbdf0dce5982e538f085c6f281a821537d33c6"
           mkdir -p "$RUNNER_TEMP/voice-baseline"
@@ -50,15 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install pytest==8.4.2
-          node --test backend/tests/e2e/attribute_rendered_voice_opus.test.mjs | tee "$RUNNER_TEMP/voice-baseline/opus-controls.log"
-          grep -Eq '^# pass 2
-        if: always()
-        with:
-          name: voice-reference-seal-c9a0f23c609c6b5d8269bf4366b00d5c380d84f8
-          path: ${{ runner.temp }}/voice-baseline/
-          if-no-files-found: error
-          retention-days: 7
- "$RUNNER_TEMP/voice-baseline/opus-controls.log"
+          node --test --test-reporter=tap backend/tests/e2e/attribute_rendered_voice_opus.test.mjs | tee "$RUNNER_TEMP/voice-baseline/opus-controls.log"
+          grep -Eq '^# pass 2$' "$RUNNER_TEMP/voice-baseline/opus-controls.log"
           cd backend
           python -m pytest -q -p no:cacheprovider tests/e2e/test_matched_voice_reference_seal.py --junitxml="$RUNNER_TEMP/voice-baseline/reference-seal.xml"
       - uses: actions/upload-artifact@v4
