@@ -52,7 +52,7 @@ export function summarizeFrameAudit(trial) {
 
 // Compare matched content windows, accounting for the gate's fixed one-window
 // delay after release. A bin lacking the synthetic tone is not physical silence.
-export function summarizeSameClockContinuity(t) {
+export function summarizeSameClockContinuity(t, frameAudit = summarizeFrameAudit(t)) {
   if (!t.config?.sameClockContinuity) return null
   const snapshot = t.pairedSnapshot
   if (!snapshot || snapshot.sampleRate !== 48000 || snapshot.width !== WINDOW ||
@@ -87,9 +87,34 @@ export function summarizeSameClockContinuity(t) {
   }
   const downstream = runs(row=>row.pre&&!row.post)
   if(!t.receiverGate && (downstream.bins || inside.some(row=>!row.pre&&row.post))) throw Error('Paired bypass taps disagree')
+  // Intersect exact rendered mute spans with half-open output bins. This is
+  // coverage by a recorded classifier rejection, not missing-tone duration:
+  // the tone measurement can fail for the whole bin on a partial overlap.
+  // Quiet paths aren't audited and an uncovered bin has no inferred cause.
+  let renderAttribution = null
+  if (frameAudit !== null) {
+    const audit = t.gateSnapshots.at(-1).frameAudit
+    if (inside.at(-1).startFrame+WINDOW > audit.renderedThroughFrame) throw Error('Compared windows exceed audited output')
+    const bins = inside.filter(row => row.pre && !row.post).map(({startFrame}) => {
+      const endFrameExclusive = startFrame+WINDOW
+      const muted = audit.rows.flatMap(r => [0,1].flatMap(i => {
+        if (r.admittedMask & (1<<i)) return []
+        const lo = Math.max(startFrame,r.outputStartFrame+i*WINDOW/2)
+        const hi = Math.min(endFrameExclusive,r.outputStartFrame+(i+1)*WINDOW/2)
+        return hi > lo ? [{ startFrame:lo,endFrameExclusive:hi,reason:r.reason,phase:r.phase }] : []
+      }))
+      return { startFrame,endFrameExclusive, mutedFrames:muted.reduce((n,r)=>n+r.endFrameExclusive-r.startFrame,0), muted }
+    })
+    renderAttribution = {
+      fullOverlapBins:bins.filter(b=>b.mutedFrames===WINDOW).length,
+      partialOverlapBins:bins.filter(b=>b.mutedFrames>0&&b.mutedFrames<WINDOW).length,
+      noRecordedOverlapBins:bins.filter(b=>b.mutedFrames===0).length,
+      bins,
+    }
+  }
   return { delayFrames:delay, binFrames:WINDOW, comparedBins:inside.length,
     firstOutputFrame:inside[0].startFrame, endOutputFrameExclusive:inside.at(-1).startFrame+WINDOW,
-    upstreamNoTone:runs(row=>!row.pre), downstreamNoTone:runs(row=>!row.post), downstreamOnlyNoTone:downstream }
+    upstreamNoTone:runs(row=>!row.pre), downstreamNoTone:runs(row=>!row.post), downstreamOnlyNoTone:downstream, renderAttribution }
 }
 
 // A skipped callback measurement means "did not meet the tone predicate",
@@ -135,6 +160,7 @@ export function attributeTrial(t) {
     Number.isSafeInteger(e.frame) && overlap(worst.start-pad, worst.end+pad,e.frame+1,e.frame+1+WINDOW))
     .map(e => ({ reason: e.reason, outputStartFrame: e.frame+1,
       outputEndFrameExclusive: e.frame+1+WINDOW, old: e.full?.old ?? null, next: e.full?.next ?? null }))
+  const frameAudit = summarizeFrameAudit(t)
   return { repeat: t.repeat, receiverGate: t.receiverGate, callbackGapMs: round(worst.gap/RATE),
     callbackAttribution: {
       belowThresholdBlocks:worst.skipped.length, nominalSkippedBlockMs:round(worst.skippedFrames/RATE),
@@ -145,8 +171,8 @@ export function attributeTrial(t) {
     preGate: taps(t.preGateSamples,worst.start,worst.end),
     postGate: taps(t.workletSamples,worst.start,worst.end),
     rejectedWindowsNearGap: associated,
-    frameAudit: summarizeFrameAudit(t),
-    sameClockContinuity: summarizeSameClockContinuity(t),
+    frameAudit,
+    sameClockContinuity: summarizeSameClockContinuity(t,frameAudit),
   }
 }
 
@@ -162,7 +188,7 @@ export function analyze(data, sha) {
   }
   const rows = data.trials.map(attributeTrial)
   return { sourceSha: sha, syntheticOnly: true, promotionEligible: false,
-    method: 'Largest callback gap; overlapping worklet tap windows; rejected-window correlation within one callback block; optional same-frame paired tone measurements',
+    method: 'Largest callback gap; overlapping worklet tap windows; rejected-window correlation within one callback block; optional same-frame paired tone measurements with exact audited mute overlap',
     pairs: Array.from({length:20},(_,i) => rows.filter(r => r.repeat === i+1)),
   }
 }

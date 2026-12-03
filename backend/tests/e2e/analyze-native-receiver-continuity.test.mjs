@@ -76,3 +76,32 @@ test('requires complete, untruncated paired evidence and an agreeing bypass cont
  t.pairedSnapshot.truncated=true
  assert.throws(()=>summarizeSameClockContinuity(t),/incomplete/)
 })
+
+test('attributes only rendered rejected halves that intersect each lost-tone bin',()=>{
+ const tone={...a,rms:.1},quiet={oldEnergy:0,newEnergy:0,rms:0}
+ const rows=Array.from({length:9},(_,i)=>({startFrame:i*240,endFrameExclusive:(i+1)*240,
+   pre:tone,post:[2,3,4,5,6].includes(i)?quiet:tone}))
+ const auditRows=[
+   {outputStartFrame:420,admittedMask:0,reason:'mixed'},
+   {outputStartFrame:660,admittedMask:1,reason:'ambiguous'},
+   {outputStartFrame:900,admittedMask:0,reason:'mixed'},
+   {outputStartFrame:1140,admittedMask:0,reason:'mixed'},
+ ].map(r=>({...r,generation:2,phase:'postRelease',inputStartFrame:r.outputStartFrame-240,
+   inputEndFrameExclusive:r.outputStartFrame,outputEndFrameExclusive:r.outputStartFrame+240,old:.02,next:.08}))
+ const frameAudit={truncated:false,renderedThroughFrame:2400,rows:auditRows}
+ const t={config:{sameClockContinuity:true,frameAudit:true},interrupt:0,receiverGate:true,
+   gateEvents:[{generation:2,type:'release',frame:239}],
+   gateSnapshots:[{renderStats:{frameDiscontinuities:0},frameAudit}],
+   gateClassifications:auditRows.map(r=>({frame:r.inputEndFrameExclusive-1,phase:r.phase,generation:r.generation,
+     reason:r.reason,full:{old:r.old,next:r.next},accepted:r.admittedMask?120:0})),
+   pairedSnapshot:{sampleRate:48000,width:240,complete:true,truncated:false,rows}}
+ const result=summarizeSameClockContinuity(t)
+ assert.equal(result.downstreamOnlyNoTone.bins,5)
+ assert.deepEqual(result.renderAttribution.bins.map(r=>r.mutedFrames),[180,180,240,180,0])
+ assert.deepEqual(result.renderAttribution.bins[1].muted.map(r=>r.reason),['ambiguous','mixed'])
+ assert.equal(result.renderAttribution.fullOverlapBins,1)
+ assert.equal(result.renderAttribution.partialOverlapBins,3)
+ assert.equal(result.renderAttribution.noRecordedOverlapBins,1)
+ frameAudit.renderedThroughFrame=2000
+ assert.throws(()=>summarizeSameClockContinuity(t),/exceed audited output/)
+})
