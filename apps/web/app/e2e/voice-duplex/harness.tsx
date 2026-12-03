@@ -108,7 +108,18 @@ export function VoiceDuplexHarness() {
     w.node.port.close()
   }
   const diagnosticPeerRef = useRef<RTCPeerConnection | null>(null)
+  const nativeActivationRef = useRef<HTMLAudioElement | null>(null)
+  const nativeActivationState = useRef<"absent" | "pending" | "playing" | "blocked">("absent")
   const nativeStreamRef = useRef<MediaStream | null>(null)
+  const releaseNativeActivation = () => {
+    const audio = nativeActivationRef.current
+    nativeActivationRef.current = null
+    nativeActivationState.current = "absent"
+    if (!audio) return
+    audio.pause()
+    audio.srcObject = null
+    audio.remove()
+  }
   const nativeSourceRef = useRef<MediaStreamAudioSourceNode | null>(null)
   const attachNativePlayback = () => {
     const ctx = acceptanceContextRef.current
@@ -256,7 +267,25 @@ export function VoiceDuplexHarness() {
           }
           peer.addTransceiver("audio", { direction: "recvonly" })
           peer.ontrack = ({ track }) => {
-            nativeStreamRef.current = new MediaStream([track])
+            const stream = new MediaStream([track])
+            nativeStreamRef.current = stream
+            releaseNativeActivation()
+            // Isolated experiment only. Keep Web Audio as the sole audible
+            // route: the media element activates the receiver but stays muted.
+            if (params.get("nativeActivation") === "muted-element") {
+              const audio = document.createElement("audio")
+              audio.muted = true
+              audio.defaultMuted = true
+              audio.hidden = true
+              audio.srcObject = stream
+              document.body.append(audio)
+              nativeActivationRef.current = audio
+              nativeActivationState.current = "pending"
+              void audio.play().then(
+                () => { if (nativeActivationRef.current === audio) nativeActivationState.current = "playing" },
+                () => { if (nativeActivationRef.current === audio) nativeActivationState.current = "blocked" },
+              )
+            }
             attachNativePlayback()
           }
           const onMessage = (event: MessageEvent) => {
@@ -272,6 +301,7 @@ export function VoiceDuplexHarness() {
           this.addEventListener("close", () => {
             peer.close()
             nativePeers.delete(peer)
+            releaseNativeActivation()
             if (diagnosticPeerRef.current === peer) diagnosticPeerRef.current = null
             nativeSourceRef.current?.disconnect()
             nativeSourceRef.current = null
@@ -458,6 +488,7 @@ export function VoiceDuplexHarness() {
       window.clearInterval(interval)
       for (const peer of nativePeers) peer.close()
       diagnosticPeerRef.current = null
+      releaseNativeActivation()
       nativeSourceRef.current?.disconnect()
       nativeSourceRef.current = null
       nativeStreamRef.current = null
@@ -623,8 +654,12 @@ export function VoiceDuplexHarness() {
           audibleBlocks: renderedAudibleBlocksRef.current,
           witnessActive: Boolean(witness),
           witnessTruncated: Boolean(witness?.truncated),
+          receiverActivation: nativeActivationState.current,
+          activationMuted: nativeActivationRef.current?.muted ?? false,
           inboundAudioPackets: 0,
           inboundAudioSamples: 0,
+          inboundAudioEnergy: 0,
+          inboundJitterEmittedSamples: 0,
           statsAvailable: false,
         }
         if (!peer) return out
@@ -634,6 +669,8 @@ export function VoiceDuplexHarness() {
             if (report.type !== "inbound-rtp" || (report.kind ?? report.mediaType) !== "audio") return
             if (Number.isSafeInteger(report.packetsReceived)) out.inboundAudioPackets += report.packetsReceived
             if (Number.isSafeInteger(report.totalSamplesReceived)) out.inboundAudioSamples += report.totalSamplesReceived
+            if (Number.isFinite(report.totalAudioEnergy)) out.inboundAudioEnergy += report.totalAudioEnergy
+            if (Number.isSafeInteger(report.jitterBufferEmittedCount)) out.inboundJitterEmittedSamples += report.jitterBufferEmittedCount
           })
           out.statsAvailable = true
         } catch { /* Disconnect may race with a failed trial. */ }

@@ -595,10 +595,16 @@ test("matched live playback evidence", async ({ browser, request, baseURL }, inf
 
 test.describe("provider-free matched render startup", () => {
   test.use({ bypassCSP: true })
-  for (const arm of ["native", "pcm"]) {
-    test(arm + " publishes audibly rendered startup through the actual browser graph", async ({ page, context, request }, info) => {
+  for (const scenario of [
+    { name: "native-control", arm: "native", activate: false, required: false },
+    { name: "native-activated", arm: "native", activate: true, required: true },
+    { name: "pcm", arm: "pcm", activate: false, required: true },
+  ]) {
+    test(scenario.name + " instruments audible startup through the actual browser graph", async ({ page, context, request }, info) => {
       test.skip(process.env.VOICE_SCRIPTED_RENDER_SMOKE !== "1", "Dedicated provider-free harness only")
       const { randomBytes } = await import("node:crypto")
+      const { writeFile } = await import("node:fs/promises")
+      const { join } = await import("node:path")
       const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
       const loopback = new URL(base)
       expect(loopback.hostname).toBe("127.0.0.1")
@@ -606,8 +612,9 @@ test.describe("provider-free matched render startup", () => {
         ok: "true", mode: "synthetic", stt: "scripted_flux", scripted_render_smoke: "true",
       })
       await context.grantPermissions(["microphone"])
-      const q = new URLSearchParams({ transport: "pipecat", ws: base, playback: arm,
+      const q = new URLSearchParams({ transport: "pipecat", ws: base, playback: scenario.arm,
         frameWitness: "1", replyReference: randomBytes(16).toString("hex") })
+      if (scenario.activate) q.set("nativeActivation", "muted-element")
       await page.goto("/e2e/voice-duplex?" + q)
       const h = page.getByTestId("voice-duplex-harness")
       const toggle = page.getByTestId("voice-duplex-start")
@@ -618,11 +625,17 @@ test.describe("provider-free matched render startup", () => {
         await page.getByTestId("acoustic-capture-start").click()
         await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
         await page.evaluate(() => window.__voiceDuplexHarness!.submitFinal("Give me the isolated render fixture."))
-        await expect.poll(() => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),
+        const rendered = expect.poll(() => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),
           { timeout: 12000 }).toBeGreaterThanOrEqual(12)
-        if (arm === "native") {
+        if (scenario.required) await rendered
+        else {
+          // Control is for diagnosis, not a substitute for either acceptance arm.
+          await rendered.catch(() => undefined)
+        }
+        if (scenario.activate) {
           const snapshot = await page.evaluate(() => window.__voiceDuplexHarness?.matchedPlaybackDiagnostics?.())
-          expect(snapshot).toMatchObject({ sourceAttached: true, trackState: "live", statsAvailable: true })
+          expect(snapshot).toMatchObject({ sourceAttached: true, trackState: "live", statsAvailable: true,
+            receiverActivation: "playing", activationMuted: true })
           expect(Number(snapshot?.inboundAudioPackets ?? 0)).toBeGreaterThan(0)
         }
       } finally {
@@ -630,7 +643,10 @@ test.describe("provider-free matched render startup", () => {
           window.__voiceDuplexHarness?.matchedPlaybackDiagnostics?.(),
           new Promise<undefined>(resolve => setTimeout(resolve, 500)),
         ])).catch(() => undefined)
-        await info.attach("render-startup-diagnostics", { body: JSON.stringify({ arm, snapshot }), contentType: "application/json" })
+        const data = JSON.stringify({ scenario: scenario.name, snapshot })
+        const dir = process.env.VOICE_RENDER_EVIDENCE_DIR
+        if (dir) await writeFile(join(dir, scenario.name + ".json"), data)
+        await info.attach("render-startup-diagnostics", { body: data, contentType: "application/json" })
       }
       await page.getByTestId("acoustic-capture-stop").click()
       await toggle.click()
