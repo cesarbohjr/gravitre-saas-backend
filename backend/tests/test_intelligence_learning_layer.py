@@ -332,7 +332,17 @@ def test_no_secrets_in_agent_memory():
 @pytest.mark.asyncio
 async def test_training_readiness_insufficient_data_below_threshold():
     svc = TrainingSignalService()
-    with patch.object(svc, "_count_workflow_runs", AsyncMock(return_value=1)):
+    # An empty tenant fixture at the database boundary keeps the real catalog
+    # and collaborative-filtering readiness rules in this offline test.
+    client = MagicMock()
+    query = client.table.return_value
+    for method in ("select", "eq", "gte", "like", "order", "limit"):
+        getattr(query, method).return_value = query
+    query.execute.return_value = MagicMock(data=[])
+    with (
+        patch.object(svc, "_client", return_value=client),
+        patch.object(svc, "_count_workflow_runs", AsyncMock(return_value=1)),
+    ):
         with patch.object(svc, "_last_trained_at", AsyncMock(return_value=None)):
             with patch("app.services.training_signal_service.count_training_examples", AsyncMock(return_value=0)):
                 with patch(
@@ -350,6 +360,12 @@ async def test_training_readiness_insufficient_data_below_threshold():
                         ):
                             readiness = await svc.get_training_readiness("org-1")
     assert readiness["by_model"]["workflow_anomaly_detector"]["status"] == "insufficient_data"
+    factorizer = readiness["by_model"]["cf_matrix_factorizer"]
+    assert factorizer["status"] == "insufficient_data"
+    assert factorizer["signals_available"] == 0
+    assert factorizer["min_required"] == 50
+    client.table.assert_any_call("audit_events")
+    query.eq.assert_any_call("org_id", "org-1")
 
 
 @pytest.mark.asyncio
