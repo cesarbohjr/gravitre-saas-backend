@@ -8,6 +8,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.entity_relationship_service import has_unscoped_cluster_endpoint, without_unscoped_cluster_edges
 from app.workflows.repository import get_supabase_client
 
 logger = get_logger(__name__)
@@ -279,27 +280,7 @@ class DependencyImpactService:
                         )
                     )
 
-            rel_rows = (
-                client.table("org_entity_relationships")
-                .select("*")
-                .eq("org_id", org_id)
-                .eq("target_entity_type", ENTITY_CONNECTOR)
-                .eq("target_entity_id", entity_id)
-                .limit(100)
-                .execute()
-                .data
-                or []
-            )
-            for row in rel_rows:
-                dependents.append(
-                    self._impact_item(
-                        entity_type=str(row.get("source_entity_type") or ""),
-                        entity_id=str(row.get("source_entity_id") or ""),
-                        label=str(row.get("source_entity_id") or ""),
-                        relationship=f"org_entity_relationships:{row.get('relationship_type')}",
-                        source={"relationship_id": row.get("id")},
-                    )
-                )
+            dependents.extend(self._graph_dependents(client, org_id, ENTITY_CONNECTOR, entity_id))
 
         elif entity_type == ENTITY_AGENT:
             workflows = (
@@ -337,27 +318,7 @@ class DependencyImpactService:
                             )
                         )
 
-            rel_rows = (
-                client.table("org_entity_relationships")
-                .select("*")
-                .eq("org_id", org_id)
-                .eq("target_entity_type", ENTITY_AGENT)
-                .eq("target_entity_id", entity_id)
-                .limit(100)
-                .execute()
-                .data
-                or []
-            )
-            for row in rel_rows:
-                dependents.append(
-                    self._impact_item(
-                        entity_type=str(row.get("source_entity_type") or ""),
-                        entity_id=str(row.get("source_entity_id") or ""),
-                        label=str(row.get("source_entity_id") or ""),
-                        relationship=f"org_entity_relationships:{row.get('relationship_type')}",
-                        source={"relationship_id": row.get("id")},
-                    )
-                )
+            dependents.extend(self._graph_dependents(client, org_id, ENTITY_AGENT, entity_id))
 
         elif entity_type == ENTITY_WORKFLOW:
             schedules = (
@@ -404,6 +365,32 @@ class DependencyImpactService:
                 )
 
         return dependents
+
+    def _graph_dependents(
+        self, client: Any, org_id: str, entity_type: str, entity_id: str,
+    ) -> list[dict[str, Any]]:
+        query = (
+            client.table("org_entity_relationships")
+            .select("*")
+            .eq("org_id", org_id)
+            .eq("target_entity_type", entity_type)
+            .eq("target_entity_id", entity_id)
+        )
+        rows = without_unscoped_cluster_edges(query).limit(100).execute().data or []
+        return [
+            self._impact_item(
+                entity_type=str(row.get("source_entity_type") or ""),
+                entity_id=str(row.get("source_entity_id") or ""),
+                label=str(row.get("source_entity_id") or ""),
+                relationship=f"org_entity_relationships:{row.get('relationship_type')}",
+                source={"relationship_id": row.get("id")},
+            )
+            for row in rows
+            if str(row.get("org_id") or "") == org_id
+            and row.get("target_entity_type") == entity_type
+            and str(row.get("target_entity_id") or "") == entity_id
+            and not has_unscoped_cluster_endpoint(row)
+        ]
 
     async def _find_one_hop_further(
         self,

@@ -451,3 +451,72 @@ async def test_serving_traversal_cannot_expand_historical_cluster_bridge(monkeyp
     answer = await graph.answer_business_question(ORG, "Review that topic", settings=SETTINGS, client=client)
     assert answer["status"] == "insufficient_entity_match" and "legacy label" not in str(answer)
     client.table.assert_not_called()
+
+
+@pytest.mark.parametrize("target_kind", ["connector", "agent"])
+async def test_dependency_impact_keeps_actual_dependencies_and_excludes_unscoped_clusters(monkeypatch, target_kind):
+    from app.services import dependency_impact_service
+    from app.services.assistant_tools import tool_dependency_impact
+
+    def edge(key, *, org=ORG, source="workflow", target="fixture-target"):
+        return {"id": key, "org_id": org, "source_entity_type": source, "source_entity_id": key,
+                "target_entity_type": target_kind, "target_entity_id": target, "relationship_type": "uses"}
+
+    stale = [edge(f"unscoped-{i}", source="query_cluster") for i in range(101)]
+    wrong_org = edge("other-tenant", org="other")
+    wrong_target = edge("wrong-target", target="elsewhere")
+    good = edge("workflow-from-graph")
+    calls = []
+
+    class Query:
+        def __init__(self, name):
+            self.name = name
+            samples = {
+                "org_entity_relationships": [*stale, good, wrong_org, wrong_target],
+                "workflow_nodes": [{"org_id": ORG, "connector_id": "fixture-target",
+                                    "id": "canonical-node", "workflow_id": "canonical-workflow"}],
+                "workflows": [{"org_id": ORG, "id": "canonical-workflow",
+                               "nodes": [{"id": "canonical-node", "operator_id": "fixture-target"}]}],
+            }
+            self.rows = samples.get(name, [])
+
+        def select(self, _):
+            return self
+
+        def eq(self, key, value):
+            self.rows = [row for row in self.rows if row.get(key) == value]
+            return self
+
+        def neq(self, key, value):
+            calls.append(("neq", key, value))
+            self.rows = [row for row in self.rows if row.get(key) != value]
+            return self
+
+        def limit(self, value):
+            if self.name == "org_entity_relationships":
+                calls.append(("limit", value))
+            self.rows = self.rows[:value]
+            return self
+
+        def execute(self):
+            extras = [stale[-1], wrong_org, wrong_target] if self.name == "org_entity_relationships" else []
+            return SimpleNamespace(data=[*self.rows, *extras])
+
+    client = SimpleNamespace(table=Query)
+    service = dependency_impact_service.DependencyImpactService(SETTINGS)
+    monkeypatch.setattr(dependency_impact_service, "get_dependency_impact_service", lambda _: service)
+    monkeypatch.setattr(service, "_client", lambda: client)
+    monkeypatch.setattr(service, "_find_dynamic_connector_usage", AsyncMock(return_value=[]))
+    monkeypatch.setattr(service, "_get_active_schedule", AsyncMock(return_value=None))
+    report = await tool_dependency_impact(ORG, SETTINGS, entity_type=target_kind, entity_id="fixture-target")
+    direct = report["directImpact"]["declared"]
+    assert {row["entityId"] for row in direct} == {
+        "workflow-from-graph", "canonical-node" if target_kind == "connector" else "canonical-workflow",
+    }
+    assert any(row["relationship"].startswith("org_entity_relationships:") for row in direct)
+    assert report["indirectImpactOneHop"] == []
+    assert calls == [
+        ("neq", "source_entity_type", "query_cluster"),
+        ("neq", "target_entity_type", "query_cluster"),
+        ("limit", 100),
+    ]
