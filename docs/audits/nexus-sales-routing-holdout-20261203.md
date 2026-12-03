@@ -206,3 +206,23 @@ outcome review, and trusted transport-level observation of all actual calls
 (including failed attempts). The one known Core ledger binding is proven by
 the preceding joined test; this rehearsal does not establish measured sales
 lift, runtime performance, or readiness to switch production learning on.
+
+## Offline HTTP-boundary rehearsal
+
+The model-only and dark Genome arms now execute the real ModelRouter and
+OpenAI adapter against the same pinned SDK and in-process HTTP stub. The
+current Nexus arm executes the existing deterministic recommendation method,
+with fixture graph and suggestion inputs; no calls are observed for that arm.
+The fixture observes each HTTP attempt inside adapter retries, retains the
+scope for the case and arm, and keeps attempt traces separate from the stub's
+meter receipts. A controlled non-billable rejection counts as an attempt,
+not as model usage. Timeout and cancellation remain visible and fail
+reconciliation if the outcome of billing is unknown. An unscoped or late
+background request cannot be sent through the fixture.
+
+This validates offline instrumentation and the advisory paths, not deployed
+coverage, real provider billing, a customer benchmark, or a production SLO.
+Governance dependencies and provider responses were fixtures; routing,
+adapter retry, SDK serialization and the HTTP boundary were exercised.
+Next prove that permitted live/shadow attempt evidence is exportable without
+assuming timeout or failure means zero spend. Production learning stays off.
