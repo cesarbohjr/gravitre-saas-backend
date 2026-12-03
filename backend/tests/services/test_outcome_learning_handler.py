@@ -140,7 +140,20 @@ def _verified_play_result(rid: str, state: str = "VERIFIED SUCCESS", verified: b
         "org_id": ORG,
         "outcome_event": "play_business_result",
         "workflow_run_id": RUN,
-        "metadata": {"play_key": "renewal-rescue", "verification_state": state, "verified": verified},
+        "before_value": 10,
+        "after_value": 20,
+        "measured_at": "2026-10-10T12:00:00+00:00",
+        "measurement_status": "recorded",
+        "metadata": {
+            "play_key": "renewal-rescue", "play_version": "1",
+            "verification_state": state, "verified": verified,
+            "source_of_record_verified": verified,
+            "provider_acceptance_is_business_verification": False,
+            "verified_from_actioned_outcome_id": "actioned-1",
+            "verification_method": "independent_readback",
+            "metric_key": "retained_revenue", "outcome_type": "business_metric",
+            "source_records": [{"system": "crm", "record_type": "deal", "record_id": "deal-1"}],
+        },
     }
 
 

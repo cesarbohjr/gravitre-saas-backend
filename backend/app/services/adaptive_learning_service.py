@@ -111,6 +111,16 @@ class AdaptiveLearningService:
         if not self.is_enabled():
             return {"status": "disabled"}
 
+        from app.services.nexus_outcome_provenance import MEASURED_EVENTS, verified_business_outcome
+
+        meta = metadata or {}
+        if meta.get('outcome_event') in MEASURED_EVENTS:
+            try:
+                if not verified_business_outcome(self._client(), org_id, meta):
+                    return {'status': 'unverified_outcome_skipped'}
+            except Exception:
+                return {'status': 'unverified_outcome_skipped'}
+            polarity = 'positive' if meta['outcome_event'] == 'business_metric_improved' else 'negative'
         resolved_polarity = polarity or self._infer_polarity(response, metadata)
         if resolved_polarity not in {"positive", "negative"}:
             return {"status": "neutral_skipped"}
@@ -356,13 +366,6 @@ class AdaptiveLearningService:
             return "positive"
         if helpful is False:
             return "negative"
-        retrieval = (response or {}).get("retrieval_effectiveness") or meta.get("retrieval_effectiveness") or {}
-        if isinstance(retrieval, dict):
-            score = float(retrieval.get("retrieval_score") or 0)
-            if score >= 0.75:
-                return "positive"
-            if score <= 0.35:
-                return "negative"
         return "neutral"
 
     @staticmethod
