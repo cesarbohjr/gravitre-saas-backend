@@ -6,6 +6,7 @@ from app.config import Settings
 from app.ml import learning_to_rank
 from app.ml.source_reliability import RELIABILITY_WEIGHT
 from app.services import knowledge_intelligence_service, rag_service
+from app.services.chat_intelligence_facade import ChatIntelligenceFacade
 from app.services.learning_strategy_keys import parse_base_segment_key, parse_segment_key
 from app.services.memory_promotion_service import MemoryPromotionService
 from app.services.model_selector import ModelSelector
@@ -86,16 +87,18 @@ async def test_learned_rag_rank_changes_context_but_revocation_cannot_reuse_cach
     assert permission.await_count == 3
 
 
-async def test_persisted_query_cluster_changes_live_selector_segment_not_the_task(monkeypatch):
+async def test_unbound_cluster_is_excluded_from_live_routing_but_historical_influence_is_reproducible(monkeypatch):
     clustering_client = Mock()
     queried = clustering_client.table.return_value.select.return_value.eq.return_value
     result = queried.order.return_value.limit.return_value.execute.return_value
     result.data = [{"id": "pricing", "cluster_label": "Pricing",
                     "representative_queries": ["What is our pricing?"]}]
     base = {"intent": "question_answering", "department": "sales"}
-    enriched = await knowledge_intelligence_service.enrich_classification_with_query_cluster(
-        base, ORG, "What is our pricing?", SETTINGS, client=clustering_client,
+    historical_match = await knowledge_intelligence_service.resolve_query_cluster_for_bandit(
+        SETTINGS, ORG, "What is our pricing?", client=clustering_client,
     )
+    assert historical_match is not None
+    enriched = {**base, **historical_match}
     clustering_client.table.return_value.select.return_value.eq.assert_called_once_with("org_id", ORG)
     assert parse_segment_key(enriched) == "cluster:pricing:sales:question_answering"
     assert parse_base_segment_key(enriched) == parse_segment_key(base)
@@ -123,12 +126,25 @@ async def test_persisted_query_cluster_changes_live_selector_segment_not_the_tas
     monkeypatch.setattr(selector, "_list_deployed_ml_models", AsyncMock(return_value=[]))
     monkeypatch.setattr(selector, "_org_has_deployed_model", AsyncMock(return_value=False))
     assert (await selector.select(ORG, enriched))["llm_tier"] == "reasoning"
-    result.data = []
-    absent = await knowledge_intelligence_service.enrich_classification_with_query_cluster(
-        base, ORG, "What is our pricing?", SETTINGS, client=clustering_client,
+    clustering_client.reset_mock()
+    embeddings = Mock(side_effect=AssertionError("unverified cluster text must not be embedded"))
+    monkeypatch.setattr(knowledge_intelligence_service, "get_embedding", embeddings)
+    for candidate in (base, enriched, {**enriched, "cluster_match_distance": 0.0}):
+        eligible = await knowledge_intelligence_service.enrich_classification_with_query_cluster(
+            candidate, ORG, "What is our pricing?", SETTINGS, client=clustering_client,
+        )
+        assert eligible == base
+        assert (await selector.select(ORG, eligible))["llm_tier"] != "reasoning"
+    # This is the chat operator's actual facade, not a second selector.
+    monkeypatch.setattr(
+        knowledge_intelligence_service, "get_supabase_client",
+        Mock(side_effect=AssertionError("live enrichment must not read legacy query clusters")),
     )
-    assert absent == base
-    assert (await selector.select(ORG, absent))["llm_tier"] != "reasoning"
+    facade = ChatIntelligenceFacade(SETTINGS)
+    assert await facade.enrich_classification(enriched, ORG, "What is our pricing?") == base
+    clustering_client.table.assert_not_called()
+    embeddings.assert_not_called()
+    assert enriched["query_cluster_id"] == "pricing"
 
 
 async def test_memory_promotion_artifact_advises_review_without_writing_or_reordering(monkeypatch):

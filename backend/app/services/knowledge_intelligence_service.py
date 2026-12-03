@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.core.logging import get_logger
 from app.ml.clustering import QueryClusterer
 from app.ml.glossary_extraction import extract_glossary_candidates, map_terms_to_departments
@@ -108,7 +108,7 @@ async def resolve_query_cluster_for_bandit(
     client: Any | None = None,
     max_clusters: int = 50,
 ) -> dict[str, Any] | None:
-    """Map a live query to the nearest org_query_clusters row for bandit v3 segments."""
+    """Legacy matcher for historical replay; not an eligibility check for live routing."""
     import numpy as np
 
     normalized = normalize_query(query_text)
@@ -184,13 +184,14 @@ async def enrich_classification_with_query_cluster(
     *,
     client: Any | None = None,
 ) -> dict[str, Any]:
-    if classification.get("query_cluster_id"):
+    """Keep governed routing on the base segment until scoped cluster evidence exists."""
+    # Legacy rows only attest to organization membership. Neither they nor an
+    # incoming classification prove which environment, consent, or source
+    # lifetime authorized the match. Do not read or embed their text here.
+    fields = {"query_cluster_id", "query_cluster_label", "cluster_match_method", "cluster_match_distance"}
+    if fields.isdisjoint(classification):
         return classification
-    active = settings or get_settings()
-    match = await resolve_query_cluster_for_bandit(active, org_id, query_text, client=client)
-    if not match:
-        return classification
-    return {**classification, **match}
+    return {key: value for key, value in classification.items() if key not in fields}
 
 
 def _embed_queries(settings: Settings, org_id: str, texts: list[str]) -> list[list[float]]:
