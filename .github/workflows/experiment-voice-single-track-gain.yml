@@ -1,0 +1,39 @@
+name: Voice isolated single-track gain probe
+on:
+  push:
+    branches: ["experiment/voice-single-track-gain-hosted-20261203"]
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select exact candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = a62ab3608c6ddc6774f3d35a76f3167c3c838e2b
+          git checkout --detach a62ab3608c6ddc6774f3d35a76f3167c3c838e2b
+          test "$(git rev-parse HEAD^{tree})" = 9da5606afc3f9c9a7af753561b0bc87504836080
+          echo "$(git rev-parse HEAD)" > "$RUNNER_TEMP/source-sha.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Render six waveform controls in Chromium
+        working-directory: backend/tests/e2e
+        run: |
+          set -euo pipefail
+          npm ci
+          npx playwright install --with-deps chromium
+          node run_single_track_gain_probe.mjs > "$RUNNER_TEMP/voice-gain.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-gain-a62ab3608c6ddc6774f3d35a76f3167c3c838e2b-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/source-sha.txt
+            ${{ runner.temp }}/voice-gain.json
+          if-no-files-found: error
