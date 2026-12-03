@@ -224,7 +224,13 @@ test.describe("strict generation browser acceptance", () => {
       await context.grantPermissions(["microphone"])
       await page.addInitScript(({ fallback }) => {
         const w = window as any
-        w.__generationPlayback = { worklet: [], buffers: [], starts: 0 }
+        w.__generationPlayback = { worklet: [], buffers: [], stops: 0 }
+        const replySources = new WeakSet<AudioBufferSourceNode>()
+        const stop = AudioBufferSourceNode.prototype.stop
+        AudioBufferSourceNode.prototype.stop = function (...args: Parameters<typeof stop>) {
+          if (replySources.has(this)) w.__generationPlayback.stops++
+          return stop.apply(this, args)
+        }
         const Native = window.AudioWorkletNode
         if (fallback) {
           w.AudioWorkletNode = class extends Native {
@@ -254,6 +260,7 @@ test.describe("strict generation browser acceptance", () => {
             // unlockVoicePlayback primes the graph with one silent sample.
             // Exclude precisely that known control buffer, not arbitrary PCM.
             if (!(samples.length === 1 && samples[0] === 0 && this.buffer.sampleRate === 22050)) {
+              replySources.add(this)
               w.__generationPlayback.buffers.push(samples[Math.floor(samples.length / 2)])
             }
           }
@@ -310,6 +317,26 @@ test.describe("strict generation browser acceptance", () => {
           const last = await page.evaluate(() => (window as any).__generationPlayback.worklet.filter((x:any)=>x.type==="pcm").at(-1))
           expect(last.replyId).toBe(id+1)
         }
+      }
+      // Reply 4 is current. Old control and old PCM must not cut or replace
+      // it. The final in-order PCM frame is a processing barrier for all
+      // preceding WebSocket messages, rather than a timing-based absence check.
+      const cuts = () => page.evaluate(fallback => {
+        const m = (window as any).__generationPlayback
+        return fallback ? m.stops : m.worklet.filter((x:any)=>x.type==="flush").length
+      },fallback)
+      const beforeStaleControl = await accepted()
+      const beforeStaleCuts = await cuts()
+      cut(sockets[0],3)
+      audio(sockets[0],3,8192)
+      audio(sockets[0],4,-8192)
+      await expect.poll(accepted).toBe(beforeStaleControl+1)
+      expect(await cuts()).toBe(beforeStaleCuts)
+      await expect(h).toHaveAttribute("data-latest-audio-reply","4")
+      if (fallback) {
+        expect(await page.evaluate(() => (window as any).__generationPlayback.buffers.at(-1))).toBeLessThan(-0.1)
+      } else {
+        expect(await page.evaluate(() => (window as any).__generationPlayback.worklet.filter((x:any)=>x.type==="pcm").at(-1).replyId)).toBe(4)
       }
       const beforeReconnect = await accepted()
       await toggle.click()
