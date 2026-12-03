@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -27,7 +28,10 @@ from pipecat.utils.base_object import BaseObject
 
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
 from app.services import chat_turn_cancel_service
-from app.services.pipecat_voice.cognitive_llm import GravitreCognitiveLLMService
+from app.services.pipecat_voice.cognitive_llm import (
+    DURABLE_REFRESH_MIN_INTERVAL_S,
+    GravitreCognitiveLLMService,
+)
 from app.services.pipecat_voice.interrupt_reporter import ElevenLabsInterruptReporter
 from app.services.pipecat_voice.speculative_generation import SpeculativeGenerationCoordinator
 from app.services.pipecat_voice.speculative_prefetch import SpeculativePrefetchProcessor
@@ -167,3 +171,23 @@ async def test_speculative_and_confirmed_turn_share_one_durable_load(db: FakeSup
 
     message_reads = [entry for entry in db.log if entry[0] == "select" and entry[1] == "conversation_messages"]
     assert len(message_reads) == 1
+
+
+@pytest.mark.asyncio
+async def test_seed_refresh_window_does_not_hide_later_text_turn(db: FakeSupabase) -> None:
+    conv = _seed_history(db)
+    llm = GravitreCognitiveLLMService(app_settings=SETTINGS, org_id=ORG, user_id=USER, conversation_id=conv)
+    old_history, _, _ = await llm.speculative_durable_context()
+    assert len(old_history) == 2
+
+    db.tables["conversation_messages"].append(
+        {"id": "m3", "conversation_id": conv, "role": "user",
+         "content": "Text added during Talk.", "created_at": "2026-10-05T10:00:02Z"}
+    )
+    # Simulate the existing refresh timeout without sleeping or changing it.
+    llm._durable_refreshed_at = time.monotonic() - DURABLE_REFRESH_MIN_INTERVAL_S - 1
+    history, _, _ = await llm.speculative_durable_context()
+    assert [m["content"] for m in history] == [
+        "Priority account is Acme.", "Noted: Acme first.", "Text added during Talk."
+    ]
+    assert len([entry for entry in db.log if entry[:2] == ("select", "conversation_messages")]) == 2
