@@ -137,3 +137,25 @@ no eligibility and leaves historical lineage with a cleared provider link;
 a rolled-back deletion preserves eligibility under the original live grant.
 No retention policy, grant scope, deployed configuration, or learning
 activation changed.
+
+## Blinded matched-arm benchmark controls
+
+The offline benchmark now rejects CRM facts that happened, became available,
+or were recorded after the recommendation cutoff. It also rejects duplicate
+cases, duplicate holdout entities, overlap with training entities, invalid
+governed options, and inconsistent outcomes. The three named arms receive
+the same immutable cohort, option set, and call/token/cost limits. Labels
+are evaluated separately after collection, with opaque arm IDs and a
+separate reveal mapping. Missing predictions cannot shrink an arm's cohort;
+an explicit abstention stays in the accuracy denominator and is shown
+separately from calibration on answered cases.
+
+The verifier checks fixture provenance and consumption records, not their
+real-world authenticity. Before running a consent-cleared cohort, independently
+validate CRM identities and timestamps, verify the evaluation labels against
+the source of record, wire real usage instrumentation, and preregister the
+scoring rubric, thresholds and exact model/runner/data digests. Future inputs
+embedded in free text require source review, not just timestamp validation.
+The new controls use fixed fixture outputs to test the scorer. They do not
+establish actual recommendation lift, calibration, live latency, or customer
+outcomes; the earlier four-case routing control still ties 2/4.
