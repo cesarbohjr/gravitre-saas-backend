@@ -144,6 +144,7 @@ def prove_step_route_identity(pg, args):
     """Two same-run writes to the same CRM record must not inherit each other's owner."""
     from app.services.connector_output_refs import collect_connector_output_refs
     from app.services.execution_outcome import ExecutionOutcomeEvent, _play_writes
+    from tests.master_qa.nexus_terminal_legacy_proof import record_owned_legacy_step
 
     org, env, label, run, first_step, first_receipt = args
     second_step, second_receipt, decision = (str(uuid4()) for _ in range(3))
@@ -177,6 +178,7 @@ def prove_step_route_identity(pg, args):
         assert writes[0]["output"]["entity_id"] == writes[1]["output"]["entity_id"] == source_id
         assert "step_row_id" not in refs[0] and "step_row_id" not in refs[1]
         assert _call(cx, resolve, second) is None  # No inference from identical projections.
+        assert record_owned_legacy_step(pg, cx, second) == ("deferred", None)
         cx.execute("""
             INSERT INTO public.write_invoke_idempotency
             SELECT (jsonb_populate_record(NULL::public.write_invoke_idempotency,
@@ -197,6 +199,17 @@ def prove_step_route_identity(pg, args):
         assert _call(cx, GATE, (*second, second_receipt, "receipt")) == "excluded"
         assert _call(cx, GATE, (*second, second_receipt, "legacy")) == "owned"
         assert _call(cx, GATE, (*second, first_receipt, "legacy")) == "deferred"
+        assert record_owned_legacy_step(pg, cx, first) == ("excluded", None)
+        with cx.transaction(force_rollback=True):
+            verdict, discarded_id = record_owned_legacy_step(pg, cx, second)
+            assert verdict == "recorded" and discarded_id
+        assert not _call(cx, "SELECT EXISTS (SELECT 1 FROM public.intelligence_outcome_events WHERE id=%s)",
+                         (discarded_id,))
+        verdict, recorded_id = record_owned_legacy_step(pg, cx, second)
+        assert verdict == "recorded" and recorded_id != discarded_id
+        assert record_owned_legacy_step(pg, cx, second) == ("replay", recorded_id)
+        assert not _call(cx, "SELECT EXISTS (SELECT 1 FROM public.nexus_trusted_play_outcome_links WHERE actioned_id=%s)",
+                         (recorded_id,))
         for index in (0, 1, 3, 4):
             wrong = list(first)
             wrong[index] = str(uuid4())

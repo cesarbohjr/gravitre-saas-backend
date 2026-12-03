@@ -80,3 +80,25 @@ The integration must resolve inside the route's transaction from Core's persiste
 steps, never from user metadata. Define an explicit defer outcome for missing or
 ambiguous attribution on receipt-owned paths, and prove historical/default-off
 legacy parity separately before wiring the guard into the active writer.
+
+### Legacy-owned write acknowledgement in the transaction
+
+The existing Core legacy ACTIONED builder runs against the already resolved
+persisted step only, in the same disposable PostgreSQL transaction as the
+step's immutable ownership check and acknowledgement. The fixture acquires the
+receipt lock first and revalidates resolution under that lock. A rollback
+removes the new ACTIONED row as well as its acknowledgement; repeating the
+same receipt after success returns the saved row rather than creating another.
+The synthetic mixed run still defers an unbound step and excludes the legacy
+writer for a receipt-owned write. The legacy result has no Nexus outcome link,
+and an action observed by Core is not thereby independently verified learning.
+
+This is a rollback-only test bridge using the actual legacy builder, not
+production terminal/recovery wiring. The current run-wide finalization receipt
+does not include ACTIONED as a durable channel. Do not use a run-complete flag
+as proof that a per-write obligation was delivered. For promotion, wire an
+atomic per-write obligation into the existing Core terminal/recovery boundary
+and prove the crash windows with real re-entry, including explicit historical
+default-off behavior. Partial success must be evaluated based on the exact
+step and its proof, not promoted from the run status alone. No new worker,
+publisher, planner write, or deployment is introduced here.

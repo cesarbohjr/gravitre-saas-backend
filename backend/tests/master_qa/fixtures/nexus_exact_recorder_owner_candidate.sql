@@ -118,3 +118,8 @@ CREATE FUNCTION public.qa_resolve_step_actioned_owner(
 $$;
 REVOKE ALL ON FUNCTION public.qa_resolve_step_actioned_owner(uuid,uuid,text,uuid,uuid)
   FROM PUBLIC, anon, authenticated, service_role;
+
+-- Fixture acknowledgement shares the existing Core write identity and is
+-- deliberately not an eligible Nexus receipt link or a product migration.
+ALTER TABLE public.core_governed_decision_links
+  ADD COLUMN qa_legacy_actioned_id uuid UNIQUE REFERENCES public.intelligence_outcome_events(id);

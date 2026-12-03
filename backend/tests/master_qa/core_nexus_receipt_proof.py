@@ -137,7 +137,6 @@ async def prove_core_receipt_to_scoped_planner(
         prove_recorder_ownership, prove_step_route_identity, run_guarded_fixture_writer,
     )
     owner_args = prove_recorder_ownership(pg, stored, original, run_id)
-    prove_step_route_identity(pg, owner_args)
     def unexpected_legacy_write(_client):
         raise AssertionError("fixture legacy recorder was invoked for a receipt-owned write")
     assert run_guarded_fixture_writer(pg, owner_args, "legacy", unexpected_legacy_write) == ("excluded", None)
@@ -149,6 +148,7 @@ async def prove_core_receipt_to_scoped_planner(
     pg.psql("ALTER TABLE public.intelligence_outcome_events "
             "ADD COLUMN agent_id uuid, ADD COLUMN connector_id uuid, ADD COLUMN confidence_score numeric, "
             "ADD COLUMN before_value numeric, ADD COLUMN after_value numeric;")
+    prove_step_route_identity(pg, owner_args)
     import asyncio
     from app.services.nexus_trusted_outcome_recorder import record_trusted_play_action
     recorder_args = dict(org_id=org, environment_id=original.environment_id,
