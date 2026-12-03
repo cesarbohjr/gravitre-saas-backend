@@ -117,7 +117,7 @@ class PgTable:
             "workflow_runs", "workflow_steps", "run_approvals", "play_runs",
             "workflows", "workflow_defs", "runs", "run_steps",
             "play_installations", "agent_action_outcomes", "audit_logs", "audit_events",
-            "notifications", "intelligence_outcome_events", "write_invoke_idempotency", "agent_execution_interrupts", "agent_jobs", "environments",
+            "notifications", "intelligence_outcome_events", "write_invoke_idempotency", "agent_execution_interrupts", "agent_jobs", "environments", "org_metric_definitions",
         }, name
         self.pg = pg
         self.name = name
@@ -198,8 +198,13 @@ class PgTable:
         else:
             raise AssertionError(self.verb)
         if self.filters:
+            def filter_column(key):
+                if key.startswith("metadata->>"):
+                    _, field = key.split("->>", 1)
+                    return sql.SQL("{} ->> {}").format(sql.Identifier("metadata"), sql.Literal(field))
+                return sql.Identifier(key)
             stmt += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(
-                sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder())
+                sql.SQL("{} = {}").format(filter_column(k), sql.Placeholder())
                 for k, _ in self.filters)
             args.extend(_bind(v) for _, v in self.filters)
         if self.order_col and self.verb == "select":

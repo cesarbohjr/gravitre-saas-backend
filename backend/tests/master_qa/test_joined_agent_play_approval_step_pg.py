@@ -903,5 +903,6 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         await prove_core_receipt_to_scoped_planner(
             pg, monkeypatch, org=ORG, run_id=run_id, captured=captured_write, observed_contact=observed.data,
             original=original_decision, grant_id=grant_id, grant_expiry=expires_at,
+            source_origin=receiver.origin, source_capability="joined-agent-cap",
         )
         assert receiver.writes == 1

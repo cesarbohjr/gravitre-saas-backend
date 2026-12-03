@@ -13,7 +13,6 @@ from app.config import Settings
 from app.services.core_governed_decision_repository import (
     read_settled_decision,
 )
-from app.plays.verification import SourceVerificationEvidence, record_source_verified_play_result
 from app.services.intelligence_router import IntelligenceRouter
 from app.services.model_selector import ModelSelector
 from app.services.nexus_scoped_llm_reader import LLMReadScope
@@ -111,7 +110,7 @@ def verify_recreated_environment_cannot_commit_dispatch(pg, original, params):
 
 async def prove_core_receipt_to_scoped_planner(
     pg, monkeypatch, *, org, run_id, captured, observed_contact, original: PlannerDecision,
-    grant_id, grant_expiry,
+    grant_id, grant_expiry, source_origin, source_capability,
 ):
     """Reuse real persisted run, step and settled write ledger; keep learn test-only."""
     assert len(captured) == 1
@@ -175,7 +174,6 @@ if mode == "replay":
     assert ids[0] and len(set(ids)) == 1
     assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
 
-    now = datetime.now(timezone.utc).isoformat()
     actioned, = client.table("intelligence_outcome_events").select("*").eq(
         "org_id", org).eq("workflow_run_id", run_id).eq("outcome_event", "play_business_result").execute().data
     assert actioned["id"] == ids[0]
@@ -183,17 +181,9 @@ if mode == "replay":
     assert actioned["metadata"]["verified"] is False
     assert actioned["metadata"]["nexus_core_receipt_id"] == stored["id"]
     assert actioned["metadata"]["nexus_environment_id"] == original.environment_id
-    # The distinct measurement is a synthetic fixture count of the
-    # independently re-read record, not a customer/business KPI.
-    evidence = SourceVerificationEvidence(
-        "hubspot", "contact", record_id, "local_fixture_independent_readback", now,
-        0, int(observed_contact["id"] == record_id), "business_metric", metric_key="fixture_record_observed",
+    measured = await prove_canonical_recipe_restart(
+        pg, org, run_id, record_id, source_origin, source_capability, actioned,
     )
-    measured = record_source_verified_play_result(
-        client, org_id=org, actioned_outcome_id=actioned["id"], evidence=evidence, success=True,
-    )
-    measured, = client.table("intelligence_outcome_events").select("*").eq(
-        "org_id", org).eq("id", measured["id"]).execute().data
     assert measured["metadata"]["verified_from_actioned_outcome_id"] == actioned["id"]
     verified = verified_play_result(measured, org, "business_metric_improved")
     assert verified and not verified_play_result(actioned, org, "business_metric_improved")
@@ -250,7 +240,7 @@ if mode == "replay":
     boundary = Boundary(org, run["environment"])
     scope = Scope(boundary, stored_scope.consumer, stored_scope.policy_version, stored_scope.segment_key)
     authority = Step(run_id, run["workflow_id"], 1, step_id)
-    source = SourceRecord(stored["connector_id"], evidence.record_type, record_id)
+    source = SourceRecord(stored["connector_id"], measured["metadata"]["source_records"][0]["record_type"], record_id)
     linked = Actioned(boundary, actioned["id"], stored["id"], authority, key, stored["invoke_action"], source)
     receipt = Receipt(boundary, stored["id"], authority, key, stored["invoke_action"], source,
                       matched["decision_id"], stored["dispatch_claim_generation"], stored["claim_generation"], "finalized", True)
@@ -308,6 +298,86 @@ if mode == "replay":
     assert rollback(pg, "other", update["history_id"], **kwargs) == "not_found"
     assert rollback(pg, "synthetic", update["history_id"], **kwargs) == "rolled_back"
     assert await later(scope) == "standard"
+
+async def prove_canonical_recipe_restart(pg, org, run_id, record_id, origin, capability, actioned):
+    """Measure an independently read fixture record, once per metric after restart."""
+    import asyncio
+    from tests.db.pg_harness import MIGRATIONS
+
+    pg.psql("""
+        CREATE TABLE public.org_metric_definitions (org_id uuid, metric_key text);
+        CREATE TABLE public.organization_members (org_id uuid, user_id uuid);
+    """)
+    pg.psql((MIGRATIONS / "20261007090000_outcome_pack_ledger_claims.sql").read_text())
+    program = """
+import json
+import os
+import sys
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from app.services.play_outcome_measurement import measure_actioned_row
+from tests.master_qa.canonical_pg_repository import PgRepositoryClient
+
+host, port, org, run_id, record_id, origin, capability, mode = sys.argv[1:]
+client = PgRepositoryClient(SimpleNamespace(host=host, port=int(port)))
+actioned, = client.table("intelligence_outcome_events").select("*").eq("org_id", org).eq(
+    "workflow_run_id", run_id,
+).eq("outcome_event", "play_business_result").eq("metadata->>verification_state", "ACTIONED").execute().data
+reads = []
+def reader(recipe, candidate_id, _windows):
+    assert recipe.read_action == "hubspot.contacts.get" and candidate_id == record_id
+    if mode == "unavailable":
+        raise OSError("synthetic independent source unavailable")
+    url = f"{origin}/records/{candidate_id}"
+    request = urllib.request.Request(url, headers={"X-QA-Capability": capability})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        source = json.load(response)
+    assert source["id"] == record_id
+    reads.append(candidate_id)
+    # The loopback record has no CRM stage field. Set the qualifying stage
+    # in the fixture adapter only, after a successful independent read.
+    return {"current": {"evidence": {"lifecyclestage": "salesqualifiedlead"}}}
+
+now = datetime.now(timezone.utc)
+if mode == "before":
+    early = measure_actioned_row(client, org, actioned, reader=reader, now=now)
+    assert early.pending == 2 and not reads, early.as_dict()
+    os._exit(81)
+# Advance only the disposable recipe's relative age; the observation
+# itself is made now. No stored receipt, consent or outcome clock changes.
+aged = {**actioned, "created_at": (now - timedelta(hours=25)).isoformat()}
+summary = measure_actioned_row(client, org, aged, reader=reader, now=now)
+if mode == "unavailable":
+    assert summary.errors == 1 and summary.verified == 0, summary.as_dict()
+    os._exit(83)
+assert summary.errors == 0, summary.as_dict()
+if mode == "after":
+    assert reads == [record_id] and summary.verified == 2, summary.as_dict()
+    os._exit(82)
+assert not reads and summary.verified == summary.assisted == 0, summary.as_dict()
+"""
+    args = [sys.executable, "-c", program, pg.host, str(pg.port), org, run_id, record_id, origin, capability]
+
+    def run_child(mode, expected):
+        result = subprocess.run([*args, mode], capture_output=True, text=True, timeout=18)
+        assert result.returncode == expected, result.stderr
+
+    query = ("SELECT count(*) FROM public.intelligence_outcome_events "
+             "WHERE outcome_event='play_business_result' AND metadata->>'counted_in_total'='true'")
+    await asyncio.to_thread(run_child, "before", 81)
+    await asyncio.to_thread(run_child, "unavailable", 83)
+    assert pg.value(query) == "0"
+    await asyncio.to_thread(run_child, "after", 82)
+    await asyncio.gather(*(asyncio.to_thread(run_child, "retry", 0) for _ in range(2)))
+    assert pg.value(query) == "2"  # one distinct count per metric, not per attempt
+    rows = PgRepositoryClient(pg).table("intelligence_outcome_events").select("*").eq("org_id", org).eq(
+        "metadata->>verified_from_actioned_outcome_id", actioned["id"],
+    ).execute().data
+    assert sorted(r["metadata"]["metric_key"] for r in rows) == ["mql", "qualified_leads"]
+    assert {r["metadata"]["verification_state"] for r in rows} == {"VERIFIED SUCCESS"}
+    return next(r for r in rows if r["metadata"]["metric_key"] == "qualified_leads")
+
 
 async def prove_verified_evidence_admission(pg, client, original, receipt, actioned, measured):
     import asyncio
