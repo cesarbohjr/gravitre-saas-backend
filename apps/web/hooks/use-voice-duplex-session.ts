@@ -2013,6 +2013,15 @@ export function useVoiceDuplexSession(options: Options) {
           stopPcmPlayback()
           return
         }
+        // A delayed control for an older reply must not flush, mute, or
+        // reconcile a newer reply. Its late PCM is already fenced by the
+        // highest accepted audio reply on this connection.
+        if (
+          kind === "speech.interrupted" &&
+          strictAudioGenerationRef.current &&
+          typeof msg.reply_id === "number" &&
+          msg.reply_id < highestAudioReplyRef.current
+        ) return
         if (kind === "speech.interrupted" && speechInterruptionKind(msg) === "speech_stop") {
           // "Stop talking, keep working": silence this reply and drop the rest
           // of its audio by reply id, but keep its text. It keeps streaming
