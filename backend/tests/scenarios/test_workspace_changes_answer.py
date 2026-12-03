@@ -28,7 +28,12 @@ def _answer_from_context(call: BrainCall) -> Reply:
     runs = re.search(r"Weekly newsletter: failed — ([^\n]+)", prompt)
     if not runs:
         return Reply(text=NON_ANSWER)
-    return Reply(text=f"Since yesterday, the Weekly newsletter run failed ({runs.group(1)}) and one run completed.")
+    if (
+        "Execution status: 1 completed, 1 failed; Digital twin simulation status: 1 completed" not in prompt
+        or "Weekly newsletter (digital twin simulation): completed" not in prompt
+    ):
+        return Reply(text=NON_ANSWER)
+    return Reply(text=f"Since yesterday, the Weekly newsletter run failed ({runs.group(1)}) and one execution completed. The digital twin simulation also completed.")
 
 
 def _seed(h: ScenarioHarness) -> None:
@@ -42,6 +47,9 @@ def _seed(h: ScenarioHarness) -> None:
         {"org_id": ORG, "workflow_id": "wf1", "status": "completed", "run_type": "live", "created_at": recent},
         {"org_id": ORG, "workflow_id": "wf1", "status": "failed", "run_type": "live", "created_at": recent, "error_message": "HubSpot token expired"},
     ]
+    h.db.tables["workflow_runs"].append(
+        {"org_id": ORG, "workflow_id": "wf1", "status": "completed", "run_type": "digital_twin", "created_at": recent}
+    )
     h.db.tables["activity_events"] = []
 
 
@@ -75,6 +83,7 @@ async def test_workspace_changes_are_answered_not_offered(stateful: None, surfac
         turn = await conv.say(message, _answer_from_context)
 
     assert "Weekly newsletter run failed (HubSpot token expired)" in turn.text, turn.text
+    assert "one execution completed" in turn.text and "digital twin simulation also completed" in turn.text
     assert not _OFFER.search(turn.text), turn.text
     assert searches == []
     # The model saw the period it was answering for.
