@@ -1289,13 +1289,13 @@
               "required": false
             },
             "live_model": {
-              "description": "Isolated candidate synthesis model",
+              "description": "Flash product baseline; choose v3 only for a separate Dialogue experiment",
               "type": "choice",
               "options": [
                 "eleven_v3",
                 "eleven_flash_v2_5"
               ],
-              "default": "eleven_v3"
+              "default": "eleven_flash_v2_5"
             }
           }
         }

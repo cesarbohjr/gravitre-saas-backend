@@ -25,12 +25,12 @@ name: QA 06-voice
         type: string
         required: false
       voice_duplex_guard__live_model:
-        description: 'voice-duplex-guard: Isolated candidate synthesis model'
+        description: 'voice-duplex-guard: Flash product baseline; choose v3 only for a separate Dialogue experiment'
         type: choice
         options:
         - eleven_v3
         - eleven_flash_v2_5
-        default: eleven_v3
+        default: eleven_flash_v2_5
         required: false
       voice_gates_2_3__run_paid_voice_acceptance:
         description: 'voice-gates-2-3: Explicitly authorize paid voice-provider acceptance (never enabled on PR pushes)'
@@ -104,13 +104,14 @@ jobs:
       env:
         SOURCE_SCHEMAS: '{"master-qa-qa30-acoustic-qualification": {}, "master-qa-qa30-offline-cancellation": {}, "master-qa-qa30-voice-confirmed-turns":
           {}, "run-acceptance-voice": {}, "voice-duplex-guard": {"live_candidate": {"description": "Optional isolated ElevenLabs
-          candidate ID (blank = synthetic only)", "type": "string", "required": false}, "live_model": {"description": "Isolated
-          candidate synthesis model", "type": "choice", "options": ["eleven_v3", "eleven_flash_v2_5"], "default": "eleven_v3"}},
-          "voice-gates-2-3": {"run_paid_voice_acceptance": {"description": "Explicitly authorize paid voice-provider acceptance
-          (never enabled on PR pushes)", "type": "boolean", "required": true, "default": false}}, "voice-livekit-candidate":
-          {}, "voice-slo-gates": {}, "voice-stt-control-latency": {"run_paid_provider_tests": {"description": "Explicit authorization
-          for billable provider calls (default OFF)", "required": true, "type": "boolean", "default": false}}, "release1-chat-voice-revocation-e2e":
-          {}, "voice-objective-regression": {}, "voice-speech-engine-reference": {}, "voice3-preference-migration": {}}'
+          candidate ID (blank = synthetic only)", "type": "string", "required": false}, "live_model": {"description": "Flash
+          product baseline; choose v3 only for a separate Dialogue experiment", "type": "choice", "options": ["eleven_v3",
+          "eleven_flash_v2_5"], "default": "eleven_flash_v2_5"}}, "voice-gates-2-3": {"run_paid_voice_acceptance": {"description":
+          "Explicitly authorize paid voice-provider acceptance (never enabled on PR pushes)", "type": "boolean", "required":
+          true, "default": false}}, "voice-livekit-candidate": {}, "voice-slo-gates": {}, "voice-stt-control-latency": {"run_paid_provider_tests":
+          {"description": "Explicit authorization for billable provider calls (default OFF)", "required": true, "type": "boolean",
+          "default": false}}, "release1-chat-voice-revocation-e2e": {}, "voice-objective-regression": {}, "voice-speech-engine-reference":
+          {}, "voice3-preference-migration": {}}'
         MANUAL_SOURCES: '["master-qa-qa30-acoustic-qualification", "master-qa-qa30-offline-cancellation", "master-qa-qa30-voice-confirmed-turns",
           "run-acceptance-voice", "voice-duplex-guard", "voice-gates-2-3", "voice-livekit-candidate", "voice-slo-gates", "voice-stt-control-latency",
           "release1-chat-voice-revocation-e2e", "voice-speech-engine-reference", "voice3-preference-migration"]'
@@ -553,7 +554,7 @@ jobs:
         VOICE_BROWSER_LIVE_PROVIDER: '1'
         VOICE_BROWSER_ACCEPTANCE_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
         VOICE_BROWSER_CANDIDATE_ID: ${{ inputs.voice_duplex_guard__live_candidate }}
-        VOICE_BROWSER_MODEL: ${{ inputs.voice_duplex_guard__live_model }}
+        VOICE_BROWSER_MODEL: ${{ inputs.voice_duplex_guard__live_model || 'eleven_flash_v2_5' }}
         SUPABASE_URL: https://test.supabase.co
         SUPABASE_ANON_KEY: anon-test
         SUPABASE_SERVICE_ROLE_KEY: service-role-test
