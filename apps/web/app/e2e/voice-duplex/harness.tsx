@@ -60,10 +60,13 @@ const EMPTY_METRICS: HarnessMetrics = {
   staleAudioFrames: 0,
 }
 
-function readTransport(): { transport: HarnessTransport; wsBase: string } {
+type HarnessConfig = { transport: HarnessTransport; wsBase: string; nativePlayback: boolean }
+
+function readTransport(): HarnessConfig {
   const params = new URLSearchParams(window.location.search)
   const transport = params.get("transport") === "pipecat" ? "pipecat" : "http"
-  return { transport, wsBase: params.get("ws") || "http://127.0.0.1:8799" }
+  return { transport, wsBase: params.get("ws") || "http://127.0.0.1:8799",
+    nativePlayback: transport === "pipecat" && params.get("playback") === "native" }
 }
 
 export function VoiceDuplexHarness() {
@@ -71,10 +74,23 @@ export function VoiceDuplexHarness() {
   const acceptanceContextRef = useRef<AudioContext | null>(null)
   const restoreAcceptanceResumeRef = useRef<(() => void) | null>(null)
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
+  const nativeStreamRef = useRef<MediaStream | null>(null)
+  const nativeSourceRef = useRef<MediaStreamAudioSourceNode | null>(null)
+  const attachNativePlayback = () => {
+    const ctx = acceptanceContextRef.current
+    const stream = nativeStreamRef.current
+    const capture = acousticCaptureRef.current
+    if (!ctx || !stream || !capture) return
+    nativeSourceRef.current?.disconnect()
+    const source = ctx.createMediaStreamSource(stream)
+    source.connect(ctx.destination)
+    source.connect(capture.outputTap)
+    nativeSourceRef.current = source
+  }
   const [recording, setRecording] = useState(false)
   const [captureError, setCaptureError] = useState("")
   const [captureArtifacts, setCaptureArtifacts] = useState<{ audioUrl: string; manifestUrl: string; audioFilename: string } | null>(null)
-  const [config, setConfig] = useState<{ transport: HarnessTransport; wsBase: string } | null>(null)
+  const [config, setConfig] = useState<HarnessConfig | null>(null)
   const [harnessReady, setHarnessReady] = useState(false)
   const [turn, setTurn] = useState<{ assistantText: string; userText: string; conversationId: string }>({
     assistantText: "",
@@ -92,7 +108,8 @@ export function VoiceDuplexHarness() {
   // left unpatched and never reports ready.
   useEffect(() => {
     if (!config || typeof window === "undefined") return
-    const { transport, wsBase } = config
+    const { transport, wsBase, nativePlayback } = config
+    const nativePeers = new Set<RTCPeerConnection>()
 
     const pcm = {
       bytes: 0,
@@ -159,8 +176,13 @@ export function VoiceDuplexHarness() {
       // Real socket to the Pipecat harness server, instrumented so the test can
       // see both directions of the production JSON/PCM protocol.
       class InstrumentedPipecatWS extends NativeWebSocket {
+        private nativeReady = !nativePlayback
         constructor(url: string | URL, protocols?: string | string[]) {
-          super(url, protocols)
+          const target = new URL(url, window.location.href)
+          if (nativePlayback) target.searchParams.set("playback", "native")
+          super(target, protocols)
+          if (nativePlayback) this.setupNative()
+
           this.addEventListener("open", () => {
             pcm.open = true
           })
@@ -186,7 +208,62 @@ export function VoiceDuplexHarness() {
           })
         }
 
+        private setupNative() {
+          const peer = new RTCPeerConnection({ iceServers: [] })
+          nativePeers.add(peer)
+          const fail = (error: unknown) => {
+            setMetrics(prev => ({ ...prev, lastError: String(error) }))
+            peer.close()
+            this.close()
+          }
+          peer.addTransceiver("audio", { direction: "recvonly" })
+          peer.ontrack = ({ track }) => {
+            nativeStreamRef.current = new MediaStream([track])
+            attachNativePlayback()
+          }
+          const onMessage = (event: MessageEvent) => {
+            try {
+              const answer = JSON.parse(String(event.data))
+              if (answer.type !== "native.answer") return
+              this.removeEventListener("message", onMessage)
+              void peer.setRemoteDescription({ type: "answer", sdp: answer.sdp })
+                .then(() => { this.nativeReady = true }).catch(fail)
+            } catch (error) { fail(error) }
+          }
+          this.addEventListener("message", onMessage)
+          this.addEventListener("close", () => {
+            peer.close()
+            nativePeers.delete(peer)
+            nativeSourceRef.current?.disconnect()
+            nativeSourceRef.current = null
+            nativeStreamRef.current = null
+          }, { once: true })
+          this.addEventListener("open", () => {
+            void (async () => {
+              await peer.setLocalDescription(await peer.createOffer())
+              if (peer.iceGatheringState !== "complete") {
+                await new Promise<void>((resolve, reject) => {
+                  const done = () => {
+                    if (peer.iceGatheringState !== "complete") return
+                    window.clearTimeout(timer)
+                    peer.removeEventListener("icegatheringstatechange", done)
+                    resolve()
+                  }
+                  const timer = window.setTimeout(() => {
+                    peer.removeEventListener("icegatheringstatechange", done)
+                    reject(new Error("Native ICE gathering timed out"))
+                  }, 5000)
+                  peer.addEventListener("icegatheringstatechange", done)
+                  done()
+                })
+              }
+              super.send(JSON.stringify({ type: "native.offer", sdp: peer.localDescription?.sdp }))
+            })().catch(fail)
+          }, { once: true })
+        }
+
         send(data: string | ArrayBufferLike | Blob | ArrayBufferView) {
+          if (!this.nativeReady) return
           if (typeof data === "string") {
             try {
               const msg = JSON.parse(data) as { type?: string; pcm16_b64?: string }
@@ -340,6 +417,10 @@ export function VoiceDuplexHarness() {
 
     return () => {
       window.clearInterval(interval)
+      for (const peer of nativePeers) peer.close()
+      nativeSourceRef.current?.disconnect()
+      nativeSourceRef.current = null
+      nativeStreamRef.current = null
       window.fetch = origFetch
       window.WebSocket = NativeWebSocket
       window.AudioContext = OrigAudioContext
@@ -358,6 +439,7 @@ export function VoiceDuplexHarness() {
       acousticCaptureRef.current?.dispose()
       const capture = createAcousticAcceptanceCapture(ctx)
       acousticCaptureRef.current = capture
+      attachNativePlayback()
       return { acceptanceOutputTap: capture.outputTap, onAcousticTiming: capture.onAcousticTiming }
     },
     forceHttpDuplex: config?.transport !== "pipecat",
