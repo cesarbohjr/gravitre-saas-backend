@@ -231,6 +231,18 @@ class PgRepositoryClient:
     def rpc(self, name, params):
         # Only recovery SQL functions used by offline acceptance are exposed.
         commands = {
+            "register_core_planner_handoff": (
+                "SELECT public.register_core_planner_handoff(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_run_id", "p_step_row_id",
+                 "p_action_key", "p_decision_id", "p_consumer", "p_policy_version", "p_segment_key",
+                 "p_selected_key"), False),
+            "stage_durable_core_handoff": (
+                "SELECT public.stage_durable_core_handoff(%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment", "p_run_id", "p_step_key", "p_action_key", "p_write_key"), False),
+            "read_core_governed_decision_exact": (
+                "SELECT public.read_core_governed_decision_exact(%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_consumer", "p_policy_version",
+                 "p_segment_key", "p_selected_key", "p_receipt_id"), False),
             "stage_core_governed_decision": (
                 "SELECT public.stage_core_governed_decision(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 ("p_org_id", "p_environment", "p_run_id", "p_step_row_id", "p_write_key", "p_action_key",
@@ -280,7 +292,9 @@ class PgRepositoryClient:
                     user="postgres", row_factory=dict_row,
                 ) as conn:
                     with conn.cursor() as cur:
-                        if name in {"stage_core_governed_decision", "read_core_governed_decision"}:
+                        if name in {"stage_core_governed_decision", "read_core_governed_decision",
+                                    "register_core_planner_handoff", "stage_durable_core_handoff",
+                                    "read_core_governed_decision_exact"}:
                             cur.execute("SET LOCAL ROLE service_role")
                             cur.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
                         cur.execute(query, tuple(_bind(params[k]) for k in keys))

@@ -112,6 +112,9 @@ class Settings(BaseSettings):
             "DOMAIN_RETRIEVAL_POLICY_ENABLED", "domain_retrieval_policy_enabled"
         ),
     )
+    # Development-only durable planner receipt lineage. Independent of
+    # adaptive learning; no ingress creates a durable decision by default.
+    nexus_durable_core_handoff_enabled: bool = False
     domain_adaptive_learning_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices(

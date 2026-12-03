@@ -44,11 +44,18 @@ def stage_decision(
     return result if isinstance(result, str) and result in {"staged", "duplicate", "conflict"} else "rejected"
 
 
-def read_settled_decision(client: Any, scope: DecisionScope, *, receipt_id: str) -> dict[str, str] | None:
+def read_settled_decision(
+    client: Any, scope: DecisionScope, *, receipt_id: str, environment_id: str | None = None,
+) -> dict[str, str] | None:
     """Read lineage only for an exact, explicit scope; no aliases or fallback."""
-    result = client.rpc("read_core_governed_decision", {
-        **scope.rpc_args(), "p_receipt_id": receipt_id,
-    }).execute().data
+    args = {**scope.rpc_args(), "p_receipt_id": receipt_id}
+    rpc = "read_core_governed_decision"
+    if environment_id is not None:
+        if not isinstance(environment_id, str) or not environment_id or environment_id.strip() != environment_id:
+            return None
+        rpc = "read_core_governed_decision_exact"
+        args["p_environment_id"] = environment_id
+    result = client.rpc(rpc, args).execute().data
     fields = {"decision_id", "run_id", "step_key", "workflow_id", "workflow_version_id", "selected_key"}
     if (isinstance(result, dict) and result.keys() == fields
             and result["selected_key"] == scope.selected_key

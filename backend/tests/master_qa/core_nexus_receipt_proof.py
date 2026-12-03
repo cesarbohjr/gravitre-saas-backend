@@ -2,6 +2,8 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
+import subprocess
+import sys
 
 import psycopg
 from types import SimpleNamespace
@@ -65,6 +67,49 @@ async def plan_original_decision(pg, monkeypatch, org):
     return decision
 
 
+def restart_workers_stage(pg, ctx, action, key):
+    """Two fresh worker processes receive execution identity, never a decision."""
+    program = """
+import sys
+from types import SimpleNamespace
+from app.services.planner_decision_handoff import stage_persisted_step_decision
+from tests.master_qa.canonical_pg_repository import PgRepositoryClient
+host, port, org, env, run, step, action, key = sys.argv[1:]
+client = PgRepositoryClient(SimpleNamespace(host=host, port=int(port)))
+ctx = SimpleNamespace(client=client, org_id=org, environment_name=env, run_id=run, step_id=step)
+print(stage_persisted_step_decision(ctx, action, key))
+"""
+    args = [sys.executable, "-c", program, pg.host, str(pg.port), ctx.org_id, ctx.environment_name,
+            str(ctx.run_id), str(ctx.step_id), action, key]
+    bad_environment = args.copy()
+    bad_environment[6] = "other"
+    for argv, expected in ((bad_environment, "rejected"), (args, "staged"), (args, "duplicate")):
+        result = subprocess.run(argv, capture_output=True, text=True, check=True, timeout=12)
+        assert result.stdout.strip() == expected, result.stdout
+    assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "0"
+
+
+def verify_recreated_environment_cannot_commit_dispatch(pg, original, params):
+    """Exercise the real dispatch RPC after name reuse, before provider I/O."""
+    from uuid import uuid4
+    import pytest
+
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.cursor() as c:
+            c.execute("DELETE FROM public.environments WHERE id=%s", (original.environment_id,))
+            c.execute("INSERT INTO public.environments (id,org_id,name) VALUES (%s,%s,%s)",
+                      (str(uuid4()), original.scope.org_id, original.scope.environment))
+            c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            with pytest.raises(psycopg.errors.CheckViolation, match="durable planner environment"):
+                c.execute("SELECT public.commit_run_write_dispatch(%s,%s,%s,%s,%s,%s)", tuple(
+                    params[k] for k in ("p_org_id", "p_run_id", "p_key", "p_claim_token",
+                                        "p_claim_generation", "p_invoke_action")
+                ))
+        cx.rollback()
+    assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency "
+                    "WHERE dispatch_committed_at IS NOT NULL") == "0"
+
+
 async def prove_core_receipt_to_scoped_planner(
     pg, monkeypatch, *, org, run_id, captured, observed_contact, original: PlannerDecision,
 ):
@@ -124,7 +169,13 @@ async def prove_core_receipt_to_scoped_planner(
     # Resolve the persisted immutable decision through the application
     # repository and the exact-scope RPC, not from the outcome payload.
     stored_scope = original.scope
-    matched = read_settled_decision(client, stored_scope, receipt_id=stored["id"])
+    def read_exact(at_scope=stored_scope, environment_id=original.environment_id, receipt_id=stored["id"]):
+        return read_settled_decision(client, at_scope, receipt_id=receipt_id, environment_id=environment_id)
+
+    matched = read_exact()
+    assert read_settled_decision(client, stored_scope, receipt_id=stored["id"]) is None
+    assert pg.value("SELECT environment_id FROM public.core_governed_decision_links") == original.environment_id
+    assert read_exact(environment_id="77777777-7777-4777-8777-777777777777") is None
     assert matched == {
         "decision_id": original.decision_id, "run_id": run_id, "step_key": step_id,
         "workflow_id": run["workflow_id"], "workflow_version_id": run["workflow_version_id"],
@@ -135,10 +186,8 @@ async def prove_core_receipt_to_scoped_planner(
         {"org_id": "77777777-7777-4777-8777-777777777777"}, {"consumer": "play-selector"},
         {"policy_version": "v1"}, {"segment_key": "sales:other"}, {"selected_key": "llm:standard"},
     ):
-        assert read_settled_decision(client, replace(stored_scope, **changes), receipt_id=stored["id"]) is None
-    assert read_settled_decision(
-        client, stored_scope, receipt_id="77777777-7777-4777-8777-777777777777",
-    ) is None
+        assert read_exact(replace(stored_scope, **changes)) is None
+    assert read_exact(receipt_id="77777777-7777-4777-8777-777777777777") is None
     assert pg.value(
         "SELECT has_function_privilege('authenticated',"
         "'public.read_core_governed_decision(uuid,text,text,text,text,text,uuid)','EXECUTE')::text"
@@ -158,8 +207,8 @@ async def prove_core_receipt_to_scoped_planner(
             c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
             c.execute("UPDATE public.write_invoke_idempotency SET claim_generation=claim_generation+1 WHERE id=%s",
                       (stored["id"],))
-            c.execute("SELECT public.read_core_governed_decision(%s,%s,%s,%s,%s,%s,%s)", (
-                *stored_scope.rpc_args().values(), stored["id"],
+            c.execute("SELECT public.read_core_governed_decision_exact(%s,%s,%s,%s,%s,%s,%s,%s)", (
+                org, original.environment_id, *tuple(stored_scope.rpc_args().values())[1:], stored["id"],
             ))
             assert c.fetchone()[0] is None
         cx.rollback()

@@ -5381,12 +5381,17 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             # Run-scoped approvals must be checked atomically with reservation,
             # including non-autonomous callers. A separate approval read plus
             # generic claim leaves a revocation race before provider dispatch.
-            from app.services.planner_decision_handoff import stage_current_step_decision
+            from app.services.planner_decision_handoff import (
+                stage_current_step_decision, stage_persisted_step_decision,
+            )
             from app.services.write_invoke_idempotency import claim_approved_autonomous_write
 
             # This explicit internal handoff is absent from deployed entry
             # points. It cannot approve or bypass the existing atomic claim.
-            linkage = stage_current_step_decision(ctx, action, write_idempotency_key)
+            if getattr(ctx.settings, "nexus_durable_core_handoff_enabled", False) is True:
+                linkage = stage_persisted_step_decision(ctx, action, write_idempotency_key)
+            else:
+                linkage = stage_current_step_decision(ctx, action, write_idempotency_key)
             if linkage is not None and linkage not in {"staged", "duplicate"}:
                 raise WriteIdempotencyUnavailable("Scoped planner lineage did not match the governed step")
             claim = claim_approved_autonomous_write(

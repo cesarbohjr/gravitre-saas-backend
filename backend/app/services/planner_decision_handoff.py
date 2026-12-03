@@ -84,3 +84,31 @@ def stage_current_step_decision(ctx: ToolContext, action: str, write_key: str) -
         return "rejected"
     return stage_decision(ctx.client, scope, run_id=bound.run_id, step_row_id=bound.step_row_id,
                           decision_id=bound.decision.decision_id, write_key=write_key, action_key=action)
+
+
+def register_durable_step_decision(
+    client, decision: PlannerDecision, *, run_id: str, step_row_id: str, action_key: str,
+) -> str:
+    """Trusted producer persists one handoff before the approval can run."""
+    result = client.rpc("register_core_planner_handoff", {
+        **decision.scope.rpc_args(),
+        "p_environment_id": decision.environment_id,
+        "p_run_id": run_id,
+        "p_step_row_id": step_row_id,
+        "p_action_key": action_key,
+        "p_decision_id": decision.decision_id,
+    }).execute().data
+    return result if isinstance(result, str) and result in {"registered", "duplicate", "conflict"} else "rejected"
+
+
+def stage_persisted_step_decision(ctx: ToolContext, action: str, write_key: str) -> str | None:
+    """A fresh worker uses only the canonical execution identity and DB state."""
+    if not ctx.run_id or not ctx.step_id:
+        return None
+    result = ctx.client.rpc("stage_durable_core_handoff", {
+        "p_org_id": ctx.org_id, "p_environment": ctx.environment_name,
+        "p_run_id": ctx.run_id, "p_step_key": ctx.step_id, "p_action_key": action, "p_write_key": write_key,
+    }).execute().data
+    if result == "absent":
+        return None
+    return result if isinstance(result, str) and result in {"staged", "duplicate", "conflict"} else "rejected"
