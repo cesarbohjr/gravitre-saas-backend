@@ -49,7 +49,7 @@ for _key, _value in {
     if not os.environ.get(_key):
         os.environ[_key] = _value
 
-from fastapi import FastAPI, WebSocket  # noqa: E402
+from fastapi import FastAPI, HTTPException, WebSocket  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pipecat.frames.frames import (  # noqa: E402
     Frame,
@@ -283,7 +283,7 @@ class NativePlaybackSocket:
         pcm = base64.b64decode(message["pcm16_b64"], validate=True)
         if not pcm or len(pcm) % 2:
             raise RuntimeError("invalid native playback PCM")
-        if self.reference is not None:
+        if self.reference is not None and not self.reference["complete"]:
             frames = len(pcm) // 2
             if self.reference["frames"] + frames > 24000 * 40 or len(self.reference["chunks"]) >= 5000:
                 raise RuntimeError("reply reference capture exceeded its limit")
@@ -351,7 +351,9 @@ async def open_native_playback(socket, reference=None):
         raise
 
 
-def build_app() -> FastAPI:
+def build_app(*, allow_scripted_reference: bool = False) -> FastAPI:
+    if allow_scripted_reference and (LIVE_MODE or LIVE_FLUX):
+        raise ValueError("scripted reference testing must be offline")
     if LIVE_MODE and (not os.getenv("VOICE_BROWSER_ACCEPTANCE_KEY") or not re.fullmatch(r"[A-Za-z0-9]{16,64}", os.getenv("VOICE_BROWSER_CANDIDATE_ID","")) or os.getenv("VOICE_BROWSER_MODEL") not in {"eleven_v3","eleven_flash_v2_5"}):
         raise RuntimeError("Invalid isolated browser provider configuration")
     if LIVE_FLUX and (not LIVE_MODE or not os.getenv("DEEPGRAM_API_KEY", "").strip()):
@@ -366,12 +368,19 @@ def build_app() -> FastAPI:
         return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic",
                 "stt": "live_flux" if LIVE_FLUX else "scripted_flux"}
 
-    @app.get("/harness/reply-reference/{capture_id}")
-    async def reply_reference(capture_id: str):
-        from fastapi import HTTPException
+    @app.post("/harness/reply-reference/{capture_id}/seal")
+    async def seal_reply_reference(capture_id: str, cancelled_reply_id: int):
         reference = references.get(capture_id)
-        if reference is None or not reference["complete"]:
-            raise HTTPException(404, "No completed reply reference")
+        if reference is None:
+            raise HTTPException(404, "No active reply reference")
+        ids = tuple(dict.fromkeys(chunk["replyId"] for chunk in reference["chunks"]))
+        if (reference["complete"] or reference["frames"] <= 0 or len(ids) != 2
+                or ids[0] != cancelled_reply_id or ids[1] <= ids[0]):
+            raise HTTPException(409, "Reply reference does not contain the exact two replies")
+        # The browser has already stopped recording. Any source frames heard
+        # by then were appended before being sent. Seal and consume at once;
+        # no dependence on a slow or cancelled provider/socket shutdown.
+        reference["complete"] = True
         return references.pop(capture_id)
 
     @app.get("/harness/state")
@@ -427,7 +436,7 @@ def build_app() -> FastAPI:
         capture_id = websocket.query_params.get("reply_reference")
         reference = None
         if capture_id is not None:
-            if (not LIVE_FLUX or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
+            if (not (LIVE_FLUX or allow_scripted_reference) or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
                     or capture_id in references or len(references) >= 4):
                 await websocket.close(code=1008, reason="invalid reply reference request")
                 return
@@ -477,8 +486,6 @@ def build_app() -> FastAPI:
             probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
             try:
                 await PipelineRunner(handle_sigint=False).run(task)
-                if reference is not None:
-                    reference["complete"] = True
             finally:
                 if probe is not None:
                     probe.cancel()
@@ -486,8 +493,9 @@ def build_app() -> FastAPI:
         finally:
             if native_peer is not None:
                 await native_peer.close()
-            if reference is not None and not reference["complete"]:
-                references.pop(capture_id, None)
+            # A closed session cannot retroactively supply a render reference.
+            if reference is not None and references.get(capture_id) is reference:
+                references.pop(capture_id)
 
     return app
 
