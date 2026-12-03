@@ -25,10 +25,23 @@ try{
      const response=await fetch('/offer',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session,sdp:pc.localDescription.sdp,type:pc.localDescription.type})})
      if(!response.ok)throw Error('offer '+response.status)
      await pc.setRemoteDescription(await response.json())
-     for(let i=0;i<200&&rows.filter(r=>r.digest).length<10;i++)await wait(20)
-     if(rows.filter(r=>r.digest).length<10)throw Error('encoded audio unavailable')
-     await fetch('/cut/'+session,{method:'POST'});await wait(450)
-     await fetch('/cut/'+session,{method:'POST'});await wait(450)
+     const waitStage=async(name,deadline,ready)=>{
+      const end=performance.now()+deadline
+      while(!ready()){
+       if(pc.connectionState==='failed'||pc.connectionState==='closed')
+        throw Error(name+': peer '+pc.connectionState)
+       if(performance.now()>=end)throw Error(name+': deadline exceeded')
+       await wait(20)
+      }
+      states.push({at:performance.now(),stage:name,connection:pc.connectionState,ice:pc.iceConnectionState})
+     }
+     await waitStage('transport connected',12000,()=>pc.connectionState==='connected')
+     await waitStage('encoded RTP observed',4000,()=>rows.filter(r=>r.digest).length>=10)
+     for(let generation=2;generation<=3;generation++){
+      const cut=await fetch('/cut/'+session,{method:'POST',signal:AbortSignal.timeout(5000)})
+      if(!cut.ok||(await cut.json()).generation!==generation)throw Error('cut not acknowledged for generation '+generation)
+      await wait(450)
+     }
     }catch(e){error=String(e)}finally{
      if(pc){try{for(const s of (await pc.getStats()).values())stats.push({...s})}catch(e){errors.push({stage:'stats',error:String(e)})}}
      try{const res=await fetch('/evidence/'+session,{signal:AbortSignal.timeout(5000)});if(!res.ok)throw Error('evidence HTTP '+res.status);sender=await res.json()}catch(e){errors.push({stage:'sender-evidence',error:String(e)})}
