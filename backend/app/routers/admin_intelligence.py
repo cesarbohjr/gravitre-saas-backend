@@ -844,6 +844,7 @@ async def traverse_knowledge_graph_admin(
         entity_type.strip(),
         entity_id.strip(),
         max_hops=max_hops,
+        include_historical_query_clusters=True,
         settings=settings,
     )
 

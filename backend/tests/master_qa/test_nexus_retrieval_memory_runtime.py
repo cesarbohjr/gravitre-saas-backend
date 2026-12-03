@@ -350,3 +350,104 @@ async def test_direct_graph_context_filters_legacy_edges_before_capacity_limit(m
         ("neq", "target_entity_type", "query_cluster"),
         ("limit", cap),
     ]
+
+
+def _decision_graph_fixture():
+    rows = [
+        {"source_entity_type": "deal", "source_entity_id": "fixture-deal",
+         "target_entity_type": "query_cluster", "target_entity_id": "unscoped-bridge",
+         "relationship_type": "co-occurs-with", "confidence": 0.99, "evidence_count": 2},
+        {"source_entity_type": "deal", "source_entity_id": "fixture-deal",
+         "target_entity_type": "agent", "target_entity_id": "account-team",
+         "relationship_type": "tracked-by", "confidence": 0.8, "evidence_count": 1},
+        {"source_entity_type": "query_cluster", "source_entity_id": "unscoped-bridge",
+         "target_entity_type": "kpi", "target_entity_id": "hidden-tail",
+         "relationship_type": "tracked-by", "confidence": 0.9, "evidence_count": 1},
+    ]
+
+    class Query:
+        def __init__(self, records):
+            self.records = records
+
+        def select(self, _):
+            return self
+
+        def eq(self, key, value):
+            if key != "org_id":
+                self.records = [row for row in self.records if row.get(key) == value]
+            return self
+
+        def is_(self, *_):
+            return self
+
+        def limit(self, k):
+            self.records = self.records[:k]
+            return self
+
+        def execute(self):
+            return SimpleNamespace(data=self.records)
+
+    client = Mock()
+    client.table.side_effect = lambda name: Query(rows if name == "org_entity_relationships" else [])
+    return client
+
+
+@pytest.mark.parametrize("surface", ["router", "rads"])
+async def test_shared_decision_explanations_use_scoped_graph_boundary(monkeypatch, surface):
+    from app.services import intelligence_router, knowledge_graph_service, rads_service
+
+    client = _decision_graph_fixture()
+    graph = knowledge_graph_service.KnowledgeGraphService()
+    monkeypatch.setattr(knowledge_graph_service, "get_supabase_client", lambda _: client)
+    if surface == "router":
+        monkeypatch.setattr(intelligence_router, "get_knowledge_graph_service", lambda: graph)
+        monkeypatch.setattr("app.services.intelligence_overview_policy.select_enrichment_work",
+                            lambda *_: {"relational": True, "predictive": False, "causal": False, "adaptive": False})
+        router = intelligence_router.IntelligenceRouter(SETTINGS)
+        output = await router._run_enrichments(
+            ORG, "Review our deal", {"entity_type": "deal", "entity_id": "fixture-deal"}, {},
+        )
+        evidence = output["graph"]
+    else:
+        monkeypatch.setattr(rads_service, "get_knowledge_graph_service", lambda: graph)
+        monkeypatch.setattr(rads_service, "get_rag_service",
+                            lambda: SimpleNamespace(query=AsyncMock(return_value=SimpleNamespace(chunks=[]))))
+        monkeypatch.setattr(rads_service, "get_decision_intelligence_service",
+                            lambda _: SimpleNamespace(recommend_next_action=AsyncMock(return_value={})))
+        captured = {}
+        def capture(**kw):
+            captured.update(kw)
+            return {"answer": kw["answer"]}
+        monkeypatch.setattr(rads_service, "get_ai_trust_layer", lambda: SimpleNamespace(wrap_response=capture))
+        await rads_service.RetrievalAugmentedDecisionService(SETTINGS).decide(
+            ORG, "Review our deal", {"entity_type": "deal", "entity_id": "fixture-deal"},
+        )
+        evidence = captured["sources"][0]["context"]
+
+    assert [r["entityId"] for r in evidence["relatedEntities"]] == ["account-team"]
+    assert evidence["advisory_only"] is True
+
+
+async def test_serving_traversal_cannot_expand_historical_cluster_bridge(monkeypatch):
+    from app.services.knowledge_graph_service import KnowledgeGraphService
+
+    graph = KnowledgeGraphService()
+    client = _decision_graph_fixture()
+    serving = await graph.traverse_multi_hop(ORG, "deal", "fixture-deal", settings=SETTINGS, client=client)
+    assert [p["entityId"] for p in serving["paths"]] == ["account-team"]
+    history = await graph.traverse_multi_hop(
+        ORG, "deal", "fixture-deal", include_historical_query_clusters=True, settings=SETTINGS, client=client,
+    )
+    assert {"unscoped-bridge", "hidden-tail"} <= {p["entityId"] for p in history["paths"]}
+    client.reset_mock()
+    root = await graph.explain_entity(ORG, "query_cluster", "unscoped-bridge", settings=SETTINGS, client=client)
+    assert root["status"] == "insufficient_entity_match" and root["relatedEntities"] == []
+    assert not (await graph.traverse_multi_hop(
+        ORG, "query_cluster", "unscoped-bridge", settings=SETTINGS, client=client,
+    ))["paths"]
+    monkeypatch.setattr(graph, "_identify_primary_entity", AsyncMock(
+        return_value={"entity_type": "query_cluster", "entity_id": "legacy-id", "display_name": "legacy label"},
+    ))
+    answer = await graph.answer_business_question(ORG, "Review that topic", settings=SETTINGS, client=client)
+    assert answer["status"] == "insufficient_entity_match" and "legacy label" not in str(answer)
+    client.table.assert_not_called()
