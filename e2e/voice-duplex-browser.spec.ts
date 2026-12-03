@@ -224,7 +224,13 @@ test.describe("strict generation browser acceptance", () => {
       await context.grantPermissions(["microphone"])
       await page.addInitScript(({ fallback }) => {
         const w = window as any
-        w.__generationPlayback = { worklet: [], buffers: [], starts: 0 }
+        w.__generationPlayback = { worklet: [], buffers: [], stops: 0 }
+        const replySources = new WeakSet<AudioBufferSourceNode>()
+        const stop = AudioBufferSourceNode.prototype.stop
+        AudioBufferSourceNode.prototype.stop = function (...args: Parameters<typeof stop>) {
+          if (replySources.has(this)) w.__generationPlayback.stops++
+          return stop.apply(this, args)
+        }
         const Native = window.AudioWorkletNode
         if (fallback) {
           w.AudioWorkletNode = class extends Native {
@@ -254,6 +260,7 @@ test.describe("strict generation browser acceptance", () => {
             // unlockVoicePlayback primes the graph with one silent sample.
             // Exclude precisely that known control buffer, not arbitrary PCM.
             if (!(samples.length === 1 && samples[0] === 0 && this.buffer.sampleRate === 22050)) {
+              replySources.add(this)
               w.__generationPlayback.buffers.push(samples[Math.floor(samples.length / 2)])
             }
           }
@@ -310,6 +317,26 @@ test.describe("strict generation browser acceptance", () => {
           const last = await page.evaluate(() => (window as any).__generationPlayback.worklet.filter((x:any)=>x.type==="pcm").at(-1))
           expect(last.replyId).toBe(id+1)
         }
+      }
+      // Reply 4 is current. Old control and old PCM must not cut or replace
+      // it. The final in-order PCM frame is a processing barrier for all
+      // preceding WebSocket messages, rather than a timing-based absence check.
+      const cuts = () => page.evaluate(fallback => {
+        const m = (window as any).__generationPlayback
+        return fallback ? m.stops : m.worklet.filter((x:any)=>x.type==="flush").length
+      },fallback)
+      const beforeStaleControl = await accepted()
+      const beforeStaleCuts = await cuts()
+      cut(sockets[0],3)
+      audio(sockets[0],3,8192)
+      audio(sockets[0],4,-8192)
+      await expect.poll(accepted).toBe(beforeStaleControl+1)
+      expect(await cuts()).toBe(beforeStaleCuts)
+      await expect(h).toHaveAttribute("data-latest-audio-reply","4")
+      if (fallback) {
+        expect(await page.evaluate(() => (window as any).__generationPlayback.buffers.at(-1))).toBeLessThan(-0.1)
+      } else {
+        expect(await page.evaluate(() => (window as any).__generationPlayback.worklet.filter((x:any)=>x.type==="pcm").at(-1).replyId)).toBe(4)
       }
       const beforeReconnect = await accepted()
       await toggle.click()
@@ -441,4 +468,127 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
     expect(rows.filter((row: any) => row.role === "assistant")).toHaveLength(2)
     expect(rows.filter((row: any) => row.role === "user")).toHaveLength(2)
   })
+})
+
+
+test("matched live playback evidence", async ({ browser, request, baseURL }, info) => {
+  test.skip(process.env.VOICE_MATCHED_LIVE !== "1", "Isolated live opt-in only")
+  test.setTimeout(45 * 60 * 1000)
+  const { readFile, writeFile } = await import("node:fs/promises")
+  const { randomBytes, createHash } = await import("node:crypto")
+  const { attributeRenderedVoice, attributionEvidenceIssues } = await import("../backend/tests/e2e/attribute_rendered_voice.mjs")
+  const required = (k:string) => {
+    const v=process.env[k]
+    if(!v)throw Error("Missing matched run configuration: "+k)
+    return v
+  }
+  const speech=await Promise.all(["VOICE_MATCHED_OLD_WAV","VOICE_MATCHED_NEXT_WAV"]
+    .map(k=>readFile(required(k))))
+  const digest=createHash("sha256")
+  for(const clip of speech)digest.update(String(clip.length)+":").update(clip)
+  const pins={sourceSha:required("GITHUB_SHA"),fixtureDigest:digest.digest("hex"),
+    deepgramModel:required("VOICE_MATCHED_FLUX_MODEL"),elevenlabsModel:required("VOICE_BROWSER_MODEL"),
+    elevenlabsVoice:required("VOICE_BROWSER_CANDIDATE_ID"),pipecatVersion:required("VOICE_MATCHED_PIPECAT_VERSION"),
+    browserBuild:browser.version(),networkProfile:"isolated-loopback",trigger:"after-rendered-old-reply",
+    measurement:"same-clock-interrupt-to-last-old-rendered-sample",providerMode:"live-deepgram-elevenlabs"}
+  const harness=process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+  expect(await (await request.get(harness+"/health")).json()).toMatchObject({mode:"live",stt:"live_flux"})
+  const results:Record<string,unknown[]>={native:[],pcm:[]}
+  for(let repeat=1;repeat<=20;repeat++){
+    for(const arm of repeat%2?["native","pcm"]:["pcm","native"]){
+      const context=await browser.newContext({ permissions:["microphone"], bypassCSP:true })
+      const page=await context.newPage()
+      const captureId=randomBytes(16).toString("hex")
+      let stage="prepare_browser"
+      let evidenceIssues:string[]=[]
+      let progress:Record<string, number | boolean | string> | undefined
+      try {
+        await page.addInitScript(({clips})=>{
+          const Original=window.AudioContext
+          let ctx:AudioContext|undefined, dest:MediaStreamAudioDestinationNode|undefined
+          navigator.mediaDevices.getUserMedia=async constraints=>{
+            if(!constraints?.audio||constraints.video)throw Error("Audio fixture only")
+            ctx ??= new Original()
+            dest ??= ctx.createMediaStreamDestination()
+            await ctx.resume()
+            return dest.stream
+          }
+          ;(window as any).__playMatchedSpeech=async(i:number)=>{
+            if(!ctx||!dest)throw Error("Speech fixture microphone not connected")
+            const bytes=Uint8Array.from(atob(clips[i]),x=>x.charCodeAt(0))
+            const node=ctx.createBufferSource()
+            node.buffer=await ctx.decodeAudioData(bytes.buffer)
+            node.connect(dest)
+            node.onended=()=>node.disconnect()
+            node.start()
+          }
+        },{clips:speech.map(b=>b.toString("base64"))})
+        const q=new URLSearchParams({transport:"pipecat",ws:harness,playback:arm,
+          frameWitness:"1",replyReference:captureId,speechFixture:"1"})
+        await page.goto(baseURL+"/e2e/voice-duplex?"+q)
+        const h=page.getByTestId("voice-duplex-harness"), toggle=page.getByTestId("voice-duplex-start")
+        await expect(h).toHaveAttribute("data-ready","true")
+        await toggle.click()
+        await expect(h).toHaveAttribute("data-session-ready","true")
+        stage="start_render_witness"
+        await page.getByTestId("acoustic-capture-start").click()
+        await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+        stage="old_reply_audible"
+        await page.evaluate(()=> (window as any).__playMatchedSpeech(0))
+        await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),{timeout:12000}).toBeGreaterThanOrEqual(12)
+        stage="cancel_old_reply"
+        await page.getByTestId("voice-duplex-interrupt").click()
+        await expect.poll(async()=>Number(await h.getAttribute("data-interrupted-reply"))).toBeGreaterThanOrEqual(0)
+        stage="replacement_turn"
+        const done=async()=>Number(await h.getAttribute("data-turn-complete-messages") ?? 0)
+        const before=await done()
+        await page.evaluate(()=> (window as any).__playMatchedSpeech(1))
+        await expect.poll(done,{timeout:15000}).toBeGreaterThan(before)
+        await expect(h).toHaveAttribute("data-presence","listening",{timeout:15000})
+        stage="collect_witness"
+        await page.getByTestId("acoustic-capture-stop").click()
+        const link=page.getByRole("link",{name:"Save timing manifest"})
+        await expect(link).toBeVisible()
+        const manifest=await link.evaluate(async el=>(await fetch((el as HTMLAnchorElement).href)).json())
+        const witness=manifest.renderWitness
+        if (witness?.captureId!==captureId || witness.truncated ||
+            !Number.isSafeInteger(witness.cancelledReplyId) || witness.cancelledReplyId<0)
+          throw Error("Missing exact cancellation witness")
+        stage="seal_reference"
+        const seal=new URL(harness+"/harness/reply-reference/"+captureId+"/seal")
+        seal.searchParams.set("cancelled_reply_id",String(witness.cancelledReplyId))
+        const res=await request.post(seal.toString())
+        if(!res.ok())throw Error("Could not seal active reply reference (HTTP "+res.status()+")")
+        const reference=await res.json()
+        stage="check_attribution_evidence"
+        evidenceIssues=attributionEvidenceIssues(witness,reference)
+        if(evidenceIssues.length) throw Error("Invalid attribution evidence")
+        stage="stop_session"
+        await toggle.click()
+        await expect(h).toHaveAttribute("data-active","false")
+        stage="attribute_rendered_audio"
+        const result=attributeRenderedVoice(witness,reference)
+        stage="check_no_old_audio_after_replacement"
+        if(result.oldAfterNew)throw Error("Old audio after replacement onset")
+        results[arm].push({repeat,interruptResidualMs:result.interruptResidualMs,oldReplyAudiblyStarted:true})
+      } catch {
+        progress ??= await page.evaluate(async()=>await Promise.race([
+          window.__voiceDuplexHarness?.matchedPlaybackDiagnostics?.(),
+          new Promise<undefined>(resolve=>setTimeout(resolve,500)),
+        ])).catch(()=>undefined)
+        results[arm].push({repeat,error:stage,evidenceIssues,progress})
+      }
+      finally {
+        await context.close()
+        await writeFile(info.outputPath(arm+"-matched-live.json"),JSON.stringify({...pins,
+          path:arm==="native"?"native-webrtc":"gravitre-pcm",trials:results[arm]},null,2))
+      }
+    }
+    // A preflight failure is sufficient to stop using paid providers.
+    if(Object.values(results).some(rows=>rows.some(row=>"error" in (row as object))))break
+  }
+  const measurements=Object.values(results).flat() as Array<{interruptResidualMs?:number;error?:string}>
+  expect(measurements.filter(row=>row.error)).toEqual([])
+  expect(measurements).toHaveLength(40)
+  expect(measurements.filter(row=>!(row.interruptResidualMs!<=300))).toEqual([])
 })

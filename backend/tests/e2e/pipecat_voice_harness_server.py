@@ -49,7 +49,7 @@ for _key, _value in {
     if not os.environ.get(_key):
         os.environ[_key] = _value
 
-from fastapi import FastAPI, WebSocket  # noqa: E402
+from fastapi import FastAPI, HTTPException, WebSocket  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pipecat.frames.frames import (  # noqa: E402
     Frame,
@@ -75,6 +75,7 @@ RECOVERY_QUERY = "please give me the recovery status"
 RECOVERY_REPLY = "The recovery response is ready. Thank you for waiting."
 LIVE_REPLY = ASSISTANT_REPLY + " We can review the current account priorities and discuss the next steps." * 5
 LIVE_MODE = os.getenv("VOICE_BROWSER_LIVE_PROVIDER") == "1"
+LIVE_FLUX = os.getenv("VOICE_BROWSER_LIVE_FLUX") == "1"
 # 16 kHz mono int16: 32000 bytes per second of captured audio.
 START_AFTER_BYTES = 8_000
 FINAL_AFTER_BYTES = 24_000
@@ -255,16 +256,134 @@ def _seed() -> str:
     return conv
 
 
-def build_app() -> FastAPI:
+
+class NativePlaybackSocket:
+    """Acceptance-only RTP egress. Keep the same Pipecat input and control socket."""
+
+    def __init__(self, socket, track=None, reference=None):
+        self.socket = socket
+        self.track = track
+        self.reference = reference
+
+    def __getattr__(self, key):
+        return getattr(self.socket, key)
+
+    async def send_text(self, data):
+        import base64
+        import json
+
+        message = json.loads(data)
+        if message.get("type") != "audio":
+            await self.socket.send_text(data)
+            return
+        rate = message.get("sample_rate")
+        reply = message.get("reply_id")
+        if rate != 24000 or type(reply) is not int or reply < 0 or message.get("num_channels", 1) != 1:
+            raise RuntimeError("unexpected native playback PCM format or reply identity")
+        pcm = base64.b64decode(message["pcm16_b64"], validate=True)
+        if not pcm or len(pcm) % 2:
+            raise RuntimeError("invalid native playback PCM")
+        if self.reference is not None and not self.reference["complete"]:
+            frames = len(pcm) // 2
+            if self.reference["frames"] + frames > 24000 * 40 or len(self.reference["chunks"]) >= 5000:
+                raise RuntimeError("reply reference capture exceeded its limit")
+            self.reference["chunks"].append({
+                "sourceStartFrame": self.reference["frames"],
+                "replyId": reply,
+                "pcm16": message["pcm16_b64"],
+            })
+            self.reference["frames"] += frames
+        if self.track is None:
+            await self.socket.send_text(data)
+        else:
+            self.track.enqueue(pcm)
+
+
+async def open_native_playback(socket, reference=None):
+    """Negotiate a native audio track over the isolated harness socket."""
+    import time
+    from fractions import Fraction
+    from av import AudioFrame
+    from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+
+    class PlaybackTrack(MediaStreamTrack):
+        kind = "audio"
+
+        def __init__(self):
+            super().__init__()
+            self.pending = bytearray()
+            self.start = None
+            self.pts = 0
+
+        def enqueue(self, pcm):
+            if len(self.pending) + len(pcm) > 24000 * 2 * 2:
+                raise RuntimeError("native playback queue exceeded two seconds")
+            self.pending.extend(pcm)
+
+        async def recv(self):
+            if self.start is None:
+                self.start = time.monotonic()
+            await asyncio.sleep(max(0, self.start + self.pts / 24000 - time.monotonic()))
+            size = 960  # 20 ms of mono 24 kHz PCM16
+            pcm = bytes(self.pending[:size])
+            del self.pending[:size]
+            frame = AudioFrame(format="s16", layout="mono", samples=480)
+            frame.planes[0].update(pcm.ljust(size, b"\0"))
+            frame.sample_rate = 24000
+            frame.pts = self.pts
+            frame.time_base = Fraction(1, 24000)
+            self.pts += 480
+            return frame
+
+    # The browser arm sets iceServers: []; match it here. The aiortc
+    # defaults can otherwise attempt discovery through a public STUN server.
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    track = PlaybackTrack()
+    pc.addTrack(track)
+    try:
+        msg = await asyncio.wait_for(socket.receive_json(), timeout=15)
+        if msg.get("type") != "native.offer" or not isinstance(msg.get("sdp"), str):
+            raise ValueError("native playback offer required")
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="offer"))
+        await pc.setLocalDescription(await pc.createAnswer())
+        await socket.send_json({"type": "native.answer", "sdp": pc.localDescription.sdp})
+        return pc, NativePlaybackSocket(socket, track, reference)
+    except BaseException:
+        await pc.close()
+        raise
+
+
+def build_app(*, allow_scripted_reference: bool = False) -> FastAPI:
+    if allow_scripted_reference and (LIVE_MODE or LIVE_FLUX):
+        raise ValueError("scripted reference testing must be offline")
     if LIVE_MODE and (not os.getenv("VOICE_BROWSER_ACCEPTANCE_KEY") or not re.fullmatch(r"[A-Za-z0-9]{16,64}", os.getenv("VOICE_BROWSER_CANDIDATE_ID","")) or os.getenv("VOICE_BROWSER_MODEL") not in {"eleven_v3","eleven_flash_v2_5"}):
         raise RuntimeError("Invalid isolated browser provider configuration")
+    if LIVE_FLUX and (not LIVE_MODE or not os.getenv("DEEPGRAM_API_KEY", "").strip()):
+        raise RuntimeError("Live Flux requires the isolated live TTS mode and a Deepgram key")
     _install_fakes()
     app = FastAPI()
+    references: dict[str, dict[str, Any]] = {}
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic"}
+        return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic",
+                "stt": "live_flux" if LIVE_FLUX else "scripted_flux"}
+
+    @app.post("/harness/reply-reference/{capture_id}/seal")
+    async def seal_reply_reference(capture_id: str, cancelled_reply_id: int):
+        reference = references.get(capture_id)
+        if reference is None:
+            raise HTTPException(404, "No active reply reference")
+        ids = tuple(dict.fromkeys(chunk["replyId"] for chunk in reference["chunks"]))
+        if (reference["complete"] or reference["frames"] <= 0 or len(ids) != 2
+                or ids[0] != cancelled_reply_id or ids[1] <= ids[0]):
+            raise HTTPException(409, "Reply reference does not contain the exact two replies")
+        # The browser has already stopped recording. Any source frames heard
+        # by then were appended before being sent. Seal and consume at once;
+        # no dependence on a slow or cancelled provider/socket shutdown.
+        reference["complete"] = True
+        return references.pop(capture_id)
 
     @app.get("/harness/state")
     async def state() -> dict[str, Any]:
@@ -290,6 +409,10 @@ def build_app() -> FastAPI:
         from app.services.pipecat_voice.stt_factory import STT_FLUX
 
         await websocket.accept()
+        playback = websocket.query_params.get("playback", "pcm")
+        if playback not in {"pcm", "native"} or (playback == "native" and not LIVE_FLUX):
+            await websocket.close(code=1008, reason="unsupported playback arm")
+            return
         recovery_fault = not LIVE_MODE and websocket.query_params.get("recovery_fault") == "1"
         if recovery_fault:
             STATE.update(recovery_original_calls=0, recovery_synthesis_calls=0, recovery_late_frames=0,
@@ -312,41 +435,69 @@ def build_app() -> FastAPI:
             STATE["dispatch_events"].append(row)
             print(f"voice_dispatch {row}", flush=True)
 
-        task, _meta = build_pipecat_voice_task(
-            websocket=websocket,
-            settings=get_settings(),
-            org_id=ORG_ID,
-            user_id=USER_ID,
-            conversation_id=conversation_id,
-            stt_service=ScriptedFluxSTT(),
-            stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
-            tts_service=tts,
-            strict_injected_tts_generation=recovery_fault,
-            dispatch_diagnostic_sink=record_dispatch,
-        )
-        if recovery_fault:
-            tts.session = task.gravitre_voice_session
-        STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
-        async def probe_cancelled_recovery() -> None:
-            # Inject a deliberately late provider frame AFTER the authoritative
-            # cancellation fence, independent of SDK generator cancellation.
-            while True:
-                rid = tts.session.reply_id
-                if tts.recovery_context and tts.session.cancelled_through_reply_id >= rid:
-                    STATE["recovery_cancelled_reply"] = rid
-                    await tts.push_frame(TTSAudioRawFrame(
-                        b"\\x55\\x55" * 240, 24000, 1, context_id=tts.recovery_context))
-                    STATE["recovery_post_cancel_injected"] += 1
-                    return
-                await asyncio.sleep(0.01)
-
-        probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
+        capture_id = websocket.query_params.get("reply_reference")
+        reference = None
+        if capture_id is not None:
+            if (not (LIVE_FLUX or allow_scripted_reference) or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
+                    or capture_id in references or len(references) >= 4):
+                await websocket.close(code=1008, reason="invalid reply reference request")
+                return
+            reference = {"captureId": capture_id, "path": playback, "sampleRate": 24000,
+                         "frames": 0, "chunks": [], "complete": False}
+            references[capture_id] = reference
+        native_peer = None
+        pipeline_socket = websocket
         try:
-            await PipelineRunner(handle_sigint=False).run(task)
+            if playback == "native":
+                native_peer, pipeline_socket = await open_native_playback(websocket, reference)
+            elif reference is not None:
+                pipeline_socket = NativePlaybackSocket(websocket, reference=reference)
+            task, _meta = build_pipecat_voice_task(
+                websocket=pipeline_socket,
+                settings=get_settings(),
+                org_id=ORG_ID,
+                user_id=USER_ID,
+                conversation_id=conversation_id,
+                stt_provider=STT_FLUX if LIVE_FLUX else None,
+                stt_service=None if LIVE_FLUX else ScriptedFluxSTT(),
+                stt_service_info=None if LIVE_FLUX else {"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
+                tts_service=tts,
+                strict_injected_tts_generation=recovery_fault or LIVE_FLUX,
+                dispatch_diagnostic_sink=record_dispatch,
+            )
+            if LIVE_FLUX and (_meta.get("stt_provider_key") != STT_FLUX or
+                              _meta.get("strict_audio_generation") is not True):
+                await websocket.close(code=1011, reason="Live Flux or strict audio not selected")
+                return
+            if recovery_fault:
+                tts.session = task.gravitre_voice_session
+            STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
+            async def probe_cancelled_recovery() -> None:
+                # Inject a deliberately late provider frame AFTER the authoritative
+                # cancellation fence, independent of SDK generator cancellation.
+                while True:
+                    rid = tts.session.reply_id
+                    if tts.recovery_context and tts.session.cancelled_through_reply_id >= rid:
+                        STATE["recovery_cancelled_reply"] = rid
+                        await tts.push_frame(TTSAudioRawFrame(
+                            b"\\x55\\x55" * 240, 24000, 1, context_id=tts.recovery_context))
+                        STATE["recovery_post_cancel_injected"] += 1
+                        return
+                    await asyncio.sleep(0.01)
+
+            probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
+            try:
+                await PipelineRunner(handle_sigint=False).run(task)
+            finally:
+                if probe is not None:
+                    probe.cancel()
+                    await asyncio.gather(probe, return_exceptions=True)
         finally:
-            if probe is not None:
-                probe.cancel()
-                await asyncio.gather(probe, return_exceptions=True)
+            if native_peer is not None:
+                await native_peer.close()
+            # A closed session cannot retroactively supply a render reference.
+            if reference is not None and references.get(capture_id) is reference:
+                references.pop(capture_id)
 
     return app
 
