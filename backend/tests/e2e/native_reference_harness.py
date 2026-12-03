@@ -49,10 +49,13 @@ class ScriptedAudio(FrameProcessor):
             if n == 0:
                 observe(boundary='server_output',generation=generation,frequency=freq)
             if self.replacement is not None and generation == 2:
+                # RawAudioTrack resolves this future at the last native 10 ms
+                # dequeue of each batch. Its clock, not a second producer
+                # sleep, controls when the next batch can be enqueued.
                 await self.replacement.add_audio_bytes(pcm)
             else:
                 await self.push_frame(OutputAudioRawFrame(audio=pcm, sample_rate=rate, num_channels=1))
-            await asyncio.sleep(.02)
+                await asyncio.sleep(.02)
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
