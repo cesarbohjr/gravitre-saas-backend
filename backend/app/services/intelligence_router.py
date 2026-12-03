@@ -353,12 +353,14 @@ class IntelligenceRouter:
         from app.services.intelligence_overview_policy import load_overview_policy
         from app.core.io_pool import run_io
 
-        model_selection = (
-            self._model_selector.select(org_id, classification) if scoped_llm is None
-            else self._model_selector.select_scoped_llm(org_id, classification, scoped_llm)
-        )
+        if scoped_llm is None:
+            model_selection = measure_route_stage("model_selection", self._model_selector.select(org_id, classification))
+        else:
+            model_selection = measure_route_stage(
+                "model_selection", self._model_selector.select_scoped_llm(org_id, classification, scoped_llm),
+            )
         tasks = [
-            asyncio.create_task(measure_route_stage("model_selection", model_selection)),
+            asyncio.create_task(model_selection),
             asyncio.create_task(measure_route_stage("overview_policy", run_io(load_overview_policy, org_id, self.settings))),
         ]
         try:
