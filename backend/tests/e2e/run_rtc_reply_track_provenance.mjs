@@ -46,6 +46,7 @@ try {
           await Promise.all(transfers)
         }
         const buffers = []
+        const elements = []
         function tap(node) {
           const meter = new AudioWorkletNode(ctx, 'reference-measurement')
           const rows = []
@@ -93,16 +94,27 @@ try {
           }
           if(src.connectionState!=='connected'||sink.connectionState!=='connected') throw Error('ICE failed: '+[src.connectionState,sink.connectionState,src.iceGatheringState,sink.iceGatheringState,transfers.length].join(','))
           stage='bind'
-          const routes = transceivers.map(tx => {
+          const routes = await Promise.all(transceivers.map(async tx => {
             const track = tracks.get(tx.mid)
             if (!track || track.id !== tx.sender.track.id || track.readyState !== 'live') throw Error('Unbound audio route')
-            const input = ctx.createMediaStreamSource(new MediaStream([track]))
+            // The already-working native reference fixture explicitly starts
+            // an HTMLMediaElement before constructing its WebAudio receiver tap.
+            // Do not allow that activation element to bypass the measured bus.
+            const stream = new MediaStream([track])
+            const element = document.createElement('audio')
+            element.srcObject = stream
+            element.volume = 0
+            elements.push(element)
+            document.body.append(element)
+            await Promise.race([element.play(), wait(2000).then(() => { throw Error('Receiver activation timeout') })])
+            element.muted = true
+            const input = ctx.createMediaStreamSource(stream)
             const route = ctx.createGain()
             route.gain.value = 0
             const witness = tap(input)
             input.connect(route).connect(bus)
             return { input,route,witness,mid:tx.mid,trackId:track.id }
-          })
+          }))
           if (new Set(routes.map(r=>r.trackId)).size !== routes.length) throw Error('Unbound track cardinality')
           routes[0].route.gain.value = 1
           stage='baseline'
@@ -147,8 +159,18 @@ try {
             maxSecondGapMs:Math.max(0,...replacement.slice(1).map((w,i)=>(w.startFrame-replacement[i].endFrameExclusive)/48)),
             routes:routes.map(({mid,trackId,witness})=>({mid,trackId,witness})),outbound,inbound,output}
         } catch(error) {
-          return {split,error:String(error),stage,rows:buffers.map(x=>x.length)}
-        } finally { src.close();sink.close();await ctx.close() }
+          return {split,error:String(error),stage,rows:buffers.map(x=>x.length),
+            peaks:buffers.map(x=>({old:Math.max(0,...x.map(w=>w.oldEnergy)),rms:Math.max(0,...x.map(w=>w.rms))})),
+            inbound:await stats(sink).catch(()=>[]),outbound:await stats(src).catch(()=>[]),
+            media:elements.map(x=>({paused:x.paused,muted:x.muted,readyState:x.readyState}))}
+        } finally {
+          for (const element of elements) {
+            element.pause()
+            element.srcObject = null
+            element.remove()
+          }
+          src.close();sink.close();await ctx.close()
+        }
       },split))
     }
     trials.push({repeat,arms})
