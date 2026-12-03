@@ -67,7 +67,7 @@ def project_business_outcome(
     kind = _infer_kind(status=status, invoke_action=invoke_action, params=params, er=er)
     evidence = _evidence(er, run_id=run_id, params=params)
     verification = _verification(
-        er, status=status, invoke_action=invoke_action, params=params
+        er, status=status, invoke_action=invoke_action, params=params, steps=steps
     )
     explanation = _explanation(er, run)
     timeline = _timeline(steps or params.get("step_results") or params.get("connector_output_refs") or [])
@@ -278,6 +278,7 @@ def _verification(
     status: str,
     invoke_action: str | None = None,
     params: dict[str, Any] | None = None,
+    steps: list[dict[str, Any]] | None = None,
 ) -> VerificationSection | None:
     if str(status).lower() in {"failed", "error", "cancelled"}:
         return VerificationSection(
@@ -360,6 +361,32 @@ def _verification(
             ],
         )
 
+    normalized_status = status.lower()
+    if normalized_status not in {"completed", "success", "succeeded", "partial_success"}:
+        return None
+
+    from app.services.outcome_verification import evidence_is_verified, step_action, step_is_consequential
+
+    consequential = [
+        step for step in (steps or [])
+        if isinstance(step, dict)
+        and step_is_consequential(step.get("step_type") or step.get("type"), step_action(step))
+        and step.get("status") != "skipped"
+    ]
+    if consequential:
+        # Canvas writes use Core's persisted step evidence. The internal run
+        # URL and vendor response are evidence links, not verification.
+        fully_verified = normalized_status != "partial_success" and all(
+            row.get("status") == "completed" and evidence_is_verified(row.get("output_snapshot"))
+            for row in consequential
+        )
+        return VerificationSection(
+            verified=fully_verified,
+            method="core_step_readback" if fully_verified else "core_step_readback_incomplete",
+            detail=("Consequential steps were verified against their sources of record."
+                    if fully_verified else "Not all consequential steps have confirmed source-of-record evidence."),
+        )
+
     effect = str(
         params.get("outcome_effect")
         or structured.get("outcome_effect")
@@ -438,8 +465,6 @@ def _verification(
             if isinstance(params.get("verification"), dict)
             else {}
         )
-        from app.services.outcome_verification import evidence_is_verified
-
         read_back = evidence_is_verified({"verification": verification})
         if not read_back:
             return VerificationSection(

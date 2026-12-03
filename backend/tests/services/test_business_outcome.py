@@ -449,3 +449,42 @@ def test_provider_id_without_read_back_is_accepted_not_verified():
     assert section["confidence"] == "accepted_unproven"
     assert section["method"] == "provider_accepted_not_read_back"
     assert section["verified"] is False
+
+
+@pytest.mark.parametrize("status", ["pending_approval", "running", "verifying", "verification_inconclusive"])
+def test_internal_run_link_cannot_verify_an_unfinished_outcome(status):
+    outcome = project_business_outcome(
+        org_id="org-1",
+        run=_sample_run(status=status, parameters={}),
+        execution_result={"result_url": "/runs/synthetic"},
+    )
+    assert not outcome.sections.verification
+    assert "verified" not in outcome.lifecycle_states_reached
+
+
+@pytest.mark.parametrize(("status", "second_status", "second_proof", "verified"), [
+    ("completed", "completed", {"verified": True, "method": "entity_get"}, True),
+    ("completed", "completed", {"verified": True}, False),
+    ("completed", "completed", None, False),
+    ("completed", "failed", {"verified": True, "method": "entity_get"}, False),
+    ("partial_success", "completed", {"verified": True, "method": "entity_get"}, False),
+])
+def test_canvas_projection_requires_all_consequential_step_readbacks(
+    status, second_status, second_proof, verified,
+):
+    steps = [
+        {"step_type": "invoke_tool", "config": {"action": "hubspot.contacts.create"},
+         "status": step_status, "output_snapshot": {"verification": proof, "id": "provider-accepted"}}
+        for step_status, proof in (
+            ("completed", {"verified": True, "method": "entity_get"}),
+            (second_status, second_proof),
+        )
+    ]
+    result = project_business_outcome(
+        org_id="org-1", run=_sample_run(status=status, parameters={}), steps=steps,
+        execution_result={"result_url": "/runs/synthetic", "body": "Provider accepted the write"},
+    )
+    assert result.sections.verification.verified is verified
+    assert result.sections.verification.method == (
+        "core_step_readback" if verified else "core_step_readback_incomplete"
+    )

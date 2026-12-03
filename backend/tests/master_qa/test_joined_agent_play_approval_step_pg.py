@@ -18,6 +18,8 @@ provider readback certification.
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
@@ -422,10 +424,43 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert pg.value("SELECT count(*) FROM public.play_runs") == "0"
     assert count_after_agent("workflow_runs") == "0"
 
-    handoff = await goals.handoff_cross_source_opportunity(
-        goals.GovernedOpportunityHandoffRequest(
-            **handoff_args, confirmSubmitToPlay=True),
-        member, "synthetic", settings)
+    web_evidence = os.environ.get("GRAVITRE_JOINED_WEB_EVIDENCE") if approve_write and agent_handoff else None
+    if web_evidence:
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from app.auth import dependencies as auth
+        from app.config import get_settings
+        from app.routers import business_outcomes
+
+        # Exercise the same HTTP routes used by Front, with fixture identities
+        # and disposable transport. No dev auth bypass in the application.
+        web = FastAPI()
+        for router in (goals.router, workflows.router, business_outcomes.router):
+            web.include_router(router)
+        web.dependency_overrides.update({
+            auth.require_org_member: lambda: member,
+            auth.get_current_user: lambda: {"user_id": "44444444-4444-4444-8444-444444444444"},
+            auth.get_org_context: lambda: ORG,
+            auth.get_environment_context: lambda: "synthetic",
+            get_settings: lambda: settings,
+        })
+        monkeypatch.setattr(business_outcomes, "get_supabase_client", lambda _: client)
+
+        async def request_web(method, path, **kwargs):
+            async with AsyncClient(transport=ASGITransport(app=web), base_url="http://fixture.invalid") as http:
+                return await http.request(method, path, **kwargs)
+
+        ingress = "/api/goals/diagnostics/opportunities/handoff"
+        denied = await request_web("POST", ingress, json=handoff_args)
+        assert denied.status_code == 409, denied.text
+        started = await request_web("POST", ingress, json={**handoff_args, "confirmSubmitToPlay": True})
+        assert started.status_code == 200, started.text
+        handoff = started.json()
+    else:
+        handoff = await goals.handoff_cross_source_opportunity(
+            goals.GovernedOpportunityHandoffRequest(
+                **handoff_args, confirmSubmitToPlay=True),
+            member, "synthetic", settings)
     assert handoff["approvalGrantedByIntelligence"] is False
     assert handoff["businessOutcome"] == "NOT_MEASURED"
     assert handoff["workflowId"] == workflow_id
@@ -735,9 +770,22 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     else:
         terminal = "cancelled" if decision == "cancel_during_finalize" else "completed"
         step_status, expected_provider_calls = "completed", 1
-    approved = await workflows.approve_run(
-        UUID(run_id), workflows.ApproveRejectRequest(comment="approved in QA"),
-        {"user_id": "44444444-4444-4444-8444-444444444444"}, ORG, "synthetic", settings)
+    if web_evidence:
+        outcome_url = f"/api/business-outcomes/{run_id}"
+        waiting = await request_web("GET", outcome_url)
+        assert waiting.status_code == 200, waiting.text
+        pending_dto = waiting.json()["businessOutcome"]
+        assert receiver.writes == 0
+        assert pending_dto["id"] == run_id and pending_dto["status"] != "completed"
+        assert (pending_dto["sections"].get("verification") or {}).get("verified") is not True
+        approved_http = await request_web("POST", f"/api/workflows/runs/{run_id}/approve",
+                                          json={"comment": "approved in QA"})
+        assert approved_http.status_code == 200, approved_http.text
+        approved = approved_http.json()
+    else:
+        approved = await workflows.approve_run(
+            UUID(run_id), workflows.ApproveRejectRequest(comment="approved in QA"),
+            {"user_id": "44444444-4444-4444-8444-444444444444"}, ORG, "synthetic", settings)
     assert approved["status"] == terminal, pg.value(
         f"SELECT concat_ws(' | ', error_code, error_message, logs) FROM public.workflow_steps WHERE run_id='{run_id}'"
     )
@@ -911,6 +959,25 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             source_origin=receiver.origin, source_capability="joined-agent-cap",
         )
         assert receiver.writes == 1
+        if web_evidence:
+            result = await request_web("GET", outcome_url)
+            assert result.status_code == 200, result.text
+            completed_dto = result.json()["businessOutcome"]
+            assert completed_dto["id"] == pending_dto["id"] == run_id
+            assert completed_dto["status"] == "completed"
+            with monkeypatch.context() as scope:
+                scope.setitem(web.dependency_overrides, auth.get_environment_context, lambda: "other")
+                assert (await request_web("GET", outcome_url)).status_code == 404
+            with monkeypatch.context() as scope:
+                scope.setitem(web.dependency_overrides, auth.get_org_context,
+                              lambda: "99999999-9999-4999-8999-999999999999")
+                assert (await request_web("GET", outcome_url)).status_code == 404
+            # These exact API DTOs become the input to the production Front
+            # renderer. No hand-built trusted object at the Core/Front seam.
+            Path(web_evidence).write_text(json.dumps({
+                "pending": pending_dto, "completed": completed_dto,
+                "source_sha": os.environ["GRAVITRE_JOINED_SOURCE_SHA"],
+            }, sort_keys=True))
         # The specialized proof used the original terminal row on its first
         # claim. Replay afterward for the generic, pre-existing QA consumer.
         pg.psql(
