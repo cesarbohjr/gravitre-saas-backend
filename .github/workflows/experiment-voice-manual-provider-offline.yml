@@ -1,0 +1,36 @@
+name: Voice manual provider gating offline
+on:
+  push:
+    branches: [experiment/voice-manual-provider-offline-20261203]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify exact source without live provider access
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "0ff4f562533dfcb44c8f33ac8be12c509eeaeb51"
+          git checkout --detach "0ff4f562533dfcb44c8f33ac8be12c509eeaeb51"
+          test "$(git rev-parse HEAD^{tree})" = "6730fc1265a8052d4b6ec9084c62592b266910c0"
+          mkdir -p "$RUNNER_TEMP/voice-baseline"
+          git rev-parse HEAD > "$RUNNER_TEMP/voice-baseline/source-sha.txt"
+          python -m pip install PyYAML==6.0.4
+          python -m unittest discover -v -s scripts/tests -p test_voice_matched_live_baseline.py 2>&1 | tee "$RUNNER_TEMP/voice-baseline/offline.log"
+          grep -Eq '^Ran 3 tests? in ' "$RUNNER_TEMP/voice-baseline/offline.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-offline-manual-0ff4f562533dfcb44c8f33ac8be12c509eeaeb51
+          path: ${{ runner.temp }}/voice-baseline/
+          if-no-files-found: error
+          retention-days: 7
