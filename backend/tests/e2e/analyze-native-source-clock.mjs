@@ -10,7 +10,7 @@ export function analyzeNativeSourceClock(armFrame, bins, errors) {
   if (!Number.isSafeInteger(rate) || rate < 8000 || rate > 192000) return reject('invalid sample rate')
   const width = Math.round(rate * .01)
   const tone = (row, key, other) => row[key] > .015 && row[key] > 2 * row[other]
-  const source = [], old = [], replacement = []
+  const sourceRuns = [], old = [], replacement = []
   for (const [i, taps] of bins.entries()) {
     if (!Array.isArray(taps) || taps.length !== 2) return reject('missing tap')
     const start = armFrame + i * width
@@ -21,15 +21,27 @@ export function analyzeNativeSourceClock(armFrame, bins, errors) {
         return reject('noncontiguous or unaligned measurement')
       }
     }
-    if (tone(taps[0], 'oldEnergy', 'newEnergy')) source.push(start)
+    if (tone(taps[0], 'oldEnergy', 'newEnergy')) {
+      const e = taps[0].oldEnergy, previous = sourceRuns.at(-1)
+      if (previous?.last === start - width) {
+        previous.last = start
+        previous.bins++
+        previous.peak = Math.max(previous.peak, e)
+      } else sourceRuns.push({first: start, last: start, bins: 1, peak: e})
+    }
     if (tone(taps[1], 'oldEnergy', 'newEnergy')) old.push(start)
     if (tone(taps[1], 'newEnergy', 'oldEnergy')) replacement.push(start)
   }
-  // Consecutive bins establish a real pulse, not a one-bin transient.
-  const markerFrame = source.find((f, i) => source[i + 1] === f + width)
-  if (markerFrame === undefined || source.some((f, i) => i && f !== source[i - 1] + width)) {
+  // The oscillator stimulus is sustained. Single low-energy edge bins
+  // from gain on/off are not a second pulse. Fail closed on two sustained
+  // candidates or any competing singleton at >= half the candidate peak.
+  // This is source-fixture qualification only; receiver gates are unchanged.
+  const sustained = sourceRuns.filter(run => run.bins >= 2)
+  if (sustained.length !== 1 ||
+      sourceRuns.some(run => run.bins === 1 && run.peak >= sustained[0].peak * .5)) {
     return reject('missing or ambiguous source marker')
   }
+  const markerFrame = sustained[0].first
   if (!old.some(f => f >= markerFrame - 3 * width && f <= markerFrame)) {
     return reject('no existing reply at source interruption')
   }
@@ -43,6 +55,7 @@ export function analyzeNativeSourceClock(armFrame, bins, errors) {
   }
   const ms = frames => frames * 1000 / rate
   return {valid: true, markerFrame, firstReplacementFrame: firstReplacement,
+    sourcePulseBins: sustained[0].bins, weakSourceSingletons: sourceRuns.length - 1,
     sourceToReplacementBusMs: ms(firstReplacement - markerFrame),
     residualOldBusMs: ms(Math.max(0, lastOld + width - markerFrame)),
     oldAfterReplacement: old.some(f => f >= firstReplacement),

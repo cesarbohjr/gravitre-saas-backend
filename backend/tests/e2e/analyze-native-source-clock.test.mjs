@@ -53,3 +53,27 @@ test('rejects a second source pulse and nonfinite energies', () => {
   rows[61][0].oldEnergy = Infinity
   assert.equal(analyze(480, rows, []).valid, false)
 })
+
+test('ignores isolated weak gain edges without shifting the sustained marker', () => {
+  const rows = fixture()
+  rows[4][0].oldEnergy = .023
+  rows[11][0].oldEnergy = .03
+  const report = analyze(480, rows, [])
+  assert.equal(report.markerFrame, 480 * 21)
+  assert.equal(report.sourcePulseBins, 9)
+  assert.equal(report.weakSourceSingletons, 2)
+  assert.equal(report.sourceToReplacementBusMs, 100)
+})
+
+test('rejects a second sustained pulse, a comparable singleton, or only weak edges', () => {
+  let rows = fixture()
+  rows[4][0].oldEnergy = rows[5][0].oldEnergy = .03
+  assert.equal(analyze(480, rows, []).valid, false)
+  rows = fixture()
+  rows[4][0].oldEnergy = .15
+  assert.equal(analyze(480, rows, []).valid, false)
+  rows = fixture()
+  for (let i = 20; i <= 28; i++) rows[i][0].oldEnergy = 0
+  rows[4][0].oldEnergy = .023
+  assert.equal(analyze(480, rows, []).valid, false)
+})
