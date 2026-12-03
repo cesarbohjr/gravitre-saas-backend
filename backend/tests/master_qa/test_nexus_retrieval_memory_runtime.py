@@ -1,0 +1,159 @@
+"""Paired local runtime evidence for the three retrieval-memory components."""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+from app.config import Settings
+from app.ml import learning_to_rank
+from app.ml.source_reliability import RELIABILITY_WEIGHT
+from app.services import knowledge_intelligence_service, rag_service
+from app.services.learning_strategy_keys import parse_base_segment_key, parse_segment_key
+from app.services.memory_promotion_service import MemoryPromotionService
+from app.services.model_selector import ModelSelector
+from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_PREFERENCE, StrategyPerformanceLedger
+
+ORG = "fixture-org"
+SETTINGS = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="", redis_url="",
+                    supabase_url="http://127.0.0.1:1", supabase_anon_key="fixture",
+                    supabase_service_role_key="fixture", supabase_jwt_secret="fixture",
+                    domain_adaptive_learning_enabled=False)
+
+
+class Cache:
+    def __init__(self):
+        self.values = {}
+
+    def get_sync(self, kind, *parts):
+        return self.values.get((kind, parts))
+
+    def set_sync(self, kind, value, _ttl, *parts):
+        self.values[(kind, parts)] = value
+
+    async def record_hit(self, _kind):
+        pass
+
+    async def record_miss(self, _kind):
+        pass
+
+
+async def test_learned_rag_rank_changes_context_but_revocation_cannot_reuse_cached_order(monkeypatch):
+    permission = AsyncMock(return_value=True)
+    artifact = learning_to_rank.RetrievalRanker()
+    artifact.learned_reliability_weight = 0.35
+    registry = SimpleNamespace(list_models=AsyncMock(return_value=[
+        SimpleNamespace(name=learning_to_rank.RETRIEVAL_RANKER_MODEL_NAME, id="ranker", deployed_version=7),
+    ]), load_model_artifact=AsyncMock(return_value=artifact.save()))
+    monkeypatch.setattr("app.ml.training_consent.training_is_approved", permission)
+    monkeypatch.setattr(learning_to_rank, "get_model_registry", lambda: registry)
+    monkeypatch.setattr("app.services.memory_source_liveness.epoch_parts", lambda *_: ())
+    cache = Cache()
+    monkeypatch.setattr(rag_service, "get_settings", lambda: SETTINGS)
+    service = rag_service.RAGService()
+    rows = [{"id": "a", "document_id": "a-doc", "content": "first", "score": 0.9},
+            {"id": "b", "document_id": "b-doc", "content": "second", "score": 0.7}]
+    monkeypatch.setattr(rag_service, "get_supabase_client", lambda _: object())
+    monkeypatch.setattr(rag_service, "get_cache_service", lambda _: cache)
+    monkeypatch.setattr(rag_service, "embed_with_failover", lambda *_a, **_kw: ([1.0], "fixture"))
+    monkeypatch.setattr(rag_service, "search_chunks", lambda **kw: rows if kw["org_id"] == ORG else [])
+    monkeypatch.setattr(rag_service, "fetch_bm25_corpus", lambda *_a, **_kw: ([], "fixture"))
+    monkeypatch.setattr(rag_service, "rerank_rows", lambda *_a, **_kw: (rows, "fixture"))
+    monkeypatch.setattr(rag_service, "fetch_source_reliability_scores",
+                        AsyncMock(return_value={"a-doc": 0.0, "b-doc": 1.0, "c-doc": 0.5}))
+
+    async def retrieve(env="sandbox"):
+        found, metrics = await service.retrieve_hybrid_rows(ORG, "Review sales", top_k=2,
+                                                            filters={"environment": env})
+        return [r["id"] for r in found], metrics
+
+    ids, metrics = await retrieve()
+    assert ids == ["b", "a"] and metrics["reliability_weight"] == 0.35
+    ids, metrics = await retrieve()
+    assert ids == ["b", "a"] and metrics["cache_hit"] is True
+    assert permission.await_count == 2
+    registry.load_model_artifact.assert_awaited_with("ranker", 7)
+
+    permission.return_value = False
+    ids, metrics = await retrieve()
+    assert ids == ["a", "b"] and metrics["reliability_weight"] == RELIABILITY_WEIGHT
+    assert not metrics.get("cache_hit")
+    assert registry.load_model_artifact.await_count == 2
+    assert permission.await_count == 3
+    for call in permission.await_args_list:
+        assert call.args[:2] == (ORG, "retrieval_ranker")
+
+    # Default-weight cache remains fast; no extra registry or permission call.
+    ids, metrics = await retrieve()
+    assert ids == ["a", "b"] and metrics["cache_hit"] is True
+    assert permission.await_count == 3
+
+
+async def test_persisted_query_cluster_changes_live_selector_segment_not_the_task(monkeypatch):
+    clustering_client = Mock()
+    queried = clustering_client.table.return_value.select.return_value.eq.return_value
+    result = queried.order.return_value.limit.return_value.execute.return_value
+    result.data = [{"id": "pricing", "cluster_label": "Pricing",
+                    "representative_queries": ["What is our pricing?"]}]
+    base = {"intent": "question_answering", "department": "sales"}
+    enriched = await knowledge_intelligence_service.enrich_classification_with_query_cluster(
+        base, ORG, "What is our pricing?", SETTINGS, client=clustering_client,
+    )
+    clustering_client.table.return_value.select.return_value.eq.assert_called_once_with("org_id", ORG)
+    assert parse_segment_key(enriched) == "cluster:pricing:sales:question_answering"
+    assert parse_base_segment_key(enriched) == parse_segment_key(base)
+    assert base.keys() == {"intent", "department"}
+
+    ledger = StrategyPerformanceLedger(SETTINGS)
+    ledger_client = Mock()
+    ledger_client.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = []
+    monkeypatch.setattr(ledger, "_client", lambda: ledger_client)
+
+    async def ranked(org, keys, *, segment_key):
+        assert org == ORG
+        if segment_key.startswith("cluster:") and "llm:reasoning" in keys:
+            return [{"strategy_key": "llm:reasoning", "decided_samples": MIN_SAMPLES_FOR_PREFERENCE + 30,
+                     "win_rate": 0.99, "ucb_score": 1.0}]
+        return []
+
+    monkeypatch.setattr(ledger, "rank_strategies", ranked)
+    monkeypatch.setattr("app.services.org_learning_profile_service.get_org_learning_profile_service",
+                        lambda *_: SimpleNamespace(load_profile=AsyncMock(return_value={"segments": {}})))
+    monkeypatch.setattr("app.services.model_selector.get_strategy_performance_ledger", lambda *_: ledger)
+    monkeypatch.setattr("app.services.meta_learning_service.get_meta_learning_service",
+                        lambda _: SimpleNamespace(is_enabled=lambda: False))
+    selector = ModelSelector(SETTINGS)
+    monkeypatch.setattr(selector, "_list_deployed_ml_models", AsyncMock(return_value=[]))
+    monkeypatch.setattr(selector, "_org_has_deployed_model", AsyncMock(return_value=False))
+    assert (await selector.select(ORG, enriched))["llm_tier"] == "reasoning"
+    result.data = []
+    absent = await knowledge_intelligence_service.enrich_classification_with_query_cluster(
+        base, ORG, "What is our pricing?", SETTINGS, client=clustering_client,
+    )
+    assert absent == base
+    assert (await selector.select(ORG, absent))["llm_tier"] != "reasoning"
+
+
+async def test_memory_promotion_artifact_advises_review_without_writing_or_reordering(monkeypatch):
+    rows = [{"id": "a", "status": "pending"}, {"id": "b", "status": "pending"}]
+    service = MemoryPromotionService(SETTINGS)
+    list_candidates = Mock(side_effect=lambda *_a, **_kw: {"items": [dict(row) for row in rows], "total": 2})
+    monkeypatch.setattr(service, "list_candidates", list_candidates)
+    model = SimpleNamespace(registry_ref={"model_id": "fixture-promotion", "version": 2},
+                            predict=AsyncMock(return_value=(["reject", "approve"],
+                                                           [{"approve": 0.1}, {"approve": 0.9}])))
+    consent = AsyncMock(return_value=True)
+    evidence = AsyncMock(return_value="fixture-evidence")
+    loader = AsyncMock(return_value=model)
+    monkeypatch.setattr("app.ml.training_consent.training_is_approved", consent)
+    monkeypatch.setattr("app.ml.model_catalog.load_org_trained_catalog_model", loader)
+    monkeypatch.setattr("app.ml.inference_evidence.record_execution", evidence)
+    live = await service.list_candidates_with_ml_advice(ORG, status="pending")
+    assert [r["id"] for r in live["items"]] == ["a", "b"]
+    assert [r["status"] for r in live["items"]] == ["pending", "pending"]
+    assert all(r["mlAdvice"]["advisory_only"] for r in live["items"])
+    assert live["items"][1]["mlAdvice"]["approval_probability"] == 0.9
+    assert model.predict.await_args.kwargs["org_id"] == ORG
+
+    consent.return_value = False
+    dark = await service.list_candidates_with_ml_advice(ORG, status="pending")
+    assert dark["items"] == rows and dark["ml_inference_status"] == "dormant"
+    assert loader.await_count == model.predict.await_count == evidence.await_count == 1
+    assert list_candidates.call_count == 2
