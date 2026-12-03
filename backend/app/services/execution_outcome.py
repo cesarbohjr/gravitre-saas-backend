@@ -701,7 +701,7 @@ def _record_play_actioned_result(
 
             if not may_resume_partial_recording():
                 return False  # Never fall back for a run already pinned to this writer.
-            per_step = record_partial_step_outcomes(client, org_id=event.org_id, run_id=event.run_id, ts=ts)
+            per_step = record_partial_step_outcomes(client, org_id=event.org_id, run_id=event.run_id)
             if per_step is not None:
                 return per_step
         if protected_replay_only:

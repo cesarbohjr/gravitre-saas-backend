@@ -165,3 +165,22 @@ verified metric with an intact settled receipt cannot enter the existing
 learning admission route when the enclosing status is partial. The exact
 receipt and environment policy is unchanged. This candidate creates no
 production migration, receipt links or learned state.
+
+### Atomic environment validation and Core audit append
+
+Core's opt-in partial Play path now calls a service-role-only, security-invoker
+function. The function locks the exact environment first, then the bound
+approved run and the successful persisted step. It rechecks scope and
+independent readback and appends an ACTIONED row in that same transaction.
+An existing step acknowledgement can be returned after deactivation, but
+an inactive, replaced or mismatched environment cannot authorize a new row.
+The step lock prevents a second inserted outcome for the same step, including
+a retry with a different proposed ID. The runtime retains its original stable ID.
+
+Separate PostgreSQL connections prove both orders and observe the actual blocking
+PID before release: deactivation first leaves no row; write first returns the
+same row on retry without admitting a new step; a rolled-back write does not
+survive the waiting deactivation. The same mixed-run and outbox recovery cases
+remain covered. This is a candidate migration exercised only in disposable
+PostgreSQL. It is not applied to any shared or production database. The partial
+row contains neither measurement candidates nor a Nexus learning receipt.

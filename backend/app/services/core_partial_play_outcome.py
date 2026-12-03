@@ -8,13 +8,12 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from app.core.durable_insert import insert_once, outcome_delivery_id
+from app.core.durable_insert import outcome_delivery_id
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.outcome_packs.registry import recipes_for_action
-from app.plays.outcomes import AttributionType, BusinessResultStatus, PlayBusinessResult
 from app.services.connector_output_refs import extract_step_output_ref
 from app.services.outcome_verification import is_write_action
-from app.services.play_outcome_measurement import record_key, source_record_candidates
+from app.services.play_outcome_measurement import source_record_candidates
 from app.workflows.repository import get_worker_run_with_steps
 
 
@@ -51,13 +50,6 @@ def bind_partial_play_run_environment(client: Any, *, org_id: str, name: str, pa
     if new_partial_recording_mode() != MODE:
         return None
     return _exact_environment_id(client, org_id=org_id, name=name)
-
-
-def _require_original_environment(client: Any, *, org_id: str, name: str, environment_id: str | None) -> None:
-    if not environment_id or _exact_environment_id(
-        client, org_id=org_id, name=name, pinned_id=environment_id,
-    ) != environment_id:
-        raise RuntimeError("partial Play recovery lacks its original active environment")
 
 
 def new_partial_recording_mode() -> str | None:
@@ -104,7 +96,7 @@ def recover_partial_outcome(client: Any, event: dict[str, Any]) -> None:
             or safe_normalize_stored_dict(event, key="payload").get("status") != "partial_success"):
         return
     org_id, run_id = str(UUID(str(event["org_id"]))), str(UUID(str(event["aggregate_id"])))
-    row = (client.table("workflow_runs").select("status,parameters,completed_at")
+    row = (client.table("workflow_runs").select("status,parameters")
            .eq("org_id", org_id).eq("id", run_id).limit(1).execute()).data or []
     if len(row) != 1:
         raise RuntimeError("partial outbox event lacks its original scoped run")
@@ -114,9 +106,7 @@ def recover_partial_outcome(client: Any, event: dict[str, Any]) -> None:
         return
     if not may_resume_partial_recording():
         raise RuntimeError("partial Play recovery is disabled for this worker")
-    if not isinstance(run.get("completed_at"), str) or not run["completed_at"]:
-        raise RuntimeError("partial outbox event lacks terminal timestamp")
-    record_partial_step_outcomes(client, org_id=org_id, run_id=run_id, ts=run["completed_at"])
+    record_partial_step_outcomes(client, org_id=org_id, run_id=run_id)
 
 
 def _verified_step(step: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]]] | None:
@@ -155,7 +145,7 @@ def _verified_step(step: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]]
     return action, resource, candidates
 
 
-def record_partial_step_outcomes(client: Any, *, org_id: str, run_id: str, ts: str) -> bool | None:
+def record_partial_step_outcomes(client: Any, *, org_id: str, run_id: str) -> bool | None:
     """None means not a canonical Play; False means protected but no writes qualify.
 
     The caller must retry exceptions, not use the historical generic writer.
@@ -176,8 +166,9 @@ def record_partial_step_outcomes(client: Any, *, org_id: str, run_id: str, ts: s
             or not run.get("run_hash") or not run.get("workflow_id") or not run.get("workflow_version_id")):
         return False
 
-    environment, environment_id = run["environment"], run.get("environment_id")
-    _require_original_environment(client, org_id=org_id, name=environment, environment_id=environment_id)
+    environment_id = run.get("environment_id")
+    if not environment_id:
+        raise RuntimeError("partial Play recovery lacks its original active environment")
     recorded = False
     for step in run.get("steps", []):
         if str(step.get("org_id")) != org_id or str(step.get("run_id")) != run_id:
@@ -190,38 +181,15 @@ def record_partial_step_outcomes(client: Any, *, org_id: str, run_id: str, ts: s
         entity_types = {c["record_type"] for c in candidates}
         if len(entity_types) != 1:
             continue
-        result = PlayBusinessResult(
-            org_id=org_id, play_key=str(play["key"]), play_version=str(play.get("version") or "1"),
-            play_instance_id=run_id, workflow_run_id=run_id, workflow_id=str(run["workflow_id"]),
-            outcome_type="action_execution", status=BusinessResultStatus.ACTIONED,
-            entity_type=next(iter(entity_types)), entity_id=record_id, action_tools=(action,),
-            attribution_type=AttributionType.NONE, occurred_at=step.get("completed_at") or ts,
-            metadata={
-                "core_workflow_step_row_id": step_id,
-                "core_run_environment": environment,
-                "core_run_environment_id": environment_id,
-                "execution_terminal_status": "partial_success",
-                "provider_acceptance_is_business_verification": False,
-                "write_verified": True,
-                # Core audit only: no measurement/admission selector receives
-                # candidates from the partial route.
-                "source_record_candidates": [],
-                "source_record_keys": sorted({
-                    record_key(c["system"], c["record_type"], c["record_id"]) for c in candidates
-                }),
-                "objective_id": play.get("objective_id"),
-            },
-        )
-        row = result.to_storage_row()
-        # Do not include the provider record or display label in identity.
-        row["id"] = outcome_delivery_id(org_id, run_id, "partial_success", f"play-actioned-step/v1:{step_id}")
-        _require_original_environment(client, org_id=org_id, name=environment, environment_id=environment_id)
-        acknowledged, _ = insert_once(
-            client, "intelligence_outcome_events", row,
-            identity=("workflow_id", "workflow_run_id", "outcome_event", "measurement_status",
-                      "entity_type", "entity_id"),
-        )
-        if not acknowledged:
-            raise RuntimeError("partial Play step outcome was not durably acknowledged")
+        # Preserve the previous candidate's deterministic ID. SQL also
+        # serializes by exact step and verifies all scope under the row locks.
+        outcome_id = outcome_delivery_id(org_id, run_id, "partial_success", f"play-actioned-step/v1:{step_id}")
+        result = client.rpc("append_core_partial_play_outcome", {
+            "p_org_id": org_id, "p_environment_id": str(environment_id), "p_run_id": run_id,
+            "p_step_id": step_id, "p_outcome_id": outcome_id, "p_action": action,
+            "p_entity_type": next(iter(entity_types)), "p_entity_id": record_id,
+        }).execute().data
+        if result != outcome_id:
+            raise RuntimeError("partial Play outcome was not acknowledged in its original active environment")
         recorded = True
     return recorded

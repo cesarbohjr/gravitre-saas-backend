@@ -1,13 +1,20 @@
 """Core finalizer and real outbox using mixed persisted workflow steps."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from time import monotonic, sleep
+from threading import Event
+from uuid import uuid4
+
+import psycopg
 
 import pytest
 
 from app import config
+from app.core.durable_insert import outcome_delivery_id
 from app.services import core_partial_play_outcome as partial
 from app.services import domain_events, execution_outcome as outcome
 from app.workflows import repository
-from tests.db.pg_harness import requires_pg
+from tests.db.pg_harness import MIGRATIONS, requires_pg
 from tests.db.test_domain_event_outbox_pg import ORG, _PsqlRpcClient
 from tests.master_qa.canonical_pg_repository import PgRepositoryClient, canonical_pg_cluster
 from tests.master_qa.test_canonical_repository_persistence_pg import _core_effect_tables
@@ -87,9 +94,16 @@ def isolated(monkeypatch):
             "REFERENCES public.environments(id) ON DELETE SET NULL; "
             f"INSERT INTO public.environments VALUES ('{ORIGINAL_ENV}','{ORG}','sandbox',true);"
         )
+        # Match the outcome ledger's original workflow identifier column types.
+        pg.psql("ALTER TABLE public.intelligence_outcome_events "
+                "ALTER COLUMN workflow_id TYPE text USING workflow_id::text, "
+                "ALTER COLUMN workflow_run_id TYPE text USING workflow_run_id::text;")
         pg.psql("ALTER TABLE public.intelligence_outcome_events ADD COLUMN agent_id uuid, "
                 "ADD COLUMN connector_id uuid, ADD COLUMN confidence_score numeric, "
                 "ADD COLUMN before_value numeric, ADD COLUMN after_value numeric")
+        pg.psql("GRANT SELECT, UPDATE ON public.environments, public.workflow_steps TO service_role; "
+                "GRANT SELECT, INSERT ON public.intelligence_outcome_events TO service_role;")
+        pg.psql((MIGRATIONS / "20261203071825_core_atomic_partial_outcome_append.sql").read_text())
         monkeypatch.setattr(outcome, "_record_learning", lambda *_: "workflow_partial_success")
         yield pg
 
@@ -103,17 +117,10 @@ def test_partial_outcome_relay_recovers_after_first_durable_step(isolated, monke
     real = PgRepositoryClient(pg)
 
     class InterruptedRecorder(PgRepositoryClient):
-        def table(self, name):
-            adapter = super().table(name)
-            if name == "intelligence_outcome_events":
-                original = adapter.insert
-
-                def insert(row):
-                    if (row.get("metadata") or {}).get("core_workflow_step_row_id") == steps["second"]:
-                        raise RuntimeError("synthetic outage after first durable step")
-                    return original(row)
-                adapter.insert = insert
-            return adapter
+        def rpc(self, name, params):
+            if name == "append_core_partial_play_outcome" and params["p_step_id"] == steps["second"]:
+                raise RuntimeError("synthetic outage after first durable step")
+            return super().rpc(name, params)
 
     first = _finalize(InterruptedRecorder(pg), run)
     assert first.status == "partial_success" and not first.fanout["play_actioned_recorded"]
@@ -124,6 +131,8 @@ def test_partial_outcome_relay_recovers_after_first_durable_step(isolated, monke
 
     class RelayClient(PgRepositoryClient):
         def rpc(self, name, params):
+            if name == "append_core_partial_play_outcome":
+                return super().rpc(name, params)
             return _PsqlRpcClient(pg).rpc(name, params)
 
     domain_events.reset_domain_event_handlers_for_tests()
@@ -180,10 +189,10 @@ def test_recovery_never_rebinds_original_environment(isolated, monkeypatch, chan
     assert pg.value("SELECT environment_id FROM public.workflow_runs") == ORIGINAL_ENV
 
     class UnavailableWriter(PgRepositoryClient):
-        def table(self, name):
-            if name == "intelligence_outcome_events":
+        def rpc(self, name, params):
+            if name == "append_core_partial_play_outcome":
                 raise RuntimeError("synthetic outcome storage interruption")
-            return super().table(name)
+            return super().rpc(name, params)
 
     assert not _finalize(UnavailableWriter(pg), run).fanout["play_actioned_recorded"]
     assert _actioned(real, run) == []
@@ -203,6 +212,8 @@ def test_recovery_never_rebinds_original_environment(isolated, monkeypatch, chan
 
     class RelayClient(PgRepositoryClient):
         def rpc(self, name, params):
+            if name == "append_core_partial_play_outcome":
+                return super().rpc(name, params)
             return _PsqlRpcClient(pg).rpc(name, params)
 
     domain_events.reset_domain_event_handlers_for_tests()
@@ -218,3 +229,97 @@ def test_recovery_never_rebinds_original_environment(isolated, monkeypatch, chan
     retry = _finalize(real, run)
     assert retry.fanout["idempotent_skip"] and not retry.fanout["play_actioned_recorded"]
     assert _actioned(real, run) == []
+
+
+def _call_append(cx, org, run, step, *, env=ORIGINAL_ENV, outcome_id=None):
+    outcome_id = outcome_id or outcome_delivery_id(org, run, "partial_success", f"play-actioned-step/v1:{step}")
+    value, = cx.execute(
+        "SELECT public.append_core_partial_play_outcome(%s,%s,%s,%s,%s,%s,%s,%s)::text",
+        (org, env, run, step, outcome_id, TOOL, "contact", "same-contact"),
+    ).fetchone()
+    return value
+
+
+@pytest.mark.parametrize("winner", ["deactivation", "write", "rolled-back-write"])
+def test_atomic_environment_deactivation_orders(isolated, monkeypatch, winner):
+    pg = isolated
+    settings = config.Settings(app_env="test", core_partial_play_step_outcomes_enabled=True)
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+    run, steps = _run(pg)
+    client = PgRepositoryClient(pg)
+
+    class RemoveDelivery(PgRepositoryClient):
+        def rpc(self, name, params):
+            if name == "append_core_partial_play_outcome":
+                raise RuntimeError("simulate terminal outcome row not yet recorded")
+            return super().rpc(name, params)
+    _finalize(RemoveDelivery(pg), run)
+    assert _actioned(client, run) == []
+    options = dict(host=pg.host, port=pg.port, dbname="postgres", user="postgres")
+
+    def deactivate(cx):
+        return cx.execute("UPDATE public.environments SET is_active=false WHERE id=%s", (ORIGINAL_ENV,)).rowcount
+
+    # Observe the real PostgreSQL blocking graph rather than timing success
+    # using sleep alone. The second transaction must actually wait.
+    ready = Event()
+    pids = []
+
+    def contender(operation):
+        with psycopg.connect(**options) as cx:
+            cx.execute("SET LOCAL lock_timeout = '8s'")
+            pids.append(cx.info.backend_pid)
+            ready.set()
+            if operation == "write":
+                cx.execute("SET LOCAL ROLE service_role")
+                return _call_append(cx, ORG, run, steps["first"])
+            return deactivate(cx)
+
+    with psycopg.connect(**options) as first, ThreadPoolExecutor(max_workers=1) as pool:
+        if winner == "deactivation":
+            assert deactivate(first) == 1
+        else:
+            first.execute("SET LOCAL ROLE service_role")
+            expected = _call_append(first, ORG, run, steps["first"])
+            assert expected
+        worker = pool.submit(contender, "write" if winner == "deactivation" else "deactivate")
+        try:
+            assert ready.wait(3)
+            with psycopg.connect(**options, autocommit=True) as observer:
+                deadline = monotonic() + 4
+                while monotonic() < deadline:
+                    blockers, = observer.execute("SELECT pg_blocking_pids(%s)", (pids[0],)).fetchone()
+                    if first.info.backend_pid in blockers:
+                        break
+                    sleep(0.018)
+                else:
+                    pytest.fail("the contender did not wait on the first environment transaction")
+        finally:
+            if winner == "rolled-back-write":
+                first.rollback()
+            else:
+                first.commit()
+        assert worker.result(timeout=10) == (None if winner == "deactivation" else 1)
+
+    with psycopg.connect(**options) as replay:
+        # The DB entry point is not callable by the frontend role.
+        assert not replay.execute("""
+            SELECT has_function_privilege('authenticated',
+            'public.append_core_partial_play_outcome(uuid,uuid,uuid,uuid,uuid,text,text,text)', 'EXECUTE')
+        """).fetchone()[0]
+        replay.execute("SET LOCAL ROLE service_role")
+        result = _call_append(replay, ORG, run, steps["first"])
+        if winner == "write":
+            assert result == expected  # Read-only retry remains safe after deactivation.
+            assert _call_append(replay, ORG, run, steps["first"], outcome_id=str(uuid4())) is None
+        else:
+            assert result is None
+        assert _call_append(replay, ORG, run, steps["second"]) is None  # No fresh row post-deactivation.
+        assert _call_append(replay, ORG, run, steps["first"], env=OTHER_ENV) is None
+    rows = _actioned(client, run)
+    assert len(rows) == (1 if winner == "write" else 0)
+    if rows:
+        assert rows[0]["id"] == expected
+        assert rows[0]["metadata"]["source_record_candidates"] == []
+        assert rows[0]["metadata"]["verified"] is False
+        assert "nexus_core_receipt_id" not in rows[0]["metadata"]

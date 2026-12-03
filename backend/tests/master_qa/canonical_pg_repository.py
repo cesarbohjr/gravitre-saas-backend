@@ -239,6 +239,10 @@ class PgRepositoryClient:
     def rpc(self, name, params):
         # Only recovery SQL functions used by offline acceptance are exposed.
         commands = {
+            "append_core_partial_play_outcome": (
+                "SELECT public.append_core_partial_play_outcome(%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_run_id", "p_step_id", "p_outcome_id",
+                 "p_action", "p_entity_type", "p_entity_id"), False),
             "record_nexus_trusted_play_action": (
                 "SELECT public.record_nexus_trusted_play_action(%s,%s,%s,%s,%s,%s)",
                 ("p_org_id", "p_environment_id", "p_environment", "p_receipt_id",
@@ -313,7 +317,7 @@ class PgRepositoryClient:
                     user="postgres", row_factory=dict_row,
                 ) as conn:
                     with conn.cursor() as cur:
-                        if name in {"stage_core_governed_decision", "read_core_governed_decision",
+                        if name in {"append_core_partial_play_outcome", "stage_core_governed_decision", "read_core_governed_decision",
                                     "register_core_planner_handoff", "stage_durable_core_handoff",
                                     "read_core_governed_decision_exact", "admit_nexus_verified_receipt_evidence",
                                     "record_nexus_trusted_play_action", "register_nexus_consented_handoff"}:
