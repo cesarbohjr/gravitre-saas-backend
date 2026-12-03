@@ -1,0 +1,89 @@
+name: Core exact PostgREST acceptance coverage
+on:
+  push:
+    branches: [experiment/core-postgrest-coverage-hosted-20261203]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 38d9bdc56e948881b38cf1bcc3a22360cac43458
+  TESTED_TREE: b79b0759b50265bf1a3f567dbe14d5479c00dfc4
+  GRAVITRE_PG_LOOPBACK: "1"
+  GRAVITRE_REQUIRE_PG: "1"
+  SUPABASE_URL: http://127.0.0.1:9
+  SUPABASE_ANON_KEY: synthetic-anon
+  SUPABASE_SERVICE_ROLE_KEY: synthetic-service
+  SUPABASE_JWT_SECRET: synthetic-jwt
+  OPENAI_API_KEY: sk-test-openai
+jobs:
+  actual-postgrest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select exact candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          git checkout --detach "$TESTED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TESTED_TREE"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Provision checksummed disposable database tools
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/gravitre-postgrest"
+          mkdir -p "$d/pg"
+          cd "$d"
+          curl -fsSL --retry 3 --max-time 120 https://registry.npmjs.org/@embedded-postgres/linux-x64/-/linux-x64-18.7.0-beta.19.tgz -o pg18.tgz
+          echo '0b7fc353709292f0b24548caf18fc98af0642efdc79ccedd5393c938a1439351  pg18.tgz' | sha256sum -c -
+          tar -xzf pg18.tgz -C pg
+          node pg/package/scripts/hydrate-symlinks.js
+          curl -fsSL --retry 3 --max-time 120 https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz -o postgrest.tar.xz
+          echo '335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  postgrest.tar.xz' | sha256sum -c -
+          tar -xJf postgrest.tar.xz
+          pg/package/native/bin/postgres --version
+          ./postgrest --version
+          printf 'GRAVITRE_PG_BIN=%s\nGRAVITRE_POSTGREST_BIN=%s\n' "$d/pg/package/native/bin" "$d/postgrest" >> "$GITHUB_ENV"
+      - name: Install existing backend test dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+      - name: Run 53 required disposable database cases
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          export PYTHONPATH=. DEC008_EXPECTED_SHA="$TESTED_SHA" DEC011_EXPECTED_SHA="$TESTED_SHA" ECO013_EXPECTED_SHA="$TESTED_SHA"
+          export DEC011_EXPECTED_PG_VERSION=18.7 ECO013_EXPECTED_PG_VERSION=18.7
+          python -m unittest discover -s ../scripts/tests -p 'test_*postgrest_gate.py'
+          python scripts/run_dec008_postgrest_gate.py
+          python scripts/run_dec011_postgrest_gate.py
+          python scripts/run_eco013_postgrest_gate.py
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          for name, count in (("dec008",31),("dec011",9),("eco013",13)):
+              evidence=json.loads(Path(f"{name}-postgrest-evidence.json").read_text())
+              assert evidence["git_sha"] == os.environ["TESTED_SHA"]
+              assert evidence["status"] == "PASS" and evidence["tests"] == count and evidence["skipped"] == 0
+              assert evidence["external_project_used"] is False and evidence["provider_acceptance"] == "NOT_RUN"
+              if name == "eco013":
+                  assert evidence["cases_by_module"] == {
+                      "tests.test_eco013_plan_authority_postgrest": 8,
+                      "tests.test_eco013_claim_update_postgrest": 4,
+                      "tests.test_eco013_sync_writer_postgrest": 1,
+                  }
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-postgrest-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: backend/*-postgrest-evidence.json
+          if-no-files-found: warn
