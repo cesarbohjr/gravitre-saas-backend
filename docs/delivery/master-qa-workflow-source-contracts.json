@@ -276,10 +276,6 @@
             "run": "set -euo pipefail\ncommand -v ffmpeg\nffmpeg -version | head -n 1\n"
           },
           {
-            "name": "Install pgvector for migration tests",
-            "run": "sudo apt-get install -y -q postgresql-16-pgvector || echo \"pgvector unavailable; vector migration tests will skip\""
-          },
-          {
             "name": "ECO-001 consolidated PostgreSQL and authenticated ingress acceptance",
             "timeout-minutes": 20,
             "env": {
@@ -316,7 +312,7 @@
           },
           {
             "name": "Install PostgreSQL server (write invoke idempotency gate)",
-            "run": "sudo apt-get update -y -q\nsudo apt-get install -y -q postgresql postgresql-client\nPGVER=\"$(ls /usr/lib/postgresql | sort -V | tail -1)\"\necho \"GRAVITRE_PG_BIN=/usr/lib/postgresql/${PGVER}/bin\" >> \"$GITHUB_ENV\"\n"
+            "run": "set -euo pipefail\nsudo apt-get update -y -q\nsudo apt-get install -y -q postgresql postgresql-client\nPGVER=\"$(ls /usr/lib/postgresql | sort -V | tail -1)\"\n[[ \"$PGVER\" =~ ^[0-9]+$ ]]\nsudo apt-get install -y -q \"postgresql-${PGVER}-pgvector\"\ntest -x \"/usr/lib/postgresql/${PGVER}/bin/initdb\"\necho \"GRAVITRE_PG_BIN=/usr/lib/postgresql/${PGVER}/bin\" >> \"$GITHUB_ENV\"\n"
           },
           {
             "name": "PR605 lossless run status Postgres migration certification (must not skip)",
@@ -506,7 +502,8 @@
               "GRAVITRE_SMOKE_RUN": "",
               "GRAVITREE_SMOKE_RUN": "",
               "GRAVITRE_CONVERSATION_SMOKE": "",
-              "GRAVITREE_CONVERSATION_SMOKE": ""
+              "GRAVITREE_CONVERSATION_SMOKE": "",
+              "GRAVITRE_REQUIRE_PGVECTOR": "1"
             }
           },
           {

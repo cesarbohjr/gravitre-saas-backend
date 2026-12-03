@@ -10,13 +10,15 @@ the RAG table shapes and checks, through the real ``rag_search`` and triggers:
   by another live connector;
 * the backfill deactivates what was already dead when the migration ran.
 
-Needs pgvector (rag_search takes a vector); skips when the extension is missing.
+Needs pgvector (rag_search takes a vector); QA01 requires it and fails if unavailable.
 """
 from __future__ import annotations
 
+import os
+
 import pytest
 
-from tests.db.pg_harness import MIGRATIONS, PG_BIN, pg_cluster, requires_pg
+from tests.db.pg_harness import MIGRATIONS, PG_BIN, pg_cluster
 
 MIGRATION = MIGRATIONS / "20261013030000_retrieval_excludes_dead_sources.sql"
 
@@ -25,17 +27,11 @@ CONN = "22222222-2222-4222-8222-222222222222"
 OTHER_CONN = "33333333-3333-4333-8333-333333333333"
 
 
-def _pgvector_available() -> bool:
-    if PG_BIN is None:
-        return False
-    share = PG_BIN.parent.parent.parent.parent / "share" / "postgresql" / PG_BIN.parent.name / "extension"
-    return (share / "vector.control").exists()
+def _require_vector_or_skip(message: str) -> None:
+    if os.environ.get("GRAVITRE_REQUIRE_PGVECTOR") == "1":
+        pytest.fail(message, pytrace=False)
+    pytest.skip(message)
 
-
-pytestmark = [
-    requires_pg,
-    pytest.mark.skipif(not _pgvector_available(), reason="pgvector extension not installed"),
-]
 
 VEC = "[" + ",".join(["0.1"] * 1536) + "]"
 
@@ -103,7 +99,15 @@ def _active(pg, sid: str) -> str:
 
 @pytest.fixture()
 def pg():
-    with pg_cluster(BOOTSTRAP_SQL) as server:
+    if PG_BIN is None:
+        _require_vector_or_skip("PostgreSQL server binaries not installed")
+    with pg_cluster() as server:
+        # Ask the selected disposable server, not the filesystem of a
+        # potentially different major or package layout.
+        available = server.value("SELECT default_version FROM pg_available_extensions WHERE name = 'vector';")
+        if not available:
+            _require_vector_or_skip("pgvector is unavailable to the selected PostgreSQL server")
+        server.psql(BOOTSTRAP_SQL)
         yield server
 
 

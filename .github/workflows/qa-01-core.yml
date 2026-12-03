@@ -362,8 +362,6 @@ jobs:
         ffmpeg -version | head -n 1
 
         '
-    - name: Install pgvector for migration tests
-      run: sudo apt-get install -y -q postgresql-16-pgvector || echo "pgvector unavailable; vector migration tests will skip"
     - name: ECO-001 consolidated PostgreSQL and authenticated ingress acceptance
       timeout-minutes: 20
       env:
@@ -399,11 +397,19 @@ jobs:
         SUPABASE_JWT_SECRET: jwt-secret-test
         OPENAI_API_KEY: sk-test-openai
     - name: Install PostgreSQL server (write invoke idempotency gate)
-      run: 'sudo apt-get update -y -q
+      run: 'set -euo pipefail
+
+        sudo apt-get update -y -q
 
         sudo apt-get install -y -q postgresql postgresql-client
 
         PGVER="$(ls /usr/lib/postgresql | sort -V | tail -1)"
+
+        [[ "$PGVER" =~ ^[0-9]+$ ]]
+
+        sudo apt-get install -y -q "postgresql-${PGVER}-pgvector"
+
+        test -x "/usr/lib/postgresql/${PGVER}/bin/initdb"
 
         echo "GRAVITRE_PG_BIN=/usr/lib/postgresql/${PGVER}/bin" >> "$GITHUB_ENV"
 
@@ -595,6 +601,7 @@ jobs:
         GRAVITREE_SMOKE_RUN: ''
         GRAVITRE_CONVERSATION_SMOKE: ''
         GRAVITREE_CONVERSATION_SMOKE: ''
+        GRAVITRE_REQUIRE_PGVECTOR: '1'
     - name: Upload exact-source comprehensive pytest evidence
       if: ${{ always() }}
       uses: actions/upload-artifact@v4
