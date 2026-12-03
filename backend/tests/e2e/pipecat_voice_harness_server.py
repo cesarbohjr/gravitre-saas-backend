@@ -260,9 +260,10 @@ def _seed() -> str:
 class NativePlaybackSocket:
     """Acceptance-only RTP egress. Keep the same Pipecat input and control socket."""
 
-    def __init__(self, socket, track):
+    def __init__(self, socket, track=None, reference=None):
         self.socket = socket
         self.track = track
+        self.reference = reference
 
     def __getattr__(self, key):
         return getattr(self.socket, key)
@@ -282,10 +283,23 @@ class NativePlaybackSocket:
         pcm = base64.b64decode(message["pcm16_b64"], validate=True)
         if not pcm or len(pcm) % 2:
             raise RuntimeError("invalid native playback PCM")
-        self.track.enqueue(pcm)
+        if self.reference is not None:
+            frames = len(pcm) // 2
+            if self.reference["frames"] + frames > 24000 * 40 or len(self.reference["chunks"]) >= 5000:
+                raise RuntimeError("reply reference capture exceeded its limit")
+            self.reference["chunks"].append({
+                "sourceStartFrame": self.reference["frames"],
+                "replyId": reply,
+                "pcm16": message["pcm16_b64"],
+            })
+            self.reference["frames"] += frames
+        if self.track is None:
+            await self.socket.send_text(data)
+        else:
+            self.track.enqueue(pcm)
 
 
-async def open_native_playback(socket):
+async def open_native_playback(socket, reference=None):
     """Negotiate a native audio track over the isolated harness socket."""
     import time
     from fractions import Fraction
@@ -331,7 +345,7 @@ async def open_native_playback(socket):
         await pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="offer"))
         await pc.setLocalDescription(await pc.createAnswer())
         await socket.send_json({"type": "native.answer", "sdp": pc.localDescription.sdp})
-        return pc, NativePlaybackSocket(socket, track)
+        return pc, NativePlaybackSocket(socket, track, reference)
     except BaseException:
         await pc.close()
         raise
@@ -344,12 +358,21 @@ def build_app() -> FastAPI:
         raise RuntimeError("Live Flux requires the isolated live TTS mode and a Deepgram key")
     _install_fakes()
     app = FastAPI()
+    references: dict[str, dict[str, Any]] = {}
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic",
                 "stt": "live_flux" if LIVE_FLUX else "scripted_flux"}
+
+    @app.get("/harness/reply-reference/{capture_id}")
+    async def reply_reference(capture_id: str):
+        from fastapi import HTTPException
+        reference = references.get(capture_id)
+        if reference is None or not reference["complete"]:
+            raise HTTPException(404, "No completed reply reference")
+        return references.pop(capture_id)
 
     @app.get("/harness/state")
     async def state() -> dict[str, Any]:
@@ -401,11 +424,23 @@ def build_app() -> FastAPI:
             STATE["dispatch_events"].append(row)
             print(f"voice_dispatch {row}", flush=True)
 
+        capture_id = websocket.query_params.get("reply_reference")
+        reference = None
+        if capture_id is not None:
+            if (not LIVE_FLUX or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
+                    or capture_id in references or len(references) >= 4):
+                await websocket.close(code=1008, reason="invalid reply reference request")
+                return
+            reference = {"captureId": capture_id, "path": playback, "sampleRate": 24000,
+                         "frames": 0, "chunks": [], "complete": False}
+            references[capture_id] = reference
         native_peer = None
         pipeline_socket = websocket
         try:
             if playback == "native":
-                native_peer, pipeline_socket = await open_native_playback(websocket)
+                native_peer, pipeline_socket = await open_native_playback(websocket, reference)
+            elif reference is not None:
+                pipeline_socket = NativePlaybackSocket(websocket, reference=reference)
             task, _meta = build_pipecat_voice_task(
                 websocket=pipeline_socket,
                 settings=get_settings(),
@@ -442,6 +477,8 @@ def build_app() -> FastAPI:
             probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
             try:
                 await PipelineRunner(handle_sigint=False).run(task)
+                if reference is not None:
+                    reference["complete"] = True
             finally:
                 if probe is not None:
                     probe.cancel()
@@ -449,6 +486,8 @@ def build_app() -> FastAPI:
         finally:
             if native_peer is not None:
                 await native_peer.close()
+            if reference is not None and not reference["complete"]:
+                references.pop(capture_id, None)
 
     return app
 
