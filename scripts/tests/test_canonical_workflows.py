@@ -112,6 +112,24 @@ class CanonicalContracts(unittest.TestCase):
         self.assertIn('${{ github.sha }}-${{ github.run_attempt }}', upload['with']['name'])
         self.assertEqual(upload['with']['path'], '${{ runner.temp }}/qa01-backend-pytest.xml')
 
+    def test_early_compatibility_preflight_fails_closed_without_replacing_full_qa(self):
+        steps = {s["name"]: s for s in self.lanes["qa-01-core.yml"]["jobs"]["ci__backend"]["steps"] if "name" in s}
+        names = list(steps)
+        pre = "Core and Voice compatibility preflight (offline)"
+        sdk = "Run offline Voice SDK contracts in an isolated environment"
+        self.assertLess(names.index("Install dependencies"), names.index(pre))
+        self.assertLess(names.index(pre), names.index(sdk))
+        self.assertLess(names.index(sdk), names.index("Install PostgreSQL server (write invoke idempotency gate)"))
+        self.assertLess(names.index(sdk), names.index("Run tests"))
+        for required in (pre, sdk, "Run tests"):
+            self.assertNotIn("if", steps[required])
+            self.assertNotIn("continue-on-error", steps[required])
+        self.assertEqual(steps[pre]["run"], 'python ../scripts/qa01-compat-preflight.py --junit "$RUNNER_TEMP/qa01-core-voice-preflight.xml"')
+        artifact = steps["Upload exact-source compatibility preflight"]
+        self.assertIn("always()", artifact["if"])
+        self.assertIn("github.sha", artifact["with"]["name"])
+        self.assertIn("github.run_attempt", artifact["with"]["name"])
+
     def test_core_backend_retains_mandatory_isolated_voice_sdk_coverage(self):
         job = self.lanes['qa-01-core.yml']['jobs']['ci__backend']
         steps = {step['name']: step for step in job['steps'] if 'name' in step}
