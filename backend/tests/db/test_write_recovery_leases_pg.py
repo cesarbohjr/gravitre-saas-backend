@@ -262,3 +262,56 @@ def test_persisted_invalid_lease_blocks_provider_readback(pg, lease_state):
     )
     readback.assert_not_called()
     assert pg.value(f"SELECT status FROM public.write_invoke_idempotency WHERE idempotency_key='{key}';") == "uncertain"
+
+
+@pytest.mark.parametrize("readback_case", ["matching_record", "ambiguous_records"])
+def test_poller_settles_only_unambiguous_provider_record(pg, monkeypatch, readback_case):
+    """Exercise the actual reconciler, lease and settlement with local read fixtures."""
+    from types import SimpleNamespace
+
+    from app.services.write_recovery_worker import process_due_write_recoveries
+    from tests.db.write_recovery_context_fixture import PgRecoveryClient
+
+    key = "readback-evidence"
+    pg.psql(f"""INSERT INTO public.write_invoke_idempotency
+      (org_id,idempotency_key,invoke_action,status,connector_id,original_args)
+      VALUES('{ORG}','{key}','hubspot.contacts.create','uncertain',
+        'conn-a','{{"email":"qa@example.invalid"}}'::jsonb);""")
+    action = "hubspot.contacts.search"
+    monkeypatch.setattr("app.services.outcome_reconciliation._registered",
+                        lambda candidate: candidate if candidate == action else None)
+    observed = [{"id": "record-a", "email": "qa@example.invalid"}]
+    ambiguous = readback_case == "ambiguous_records"
+    if ambiguous:
+        observed.append({"id": "record-b", "email": "qa@example.invalid"})
+    calls = []
+
+    def read(ctx, read_action, params):
+        calls.append(read_action)
+        assert ctx.org_id == ORG and ctx.connector_id == params["connector_id"] == "conn-a"
+        return SimpleNamespace(success=True, data={"results": observed})
+
+    monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read)
+    service = PgRecoveryClient(pg)
+    result = process_due_write_recoveries(
+        service_client=service,
+        context_factory=lambda org, connector: SimpleNamespace(
+            org_id=org, connector_id=connector, client=service,
+        ),
+    )
+    assert calls == [action]
+    assert result["unknown" if ambiguous else "completed"] == 1
+    row = service.table("write_invoke_idempotency").select("*").eq(
+        "org_id", ORG).eq("idempotency_key", key).limit(1).execute().data[0]
+    data = json.loads(pg.value(
+        "SELECT coalesce(result->'data','{}'::jsonb)::text "
+        "FROM public.write_invoke_idempotency WHERE idempotency_key='readback-evidence'"
+    ))
+    if ambiguous:
+        assert row["status"] == "uncertain"
+        assert not data
+        assert process_due_write_recoveries(
+            service_client=service, context_factory=lambda *_: None,
+        )["seen"] == 0  # Deferred, not released into a resend path.
+    else:
+        assert row["status"] == "completed" and data == {"id": "record-a"}

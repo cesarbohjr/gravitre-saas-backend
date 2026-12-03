@@ -19,15 +19,20 @@ logger = logging.getLogger(__name__)
 def process_due_write_recoveries(
     *,
     service_client: Any,
-    context_factory: Callable[[str, str], Any],
+    context_factory: Callable[[str, str], Any] | None = None,
+    leased_context_factory: Callable[[str, str, str, str], Any] | None = None,
     limit: int = 50,
 ) -> dict[str, int]:
     """Poll persisted recovery work; no mutating provider calls are issued.
 
     The context factory MUST resolve the original tenant-owned connector using
     trusted service-side credentials, never values from a user request.
+    The production scheduler supplies the leased factory so environment
+    lineage can be resolved from the exact persisted claim.
     A single malformed entry does not prevent processing subsequent entries.
     """
+    if (context_factory is None) == (leased_context_factory is None):
+        raise ValueError("configure exactly one trusted recovery context factory")
     stats = {"seen": 0, "completed": 0, "not_applied": 0,
              "unknown": 0, "rejected": 0, "error": 0}
     try:
@@ -54,7 +59,19 @@ def process_due_write_recoveries(
             if not all((org, connector, action, key, lease)) or not isinstance(args, dict):
                 stats["unknown"] += 1
                 continue
-            ctx = context_factory(org, connector)
+            if leased_context_factory is not None:
+                ctx = leased_context_factory(org, connector, key, lease)
+                if ctx is None:
+                    # Unproven legacy or mismatched scope must not enter the
+                    # provider read path. Preserve uncertainty and backoff.
+                    stats["unknown"] += 1
+                    service_client.rpc("defer_leased_write_recovery", {
+                        "p_org_id": org, "p_key": key, "p_lease_token": lease,
+                    }).execute()
+                    continue
+            else:
+                assert context_factory is not None
+                ctx = context_factory(org, connector)
             if (str(getattr(ctx, "org_id", "")) != org or
                     str(getattr(ctx, "connector_id", "")) != connector or
                     getattr(ctx, "client", None) is None):
