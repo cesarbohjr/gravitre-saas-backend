@@ -304,7 +304,7 @@ async def open_native_playback(socket, reference=None):
     import time
     from fractions import Fraction
     from av import AudioFrame
-    from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+    from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
     class PlaybackTrack(MediaStreamTrack):
         kind = "audio"
@@ -335,7 +335,9 @@ async def open_native_playback(socket, reference=None):
             self.pts += 480
             return frame
 
-    pc = RTCPeerConnection()
+    # The browser arm sets iceServers: []; match it here. The aiortc
+    # defaults can otherwise attempt discovery through a public STUN server.
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     track = PlaybackTrack()
     pc.addTrack(track)
     try:
