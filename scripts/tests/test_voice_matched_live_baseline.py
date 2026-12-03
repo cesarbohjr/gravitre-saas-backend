@@ -1,6 +1,7 @@
 """Offline guard for the isolated browser acceptance model selection."""
 import ast
 from pathlib import Path
+import subprocess
 import unittest
 
 import yaml
@@ -31,6 +32,35 @@ class MatchedVoiceBaselineTests(unittest.TestCase):
     def test_dialogue_experiment_remains_explicit_and_live_job_opt_in(self):
         self.assertIn("eleven_v3", self.input["options"])
         self.assertNotEqual(self.input["default"], "eleven_v3")
-        self.assertIn("inputs.matched_live", self.job["if"])
-        self.assertIn("[voice-matched-live]", self.job["if"])
+        self.assertEqual(self.job["if"], "${{ github.event_name == 'workflow_dispatch' && "
+                         "(inputs.matched_live || inputs.live_candidate != '') }}")
+        self.assertEqual(self.job["environment"], "acceptance")
+        self.assertNotIn("github.event.head_commit", (ROOT / ".github/workflows/voice-duplex-guard.yml").read_text())
         self.assertEqual(self.workflow["on"]["workflow_dispatch"]["inputs"]["matched_live"]["default"], "false")
+
+
+    def test_preflight_applies_to_every_live_attempt_without_echoing_configuration(self):
+        step = next(s for s in self.job["steps"] if s.get("name") == "Check isolated provider configuration")
+        self.assertNotIn("if", step)
+        self.assertEqual(step["env"]["MATCHED_LIVE"], "${{ inputs.matched_live && '1' || '0' }}")
+        base = {"MATCHED_LIVE": "1", "ACCEPTANCE_VOICE": "fixture-voice-sentinel",
+                "ACCEPTANCE_EL": "fixture-eleven-sentinel", "ACCEPTANCE_DG": "fixture-flux-sentinel"}
+        for matched, missing, expected in [
+            ("1", None, None),
+            ("0", "ACCEPTANCE_DG", None),
+            ("1", "ACCEPTANCE_DG", "ACCEPTANCE_DEEPGRAM_API_KEY"),
+            ("0", "ACCEPTANCE_EL", "ACCEPTANCE_ELEVENLABS_API_KEY"),
+            ("1", "ACCEPTANCE_EL", "ACCEPTANCE_ELEVENLABS_API_KEY"),
+            ("0", "ACCEPTANCE_VOICE", "ACCEPTANCE_ELEVENLABS_VOICE_ID"),
+            ("1", "ACCEPTANCE_VOICE", "ACCEPTANCE_ELEVENLABS_VOICE_ID"),
+        ]:
+            with self.subTest(matched=matched, missing=missing):
+                env = base | {"MATCHED_LIVE": matched}
+                if missing:
+                    env[missing] = ""
+                out = subprocess.run(["/bin/bash", "-e", "-c", step["run"]],
+                                     env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(out.returncode, int(expected is not None))
+                if expected:
+                    self.assertIn(expected, out.stdout)
+                self.assertNotIn("sentinel", out.stdout + out.stderr)

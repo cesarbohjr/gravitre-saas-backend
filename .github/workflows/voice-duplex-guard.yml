@@ -43,7 +43,7 @@ on:
         type: boolean
         default: false
       live_candidate:
-        description: "Optional isolated ElevenLabs candidate ID (blank = synthetic only)"
+        description: "Optional isolated ElevenLabs voice ID override"
         type: string
         required: false
       live_model:
@@ -273,7 +273,7 @@ jobs:
           if-no-files-found: error
 
   live-candidate-browser:
-    if: ${{ (github.event_name == 'workflow_dispatch' && (inputs.matched_live || inputs.live_candidate != '')) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[voice-matched-live]')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.matched_live || inputs.live_candidate != '') }}
     runs-on: ubuntu-latest
     environment: acceptance
     timeout-minutes: 35
@@ -293,15 +293,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Check isolated matched provider configuration
-        if: ${{ (inputs.matched_live || github.event_name == 'push') }}
+      - name: Check isolated provider configuration
         env:
+          MATCHED_LIVE: ${{ inputs.matched_live && '1' || '0' }}
           ACCEPTANCE_DG: ${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}
           ACCEPTANCE_EL: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
           ACCEPTANCE_VOICE: ${{ inputs.live_candidate || vars.ACCEPTANCE_ELEVENLABS_VOICE_ID }}
         run: |
           test -n "$ACCEPTANCE_VOICE" || { echo "::error::ACCEPTANCE_ELEVENLABS_VOICE_ID is not configured in acceptance"; exit 1; }
-          test -n "$ACCEPTANCE_DG" || { echo "::error::ACCEPTANCE_DEEPGRAM_API_KEY is not configured in acceptance"; exit 1; }
+          if [[ "$MATCHED_LIVE" == 1 ]]; then
+            test -n "$ACCEPTANCE_DG" || { echo "::error::ACCEPTANCE_DEEPGRAM_API_KEY is not configured in acceptance"; exit 1; }
+          fi
           test -n "$ACCEPTANCE_EL" || { echo "::error::ACCEPTANCE_ELEVENLABS_API_KEY is not configured in acceptance"; exit 1; }
       - name: Install isolated harness dependencies
         run: |
@@ -314,9 +316,9 @@ jobs:
         env:
           CI: "true"
           VOICE_BROWSER_LIVE_PROVIDER: "1"
-          VOICE_MATCHED_LIVE: ${{ (inputs.matched_live || github.event_name == 'push') && '1' || '0' }}
-          VOICE_BROWSER_LIVE_FLUX: ${{ (inputs.matched_live || github.event_name == 'push') && '1' || '0' }}
-          DEEPGRAM_API_KEY: ${{ (inputs.matched_live || github.event_name == 'push') && secrets.ACCEPTANCE_DEEPGRAM_API_KEY || '' }}
+          VOICE_MATCHED_LIVE: ${{ inputs.matched_live && '1' || '0' }}
+          VOICE_BROWSER_LIVE_FLUX: ${{ inputs.matched_live && '1' || '0' }}
+          DEEPGRAM_API_KEY: ${{ inputs.matched_live && secrets.ACCEPTANCE_DEEPGRAM_API_KEY || '' }}
           VOICE_BROWSER_ACCEPTANCE_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
           VOICE_BROWSER_CANDIDATE_ID: ${{ inputs.live_candidate || vars.ACCEPTANCE_ELEVENLABS_VOICE_ID }}
           VOICE_BROWSER_MODEL: ${{ inputs.live_model || 'eleven_flash_v2_5' }}
