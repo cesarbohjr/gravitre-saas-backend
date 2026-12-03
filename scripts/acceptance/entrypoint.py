@@ -16,7 +16,11 @@ SUITES = {
         ("compiler", [sys.executable, "scripts/build-canonical-workflows.py", "--root", ".", "--check"], ".", None),
         ("compiler-tests", [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-p", "test_canonical_workflows.py"], ".", None),
         ("routing-tests", [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-p", "test_workflow_event_router.py"], ".", None),
-        ("lineage", ["tests/master_qa/test_joined_agent_play_approval_step_pg.py"], "backend", 14),
+        ("lineage", ["tests/master_qa/test_joined_agent_play_approval_step_pg.py", "--capture=tee-sys"], "backend", 14),
+        ("partial-step-outcomes", ["tests/master_qa/test_core_partial_play_outcome_pg.py"], "backend", 11),
+        ("scoped-reader", ["tests/db/test_nexus_exact_scope_state_reader_pg.py"], "backend", 1),
+        ("canonical-router-parity", ["tests/services/test_domain_intelligence_wave_ab.py::test_intelligence_router_remains_single_hot_path_orchestrator"], "backend", 1),
+        ("typed-spoken-parity", ["tests/services/test_phase3_one_brain_contract.py"], "backend", 1125),
         ("recovery", ["tests/services/test_dec011_real_postgres_wakeup.py"], "backend", 5),
     ],
     "voice": [
