@@ -214,7 +214,11 @@ def test_live_customer_owner_management_and_audit_isolation(live_environment):
     body = before.json()
     assert body["customer_org_id"] == a
     assert body["provider"] == {"id": provider, "name": "Disposable MSP provider"}
-    assert {"user_id": grantee, "role": "member"} in body["provider_members"]
+    # The disposable fixture has no public profile labels. Check the full
+    # projection so extra members or identity fields still fail this gate.
+    assert body["provider_members"] == [
+        {"user_id": grantee, "role": "member", "name": None, "email": None}
+    ]
     assert body["grants"] == [] and body["audit"] == []
 
     created = _grant(client, provider, a, grantee, owner_token)
