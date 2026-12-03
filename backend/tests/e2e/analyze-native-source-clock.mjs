@@ -54,7 +54,7 @@ export function analyzeNativeSourceClock(armFrame, bins, errors) {
     return reject('missing post-response observation window')
   }
   const ms = frames => frames * 1000 / rate
-  return {valid: true, markerFrame, firstReplacementFrame: firstReplacement,
+  return {valid: true, sampleRate: rate, markerFrame, firstReplacementFrame: firstReplacement,
     sourcePulseBins: sustained[0].bins, weakSourceSingletons: sourceRuns.length - 1,
     sourceToReplacementBusMs: ms(firstReplacement - markerFrame),
     residualOldBusMs: ms(Math.max(0, lastOld + width - markerFrame)),

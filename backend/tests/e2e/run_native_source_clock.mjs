@@ -1,6 +1,7 @@
 import { chromium } from 'playwright'
 import { writeFileSync } from 'node:fs'
 import { analyzeNativeSourceClock } from './analyze-native-source-clock.mjs'
+import { analyzeNativeLatencyStages } from './analyze-native-latency-stages.mjs'
 
 const browser = await chromium.launch({
   executablePath: process.env.GRAVITRE_CHROMIUM_PATH || undefined,
@@ -17,18 +18,19 @@ try {
         await page.goto('http://127.0.0.1:8797/')
         await page.waitForFunction(() => typeof window.runReference === 'function')
         const result = await page.evaluate(senderClear => window.runReference({
-          chunkMs: 10, targetMs: 0, senderClear, alignedSourceClock: true,
+          chunkMs: 10, targetMs: 0, senderClear, alignedSourceClock: true, latencyStages: true,
         }), senderClear)
-        const {nativeAlignedArm, nativeAlignedBins, nativeAlignedErrors, server, error, inbound, remoteTrack} = result
+        const {nativeAlignedArm, nativeAlignedBins, nativeAlignedErrors, server, error, inbound, remoteTrack, beforeSync, afterSync, interrupt, interruptPerfMs} = result
         const clock = analyzeNativeSourceClock(nativeAlignedArm, nativeAlignedBins, nativeAlignedErrors)
+        const stages = analyzeNativeLatencyStages({...result, clock})
         const markers = server.filter(x => x.boundary === 'marker_committed').map(x => x.marker)
         const nativeTraceValid = JSON.stringify(markers) === '[1,2]' &&
           server.some(x => x.boundary === 'track_interrupt_after_native') &&
           server.some(x => x.boundary === 'track_dequeue' && Math.abs(x.frequency - 1700) < 100) &&
           (!senderClear || server.some(x => x.boundary === 'track_clear' && x.depth === 0)) &&
           inbound.some(x => x.packetsReceived > 0) && remoteTrack?.readyState === 'live'
-        trials.push({repeat, senderClear, error, clock, nativeTraceValid, nativeAlignedArm,
-          nativeAlignedBins, nativeAlignedErrors, server, inbound, remoteTrack})
+        trials.push({repeat, senderClear, error, clock, stages, nativeTraceValid, nativeAlignedArm,
+          nativeAlignedBins, nativeAlignedErrors, server, inbound, remoteTrack, beforeSync, afterSync, interrupt, interruptPerfMs})
       } catch (e) { trials.push({repeat, senderClear, error: String(e)}) }
       finally { await page.close() }
     }
@@ -45,11 +47,12 @@ try {
       oldAfterReplacementTrials: rows.filter(x => x.oldAfterReplacement).length,
     }]
   }))
+  const stagesComplete = complete && trials.every(t => t.stages?.valid)
   writeFileSync('native-source-clock.json', JSON.stringify({
     sourceSha: process.env.GRAVITRE_TESTED_SHA || process.env.GITHUB_SHA || null,
     browserVersion: browser.version(), synthetic: true, promotionEligible: false,
     scope: 'synthetic oscillator into SDK WebRTC to browser WebAudio bus; not physical, provider, speech or packet attribution',
-    evidenceComplete: complete, repeats, summaries, trials,
+    evidenceComplete: complete, stagesComplete, repeats, summaries, trials,
   }, null, 2))
-  if (!complete) process.exitCode = 1
+  if (!stagesComplete) process.exitCode = 1
 } finally { await browser.close() }
