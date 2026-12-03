@@ -133,8 +133,11 @@ async def prove_core_receipt_to_scoped_planner(
     assert stored["connector_id"] == "local-conn" and stored["invoke_action"] == "hubspot.contacts.create"
     record_id = stored["result"]["data"]["id"]
     assert record_id == observation["verification"]["resource_id"] == observed_contact["id"]
-    from tests.master_qa.nexus_recorder_owner_proof import prove_recorder_ownership, run_guarded_fixture_writer
+    from tests.master_qa.nexus_recorder_owner_proof import (
+        prove_recorder_ownership, prove_step_route_identity, run_guarded_fixture_writer,
+    )
     owner_args = prove_recorder_ownership(pg, stored, original, run_id)
+    prove_step_route_identity(pg, owner_args)
     def unexpected_legacy_write(_client):
         raise AssertionError("fixture legacy recorder was invoked for a receipt-owned write")
     assert run_guarded_fixture_writer(pg, owner_args, "legacy", unexpected_legacy_write) == ("excluded", None)

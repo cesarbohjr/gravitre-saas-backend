@@ -57,3 +57,26 @@ decision replay must exclude it after backfill; only a later new decision may
 consume the verified update. Keep evaluator-only payoff labels out of planner
 inputs. This is a required negative-control design, not evidence of a current
 planner leak or an executed benchmark.
+
+### Resolve ownership from the persisted workflow step
+
+Core's terminal path projects persisted steps through `collect_connector_output_refs`
+before `_play_writes` generates legacy ACTIONED candidates. That projection is for
+display and evidence, and does not carry a step row ID or durable receipt ID. In the
+joined Agent → Play approval regression, the same CRM record and action appear in
+two projected refs from distinct steps of one run. Only the first initially has an
+authoritative link. The fixture never borrows that link for the second write.
+After seeding a second distinct sealed receipt in the synthetic case, the
+read-only proof resolves receipt-owned and legacy-owned writes separately by
+tenant, exact active environment ID/name, run, persisted step row, sealed write
+key and dispatch generation. Wrong scope or missing exact identity returns no
+resolution. Revocation preserves ownership, defers the receipt recorder, and does
+not give the legacy recorder permission to fall back or block its independently
+owned neighboring write.
+
+This covers the real terminal projection and SQL rows in an offline exercise.
+It does not change the active terminal fanout or publish a product migration.
+The integration must resolve inside the route's transaction from Core's persisted
+steps, never from user metadata. Define an explicit defer outcome for missing or
+ambiguous attribution on receipt-owned paths, and prove historical/default-off
+legacy parity separately before wiring the guard into the active writer.

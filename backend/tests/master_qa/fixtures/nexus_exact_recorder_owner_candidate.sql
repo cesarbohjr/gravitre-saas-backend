@@ -93,3 +93,28 @@ REVOKE ALL ON FUNCTION public.qa_pin_actioned_recorder(uuid,uuid,uuid,uuid,text,
   FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.qa_guard_actioned_recorder(uuid,uuid,text,uuid,uuid,uuid,text)
   FROM PUBLIC, anon, authenticated, service_role;
+
+-- Resolve from the persisted step row, not from the terminal summary's
+-- provider/record aliases. Ownership is distinct from eligibility to record.
+CREATE FUNCTION public.qa_resolve_step_actioned_owner(
+  p_org uuid, p_environment_id uuid, p_environment text, p_run uuid, p_step uuid
+) RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $$
+  SELECT jsonb_build_object('receipt_id',w.id,'owner',l.qa_actioned_recorder)
+  FROM public.core_governed_decision_links l
+  JOIN public.environments e ON e.id=l.environment_id AND e.org_id=l.org_id
+    AND e.name COLLATE "C"=l.environment AND e.is_active
+  JOIN public.workflow_runs r ON r.id=l.run_id AND r.org_id=l.org_id
+    AND r.environment COLLATE "C"=l.environment AND r.workflow_id=l.workflow_id
+    AND r.workflow_version_id=l.workflow_version_id AND r.run_hash=l.run_hash
+  JOIN public.workflow_steps s ON s.id=l.step_row_id AND s.run_id=r.id AND s.org_id=l.org_id
+    AND s.step_id COLLATE "C"=l.step_key AND s.step_type='invoke_tool'
+  JOIN public.write_invoke_idempotency w ON w.id=l.receipt_id AND w.org_id=l.org_id
+    AND w.authority_run_id=l.run_id AND w.idempotency_key COLLATE "C"=l.write_key
+    AND w.invoke_action COLLATE "C"=l.action_key AND w.dispatch_claim_generation=l.dispatched_generation
+    AND w.claim_generation=l.dispatched_generation AND w.dispatch_committed_at IS NOT NULL
+  WHERE auth.role()='service_role' AND l.org_id=p_org AND l.environment_id=p_environment_id
+    AND l.environment=p_environment AND l.run_id=p_run AND l.step_row_id=p_step
+    AND l.qa_actioned_recorder IS NOT NULL
+$$;
+REVOKE ALL ON FUNCTION public.qa_resolve_step_actioned_owner(uuid,uuid,text,uuid,uuid)
+  FROM PUBLIC, anon, authenticated, service_role;
