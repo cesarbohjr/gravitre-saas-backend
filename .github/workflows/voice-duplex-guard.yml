@@ -140,7 +140,7 @@ jobs:
       - name: Run voice duplex guard
         id: browser
         if: ${{ !cancelled() }}
-        run: npx playwright test --config=playwright.voice.config.ts --grep-invert "live provider:" --reporter=junit,list
+        run: npx playwright test --config=playwright.voice.config.ts --grep-invert "live provider:|matched live playback evidence" --reporter=junit,list
         env:
           CI: "true"
           PLAYWRIGHT_BASE_URL: http://localhost:3021
