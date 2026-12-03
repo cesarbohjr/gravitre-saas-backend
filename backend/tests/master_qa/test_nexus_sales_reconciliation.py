@@ -5,8 +5,9 @@ import pytest
 from tests.master_qa.nexus_sales_benchmark import ARMS, PairedScore, Usage
 from tests.master_qa.nexus_sales_evidence import EvaluationScope
 from tests.master_qa.nexus_sales_reconciliation import (
-    FrozenCohort, Invocation, MeterEntry, Trace, assemble_blind_run, canonical_digest,
+    FrozenCohort, Invocation, LatencySummary, MeterEntry, Trace, assemble_blind_run, canonical_digest,
     cases_digest, committed_blind_digest, compare_frozen_run, labels_digest, score_frozen_run,
+    summarize_frozen_latency,
 )
 from tests.master_qa.test_nexus_sales_benchmark import CASE, CUTOFF, LABELS, LATER, VERIFIERS
 
@@ -164,3 +165,46 @@ def test_opaque_arms_are_stable_within_manifest_and_distinct_for_new_scope():
 def test_scope_derivation_does_not_accept_a_short_blinding_secret():
     with pytest.raises(ValueError, match="blinding key"):
         _assemble(blind_key=b"short")
+
+
+TIMED_TRACES = tuple(replace(t, elapsed_ns=(5 + i) * 1_000_000) for i, t in enumerate(TRACES))
+
+
+def _timing(**kwargs):
+    defaults = dict(approved_manifest_digest=APPROVED, observed_source_sha=PLAN.source_sha,
+                    observed_runner_sha256=PLAN.runner_sha256, traces=TIMED_TRACES,
+                    meter_entries=ENTRIES, blind_key=b"fixture-key-not-secret")
+    return summarize_frozen_latency(PLAN, CASES, **(defaults | kwargs))
+
+
+def test_whole_arm_latency_uses_opaque_ids_and_preserves_zero_call_arm():
+    _, reveal = _assemble()
+    report = _timing(traces=TIMED_TRACES[::-1])
+    assert set(report) == set(reveal)
+    for opaque, result in report.items():
+        ms = sorted(t.elapsed_ns for t in TIMED_TRACES if t.invocation.arm == reveal[opaque])
+        assert result == LatencySummary(2, ms[0], ms[1], ms[1])
+    assert all(t.observed_attempt_ids == () for t in TIMED_TRACES if t.invocation.arm == "current-nexus")
+
+
+@pytest.mark.parametrize("value", [None, 0, -1, True, 1.0])
+def test_whole_arm_latency_refuses_missing_or_invalid_observation(value):
+    traces = (*TIMED_TRACES[:-1], replace(TIMED_TRACES[-1], elapsed_ns=value))
+    with pytest.raises(ValueError, match="timing is incomplete"):
+        _timing(traces=traces)
+
+
+@pytest.mark.parametrize("defect", ["case", "budget", "wrong-environment", "missing-meter"])
+def test_latency_cannot_report_an_unmatched_or_unverified_cohort(defect):
+    traces, entries = TIMED_TRACES, ENTRIES
+    if defect == "case":
+        traces = traces[:-1]
+    elif defect == "wrong-environment":
+        inv = replace(traces[0].invocation, scope=replace(PLAN.scope, environment_id="same-name-new-id"))
+        traces = (replace(traces[0], invocation=inv), *traces[1:])
+    elif defect == "budget":
+        entries = (replace(entries[0], cost_micros=99), *entries[1:])
+    else:
+        entries = entries[:-1]
+    with pytest.raises(ValueError):
+        _timing(traces=traces, meter_entries=entries)

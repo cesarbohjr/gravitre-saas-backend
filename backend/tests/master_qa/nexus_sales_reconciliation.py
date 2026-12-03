@@ -49,6 +49,8 @@ class Trace:
     arm_pin: str
     observed_attempt_ids: tuple[str, ...]
     complete: bool
+    # Whole recommendation elapsed time from the independent monotonic observer.
+    elapsed_ns: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +138,51 @@ def reconcile_meter(plan: FrozenCohort, cases: tuple[Case, ...], pins: dict[str,
     return totals
 
 
+@dataclass(frozen=True, slots=True)
+class LatencySummary:
+    count: int
+    p50_ns: int
+    p95_ns: int
+    p99_ns: int
+
+
+def _cohort_blind_key(blind_key: bytes, approved_manifest_digest: str) -> bytes:
+    if type(blind_key) is not bytes or len(blind_key) < 16:
+        raise ValueError("missing blinding key")
+    return digest(blind_key, b"nexus-reviewed-holdout-v1:" + bytes.fromhex(approved_manifest_digest), sha256)
+
+
+def summarize_frozen_latency(
+    plan: FrozenCohort, cases: tuple[Case, ...], *, approved_manifest_digest: str,
+    observed_source_sha: str, observed_runner_sha256: str,
+    traces: tuple[Trace, ...], meter_entries: tuple[MeterEntry, ...], blind_key: bytes,
+) -> dict[str, LatencySummary]:
+    """Summarize full-arm elapsed time only for a complete, independently metered cohort."""
+    pins = verify_frozen_cohort(plan, cases, approved_manifest_digest=approved_manifest_digest,
+                                observed_source_sha=observed_source_sha,
+                                observed_runner_sha256=observed_runner_sha256)
+    reconcile_meter(plan, cases, pins, traces, meter_entries)
+    cohort_key = _cohort_blind_key(blind_key, approved_manifest_digest)
+    arms: dict[str, list[int]] = {arm: [] for arm in ARMS}
+    for trace in traces:
+        n = trace.elapsed_ns
+        if type(n) is not int or n <= 0:
+            raise ValueError("whole-arm timing is incomplete or invalid")
+        arms[trace.invocation.arm].append(n)
+
+    result = {}
+    for arm, samples in arms.items():
+        opaque = digest(cohort_key, arm.encode(), sha256).hex()
+        samples.sort()
+        count = len(samples)
+        if not count or count != len(cases):
+            raise ValueError("timing must cover the exact matched cohort")
+        # Nearest rank: leave units integer and never interpolate unobserved timings.
+        ranks = [(p * count + 99) // 100 - 1 for p in (50, 95, 99)]
+        result[opaque] = LatencySummary(count, *(samples[i] for i in ranks))
+    return result
+
+
 def assemble_blind_run(
     plan: FrozenCohort, cases: tuple[Case, ...], *, approved_manifest_digest: str,
     observed_source_sha: str, observed_runner_sha256: str,
@@ -145,9 +192,7 @@ def assemble_blind_run(
     """Assemble a matched run from independent trace/meter artifacts and frozen answers."""
     pins = verify_frozen_cohort(plan, cases, approved_manifest_digest=approved_manifest_digest,
                                 observed_source_sha=observed_source_sha, observed_runner_sha256=observed_runner_sha256)
-    if type(blind_key) is not bytes or len(blind_key) < 16:
-        raise ValueError("missing blinding key")
-    cohort_key = digest(blind_key, b"nexus-reviewed-holdout-v1:" + bytes.fromhex(approved_manifest_digest), sha256)
+    cohort_key = _cohort_blind_key(blind_key, approved_manifest_digest)
     totals = reconcile_meter(plan, cases, pins, traces, meter_entries)
     if set(answers) != set(totals):
         raise ValueError("answers must cover the exact metered cohort")

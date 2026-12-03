@@ -267,3 +267,14 @@ also scopes the opaque arm IDs, so they cannot be linked across distinct
 approved environments by comparing IDs. Only the internal offline evaluator
 changes. Real outcome consent, independent meter receipts and the quality,
 latency and reliability thresholds still need separate verified evidence.
+
+### Whole-arm timing coverage
+
+The offline report can now calculate nearest-rank p50, p95 and p99 in
+nanoseconds from a trusted observer's whole-recommendation elapsed times.
+It uses the same opaque arm IDs as the reviewed score and requires complete
+exact-scope traces and independently matched budget receipts. Zero-call arms
+must still be timed. Missing, invalid or cross-scope time evidence cannot
+improve a percentile by dropping cases. Fixture elapsed times do not set or
+satisfy latency limits. Real measurement must cover the full recommendation
+path including waits and retries, with a preregistered sample minimum.
