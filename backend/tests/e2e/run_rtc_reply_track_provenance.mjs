@@ -50,27 +50,39 @@ try {
         const elements = []
         const clockFloor = ctx.createConstantSource()
         clockFloor.offset.value = 0
+        let startFrame = null, traceError = null, truncated = false
         function checkTrace() {
           const invalid = buffers.flatMap((rows, tap) => rows.flatMap((row, idx) =>
-            row.sampleRate !== 48000 || row.endFrameExclusive-row.startFrame !== 480 ||
-              idx > 0 && row.startFrame !== rows[idx-1].endFrameExclusive
-              ? [{tap,idx,start:row.startFrame,priorEnd:rows[idx-1]?.endFrameExclusive}] : []))
-          if (invalid.length || buffers.some(rows=>rows.length===800))
-            throw Error('Incomplete audio-clock trace: '+JSON.stringify(invalid.slice(0,5)))
+            row.sampleRate !== 48000 || row.startFrame !== startFrame + idx * 480 ||
+              row.endFrameExclusive - row.startFrame !== 480
+              ? [{tap,idx,start:row.startFrame,expected:startFrame + idx * 480}] : []))
+          if (traceError || invalid.length || truncated || buffers.some(rows=>!rows.length))
+            throw Error('Incomplete audio-clock trace: '+JSON.stringify({traceError,invalid:invalid.slice(0,5),truncated}))
         }
-        function tap(node) {
-          const meter = new AudioWorkletNode(ctx, 'reference-measurement')
-          const rows = []
-          meter.port.onmessage = e => { if (rows.length < 800) rows.push(e.data) }
+        function armTaps(nodes) {
+          // Arm ahead on the same AudioContext clock, not independent port
+          // delivery or render callbacks. The 150ms setup lead is NOT latency.
+          startFrame = Math.ceil((ctx.currentTime + .150) * ctx.sampleRate / 480) * 480
+          const meter = new AudioWorkletNode(ctx, 'reference-aligned-measurement', {
+            numberOfInputs: nodes.length, numberOfOutputs: 1, outputChannelCount: [1],
+            channelCount: 1, channelCountMode: 'explicit', processorOptions: {startFrame,taps:nodes.length},
+          })
+          buffers.push(...nodes.map(()=>[]))
+          meter.port.onmessage = ({data}) => {
+            if (data.type === 'clock-error') { traceError = data; return }
+            if (data.type !== 'aligned-bin' || data.rows?.length !== buffers.length) {
+              traceError = {reason:'malformed aligned row'}; return
+            }
+            if (buffers[0].length >= 800) { truncated=true; return }
+            data.rows.forEach((row,i)=>buffers[i].push(row))
+          }
           const discard = ctx.createGain()
           discard.gain.value = 0
-          // Keep the passive meter input clocked even when an upstream RTC
-          // track produces no channel. Missing media stays zero; actual skipped
-          // render frames still fail checkTrace. The bus is not modified.
-          clockFloor.connect(meter)
-          node.connect(meter).connect(discard).connect(ctx.destination)
-          buffers.push(rows)
-          return rows
+          // The zero floor keeps passive inputs clocked; the measured bus and
+          // its routing aren't modified. Missing render frames still fail.
+          nodes.forEach((node,i)=>{ clockFloor.connect(meter,0,i); node.connect(meter,0,i) })
+          meter.connect(discard).connect(ctx.destination)
+          return buffers
         }
         const tone = (hz, dest, value) => {
           const osc = ctx.createOscillator(), g = ctx.createGain()
@@ -132,8 +144,8 @@ try {
           if (new Set(routes.map(r=>r.trackId)).size !== routes.length) throw Error('Unbound track cardinality')
           // Do not start measuring the bus during ICE negotiation. Attach
           // all passive meters to the completed graph in the same JS turn.
-          const output = tap(bus)
-          for (const r of routes) r.witness = tap(r.input)
+          const [output,...witnesses] = armTaps([bus,...routes.map(r=>r.input)])
+          routes.forEach((r,i)=>{ r.witness = witnesses[i] })
           routes[0].route.gain.value = 1
           stage='baseline'
           const qualifiesOld = w => w.oldEnergy>.015 && w.oldEnergy>2*w.newEnergy
@@ -147,6 +159,7 @@ try {
             const received = routes[0].witness.filter(qualifiesOld).length
             if (received<20) throw Error('No witnessed first tone')
             return {split,baselinePassed:true,oldBusBins:observed,oldWitnessBins:received,
+              startFrame, firstFrames:buffers.map(rows=>rows[0].startFrame),
               measuredBins:buffers.map(rows=>rows.length)}
           }
           stage='cut'
@@ -184,7 +197,7 @@ try {
             maxSecondGapMs:Math.max(0,...replacement.slice(1).map((w,i)=>(w.startFrame-replacement[i].endFrameExclusive)/48)),
             routes:routes.map(({mid,trackId,witness})=>({mid,trackId,witness})),outbound,inbound,output}
         } catch(error) {
-          return {split,error:String(error),stage,rows:buffers.map(x=>x.length),
+          return {split,error:String(error),stage,startFrame,traceError,rows:buffers.map(x=>x.length),
             peaks:buffers.map(x=>({old:Math.max(0,...x.map(w=>w.oldEnergy)),rms:Math.max(0,...x.map(w=>w.rms))})),
             inbound:await stats(sink).catch(()=>[]),outbound:await stats(src).catch(()=>[]),
             media:elements.map(x=>({paused:x.paused,muted:x.muted,readyState:x.readyState}))}

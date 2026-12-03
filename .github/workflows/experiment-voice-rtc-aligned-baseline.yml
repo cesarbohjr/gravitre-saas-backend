@@ -1,0 +1,36 @@
+name: Voice two-arm aligned playback baseline
+on:
+  push:
+    branches: [experiment/voice-rtc-aligned-baseline-20261203]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify the exact baseline source
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Preserve the strict capture-clock contract
+        run: node --test backend/tests/e2e/test-reference-aligned-measurement.mjs
+      - name: Install repository-pinned Chromium
+        run: |
+          npm --prefix backend/tests/e2e ci
+          backend/tests/e2e/node_modules/.bin/playwright install --with-deps chromium
+      - name: Run only the shared-track and split-track baseline
+        env:
+          RTC_BASELINE_ONLY: '1'
+        run: node backend/tests/e2e/run_rtc_reply_track_provenance.mjs rtc-reply-track-baseline.json
+      - name: Preserve baseline evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtc-aligned-baseline-${{ github.sha }}-${{ github.run_attempt }}
+          path: rtc-reply-track-baseline.json
+          if-no-files-found: error
