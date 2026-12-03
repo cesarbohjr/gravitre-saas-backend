@@ -34,17 +34,17 @@ def run(db, fn, *args):
 
 
 def apply(db, env, evidence="verified:1", polarity="positive", org=ORG,
-          segment="sales:objective_review", strategy="llm:fast"):
-    return json.loads(run(db, "apply_preference", org, env, segment, strategy, evidence, polarity))
+          segment="sales:objective_review", strategy="llm:fast", consumer="model-selector", policy="v2"):
+    return json.loads(run(db, "apply_preference", org, env, consumer, policy, segment, strategy, evidence, polarity))
 
 
-def read(db, env, org=ORG, segment="sales:objective_review", strategy="llm:fast"):
-    raw = run(db, "read_preference", org, env, segment, strategy)
+def read(db, env, org=ORG, segment="sales:objective_review", strategy="llm:fast", consumer="model-selector", policy="v2"):
+    raw = run(db, "read_preference", org, env, consumer, policy, segment, strategy)
     return json.loads(raw) if raw else None
 
 
-def rollback(db, env, hid, expected="1", org=ORG, segment="sales:objective_review", strategy="llm:fast"):
-    return run(db, "rollback_preference", org, env, segment, strategy, hid, expected)
+def rollback(db, env, hid, expected="1", org=ORG, segment="sales:objective_review", strategy="llm:fast", consumer="model-selector", policy="v2"):
+    return run(db, "rollback_preference", org, env, consumer, policy, segment, strategy, hid, expected)
 
 
 def test_same_tenant_two_environments_keep_independent_weights_and_dedup(database):
@@ -112,6 +112,21 @@ def test_only_scoped_service_functions_are_available(database):
         assert attempted.returncode != 0 and "permission denied" in attempted.stderr
     for role in ("anon", "authenticated"):
         attempted = database.psql(
-            f"SET ROLE {role}; SELECT scope_proof.read_preference('{ORG}','sandbox','sales','llm:fast');", check=False
+            f"SET ROLE {role}; SELECT scope_proof.read_preference('{ORG}','sandbox','model-selector','v2','sales','llm:fast');", check=False
         )
         assert attempted.returncode != 0 and "permission denied" in attempted.stderr
+
+def test_consumer_and_policy_are_exact_and_replay_does_not_switch_them(database):
+    a = apply(database, "sandbox")
+    assert read(database, "sandbox", consumer="route-selector") is None
+    assert read(database, "sandbox", policy="v3") is None
+    assert apply(database, "sandbox", consumer="route-selector") == {"status": "conflict"}
+    assert apply(database, "sandbox", policy="v3") == {"status": "conflict"}
+    assert rollback(database, "sandbox", a["history_id"], consumer="route-selector") == "not_found"
+    assert rollback(database, "sandbox", a["history_id"], policy="v3") == "not_found"
+    other = apply(database, "sandbox", evidence="verified:2", policy="v3", polarity="negative")
+    assert other["status"] == "applied"
+    assert read(database, "sandbox", policy="v3") == {"version": 1, "weight": 0.95}
+    assert read(database, "sandbox") == {"version": 1, "weight": 1.05}
+    with pytest.raises(subprocess.CalledProcessError, match="non-zero exit status"):
+        read(database, "sandbox", consumer="")
