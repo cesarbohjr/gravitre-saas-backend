@@ -185,3 +185,15 @@ def test_committed_dispatch_negative_readback_cannot_unlock_retry(provider_appli
         assert result.state == "unknown"
         assert result.detail == "committed_dispatch_non_delivery_unproven"
         ctx.client.rpc.assert_not_called()
+
+
+def test_recovery_refuses_a_changed_bound_run_before_readback():
+    ctx = _ctx()
+    ctx.run_id = "expected-run"
+    row = ctx.client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data[0]
+    row["authority_run_id"] = "other-run"
+    with patch("app.services.write_recovery_service.reconcile_uncertain_write") as readback:
+        result = _recover(ctx)
+    assert (result.state, result.detail) == ("rejected", "recovery_run_identity_mismatch")
+    readback.assert_not_called()
+    ctx.client.rpc.assert_not_called()
