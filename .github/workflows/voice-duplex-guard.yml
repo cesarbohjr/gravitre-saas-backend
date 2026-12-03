@@ -38,6 +38,10 @@ on:
     - cron: "0 7 * * *" # Daily 07:00 UTC
   workflow_dispatch:
     inputs:
+      matched_live:
+        description: "Compare native RTP egress and fixed Gravitre PCM on the isolated live stack"
+        type: boolean
+        default: false
       live_candidate:
         description: "Optional isolated ElevenLabs candidate ID (blank = synthetic only)"
         type: string
@@ -289,6 +293,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Check isolated matched provider configuration
+        if: ${{ inputs.matched_live }}
+        env:
+          ACCEPTANCE_DG: ${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}
+          ACCEPTANCE_EL: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
+        run: |
+          test -n "$ACCEPTANCE_DG" || { echo "::error::ACCEPTANCE_DEEPGRAM_API_KEY is not configured in acceptance"; exit 1; }
+          test -n "$ACCEPTANCE_EL" || { echo "::error::ACCEPTANCE_ELEVENLABS_API_KEY is not configured in acceptance"; exit 1; }
       - name: Install isolated harness dependencies
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
@@ -300,6 +312,9 @@ jobs:
         env:
           CI: "true"
           VOICE_BROWSER_LIVE_PROVIDER: "1"
+          VOICE_MATCHED_LIVE: ${{ inputs.matched_live && '1' || '0' }}
+          VOICE_BROWSER_LIVE_FLUX: ${{ inputs.matched_live && '1' || '0' }}
+          DEEPGRAM_API_KEY: ${{ inputs.matched_live && secrets.ACCEPTANCE_DEEPGRAM_API_KEY || '' }}
           VOICE_BROWSER_ACCEPTANCE_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
           VOICE_BROWSER_CANDIDATE_ID: ${{ inputs.live_candidate }}
           VOICE_BROWSER_MODEL: ${{ inputs.live_model }}
@@ -311,7 +326,16 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: https://test.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: anon-test
         run: |
-          npx playwright test --config=playwright.voice.config.ts --grep "live provider: browser PCM"
+          if [[ "$VOICE_MATCHED_LIVE" == 1 ]]; then
+            fixtures="$RUNNER_TEMP/matched-voice-fixtures"
+            bash backend/tests/e2e/generate_matched_voice_fixtures.sh "$fixtures"
+            export VOICE_MATCHED_OLD_WAV="$fixtures/old.wav" VOICE_MATCHED_NEXT_WAV="$fixtures/next.wav"
+            export VOICE_MATCHED_FLUX_MODEL=flux-general-en
+            export VOICE_MATCHED_PIPECAT_VERSION="$(python -c 'from importlib.metadata import version; print(version("pipecat-ai"))')"
+            npx playwright test --config=playwright.voice.config.ts --grep "matched live playback evidence"
+          else
+            npx playwright test --config=playwright.voice.config.ts --grep "live provider: browser PCM"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
