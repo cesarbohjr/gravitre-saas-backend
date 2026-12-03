@@ -27,6 +27,7 @@ from app.workflows.constants import (
     AUDIT_ACTION_EXECUTE_STEP_COMPLETED,
     AUDIT_ACTION_EXECUTE_STEP_FAILED,
     RESOURCE_TYPE_WORKFLOW_RUN,
+    RUN_TYPE_EXECUTE,
 )
 from app.workflows.schema import compute_run_hash, validate_definition, validate_parameters
 from app.core.safe_dict import safe_normalize_stored_dict
@@ -38,6 +39,37 @@ def get_supabase_client(settings: Settings) -> Client:
     from app.core.db import shared_service_client
 
     return shared_service_client(settings, create_client)
+
+
+def read_observed_completed_steps(
+    client: Any, org_id: str, *, since: str, limit: int,
+) -> list[dict[str, Any]]:
+    """Bound completed steps to same-tenant canonical executions before sampling."""
+    if not org_id:
+        return []
+    result = (
+        client.table("workflow_steps")
+        .select("org_id, run_id, step_id, step_name, step_type, status, started_at, completed_at, "
+                "run:workflow_runs!inner(id,org_id,run_type)")
+        .eq("org_id", org_id)
+        .eq("run.org_id", org_id)
+        .eq("run.run_type", RUN_TYPE_EXECUTE)
+        .gte("created_at", since)
+        .eq("status", "completed")
+        .limit(limit)
+        .execute()
+    )
+    rows = []
+    for row in result.data or []:
+        parent = row.get("run") if isinstance(row, dict) else None
+        if (
+            isinstance(parent, dict) and row.get("run_id")
+            and parent.get("id") == row["run_id"]
+            and row.get("org_id") == parent.get("org_id") == org_id
+            and parent.get("run_type") == RUN_TYPE_EXECUTE
+        ):
+            rows.append(row)
+    return rows
 
 
 def get_workflow_def(client: Client, org_id: str, workflow_id: str) -> dict | None:

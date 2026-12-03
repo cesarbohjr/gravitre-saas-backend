@@ -12,7 +12,7 @@ from app.ml.source_reliability import MIN_OUTCOMES_FOR_SCORING, compute_source_r
 from app.services.answer_explanation import generate_suggestion_explanation
 from app.services.outcome_attribution_service import MIN_SAMPLE_SIZE, get_outcome_attribution_service
 from app.workflows.audit import write_audit_event
-from app.workflows.repository import get_supabase_client
+from app.workflows.repository import get_supabase_client, read_observed_completed_steps
 from app.core.safe_dict import safe_normalize_stored_dict
 
 logger = get_logger(__name__)
@@ -138,17 +138,7 @@ class OptimizationSuggestionService:
     async def _detect_slow_steps(self, org_id: str) -> list[dict[str, Any]]:
         client = self._client()
         since = (self._now() - timedelta(days=30)).isoformat()
-        steps = (
-            client.table("workflow_steps")
-            .select("run_id, step_id, step_name, step_type, started_at, completed_at")
-            .eq("org_id", org_id)
-            .gte("created_at", since)
-            .eq("status", "completed")
-            .limit(2000)
-            .execute()
-            .data
-            or []
-        )
+        steps = read_observed_completed_steps(client, org_id, since=since, limit=2000)
         durations_by_name: dict[str, list[float]] = {}
         for row in steps:
             started = row.get("started_at")

@@ -70,3 +70,53 @@ async def test_bottleneck_recommendations_use_only_actual_same_tenant_steps(exec
         assert insert.await_args.kwargs["evidence"]["avg_duration_ms"] == 2000.0
     else:
         insert.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_slow_step_and_sequence_advice_exclude_simulation_steps():
+    rows = []
+    for org, kind, label in [
+        ("org-a", "digital_twin", "simulated"),
+        ("org-b", "execute", "foreign"),
+        ("org-a", "execute", "actual"),
+    ]:
+        for run_num in range(24):
+            run_id = f"{label}-{run_num}"
+            for number, display in [(1, f"{label} scan"), (2, f"{label} save")]:
+                duration = 1 if run_num < 16 or number == 2 else 4
+                rows.append(dict(
+                    org_id="org-a", run_id=run_id, step_id=str(number), step_name=display,
+                    step_type="tool", status="completed", started_at="2026-12-02T00:00:00Z",
+                    completed_at=f"2026-12-02T00:00:0{duration}Z",
+                    run=dict(id=run_id, org_id=org, run_type=kind),
+                ))
+    requests = []
+
+    def respond(request):
+        assert request.url.path == "/workflow_steps"
+        q = request.url.params
+        requests.append(q)
+        selected = [
+            row for row in rows
+            if (not q.get("run.run_type") or row["run"]["run_type"] == "execute")
+            and (not q.get("run.org_id") or row["run"]["org_id"] == "org-a")
+        ]
+        return httpx.Response(200, json=selected[:int(q["limit"])])
+
+    settings = SimpleNamespace()
+    mining = ProcessMiningService(settings)
+    service = OptimizationSuggestionService(settings)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        with (
+            SyncPostgrestClient("http://process-fixture.test", http_client=http) as db,
+            patch.object(mining, "_client", return_value=db),
+            patch.object(service, "_client", return_value=db),
+            patch("app.services.process_mining_service.collect_workflow_run_features", return_value=[]),
+            patch.object(service, "_insert_suggestion", AsyncMock(return_value={})) as insert,
+        ):
+            patterns = await mining.discover_workflow_patterns("org-a")
+            await service._detect_slow_steps("org-a")
+    assert patterns["patterns"] == [{"sequence": "actual scan → actual save", "occurrences": 24}]
+    insert.assert_awaited_once()
+    assert insert.await_args.kwargs["target_entity_id"] == "actual scan"
+    assert all(q["run.run_type"] == "eq.execute" and q["run.org_id"] == "eq.org-a" for q in requests)

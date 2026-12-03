@@ -8,8 +8,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.ml.feature_extraction import collect_workflow_run_features
-from app.workflows.constants import RUN_TYPE_EXECUTE
-from app.workflows.repository import get_supabase_client
+from app.workflows.repository import get_supabase_client, read_observed_completed_steps
 
 CONFORMANCE_NOTE = "Conformance compares observed workflow sequences to declared process inventory."
 SCOPE_NOTE = (
@@ -39,17 +38,7 @@ class ProcessMiningService:
     ) -> dict[str, Any]:
         client = self._client()
         since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
-        steps = (
-            client.table("workflow_steps")
-            .select("run_id, step_name, step_type, status, started_at, completed_at")
-            .eq("org_id", org_id)
-            .gte("created_at", since)
-            .eq("status", "completed")
-            .limit(3000)
-            .execute()
-            .data
-            or []
-        )
+        steps = read_observed_completed_steps(client, org_id, since=since, limit=3000)
         sequences: dict[str, list[str]] = defaultdict(list)
         for row in steps:
             run_id = str(row.get("run_id") or "")
@@ -248,30 +237,9 @@ class ProcessMiningService:
             return {"status": "ok", "advisory_only": True, "bottlenecks": []}
         client = self._client()
         since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-        steps = (
-            client.table("workflow_steps")
-            .select("org_id, run_id, step_name, step_type, started_at, completed_at, "
-                    "run:workflow_runs!inner(id,org_id,run_type)")
-            .eq("org_id", org_id)
-            .eq("run.org_id", org_id)
-            .eq("run.run_type", RUN_TYPE_EXECUTE)
-            .gte("created_at", since)
-            .eq("status", "completed")
-            .limit(3000)
-            .execute()
-            .data
-            or []
-        )
+        steps = read_observed_completed_steps(client, org_id, since=since, limit=3000)
         durations: dict[str, list[float]] = defaultdict(list)
         for row in steps:
-            parent = row.get("run") if isinstance(row, dict) else None
-            if (
-                not isinstance(parent, dict) or not row.get("run_id")
-                or parent.get("id") != row["run_id"]
-                or row.get("org_id") != org_id or parent.get("org_id") != org_id
-                or parent.get("run_type") != RUN_TYPE_EXECUTE
-            ):
-                continue
             started = row.get("started_at")
             completed = row.get("completed_at")
             if not started or not completed:
