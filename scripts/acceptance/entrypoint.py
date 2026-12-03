@@ -17,6 +17,9 @@ SUITES = {
         ("compiler-tests", [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-p", "test_canonical_workflows.py"], ".", None),
         ("routing-tests", [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-p", "test_workflow_event_router.py"], ".", None),
         ("lineage", ["tests/master_qa/test_joined_agent_play_approval_step_pg.py"], "backend", 14),
+        ("combined-recovery", ["tests/services/test_write_recovery_scheduler_scope.py", "tests/services/test_write_recovery_worker.py", "tests/services/test_write_recovery_service.py", "tests/services/test_outcome_ownership_write_safety.py", "tests/services/test_outcome_ownership_connector_reconcile.py"], "backend", 74),
+        ("write-leases", ["tests/db/test_write_recovery_leases_pg.py"], "backend", 8),
+        ("write-dispatch", ["tests/db/test_autonomous_full_dispatcher_pg.py"], "backend", 4),
         ("recovery", ["tests/services/test_dec011_real_postgres_wakeup.py"], "backend", 5),
     ],
     "voice": [
@@ -54,7 +57,7 @@ def execute(name, args, cwd, expected):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("suite", choices=SUITES)
+    parser.add_argument("suite", choices=(*SUITES, "integrated"))
     parser.add_argument("--source-sha", required=True)
     args = parser.parse_args()
     if not __import__("re").fullmatch("[0-9a-f]{40}", args.source_sha):
@@ -72,8 +75,11 @@ def main():
     subprocess.run(["/usr/lib/postgresql/15/bin/createdb", "-h", "127.0.0.1", "-p", "55432", "-U", "postgres", "dec011"], check=True)
     subprocess.run(["redis-server", "--bind", "127.0.0.1", "--port", "56379", "--save", "", "--appendonly", "no", "--daemonize", "yes"], check=True)
     os.environ.update(DEC011_TEST_POSTGRES_DSN="postgresql://postgres@127.0.0.1:55432/dec011", DEC011_TEST_REDIS_URL="redis://127.0.0.1:56379/0")
-    records = [execute(*spec) for spec in SUITES[args.suite]]
+    tracks = list(SUITES) if args.suite == "integrated" else [args.suite]
+    records = [execute(*spec) for track in tracks for spec in SUITES[track]]
     report = {"source_sha": args.source_sha, "suite": args.suite, "scope": "offline synthetic and disposable PostgreSQL/Redis; not live certification", "passed": all(x["passed"] for x in records), "checks": records}
+    if args.suite == "integrated":
+        report["tracks"] = tracks
     (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     return 0 if report["passed"] else 1
 
