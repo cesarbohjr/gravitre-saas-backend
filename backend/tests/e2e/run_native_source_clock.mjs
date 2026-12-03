@@ -22,7 +22,7 @@ try {
           chunkMs: 10, targetMs: 0, senderClear: splitTrial || arm, splitReply: splitTrial && arm,
           alignedSourceClock: true, latencyStages: true,
         }), {arm:senderClear,splitTrial})
-        const {nativeAlignedArm, nativeAlignedBins, nativeAlignedErrors, server, error, inbound, remoteTrack, beforeSync, afterSync, interrupt, interruptPerfMs, splitActive, splitError} = result
+        const {nativeAlignedArm, nativeAlignedBins, nativeAlignedErrors, server, error, inbound, remoteTrack, beforeSync, afterSync, interrupt, interruptPerfMs, splitActive, splitError, config, replacementInbound} = result
         const clock = analyzeNativeSourceClock(nativeAlignedArm, nativeAlignedBins, nativeAlignedErrors)
         const stages = analyzeNativeLatencyStages({...result, clock})
         const markers = server.filter(x => x.boundary === 'marker_committed').map(x => x.marker)
@@ -31,12 +31,15 @@ try {
           server.some(x => x.boundary === 'track_dequeue' && Math.abs(x.frequency - 1700) < 100) &&
           (!(splitTrial || senderClear) || server.some(x => x.boundary === 'track_clear' && x.depth === 0)) &&
           (!(splitTrial && senderClear) || (!splitError && splitActive &&
+            config.appliedTargetMs === 0 && config.appliedReplacementTargetMs === 0 &&
+            replacementInbound.length === 1 && replacementInbound[0].packetsReceived > 0 &&
+            replacementInbound[0].mid === splitActive.mid &&
             server.some(x => x.boundary === 'split_route_confirmed' && x.mid === splitActive.mid) &&
             server.some(x => x.boundary === 'track_dequeue' && x.route === 'replacement' && Math.abs(x.frequency - 1700) < 100) &&
             !server.some(x => x.boundary === 'track_dequeue' && x.route === 'replacement' && Math.abs(x.frequency - 1100) < 100) &&
             !server.some(x => x.boundary === 'track_dequeue' && x.route !== 'replacement' && Math.abs(x.frequency - 1700) < 100))) &&
           inbound.some(x => x.packetsReceived > 0) && remoteTrack?.readyState === 'live'
-        trials.push({repeat, senderClear:splitTrial || senderClear, arm:senderClear, splitActive, splitError, error, clock, stages, nativeTraceValid, nativeAlignedArm,
+        trials.push({repeat, senderClear:splitTrial || senderClear, arm:senderClear, splitActive, splitError, config, replacementInbound, error, clock, stages, nativeTraceValid, nativeAlignedArm,
           nativeAlignedBins, nativeAlignedErrors, server, inbound, remoteTrack, beforeSync, afterSync, interrupt, interruptPerfMs})
       } catch (e) { trials.push({repeat, senderClear, error: String(e)}) }
       finally { await page.close() }

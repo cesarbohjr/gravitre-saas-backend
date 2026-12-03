@@ -12,3 +12,12 @@ export function bindReplacementRoute({mid, oldGain, nextGain, context}) {
     return at
   }
 }
+
+export function applyNativeReceiverTarget(receiver, targetMs) {
+  if (!receiver) throw Error('native audio receiver missing')
+  if (targetMs == null) return receiver.jitterBufferTarget ?? null
+  if (!('jitterBufferTarget' in receiver)) throw Error('native jitterBufferTarget unsupported')
+  receiver.jitterBufferTarget = targetMs
+  if (receiver.jitterBufferTarget !== targetMs) throw Error('native jitterBufferTarget not applied')
+  return receiver.jitterBufferTarget
+}
