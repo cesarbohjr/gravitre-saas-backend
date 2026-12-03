@@ -414,8 +414,13 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
                            scope.segment_key, scope.selected_key, receipt["id"], measured["id"]))
                 assert c.fetchone()[0] == "rejected"
             cx.rollback()
+    from tests.master_qa.nexus_relay_admission_proof import prove_admission_before_relay_ack
+    await prove_admission_before_relay_ack(
+        pg, org=scope.org_id, run_id=receipt["authority_run_id"],
+        receipt_id=receipt["id"], measured_id=measured["id"],
+    )
     results = await asyncio.gather(*(asyncio.to_thread(admit, client, scope, **args) for _ in range(2)))
-    assert sorted(results) == ["admitted", "duplicate"], results
+    assert results == ["duplicate", "duplicate"], results
     assert pg.value("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence") == "1"
     assert pg.value("SELECT decision_id::text FROM public.nexus_pending_verified_receipt_evidence") == original.decision_id
     assert pg.value(state) == before, "admission must not mutate planner weights or counts"
