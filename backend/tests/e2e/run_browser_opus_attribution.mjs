@@ -41,7 +41,7 @@ try {
       for(let i=0;i<200;i++){if(condition())return;await wait(25)}
       throw Error(reason)
     }
-    let remote
+    let remote, receiverElement
     b.ontrack=e=>{remote=e.track}
     try {
       await ctx.resume()
@@ -57,7 +57,16 @@ try {
       await a.setRemoteDescription(b.localDescription)
       await until(()=>remote && b.connectionState==="connected","RTP not connected")
       const probe=new AudioWorkletNode(ctx,"webrtc-opus-witness",{channelCount:1,channelCountMode:"explicit",outputChannelCount:[1]})
-      const input=ctx.createMediaStreamSource(new MediaStream([remote]))
+      const stream=new MediaStream([remote])
+      // Keep the incoming media track in Chromium's playback graph. The
+      // element is muted, so the worklet remains the only measured path.
+      receiverElement=document.createElement("audio")
+      receiverElement.muted=true
+      receiverElement.playsInline=true
+      receiverElement.srcObject=stream
+      document.body.append(receiverElement)
+      await receiverElement.play()
+      const input=ctx.createMediaStreamSource(stream)
       input.connect(probe).connect(ctx.destination)
       const windows=[]
       let audibleBlocks=0
@@ -85,7 +94,17 @@ try {
       // RTP arrival is not proof of rendering. Anchor the trigger only after
       // the receiver worklet saw sustained, non-silent old-reply samples.
       // No replacement has been sent at this point.
-      await until(()=>audibleBlocks>=12,"old reply never rendered in Chromium")
+      try {
+        await until(()=>audibleBlocks>=12,"old reply never rendered in Chromium")
+      } catch(error) {
+        const summaries=await Promise.all([a,b].map(async peer=>[...(await peer.getStats()).values()]
+          .filter(x=>["media-source","inbound-rtp","outbound-rtp","transport"].includes(x.type))
+          .map(x=>({type:x.type,dtlsState:x.dtlsState,packetsSent:x.packetsSent,
+            packetsReceived:x.packetsReceived,totalAudioEnergy:x.totalAudioEnergy,
+            totalSamplesDuration:x.totalSamplesDuration,trackIdentifier:x.trackIdentifier}))))
+        throw Error(String(error)+" "+JSON.stringify({windows:windows.length,audibleBlocks,
+          context:ctx.state,receiverMuted:remote.muted,stats:summaries}))
+      }
       const triggerFrame=Math.round(ctx.currentTime*ctx.sampleRate)
       const beforeNext=audibleBlocks
       play(next,Math.max(ctx.currentTime+.75,anchor/48000+1.35))
@@ -101,7 +120,7 @@ try {
           triggerFrames:[triggerFrame],cancelledReplyId:1,windows},
         reference:{captureId:id,path:"native",complete:true,sampleRate:24000,frames:old.length+next.length,
           chunks:[{sourceStartFrame:0,replyId:1,pcm16:encode(old)},{sourceStartFrame:old.length,replyId:2,pcm16:encode(next)}]}}
-    } finally { a.close();b.close();await ctx.close() }
+    } finally { a.close();b.close();receiverElement?.remove();await ctx.close() }
   })
   const row={codec:frame.codec,packets:frame.packets,audibleBlocks:frame.audibleBlocks,windowCount:frame.windowCount,triggerFrame:frame.witness.triggerFrames[0]}
   evidence.trials.push(row)
