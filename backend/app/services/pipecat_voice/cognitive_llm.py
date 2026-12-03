@@ -629,9 +629,15 @@ class GravitreCognitiveLLMService(LLMService):
         async with self._durable_load_lock:
             if self._durable_history_loaded:
                 return
+            # The seed already queried the same messages. Count it toward the
+            # normal refresh interval; a slow seed must not extend freshness
+            # beyond the time at which it could have read the latest rows.
+            seed_started_at = time.monotonic()
             history, self._durable_summary = await asyncio.to_thread(
                 self._load_durable_conversation_context
             )
+            if self._durable_owned:
+                self._durable_refreshed_at = seed_started_at
             self._durable_history = self._drop_trailing_unanswered_user_turns(history)
             self._durable_history_loaded = True
 

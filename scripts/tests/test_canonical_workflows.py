@@ -105,6 +105,7 @@ class CanonicalContracts(unittest.TestCase):
             'tests/services/test_dec011_real_postgres_wakeup.py',
             'tests/e2e/test_native_sender_probe.py',
             'tests/e2e/test_speech_engine_sdk_protocol.py',
+            'tests/e2e/test_native_voice_reference_contract.py',
         })
         upload = steps[steps.index(full) + 1]
         self.assertEqual(upload['if'], '${{ always() }}')
@@ -136,7 +137,10 @@ class CanonicalContracts(unittest.TestCase):
             path.removesuffix('.py').replace('/', '.')
             for path in re.findall(r'--ignore=(tests/e2e/test_\w+\.py)', steps['Run tests']['run'])
         }
-        self.assertEqual(selected, {'tests.e2e.test_native_sender_probe', 'tests.e2e.test_speech_engine_sdk_protocol'})
+        self.assertEqual(selected, {
+            'tests.e2e.test_native_sender_probe', 'tests.e2e.test_speech_engine_sdk_protocol',
+            'tests.e2e.test_native_voice_reference_contract',
+        })
         self.assertEqual(isolated_ignores, selected)
 
     def test_manual_inputs_keep_types_defaults_choices_and_selected_requiredness(self):

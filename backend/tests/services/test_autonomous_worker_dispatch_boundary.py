@@ -148,10 +148,12 @@ def test_revocation_at_shared_connector_invoke_boundary_blocks_retries():
         patch("app.services.tool_service._is_write_invoke",return_value=True),
         patch("app.services.canvas_write_gate.require_approved_authority_run",
               side_effect=ToolValidationError("approval revoked",code="workflow_approval_invalid")) as live_gate,
-        patch("app.services.tool_service.get_tool_registry") as provider,
+        patch("app.services.tool_service._resolve_tool_executor") as provider,
+        patch("app.services.write_invoke_idempotency.claim_approved_autonomous_write") as claim,
     ):
         for _ in range(3):
             with pytest.raises(ToolValidationError,match="approval revoked"):
                 invoke_tool(ctx,"hubspot.contacts.update",{"id":"contact-1"})
         assert live_gate.call_count==3
         provider.assert_not_called()
+        claim.assert_not_called()

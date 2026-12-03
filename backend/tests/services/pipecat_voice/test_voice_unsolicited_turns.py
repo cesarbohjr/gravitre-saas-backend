@@ -332,5 +332,5 @@ def test_gate_is_wired_ahead_of_every_transcript_reader_and_silence_is_never_ans
     listing = source[source.index("pipeline = Pipeline(") :]
     gate = listing.index("UtteranceGateProcessor(")
     assert listing.index("stt,") < gate < listing.index("TranscriptRelayProcessor(")
-    assert gate < listing.index("speculative,") < listing.index("user_agg,")
+    assert gate < listing.index("*([speculative] if speculative is not None else []),") < listing.index("user_agg,")
     assert 'user_params_kwargs["empty_user_turn"] = None' in source

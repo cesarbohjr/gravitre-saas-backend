@@ -668,12 +668,18 @@ def test_cancelled_voice_approval_replay_cannot_claim_execution_or_completion() 
     from app.services.outcome_completion_gate import outcome_claim_from_state, require_verified_completion
 
     state = _email("awaiting_confirm", "appr-cancelled")
-    assert classify_spoken_write_approval("yes", task_state=state).invoke_allowed is False
+    # Model the real Voice turn's mandatory "nothing read back" binding;
+    # an unbound legacy classifier call does not model that turn.
+    with bind_expected_approval(""):
+        first = classify_spoken_write_approval("yes", task_state=state)
+        assert first.invoke_allowed is False
+        assert first.reason == "approval_not_read_back"
     # Canonical cancellation removes the pending action; late confirmations
     # and repeated reconnects must not resurrect the original approval.
     state["pending_task"] = None
     for _ in range(3):
-        assert classify_spoken_write_approval("yes", task_state=state).invoke_allowed is False
+        with bind_expected_approval("appr-cancelled"):
+            assert classify_spoken_write_approval("yes", task_state=state).invoke_allowed is False
         claim = outcome_claim_from_state(state)
         assert claim.may_claim_executed is False
         assert claim.may_claim_complete is False

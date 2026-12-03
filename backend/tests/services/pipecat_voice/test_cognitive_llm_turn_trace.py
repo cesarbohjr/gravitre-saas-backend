@@ -54,9 +54,10 @@ def test_one_turn_reaches_the_trace_with_brain_marks_tier_and_turn_id() -> None:
 
     async def _turn() -> None:
         from pipecat.frames.frames import LLMContextFrame
+        from pipecat.processors.frame_processor import FrameDirection
 
         with patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=fake_intelligence):
-            await service.process_frame(LLMContextFrame(context=_Ctx()), direction=None)  # type: ignore[arg-type]
+            await service.process_frame(LLMContextFrame(context=_Ctx()), direction=FrameDirection.DOWNSTREAM)
 
     with (
         patch.object(GravitreCognitiveLLMService, "start_processing_metrics", AsyncMock()),
