@@ -157,8 +157,8 @@ async def prove_core_receipt_to_scoped_planner(
     assert record_trusted_play_action(client, **(recorder_args | {
         "environment_id": "77777777-7777-4777-8777-777777777777",
     })) is None
-    # Roll back a real insert, race two first commits, then retry in a
-    # fresh process using the existing exact write identity.
+    # Roll back a real insert, then use Core’s original pending terminal event.
+    # Competing retries must return the now-durable exact write identity.
     program = """
 import sys
 from types import SimpleNamespace
@@ -187,15 +187,17 @@ if mode in {"race", "replay"}:
     assert pg.value(
         "SELECT count(*) FROM public.intelligence_outcome_events WHERE outcome_event='play_business_result'"
     ) == "0"
+    from tests.master_qa.nexus_relay_recorder_proof import prove_recorder_before_terminal_ack
+    action_id = await prove_recorder_before_terminal_ack(pg, org=org, run_id=run_id, receipt_id=stored["id"])
     ids = await asyncio.gather(*(asyncio.to_thread(run_child, "race") for _ in range(2)))
-    assert ids[0] and len(set(ids)) == 1
-    assert await asyncio.to_thread(run_child, "replay") == ids[0]
+    assert ids == [action_id, action_id]
+    assert await asyncio.to_thread(run_child, "replay") == action_id
     assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
     assert run_guarded_fixture_writer(pg, owner_args, "legacy", unexpected_legacy_write) == ("excluded", None)
 
     actioned, = client.table("intelligence_outcome_events").select("*").eq(
         "org_id", org).eq("workflow_run_id", run_id).eq("outcome_event", "play_business_result").execute().data
-    assert actioned["id"] == ids[0]
+    assert actioned["id"] == action_id
     assert actioned["metadata"]["verification_state"] == "ACTIONED"
     assert actioned["metadata"]["verified"] is False
     assert actioned["metadata"]["nexus_core_receipt_id"] == stored["id"]

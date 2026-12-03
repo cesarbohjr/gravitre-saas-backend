@@ -865,6 +865,26 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                 "(event_id,org_id,run_id,status,verified_write) "
                 f"VALUES ({int(event['id'])},'{ORG}','{run_id}','{terminal}',"
                 f"{str(verified_write).lower()}) ON CONFLICT (event_id) DO NOTHING")
+    if approve_write and agent_handoff:
+        from tests.master_qa.core_nexus_receipt_proof import prove_core_receipt_to_scoped_planner
+
+        # New independent read, not the provider dispatch response or an in-memory proof flag.
+        observed = observed_contact(SimpleNamespace(org_id=ORG, run_id=run_id), "hubspot.contacts.get",
+                                    {"connector_id": "local-conn", "id": "1"})
+        await prove_core_receipt_to_scoped_planner(
+            pg, monkeypatch, org=ORG, run_id=run_id, captured=captured_write, observed_contact=observed.data,
+            original=original_decision, grant_id=grant_id, grant_expiry=expires_at,
+            source_origin=receiver.origin, source_capability="joined-agent-cap",
+        )
+        assert receiver.writes == 1
+        # The specialized proof used the original terminal row on its first
+        # claim. Replay afterward for the generic, pre-existing QA consumer.
+        pg.psql(
+            "UPDATE public.domain_event_outbox SET status='pending', available_at=now(), "
+            "delivered_at=NULL, delivered_handlers='{}'::text[] "
+            f"WHERE aggregate_id='{run_id}' AND status='delivered'"
+        )
+
     domain_events.reset_domain_event_handlers_for_tests()
     domain_events.register_domain_event_handler(
         domain_events.EVENT_EXECUTION_OUTCOME_FINALIZED, "qa_p27_joined_consumer", consumer)
@@ -897,16 +917,3 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert pg.value(
         f"SELECT count(*) FROM public.domain_event_outbox "
         f"WHERE aggregate_id='{run_id}' AND status='delivered'") == "1"
-
-    if approve_write and agent_handoff:
-        from tests.master_qa.core_nexus_receipt_proof import prove_core_receipt_to_scoped_planner
-
-        # New independent read, not the provider dispatch response or an in-memory proof flag.
-        observed = observed_contact(SimpleNamespace(org_id=ORG, run_id=run_id), "hubspot.contacts.get",
-                                    {"connector_id": "local-conn", "id": "1"})
-        await prove_core_receipt_to_scoped_planner(
-            pg, monkeypatch, org=ORG, run_id=run_id, captured=captured_write, observed_contact=observed.data,
-            original=original_decision, grant_id=grant_id, grant_expiry=expires_at,
-            source_origin=receiver.origin, source_capability="joined-agent-cap",
-        )
-        assert receiver.writes == 1

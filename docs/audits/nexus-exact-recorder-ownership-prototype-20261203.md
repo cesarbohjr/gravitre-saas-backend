@@ -102,3 +102,25 @@ and prove the crash windows with real re-entry, including explicit historical
 default-off behavior. Partial success must be evaluated based on the exact
 step and its proof, not promoted from the run status alone. No new worker,
 publisher, planner write, or deployment is introduced here.
+
+### Recovery from the original Core terminal event
+
+The joined Agent → governed Play fixture now sends the trigger-created
+`execution.outcome_finalized` event to an offline recovery consumer **on its
+first claim**, without first editing or requeuing it. Even though the run-level
+fanout reports complete, the event stays pending when no handler is registered.
+The worker derives the exact environment, persisted step and receipt from
+Core's scoped records, commits the existing guarded receipt-backed ACTIONED
+operation, and exits before acknowledgement. A standby cannot take a live
+lease. After the disposable lease is expired, a fresh worker sees the same
+event and outcome ID, rejects the previous worker's stale acknowledgement, and
+settles the event. No pending learning evidence is created at this boundary.
+Independent business measurement and consented admission remain separate.
+
+Only the disposable fixture registers a consumer. Subsequent test-only replays
+for the previous evidence admission and generic Core consumer are kept separate
+from the first-claim proof. The hosted fixture remains an offline test, not a
+product subscription or a change to the live acknowledgement contract. Before
+integrating, explicitly settle the contract for multiple steps, partial success,
+deferred owned writes and historical default-off delivery without overloading
+the run-level completed flag.
