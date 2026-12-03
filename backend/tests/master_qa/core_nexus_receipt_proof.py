@@ -458,6 +458,22 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
                            scope.segment_key, scope.selected_key, receipt["id"], measured["id"]))
                 assert c.fetchone()[0] == "rejected"
             cx.rollback()
+    # Independently measured data is still not eligible if its enclosing run
+    # is partial under the current learning contract. Exercise real SQL in a
+    # rollback-only transaction so the original terminal outbox remains intact.
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.transaction(force_rollback=True):
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            cx.execute("UPDATE public.workflow_runs SET status='partial_success' WHERE id=%s AND org_id=%s",
+                       (receipt["authority_run_id"], scope.org_id))
+            ordered = (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
+                       scope.segment_key, scope.selected_key, receipt["id"])
+            assert cx.execute("SELECT public.read_core_governed_decision_exact(%s,%s,%s,%s,%s,%s,%s,%s)",
+                              ordered).fetchone()[0] is None
+            assert cx.execute("SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                              (*ordered, measured["id"])).fetchone()[0] == "rejected"
+            assert cx.execute("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence").fetchone()[0] == 0
+
     from tests.master_qa.nexus_relay_admission_proof import prove_admission_before_relay_ack
     await prove_admission_before_relay_ack(
         pg, org=scope.org_id, run_id=receipt["authority_run_id"],

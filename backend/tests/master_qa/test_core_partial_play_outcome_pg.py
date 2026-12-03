@@ -16,6 +16,9 @@ pytestmark = requires_pg
 WORKFLOW = "22222222-2222-4222-8222-222222222222"
 VERSION = "33333333-3333-4333-8333-333333333333"
 TOOL = "hubspot.contacts.create"
+ORIGINAL_ENV = "ad222222-2222-4222-8222-222222222222"
+OTHER_ENV = "ad333333-3333-4333-8333-333333333333"
+OTHER_ORG = "ad444444-4444-4444-8444-444444444444"
 
 
 def _snapshot(resource, *, observed=None, read="hubspot.contacts.get", verified=True):
@@ -76,6 +79,14 @@ def _actioned(client, run):
 def isolated(monkeypatch):
     with canonical_pg_cluster() as pg:
         _core_effect_tables(pg)
+        pg.psql(
+            "CREATE TABLE public.environments (id uuid PRIMARY KEY, org_id uuid NOT NULL "
+            "REFERENCES public.organizations(id), name text NOT NULL, is_active boolean NOT NULL DEFAULT true,"
+            "UNIQUE(org_id,name)); "
+            "ALTER TABLE public.workflow_runs ADD COLUMN environment_id uuid "
+            "REFERENCES public.environments(id) ON DELETE SET NULL; "
+            f"INSERT INTO public.environments VALUES ('{ORIGINAL_ENV}','{ORG}','sandbox',true);"
+        )
         pg.psql("ALTER TABLE public.intelligence_outcome_events ADD COLUMN agent_id uuid, "
                 "ADD COLUMN connector_id uuid, ADD COLUMN confidence_score numeric, "
                 "ADD COLUMN before_value numeric, ADD COLUMN after_value numeric")
@@ -88,6 +99,7 @@ def test_partial_outcome_relay_recovers_after_first_durable_step(isolated, monke
     settings = config.Settings(app_env="test", core_partial_play_step_outcomes_enabled=True)
     monkeypatch.setattr(config, "get_settings", lambda: settings)
     run, steps = _run(pg)
+    assert pg.value("SELECT environment_id FROM public.workflow_runs") == ORIGINAL_ENV
     real = PgRepositoryClient(pg)
 
     class InterruptedRecorder(PgRepositoryClient):
@@ -133,6 +145,7 @@ def test_partial_outcome_relay_recovers_after_first_durable_step(isolated, monke
     for r in rows:
         meta = r["metadata"]
         assert meta["verification_state"] == "ACTIONED" and meta["verified"] is False
+        assert meta["core_run_environment_id"] == ORIGINAL_ENV
         assert meta["source_record_candidates"] == [] and "nexus_core_receipt_id" not in meta
 
 
@@ -155,3 +168,53 @@ def test_historical_default_and_disallowed_cohorts_keep_legacy_behavior(isolated
     settings = config.Settings(app_env="test", core_partial_play_step_outcomes_enabled=True)
     assert _finalize(real, run).fanout["idempotent_skip"]
     assert _actioned(real, run) == [row]
+
+
+@pytest.mark.parametrize("change", ["recreated", "renamed", "inactive", "foreign-tenant"])
+def test_recovery_never_rebinds_original_environment(isolated, monkeypatch, change):
+    pg = isolated
+    settings = config.Settings(app_env="test", core_partial_play_step_outcomes_enabled=True)
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+    run, _ = _run(pg)
+    real = PgRepositoryClient(pg)
+    assert pg.value("SELECT environment_id FROM public.workflow_runs") == ORIGINAL_ENV
+
+    class UnavailableWriter(PgRepositoryClient):
+        def table(self, name):
+            if name == "intelligence_outcome_events":
+                raise RuntimeError("synthetic outcome storage interruption")
+            return super().table(name)
+
+    assert not _finalize(UnavailableWriter(pg), run).fanout["play_actioned_recorded"]
+    assert _actioned(real, run) == []
+    if change == "recreated":
+        pg.psql(f"DELETE FROM public.environments WHERE id='{ORIGINAL_ENV}'; "
+                f"INSERT INTO public.environments VALUES ('{OTHER_ENV}','{ORG}','sandbox',true);")
+        assert pg.value("SELECT environment_id IS NULL FROM public.workflow_runs") == "t"
+    elif change == "renamed":
+        pg.psql(f"UPDATE public.environments SET name='other' WHERE id='{ORIGINAL_ENV}'; "
+                f"INSERT INTO public.environments VALUES ('{OTHER_ENV}','{ORG}','sandbox',true);")
+    elif change == "inactive":
+        pg.psql(f"UPDATE public.environments SET is_active=false WHERE id='{ORIGINAL_ENV}'")
+    else:
+        pg.psql(f"INSERT INTO public.organizations VALUES ('{OTHER_ORG}'); "
+                f"UPDATE public.environments SET org_id='{OTHER_ORG}' WHERE id='{ORIGINAL_ENV}'; "
+                f"INSERT INTO public.environments VALUES ('{OTHER_ENV}','{ORG}','sandbox',true);")
+
+    class RelayClient(PgRepositoryClient):
+        def rpc(self, name, params):
+            return _PsqlRpcClient(pg).rpc(name, params)
+
+    domain_events.reset_domain_event_handlers_for_tests()
+    try:
+        assert partial.register_partial_outcome_recovery(settings)
+        relay = domain_events.DomainEventRelay(RelayClient(pg), worker_id="partial-core-mismatch")
+        delivery = relay.run_once()
+        assert (delivery.claimed, delivery.delivered, delivery.retried) == (1, 0, 1)
+        assert any("original active environment" in error for error in delivery.errors)
+    finally:
+        domain_events.reset_domain_event_handlers_for_tests()
+    assert pg.value("SELECT status FROM public.domain_event_outbox") == "pending"
+    retry = _finalize(real, run)
+    assert retry.fanout["idempotent_skip"] and not retry.fanout["play_actioned_recorded"]
+    assert _actioned(real, run) == []

@@ -434,6 +434,16 @@ def create_execute_run(
         "environment": environment_name,
         "trigger_type": trigger_type,
     }
+    # New opt-in Play runs pin the environment via the existing run FK.
+    # A deleted environment clears this binding; recovery must not recreate it.
+    if (parameters or {}).get("play"):
+        from app.services.core_partial_play_outcome import bind_partial_play_run_environment
+
+        environment_id = bind_partial_play_run_environment(
+            client, org_id=org_id, name=environment_name, parameters=parameters,
+        )
+        if environment_id is not None:
+            row["environment_id"] = environment_id
     if schedule_id:
         row["schedule_id"] = schedule_id
     if rollback_of_run_id:

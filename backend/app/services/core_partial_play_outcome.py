@@ -20,6 +20,44 @@ from app.workflows.repository import get_worker_run_with_steps
 
 MODE_KEY = "core_partial_play_recording_mode"
 MODE = "verified-step-v1"
+RECOVERY_ENVIRONMENTS = frozenset({"dev", "qa", "test", "staging", "sandbox", "synthetic"})
+
+
+def _exact_environment_id(client: Any, *, org_id: str, name: str, pinned_id: str | None = None) -> str | None:
+    query = (client.table("environments").select("id,org_id,name,is_active")
+             .eq("org_id", org_id).eq("name", name).eq("is_active", True))
+    if pinned_id:
+        query = query.eq("id", pinned_id)
+    rows = query.limit(2).execute().data or []
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if str(row.get("org_id")) != org_id or row.get("name") != name or row.get("is_active") is not True:
+        return None
+    try:
+        actual = str(UUID(str(row.get("id"))))
+    except ValueError:
+        return None
+    return actual if pinned_id is None or actual == pinned_id else None
+
+
+def bind_partial_play_run_environment(client: Any, *, org_id: str, name: str, parameters: dict) -> str | None:
+    """Only new opted-in Play runs may bind a scope. Recovery must not guess it."""
+    if name not in RECOVERY_ENVIRONMENTS:
+        return None
+    play = safe_normalize_stored_dict(parameters, key="play")
+    if play.get("execution_authority") != "canonical_workflow_runtime" or not play.get("key"):
+        return None
+    if new_partial_recording_mode() != MODE:
+        return None
+    return _exact_environment_id(client, org_id=org_id, name=name)
+
+
+def _require_original_environment(client: Any, *, org_id: str, name: str, environment_id: str | None) -> None:
+    if not environment_id or _exact_environment_id(
+        client, org_id=org_id, name=name, pinned_id=environment_id,
+    ) != environment_id:
+        raise RuntimeError("partial Play recovery lacks its original active environment")
 
 
 def new_partial_recording_mode() -> str | None:
@@ -74,6 +112,8 @@ def recover_partial_outcome(client: Any, event: dict[str, Any]) -> None:
     if (run.get("status") != "partial_success"
             or safe_normalize_stored_dict(run, key="parameters").get(MODE_KEY) != MODE):
         return
+    if not may_resume_partial_recording():
+        raise RuntimeError("partial Play recovery is disabled for this worker")
     if not isinstance(run.get("completed_at"), str) or not run["completed_at"]:
         raise RuntimeError("partial outbox event lacks terminal timestamp")
     record_partial_step_outcomes(client, org_id=org_id, run_id=run_id, ts=run["completed_at"])
@@ -132,10 +172,12 @@ def record_partial_step_outcomes(client: Any, *, org_id: str, run_id: str, ts: s
     if parameters.get(MODE_KEY) != MODE:
         raise RuntimeError("partial Play recording mode was not persisted")
     if (run.get("approval_status") != "approved"
-            or run.get("environment") not in {"dev", "qa", "test", "staging", "sandbox", "synthetic"}
+            or run.get("environment") not in RECOVERY_ENVIRONMENTS
             or not run.get("run_hash") or not run.get("workflow_id") or not run.get("workflow_version_id")):
         return False
 
+    environment, environment_id = run["environment"], run.get("environment_id")
+    _require_original_environment(client, org_id=org_id, name=environment, environment_id=environment_id)
     recorded = False
     for step in run.get("steps", []):
         if str(step.get("org_id")) != org_id or str(step.get("run_id")) != run_id:
@@ -156,7 +198,8 @@ def record_partial_step_outcomes(client: Any, *, org_id: str, run_id: str, ts: s
             attribution_type=AttributionType.NONE, occurred_at=step.get("completed_at") or ts,
             metadata={
                 "core_workflow_step_row_id": step_id,
-                "core_run_environment": run["environment"],
+                "core_run_environment": environment,
+                "core_run_environment_id": environment_id,
                 "execution_terminal_status": "partial_success",
                 "provider_acceptance_is_business_verification": False,
                 "write_verified": True,
@@ -172,6 +215,7 @@ def record_partial_step_outcomes(client: Any, *, org_id: str, run_id: str, ts: s
         row = result.to_storage_row()
         # Do not include the provider record or display label in identity.
         row["id"] = outcome_delivery_id(org_id, run_id, "partial_success", f"play-actioned-step/v1:{step_id}")
+        _require_original_environment(client, org_id=org_id, name=environment, environment_id=environment_id)
         acknowledged, _ = insert_once(
             client, "intelligence_outcome_events", row,
             identity=("workflow_id", "workflow_run_id", "outcome_event", "measurement_status",

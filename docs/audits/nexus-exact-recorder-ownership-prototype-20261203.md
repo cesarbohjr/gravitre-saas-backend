@@ -146,3 +146,22 @@ exact-scope learner continues to require completed-run provenance; there is
 no implicit promotion for partially successful runs. Shared deployment and
 cutover, exact environment-UUID ownership on the future receipt-backed route,
 and integrated release acceptance remain separate gates.
+
+### Original environment binding on Core recovery
+
+New opted-in development Play runs now use the existing
+`workflow_runs.environment_id` foreign key from creation. Only the
+server-discovered active row for the exact tenant and environment label can
+supply that UUID. Outcome projection verifies the existing binding again and
+stores the original UUID on the audit outcome; it does not infer or update
+it during retry. Deletion clears the run FK, and rename, inactivation or an
+organization mismatch defer recovery. A same-name replacement cannot receive
+the old run's outcomes. The legacy/default-off route does not require any
+backfill. Application read checks and the FK do not constitute an atomic
+active-environment/write fence; that is still required before promotion.
+
+The joined PostgreSQL fixture separately confirms that even a previously
+verified metric with an intact settled receipt cannot enter the existing
+learning admission route when the enclosing status is partial. The exact
+receipt and environment policy is unchanged. This candidate creates no
+production migration, receipt links or learned state.
