@@ -17,6 +17,9 @@ SUITES = {
         ("compiler-tests", [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-p", "test_canonical_workflows.py"], ".", None),
         ("routing-tests", [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-p", "test_workflow_event_router.py"], ".", None),
         ("lineage", ["tests/master_qa/test_joined_agent_play_approval_step_pg.py"], "backend", 14),
+        ("strict-readback", ["tests/services/test_outcome_ownership_write_safety.py", "tests/services/test_outcome_ownership_connector_reconcile.py", "tests/services/test_write_recovery_service.py"], "backend", 54),
+        ("write-leases", ["tests/db/test_write_recovery_leases_pg.py"], "backend", 8),
+        ("write-dispatch", ["tests/db/test_autonomous_full_dispatcher_pg.py"], "backend", 4),
         ("recovery", ["tests/services/test_dec011_real_postgres_wakeup.py"], "backend", 5),
     ],
     "voice": [
