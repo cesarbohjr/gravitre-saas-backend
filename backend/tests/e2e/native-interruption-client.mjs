@@ -13,6 +13,8 @@ window.runReference=async(config={})=>{
  const tap=(src,rows)=>{const node=ctx.createScriptProcessor(1024,1,1),silent=ctx.createGain();silent.gain.value=0;src.connect(node).connect(silent).connect(ctx.destination);node.onaudioprocess=e=>{const x=e.inputBuffer.getChannelData(0);let sum=0,c=0;for(let i=1;i<x.length;i++){sum+=x[i]*x[i];if(x[i-1]<=0&&x[i]>0)c++}rows.push({t:ctx.currentTime*1000,callbackPerfMs:performance.now(),playbackTime:e.playbackTime*1000,oldEnergy:energy(x,1100),newEnergy:energy(x,1700),rms:Math.sqrt(sum/x.length),hz:c*ctx.sampleRate/x.length})}}
  tap(ctx.createMediaStreamSource(dst.stream),localSamples)
  const preGateSamples=[],workletSamples=[],receiverSnapshots=[];let statsTimer=null,workletNode=null,preGateNode=null,statsBusy=false,statsError=null
+ let nativeAlignedNode=null, nativeAlignedArm=null
+ const nativeAlignedBins=[], nativeAlignedErrors=[]
  let receiverGate=null;const gateEvents=[],gateClassifications=[],gateSnapshots=[];let gateSnapshotResolve=null
  let remote=false, remoteTrack=null, remoteElement=null; const trackEvents=[]
  const client=new PipecatClient({transport:new SmallWebRTCTransport(),enableMic:true,enableCam:false,callbacks:{onTrackStarted:(track,participant)=>{trackEvents.push({kind:track.kind,id:track.id,local:participant?.local??null});}}})
@@ -51,6 +53,26 @@ window.runReference=async(config={})=>{
    await ctx.audioWorklet.addModule('/reference-worklet.js');workletNode=new AudioWorkletNode(ctx,'reference-measurement');const silent=ctx.createGain();silent.gain.value=0;(receiverGate??remoteSource).connect(workletNode).connect(silent).connect(ctx.destination);workletNode.port.onmessage=e=>workletSamples.push({...e.data,receivedPerfMs:performance.now()});
    const snapshot=async()=>{if(statsBusy)return;statsBusy=true;try{const requestedPerfMs=performance.now();for(const pc of pcs){const report=await pc.getStats();const rows=[];for(const s of report.values()){if(['inbound-rtp','outbound-rtp','remote-inbound-rtp','remote-outbound-rtp','candidate-pair','transport','codec','media-playout'].includes(s.type))rows.push({...s})}transportSnapshots.push({requestedPerfMs,receivedPerfMs:performance.now(),audioContextMs:now(),rows})}for(const s of (await receiver.getStats()).values())if(s.type==='inbound-rtp'&&s.kind==='audio')receiverSnapshots.push({perfMs:performance.now(),timestamp:s.timestamp,id:s.id,delay:s.jitterBufferDelay,emitted:s.jitterBufferEmittedCount,packetsReceived:s.packetsReceived,bytesReceived:s.bytesReceived,totalSamplesReceived:s.totalSamplesReceived,lastPacketReceivedTimestamp:s.lastPacketReceivedTimestamp,target:s.jitterBufferTargetDelay,minimum:s.jitterBufferMinimumDelay,concealed:s.concealedSamples,packetsLost:s.packetsLost})}catch(e){statsError=String(e)}finally{statsBusy=false}};await snapshot();statsTimer=setInterval(snapshot,20)
   }
+  if(config.alignedSourceClock){
+   await ctx.audioWorklet.addModule('/reference-worklet.js')
+   const width=Math.round(ctx.sampleRate*.01)
+   nativeAlignedArm=(Math.ceil(ctx.currentTime*ctx.sampleRate/width)+40)*width
+   nativeAlignedNode=new AudioWorkletNode(ctx,'reference-aligned-measurement',{
+    numberOfInputs:2,numberOfOutputs:1,outputChannelCount:[1],
+    processorOptions:{startFrame:nativeAlignedArm,taps:2,tonePairs:[[800,1200],[1100,1700]]}
+   })
+   nativeAlignedNode.port.onmessage=({data})=>{
+    if(data.type==='aligned-bin')nativeAlignedBins.push(data.rows)
+    if(data.type==='clock-error')nativeAlignedErrors.push(data)
+   }
+   // The source witness taps the actual synthetic input feeding WebRTC;
+   // the receiver witness is passive and does not own physical playback.
+   gain.connect(nativeAlignedNode,0,0)
+   ;(receiverGate??remoteSource).connect(nativeAlignedNode,0,1)
+   nativeAlignedNode.connect(ctx.destination)
+   await wait(550)
+   if(nativeAlignedErrors.length||nativeAlignedBins.length<5)throw Error('native aligned source clock did not arm')
+  }
   const sync=[];for(let i=0;i<5;i++){const before=performance.now();const v=await(await fetch('/clock',{cache:'no-store'})).json();const after=performance.now();sync.push({offsetMs:v.monotonicMs-(before+after)/2,rttMs:after-before,uncertaintyMs:(after-before)/2})}clockSync=sync.sort((a,b)=>a.rttMs-b.rttMs)[0];
   firstPerfMs=performance.now();first=now();gain.gain.value=.3;await wait(180);gain.gain.value=0
   for(let i=0;!samples.some(s=>s.t>=first&&s.oldEnergy>.015&&s.oldEnergy>2*s.newEnergy)&&i<100;i++)await wait(20)
@@ -73,6 +95,6 @@ window.runReference=async(config={})=>{
  const a=samples.filter(s=>first!==null&&s.t>=first&&s.oldEnergy>.015&&s.oldEnergy>2*s.newEnergy),b=samples.filter(s=>interrupt!==null&&s.t>=interrupt&&s.newEnergy>.015&&s.newEnergy>2*s.oldEnergy)
  const wa=workletSamples.filter(s=>first!==null&&s.startMs>=first&&s.oldEnergy>.015&&s.oldEnergy>2*s.newEnergy),wb=workletSamples.filter(s=>interrupt!==null&&s.startMs>=interrupt&&s.newEnergy>.015&&s.newEnergy>2*s.oldEnergy)
  const workletMetrics={firstAudioMs:wa.length?wa[0].startMs-first:null,interruptResidualMs:wa.length&&interrupt!==null?Math.max(0,wa.at(-1).endMs-interrupt):null,secondAudioMs:wb.length?wb[0].startMs-interrupt:null,secondGapMs:wb.length?Math.max(0,...wb.slice(1).map((s,i)=>s.startMs-wb[i].endMs)):null,secondToneSpanMs:wb.length?wb.at(-1).endMs-wb[0].startMs:null,oldToneAfterSecond:wb.length?wa.some(s=>s.startMs>=wb[0].startMs):null}
- return {transportSnapshots,gateEvents,gateClassifications,gateSnapshots,schedulingDiagnostics,preGateSamples,workletSamples,workletMetrics,receiverSnapshots,statsError,config,error,first,interrupt,firstPerfMs,interruptPerfMs,clockSync,firstAudioMs:a.length?a[0].t-first:null,interruptResidualMs:a.length&&interrupt!==null?Math.max(0,a.at(-1).t-interrupt):null,secondAudioMs:b.length?b[0].t-interrupt:null,secondToneSpanMs:b.length?b.at(-1).t-b[0].t:null,oldToneAfterSecond:b.length?a.some(s=>s.t>b[0].t):null,secondGapMs:b.length?Math.max(0,...b.slice(1).map((s,i)=>s.t-b[i].t-1024/ctx.sampleRate*1000)):null,inbound:stats.filter(s=>s.type==="inbound-rtp"),stats,server,samples,localSamples,trackEvents,remoteTrack:remoteTrack?{id:remoteTrack.id,enabled:remoteTrack.enabled,muted:remoteTrack.muted,readyState:remoteTrack.readyState}:null}
- }finally{if(statsTimer!==null)clearInterval(statsTimer);workletNode?.disconnect();preGateNode?.disconnect();receiverGate?.disconnect();remoteElement?.remove();await client.disconnect().catch(()=>{});navigator.mediaDevices.getUserMedia=original;window.RTCPeerConnection=Original;await ctx.close()}
+ return {nativeAlignedArm,nativeAlignedBins,nativeAlignedErrors,transportSnapshots,gateEvents,gateClassifications,gateSnapshots,schedulingDiagnostics,preGateSamples,workletSamples,workletMetrics,receiverSnapshots,statsError,config,error,first,interrupt,firstPerfMs,interruptPerfMs,clockSync,firstAudioMs:a.length?a[0].t-first:null,interruptResidualMs:a.length&&interrupt!==null?Math.max(0,a.at(-1).t-interrupt):null,secondAudioMs:b.length?b[0].t-interrupt:null,secondToneSpanMs:b.length?b.at(-1).t-b[0].t:null,oldToneAfterSecond:b.length?a.some(s=>s.t>b[0].t):null,secondGapMs:b.length?Math.max(0,...b.slice(1).map((s,i)=>s.t-b[i].t-1024/ctx.sampleRate*1000)):null,inbound:stats.filter(s=>s.type==="inbound-rtp"),stats,server,samples,localSamples,trackEvents,remoteTrack:remoteTrack?{id:remoteTrack.id,enabled:remoteTrack.enabled,muted:remoteTrack.muted,readyState:remoteTrack.readyState}:null}
+ }finally{if(statsTimer!==null)clearInterval(statsTimer);nativeAlignedNode?.disconnect();workletNode?.disconnect();preGateNode?.disconnect();receiverGate?.disconnect();remoteElement?.remove();await client.disconnect().catch(()=>{});navigator.mediaDevices.getUserMedia=original;window.RTCPeerConnection=Original;await ctx.close()}
 }

@@ -86,17 +86,20 @@ registerProcessor('reference-paired-measurement',ReferencePairedMeasurement)
 class ReferenceAlignedMeasurement extends AudioWorkletProcessor {
   constructor(options) {
     super()
-    const {startFrame, taps} = options.processorOptions
+    const {startFrame, taps, tonePairs = Array.from({length: taps}, () => [1100, 1700])} = options.processorOptions
     this.width = Math.round(sampleRate * .01)
     if (!Number.isSafeInteger(startFrame) || startFrame < 0 ||
-        startFrame % this.width !== 0 || ![2, 3].includes(taps)) {
+        startFrame % this.width !== 0 || ![2, 3].includes(taps) ||
+        !Array.isArray(tonePairs) || tonePairs.length !== taps || tonePairs.some(pair =>
+          !Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] ||
+          pair.some(hz => !Number.isFinite(hz) || hz <= 0 || hz >= sampleRate / 2))) {
       throw new Error('Invalid aligned measurement start')
     }
     this.startFrame = startFrame
     this.nextFrame = startFrame
     this.failed = false
     this.buffers = Array.from({length: taps}, () => new Float32Array(this.width))
-    this.basis = [1100, 1700].map(hz => {
+    this.basis = tonePairs.map(pair => pair.map(hz => {
       const cos = new Float64Array(this.width), sin = new Float64Array(this.width)
       let norm = 0
       for (let i = 0; i < this.width; i++) {
@@ -107,15 +110,15 @@ class ReferenceAlignedMeasurement extends AudioWorkletProcessor {
         norm += w
       }
       return {cos, sin, norm}
-    })
+    }))
   }
   fail(reason, actualFrame) {
     this.failed = true
     this.port.postMessage({type: 'clock-error', reason, expectedFrame: this.nextFrame, actualFrame})
     return true
   }
-  measure(buf, frame) {
-    const [oldEnergy, newEnergy] = this.basis.map(({cos, sin, norm}) => {
+  measure(buf, frame, tap) {
+    const [oldEnergy, newEnergy] = this.basis[tap].map(({cos, sin, norm}) => {
       let re = 0, im = 0
       for (let i = 0; i < buf.length; i++) { re += buf[i] * cos[i]; im += buf[i] * sin[i] }
       return 2 * Math.hypot(re, im) / norm
@@ -139,7 +142,7 @@ class ReferenceAlignedMeasurement extends AudioWorkletProcessor {
       const frame = currentFrame + k, i = frame % this.width
       for (let t = 0; t < taps.length; t++) this.buffers[t][i] = taps[t][k]
       if (i === this.width - 1) this.port.postMessage({
-        type: 'aligned-bin', rows: this.buffers.map(buf => this.measure(buf, frame)),
+        type: 'aligned-bin', rows: this.buffers.map((buf, tap) => this.measure(buf, frame, tap)),
       })
     }
     this.nextFrame = currentFrame + n
