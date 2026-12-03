@@ -1,11 +1,16 @@
-"""Test-only adapter over actual Core records; no shipping learning caller."""
+"""Joined verification over Core records; the learning store is test-only."""
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
+
+import psycopg
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from app.config import Settings
+from app.services.core_governed_decision_repository import (
+    DecisionScope, read_settled_decision, stage_decision,
+)
 from app.plays.verification import SourceVerificationEvidence, record_source_verified_play_result
 from app.services.execution_outcome import ExecutionOutcomeEvent, _record_play_actioned_result
 from app.services.intelligence_router import IntelligenceRouter
@@ -20,6 +25,26 @@ from app.workflows.repository import get_run_with_steps
 from tests.db.test_nexus_environment_scope_pg import FIXTURE, apply, read, rollback, sql_value
 from tests.db.test_nexus_governed_receipt_planner_pg import ScopedPlannerRead, TASK
 from tests.master_qa.canonical_pg_repository import PgRepositoryClient
+
+
+ORIGINAL_DECISION_ID = "66666666-6666-4666-8666-666666666666"
+
+
+def decision_scope(org):
+    return DecisionScope(org, "synthetic", "model-selector", "v2", "sales:objective_review", "llm:fast")
+
+
+def stage_original_decision(client, org, run_id, step_key, write_key, action_key):
+    """The test supplies the original trusted planner choice, not a late join."""
+    scope = decision_scope(org)
+    run = get_run_with_steps(client, org, run_id, scope.environment)
+    step, = [s for s in run["steps"] if s["step_id"] == step_key]
+    kwargs = dict(run_id=run_id, step_row_id=step["id"], decision_id=ORIGINAL_DECISION_ID,
+                  write_key=write_key, action_key=action_key)
+    assert stage_decision(client, replace(scope, environment="other"), **kwargs) == "rejected"
+    assert stage_decision(client, scope, **kwargs) == "staged"
+    assert stage_decision(client, scope, **kwargs) == "duplicate"
+    assert stage_decision(client, replace(scope, selected_key="llm:standard"), **kwargs) == "conflict"
 
 
 async def prove_core_receipt_to_scoped_planner(pg, monkeypatch, *, org, run_id, captured, observed_contact):
@@ -76,17 +101,57 @@ async def prove_core_receipt_to_scoped_planner(pg, monkeypatch, *, org, run_id, 
     verified = verified_play_result(measured, org, "business_metric_improved")
     assert verified and not verified_play_result(actioned, org, "business_metric_improved")
 
-    # The explicit decision reference, policy and strategy are test-only.
-    # Do not infer them from the action, or claim this link already exists in Core.
+    # Resolve the persisted immutable decision through the application
+    # repository and the exact-scope RPC, not from the outcome payload.
+    stored_scope = decision_scope(org)
+    matched = read_settled_decision(client, stored_scope, receipt_id=stored["id"])
+    assert matched == {
+        "decision_id": ORIGINAL_DECISION_ID, "run_id": run_id, "step_key": step_id,
+        "workflow_id": run["workflow_id"], "workflow_version_id": run["workflow_version_id"],
+        "selected_key": stored_scope.selected_key,
+    }
+    for changes in (
+        {"environment": "other"}, {"environment": "Synthetic"}, {"environment": "synthetic "},
+        {"org_id": "77777777-7777-4777-8777-777777777777"}, {"consumer": "play-selector"},
+        {"policy_version": "v1"}, {"segment_key": "sales:other"}, {"selected_key": "llm:standard"},
+    ):
+        assert read_settled_decision(client, replace(stored_scope, **changes), receipt_id=stored["id"]) is None
+    assert read_settled_decision(
+        client, stored_scope, receipt_id="77777777-7777-4777-8777-777777777777",
+    ) is None
+    assert pg.value(
+        "SELECT has_function_privilege('authenticated',"
+        "'public.read_core_governed_decision(uuid,text,text,text,text,text,uuid)','EXECUTE')::text"
+    ) == "false"
+    assert pg.value(
+        "SELECT has_function_privilege('anon',"
+        "'public.stage_core_governed_decision(uuid,text,uuid,uuid,text,text,uuid,text,text,text,text)',"
+        "'EXECUTE')::text"
+    ) == "false"
+    assert pg.value(
+        "SELECT has_table_privilege('service_role','public.core_governed_decision_links','UPDATE')::text"
+    ) == "false"
+    # No inference from a late receipt or a changed run. Test inside a transaction
+    # that rolls back to leave the actual joined evidence unchanged.
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.cursor() as c:
+            c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            c.execute("UPDATE public.write_invoke_idempotency SET claim_generation=claim_generation+1 WHERE id=%s",
+                      (stored["id"],))
+            c.execute("SELECT public.read_core_governed_decision(%s,%s,%s,%s,%s,%s,%s)", (
+                *stored_scope.rpc_args().values(), stored["id"],
+            ))
+            assert c.fetchone()[0] is None
+        cx.rollback()
     boundary = Boundary(org, run["environment"])
-    scope = Scope(boundary, "model-selector", "v2", "sales:objective_review")
+    scope = Scope(boundary, stored_scope.consumer, stored_scope.policy_version, stored_scope.segment_key)
     authority = Step(run_id, run["workflow_id"], 1, step_id)
     source = SourceRecord(stored["connector_id"], evidence.record_type, record_id)
     linked = Actioned(boundary, actioned["id"], stored["id"], authority, key, stored["invoke_action"], source)
     receipt = Receipt(boundary, stored["id"], authority, key, stored["invoke_action"], source,
-                      "qa-decision", stored["dispatch_claim_generation"], stored["claim_generation"], "finalized", True)
+                      matched["decision_id"], stored["dispatch_claim_generation"], stored["claim_generation"], "finalized", True)
     keys = frozenset({"llm:fast", "llm:standard"})
-    decision = Decision(scope, "qa-decision", authority, "llm:fast", keys)
+    decision = Decision(scope, matched["decision_id"], authority, matched["selected_key"], keys)
     result = VerifiedResult(boundary, measured["id"], actioned["id"], run_id, source, verified, "success")
     eligibility = Eligibility(scope, keys, True, True)
     def resolve(receipt_row=receipt, eligible=eligibility):

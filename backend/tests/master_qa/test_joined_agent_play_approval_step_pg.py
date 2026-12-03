@@ -118,6 +118,9 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         def capture_key(ctx, action, params):
             key, logical_id = original_key(ctx, action, params)
             if action == "hubspot.contacts.create" and ctx.run_id and ctx.step_id:
+                if not captured_write:  # Before the first canonical claim, never on replay.
+                    from tests.master_qa.core_nexus_receipt_proof import stage_original_decision
+                    stage_original_decision(client, ctx.org_id, str(ctx.run_id), str(ctx.step_id), key, action)
                 captured_write.add((str(ctx.step_id), key))
             return key, logical_id
 
@@ -135,6 +138,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             pg.psql((MIGRATIONS / migration).read_text())
         pg.psql(CONTEXT_SQL)
         pg.psql((MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql").read_text())
+        pg.psql((MIGRATIONS / "20261203003051_core_governed_decision_link.sql").read_text())
         ledger = PgClient(pg.host, pg.port)
         repository_rpc = client.rpc
         ledger_rpcs = {

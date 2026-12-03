@@ -231,6 +231,14 @@ class PgRepositoryClient:
     def rpc(self, name, params):
         # Only recovery SQL functions used by offline acceptance are exposed.
         commands = {
+            "stage_core_governed_decision": (
+                "SELECT public.stage_core_governed_decision(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment", "p_run_id", "p_step_row_id", "p_write_key", "p_action_key",
+                 "p_decision_id", "p_consumer", "p_policy_version", "p_segment_key", "p_selected_key"), False),
+            "read_core_governed_decision": (
+                "SELECT public.read_core_governed_decision(%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment", "p_consumer", "p_policy_version", "p_segment_key",
+                 "p_selected_key", "p_receipt_id"), False),
             "create_assignment_tracking_job": (
                 "SELECT public.create_assignment_tracking_job(%s)", ("p_job",), False),
             "refresh_workflow_run_projection": (
@@ -272,6 +280,9 @@ class PgRepositoryClient:
                     user="postgres", row_factory=dict_row,
                 ) as conn:
                     with conn.cursor() as cur:
+                        if name in {"stage_core_governed_decision", "read_core_governed_decision"}:
+                            cur.execute("SET LOCAL ROLE service_role")
+                            cur.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
                         cur.execute(query, tuple(_bind(params[k]) for k in keys))
                         record = cur.fetchone()
                 value = next(iter(record.values()))
