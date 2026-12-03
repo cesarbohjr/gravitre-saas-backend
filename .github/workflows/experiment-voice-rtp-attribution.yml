@@ -1,0 +1,74 @@
+name: Offline Voice RTP attribution diagnosis
+on:
+  push:
+    branches: [experiment/voice-rtp-attribution-diagnosis-20261203]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 53c75b9a4bcd286a8abba9daf1d9416c5f08b3aa
+  GRAVITRE_REFERENCE_LIVE: '0'
+  VOICE_MATCHED_LIVE: '0'
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pin tested source and install Chromium and FFmpeg
+        run: |
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "56f828c4844abb1542ccc6eb85c1f6d74d45136c"
+          git checkout --detach "$TESTED_SHA"
+          mkdir -p "$RUNNER_TEMP/rtp-attribution"
+          git rev-parse HEAD > "$RUNNER_TEMP/rtp-attribution/source-sha.txt"
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -q --no-install-recommends ffmpeg)
+          ffmpeg -version > "$RUNNER_TEMP/rtp-attribution/ffmpeg-version.txt"
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium
+          npx --no-install playwright --version > "$RUNNER_TEMP/rtp-attribution/playwright-version.txt"
+      - name: Require four codec controls and collect six independent Chromium runs
+        run: |
+          out="$RUNNER_TEMP/rtp-attribution"
+          node --test --test-reporter=tap backend/tests/e2e/attribute_rendered_voice_opus.test.mjs | tee "$out/codec.tap"
+          grep -x '# pass 4' "$out/codec.tap"
+          grep -x '# fail 0' "$out/codec.tap"
+          grep -x '# skipped 0' "$out/codec.tap"
+          failure=0
+          for rate in 48000 44100; do
+            for repeat in 1 2 3; do
+              if ! GITHUB_SHA="$TESTED_SHA" VOICE_ATTRIBUTION_WITNESS_RATE="$rate" VOICE_ATTRIBUTION_RESULT="$out/$rate-$repeat.json" node backend/tests/e2e/run_browser_opus_attribution.mjs; then failure=1; fi
+            done
+          done
+          exit "$failure"
+      - name: Verify all expected evidence files belong to the exact source
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"])/"rtp-attribution"
+          sha=os.environ["TESTED_SHA"]
+          assert (p/"source-sha.txt").read_text().strip()==sha
+          for rate in (48000,44100):
+              for repeat in (1,2,3):
+                  row=json.loads((p/f"{rate}-{repeat}.json").read_text())
+                  assert row["sourceSha"]==sha and row["promotionEligible"] is False
+                  if "error" not in row:
+                      trial,=row["trials"]
+                      assert trial["sampleRate"]==rate
+                      if not trial["attributed"] and trial["reason"].startswith("Error: ambiguous audible reply"):
+                          assert trial["attributionDiagnostic"]["sampleRate"]==rate
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-rtp-attribution-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rtp-attribution/
+          retention-days: 14
+          if-no-files-found: warn
