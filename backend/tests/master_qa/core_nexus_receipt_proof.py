@@ -165,7 +165,6 @@ def prove_observed_handoff_claim_order(pg, decision, first_target, second_target
     """Two real DB sessions claim one logged call on otherwise eligible Core steps."""
     from concurrent.futures import ThreadPoolExecutor
     from queue import Queue
-    from time import monotonic, sleep
 
     options = dict(host=pg.host, port=pg.port, dbname="postgres", user="postgres")
     first_args = _observed_handoff_args(decision, **first_target)
@@ -192,15 +191,7 @@ def prove_observed_handoff_claim_order(pg, decision, first_target, second_target
         competing = pool.submit(claim_second)
         try:
             waiting_pid = pid.get(timeout=3)
-            with psycopg.connect(**options, autocommit=True) as observer:
-                deadline = monotonic() + 4
-                while monotonic() < deadline:
-                    blockers, = observer.execute("SELECT pg_blocking_pids(%s)", (waiting_pid,)).fetchone()
-                    if first.info.backend_pid in blockers:
-                        break
-                    sleep(0.018)
-                else:
-                    raise AssertionError("the second claim did not wait on the provider row")
+            _assert_db_waits_on(options, waiting_pid, first.info.backend_pid)
             assert first.execute(_OBSERVED_HANDOFF, first_args).fetchone()[0] == "pinned"
         finally:
             if rollback_first:
@@ -222,6 +213,73 @@ def prove_observed_handoff_claim_order(pg, decision, first_target, second_target
         enter_service(replay)
         assert replay.execute(_OBSERVED_HANDOFF, winner).fetchone()[0] == "duplicate"
         assert replay.execute(_OBSERVED_HANDOFF, loser).fetchone()[0] == "conflict"
+
+
+def _assert_db_waits_on(options, waiter_pid, holder_pid):
+    from time import monotonic, sleep
+
+    with psycopg.connect(**options, autocommit=True) as observer:
+        deadline = monotonic() + 4
+        while monotonic() < deadline:
+            blockers, = observer.execute("SELECT pg_blocking_pids(%s)", (waiter_pid,)).fetchone()
+            if holder_pid in blockers:
+                return
+            sleep(0.018)
+    raise AssertionError("PostgreSQL did not observe the expected provider-row wait")
+
+
+def prove_provider_retention_at_eligibility(pg, decision, run_id, grant_expiry):
+    """A real retention transaction commits or rolls back while eligibility waits."""
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+
+    options = dict(host=pg.host, port=pg.port, dbname="postgres", user="postgres")
+    scope = decision.scope
+    call = decision._observation.model_call_id
+    query = "SELECT public.lock_nexus_learning_eligibility(%s,%s,%s,%s)"
+    with psycopg.connect(**options) as cx:
+        receipt, = cx.execute("""
+            SELECT receipt_id FROM public.core_governed_decision_links
+            WHERE run_id=%s AND decision_id=%s
+        """, (run_id, decision.decision_id)).fetchone()
+        args = (scope.org_id, decision.environment_id, scope.environment, receipt)
+        cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+        assert cx.execute(query, args).fetchone()[0] == grant_expiry
+
+    for commits in (False, True):
+        pid = Queue()
+
+        def eligibility():
+            with psycopg.connect(**options) as cx:
+                cx.execute("SET LOCAL statement_timeout = '10s'")
+                cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+                pid.put(cx.info.backend_pid)
+                return cx.execute(query, args).fetchone()[0]
+
+        with psycopg.connect(**options) as retention, ThreadPoolExecutor(max_workers=1) as pool:
+            retention.execute("SET LOCAL lock_timeout = '2s'")
+            assert retention.execute("SELECT id FROM public.model_calls WHERE id=%s FOR UPDATE", (call,)).fetchone()
+            checking = pool.submit(eligibility)
+            try:
+                _assert_db_waits_on(options, pid.get(timeout=3), retention.info.backend_pid)
+                assert retention.execute("DELETE FROM public.model_calls WHERE id=%s", (call,)).rowcount == 1
+                if commits:
+                    retention.commit()
+                else:
+                    retention.rollback()
+            finally:
+                retention.rollback()
+            assert checking.result(timeout=12) == (None if commits else grant_expiry)
+
+    with psycopg.connect(**options) as cx:
+        cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+        assert cx.execute(query, args).fetchone()[0] is None
+        assert cx.execute("""
+            SELECT h.observed_model_call_id, (p.grant_id IS NOT NULL)
+            FROM public.core_planner_step_handoffs h
+            JOIN public.nexus_step_consent_pins p USING (step_row_id)
+            WHERE h.run_id=%s AND h.decision_id=%s
+        """, (run_id, decision.decision_id)).fetchone() == (None, True)
 
 
 def restart_workers_stage(pg, ctx, action, key):

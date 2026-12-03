@@ -183,6 +183,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             "20261203015800_nexus_trusted_outcome_consent.sql",
             "20261203022600_nexus_pin_exact_consent.sql",
             "20261203081607_nexus_verify_observed_model_call.sql",
+            "20261203083826_nexus_order_provider_retention_lock.sql",
         ):
             pg.psql((MIGRATIONS / migration).read_text())
         from tests.master_qa.nexus_recorder_owner_proof import FIXTURE as RECORDER_OWNER_FIXTURE
@@ -951,7 +952,9 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         f"SELECT count(*) FROM public.domain_event_outbox "
         f"WHERE aggregate_id='{run_id}' AND status='delivered'") == "1"
     if approve_write and agent_handoff:
-        from tests.master_qa.core_nexus_receipt_proof import prove_observed_handoff_claim_order
+        from tests.master_qa.core_nexus_receipt_proof import (
+            prove_observed_handoff_claim_order, prove_provider_retention_at_eligibility,
+        )
 
         completed_run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
 
@@ -978,3 +981,5 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             )
         assert vendor.call_count == receiver.writes == 1
         print("NEXUS_PROVIDER_CLAIM_CONTENTION=commit_and_rollback_verified")
+        prove_provider_retention_at_eligibility(pg, original_decision, run_id, expires_at)
+        print("NEXUS_PROVIDER_RETENTION_ELIGIBILITY=commit_and_rollback_verified")

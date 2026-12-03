@@ -124,3 +124,16 @@ registration waits on the provider row before either handoff exists.
 
 This is an offline transaction proof, not a live model call, deployment,
 learning activation, or evidence of recommendation quality improvement.
+
+### Retention and eligibility use the same lock order
+
+The dark eligibility check now holds the matched provider row before taking
+the handoff and consent locks. It revalidates the exact linked row and grant
+expiry after the canonical eligibility guard. This is consistent with
+PostgreSQL's [lock ordering guidance](https://www.postgresql.org/docs/15/explicit-locking.html#LOCKING-DEADLOCKS)
+and with the existing provider retention foreign-key action. The joined
+regression uses separate transactions: a committed provider deletion yields
+no eligibility and leaves historical lineage with a cleared provider link;
+a rolled-back deletion preserves eligibility under the original live grant.
+No retention policy, grant scope, deployed configuration, or learning
+activation changed.
