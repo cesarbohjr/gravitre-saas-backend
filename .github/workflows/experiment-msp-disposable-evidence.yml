@@ -12,12 +12,12 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
-        fetch-depth: 2
+        fetch-depth: 3
         persist-credentials: false
     - name: Verify exact disposable acceptance candidate
       run: 'set -euo pipefail
 
-        test "$(git rev-parse HEAD^)" = 991f1f9b65c2222df27566191076a187c62d36dc
+        test "$(git rev-parse HEAD^^)" = 991f1f9b65c2222df27566191076a187c62d36dc
 
         git checkout --detach 991f1f9b65c2222df27566191076a187c62d36dc
 
@@ -26,9 +26,9 @@ jobs:
         git rev-parse HEAD > "$RUNNER_TEMP/msp-source-sha.txt"
 
         '
-    - uses: supabase/setup-cli@v1
+    - uses: supabase/setup-cli@v3
       with:
-        version: latest
+        version: 2.121.0
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
@@ -38,7 +38,7 @@ jobs:
     - name: Prepare dedicated MSP migration test project
       run: "mkdir -p \"$RUNNER_TEMP/msp-db/supabase/migrations\"\ncat > \"$RUNNER_TEMP/msp-db/supabase/config.toml\" <<'EOF'\n\
         project_id = \"gravitre-msp-ci\"\n\n[db]\nport = 54322\nshadow_port = 54320\nmajor_version = 15\n\n[db.migrations]\n\
-        enabled = true\n\n[db.seed]\nenabled = false\n\n[api]\nport = 54321\n\n[studio]\nenabled = false\n\n[inbucket]\nenabled\
+        enabled = true\n\n[db.seed]\nenabled = false\n\n[api]\nport = 54321\n\n[studio]\nenabled = false\n\n[local_smtp]\nenabled\
         \ = false\n\n[auth.email]\nenable_confirmations = false\nEOF\ncat > \"$RUNNER_TEMP/msp-db/supabase/migrations/20261017210000_msp_test_organizations.sql\"\
         \ <<'EOF'\n-- Minimal isolated fixture only; does not replace full-stack migration safety.\nCREATE TABLE public.organizations\
         \ (\n  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n  name text NOT NULL,\n  slug text NOT NULL UNIQUE,\n  status\
