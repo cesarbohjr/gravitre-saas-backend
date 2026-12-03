@@ -117,7 +117,7 @@ class PgTable:
             "workflow_runs", "workflow_steps", "run_approvals", "play_runs",
             "workflows", "workflow_defs", "runs", "run_steps",
             "play_installations", "agent_action_outcomes", "audit_logs", "audit_events",
-            "notifications", "intelligence_outcome_events", "agent_execution_interrupts", "agent_jobs", "environments",
+            "notifications", "intelligence_outcome_events", "write_invoke_idempotency", "agent_execution_interrupts", "agent_jobs", "environments",
         }, name
         self.pg = pg
         self.name = name
@@ -231,6 +231,10 @@ class PgRepositoryClient:
     def rpc(self, name, params):
         # Only recovery SQL functions used by offline acceptance are exposed.
         commands = {
+            "record_nexus_trusted_play_action": (
+                "SELECT public.record_nexus_trusted_play_action(%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_receipt_id",
+                 "p_action", "p_candidates"), False),
             "admit_nexus_verified_receipt_evidence": (
                 "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 ("p_org_id", "p_environment_id", "p_environment", "p_consumer", "p_policy_version",
@@ -298,13 +302,14 @@ class PgRepositoryClient:
                     with conn.cursor() as cur:
                         if name in {"stage_core_governed_decision", "read_core_governed_decision",
                                     "register_core_planner_handoff", "stage_durable_core_handoff",
-                                    "read_core_governed_decision_exact", "admit_nexus_verified_receipt_evidence"}:
+                                    "read_core_governed_decision_exact", "admit_nexus_verified_receipt_evidence",
+                                    "record_nexus_trusted_play_action"}:
                             cur.execute("SET LOCAL ROLE service_role")
                             cur.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
                         cur.execute(query, tuple(_bind(params[k]) for k in keys))
                         record = cur.fetchone()
                 value = next(iter(record.values()))
-                return Response(value if is_collection else value)
+                return Response(_serializable(value))
 
         return Call()
 

@@ -14,7 +14,6 @@ from app.services.core_governed_decision_repository import (
     read_settled_decision,
 )
 from app.plays.verification import SourceVerificationEvidence, record_source_verified_play_result
-from app.services.execution_outcome import ExecutionOutcomeEvent, _record_play_actioned_result
 from app.services.intelligence_router import IntelligenceRouter
 from app.services.model_selector import ModelSelector
 from app.services.nexus_scoped_llm_reader import LLMReadScope
@@ -141,31 +140,35 @@ async def prove_core_receipt_to_scoped_planner(
     pg.psql("ALTER TABLE public.intelligence_outcome_events "
             "ADD COLUMN agent_id uuid, ADD COLUMN connector_id uuid, ADD COLUMN confidence_score numeric, "
             "ADD COLUMN before_value numeric, ADD COLUMN after_value numeric;")
-    # In production no emitter is wired yet. The isolated server fixture
-    # stamps the explicit canonical receipt linkage on first append. The
-    # reviewed admission must not infer linkage in its absence.
-    from app.plays import outcomes
+    import asyncio
+    from app.services.nexus_trusted_outcome_recorder import record_trusted_play_action
+    from tests.db.pg_harness import MIGRATIONS
 
-    record = outcomes.record_play_business_result
-
-    def append_actioned_with_explicit_core_link(db, result):
-        return record(db, replace(result, metadata={
-            **result.metadata, "nexus_core_receipt_id": stored["id"],
-            "nexus_environment_id": original.environment_id,
-        }))
+    for migration in (
+        "20261203015033_nexus_verified_receipt_evidence.sql",
+        "20261203015800_nexus_trusted_outcome_consent.sql",
+    ):
+        pg.psql((MIGRATIONS / migration).read_text())
+    recorder_args = dict(org_id=org, environment_id=original.environment_id,
+                         environment=original.scope.environment, receipt_id=stored["id"])
+    assert record_trusted_play_action(client, **(recorder_args | {"environment": "other"})) is None
+    assert record_trusted_play_action(client, **(recorder_args | {
+        "environment_id": "77777777-7777-4777-8777-777777777777",
+    })) is None
+    ids = await asyncio.gather(*(
+        asyncio.to_thread(record_trusted_play_action, client, **recorder_args) for _ in range(2)
+    ))
+    assert ids[0] and len(set(ids)) == 1
+    assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
 
     now = datetime.now(timezone.utc).isoformat()
-    with monkeypatch.context() as patch:
-        patch.setattr(outcomes, "record_play_business_result", append_actioned_with_explicit_core_link)
-        assert _record_play_actioned_result(client, ExecutionOutcomeEvent(
-            org_id=org, status="completed", source="workflow", run_id=run_id,
-            workflow_id=run["workflow_id"],
-            metadata={"invoke_action": stored["invoke_action"], "result_data": stored["result"]["data"],
-                      "verification": {"verified": True}},
-        ), "completed", now)
     actioned, = client.table("intelligence_outcome_events").select("*").eq(
         "org_id", org).eq("workflow_run_id", run_id).eq("outcome_event", "play_business_result").execute().data
+    assert actioned["id"] == ids[0]
     assert actioned["metadata"]["verification_state"] == "ACTIONED"
+    assert actioned["metadata"]["verified"] is False
+    assert actioned["metadata"]["nexus_core_receipt_id"] == stored["id"]
+    assert actioned["metadata"]["nexus_environment_id"] == original.environment_id
     # The distinct measurement is a synthetic fixture count of the
     # independently re-read record, not a customer/business KPI.
     evidence = SourceVerificationEvidence(
@@ -181,6 +184,7 @@ async def prove_core_receipt_to_scoped_planner(
     verified = verified_play_result(measured, org, "business_metric_improved")
     assert verified and not verified_play_result(actioned, org, "business_metric_improved")
     await prove_verified_evidence_admission(pg, client, original, stored, actioned, measured)
+    prove_exact_consent_gate(pg, original, stored)
 
 
     # Resolve the persisted immutable decision through the application
@@ -294,9 +298,6 @@ async def prove_core_receipt_to_scoped_planner(
 async def prove_verified_evidence_admission(pg, client, original, receipt, actioned, measured):
     import asyncio
     from app.services.nexus_verified_receipt_evidence import admit_verified_receipt_evidence
-    from tests.db.pg_harness import MIGRATIONS
-
-    pg.psql((MIGRATIONS / "20261203015033_nexus_verified_receipt_evidence.sql").read_text())
     scope = original.scope
     env = original.environment_id
     args = dict(environment_id=env, receipt_id=receipt["id"], measured_id=measured["id"])
@@ -334,3 +335,70 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
     assert pg.value("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence") == "1"
     assert pg.value("SELECT decision_id::text FROM public.nexus_pending_verified_receipt_evidence") == original.decision_id
     assert pg.value(state) == before, "admission must not mutate planner weights or counts"
+
+
+
+def prove_exact_consent_gate(pg, original, receipt):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    scope = original.scope
+    grant_id = str(uuid4())
+    receipt_at = datetime.fromisoformat(receipt["dispatch_committed_at"])
+    now = datetime.now(timezone.utc)
+    query = "SELECT public.lock_nexus_learning_eligibility(%s,%s,%s,%s,%s)"
+    args = (scope.org_id, original.environment_id, scope.environment, receipt["id"], grant_id)
+    state = "SELECT jsonb_agg(to_jsonb(s) ORDER BY strategy_key)::text FROM public.nexus_scoped_llm_state s"
+    before = pg.value(state)
+    good = (scope.org_id, original.environment_id, scope.consumer, scope.policy_version,
+            scope.segment_key, receipt_at - timedelta(minutes=1), now + timedelta(minutes=2), None)
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.cursor() as c:
+            c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+
+            def read(at_args=args):
+                c.execute(query, at_args)
+                return c.fetchone()[0]
+
+            assert read() is None
+            c.execute("INSERT INTO public.nexus_exact_learning_consent VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                      (grant_id, *good))
+            assert read() == good[-2]
+            assert read((*args[:-1], str(uuid4()))) is None
+            assert read((scope.org_id, str(uuid4()), *args[2:])) is None
+            assert read((*args[:2], "other", *args[3:])) is None
+            for update, value in (
+                ("org_id", str(uuid4())),
+                ("policy_version", "other"),
+                ("segment_key", "sales:other"),
+                ("granted_at", receipt_at + timedelta(microseconds=1)),
+                ("expires_at", now - timedelta(microseconds=1)),
+                ("revoked_at", now),
+            ):
+                c.execute("SAVEPOINT negative_case")
+                c.execute(f"UPDATE public.nexus_exact_learning_consent SET {update}=%s WHERE grant_id=%s",
+                          (value, grant_id))
+                assert read() is None, update
+                c.execute("ROLLBACK TO SAVEPOINT negative_case")
+                c.execute("RELEASE SAVEPOINT negative_case")
+            c.execute("SAVEPOINT ambiguous_grant")
+            c.execute("INSERT INTO public.nexus_exact_learning_consent VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                      (str(uuid4()), *good))
+            assert read() is None
+            c.execute("ROLLBACK TO SAVEPOINT ambiguous_grant")
+            c.execute("RELEASE SAVEPOINT ambiguous_grant")
+            c.execute("DELETE FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s", (receipt["id"],))
+            assert read() is None
+        cx.rollback()
+    assert pg.value(state) == before
+    assert pg.value(
+        "SELECT has_function_privilege('service_role',"
+        "'public.lock_nexus_learning_eligibility(uuid,uuid,text,uuid,uuid)','EXECUTE')::text"
+    ) == "false"
+    assert pg.value(
+        "SELECT has_function_privilege('authenticated',"
+        "'public.record_nexus_trusted_play_action(uuid,uuid,text,uuid,text,jsonb)','EXECUTE')::text"
+    ) == "false"
+    assert pg.value(
+        "SELECT has_table_privilege('service_role','public.nexus_exact_learning_consent','INSERT')::text"
+    ) == "false"
