@@ -1,0 +1,115 @@
+name: Four-track same-tree offline rehearsal
+on:
+  push:
+    branches: [experiment/four-track-voice-observability-20261203]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 6e0a09ee18e6742c33a2afabae7226e652084015
+jobs:
+  rehearsal:
+    name: Locked rehearsal with disposable infrastructure
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirm exact candidate source
+        run: |
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "5b7e90ef261a3d5eedf742b67cf0ec1ff3c9fadf"
+      - name: Run isolated rehearsal
+        run: bash scripts/acceptance/run.sh core "$TESTED_SHA" "$RUNNER_TEMP/m1-rehearsal"
+      - name: Verify complete rehearsal evidence
+        run: |
+          python3 - <<'PY'
+          import json, os, re, xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "m1-rehearsal"
+          r = json.loads((p / "report.json").read_text())
+          assert r["source_sha"] == os.environ["TESTED_SHA"] and r["passed"] is True
+          counts = {"lineage": 14, "combined-recovery": 74, "write-leases": 8,
+                    "write-dispatch": 4, "recovery": 5, "nexus-receipt-reuse": 10, "nexus-blind-paired-scoring": 84, "eco001-joined-ingress": 7, "voice-runtime-contracts": 8}
+          workflow = {"compiler": None, "compiler-tests": 18, "routing-tests": 11,
+                      "voice-matched-baseline": 2}
+          assert {c["name"] for c in r["checks"]} == set(counts) | set(workflow)
+          assert all(c["passed"] and c["exit"] == 0 for c in r["checks"])
+          for name, count in workflow.items():
+              log = (p / (name + ".log")).read_text()
+              assert ("100 sources / 132 jobs / 12 canonical lanes" in log if count is None
+                      else re.search(rf"(?m)^Ran {count} tests? in ", log) and re.search(r"(?m)^OK$", log))
+          cases = []
+          for name, count in counts.items():
+              rows = list(ET.parse(p / (name + ".xml")).getroot().iter("testcase"))
+              assert len(rows) == count and all(c.find(k) is None for c in rows for k in ("failure", "error", "skipped"))
+              cases.extend((c.get("classname"), c.get("name")) for c in rows)
+          assert len(cases) == len(set(cases)) == 214
+          assert any(n == "test_agent_play_approval_real_step_to_durable_consumer[approve_write-True]" for _, n in cases)
+          assert re.fullmatch(r"sha256:[a-f0-9]{64}", (p / "image-id.txt").read_text().strip())
+          assert (p / "runner-sha256.txt").stat().st_size
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: four-track-backend-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/m1-rehearsal/
+          retention-days: 14
+          if-no-files-found: warn
+  front-contracts:
+    name: Locked Front contracts on the same candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Confirm exact candidate and run Front contracts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "5b7e90ef261a3d5eedf742b67cf0ec1ff3c9fadf"
+          git checkout --detach "$TESTED_SHA"
+          mkdir -p "$RUNNER_TEMP/four-front"
+          git rev-parse HEAD > "$RUNNER_TEMP/four-front/source-sha.txt"
+          node --version > "$RUNNER_TEMP/four-front/node-version.txt"
+          pnpm --version > "$RUNNER_TEMP/four-front/pnpm-version.txt"
+          command -v ffmpeg
+          node --test --test-reporter=tap backend/tests/e2e/matched_voice_evidence_diagnostics.test.mjs backend/tests/e2e/attribute_rendered_voice_opus.test.mjs | tee "$RUNNER_TEMP/four-front/voice-diagnostics.tap"
+          grep -x '# pass 18' "$RUNNER_TEMP/four-front/voice-diagnostics.tap"
+          grep -x '# fail 0' "$RUNNER_TEMP/four-front/voice-diagnostics.tap"
+          grep -x '# skipped 0' "$RUNNER_TEMP/four-front/voice-diagnostics.tap"
+          cd apps/web
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/four-front/front.xml" __tests__/api/sessions-route-auth.test.ts __tests__/gravitre/agent-voice-journey.test.tsx __tests__/gravitre/approval-local-review.test.tsx __tests__/intelligence/snapshot-tenant-isolation.test.tsx __tests__/lib/voice-duplex-capability.test.ts __tests__/lib/voice-generation-fence.test.ts __tests__/lib/voice-pcm-player-stale-inactive.test.ts __tests__/trust-safety/trust-safety-approvals-routing.test.tsx __tests__/billing/billing-payment-truth.test.ts __tests__/lib/desktop-release.test.ts
+      - name: Require every selected Front suite and no skips
+        run: |
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as E
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "four-front" / "front.xml"
+          suite = list(E.parse(p).getroot().iter("testsuite"))
+          expected = ["__tests__/api/sessions-route-auth.test.ts","__tests__/gravitre/agent-voice-journey.test.tsx","__tests__/gravitre/approval-local-review.test.tsx","__tests__/intelligence/snapshot-tenant-isolation.test.tsx","__tests__/lib/voice-duplex-capability.test.ts","__tests__/lib/voice-generation-fence.test.ts","__tests__/lib/voice-pcm-player-stale-inactive.test.ts","__tests__/trust-safety/trust-safety-approvals-routing.test.tsx","__tests__/billing/billing-payment-truth.test.ts","__tests__/lib/desktop-release.test.ts"]
+          assert len(suite) == len(expected)
+          for f in expected:
+              hit = [s for s in suite if s.get("name", "").endswith(f)]
+              assert len(hit) == 1
+              cases = hit[0].findall("testcase")
+              assert cases and all(c.find(k) is None for c in cases for k in ("error", "failure", "skipped"))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: four-track-front-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/four-front/
+          retention-days: 14
+          if-no-files-found: warn
