@@ -66,6 +66,45 @@ async def plan_original_decision(pg, monkeypatch, org):
     return decision
 
 
+async def confirm_original_offline_recommendation(decision, org, monkeypatch):
+    """Use the real dark deliberation method with a controlled completion transport."""
+    from uuid import uuid4
+    from app.services.decision_intelligence_service import DecisionIntelligenceService, ScopedRecommendationOption
+    from app.services.model_router import ModelResponse
+    from app.services.providers.provider_tool_router import resolve_provider_for_model
+
+    source = (
+        ScopedRecommendationOption(org, "qualify", "hubspot.contacts.create",
+                                   "Loopback CRM: contact is independently eligible for qualification."),
+        ScopedRecommendationOption(org, "defer", "hubspot.contacts.get",
+                                   "Defer and recheck account context before any write."),
+    )
+    response = ModelResponse(
+        provider=resolve_provider_for_model(decision.requested_model), model=decision.requested_model,
+        content='{"recommendation_id":"qualify"}', parsed={"recommendation_id": "qualify"},
+        input_tokens=20, output_tokens=8, latency_ms=10, cost_usd=0.0, model_call_id=str(uuid4()),
+    )
+    completion = AsyncMock()
+    service = DecisionIntelligenceService(Settings(openai_api_key="", anthropic_api_key="", gemini_api_key=""))
+    with monkeypatch.context() as patch:
+        patch.setattr("app.services.model_router.get_model_router", lambda: SimpleNamespace(complete=completion))
+        assert await service.review_scoped_recommendation(org, decision, (source[0], replace(source[1], org_id="other"))) is None
+        completion.assert_not_awaited()
+        for changes in (
+            {"model": "unmatched-model"}, {"provider": "unmatched-provider"}, {"cache_hit": True},
+            {"model_call_id": None}, {"parsed": {"recommendation_id": "invented-option"}},
+            {"parsed": {"recommendation_id": "qualify", "action_key": "different"}},
+        ):
+            completion.return_value = response.model_copy(update=changes)
+            assert await service.review_scoped_recommendation(org, decision, source) is None
+        completion.return_value = response
+        matched = await service.review_scoped_recommendation(org, decision, source)
+    assert matched is not None and matched.decision_id == decision.decision_id
+    assert completion.call_args.kwargs["model_override"] == decision.requested_model
+    assert completion.call_args.kwargs["use_cache"] is False
+    return matched
+
+
 def restart_workers_stage(pg, ctx, action, key):
     """Two fresh worker processes receive execution identity, never a decision."""
     program = """

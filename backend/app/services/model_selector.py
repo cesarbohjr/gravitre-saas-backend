@@ -151,7 +151,7 @@ class ModelSelector:
             return baseline, None
         candidate["llm_model"] = concrete
         candidate["reason"] = "Exact-scope preference changed the concrete model for objective review"
-        return candidate, issue_planner_decision(org_id, scope, segment, choice)
+        return candidate, issue_planner_decision(org_id, scope, segment, choice, concrete)
 
     async def _list_deployed_ml_models(self, org_id: str) -> list[str]:
         # One read of the org's deployed/ready models for the whole catalog; it

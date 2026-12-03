@@ -62,3 +62,26 @@ the receipt, timing, consent and scope gates. This is an internal selection
 proof; no deployed ingress consumes the dark exact-scope route and the
 recommendation service does not yet prove it uses that selected model.
 Do not enable a provider, publish a learner, or certify Nexus from it.
+
+## Observed recommendation gate
+
+Candidate-only reranking now sends a bounded, server-owned shortlist through
+the existing model router with an explicit model and no cached responses.
+The ordinary deterministic recommendation path and all deployed ingress
+remain unchanged. A selection alone does not qualify the Python handoff.
+The shortlist result must select an existing option, match the concrete
+model and provider, include a model-call identity, and bind to the same
+decision, tenant, environment, policy and canonical action. The handoff
+still grants no write authority or permission to learn.
+
+The joined test runs this advisory method against a controlled ModelRouter
+completion boundary before the actual Core approval and loopback write.
+Wrong tenant, fallback model/provider, cached response, missing call ID,
+unknown option and injected action fields yield no observation. A different
+action or changed decision/scope cannot reuse a confirmation. The model
+response is synthetic; **this does not prove live provider dispatch or
+database-durable observation identity**. The model-call ID is checked in the
+server-side object, not yet verified against a persisted provider log from
+the application RPC. Before promotion, prove that durable link at the
+single Core boundary, confirm rollback/recovery and run the originally
+required real-data quality comparison. Production learning remains off.

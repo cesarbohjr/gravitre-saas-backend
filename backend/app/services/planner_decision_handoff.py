@@ -8,15 +8,16 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.services.core_governed_decision_repository import DecisionScope, stage_decision
 from app.workflows.repository import get_run_with_steps
 
 if TYPE_CHECKING:
     from app.services.nexus_scoped_llm_reader import LLMReadScope
+    from app.services.model_router import ModelResponse
     from app.services.tool_types import ToolContext
 
 
@@ -25,16 +26,59 @@ class PlannerDecision:
     decision_id: str
     environment_id: str
     scope: DecisionScope
+    requested_model: str
+    _observation: _RecommendationObservation | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RecommendationObservation:
+    decision_id: str
+    environment_id: str
+    scope: DecisionScope
+    model: str
+    provider: str
+    model_call_id: str
+    recommendation_id: str
+    action_key: str
+
+
+def _note_observed_recommendation(
+    decision: PlannerDecision, *, response: ModelResponse,
+    recommendation_id: str, action_key: str,
+) -> PlannerDecision | None:
+    """Private seam for an observation from the shared recommendation completion."""
+    from app.services.providers.provider_tool_router import resolve_provider_for_model
+
+    if (response.cache_hit or response.model != decision.requested_model
+            or response.provider != resolve_provider_for_model(decision.requested_model)
+            or response.parsed != {"recommendation_id": recommendation_id}):
+        return None
+    try:
+        call_id = str(UUID(str(response.model_call_id)))
+    except ValueError:
+        return None
+    return replace(decision, _observation=_RecommendationObservation(
+        decision.decision_id, decision.environment_id, decision.scope, response.model, response.provider,
+        call_id, recommendation_id, action_key,
+    ))
+
+
+def _has_matching_observation(decision: PlannerDecision, action_key: str) -> bool:
+    observed = decision._observation
+    return observed is not None and (
+        observed.decision_id, observed.environment_id, observed.scope, observed.model, observed.action_key,
+    ) == (decision.decision_id, decision.environment_id, decision.scope, decision.requested_model, action_key)
 
 
 def issue_planner_decision(
-    org_id: str, read_scope: LLMReadScope, segment_key: str, selected_key: str,
+    org_id: str, read_scope: LLMReadScope, segment_key: str, selected_key: str, requested_model: str,
 ) -> PlannerDecision:
     """Called by the selector only after a scoped choice survives policy."""
     return PlannerDecision(
         str(uuid4()), read_scope.environment_id,
         DecisionScope(org_id, read_scope.environment, "model-selector",
                       read_scope.policy_version, segment_key, selected_key),
+        requested_model,
     )
 
 
@@ -67,6 +111,8 @@ def stage_current_step_decision(ctx: ToolContext, action: str, write_key: str) -
     bound = _current.get()
     if bound is None or (ctx.run_id, ctx.step_id, action) != (bound.run_id, bound.step_key, bound.action_key):
         return None
+    if not _has_matching_observation(bound.decision, action):
+        return None
     scope = bound.decision.scope
     if (ctx.org_id, ctx.environment_name) != (scope.org_id, scope.environment):
         return "rejected"
@@ -89,7 +135,9 @@ def stage_current_step_decision(ctx: ToolContext, action: str, write_key: str) -
 def register_durable_step_decision(
     client, decision: PlannerDecision, *, run_id: str, step_row_id: str, action_key: str,
 ) -> str:
-    """Trusted producer persists one handoff before the approval can run."""
+    """Trusted producer persists one observed handoff before approval."""
+    if not _has_matching_observation(decision, action_key):
+        return "unobserved"
     result = client.rpc("register_core_planner_handoff", {
         **decision.scope.rpc_args(),
         "p_environment_id": decision.environment_id,
@@ -105,6 +153,8 @@ def register_consented_step_decision(
     client, decision: PlannerDecision, *, run_id: str, step_row_id: str, action_key: str,
 ) -> str:
     """Dark trusted registration; PostgreSQL selects the already-authorized grant."""
+    if not _has_matching_observation(decision, action_key):
+        return "unobserved"
     result = client.rpc("register_nexus_consented_handoff", {
         **decision.scope.rpc_args(),
         "p_environment_id": decision.environment_id,

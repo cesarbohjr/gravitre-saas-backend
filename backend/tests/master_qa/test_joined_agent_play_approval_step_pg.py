@@ -573,18 +573,25 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         from dataclasses import replace
         from uuid import uuid4
         from app.services.planner_decision_handoff import register_consented_step_decision
-        from tests.master_qa.core_nexus_receipt_proof import seed_exact_consent
+        from tests.master_qa.core_nexus_receipt_proof import confirm_original_offline_recommendation, seed_exact_consent
 
         run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
         target, = run["steps"]
         kwargs = dict(run_id=run_id, step_row_id=target["id"], action_key="hubspot.contacts.create")
+        assert register_consented_step_decision(client, original_decision, **kwargs) == "unobserved"
+        original_decision = await confirm_original_offline_recommendation(original_decision, ORG, monkeypatch)
         stale = replace(original_decision, environment_id=str(uuid4()))
-        assert register_consented_step_decision(client, stale, **kwargs) == "rejected"
+        assert register_consented_step_decision(client, stale, **kwargs) == "unobserved"
+        assert register_consented_step_decision(
+            client, original_decision, **(kwargs | {"action_key": "hubspot.contacts.get"})
+        ) == "unobserved"
         grant_id, expires_at = seed_exact_consent(pg, original_decision, kwargs)
         assert register_consented_step_decision(client, original_decision, **kwargs) == "pinned"
         assert register_consented_step_decision(client, original_decision, **kwargs) == "duplicate"
         different = replace(original_decision, decision_id=str(uuid4()))
-        assert register_consented_step_decision(client, different, **kwargs) == "conflict"
+        assert register_consented_step_decision(client, different, **kwargs) == "unobserved"
+        verified_conflict = await confirm_original_offline_recommendation(different, ORG, monkeypatch)
+        assert register_consented_step_decision(client, verified_conflict, **kwargs) == "conflict"
         assert pg.value("SELECT grant_id::text FROM public.nexus_step_consent_pins") == grant_id
         assert pg.value("SELECT count(*) FROM public.core_governed_decision_links") == "0"
     monkeypatch.setattr(workflows, "_step_to_out", lambda x: x)
