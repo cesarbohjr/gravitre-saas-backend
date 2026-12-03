@@ -139,6 +139,8 @@ export function VoiceDuplexHarness() {
   useEffect(() => {
     if (!config || typeof window === "undefined") return
     const { transport, wsBase, nativePlayback } = config
+    const params = new URLSearchParams(window.location.search)
+    const referenceId = params.get("frameWitness") === "1" ? params.get("replyReference") : null
     const nativePeers = new Set<RTCPeerConnection>()
 
     const pcm = {
@@ -210,6 +212,7 @@ export function VoiceDuplexHarness() {
         constructor(url: string | URL, protocols?: string | string[]) {
           const target = new URL(url, window.location.href)
           if (nativePlayback) target.searchParams.set("playback", "native")
+          if (referenceId && /^[a-f0-9]{32}$/.test(referenceId)) target.searchParams.set("reply_reference", referenceId)
           super(target, protocols)
           if (nativePlayback) this.setupNative()
 
@@ -536,7 +539,12 @@ export function VoiceDuplexHarness() {
       const audioUrl = URL.createObjectURL(audio)
       const extension = audio.type.includes("mp4") ? "m4a" : audio.type.includes("ogg") ? "ogg" : audio.type.includes("webm") ? "webm" : "bin"
       const audioFilename = `gravitre-post-duck-browser-audio.${extension}`
-      const renderWitness = witnessRef.current?.data
+      const captured = witnessRef.current?.data
+      const renderWitness = captured ? { ...captured,
+        captureId: new URLSearchParams(window.location.search).get("replyReference"),
+        path: config?.nativePlayback ? "native" : "pcm",
+        cancelledReplyId: metrics.interruptedReply,
+      } : undefined
       detachWitness()
       const manifestUrl = URL.createObjectURL(new Blob([
         JSON.stringify(renderWitness ? { ...manifest, renderWitness } : manifest, null, 2),
