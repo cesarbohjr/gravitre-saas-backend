@@ -133,6 +133,12 @@ async def prove_core_receipt_to_scoped_planner(
     assert stored["connector_id"] == "local-conn" and stored["invoke_action"] == "hubspot.contacts.create"
     record_id = stored["result"]["data"]["id"]
     assert record_id == observation["verification"]["resource_id"] == observed_contact["id"]
+    from tests.master_qa.nexus_recorder_owner_proof import prove_recorder_ownership, run_guarded_fixture_writer
+    owner_args = prove_recorder_ownership(pg, stored, original, run_id)
+    def unexpected_legacy_write():
+        raise AssertionError("fixture legacy recorder was invoked for a receipt-owned write")
+    assert run_guarded_fixture_writer(pg, owner_args, "legacy", unexpected_legacy_write) == ("excluded", None)
+
 
     # The shared master-QA fixture stores the compact execution event only.
     # Extend that disposable fixture with the real Play outcome fields and
@@ -155,15 +161,19 @@ import sys
 from types import SimpleNamespace
 from app.services.nexus_trusted_outcome_recorder import record_trusted_play_action
 from tests.master_qa.canonical_pg_repository import PgRepositoryClient
-host, port, org, env_id, env, receipt, mode = sys.argv[1:]
-client = PgRepositoryClient(SimpleNamespace(host=host, port=int(port)))
-value = record_trusted_play_action(client, org_id=org, environment_id=env_id, environment=env, receipt_id=receipt)
-assert value
+from tests.master_qa.nexus_recorder_owner_proof import run_guarded_fixture_writer
+host, port, org, env_id, env, run, step, receipt, mode = sys.argv[1:]
+pg = SimpleNamespace(host=host, port=int(port))
+client = PgRepositoryClient(pg)
+def write():
+    return record_trusted_play_action(client, org_id=org, environment_id=env_id, environment=env, receipt_id=receipt)
+verdict, value = run_guarded_fixture_writer(pg, (org, env_id, env, run, step, receipt), "receipt", write)
+assert verdict == "owned" and value
 if mode == "replay":
     print(value)
 """
     args = [sys.executable, "-c", program, pg.host, str(pg.port), org, original.environment_id,
-            original.scope.environment, stored["id"]]
+            original.scope.environment, run_id, str(owner_args[4]), stored["id"]]
 
     def run_child(mode):
         return subprocess.run([*args, mode], capture_output=True, text=True, check=True, timeout=18).stdout.strip()
@@ -173,6 +183,7 @@ if mode == "replay":
     ids = await asyncio.gather(*(asyncio.to_thread(run_child, "replay") for _ in range(2)))
     assert ids[0] and len(set(ids)) == 1
     assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
+    assert run_guarded_fixture_writer(pg, owner_args, "legacy", unexpected_legacy_write) == ("excluded", None)
 
     actioned, = client.table("intelligence_outcome_events").select("*").eq(
         "org_id", org).eq("workflow_run_id", run_id).eq("outcome_event", "play_business_result").execute().data

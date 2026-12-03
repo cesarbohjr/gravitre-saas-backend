@@ -123,6 +123,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                 if not captured_write:
                     from tests.master_qa.core_nexus_receipt_proof import restart_workers_stage
                     restart_workers_stage(pg, ctx, action, key)
+                    from tests.master_qa.nexus_recorder_owner_proof import pin_fixture_recorder_before_dispatch
+                    pin_fixture_recorder_before_dispatch(pg, ctx, key)
                 captured_write.add((str(ctx.step_id), key))
             return key, logical_id
 
@@ -177,6 +179,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             "20261203022600_nexus_pin_exact_consent.sql",
         ):
             pg.psql((MIGRATIONS / migration).read_text())
+        from tests.master_qa.nexus_recorder_owner_proof import FIXTURE as RECORDER_OWNER_FIXTURE
+        pg.psql(RECORDER_OWNER_FIXTURE.read_text())
     _disable_optional_delivery(monkeypatch)
     pg.psql("ALTER TABLE public.audit_logs ALTER COLUMN id SET DEFAULT gen_random_uuid();"
             "ALTER TABLE public.audit_events ALTER COLUMN id SET DEFAULT gen_random_uuid();")
