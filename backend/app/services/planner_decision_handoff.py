@@ -82,6 +82,29 @@ def issue_planner_decision(
     )
 
 
+_model_observation_scope: ContextVar[PlannerDecision | None] = ContextVar("nexus_recommendation_model_scope", default=None)
+
+
+@contextmanager
+def _use_model_observation_scope(decision: PlannerDecision):
+    token = _model_observation_scope.set(decision)
+    try:
+        yield
+    finally:
+        _model_observation_scope.reset(token)
+
+
+def stored_model_observation_fields(org_id: str, task_type: str) -> dict[str, str]:
+    decision = _model_observation_scope.get()
+    if decision is None or decision.scope.org_id != org_id or task_type != "decision_reasoning":
+        return {}
+    return {
+        "nexus_decision_id": decision.decision_id,
+        "nexus_environment_id": decision.environment_id,
+        "nexus_requested_model": decision.requested_model,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class _StepHandoff:
     decision: PlannerDecision
@@ -155,16 +178,22 @@ def register_consented_step_decision(
     """Dark trusted registration; PostgreSQL selects the already-authorized grant."""
     if not _has_matching_observation(decision, action_key):
         return "unobserved"
-    result = client.rpc("register_nexus_consented_handoff", {
+    observed = decision._observation
+    assert observed is not None  # Matching observation checked above.
+    result = client.rpc("register_nexus_observed_handoff", {
         **decision.scope.rpc_args(),
         "p_environment_id": decision.environment_id,
         "p_run_id": run_id,
         "p_step_row_id": step_row_id,
         "p_action_key": action_key,
         "p_decision_id": decision.decision_id,
+        "p_model_call_id": observed.model_call_id,
+        "p_model": observed.model,
+        "p_provider": observed.provider,
+        "p_recommendation_id": observed.recommendation_id,
     }).execute().data
     return result if isinstance(result, str) and result in {
-        "pinned", "unconsented", "duplicate", "conflict",
+        "pinned", "unconsented", "duplicate", "conflict", "unobserved",
     } else "rejected"
 
 

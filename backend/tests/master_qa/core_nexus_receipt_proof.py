@@ -66,11 +66,11 @@ async def plan_original_decision(pg, monkeypatch, org):
     return decision
 
 
-async def confirm_original_offline_recommendation(decision, org, monkeypatch):
+async def confirm_original_offline_recommendation(decision, org, monkeypatch, pg, *, attest=True):
     """Use the real dark deliberation method with a controlled completion transport."""
     from uuid import uuid4
     from app.services.decision_intelligence_service import DecisionIntelligenceService, ScopedRecommendationOption
-    from app.services.model_router import ModelResponse
+    from app.services.model_router import ModelResponse, ModelRouter, TaskType
     from app.services.providers.provider_tool_router import resolve_provider_for_model
 
     source = (
@@ -85,8 +85,24 @@ async def confirm_original_offline_recommendation(decision, org, monkeypatch):
         input_tokens=20, output_tokens=8, latency_ms=10, cost_usd=0.0, model_call_id=str(uuid4()),
     )
     completion = AsyncMock()
-    service = DecisionIntelligenceService(Settings(openai_api_key="", anthropic_api_key="", gemini_api_key=""))
+    settings = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="")
+    service = DecisionIntelligenceService(settings)
+    logger = ModelRouter(settings=settings)
+
+    async def offline_completion(*_, **_kw):
+        # Use Core's real persistence path; simulate only the model response
+        # and the successful return from the moderation pipeline.
+        persisted = response.model_copy(update={"model_call_id": None})
+        persisted.model_call_id = await logger._log_model_call(
+            org, TaskType.DECISION_REASONING, persisted, billable=False,
+        )
+        assert persisted.model_call_id
+        if attest:
+            await logger._attest_moderated_nexus_call(org, persisted)
+        return persisted
+
     with monkeypatch.context() as patch:
+        patch.setattr("app.services.model_router.get_supabase_client", lambda _: PgRepositoryClient(pg))
         patch.setattr("app.services.model_router.get_model_router", lambda: SimpleNamespace(complete=completion))
         assert await service.review_scoped_recommendation(org, decision, (source[0], replace(source[1], org_id="other"))) is None
         completion.assert_not_awaited()
@@ -97,12 +113,46 @@ async def confirm_original_offline_recommendation(decision, org, monkeypatch):
         ):
             completion.return_value = response.model_copy(update=changes)
             assert await service.review_scoped_recommendation(org, decision, source) is None
-        completion.return_value = response
+        completion.side_effect = offline_completion
         matched = await service.review_scoped_recommendation(org, decision, source)
     assert matched is not None and matched.decision_id == decision.decision_id
     assert completion.call_args.kwargs["model_override"] == decision.requested_model
     assert completion.call_args.kwargs["use_cache"] is False
+    observed_call_id = matched._observation.model_call_id
+    row, = PgRepositoryClient(pg).table("model_calls").select("*").eq("id", observed_call_id).execute().data
+    assert (row["org_id"], row["provider"], row["model_name"]) == (org, response.provider, response.model)
+    assert row["nexus_decision_id"] == (decision.decision_id if attest else None)
+    assert row["nexus_environment_id"] == (decision.environment_id if attest else None)
     return matched
+
+
+def reject_wrong_stored_model_observation(pg, decision, *, run_id, step_row_id, action_key):
+    """Change durable facts instead of trusting the Python response object."""
+    from uuid import uuid4
+
+    observed = decision._observation
+    org = decision.scope.org_id
+    args = (org, decision.environment_id, decision.scope.environment, run_id, step_row_id, action_key,
+            decision.decision_id, decision.scope.consumer, decision.scope.policy_version,
+            decision.scope.segment_key, decision.scope.selected_key, observed.model_call_id,
+            observed.model, observed.provider, observed.recommendation_id)
+    query = "SELECT public.register_nexus_observed_handoff(" + ",".join(["%s"] * len(args)) + ")"
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.transaction(force_rollback=True):
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            for field, wrong in (("provider", "different-provider"), ("model_name", "different-model"),
+                                 ("nexus_decision_id", str(uuid4())), ("nexus_environment_id", str(uuid4())),
+                                 ("cache_hit", True), ("used_fallback", True), ("task_type", "other")):
+                with cx.transaction(force_rollback=True):
+                    cx.execute(f"UPDATE public.model_calls SET {field}=%s WHERE id=%s",
+                               (wrong, observed.model_call_id))
+                    assert cx.execute(query, args).fetchone()[0] == "unobserved", field
+                    assert cx.execute("SELECT count(*) FROM public.core_planner_step_handoffs").fetchone()[0] == 0
+            assert cx.execute(query, (str(uuid4()), *args[1:])).fetchone()[0] == "unobserved"
+            assert not cx.execute("""
+                SELECT has_function_privilege('authenticated',
+                  'public.attest_nexus_moderated_model_call(uuid,uuid,uuid,uuid,text,text)', 'EXECUTE')
+            """).fetchone()[0]
 
 
 def restart_workers_stage(pg, ctx, action, key):
@@ -579,6 +629,12 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
                 c.execute(query, at_args)
                 return c.fetchone()[0]
 
+            assert read() == grant_expiry
+            c.execute("SAVEPOINT model_log_deleted")
+            c.execute("DELETE FROM public.model_calls WHERE id=%s", (original._observation.model_call_id,))
+            assert read() is None, "a deleted provider log revokes the learning eligibility"
+            c.execute("ROLLBACK TO SAVEPOINT model_log_deleted")
+            c.execute("RELEASE SAVEPOINT model_log_deleted")
             assert read() == grant_expiry
             assert read((scope.org_id, str(uuid4()), *args[2:])) is None
             assert read((*args[:2], "other", *args[3:])) is None

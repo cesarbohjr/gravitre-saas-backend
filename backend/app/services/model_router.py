@@ -494,6 +494,10 @@ class ModelRouter:
             f"final={resp.provider_used}/{resp.model_used}",
             latency_ms=latency_ms,
         )
+        # Cost logging happens before moderation. Only the successfully
+        # moderated completion may attest a Nexus recommendation observation.
+        if task_type == TaskType.DECISION_REASONING:
+            await self._attest_moderated_nexus_call(org_id, final)
         return final
 
     def _start_input_moderation(self, text: str) -> "asyncio.Future[None] | None":
@@ -1000,6 +1004,28 @@ class ModelRouter:
             + (output_tokens / 1000 * out_cost),
             6,
         )
+
+    async def _attest_moderated_nexus_call(self, org_id: str | None, response: ModelResponse) -> None:
+        """Tag the stored provider call only after the approved completion returns."""
+        from app.services.planner_decision_handoff import stored_model_observation_fields
+
+        scope = stored_model_observation_fields(org_id, TaskType.DECISION_REASONING.value) if org_id else {}
+        if (not scope or not response.model_call_id or response.cache_hit
+                or response.model != scope["nexus_requested_model"]):
+            return
+
+        def attest():
+            client = get_supabase_client(self.settings)
+            return client.rpc("attest_nexus_moderated_model_call", {
+                "p_model_call_id": response.model_call_id, "p_org_id": org_id,
+                "p_environment_id": scope["nexus_environment_id"], "p_decision_id": scope["nexus_decision_id"],
+                "p_model": response.model, "p_provider": response.provider,
+            }).execute().data
+
+        try:
+            await asyncio.to_thread(attest)
+        except Exception:  # noqa: BLE001 — existing answer remains advisory; DB denies attribution.
+            logger.warning("nexus_model_call_observation_not_persisted")
 
     async def _log_model_call(
         self,

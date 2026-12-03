@@ -85,3 +85,26 @@ server-side object, not yet verified against a persisted provider log from
 the application RPC. Before promotion, prove that durable link at the
 single Core boundary, confirm rollback/recovery and run the originally
 required real-data quality comparison. Production learning remains off.
+
+## Durable Core provider-log verification
+
+The candidate now checks the existing `model_calls` row inside the same
+PostgreSQL transaction that registers the Core handoff and pins consent.
+The stored provider, concrete model, call ID, org, environment UUID and
+decision must agree; cache or fallback rows, missing/reused calls and
+mismatches are declined. Core logs cost even for moderated output, so the
+dark rerank path adds decision provenance only after the central model
+router accepts the output. The old unobserved consent-registration RPC
+is no longer directly executable by the service role. Consent and the
+verified provider-call binding remain necessary at later eligibility
+checks. Removing the linked provider log makes the outcome ineligible,
+rather than transferring its authority to another call.
+
+The offline test generates the real stored row through the Core logger
+using a simulated provider completion, then exercises the real SQL
+boundary. It checks missing/cost-only logs, altered stored attributes,
+wrong tenant, cross-step replay, valid idempotent registration and loss of
+the stored call. It makes no inference request to a live provider and
+writes only to disposable PostgreSQL. Neither the migration nor model
+selection is enabled in production; the synthetic holdout remains tied
+at 2/4 and does not establish real recommendation improvement.
