@@ -1,0 +1,57 @@
+name: Nexus phase A fixture evidence
+on:
+  push:
+    branches: ["experiment/nexus-phase-a-audit-hosted-20261203"]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact isolated Nexus source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 80b660fcfbf4003ba3510e769c08af2b3cf3fa1a
+          git checkout --detach 80b660fcfbf4003ba3510e769c08af2b3cf3fa1a
+          test "$(git rev-parse HEAD^{tree})" = 73836c1552e2a0383c7dd5620584eeb5f576a3aa
+          git rev-parse HEAD > "$RUNNER_TEMP/nexus-source-sha.txt"
+          echo '0710a7c3267c098cbbd3bcbd6d7c840e272214c78bded5c4ede6e9ef446f9e6f  docs/audits/nexus-phase-a-registry-seed-20261203.json' | sha256sum -c
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install existing test requirements
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+      - name: Run focused regressions with the offline guard
+        working-directory: backend
+        env:
+          APP_ENV: dev
+        run: |
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          python -m pytest -p tests.offline_network -q tests/services/test_cognitive_turn_kernel.py tests/services/test_nexus_outcome_provenance.py tests/services/test_ai_architecture_status_service.py tests/test_intelligence_learning_layer.py tests/services/test_outcome_learning_handler.py tests/ml/test_cf_matrix_factorization.py --junitxml="$RUNNER_TEMP/nexus-phase-a-junit.xml"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          t = list(ET.parse(Path(os.environ['RUNNER_TEMP'])/'nexus-phase-a-junit.xml').iter('testcase'))
+          assert len({(x.get('classname'),x.get('name')) for x in t}) == len(t) == 87
+          assert not any(x.find(k) is not None for x in t for k in ('skipped','failure','error'))
+          assert any(x.get('name') == 'test_training_readiness_insufficient_data_below_threshold' for x in t)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-phase-a-80b660fcfbf4003ba3510e769c08af2b3cf3fa1a-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/nexus-source-sha.txt
+            ${{ runner.temp }}/nexus-phase-a-junit.xml
+          if-no-files-found: warn
