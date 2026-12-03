@@ -239,6 +239,11 @@ class PgRepositoryClient:
                 "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 ("p_org_id", "p_environment_id", "p_environment", "p_consumer", "p_policy_version",
                  "p_segment_key", "p_selected_key", "p_receipt_id", "p_measured_id"), False),
+            "register_nexus_consented_handoff": (
+                "SELECT public.register_nexus_consented_handoff(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_run_id", "p_step_row_id",
+                 "p_action_key", "p_decision_id", "p_consumer", "p_policy_version", "p_segment_key",
+                 "p_selected_key"), False),
             "register_core_planner_handoff": (
                 "SELECT public.register_core_planner_handoff(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 ("p_org_id", "p_environment_id", "p_environment", "p_run_id", "p_step_row_id",
@@ -303,7 +308,7 @@ class PgRepositoryClient:
                         if name in {"stage_core_governed_decision", "read_core_governed_decision",
                                     "register_core_planner_handoff", "stage_durable_core_handoff",
                                     "read_core_governed_decision_exact", "admit_nexus_verified_receipt_evidence",
-                                    "record_nexus_trusted_play_action"}:
+                                    "record_nexus_trusted_play_action", "register_nexus_consented_handoff"}:
                             cur.execute("SET LOCAL ROLE service_role")
                             cur.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
                         cur.execute(query, tuple(_bind(params[k]) for k in keys))

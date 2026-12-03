@@ -170,6 +170,13 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         _core_effect_tables, _disable_optional_delivery,
     )
     _core_effect_tables(pg)
+    if original_decision is not None:
+        for migration in (
+            "20261203015033_nexus_verified_receipt_evidence.sql",
+            "20261203015800_nexus_trusted_outcome_consent.sql",
+            "20261203022600_nexus_pin_exact_consent.sql",
+        ):
+            pg.psql((MIGRATIONS / migration).read_text())
     _disable_optional_delivery(monkeypatch)
     pg.psql("ALTER TABLE public.audit_logs ALTER COLUMN id SET DEFAULT gen_random_uuid();"
             "ALTER TABLE public.audit_events ALTER COLUMN id SET DEFAULT gen_random_uuid();")
@@ -561,17 +568,20 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     if original_decision is not None:
         from dataclasses import replace
         from uuid import uuid4
-        from app.services.planner_decision_handoff import register_durable_step_decision
+        from app.services.planner_decision_handoff import register_consented_step_decision
+        from tests.master_qa.core_nexus_receipt_proof import seed_exact_consent
 
         run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
         target, = run["steps"]
         kwargs = dict(run_id=run_id, step_row_id=target["id"], action_key="hubspot.contacts.create")
         stale = replace(original_decision, environment_id=str(uuid4()))
-        assert register_durable_step_decision(client, stale, **kwargs) == "rejected"
-        assert register_durable_step_decision(client, original_decision, **kwargs) == "registered"
-        assert register_durable_step_decision(client, original_decision, **kwargs) == "duplicate"
+        assert register_consented_step_decision(client, stale, **kwargs) == "rejected"
+        grant_id, expires_at = seed_exact_consent(pg, original_decision, kwargs)
+        assert register_consented_step_decision(client, original_decision, **kwargs) == "pinned"
+        assert register_consented_step_decision(client, original_decision, **kwargs) == "duplicate"
         different = replace(original_decision, decision_id=str(uuid4()))
-        assert register_durable_step_decision(client, different, **kwargs) == "conflict"
+        assert register_consented_step_decision(client, different, **kwargs) == "conflict"
+        assert pg.value("SELECT grant_id::text FROM public.nexus_step_consent_pins") == grant_id
         assert pg.value("SELECT count(*) FROM public.core_governed_decision_links") == "0"
     monkeypatch.setattr(workflows, "_step_to_out", lambda x: x)
     assert count_after_agent("domain_event_outbox") == "0"
@@ -892,6 +902,6 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                                     {"connector_id": "local-conn", "id": "1"})
         await prove_core_receipt_to_scoped_planner(
             pg, monkeypatch, org=ORG, run_id=run_id, captured=captured_write, observed_contact=observed.data,
-            original=original_decision,
+            original=original_decision, grant_id=grant_id, grant_expiry=expires_at,
         )
         assert receiver.writes == 1

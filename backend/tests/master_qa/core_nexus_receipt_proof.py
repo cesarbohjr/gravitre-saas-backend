@@ -111,6 +111,7 @@ def verify_recreated_environment_cannot_commit_dispatch(pg, original, params):
 
 async def prove_core_receipt_to_scoped_planner(
     pg, monkeypatch, *, org, run_id, captured, observed_contact, original: PlannerDecision,
+    grant_id, grant_expiry,
 ):
     """Reuse real persisted run, step and settled write ledger; keep learn test-only."""
     assert len(captured) == 1
@@ -142,22 +143,35 @@ async def prove_core_receipt_to_scoped_planner(
             "ADD COLUMN before_value numeric, ADD COLUMN after_value numeric;")
     import asyncio
     from app.services.nexus_trusted_outcome_recorder import record_trusted_play_action
-    from tests.db.pg_harness import MIGRATIONS
-
-    for migration in (
-        "20261203015033_nexus_verified_receipt_evidence.sql",
-        "20261203015800_nexus_trusted_outcome_consent.sql",
-    ):
-        pg.psql((MIGRATIONS / migration).read_text())
     recorder_args = dict(org_id=org, environment_id=original.environment_id,
                          environment=original.scope.environment, receipt_id=stored["id"])
     assert record_trusted_play_action(client, **(recorder_args | {"environment": "other"})) is None
     assert record_trusted_play_action(client, **(recorder_args | {
         "environment_id": "77777777-7777-4777-8777-777777777777",
     })) is None
-    ids = await asyncio.gather(*(
-        asyncio.to_thread(record_trusted_play_action, client, **recorder_args) for _ in range(2)
-    ))
+    # First worker exits after commit without returning its ID to the parent.
+    # Two fresh processes replay using only persisted execution identity.
+    program = """
+import sys
+from types import SimpleNamespace
+from app.services.nexus_trusted_outcome_recorder import record_trusted_play_action
+from tests.master_qa.canonical_pg_repository import PgRepositoryClient
+host, port, org, env_id, env, receipt, mode = sys.argv[1:]
+client = PgRepositoryClient(SimpleNamespace(host=host, port=int(port)))
+value = record_trusted_play_action(client, org_id=org, environment_id=env_id, environment=env, receipt_id=receipt)
+assert value
+if mode == "replay":
+    print(value)
+"""
+    args = [sys.executable, "-c", program, pg.host, str(pg.port), org, original.environment_id,
+            original.scope.environment, stored["id"]]
+
+    def run_child(mode):
+        return subprocess.run([*args, mode], capture_output=True, text=True, check=True, timeout=18).stdout.strip()
+
+    assert await asyncio.to_thread(run_child, "initial") == ""
+    assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
+    ids = await asyncio.gather(*(asyncio.to_thread(run_child, "replay") for _ in range(2)))
     assert ids[0] and len(set(ids)) == 1
     assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
 
@@ -184,7 +198,7 @@ async def prove_core_receipt_to_scoped_planner(
     verified = verified_play_result(measured, org, "business_metric_improved")
     assert verified and not verified_play_result(actioned, org, "business_metric_improved")
     await prove_verified_evidence_admission(pg, client, original, stored, actioned, measured)
-    prove_exact_consent_gate(pg, original, stored)
+    prove_exact_consent_gate(pg, original, stored, grant_id, grant_expiry)
 
 
     # Resolve the persisted immutable decision through the application
@@ -338,20 +352,48 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
 
 
 
-def prove_exact_consent_gate(pg, original, receipt):
+def seed_exact_consent(pg, original, handoff):
+    """Fixture owner provisions a grant; the service cannot author one."""
     from datetime import timedelta
     from uuid import uuid4
 
     scope = original.scope
     grant_id = str(uuid4())
+    current = datetime.now(timezone.utc)
+    expiry = current + timedelta(minutes=10)
+    grant = (grant_id, scope.org_id, original.environment_id, scope.consumer, scope.policy_version,
+             scope.segment_key, current - timedelta(seconds=3), expiry, None)
+    query = "SELECT public.register_nexus_consented_handoff(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+    bind = (scope.org_id, original.environment_id, scope.environment, handoff["run_id"], handoff["step_row_id"],
+            handoff["action_key"], original.decision_id, scope.consumer, scope.policy_version, scope.segment_key,
+            scope.selected_key)
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.cursor() as c:
+            c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            c.execute(query, bind)
+            assert c.fetchone()[0] == "unconsented"
+            c.execute("INSERT INTO public.nexus_exact_learning_consent VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", grant)
+            c.execute(query, bind)
+            assert c.fetchone()[0] == "unconsented", "a grant after registration may not retrofit a pin"
+            c.execute("SELECT count(*) FROM public.nexus_step_consent_pins")
+            assert c.fetchone()[0] == 0
+        cx.rollback()
+        with cx.cursor() as c:
+            c.execute("INSERT INTO public.nexus_exact_learning_consent VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", grant)
+    return grant_id, expiry
+
+
+def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    scope = original.scope
     receipt_at = datetime.fromisoformat(receipt["dispatch_committed_at"])
     now = datetime.now(timezone.utc)
-    query = "SELECT public.lock_nexus_learning_eligibility(%s,%s,%s,%s,%s)"
-    args = (scope.org_id, original.environment_id, scope.environment, receipt["id"], grant_id)
+    query = "SELECT public.lock_nexus_learning_eligibility(%s,%s,%s,%s)"
+    args = (scope.org_id, original.environment_id, scope.environment, receipt["id"])
     state = "SELECT jsonb_agg(to_jsonb(s) ORDER BY strategy_key)::text FROM public.nexus_scoped_llm_state s"
     before = pg.value(state)
-    good = (scope.org_id, original.environment_id, scope.consumer, scope.policy_version,
-            scope.segment_key, receipt_at - timedelta(minutes=1), now + timedelta(minutes=2), None)
     with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
         with cx.cursor() as c:
             c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
@@ -360,13 +402,10 @@ def prove_exact_consent_gate(pg, original, receipt):
                 c.execute(query, at_args)
                 return c.fetchone()[0]
 
-            assert read() is None
-            c.execute("INSERT INTO public.nexus_exact_learning_consent VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                      (grant_id, *good))
-            assert read() == good[-2]
-            assert read((*args[:-1], str(uuid4()))) is None
+            assert read() == grant_expiry
             assert read((scope.org_id, str(uuid4()), *args[2:])) is None
             assert read((*args[:2], "other", *args[3:])) is None
+            assert read((*args[:3], str(uuid4()))) is None
             for update, value in (
                 ("org_id", str(uuid4())),
                 ("policy_version", "other"),
@@ -381,20 +420,29 @@ def prove_exact_consent_gate(pg, original, receipt):
                 assert read() is None, update
                 c.execute("ROLLBACK TO SAVEPOINT negative_case")
                 c.execute("RELEASE SAVEPOINT negative_case")
-            c.execute("SAVEPOINT ambiguous_grant")
+            c.execute("SAVEPOINT renewed_grant")
+            c.execute("UPDATE public.nexus_exact_learning_consent SET revoked_at=%s WHERE grant_id=%s",
+                      (now, grant_id))
             c.execute("INSERT INTO public.nexus_exact_learning_consent VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                      (str(uuid4()), *good))
+                      (str(uuid4()), scope.org_id, original.environment_id, scope.consumer, scope.policy_version,
+                       scope.segment_key, now, now + timedelta(minutes=5), None))
+            assert read() is None, "revocation cannot be bypassed by a new version"
+            c.execute("ROLLBACK TO SAVEPOINT renewed_grant")
+            c.execute("RELEASE SAVEPOINT renewed_grant")
+            c.execute("SAVEPOINT no_pin")
+            c.execute("DELETE FROM public.nexus_step_consent_pins WHERE grant_id=%s", (grant_id,))
             assert read() is None
-            c.execute("ROLLBACK TO SAVEPOINT ambiguous_grant")
-            c.execute("RELEASE SAVEPOINT ambiguous_grant")
+            c.execute("ROLLBACK TO SAVEPOINT no_pin")
+            c.execute("RELEASE SAVEPOINT no_pin")
             c.execute("DELETE FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s", (receipt["id"],))
             assert read() is None
         cx.rollback()
     assert pg.value(state) == before
-    assert pg.value(
-        "SELECT has_function_privilege('service_role',"
-        "'public.lock_nexus_learning_eligibility(uuid,uuid,text,uuid,uuid)','EXECUTE')::text"
-    ) == "false"
+    for function in ("lock_nexus_learning_eligibility(uuid,uuid,text,uuid)",
+                     "lock_nexus_learning_eligibility_against_grant(uuid,uuid,text,uuid,uuid)"):
+        assert pg.value(
+            f"SELECT has_function_privilege('service_role','public.{function}','EXECUTE')::text"
+        ) == "false"
     assert pg.value(
         "SELECT has_function_privilege('authenticated',"
         "'public.record_nexus_trusted_play_action(uuid,uuid,text,uuid,text,jsonb)','EXECUTE')::text"

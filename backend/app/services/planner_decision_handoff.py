@@ -101,6 +101,23 @@ def register_durable_step_decision(
     return result if isinstance(result, str) and result in {"registered", "duplicate", "conflict"} else "rejected"
 
 
+def register_consented_step_decision(
+    client, decision: PlannerDecision, *, run_id: str, step_row_id: str, action_key: str,
+) -> str:
+    """Dark trusted registration; PostgreSQL selects the already-authorized grant."""
+    result = client.rpc("register_nexus_consented_handoff", {
+        **decision.scope.rpc_args(),
+        "p_environment_id": decision.environment_id,
+        "p_run_id": run_id,
+        "p_step_row_id": step_row_id,
+        "p_action_key": action_key,
+        "p_decision_id": decision.decision_id,
+    }).execute().data
+    return result if isinstance(result, str) and result in {
+        "pinned", "unconsented", "duplicate", "conflict",
+    } else "rejected"
+
+
 def stage_persisted_step_decision(ctx: ToolContext, action: str, write_key: str) -> str | None:
     """A fresh worker uses only the canonical execution identity and DB state."""
     if not ctx.run_id or not ctx.step_id:
