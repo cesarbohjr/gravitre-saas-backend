@@ -1,6 +1,7 @@
 """Isolated aiortc loopback: actual RTP capture, not a production hook."""
 import asyncio
 import inspect
+import logging
 import math
 import struct
 import time
@@ -14,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from tests.e2e.rtp_provenance_ledger import Ledger
 
+logging.getLogger('aiortc.rtcrtpsender').setLevel(logging.DEBUG)
 app = FastAPI()
 sessions = {}
 ROOT = Path(__file__).parent
@@ -27,6 +29,7 @@ class Source(MediaStreamTrack):
         self.start = None
     async def recv(self):
         if self.start is None:
+            self.state["sourceStarted"] = True
             self.start = time.monotonic()
         await asyncio.sleep(max(0, self.start + self.pts / 48000 - time.monotonic()))
         generation = self.state["generation"]
@@ -72,6 +75,7 @@ async def prepare_peer(body: dict, *, server_offer: bool):
     async def state_change():
         state['states'].append(dict(connection=pc.connectionState, ice=pc.iceConnectionState, signaling=pc.signalingState, at=time.monotonic()))
     source = Source(state)
+    state["sourceStarted"] = False
     sender = (pc.addTransceiver(source, direction="sendonly").sender
               if server_offer else pc.addTrack(source))
     # Observe the real private encoder boundary. Unsupported SDK versions fail
@@ -133,6 +137,14 @@ async def prepare_peer(body: dict, *, server_offer: bool):
 async def browser_answer(token: str, body: dict):
     pc = sessions[token]["pc"]
     await pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"], type="answer"))
+    transceivers = [{"direction": t.currentDirection, "kind": t.kind,
+                     "senderTrack": t.sender.track is not None}
+                    for t in pc.getTransceivers()]
+    sessions[token]["transceivers"] = transceivers
+    if not any(t["kind"] == "audio" and t["direction"] in {"sendonly", "sendrecv"}
+               and t["senderTrack"] for t in transceivers):
+        from fastapi import HTTPException
+        raise HTTPException(422, "No negotiated outbound audio sender")
     return {"accepted": True}
 
 
@@ -146,4 +158,5 @@ async def cut(token: str):
 @app.get("/evidence/{token}")
 async def evidence(token: str):
     state=sessions[token]
-    return dict(versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states")})
+    return dict(sourceStarted=state["sourceStarted"], transceivers=state.get("transceivers"),
+                versions={k:version(k) for k in ("pipecat-ai","aiortc","av")}, **{k:state[k] for k in ("source","encoded","packets","cuts","errors","states")})
