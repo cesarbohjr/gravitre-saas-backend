@@ -87,9 +87,10 @@ def test_concurrent_recovery_state_change_is_not_reported_as_success():
     ctx = _ctx()
     ctx.client.rpc.return_value.execute.return_value.data = {"outcome": "rejected", "reason": "not_uncertain"}
     with patch("app.services.write_recovery_service.reconcile_uncertain_write",
-               return_value=ReconciliationResult("applied", "found_by_email",
+               return_value=ReconciliationResult("applied", "found_by_email", "contact-1",
                                                  evidence={"verified": True})):
         assert _recover(ctx).state == "rejected"
+    ctx.client.rpc.assert_called_once()
 
 
 def test_recovery_without_durable_original_context_never_reads_provider():
@@ -185,3 +186,14 @@ def test_committed_dispatch_negative_readback_cannot_unlock_retry(provider_appli
         assert result.state == "unknown"
         assert result.detail == "committed_dispatch_non_delivery_unproven"
         ctx.client.rpc.assert_not_called()
+
+
+@pytest.mark.parametrize("resource_id", [None, "", "null", True])
+def test_verified_flag_without_a_provider_id_cannot_settle(resource_id):
+    ctx = _ctx()
+    with patch("app.services.write_recovery_service.reconcile_uncertain_write",
+               return_value=ReconciliationResult("applied", "provider_claim", resource_id,
+                                                 evidence={"verified": True})):
+        outcome = _recover(ctx)
+    assert (outcome.state, outcome.detail) == ("unknown", "provider_record_identity_missing")
+    ctx.client.rpc.assert_not_called()

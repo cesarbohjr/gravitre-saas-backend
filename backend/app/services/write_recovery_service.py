@@ -98,10 +98,15 @@ def recover_uncertain_write(
     if status == "completed":
         if not observed.evidence.get("verified"):
             return RecoveryResult("unknown", "provider_evidence_not_verified")
+        from app.services.entity_get_verify import _clean_id
+
+        resource_id = _clean_id(observed.resource_id)
+        if resource_id is None:
+            return RecoveryResult("unknown", "provider_record_identity_missing")
         payload = {
             "success": True,
             "action": invoke_action,
-            "data": {"id": observed.resource_id} if observed.resource_id else {},
+            "data": {"id": resource_id},
             "verification": observed.as_dict(),
         }
     else:
