@@ -41,6 +41,7 @@ declare global {
       suspendOutput?: () => Promise<void>
       resumeOutput?: () => Promise<void>
       outputState?: () => string
+      renderedAudibleBlocks?: () => number
     }
     __GRAVITRE_VOICE_DUPLEX_HARNESS?: boolean
   }
@@ -93,6 +94,7 @@ export function VoiceDuplexHarness() {
   const acceptanceContextRef = useRef<AudioContext | null>(null)
   const restoreAcceptanceResumeRef = useRef<(() => void) | null>(null)
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
+  const renderedAudibleBlocksRef = useRef(0)
   const captureBusRef = useRef<GainNode | null>(null)
   const witnessRef = useRef<{ node: AudioWorkletNode; bus: GainNode; data: RenderWitness } | null>(null)
   const detachWitness = () => {
@@ -415,7 +417,7 @@ export function VoiceDuplexHarness() {
 
     window.AudioContext = AutoplayBlockedAudioContext as unknown as typeof AudioContext
 
-    navigator.mediaDevices.getUserMedia = async () => {
+    if (params.get("speechFixture") !== "1") navigator.mediaDevices.getUserMedia = async () => {
       // Deliberately the unwrapped context: only the hook's capture graph is
       // subject to the autoplay block, so the assertion targets the hook.
       const ctx = new OrigAudioContext()
@@ -514,9 +516,11 @@ export function VoiceDuplexHarness() {
         })
         const data: RenderWitness = { clockId: crypto.randomUUID(), sampleRate: ctx.sampleRate,
           triggerFrames: [], windows: [], truncated: false }
+        renderedAudibleBlocksRef.current = 0
         witnessRef.current = { node, bus, data }
         node.port.onmessage = ({ data: { startFrame, pcm } }: MessageEvent<{startFrame: number; pcm: Int16Array}>) => {
           if (data.windows.length >= 12000) { data.truncated = true; return }
+          if (pcm.some(sample => Math.abs(sample) > 500)) renderedAudibleBlocksRef.current++
           const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
           data.windows.push({ startFrame, pcm16: btoa(String.fromCharCode(...bytes)) })
         }
@@ -598,6 +602,7 @@ export function VoiceDuplexHarness() {
         await duplex.resumeBlockedPlayback()
       },
       outputState: () => acceptanceContextRef.current?.state ?? "absent",
+      renderedAudibleBlocks: () => renderedAudibleBlocksRef.current,
       submitFinal: (text: string) => {
         void duplex.submitFinalTranscript(text)
       },
