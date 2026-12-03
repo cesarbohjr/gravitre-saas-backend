@@ -60,7 +60,9 @@ try {
       const input=ctx.createMediaStreamSource(new MediaStream([remote]))
       input.connect(probe).connect(ctx.destination)
       const windows=[]
+      let audibleBlocks=0
       probe.port.onmessage=({data:{startFrame,pcm}})=>{
+        if (pcm.some(x=>Math.abs(x)>500)) audibleBlocks++
         const bytes=new Uint8Array(pcm.buffer)
         windows.push({startFrame,pcm16:btoa(String.fromCharCode(...bytes))})
       }
@@ -69,7 +71,7 @@ try {
         return Math.round(6000*Math.min(1,i/240,(frames-1-i)/240)*Math.sin(2*Math.PI*(frequency*t+20*t*t)))
       })
       const encode=s=>btoa(Array.from(new Uint8Array(s.buffer),x=>String.fromCharCode(x)).join(""))
-      const old=signal(430,7680),next=signal(1120,11520)
+      const old=signal(430,15360),next=signal(1120,15360)
       const anchor=Math.ceil((ctx.currentTime+.15)*48000)
       const play=(pcm,when)=>{
         const buffer=ctx.createBuffer(1,pcm.length,24000)
@@ -80,21 +82,28 @@ try {
         node.start(when)
       }
       play(old,anchor/48000)
-      play(next,anchor/48000+.64)
-      await wait(1700)
+      // RTP arrival is not proof of rendering. Anchor the trigger only after
+      // the receiver worklet saw sustained, non-silent old-reply samples.
+      // No replacement has been sent at this point.
+      await until(()=>audibleBlocks>=12,"old reply never rendered in Chromium")
+      const triggerFrame=Math.round(ctx.currentTime*ctx.sampleRate)
+      const beforeNext=audibleBlocks
+      play(next,Math.max(ctx.currentTime+.75,anchor/48000+1.35))
+      await wait(2100)
+      if(audibleBlocks<=beforeNext)throw Error("no rendered energy after scheduling next reply")
       const stats=await b.getStats()
       const inbound=[...stats.values()].find(x=>x.type==="inbound-rtp" && x.kind==="audio" && x.packetsReceived>0)
       const codec=inbound && stats.get(inbound.codecId)?.mimeType
       if(codec?.toLowerCase()!=="audio/opus")throw Error("No received Opus RTP")
       const id="7".repeat(32)
-      return {codec,packets:inbound.packetsReceived,
+      return {codec,packets:inbound.packetsReceived,audibleBlocks,windowCount:windows.length,
         witness:{captureId:id,path:"native",clockId:"chromium-render",sampleRate:48000,
-          triggerFrames:[anchor+7680],cancelledReplyId:1,windows},
+          triggerFrames:[triggerFrame],cancelledReplyId:1,windows},
         reference:{captureId:id,path:"native",complete:true,sampleRate:24000,frames:old.length+next.length,
           chunks:[{sourceStartFrame:0,replyId:1,pcm16:encode(old)},{sourceStartFrame:old.length,replyId:2,pcm16:encode(next)}]}}
     } finally { a.close();b.close();await ctx.close() }
   })
-  const row={codec:frame.codec,packets:frame.packets}
+  const row={codec:frame.codec,packets:frame.packets,audibleBlocks:frame.audibleBlocks,windowCount:frame.windowCount,triggerFrame:frame.witness.triggerFrames[0]}
   evidence.trials.push(row)
   try {
     const result=attributeRenderedVoice(frame.witness,frame.reference)
