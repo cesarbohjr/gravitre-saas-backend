@@ -247,3 +247,13 @@ call is not necessarily settled, and a timeout, rejection or cancellation
 can have nonzero spend. Conflicting and reused rows are denied. The
 fixture approval list assumes source authentication happened upstream.
 No billing policy, provider integration, or production instrumentation changed.
+
+## Matched case comparison
+
+The offline scorer now reports, for every blinded pair, cases both arms got
+right, only the left arm got right, only the right arm got right, and neither
+got right. Two arms can have equal totals while succeeding on entirely
+different cases. Abstentions remain in the denominator and never count as
+correct. Paired scoring uses the same independently verified labels and exact
+matched-cohort checks as the existing totals. It does not choose thresholds,
+score customer data, or justify promotion.

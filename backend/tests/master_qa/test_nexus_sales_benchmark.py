@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from tests.master_qa.nexus_sales_benchmark import (
-    ARMS, Case, Fact, Label, Prediction, Usage, collect_blind, score_blind,
+    ARMS, Case, Fact, Label, PairedScore, Prediction, Usage, collect_blind, compare_blind, score_blind,
 )
 
 DAY = timedelta(days=1)
@@ -122,3 +122,43 @@ def test_missing_arm_or_dropped_prediction_cannot_shrink_comparison():
     incomplete = replace(run, predictions=((key, rows[:1]), *run.predictions[1:]))
     with pytest.raises(ValueError, match="exact matched cohort"):
         score_blind(incomplete, LABELS, independent_verifiers=VERIFIERS)
+
+
+def test_paired_report_discloses_equal_totals_on_different_cases_without_unblinding():
+    arms = {
+        "model-only": _predict,
+        "current-nexus": lambda case, _: Prediction("qualify" if case == LATER else None, 0.0, ZERO),
+        "decision-genome": lambda case, _: Prediction("defer" if case == CASE else None, 0.0, ZERO),
+    }
+    run, reveal = _collect((LATER, CASE), arms=arms)
+    comparisons = compare_blind(run, LABELS, independent_verifiers=VERIFIERS)
+    assert len(comparisons) == 3
+    for (left, right), pair in comparisons.items():
+        assert left < right and left in reveal and right in reveal
+        if {reveal[left], reveal[right]} == {"current-nexus", "model-only"}:
+            assert pair == PairedScore(1, 0, 0, 1)
+        else:
+            assert pair == PairedScore(0, 1, 1, 0)
+
+
+def test_paired_report_keeps_direction_and_does_not_reward_abstention():
+    arms = {
+        "model-only": _predict,
+        "current-nexus": lambda *_: Prediction(None, 0.0, ZERO),
+        "decision-genome": lambda *_: Prediction(None, 0.0, ZERO),
+    }
+    run, reveal = _collect(arms=arms)
+    for (left, right), pair in compare_blind(run, LABELS, independent_verifiers=VERIFIERS).items():
+        assert pair == PairedScore(0, int(reveal[left] == "model-only"),
+                                   int(reveal[right] == "model-only"),
+                                   2 if "model-only" not in (reveal[left], reveal[right]) else 1)
+
+
+def test_paired_report_rejects_unmatched_cohort_and_label_evidence():
+    run, _ = _collect()
+    key, rows = run.predictions[0]
+    incomplete = replace(run, predictions=((key, rows[:1]), *run.predictions[1:]))
+    with pytest.raises(ValueError, match="exact matched cohort"):
+        compare_blind(incomplete, LABELS, independent_verifiers=VERIFIERS)
+    with pytest.raises(ValueError, match="exactly one"):
+        compare_blind(run, LABELS[:1], independent_verifiers=VERIFIERS)

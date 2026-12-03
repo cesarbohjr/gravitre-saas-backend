@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from hmac import digest
+from itertools import combinations
 from math import isfinite
 
 ARMS = frozenset({"model-only", "current-nexus", "decision-genome"})
@@ -68,6 +69,14 @@ class Score:
     total: int
     abstained: int
     answered_brier: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class PairedScore:
+    both_correct: int
+    left_only: int
+    right_only: int
+    neither_correct: int
 
 
 def _time_is_known(t: datetime) -> bool:
@@ -143,10 +152,9 @@ def collect_blind(
     return BlindRun(order, tuple(collected)), reveal
 
 
-def score_blind(
+def _evaluate_blind(
     run: BlindRun, labels: tuple[Label, ...], *, independent_verifiers: frozenset[str],
-) -> dict[str, Score]:
-    """Score the completed run before release of the arm-name mapping."""
+) -> tuple[dict[str, Score], dict[str, tuple[bool, ...]]]:
     by_id = {label.case_id: label for label in labels}
     if len(by_id) != len(labels) or set(by_id) != {case.case_id for case in run.cases}:
         raise ValueError("need exactly one independent label per case")
@@ -164,19 +172,46 @@ def score_blind(
             raise ValueError("label is not eligible independent outcome evidence")
 
     scores = {}
+    matched = {}
     for blind_id, rows in run.predictions:
         if len(rows) != len(run.cases) or blind_id in scores:
             raise ValueError("arms must cover the exact matched cohort")
-        errors, correct, abstained = [], 0, 0
+        errors, successes, abstained = [], [], 0
         for case, result in zip(run.cases, rows, strict=True):
             if result.option is None:
                 abstained += 1
+                successes.append(False)
                 continue
             is_correct = result.option in by_id[case.case_id].correct_options
-            correct += is_correct
+            successes.append(is_correct)
             errors.append((result.confidence - is_correct) ** 2)
-        scores[blind_id] = Score(correct, len(run.cases), abstained,
+        matched[blind_id] = tuple(successes)
+        scores[blind_id] = Score(sum(successes), len(run.cases), abstained,
                                  sum(errors) / len(errors) if errors else None)
     if len(scores) != len(ARMS):
         raise ValueError("missing matched arm")
+    return scores, matched
+
+
+def score_blind(
+    run: BlindRun, labels: tuple[Label, ...], *, independent_verifiers: frozenset[str],
+) -> dict[str, Score]:
+    """Score the completed run before release of the arm-name mapping."""
+    scores, _ = _evaluate_blind(run, labels, independent_verifiers=independent_verifiers)
     return scores
+
+
+def compare_blind(
+    run: BlindRun, labels: tuple[Label, ...], *, independent_verifiers: frozenset[str],
+) -> dict[tuple[str, str], PairedScore]:
+    """Report exact paired correctness for all opaque arm pairs, not promotion."""
+    _, matched = _evaluate_blind(run, labels, independent_verifiers=independent_verifiers)
+    comparisons = {}
+    for left, right in combinations(sorted(matched), 2):
+        counts = {(a, b): 0 for a in (False, True) for b in (False, True)}
+        for pair in zip(matched[left], matched[right], strict=True):
+            counts[pair] += 1
+        comparisons[left, right] = PairedScore(
+            counts[True, True], counts[True, False], counts[False, True], counts[False, False],
+        )
+    return comparisons
