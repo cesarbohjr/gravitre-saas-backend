@@ -75,6 +75,7 @@ RECOVERY_QUERY = "please give me the recovery status"
 RECOVERY_REPLY = "The recovery response is ready. Thank you for waiting."
 LIVE_REPLY = ASSISTANT_REPLY + " We can review the current account priorities and discuss the next steps." * 5
 LIVE_MODE = os.getenv("VOICE_BROWSER_LIVE_PROVIDER") == "1"
+LIVE_FLUX = os.getenv("VOICE_BROWSER_LIVE_FLUX") == "1"
 # 16 kHz mono int16: 32000 bytes per second of captured audio.
 START_AFTER_BYTES = 8_000
 FINAL_AFTER_BYTES = 24_000
@@ -258,13 +259,16 @@ def _seed() -> str:
 def build_app() -> FastAPI:
     if LIVE_MODE and (not os.getenv("VOICE_BROWSER_ACCEPTANCE_KEY") or not re.fullmatch(r"[A-Za-z0-9]{16,64}", os.getenv("VOICE_BROWSER_CANDIDATE_ID","")) or os.getenv("VOICE_BROWSER_MODEL") not in {"eleven_v3","eleven_flash_v2_5"}):
         raise RuntimeError("Invalid isolated browser provider configuration")
+    if LIVE_FLUX and (not LIVE_MODE or not os.getenv("DEEPGRAM_API_KEY", "").strip()):
+        raise RuntimeError("Live Flux requires the isolated live TTS mode and a Deepgram key")
     _install_fakes()
     app = FastAPI()
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic"}
+        return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic",
+                "stt": "live_flux" if LIVE_FLUX else "scripted_flux"}
 
     @app.get("/harness/state")
     async def state() -> dict[str, Any]:
@@ -318,12 +322,17 @@ def build_app() -> FastAPI:
             org_id=ORG_ID,
             user_id=USER_ID,
             conversation_id=conversation_id,
-            stt_service=ScriptedFluxSTT(),
-            stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
+            stt_provider=STT_FLUX if LIVE_FLUX else None,
+            stt_service=None if LIVE_FLUX else ScriptedFluxSTT(),
+            stt_service_info=None if LIVE_FLUX else {"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
             tts_service=tts,
-            strict_injected_tts_generation=recovery_fault,
+            strict_injected_tts_generation=recovery_fault or LIVE_FLUX,
             dispatch_diagnostic_sink=record_dispatch,
         )
+        if LIVE_FLUX and (_meta.get("stt_provider_key") != STT_FLUX or
+                          _meta.get("strict_audio_generation") is not True):
+            await websocket.close(code=1011, reason="Live Flux or strict audio not selected")
+            return
         if recovery_fault:
             tts.session = task.gravitre_voice_session
         STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
