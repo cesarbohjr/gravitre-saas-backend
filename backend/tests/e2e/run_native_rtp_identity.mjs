@@ -15,16 +15,21 @@ try{
     pc=new RTCPeerConnection({iceServers:[]});worker=new Worker('/identity-worker.js');worker.onerror=e=>errors.push({stage:'worker',error:e.message});worker.onmessageerror=()=>errors.push({stage:'worker',error:'messageerror'});
     const state=()=>states.push({at:performance.now(),connection:pc.connectionState,ice:pc.iceConnectionState,gathering:pc.iceGatheringState,signaling:pc.signalingState});for(const name of ['connectionstatechange','iceconnectionstatechange','icegatheringstatechange','signalingstatechange'])pc.addEventListener(name,state);state()
     worker.onmessage=e=>rows.push(e.data)
-    const transceiver=pc.addTransceiver('audio',{direction:'recvonly'})
-    transceiver.receiver.transform=new RTCRtpScriptTransform(worker)
     audio=document.createElement('audio');audio.autoplay=true;document.body.append(audio)
     pc.ontrack=e=>{tracks.push({id:e.track.id,kind:e.track.kind,muted:e.track.muted});audio.srcObject=new MediaStream([e.track]);audio.play().catch(e=>errors.push({stage:'play',error:String(e)}))};
-     await pc.setLocalDescription(await pc.createOffer())
+     const offer=await fetch('/server-offer',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({session}),signal:AbortSignal.timeout(15000)})
+     if(!offer.ok)throw Error('server offer '+offer.status)
+     await pc.setRemoteDescription(await offer.json())
+     const transceiver=pc.getTransceivers().find(t=>t.receiver.track.kind==='audio')
+     if(!transceiver)throw Error('server offer omitted audio')
+     transceiver.receiver.transform=new RTCRtpScriptTransform(worker)
+     await pc.setLocalDescription(await pc.createAnswer())
      for(let i=0;i<200&&pc.iceGatheringState!=='complete';i++)await wait(20)
-     if(pc.iceGatheringState!=='complete')throw Error('ICE gather timeout')
-     const response=await fetch('/offer',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session,sdp:pc.localDescription.sdp,type:pc.localDescription.type})})
-     if(!response.ok)throw Error('offer '+response.status)
-     await pc.setRemoteDescription(await response.json())
+     if(pc.iceGatheringState!=='complete')throw Error('answer ICE gather timeout')
+     const answer=await fetch('/answer/'+session,{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify(pc.localDescription),signal:AbortSignal.timeout(5000)})
+     if(!answer.ok||!(await answer.json()).accepted)throw Error('browser answer not accepted')
      const waitStage=async(name,deadline,ready)=>{
       const end=performance.now()+deadline
       while(!ready()){
