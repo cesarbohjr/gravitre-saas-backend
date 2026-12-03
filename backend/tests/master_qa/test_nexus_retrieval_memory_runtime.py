@@ -274,3 +274,79 @@ async def test_legacy_cluster_edges_cannot_enter_shared_entity_prompt(has_eligib
         ORG, ENTITY_GLOSSARY, "term", settings=SETTINGS, client=client_for(administrative=True),
     )
     assert any(row["entityLabel"] == "Archived cluster" for row in admin["relationships"])
+
+
+@pytest.mark.parametrize("surface,cap", [("knowledge", 40), ("hybrid", 50)])
+async def test_direct_graph_context_filters_legacy_edges_before_capacity_limit(monkeypatch, surface, cap):
+    from app.services import cognitive_knowledge_layer as knowledge
+    from app.services.hybrid_memory_service import HybridMemoryService
+
+    def edge(key, org=ORG, source="deal", target="agent"):
+        return {"id": key, "org_id": org, "source_entity_type": source, "source_entity_id": key,
+                "target_entity_type": target, "target_entity_id": "account-team",
+                "relationship_type": "tracked-by", "confidence": 0.7}
+
+    legacy = [edge(f"unscoped-{i}", source="query_cluster") for i in range(cap)]
+    legacy += [edge("unscoped-target", target="query_cluster")]
+    other_tenant = edge("wrong-tenant", org="other-org")
+    good = edge("first-eligible")
+    calls = []
+
+    class EdgeQuery:
+        def __init__(self):
+            self.rows = [*legacy, other_tenant, good]
+
+        def select(self, _):
+            return self
+
+        def eq(self, key, value):
+            self.rows = [row for row in self.rows if row[key] == value]
+            return self
+
+        def neq(self, key, value):
+            calls.append(("neq", key, value))
+            self.rows = [row for row in self.rows if row[key] != value]
+            return self
+
+        def limit(self, limit):
+            calls.append(("limit", limit))
+            self.rows = self.rows[:limit]
+            return self
+
+        def execute(self):
+            # Defense in depth: even if a reader returns extra historical rows,
+            # the pack/fusion must not admit those or a mismatched tenant.
+            return SimpleNamespace(data=[*self.rows, legacy[-1], other_tenant])
+
+    client = Mock()
+    client.table.side_effect = lambda name: EdgeQuery() if name == "org_entity_relationships" else Mock(
+        **{"select.return_value.eq.return_value.limit.return_value.execute.return_value.data": []}
+    )
+
+    if surface == "knowledge":
+        monkeypatch.setattr("app.knowledge_fabric.retrieval.retrieve_knowledge_fabric", lambda *_a, **_kw: {})
+        monkeypatch.setattr("app.services.entity_relationship_service.build_entity_context_section", AsyncMock(return_value=""))
+        async def passthrough(pack, **_):
+            return pack
+
+        monkeypatch.setattr(knowledge, "_attach_signal_scoring", passthrough)
+        monkeypatch.setattr(knowledge, "_attach_sufficiency", passthrough)
+        pack = await knowledge.merge(client=client, org_id=ORG, query="deal", agent=None, settings=SETTINGS)
+        assert pack["graph_edges"] == [good]
+        assert "first-eligible" in pack["prompt_section"]
+        assert "unscoped" not in pack["prompt_section"] and "wrong-tenant" not in pack["prompt_section"]
+    else:
+        service = HybridMemoryService(SETTINGS)
+        monkeypatch.setattr(service, "_client", lambda: client)
+        monkeypatch.setattr(service, "_query_agent_memories", AsyncMock(return_value=[]))
+        monkeypatch.setattr(service, "_query_glossary_terms", AsyncMock(return_value=[]))
+        bundle = await service.query_all_memory(ORG, None, "deal")
+        assert bundle["graph_context"] == [good]
+        ranked = service.flatten_to_ranked_candidates(bundle)
+        assert [row["content"] for row in ranked] == ["deal agent tracked-by"]
+
+    assert calls == [
+        ("neq", "source_entity_type", "query_cluster"),
+        ("neq", "target_entity_type", "query_cluster"),
+        ("limit", cap),
+    ]

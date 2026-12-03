@@ -24,6 +24,20 @@ logger = get_logger(__name__)
 _MAX_PROMPT_RELATED = 5
 
 
+def without_unscoped_cluster_edges(query: Any) -> Any:
+    """Filter cluster endpoints before a decision-facing graph query is capped."""
+    return query.neq("source_entity_type", ENTITY_QUERY_CLUSTER).neq(
+        "target_entity_type", ENTITY_QUERY_CLUSTER,
+    )
+
+
+def has_unscoped_cluster_endpoint(edge: dict[str, Any]) -> bool:
+    return (
+        edge.get("source_entity_type") == ENTITY_QUERY_CLUSTER
+        or edge.get("target_entity_type") == ENTITY_QUERY_CLUSTER
+    )
+
+
 async def get_related_entities(
     org_id: str,
     entity_type: str,
@@ -69,7 +83,7 @@ async def get_related_entities(
 
     related: list[dict[str, Any]] = []
     for row in outgoing:
-        if exclude_unscoped_query_clusters and row.get("target_entity_type") == ENTITY_QUERY_CLUSTER:
+        if exclude_unscoped_query_clusters and has_unscoped_cluster_endpoint(row):
             continue
         # Stored edge confidence is always a builder heuristic estimate (Module C).
         raw_out = row.get("confidence")
@@ -89,7 +103,7 @@ async def get_related_entities(
             }
         )
     for row in incoming:
-        if exclude_unscoped_query_clusters and row.get("source_entity_type") == ENTITY_QUERY_CLUSTER:
+        if exclude_unscoped_query_clusters and has_unscoped_cluster_endpoint(row):
             continue
         raw_in = row.get("confidence")
         labeled = label_confidence(

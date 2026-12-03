@@ -7,6 +7,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.io_pool import run_io
+from app.services.entity_relationship_service import has_unscoped_cluster_endpoint, without_unscoped_cluster_edges
 from app.services.query_normalization import normalize_query
 from app.workflows.repository import get_supabase_client
 
@@ -81,20 +82,22 @@ class HybridMemoryService:
         query: str,
         client: Any,
     ) -> list[dict[str, Any]]:
-        rows = (
-            await run_io(
-                client.table("org_entity_relationships")
-                .select("source_entity_type, source_entity_id, target_entity_type, target_entity_id, relationship_type, confidence")
-                .eq("org_id", org_id)
-                .limit(50)
-                .execute
+        edge_query = (
+            client.table("org_entity_relationships")
+            .select(
+                "org_id, source_entity_type, source_entity_id, target_entity_type, "
+                "target_entity_id, relationship_type, confidence"
             )
-        ).data or []
+            .eq("org_id", org_id)
+        )
+        rows = (await run_io(without_unscoped_cluster_edges(edge_query).limit(50).execute)).data or []
         needle = normalize_query(query).lower()
         matches = [
             row
             for row in rows
-            if needle
+            if str(row.get("org_id") or "") == org_id
+            and not has_unscoped_cluster_endpoint(row)
+            and needle
             and needle in " ".join(
                 str(row.get(key) or "")
                 for key in (
