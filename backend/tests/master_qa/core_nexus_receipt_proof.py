@@ -45,7 +45,7 @@ async def plan_original_decision(pg, monkeypatch, org):
         INSERT INTO public.environments VALUES ('{SANDBOX}', '{org}', 'synthetic', true);
         INSERT INTO public.nexus_scoped_llm_state VALUES
           ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:standard',5,0,1,now()+interval '1 hour'),
-          ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:fast',5,0,1.05,now()+interval '1 hour');
+          ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:reasoning',5,0,1.05,now()+interval '1 hour');
     """)
     settings = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="", redis_url="",
                         domain_adaptive_learning_enabled=False)
@@ -59,7 +59,8 @@ async def plan_original_decision(pg, monkeypatch, org):
         _, ineligible = await selector.select_scoped_llm_with_decision(org, {**TASK, "risk_level": "high"}, scope)
         assert ineligible is None
         result, decision = await selector.select_scoped_llm_with_decision(org, TASK, scope)
-    assert result["llm_tier"] == "fast" and decision is not None
+    assert result["llm_tier"] == "reasoning" and decision is not None
+    assert result["llm_model"] == selector._router.resolve_scoped_llm_tier("reasoning")
     assert decision.scope.selected_key == f"llm:{result['llm_tier']}"
     assert len(transport.calls) == 2
     return decision
@@ -267,7 +268,7 @@ if mode in {"race", "replay"}:
     linked = Actioned(boundary, actioned["id"], stored["id"], authority, key, stored["invoke_action"], source)
     receipt = Receipt(boundary, stored["id"], authority, key, stored["invoke_action"], source,
                       matched["decision_id"], stored["dispatch_claim_generation"], stored["claim_generation"], "finalized", True)
-    keys = frozenset({"llm:fast", "llm:standard"})
+    keys = frozenset({"llm:reasoning", "llm:standard"})
     decision = Decision(scope, matched["decision_id"], authority, matched["selected_key"], keys)
     result = VerifiedResult(boundary, measured["id"], actioned["id"], run_id, source, verified, "success")
     eligibility = Eligibility(scope, keys, True, True)
@@ -295,7 +296,7 @@ if mode in {"race", "replay"}:
         completed = []
         def ledger_factory(_):
             ledger = StrategyPerformanceLedger(settings)
-            monkeypatch.setattr(ledger, "_client", lambda: ScopedPlannerRead(pg, s, completed))
+            monkeypatch.setattr(ledger, "_client", lambda: ScopedPlannerRead(pg, s, completed, tuple(sorted(keys))))
             async def rank(org_id, candidates, *, segment_key):
                 assert (org_id, segment_key) == (s.boundary.tenant_id, s.segment_key)
                 return [dict(strategy_key=k, decided_samples=5, win_rate=1., ucb_score=1.8) for k in candidates]
@@ -314,7 +315,7 @@ if mode in {"race", "replay"}:
     update = apply(pg, "synthetic", **kwargs)
     assert update["status"] == "applied"
     assert apply(pg, "synthetic", **kwargs)["status"] == "duplicate"
-    assert await later(scope) == "fast"
+    assert await later(scope) == "reasoning"
     assert await later(replace(scope, boundary=Boundary(org, "other"))) == "standard"
     assert read(pg, "synthetic", org=org, segment=scope.segment_key, strategy="llm:standard") is None
     kwargs.pop("evidence")

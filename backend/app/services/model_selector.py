@@ -137,12 +137,21 @@ class ModelSelector:
         default = f"llm:{selection['llm_tier']}"
         choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
                                               segment_key=segment, default_key=default)
-        selection["llm_tier"] = choice.split(":", 1)[1]
         selection["segment_key"] = segment
-        final = apply_model_selection_policy(selection, classification)
-        if choice == default or choice != f"llm:{final['llm_tier']}":
-            return final, None
-        return final, issue_planner_decision(org_id, scope, segment, choice)
+        baseline = apply_model_selection_policy(selection, classification)
+        if choice == default:
+            return baseline, None
+        tier = choice.split(":", 1)[1]
+        candidate = apply_model_selection_policy({**selection, "llm_tier": tier}, classification)
+        if candidate["llm_tier"] != tier:
+            return baseline, None  # Domain policy veto must not mint a learned decision.
+        concrete = self._router.resolve_scoped_llm_tier(tier)
+        if not concrete or concrete == baseline.get("llm_model"):
+            # Changing only the tier label cannot justify attribution or learning.
+            return baseline, None
+        candidate["llm_model"] = concrete
+        candidate["reason"] = "Exact-scope preference changed the concrete model for objective review"
+        return candidate, issue_planner_decision(org_id, scope, segment, choice)
 
     async def _list_deployed_ml_models(self, org_id: str) -> list[str]:
         # One read of the org's deployed/ready models for the whole catalog; it

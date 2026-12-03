@@ -97,7 +97,21 @@ async def test_planner_uses_only_exact_scoped_state(scoped_pg, monkeypatch):
         choice, _ = await router._select_model_and_overview(org, task, scoped_llm=s)
         return choice["llm_tier"]
 
-    assert await later() == "fast"
+    # Low-sensitivity fallback already resolves the low-cost model. A fast
+    # label on that same model is not a distinct governed choice.
+    assert await later() == "standard"
+    unchanged, no_decision = await selector.select_scoped_llm_with_decision(ORG, TASK, scope)
+    assert no_decision is None
+    assert unchanged["llm_model"] == selector._router.resolve_scoped_llm_tier("fast")
+    scoped_pg.psql(f"""
+        INSERT INTO public.nexus_scoped_llm_state VALUES
+          ('{SANDBOX}','model-selector','v2','{SEGMENT}','llm:reasoning',5,0,2,now()+interval '1 hour');
+    """)
+    assert await later() == "reasoning"
+    different, decision = await selector.select_scoped_llm_with_decision(ORG, TASK, scope)
+    assert decision is not None and decision.scope.selected_key == "llm:reasoning"
+    assert different["llm_model"] == selector._router.resolve_scoped_llm_tier("reasoning")
+    assert different["llm_model"] != unchanged["llm_model"]
     assert transport.calls[-1] == {
         "p_org_id": ORG, "p_environment_id": SANDBOX, "p_environment": "sandbox",
         "p_consumer": "model-selector", "p_policy_version": "v2", "p_segment_key": SEGMENT,
@@ -119,7 +133,7 @@ async def test_planner_uses_only_exact_scoped_state(scoped_pg, monkeypatch):
     assert await later() == "standard"
     scoped_pg.psql(f"UPDATE public.environments SET is_active=true WHERE id='{SANDBOX}';"
                    f"UPDATE public.nexus_scoped_llm_state SET valid_until=now()-interval '1 hour' "
-                   f"WHERE environment_id='{SANDBOX}' AND strategy_key='llm:fast';")
+                   f"WHERE environment_id='{SANDBOX}' AND strategy_key IN ('llm:fast','llm:reasoning');")
     assert await later() == "standard"
     assert scoped_pg.value(
         "SELECT has_function_privilege('authenticated',"

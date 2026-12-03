@@ -55,7 +55,7 @@ async def prove_sales_routing_holdout(pg, monkeypatch, original, receipt, measur
     cases = fixture["cases"]
     scope = original.scope
     org, env, label = scope.org_id, original.environment_id, scope.environment
-    assert fixture["scope"] == scope.segment_key and scope.selected_key == "llm:fast"
+    assert fixture["scope"] == scope.segment_key and scope.selected_key == "llm:reasoning"
     assert [x["minutes_after_admission"] for x in cases] == [1, 2, 3, 4]
     assert len({x["case_id"] for x in cases}) == len(cases)
     settings = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="", redis_url="",
@@ -135,23 +135,28 @@ async def prove_sales_routing_holdout(pg, monkeypatch, original, receipt, measur
                            (receipt["authority_run_id"], org))
                 assert _apply(cx, **kwargs, cutoff=visible) == [] and await decide() == before
 
+            selected_model, _ = await router._select_model_and_overview(org, dict(_TASK), scoped_llm=scoped)
+            baseline_concrete = selected_model["llm_model"]
             model_control, current_control, genome = [], [], []
             for case in cases:
                 cutoff = visible + timedelta(minutes=case["minutes_after_admission"])
                 applied = _apply(cx, **kwargs, cutoff=cutoff)
-                assert applied == ([("llm:fast",)] if not genome else [])
+                assert applied == ([("llm:reasoning",)] if not genome else [])
                 # No evaluation reward, case ID, or business-outcome label is
                 # given to any planner arm. This tests one unchanged task cohort.
                 model_control.append(apply_model_selection_policy(
                     selector._llm_selection(_TASK["intent"], dict(_TASK)), _TASK)["llm_tier"])
                 current_control.append(await decide(use_scope=None))
-                genome.append(await decide())
-            assert genome == ["fast"] * len(cases)
+                proposed, _ = await router._select_model_and_overview(org, dict(_TASK), scoped_llm=scoped)
+                assert proposed["llm_model"] != baseline_concrete
+                assert proposed["llm_model"] == selector._router.resolve_scoped_llm_tier(proposed["llm_tier"])
+                genome.append(proposed["llm_tier"])
+            assert genome == ["reasoning"] * len(cases)
             assert model_control == current_control == ["standard"] * len(cases)
             assert cx.execute("SELECT count(*) FROM qa_holdout_applied").fetchone()[0] == 1
             def score(choices):
                 return sum(case["reward"][tier] for case, tier in zip(cases, choices, strict=True))
             scores = dict(model_default=score(model_control), current_nexus_control=score(current_control),
                           scoped_genome=score(genome), cases=len(cases))
-            assert scores == dict(model_default=2, current_nexus_control=2, scoped_genome=3, cases=4)
+            assert scores == dict(model_default=2, current_nexus_control=2, scoped_genome=2, cases=4)
             print("NEXUS_SALES_ROUTING_SYNTHETIC=" + json.dumps(scores, sort_keys=True))

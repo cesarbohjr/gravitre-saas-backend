@@ -42,3 +42,23 @@ runs, tenant mismatch, contradictory outcomes, correction and rollback. Check
 typed and spoken entry parity through the shared runtime and independently
 review the evidence on one integrated candidate. No production activation
 or provider write is implied by this protocol.
+
+## Effective-route correction
+
+The original hosted 3/4 versus 2/4 routing result scored a tier label.
+The current low-risk fallback already resolved the same concrete model as
+the learned fast tier, so that comparison did not prove a model or
+recommendation changed. Retain the original artifact as fixture behavior,
+not as evidence of improvement. The scoped development selector now uses
+the existing model catalog to resolve a learned tier, honors the domain
+policy, and issues no planner decision for a label-only change. The fallback
+model and all unscoped callers retain prior behavior.
+
+The rerun holds the evaluator labels and dataset digest fixed and uses a
+fixture preference with a genuinely different concrete model. The scoped
+candidate ties both frozen controls at 2/4. A real route change therefore
+does not establish better recommendations. The joined test still checks
+the receipt, timing, consent and scope gates. This is an internal selection
+proof; no deployed ingress consumes the dark exact-scope route and the
+recommendation service does not yet prove it uses that selected model.
+Do not enable a provider, publish a learner, or certify Nexus from it.

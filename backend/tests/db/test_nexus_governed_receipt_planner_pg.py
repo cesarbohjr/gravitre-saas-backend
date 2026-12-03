@@ -27,8 +27,9 @@ KEYS = frozenset({"llm:standard", "llm:fast"})
 class ScopedPlannerRead:
     """Test only: map the canonical ledger's state read to the exact-scope RPC."""
 
-    def __init__(self, pg, scope, completed):
+    def __init__(self, pg, scope, completed, strategies=("llm:standard", "llm:fast")):
         self.pg, self.scope, self.filters, self.completed = pg, scope, {}, completed
+        self.strategies = strategies
 
     def table(self, name):
         assert name == "nexus_strategy_learning_state"
@@ -47,7 +48,7 @@ class ScopedPlannerRead:
         s = self.scope
         assert self.filters == {"org_id": s.boundary.tenant_id, "segment_key": s.segment_key}
         result = []
-        for strategy in ("llm:standard", "llm:fast"):
+        for strategy in self.strategies:
             state = read(self.pg, s.boundary.environment, org=s.boundary.tenant_id,
                          segment=s.segment_key, strategy=strategy, consumer=s.consumer, policy=s.policy_version)
             if state:
