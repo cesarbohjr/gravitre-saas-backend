@@ -31,3 +31,29 @@ historical and default-off compatibility, exact legacy replay, competing
 attempts, crash recovery, and no fallback when identity is absent. No product
 backfill, writer activation, planner update or certification follows from this
 prototype.
+
+## Transaction-bound receipt-writer verification
+
+A follow-up extends the disposable proof to keep the owner guard and the
+existing receipt-backed recorder RPC inside one transaction. The adapter
+takes an exclusive lock on the exact settled receipt **before** the guard's
+shared locks to avoid a lock-upgrade deadlock. The real SQL insert still runs
+as the service-role operation; the guard stays private and the SQL changes
+remain fixture-only.
+
+The joined test rolls back an actual attempted insert and verifies that
+neither the link nor ACTIONED row survives, races two initially fresh workers
+against that receipt, and then retries with another process. Both workers and
+the retry resolve the same one persisted row. The legacy callback is excluded
+before and after that sequence. This strengthens the receipt-owned path, not
+the still-unwired production terminal path or legacy writer idempotence.
+Legacy and mixed-write acceptance must use exact step/write keys, not a
+workflow-run-wide or external-entity dedupe key.
+
+For the later held-out decision test, freeze an independent availability
+clock in addition to event time. Include an outcome that occurred before a
+decision but became independently verified and usable afterward. The original
+decision replay must exclude it after backfill; only a later new decision may
+consume the verified update. Keep evaluator-only payoff labels out of planner
+inputs. This is a required negative-control design, not evidence of a current
+planner leak or an executed benchmark.

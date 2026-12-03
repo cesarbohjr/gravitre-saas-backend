@@ -94,9 +94,46 @@ def prove_recorder_ownership(pg, receipt, original, run_id):
         return args
 
 
-def run_guarded_fixture_writer(pg, args, owner, write):
-    """Apply the candidate policy to real recorder calls from this fixture only."""
-    with _connect(pg) as cx:
+def run_guarded_fixture_writer(pg, args, owner, write, *, rollback=False):
+    """Keep the candidate check and real receipt-backed insert in one fixture transaction."""
+    from types import SimpleNamespace
+    from psycopg.types.json import Jsonb
+    from tests.master_qa.canonical_pg_repository import PgTable
+
+    org, env, label, run, step, receipt = args
+    with _connect(pg) as cx, cx.transaction(force_rollback=rollback):
         cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+        # Serialize before the shared guard. The existing recorder takes an
+        # exclusive receipt lock as well; taking a shared lock first would
+        # allow a lock-upgrade deadlock between two otherwise valid retries.
+        found = cx.execute(
+            "SELECT id FROM public.write_invoke_idempotency WHERE id=%s AND org_id=%s "
+            "AND authority_run_id=%s AND status='completed' AND dispatch_committed_at IS NOT NULL FOR UPDATE",
+            (receipt, org, run),
+        ).fetchone()
+        if not found:
+            return "deferred", None
         verdict = _call(cx, GATE, (*args, owner))
-    return verdict, write() if verdict == "owned" else None
+        if verdict != "owned":
+            return verdict, None
+
+        class BoundRecorderClient:
+            def table(self, name):
+                assert name == "write_invoke_idempotency", name
+                return PgTable(pg, name, connection=cx)
+
+            def rpc(self, name, params):
+                assert owner == "receipt" and name == "record_nexus_trusted_play_action"
+                fields = ("p_org_id", "p_environment_id", "p_environment", "p_receipt_id")
+                assert tuple(params[k] for k in fields) == (org, env, label, receipt)
+
+                def execute():
+                    cx.execute("SET LOCAL ROLE service_role")
+                    value = _call(cx, "SELECT public.record_nexus_trusted_play_action(%s,%s,%s,%s,%s,%s)",
+                                  (org, env, label, receipt, params["p_action"], Jsonb(params["p_candidates"])))
+                    return SimpleNamespace(data=str(value) if value else None)
+                return SimpleNamespace(execute=execute)
+
+        # The fixture never hands out a write client for the legacy path.
+        assert owner == "receipt"
+        return verdict, write(BoundRecorderClient())

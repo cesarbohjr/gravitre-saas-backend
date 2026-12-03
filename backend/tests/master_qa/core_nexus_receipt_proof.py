@@ -135,7 +135,7 @@ async def prove_core_receipt_to_scoped_planner(
     assert record_id == observation["verification"]["resource_id"] == observed_contact["id"]
     from tests.master_qa.nexus_recorder_owner_proof import prove_recorder_ownership, run_guarded_fixture_writer
     owner_args = prove_recorder_ownership(pg, stored, original, run_id)
-    def unexpected_legacy_write():
+    def unexpected_legacy_write(_client):
         raise AssertionError("fixture legacy recorder was invoked for a receipt-owned write")
     assert run_guarded_fixture_writer(pg, owner_args, "legacy", unexpected_legacy_write) == ("excluded", None)
 
@@ -154,22 +154,23 @@ async def prove_core_receipt_to_scoped_planner(
     assert record_trusted_play_action(client, **(recorder_args | {
         "environment_id": "77777777-7777-4777-8777-777777777777",
     })) is None
-    # First worker exits after commit without returning its ID to the parent.
-    # Two fresh processes replay using only persisted execution identity.
+    # Roll back a real insert, race two first commits, then retry in a
+    # fresh process using the existing exact write identity.
     program = """
 import sys
 from types import SimpleNamespace
 from app.services.nexus_trusted_outcome_recorder import record_trusted_play_action
-from tests.master_qa.canonical_pg_repository import PgRepositoryClient
 from tests.master_qa.nexus_recorder_owner_proof import run_guarded_fixture_writer
 host, port, org, env_id, env, run, step, receipt, mode = sys.argv[1:]
 pg = SimpleNamespace(host=host, port=int(port))
-client = PgRepositoryClient(pg)
-def write():
-    return record_trusted_play_action(client, org_id=org, environment_id=env_id, environment=env, receipt_id=receipt)
-verdict, value = run_guarded_fixture_writer(pg, (org, env_id, env, run, step, receipt), "receipt", write)
+def write(connection_bound_client):
+    return record_trusted_play_action(connection_bound_client, org_id=org, environment_id=env_id,
+                                      environment=env, receipt_id=receipt)
+verdict, value = run_guarded_fixture_writer(
+    pg, (org, env_id, env, run, step, receipt), "receipt", write, rollback=(mode == "rollback"),
+)
 assert verdict == "owned" and value
-if mode == "replay":
+if mode in {"race", "replay"}:
     print(value)
 """
     args = [sys.executable, "-c", program, pg.host, str(pg.port), org, original.environment_id,
@@ -178,10 +179,14 @@ if mode == "replay":
     def run_child(mode):
         return subprocess.run([*args, mode], capture_output=True, text=True, check=True, timeout=18).stdout.strip()
 
-    assert await asyncio.to_thread(run_child, "initial") == ""
-    assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
-    ids = await asyncio.gather(*(asyncio.to_thread(run_child, "replay") for _ in range(2)))
+    assert await asyncio.to_thread(run_child, "rollback") == ""
+    assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "0"
+    assert pg.value(
+        "SELECT count(*) FROM public.intelligence_outcome_events WHERE outcome_event='play_business_result'"
+    ) == "0"
+    ids = await asyncio.gather(*(asyncio.to_thread(run_child, "race") for _ in range(2)))
     assert ids[0] and len(set(ids)) == 1
+    assert await asyncio.to_thread(run_child, "replay") == ids[0]
     assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
     assert run_guarded_fixture_writer(pg, owner_args, "legacy", unexpected_legacy_write) == ("excluded", None)
 

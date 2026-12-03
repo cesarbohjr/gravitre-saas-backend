@@ -6,6 +6,7 @@ functions remain unpatched. This is an offline test harness, never a provider.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from uuid import UUID
@@ -112,7 +113,7 @@ class Response:
 
 
 class PgTable:
-    def __init__(self, pg, name):
+    def __init__(self, pg, name, *, connection=None):
         assert name in {
             "workflow_runs", "workflow_steps", "run_approvals", "play_runs",
             "workflows", "workflow_defs", "runs", "run_steps",
@@ -120,6 +121,7 @@ class PgTable:
             "notifications", "intelligence_outcome_events", "write_invoke_idempotency", "agent_execution_interrupts", "agent_jobs", "environments", "org_metric_definitions",
         }, name
         self.pg = pg
+        self.connection = connection
         self.name = name
         self.verb = "select"
         self.columns = "*"
@@ -216,11 +218,12 @@ class PgTable:
             args.append(self.limit_n)
         if self.verb == "update":
             stmt += sql.SQL(" RETURNING *")
-        with psycopg.connect(
+        transaction = nullcontext(self.connection) if self.connection is not None else psycopg.connect(
             host=self.pg.host, port=self.pg.port, dbname="postgres", user="postgres",
             row_factory=dict_row,
-        ) as conn:
-            with conn.cursor() as cur:
+        )
+        with transaction as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(stmt, args)
                 result = [_serializable(row) for row in cur.fetchall()]
         return Response(result)
