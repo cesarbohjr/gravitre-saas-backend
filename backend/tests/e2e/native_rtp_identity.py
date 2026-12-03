@@ -8,7 +8,7 @@ from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
 from av import AudioFrame
-from aiortc import RTCPeerConnection, RTCSessionDescription, MediaStreamTrack
+from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, MediaStreamTrack
 from aiortc.rtp import RtpPacket
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
@@ -51,11 +51,20 @@ async def worker():
 
 @app.post("/offer")
 async def offer(body: dict):
+    return await prepare_peer(body, server_offer=False)
+
+
+@app.post("/server-offer")
+async def server_offer(body: dict):
+    return await prepare_peer(body, server_offer=True)
+
+
+async def prepare_peer(body: dict, *, server_offer: bool):
     # One trial at a time. Keep diagnostics bounded and dispose previous sessions.
     for old in list(sessions.values()):
         await old["pc"].close()
     sessions.clear()
-    pc = RTCPeerConnection()
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     state = dict(pc=pc, generation=1, ledger=Ledger(), source=[], encoded=[], packets=[], cuts=[], errors=[], states=[])
     token = body["session"]
     sessions[token] = state
@@ -63,7 +72,8 @@ async def offer(body: dict):
     async def state_change():
         state['states'].append(dict(connection=pc.connectionState, ice=pc.iceConnectionState, signaling=pc.signalingState, at=time.monotonic()))
     source = Source(state)
-    sender = pc.addTrack(source)
+    sender = (pc.addTransceiver(source, direction="sendonly").sender
+              if server_offer else pc.addTrack(source))
     # Observe the real private encoder boundary. Unsupported SDK versions fail
     # explicitly rather than silently substituting a guessed packet mapping.
     original_next = getattr(sender, "_next_encoded_frame", None)
@@ -112,9 +122,19 @@ async def offer(body: dict):
         return await original_send(data)
     sender._next_encoded_frame = next_encoded
     sender.transport._send_rtp = send_rtp
-    await pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"],type=body["type"]))
-    await pc.setLocalDescription(await pc.createAnswer())
+    if server_offer:
+        await pc.setLocalDescription(await pc.createOffer())
+    else:
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"],type=body["type"]))
+        await pc.setLocalDescription(await pc.createAnswer())
     return dict(sdp=pc.localDescription.sdp,type=pc.localDescription.type)
+
+@app.post("/answer/{token}")
+async def browser_answer(token: str, body: dict):
+    pc = sessions[token]["pc"]
+    await pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"], type="answer"))
+    return {"accepted": True}
+
 
 @app.post("/cut/{token}")
 async def cut(token: str):
