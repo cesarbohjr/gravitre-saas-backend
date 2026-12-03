@@ -141,13 +141,28 @@ async def prove_core_receipt_to_scoped_planner(
     pg.psql("ALTER TABLE public.intelligence_outcome_events "
             "ADD COLUMN agent_id uuid, ADD COLUMN connector_id uuid, ADD COLUMN confidence_score numeric, "
             "ADD COLUMN before_value numeric, ADD COLUMN after_value numeric;")
+    # In production no emitter is wired yet. The isolated server fixture
+    # stamps the explicit canonical receipt linkage on first append. The
+    # reviewed admission must not infer linkage in its absence.
+    from app.plays import outcomes
+
+    record = outcomes.record_play_business_result
+
+    def append_actioned_with_explicit_core_link(db, result):
+        return record(db, replace(result, metadata={
+            **result.metadata, "nexus_core_receipt_id": stored["id"],
+            "nexus_environment_id": original.environment_id,
+        }))
+
     now = datetime.now(timezone.utc).isoformat()
-    assert _record_play_actioned_result(client, ExecutionOutcomeEvent(
-        org_id=org, status="completed", source="workflow", run_id=run_id,
-        workflow_id=run["workflow_id"],
-        metadata={"invoke_action": stored["invoke_action"], "result_data": stored["result"]["data"],
-                  "verification": {"verified": True}},
-    ), "completed", now)
+    with monkeypatch.context() as patch:
+        patch.setattr(outcomes, "record_play_business_result", append_actioned_with_explicit_core_link)
+        assert _record_play_actioned_result(client, ExecutionOutcomeEvent(
+            org_id=org, status="completed", source="workflow", run_id=run_id,
+            workflow_id=run["workflow_id"],
+            metadata={"invoke_action": stored["invoke_action"], "result_data": stored["result"]["data"],
+                      "verification": {"verified": True}},
+        ), "completed", now)
     actioned, = client.table("intelligence_outcome_events").select("*").eq(
         "org_id", org).eq("workflow_run_id", run_id).eq("outcome_event", "play_business_result").execute().data
     assert actioned["metadata"]["verification_state"] == "ACTIONED"
@@ -165,6 +180,8 @@ async def prove_core_receipt_to_scoped_planner(
     assert measured["metadata"]["verified_from_actioned_outcome_id"] == actioned["id"]
     verified = verified_play_result(measured, org, "business_metric_improved")
     assert verified and not verified_play_result(actioned, org, "business_metric_improved")
+    await prove_verified_evidence_admission(pg, client, original, stored, actioned, measured)
+
 
     # Resolve the persisted immutable decision through the application
     # repository and the exact-scope RPC, not from the outcome payload.
@@ -273,3 +290,47 @@ async def prove_core_receipt_to_scoped_planner(
     assert rollback(pg, "other", update["history_id"], **kwargs) == "not_found"
     assert rollback(pg, "synthetic", update["history_id"], **kwargs) == "rolled_back"
     assert await later(scope) == "standard"
+
+async def prove_verified_evidence_admission(pg, client, original, receipt, actioned, measured):
+    import asyncio
+    from app.services.nexus_verified_receipt_evidence import admit_verified_receipt_evidence
+    from tests.db.pg_harness import MIGRATIONS
+
+    pg.psql((MIGRATIONS / "20261203015033_nexus_verified_receipt_evidence.sql").read_text())
+    scope = original.scope
+    env = original.environment_id
+    args = dict(environment_id=env, receipt_id=receipt["id"], measured_id=measured["id"])
+    state = "SELECT jsonb_agg(to_jsonb(s) ORDER BY strategy_key)::text FROM public.nexus_scoped_llm_state s"
+    before = pg.value(state)
+    admit = admit_verified_receipt_evidence
+    assert admit(client, scope, **(args | {"measured_id": actioned["id"]})) == "rejected"
+    assert admit(client, replace(scope, policy_version="untrusted"), **args) == "rejected"
+    assert admit(client, replace(scope, environment="other"), **args) == "rejected"
+    assert admit(client, scope, **(args | {"environment_id":"77777777-7777-4777-8777-777777777777"})) == "rejected"
+    assert admit(client, replace(scope, selected_key="llm:standard"), **args) == "rejected"
+    assert pg.value("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence") == "0"
+
+    # Hold mutation and admission in one disposable transaction, then discard.
+    # This verifies that the evidence must originate from the explicitly
+    # persisted receipt and same independently observed record, not a guessed join.
+    queries = (
+        ("metadata=metadata-'nexus_core_receipt_id'", actioned["id"]),
+        ("metadata=jsonb_set(metadata,'{source_records,0,record_id}',to_jsonb('different'::text))", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{source_of_record_verified}','false'::jsonb)", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{counted_in_total}','false'::jsonb)", measured["id"]),
+    )
+    for change, row_id in queries:
+        with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+            with cx.cursor() as c:
+                c.execute("UPDATE public.intelligence_outcome_events SET " + change + " WHERE id=%s", (row_id,))
+                c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+                c.execute("SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
+                           scope.segment_key, scope.selected_key, receipt["id"], measured["id"]))
+                assert c.fetchone()[0] == "rejected"
+            cx.rollback()
+    results = await asyncio.gather(*(asyncio.to_thread(admit, client, scope, **args) for _ in range(2)))
+    assert sorted(results) == ["admitted", "duplicate"], results
+    assert pg.value("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence") == "1"
+    assert pg.value("SELECT decision_id::text FROM public.nexus_pending_verified_receipt_evidence") == original.decision_id
+    assert pg.value(state) == before, "admission must not mutate planner weights or counts"
