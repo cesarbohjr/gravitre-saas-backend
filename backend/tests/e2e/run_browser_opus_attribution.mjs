@@ -3,6 +3,10 @@ import { createServer } from "node:http"
 import { writeFileSync } from "node:fs"
 import { attributeRenderedVoice } from "./attribute_rendered_voice.mjs"
 
+const requestedRate=Number(process.env.VOICE_ATTRIBUTION_WITNESS_RATE ?? 48000)
+if (![44100,48000].includes(requestedRate)) throw Error("Expected 44100 or 48000 Hz")
+const resultPath=process.env.VOICE_ATTRIBUTION_RESULT ?? "browser-opus-attribution.json"
+
 const worklet = `
 class Witness extends AudioWorkletProcessor {
   process(inputs, outputs) {
@@ -32,8 +36,8 @@ try {
   browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required"]})
   const page=await browser.newPage()
   await page.goto("http://127.0.0.1:"+server.address().port)
-  const frame=await page.evaluate(async()=>{
-    const ctx=new AudioContext({sampleRate:48000})
+  const frame=await page.evaluate(async sampleRate=>{
+    const ctx=new AudioContext({sampleRate})
     const a=new RTCPeerConnection({iceServers:[]})
     const b=new RTCPeerConnection({iceServers:[]})
     const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
@@ -45,7 +49,7 @@ try {
     b.ontrack=e=>{remote=e.track}
     try {
       await ctx.resume()
-      if(ctx.sampleRate!==48000)throw Error("unexpected rate")
+      if(ctx.sampleRate!==sampleRate)throw Error("unexpected rate")
       await ctx.audioWorklet.addModule("/probe.js")
       const outgoing=ctx.createMediaStreamDestination()
       a.addTrack(outgoing.stream.getAudioTracks()[0])
@@ -81,7 +85,7 @@ try {
       })
       const encode=s=>btoa(Array.from(new Uint8Array(s.buffer),x=>String.fromCharCode(x)).join(""))
       const old=signal(430,15360),next=signal(1120,15360)
-      const anchor=Math.ceil((ctx.currentTime+.15)*48000)
+      const anchor=Math.ceil((ctx.currentTime+.15)*sampleRate)
       const play=(pcm,when)=>{
         const buffer=ctx.createBuffer(1,pcm.length,24000)
         buffer.getChannelData(0).set(Float32Array.from(pcm,x=>x/32768))
@@ -90,7 +94,7 @@ try {
         node.connect(outgoing)
         node.start(when)
       }
-      play(old,anchor/48000)
+      play(old,anchor/sampleRate)
       // RTP arrival is not proof of rendering. Anchor the trigger only after
       // the receiver worklet saw sustained, non-silent old-reply samples.
       // No replacement has been sent at this point.
@@ -107,7 +111,8 @@ try {
       }
       const triggerFrame=Math.round(ctx.currentTime*ctx.sampleRate)
       const beforeNext=audibleBlocks
-      play(next,Math.max(ctx.currentTime+.75,anchor/48000+1.35))
+      const nextStartFrame=Math.ceil(Math.max(ctx.currentTime+.75,anchor/sampleRate+1.35)*sampleRate)
+      play(next,nextStartFrame/sampleRate)
       await wait(2100)
       if(audibleBlocks<=beforeNext)throw Error("no rendered energy after scheduling next reply")
       const stats=await b.getStats()
@@ -115,14 +120,20 @@ try {
       const codec=inbound && stats.get(inbound.codecId)?.mimeType
       if(codec?.toLowerCase()!=="audio/opus")throw Error("No received Opus RTP")
       const id="7".repeat(32)
+      const reception=Object.fromEntries(["packetsLost","concealedSamples","concealmentEvents",
+        "totalSamplesReceived","jitterBufferEmittedCount","insertedSamplesForDeceleration","removedSamplesForAcceleration"]
+        .filter(k=>Number.isFinite(inbound[k])).map(k=>[k,inbound[k]]))
       return {codec,packets:inbound.packetsReceived,audibleBlocks,windowCount:windows.length,
-        witness:{captureId:id,path:"native",clockId:"chromium-render",sampleRate:48000,
+        schedule:{oldStartFrame:anchor,oldEndFrame:anchor+Math.round(old.length/24000*sampleRate),
+          nextStartFrame,nextEndFrame:nextStartFrame+Math.round(next.length/24000*sampleRate)},
+        reception,
+        witness:{captureId:id,path:"native",clockId:"chromium-render",sampleRate,
           triggerFrames:[triggerFrame],cancelledReplyId:1,windows},
         reference:{captureId:id,path:"native",complete:true,sampleRate:24000,frames:old.length+next.length,
           chunks:[{sourceStartFrame:0,replyId:1,pcm16:encode(old)},{sourceStartFrame:old.length,replyId:2,pcm16:encode(next)}]}}
     } finally { a.close();b.close();receiverElement?.remove();await ctx.close() }
-  })
-  const row={codec:frame.codec,packets:frame.packets,audibleBlocks:frame.audibleBlocks,windowCount:frame.windowCount,triggerFrame:frame.witness.triggerFrames[0]}
+  },requestedRate)
+  const row={sampleRate:requestedRate,schedule:frame.schedule,reception:frame.reception,codec:frame.codec,packets:frame.packets,audibleBlocks:frame.audibleBlocks,windowCount:frame.windowCount,triggerFrame:frame.witness.triggerFrames[0]}
   evidence.trials.push(row)
   try {
     const result=attributeRenderedVoice(frame.witness,frame.reference)
@@ -133,6 +144,7 @@ try {
   } catch(error) {
     row.attributed=false
     row.reason=String(error)
+    if (error?.attributionDiagnostic) row.attributionDiagnostic=error.attributionDiagnostic
     process.exitCode=1
   }
 } catch(error) {
@@ -141,6 +153,6 @@ try {
 } finally {
   await browser?.close()
   await new Promise(resolve=>server.close(resolve))
-  writeFileSync("browser-opus-attribution.json",JSON.stringify(evidence,null,2))
+  writeFileSync(resultPath,JSON.stringify(evidence,null,2))
   console.log(JSON.stringify(evidence))
 }

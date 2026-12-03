@@ -53,5 +53,17 @@ for (const rate of [24000, 44100, 48000]) {
 test("Opus-decoded identical replies do not create attribution evidence", () => {
   const old=source(430,7680)
   const rendered=opus(Buffer.concat([old,Buffer.alloc(7680*2),old,Buffer.alloc(7680*2)]))
-  assert.throws(()=>attributeRenderedVoice(...fixture(old,old,rendered)), /ambiguous audible reply/)
+  assert.throws(()=>attributeRenderedVoice(...fixture(old,old,rendered)), error=>{
+    assert.match(error.message,/ambiguous audible reply/)
+    const d=error.attributionDiagnostic
+    assert.equal(d.stage,"audible_identity")
+    assert.equal(d.cause,"small_margin")
+    assert.equal(d.sampleRate,48000)
+    assert.equal(d.endFrameExclusive-d.startFrame,768)
+    assert.ok(d.rms>48 && d.oldCorrelation>=.86 && d.nextCorrelation>=.86)
+    assert.equal(d.margin,0)
+    assert.deepEqual(Object.keys(d).sort(),["cause","endFrameExclusive","margin",
+      "nextCorrelation","oldCorrelation","rms","sampleRate","stage","startFrame"])
+    return true
+  })
 })

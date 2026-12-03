@@ -112,8 +112,19 @@ export function attributeRenderedVoice(witness, reference) {
       if (block.length!==end-i) throw Error("partial audible browser window")
       const signal=correlationWindow(block)
       const old=bestMatch(signal,candidates[0]), next=bestMatch(signal,candidates[1])
-      if (Math.max(old,next)<MIN_CORRELATION || Math.abs(old-next)<MIN_MARGIN)
-        throw Error("ambiguous audible reply at render frame "+(start+i))
+      if (Math.max(old,next)<MIN_CORRELATION || Math.abs(old-next)<MIN_MARGIN) {
+        const error=Error("ambiguous audible reply at render frame "+(start+i))
+        // Fixed, non-identifying evidence only. Never relax the gate or use
+        // schedule metadata to guess which reply produced disputed samples.
+        error.attributionDiagnostic={
+          stage:"audible_identity",
+          cause:Math.max(old,next)<MIN_CORRELATION?"low_similarity":"small_margin",
+          sampleRate, startFrame:start+i, endFrameExclusive:start+end,
+          rms:Math.sqrt(power/block.length),
+          oldCorrelation:old, nextCorrelation:next, margin:Math.abs(old-next),
+        }
+        throw error
+      }
       identity=old>next?"old":"next"
     }
     windows.push({clockId,startFrame:start+i,endFrameExclusive:start+i+block.length,identity})
