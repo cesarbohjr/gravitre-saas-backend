@@ -16,7 +16,7 @@ jobs:
       - name: Select exact fixture analyzer commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 2128d67692eec82c7b9f5d3d5376a82da2b2ab8f
+          test "$(git rev-parse HEAD^^)" = 2128d67692eec82c7b9f5d3d5376a82da2b2ab8f
           git checkout --detach 2128d67692eec82c7b9f5d3d5376a82da2b2ab8f
           test "$(git rev-parse HEAD^{tree})" = c889203017ea530ba8d27e7e60553efad21cbffa
           git rev-parse HEAD > "$RUNNER_TEMP/voice-source-sha.txt"
@@ -26,7 +26,7 @@ jobs:
       - name: Run report contracts only (no audio, devices or provider)
         run: |
           set -o pipefail
-          node --test backend/tests/e2e/analyze-voice-acoustic-pairs.test.mjs | tee "$RUNNER_TEMP/voice-acoustic-pairs.log"
+          node --test --test-reporter=tap backend/tests/e2e/analyze-voice-acoustic-pairs.test.mjs | tee "$RUNNER_TEMP/voice-acoustic-pairs.log"
           grep -Fx '# pass 5' "$RUNNER_TEMP/voice-acoustic-pairs.log"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/voice-acoustic-pairs.log"
       - uses: actions/upload-artifact@v4
