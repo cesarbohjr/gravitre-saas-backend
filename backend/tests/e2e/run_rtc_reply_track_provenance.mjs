@@ -88,7 +88,6 @@ try {
           await ctx.resume()
           clockFloor.start()
           const bus = ctx.createGain()
-          const output = tap(bus)
           const old = ctx.createMediaStreamDestination()
           const next = split ? ctx.createMediaStreamDestination() : old
           const firstTone = tone(1100,old,.2), secondTone = tone(1700,next,0)
@@ -127,11 +126,14 @@ try {
             const input = ctx.createMediaStreamSource(stream)
             const route = ctx.createGain()
             route.gain.value = 0
-            const witness = tap(input)
             input.connect(route).connect(bus)
-            return { input,route,witness,mid:tx.mid,trackId:track.id }
+            return { input,route,mid:tx.mid,trackId:track.id }
           }))
           if (new Set(routes.map(r=>r.trackId)).size !== routes.length) throw Error('Unbound track cardinality')
+          // Do not start measuring the bus during ICE negotiation. Attach
+          // all passive meters to the completed graph in the same JS turn.
+          const output = tap(bus)
+          for (const r of routes) r.witness = tap(r.input)
           routes[0].route.gain.value = 1
           stage='baseline'
           const qualifiesOld = w => w.oldEnergy>.015 && w.oldEnergy>2*w.newEnergy
