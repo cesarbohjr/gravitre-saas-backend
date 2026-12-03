@@ -1,4 +1,4 @@
-"""The new gate cannot substitute partial or skipped execution for eight cases."""
+"""The gate must require all 13 cases across three ECO-013 modules."""
 import importlib.util
 import json
 import os
@@ -17,6 +17,13 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 
+MODULES = {
+    "tests.test_eco013_plan_authority_postgrest": 8,
+    "tests.test_eco013_claim_update_postgrest": 4,
+    "tests.test_eco013_sync_writer_postgrest": 1,
+}
+
+
 class AuthorityGate(unittest.TestCase):
     def test_wrapper_fixes_real_file_count_and_strict_checkout(self):
         run = Mock(return_value=0)
@@ -25,7 +32,8 @@ class AuthorityGate(unittest.TestCase):
                 runpy.run_path(str(WRAPPER),run_name="__main__")
         self.assertEqual(stopped.exception.code,0)
         run.assert_called_once_with(
-            finding="ECO-013",test_file="tests/test_eco013_plan_authority_postgrest.py",count=8,
+            finding="ECO-013", test_file=tuple(module.replace(".", "/") + ".py" for module in MODULES),
+            count=13, expected_module_counts=MODULES,
             output_name="eco013-postgrest-evidence.json",expected_sha_env="ECO013_EXPECTED_SHA",
             strict_checkout=True,expected_pg_version="18.7")
 
@@ -37,18 +45,32 @@ class AuthorityGate(unittest.TestCase):
         self.assertEqual(stopped.exception.code,1)
         self.assertEqual(run.call_args.kwargs['expected_pg_version'],'16.2')
 
-    def test_only_eight_complete_cases_pass_junit_validation(self):
+    def test_fail_closed_on_wrong_case_distribution_duplicates_or_incomplete_tests(self):
         with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory)/"result.xml"
-            for count,child,accepted in [(8,"",True),(0,"",False),(7,"",False),(9,"",False),
-                                         (8,"<skipped/>",False),(8,"<failure/>",False),(8,"<error/>",False)]:
-                with self.subTest(count=count,child=child):
-                    report.write_text('<testsuites><testsuite>'+''.join(
-                        f'<testcase name="case{i}">{child if i==0 else ""}</testcase>' for i in range(count)
-                    )+'</testsuite></testsuites>')
-                    if accepted:self.assertEqual(gate.require_complete_junit(report,count=8,finding="ECO-013"),8)
+            report = Path(directory) / "result.xml"
+            good = [(module, f"case{i}") for module, n in MODULES.items() for i in range(n)]
+            wrong_module = [*good[:-1], ("tests.test_eco013_claim_update_postgrest", "case4")]
+            for cases, child, accepted in [
+                (good, "", True), ([], "", False), (good[:-1], "", False),
+                ([*good, good[-1]], "", False), (wrong_module, "", False),
+                ([good[1], *good[1:]], "", False), ([(good[0][0], ""), *good[1:]], "", False),
+                (good, "<skipped/>", False),
+                (good, "<failure/>", False), (good, "<error/>", False),
+            ]:
+                with self.subTest(count=len(cases), child=child, accepted=accepted):
+                    report.write_text("<testsuites><testsuite>" + "".join(
+                        f'<testcase classname="{module}" name="{name}">{child if i == 0 else ""}</testcase>'
+                        for i, (module, name) in enumerate(cases)
+                    ) + "</testsuite></testsuites>")
+                    def verify():
+                        return gate.require_complete_junit(
+                            report, count=13, finding="ECO-013", expected_module_counts=MODULES
+                        )
+                    if accepted:
+                        self.assertEqual(verify(), 13)
                     else:
-                        with self.assertRaises(ValueError):gate.require_complete_junit(report,count=8,finding="ECO-013")
+                        with self.assertRaises(ValueError):
+                            verify()
 
     def test_canonical_gate_and_artifact_required_without_changing_reader_steps(self):
         source = json.loads((ROOT/'docs/delivery/master-qa-workflow-source-contracts.json').read_text())

@@ -1,6 +1,7 @@
 """Required offline DEC-008 gate: real PostgREST, exact checkout and zero skips."""
 from __future__ import annotations
 
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -11,17 +12,24 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 
-def require_complete_junit(path: Path, *, count: int = 20, finding: str = "DEC-008") -> int:
+def require_complete_junit(path: Path, *, count: int = 20, finding: str = "DEC-008",
+                           expected_module_counts: dict[str, int] | None = None) -> int:
     cases = list(ET.parse(path).getroot().iter("testcase"))
     if len(cases) != count or any(case.find(tag) is not None for case in cases
                                for tag in ("skipped", "failure", "error")):
         raise ValueError(f"{finding} requires all {count} real-PostgREST cases, zero skips/failures/errors")
+    if expected_module_counts is not None:
+        identities = {(case.get("classname"), case.get("name")) for case in cases}
+        actual_module_counts = Counter(case.get("classname") for case in cases)
+        if (actual_module_counts != expected_module_counts or len(identities) != len(cases)
+                or any(not name for _, name in identities)):
+            raise ValueError(f"{finding} requires the exact module counts and distinct cases")
     return len(cases)
 
 
-def run_gate(*, finding: str, test_file: str, count: int, output_name: str,
+def run_gate(*, finding: str, test_file: str | tuple[str, ...], count: int, output_name: str,
              expected_sha_env: str, expected_pg_version: str | None = None,
-             strict_checkout: bool = False) -> int:
+             strict_checkout: bool = False, expected_module_counts: dict[str, int] | None = None) -> int:
     evidence = {"schema_version": 1, "status": "FAILED", "certifies_whole_finding": False,
                 "external_project_used": False, "provider_acceptance": "NOT_RUN"}
     output = Path(output_name)
@@ -53,12 +61,16 @@ def run_gate(*, finding: str, test_file: str, count: int, output_name: str,
             evidence["expected_postgres_version"] = expected_pg_version
         with tempfile.TemporaryDirectory(prefix=f"{finding.lower()}-junit-") as directory:
             report = Path(directory)/"results.xml"
-            result = subprocess.run([sys.executable,"-m","pytest",test_file,
+            test_files = (test_file,) if isinstance(test_file, str) else test_file
+            result = subprocess.run([sys.executable,"-m","pytest",*test_files,
                                      "-q","--tb=short",f"--junitxml={report}"])
             if result.returncode != 0:
                 raise ValueError("Real-PostgREST pytest execution failed")
-            passed = require_complete_junit(report, count=count, finding=finding)
+            passed = require_complete_junit(report, count=count, finding=finding,
+                                            expected_module_counts=expected_module_counts)
         evidence.update(status="PASS",tests=passed,skipped=0)
+        if expected_module_counts is not None:
+            evidence["cases_by_module"] = expected_module_counts
         return 0
     except Exception as exc:
         evidence.update(failure_class=type(exc).__name__,failure_reason=str(exc))
