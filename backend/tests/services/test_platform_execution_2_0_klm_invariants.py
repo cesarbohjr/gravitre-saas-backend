@@ -177,7 +177,7 @@ def test_outcome_bias_ignores_tool_success() -> None:
         {"outcome_event": "business_metric_improved", "entity_id": "pipeline", "recommendation_id": None},
     ]
     client = MagicMock()
-    client.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = SimpleNamespace(
+    client.table.return_value.select.return_value.eq.return_value.neq.return_value.order.return_value.limit.return_value.execute.return_value = SimpleNamespace(
         data=rows
     )
     bias = bias_from_outcomes(client, "org-1", "pipeline", SimpleNamespace())

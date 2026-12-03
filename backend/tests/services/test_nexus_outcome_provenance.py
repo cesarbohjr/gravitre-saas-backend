@@ -23,6 +23,10 @@ class Query:
     def __init__(self, rows):
         self.rows = rows
         self.filters = {}
+        self.exclusions = {}
+        self.max_rows = None
+        self.ordering = None
+        self.pending = None
 
     def select(self, fields):
         return self
@@ -31,16 +35,35 @@ class Query:
         self.filters[key] = value
         return self
 
-    def order(self, *args, **kwargs):
+    def neq(self, key, value):
+        self.exclusions[key] = value
+        return self
+
+    def order(self, key, *, desc=False):
+        self.ordering = (key, desc)
         return self
 
     def limit(self, count):
+        self.max_rows = count
+        return self
+
+    def insert(self, payload):
+        self.pending = payload
         return self
 
     def execute(self):
-        return SimpleNamespace(data=[row for row in self.rows if all(
-            row.get(key) == value for key, value in self.filters.items()
-        )])
+        if self.pending is not None:
+            self.rows.append(self.pending)
+            return SimpleNamespace(data=[self.pending])
+        rows = [
+            row for row in self.rows
+            if all(row.get(key) == value for key, value in self.filters.items())
+            and all(row.get(key) != value for key, value in self.exclusions.items())
+        ]
+        if self.ordering:
+            key, desc = self.ordering
+            rows.sort(key=lambda row: row.get(key, ""), reverse=desc)
+        return SimpleNamespace(data=rows[:self.max_rows])
 
 
 def source(org="org-a", source_id="s1", success=True):
@@ -140,3 +163,36 @@ async def test_verified_strategy_uses_canonical_rpc_and_never_legacy_weight_writ
     assert client.rpc.call_count == 2
     assert all(call.args == ("nexus_apply_verified_strategy", expected) for call in client.rpc.call_args_list)
     service.ingest.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_advisory_creation_stays_visible_without_evicting_verified_plan_evidence():
+    src = source()
+    decision_evidence = {**derived(src), "created_at": "2026-12-01T00:00:00Z"}
+    ledger = Ledger([src, decision_evidence])
+    settings = SimpleNamespace()
+    outcomes = OutcomeLearningService(settings)
+    aggregator = LearningSignalAggregator(settings)
+    expected = bias_from_outcomes(ledger, "org-a", "renewal", settings)
+    assert expected["weight_delta"] == .1
+    with (
+        patch.object(outcomes, "_client", return_value=ledger),
+        patch.object(outcomes, "_mirror_clickhouse") as mirror,
+        patch.object(outcomes, "_now_iso", return_value="2026-12-03T00:00:00Z"),
+        patch("app.services.learning_signal_aggregator.get_learning_signal_aggregator", return_value=aggregator),
+        patch.object(aggregator, "_client") as learning_client,
+    ):
+        for i in range(30):
+            await outcomes.record_recommendation_outcome(
+                "org-a", f"advisory-{i}", "recommendation_created",
+                department="sales", strategy_key="route-a",
+                metadata={"advisory_only": True, "recommendation_type": "add_missing_source"},
+            )
+        learning_client.assert_not_called()
+        assert mirror.call_count == 30
+        admin = await outcomes.load_admin_outcomes_summary("org-a")
+        assert admin["by_event_type"]["recommendation_created"] == 30
+        assert len(await outcomes.get_training_signal_candidates("org-a")) == 1
+        assert bias_from_outcomes(ledger, "org-a", "renewal", settings) == expected
+        assert bias_from_outcomes(ledger, "org-a", "advisory-0", settings)["weight_delta"] == 0
+        assert bias_from_outcomes(ledger, "org-b", "renewal", settings)["weight_delta"] == 0

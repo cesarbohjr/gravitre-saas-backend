@@ -41,6 +41,9 @@ def bias_from_outcomes(
             client.table("intelligence_outcome_events")
             .select("*")
             .eq("org_id", org_id)
+            # Creation is operational telemetry, not PLAN evidence. Exclude it
+            # before the cap so frequent advisories cannot hide eligible rows.
+            .neq("outcome_event", "recommendation_created")
             .order("created_at", desc=True)
             .limit(25)
             .execute()

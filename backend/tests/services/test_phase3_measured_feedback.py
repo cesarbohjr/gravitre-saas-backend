@@ -10,9 +10,11 @@ class Ledger:
         self.rows = []
         self.pending = None
         self.filters = {}
+        self.exclusions = {}
     def table(self, name):
         assert name == "intelligence_outcome_events"
         self.filters = {}
+        self.exclusions = {}
         return self
     def insert(self, row):
         self.pending = row
@@ -21,6 +23,9 @@ class Ledger:
         return self
     def eq(self, key, value):
         self.filters[key] = value
+        return self
+    def neq(self, key, value):
+        self.exclusions[key] = value
         return self
     def order(self, *a, **kw):
         return self
@@ -32,7 +37,8 @@ class Ledger:
             self.rows.append(inserted)
             self.pending = None
             return SimpleNamespace(data=[inserted])
-        return SimpleNamespace(data=[r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())])
+        return SimpleNamespace(data=[r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())
+                                     and all(r.get(k) != v for k, v in self.exclusions.items())])
 
 
 def test_verified_play_measurement_reaches_next_relevant_decision_without_cross_tenant_or_entity_bias():

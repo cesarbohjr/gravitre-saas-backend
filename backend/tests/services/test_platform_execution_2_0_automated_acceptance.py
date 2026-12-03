@@ -201,7 +201,7 @@ async def test_k_tool_success_then_business_outcome_biases_plan() -> None:
         },
     ]
     client = MagicMock()
-    client.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = SimpleNamespace(
+    client.table.return_value.select.return_value.eq.return_value.neq.return_value.order.return_value.limit.return_value.execute.return_value = SimpleNamespace(
         data=rows
     )
     bias = bias_from_outcomes(client, E2E_ORG_ID, "alpha", SimpleNamespace())
