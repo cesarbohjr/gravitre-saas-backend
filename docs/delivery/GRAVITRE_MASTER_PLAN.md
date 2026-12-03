@@ -1060,3 +1060,25 @@ cannot cover the whole run, it returns unknown cost/counts instead of a low
 but apparently precise total. This is a draft code change, not production
 evidence of MSP ROI.
 <!-- END RETIRED SOURCE 5 -->
+
+
+## Commercial launch execution directive — Core / Nexus / Voice / Front (2026-12-02)
+
+**Authoritative scope for Dot and all engineering PRs.** Deliver a complete, differentiated Gravitre commercial release with certified proprietary Core, Nexus and Voice engineering, plus production-ready **web browser and existing desktop application**. **Mobile (iOS/Android) is post-launch and is not a launch blocker.** Preserve all earlier Master Plan requirements; this section sets the launch sequence and does not falsely certify unfinished work.
+
+### Required deliverables and owners
+- **Core — PR #611:** one governed execution and reasoning backbone; agents, Plays/workflows, connectors, tenant isolation, approvals, durable execution, billing/entitlements, MSP enablement, enterprise federation, audit/recovery and secure operational deployment. Resolve the 43-finding remediation register and exact-head QA gates; never bypass P0 release blockers.
+- **Voice — PR #610:** complete duplex conversation, streaming, interruption/reconnect, transcript finality, governed actions, outcome honesty and real-device/acoustic acceptance. Integrate with Core and Nexus without duplicate execution authorities.
+- **Nexus — PR #632:** audit and preserve historical proprietary AI/ML (including September engineering), complete Decision Genome and verified-outcome learning with provenance, tenant isolation, reversible promotion and controlled decision-quality benchmarks. Reuse Core's authoritative execution/outcome records; do not create a second decision/execution authority.
+- **Front — coordinated under Master Plan / Core integration ownership:** existing Claude-designed **web browser application** is a first-class launch deliverable. Complete capability-to-screen mapping, UX/creative improvements, brand-preserving layout/icons/graphics, accessibility, security, responsiveness and authenticated end-to-end browser journeys. Audit and finish the **existing desktop application**, reuse common platform APIs and governance, then package/sign/test supported Windows/macOS distributions as appropriate to its verified stack. Do not assume the desktop packaging technology or rebuild it without evidence. Billing, MSP, federation, Voice and Nexus must be understandable and functional in both applicable interfaces. Mobile work remains documented but deferred.
+
+### Mandatory integrated release gates
+1. Reconcile current PR heads, overlaps, CI and ownership; preserve existing passing engineering and do not count prior-head results as current-head certification.
+2. Complete proprietary implementation and exact-head automated tests for each track; independently verify business outcomes (not mere provider/API acceptance) and prove learning improves subsequent decisions against controlled baselines.
+3. Validate one integrated source tree: objective → Core reasoning/governance → Nexus intelligence → approved execution → independently verified outcome → tenant-scoped learning → Front presentation; Voice and browser/desktop must share the same authority and entitlement boundaries.
+4. Certify production-safe billing/entitlements, MSP child access and tenant isolation, enterprise identity/federation, authorization/revocation, recovery, auditability, observability, performance, accessibility and customer onboarding; include negative, replay, concurrency and failure-path tests.
+5. Verify authenticated production-equivalent web journeys and desktop install/update/uninstall, signing, compatibility and feature parity where applicable; record exact SHAs, artifacts, outstanding gaps and rollback plans.
+6. Release only after required independent reviews, protected gates and explicit owner authorization for merges, migrations, provider writes, paid services and production deployment. Passing CI alone is not production acceptance.
+
+### Dot engineering continuity protocol
+Treat this document as the single authoritative backlog and acceptance contract. On every authorized session: inspect Master Plan + open PRs + exact-head CI → choose the highest-priority unblocked dependency → implement minimal cohesive changes in the owning PR → run focused and broad tests → record SHA, evidence, failures, blockers and next task → continue with the next eligible task within session/tool/approval limits. If blocked, preserve a resumable checkpoint and advance another independent permitted task. Do not mark incomplete work certified, invent results, bypass governance, merge or deploy without required authorization. Do not stop merely because one PR increment is complete; resume from documented checkpoints in subsequent sessions. Front web/desktop readiness runs in parallel where independent, but final certification requires integrated Core/Nexus/Voice acceptance.
