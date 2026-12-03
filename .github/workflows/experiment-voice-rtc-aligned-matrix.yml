@@ -1,0 +1,41 @@
+name: Voice aligned matched browser matrix
+on:
+  push:
+    branches: [experiment/voice-rtc-aligned-matrix-20261203]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: a07ec257591d89d1e261fc10a914e925f99d4b5c
+jobs:
+  aligned-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a07ec257591d89d1e261fc10a914e925f99d4b5c
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact source and capture clock tests
+        run: |
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          node --test backend/tests/e2e/test-reference-aligned-measurement.mjs
+      - name: Install repository-pinned Chromium
+        run: |
+          npm --prefix backend/tests/e2e ci
+          backend/tests/e2e/node_modules/.bin/playwright install --with-deps chromium
+      - name: Require both aligned baseline arms
+        run: env GITHUB_SHA="$TESTED_SHA" RTC_BASELINE_ONLY=1 node backend/tests/e2e/run_rtc_reply_track_provenance.mjs rtc-reply-track-baseline.json
+      - name: Run the unchanged ten-pair synthetic browser comparison
+        run: env GITHUB_SHA="$TESTED_SHA" node backend/tests/e2e/run_rtc_reply_track_provenance.mjs rtc-reply-track-provenance.json
+      - name: Preserve all browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtc-aligned-matrix-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: |
+            rtc-reply-track-baseline.json
+            rtc-reply-track-provenance.json
+          if-no-files-found: error
