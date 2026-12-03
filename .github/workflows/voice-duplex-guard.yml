@@ -303,6 +303,13 @@ jobs:
           test -n "$ACCEPTANCE_VOICE" || { echo "::error::ACCEPTANCE_ELEVENLABS_VOICE_ID is not configured in acceptance"; exit 1; }
           test -n "$ACCEPTANCE_DG" || { echo "::error::ACCEPTANCE_DEEPGRAM_API_KEY is not configured in acceptance"; exit 1; }
           test -n "$ACCEPTANCE_EL" || { echo "::error::ACCEPTANCE_ELEVENLABS_API_KEY is not configured in acceptance"; exit 1; }
+      - name: Install spoken fixture generator
+        if: ${{ inputs.matched_live || github.event_name == 'push' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -hide_banner -filters > "$RUNNER_TEMP/voice-fixture-filters.txt" 2>&1
+          grep -w flite "$RUNNER_TEMP/voice-fixture-filters.txt"
       - name: Install isolated harness dependencies
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
