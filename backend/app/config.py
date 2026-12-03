@@ -759,6 +759,8 @@ class Settings(BaseSettings):
     # run on its linked work object, labels workflow-run predictions and feeds verified Play
     # results to recommendation learning. Needs DOMAIN_EVENT_RELAY_ENABLED as well.
     outcome_learning_handler_enabled: bool = False
+    # Core partial Play ACTIONED projection; separate from Nexus learning/handoff.
+    core_partial_play_step_outcomes_enabled: bool = False
     # Phase 7: per-dimension account health (/api/entities/health), no composite score.
     account_health_enabled: bool = False
     # Phase 7: daily rule-based behaviour signals (compute_entity_behavior_signals) for orgs

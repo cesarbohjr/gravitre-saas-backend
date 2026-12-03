@@ -124,3 +124,25 @@ product subscription or a change to the live acknowledgement contract. Before
 integrating, explicitly settle the contract for multiple steps, partial success,
 deferred owned writes and historical default-off delivery without overloading
 the run-level completed flag.
+
+### Core runtime candidate for partially successful Plays
+
+The candidate routes newly finalized, approved partial Play runs in the opted-in
+development cohort through Core's persisted steps. A successful step needs its
+own recognized outbound mutation and independently read matching provider
+record; failed, unverified, inconsistent, and no-op steps do not count. An
+append-once identity uses the persisted step row rather than a provider record
+or the terminal summary, so two legitimate writes to the same record remain
+separate. First terminal persistence pins the writer mode. A Core retry or its
+handler on the existing terminal outbox can resume missing rows without
+replacing acknowledged outcomes. The legacy generic writer remains unchanged
+for default-off and already finalized historical runs.
+
+The flag remains off and cannot opt in a production app or coexist with the
+Nexus durable handoff. No database migration, new queue, provider write,
+deployment, or learning switch was added. These rows report ACTIONED only,
+with no Nexus receipt link or learning/measurement candidates. The existing
+exact-scope learner continues to require completed-run provenance; there is
+no implicit promotion for partially successful runs. Shared deployment and
+cutover, exact environment-UUID ownership on the future receipt-backed route,
+and integrated release acceptance remain separate gates.

@@ -150,6 +150,7 @@ class ExecutionOutcomeEvent:
     approval_status: str | None = None
     persist_run: bool = True
     metadata: dict[str, Any] = field(default_factory=dict)
+    _partial_play_recording_mode: str | None = field(default=None, init=False, repr=False)
 
 
 @dataclass
@@ -390,6 +391,13 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         if key not in patch and isinstance(structured_meta.get(key), (dict, str)):
             patch[key] = structured_meta[key]
 
+    if status == "partial_success":
+        from app.services.core_partial_play_outcome import MODE_KEY, new_partial_recording_mode
+
+        # Never accept this selection from outcome metadata. As with other
+        # terminal proof, the first atomic persist wins across retries.
+        patch[MODE_KEY] = new_partial_recording_mode()
+
     result = persist_run_outcome(
         client, event.run_id, org_id=event.org_id, status=status,
         parameters=patch, completed_at=ts,
@@ -411,6 +419,10 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
                 event.metadata[key] = persisted[key]
             else:
                 event.metadata.pop(key, None)
+        if status == "partial_success":
+            from app.services.core_partial_play_outcome import MODE, MODE_KEY
+
+            event._partial_play_recording_mode = MODE if persisted.get(MODE_KEY) == MODE else None
         if persisted.get("terminal_outcome_version") == 2:
             event.actor_id = persisted.get("outcome_actor_id")
         event.error_summary = result.get("error_message")
@@ -667,6 +679,8 @@ def _record_play_actioned_result(
     event: ExecutionOutcomeEvent,
     status: TerminalStatus,
     ts: str,
+    *,
+    protected_replay_only: bool = False,
 ) -> bool:
     """Bridge a Play-bound run's consequential writes into the Play ledger.
 
@@ -680,6 +694,18 @@ def _record_play_actioned_result(
         return False
 
     try:
+        if status == "partial_success" and event.persist_run and event._partial_play_recording_mode:
+            from app.services.core_partial_play_outcome import (
+                may_resume_partial_recording, record_partial_step_outcomes,
+            )
+
+            if not may_resume_partial_recording():
+                return False  # Never fall back for a run already pinned to this writer.
+            per_step = record_partial_step_outcomes(client, org_id=event.org_id, run_id=event.run_id, ts=ts)
+            if per_step is not None:
+                return per_step
+        if protected_replay_only:
+            return False
         row = (
             client.table("workflow_runs")
             .select("parameters")
@@ -813,6 +839,10 @@ def _run_already_finalized(client: Any, event: ExecutionOutcomeEvent) -> bool:
         params = safe_normalize_stored_dict(data, key="parameters")
         if not is_terminal_run_status(status):
             return False
+        if status == event.status == "partial_success":
+            from app.services.core_partial_play_outcome import MODE, MODE_KEY
+
+            event._partial_play_recording_mode = MODE if params.get(MODE_KEY) == MODE else None
         if params.get("outcome_fanout_version") == 1:
             receipt = safe_normalize_stored_dict(params, key="outcome_fanout")
             return (status == event.status and receipt.get("status") == event.status
@@ -1046,6 +1076,9 @@ def finalize_execution_outcome(
         terminal = _normalize_status(stored_terminal)
         event.status = terminal
     if terminal_conflict or _run_already_finalized(client, event):
+        play_retry = False
+        if not terminal_conflict and event._partial_play_recording_mode:
+            play_retry = _record_play_actioned_result(client, event, terminal, ts, protected_replay_only=True)
         logger.info(
             "execution_outcome_idempotent_skip org_id=%s run_id=%s status=%s source=%s",
             event.org_id,
@@ -1068,6 +1101,7 @@ def finalize_execution_outcome(
                 "notification_emitted": receipt.get("notification_emitted") is True,
                 "learning_recorded": receipt.get("learning_recorded") is True,
                 "failure_alert_correlated": False,
+                "play_actioned_recorded": play_retry,
                 "idempotent_skip": True,
                 "terminal_conflict": terminal_conflict,
             },
