@@ -159,3 +159,27 @@ embedded in free text require source review, not just timestamp validation.
 The new controls use fixed fixture outputs to test the scorer. They do not
 establish actual recommendation lift, calibration, live latency, or customer
 outcomes; the earlier four-case routing control still ties 2/4.
+
+## Evidence binding for the offline comparator
+
+Input references resolve through a reviewed snapshot map. The adapter uses the
+exported value rather than accepting text from the submitted case. Exact
+tenant, immutable environment ID, entity, record version, chronology and
+unrevoked consent are required. The test snapshot map is synthetic; no
+consent-cleared CRM export has been collected by this harness.
+
+The joined disposable database test checks the actual Core receipt, pinned
+consent, admitted independent measurement and persisted model-call ledger.
+The outcome is visible only after measurement, recording and admission.
+Wrong tenant or environment, another decision, missing call, an ACTIONED-only
+record, late admission and revoked consent are rejected. The original logged
+call reports 28 tokens from the database, not an arm's response. This is one
+simulated provider call via Core's logger, not full budget instrumentation for
+all three arms.
+
+Observed outcomes and reviewed answers stay separate. A verified metric for
+the executed option is not counterfactual evidence about unchosen actions.
+An independent preregistered review still has to identify acceptable options;
+the fixture review only tests the binding and does not prove actual sales
+quality. Scope and timestamp claims on a real export must be checked against
+its authoritative records before use. No learning publisher was installed.

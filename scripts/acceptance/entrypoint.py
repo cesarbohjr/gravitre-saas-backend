@@ -23,6 +23,7 @@ SUITES = {
         ("typed-spoken-parity", ["tests/services/test_phase3_one_brain_contract.py"], "backend", 1125),
         ("runtime-disposition", ["tests/ml/test_model_inventory_visibility.py","tests/services/test_council_workflow_service.py","tests/services/test_swarm_coordinator_service.py","tests/services/test_domain_retrieval_wave_c.py","tests/services/test_cognitive_turn_kernel.py"], "backend", 86),
         ("sales-benchmark", ["tests/master_qa/test_nexus_sales_benchmark.py"], "backend", 28),
+        ("sales-evidence", ["tests/master_qa/test_nexus_sales_evidence.py"], "backend", 12),
         ("recovery", ["tests/services/test_dec011_real_postgres_wakeup.py"], "backend", 5),
     ],
     "voice": [

@@ -427,6 +427,8 @@ if mode in {"race", "replay"}:
     assert verified and not verified_play_result(actioned, org, "business_metric_improved")
     await prove_verified_evidence_admission(pg, client, original, stored, actioned, measured)
     prove_exact_consent_gate(pg, original, stored, grant_id, grant_expiry)
+    from tests.master_qa.nexus_sales_evidence import prove_joined_benchmark_evidence
+    prove_joined_benchmark_evidence(pg, original, stored, actioned, measured)
     from tests.master_qa.nexus_sales_holdout_proof import prove_sales_routing_holdout
     await prove_sales_routing_holdout(pg, monkeypatch, original, stored, measured)
 
