@@ -1,4 +1,4 @@
-"""Parallel query over episodic, graph, glossary, and cluster memory stores."""
+"""Parallel query over episodic, graph, and glossary memory stores."""
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +14,7 @@ from app.workflows.repository import get_supabase_client
 class HybridMemoryService:
     """
     Unified query over agent_memories, org_entity_relationships,
-    org_glossary_terms, and org_query_clusters.
+    and org_glossary_terms.
     Does not replace individual stores — one entry point for prompts.
     """
 
@@ -132,30 +132,19 @@ class HybridMemoryService:
         top_k: int = 5,
     ) -> dict[str, Any]:
         client = self._client()
-        # The four reads are synchronous Supabase calls: each runs on the I/O
-        # pool so they really overlap and none of them stalls the event loop.
-        cluster_read = run_io(
-            client.table("org_query_clusters")
-            .select("cluster_label, representative_queries, member_query_count")
-            .eq("org_id", org_id)
-            .limit(top_k)
-            .execute
-        )
-        *results, cluster_resp = await asyncio.gather(
+        # The cluster bucket never entered ranking or cognitive recall. Do
+        # not fetch historical query text that has no serving provenance.
+        results = await asyncio.gather(
             self._query_agent_memories(org_id, agent_id, query, top_k, client),
             self._query_entity_relationships(org_id, query, client),
             self._query_glossary_terms(org_id, query, client),
-            cluster_read,
             return_exceptions=True,
         )
-        if isinstance(cluster_resp, BaseException):
-            raise cluster_resp
-        cluster_rows = cluster_resp.data or []
         return {
             "episodic_memories": results[0] if not isinstance(results[0], Exception) else [],
             "graph_context": results[1] if not isinstance(results[1], Exception) else [],
             "vocabulary": results[2] if not isinstance(results[2], Exception) else [],
-            "query_clusters": cluster_rows,
+            "query_clusters": [],  # preserve the existing bundle shape
         }
 
     def flatten_to_ranked_candidates(self, bundle: dict[str, Any]) -> list[dict[str, Any]]:

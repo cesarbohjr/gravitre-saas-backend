@@ -173,3 +173,37 @@ async def test_memory_promotion_artifact_advises_review_without_writing_or_reord
     assert dark["items"] == rows and dark["ml_inference_status"] == "dormant"
     assert loader.await_count == model.predict.await_count == evidence.await_count == 1
     assert list_candidates.call_count == 2
+
+
+async def test_unscoped_cluster_cache_warmer_does_not_start_a_background_job(monkeypatch):
+    from app.schedulers import cache_warming_scheduler as scheduler
+
+    create_task = Mock(side_effect=AssertionError("legacy cache warm job must not start"))
+    monkeypatch.setattr(scheduler.asyncio, "create_task", create_task)
+    assert scheduler.start_cache_warming_scheduler() is None
+    await scheduler.stop_cache_warming_scheduler(None)
+    create_task.assert_not_called()
+
+
+async def test_hybrid_memory_keeps_ranked_sources_without_fetching_unused_clusters(monkeypatch):
+    from app.services.hybrid_memory_service import HybridMemoryService
+
+    service = HybridMemoryService(SETTINGS)
+    client = Mock()
+    client.table.side_effect = AssertionError("raw historical cluster text must not be read")
+    monkeypatch.setattr(service, "_client", lambda: client)
+    episodic = AsyncMock(return_value=[{"id": "verified-memory", "content": "Known terms", "score": 0.8}])
+    glossary = AsyncMock(return_value=[{"term": "Known terms"}])
+    graph = AsyncMock(side_effect=RuntimeError("graph unavailable"))
+    monkeypatch.setattr(service, "_query_agent_memories", episodic)
+    monkeypatch.setattr(service, "_query_glossary_terms", glossary)
+    monkeypatch.setattr(service, "_query_entity_relationships", graph)
+
+    bundle = await service.query_all_memory(ORG, "fixture-agent", "known terms", top_k=2)
+    assert bundle["query_clusters"] == bundle["graph_context"] == []
+    ranked = service.flatten_to_ranked_candidates(bundle)
+    assert [row["kind"] for row in ranked] == ["memory", "glossary"]
+    episodic.assert_awaited_once_with(ORG, "fixture-agent", "known terms", 2, client)
+    glossary.assert_awaited_once_with(ORG, "known terms", client)
+    graph.assert_awaited_once_with(ORG, "known terms", client)
+    client.table.assert_not_called()
