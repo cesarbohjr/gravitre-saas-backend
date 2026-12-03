@@ -46,6 +46,25 @@ declare global {
   }
 }
 
+const WITNESS_MODULE = `
+class Capture extends AudioWorkletProcessor {
+  process(inputs, outputs) {
+    const length = outputs[0][0].length
+    const src = inputs[0]?.[0]
+    const pcm = new Int16Array(length)
+    for (let i = 0; src && i < length; i++)
+      pcm[i] = Math.round(Math.max(-1, Math.min(1, src[i])) * 32767)
+    this.port.postMessage({ startFrame: currentFrame, pcm }, [pcm.buffer])
+    return true
+  }
+}
+registerProcessor("gravitre-acceptance-witness", Capture)
+`
+type RenderWitness = {
+  clockId: string; sampleRate: number; triggerFrames: number[]; truncated: boolean
+  windows: Array<{ startFrame: number; pcm16: string }>
+}
+
 const EMPTY_METRICS: HarnessMetrics = {
   pcmBytesSent: 0,
   wsOpen: false,
@@ -74,6 +93,17 @@ export function VoiceDuplexHarness() {
   const acceptanceContextRef = useRef<AudioContext | null>(null)
   const restoreAcceptanceResumeRef = useRef<(() => void) | null>(null)
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
+  const captureBusRef = useRef<GainNode | null>(null)
+  const witnessRef = useRef<{ node: AudioWorkletNode; bus: GainNode; data: RenderWitness } | null>(null)
+  const detachWitness = () => {
+    const w = witnessRef.current
+    if (!w) return
+    witnessRef.current = null
+    w.node.port.onmessage = null
+    w.bus.disconnect(w.node)
+    w.node.disconnect()
+    w.node.port.close()
+  }
   const nativeStreamRef = useRef<MediaStream | null>(null)
   const nativeSourceRef = useRef<MediaStreamAudioSourceNode | null>(null)
   const attachNativePlayback = () => {
@@ -84,7 +114,7 @@ export function VoiceDuplexHarness() {
     nativeSourceRef.current?.disconnect()
     const source = ctx.createMediaStreamSource(stream)
     source.connect(ctx.destination)
-    source.connect(capture.outputTap)
+    if (captureBusRef.current) source.connect(captureBusRef.current)
     nativeSourceRef.current = source
   }
   const [recording, setRecording] = useState(false)
@@ -439,8 +469,13 @@ export function VoiceDuplexHarness() {
       acousticCaptureRef.current?.dispose()
       const capture = createAcousticAcceptanceCapture(ctx)
       acousticCaptureRef.current = capture
+      detachWitness()
+      captureBusRef.current?.disconnect()
+      const bus = ctx.createGain()
+      bus.connect(capture.outputTap)
+      captureBusRef.current = bus
       attachNativePlayback()
-      return { acceptanceOutputTap: capture.outputTap, onAcousticTiming: capture.onAcousticTiming }
+      return { acceptanceOutputTap: bus, onAcousticTiming: capture.onAcousticTiming }
     },
     forceHttpDuplex: config?.transport !== "pipecat",
     enabled: true,
@@ -459,13 +494,37 @@ export function VoiceDuplexHarness() {
 
   // Capture is only enabled by an explicit click on this gated /e2e page.
   // Keep binary audio local to the browser; links are object URLs, not uploads.
-  const startAcousticCapture = () => {
+  const startAcousticCapture = async () => {
     try {
       if (!acousticCaptureRef.current) throw new Error("Start the Pipecat voice harness first")
-      acousticCaptureRef.current.start()
+      const activeCapture = acousticCaptureRef.current
+      if (new URLSearchParams(window.location.search).get("frameWitness") === "1") {
+        const ctx = acceptanceContextRef.current
+        const bus = captureBusRef.current
+        if (!ctx || !bus || !ctx.audioWorklet) throw new Error("Render witness unavailable")
+        const processorName = "gravitre-acceptance-witness-" + crypto.randomUUID()
+        const url = URL.createObjectURL(new Blob([WITNESS_MODULE.replace("gravitre-acceptance-witness", processorName)], { type: "text/javascript" }))
+        try { await ctx.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
+        if (captureBusRef.current !== bus) throw new Error("Capture context changed")
+        const node = new AudioWorkletNode(ctx, processorName, {
+          channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
+        })
+        const data: RenderWitness = { clockId: crypto.randomUUID(), sampleRate: ctx.sampleRate,
+          triggerFrames: [], windows: [], truncated: false }
+        witnessRef.current = { node, bus, data }
+        node.port.onmessage = ({ data: { startFrame, pcm } }: MessageEvent<{startFrame: number; pcm: Int16Array}>) => {
+          if (data.windows.length >= 12000) { data.truncated = true; return }
+          const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+          data.windows.push({ startFrame, pcm16: btoa(String.fromCharCode(...bytes)) })
+        }
+        bus.connect(node)
+        node.connect(ctx.destination) // silent output keeps the probe scheduled
+      }
+      activeCapture.start()
       setCaptureError("")
       setRecording(true)
     } catch (error) {
+      detachWitness()
       setCaptureError(error instanceof Error ? error.message : "Capture could not start")
     }
   }
@@ -477,7 +536,11 @@ export function VoiceDuplexHarness() {
       const audioUrl = URL.createObjectURL(audio)
       const extension = audio.type.includes("mp4") ? "m4a" : audio.type.includes("ogg") ? "ogg" : audio.type.includes("webm") ? "webm" : "bin"
       const audioFilename = `gravitre-post-duck-browser-audio.${extension}`
-      const manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }))
+      const renderWitness = witnessRef.current?.data
+      detachWitness()
+      const manifestUrl = URL.createObjectURL(new Blob([
+        JSON.stringify(renderWitness ? { ...manifest, renderWitness } : manifest, null, 2),
+      ], { type: "application/json" }))
       setCaptureArtifacts((previous) => {
         if (previous) {
           URL.revokeObjectURL(previous.audioUrl)
@@ -494,6 +557,8 @@ export function VoiceDuplexHarness() {
   useEffect(() => {
     return () => {
       restoreAcceptanceResumeRef.current?.()
+      detachWitness()
+      captureBusRef.current?.disconnect()
       acousticCaptureRef.current?.dispose()
     }
   }, [])
@@ -580,7 +645,12 @@ export function VoiceDuplexHarness() {
         </div>
       )}
       <button type="button" data-testid="voice-duplex-interrupt" disabled={!duplex.isActive}
-        onClick={() => void duplex.bargeIn()}>Interrupt reply</button>
+        onClick={() => {
+          const witness = witnessRef.current?.data
+          const ctx = acceptanceContextRef.current
+          if (witness && ctx) witness.triggerFrames.push(Math.round(ctx.currentTime * ctx.sampleRate))
+          void duplex.bargeIn()
+        }}>Interrupt reply</button>
       <button
         type="button"
         data-testid="voice-duplex-start"
