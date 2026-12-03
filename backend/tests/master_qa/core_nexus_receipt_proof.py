@@ -9,12 +9,14 @@ from unittest.mock import AsyncMock
 
 from app.config import Settings
 from app.services.core_governed_decision_repository import (
-    DecisionScope, read_settled_decision, stage_decision,
+    read_settled_decision,
 )
 from app.plays.verification import SourceVerificationEvidence, record_source_verified_play_result
 from app.services.execution_outcome import ExecutionOutcomeEvent, _record_play_actioned_result
 from app.services.intelligence_router import IntelligenceRouter
 from app.services.model_selector import ModelSelector
+from app.services.nexus_scoped_llm_reader import LLMReadScope
+from app.services.planner_decision_handoff import PlannerDecision
 from app.services.nexus_governed_decision_binding import (
     Actioned, Boundary, Decision, Eligibility, Receipt, Scope, SourceRecord, Step,
     VerifiedResult, resolve_attribution,
@@ -27,27 +29,45 @@ from tests.db.test_nexus_governed_receipt_planner_pg import ScopedPlannerRead, T
 from tests.master_qa.canonical_pg_repository import PgRepositoryClient
 
 
-ORIGINAL_DECISION_ID = "66666666-6666-4666-8666-666666666666"
+async def plan_original_decision(pg, monkeypatch, org):
+    """The fixture seeds scoped state; the real selector issues the decision."""
+    from tests.db.pg_harness import MIGRATIONS
+    from tests.db.test_nexus_exact_scope_state_reader_pg import PgTransport, SANDBOX
+
+    pg.psql("""
+        CREATE TABLE public.environments (
+            id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES public.organizations(id),
+            name text NOT NULL, is_active boolean NOT NULL DEFAULT true, UNIQUE(org_id,name)
+        )
+    """)
+    pg.psql((MIGRATIONS / "20261203003900_nexus_exact_scope_state_reader.sql").read_text())
+    pg.psql(f"""
+        INSERT INTO public.environments VALUES ('{SANDBOX}', '{org}', 'synthetic', true);
+        INSERT INTO public.nexus_scoped_llm_state VALUES
+          ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:standard',5,0,1,now()+interval '1 hour'),
+          ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:fast',5,0,1.05,now()+interval '1 hour');
+    """)
+    settings = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="", redis_url="",
+                        domain_adaptive_learning_enabled=False)
+    selector = ModelSelector(settings)
+    transport = PgTransport(pg)
+    with monkeypatch.context() as patch:
+        patch.setattr("app.services.model_selector.get_supabase_client", lambda _: transport)
+        scope = LLMReadScope(SANDBOX, "synthetic", "v2")
+        _, absent = await selector.select_scoped_llm_with_decision(org, TASK, replace(scope, environment="other"))
+        assert absent is None
+        _, ineligible = await selector.select_scoped_llm_with_decision(org, {**TASK, "risk_level": "high"}, scope)
+        assert ineligible is None
+        result, decision = await selector.select_scoped_llm_with_decision(org, TASK, scope)
+    assert result["llm_tier"] == "fast" and decision is not None
+    assert decision.scope.selected_key == f"llm:{result['llm_tier']}"
+    assert len(transport.calls) == 2
+    return decision
 
 
-def decision_scope(org):
-    return DecisionScope(org, "synthetic", "model-selector", "v2", "sales:objective_review", "llm:fast")
-
-
-def stage_original_decision(client, org, run_id, step_key, write_key, action_key):
-    """The test supplies the original trusted planner choice, not a late join."""
-    scope = decision_scope(org)
-    run = get_run_with_steps(client, org, run_id, scope.environment)
-    step, = [s for s in run["steps"] if s["step_id"] == step_key]
-    kwargs = dict(run_id=run_id, step_row_id=step["id"], decision_id=ORIGINAL_DECISION_ID,
-                  write_key=write_key, action_key=action_key)
-    assert stage_decision(client, replace(scope, environment="other"), **kwargs) == "rejected"
-    assert stage_decision(client, scope, **kwargs) == "staged"
-    assert stage_decision(client, scope, **kwargs) == "duplicate"
-    assert stage_decision(client, replace(scope, selected_key="llm:standard"), **kwargs) == "conflict"
-
-
-async def prove_core_receipt_to_scoped_planner(pg, monkeypatch, *, org, run_id, captured, observed_contact):
+async def prove_core_receipt_to_scoped_planner(
+    pg, monkeypatch, *, org, run_id, captured, observed_contact, original: PlannerDecision,
+):
     """Reuse real persisted run, step and settled write ledger; keep learn test-only."""
     assert len(captured) == 1
     step_id, key = captured.pop()
@@ -103,10 +123,10 @@ async def prove_core_receipt_to_scoped_planner(pg, monkeypatch, *, org, run_id, 
 
     # Resolve the persisted immutable decision through the application
     # repository and the exact-scope RPC, not from the outcome payload.
-    stored_scope = decision_scope(org)
+    stored_scope = original.scope
     matched = read_settled_decision(client, stored_scope, receipt_id=stored["id"])
     assert matched == {
-        "decision_id": ORIGINAL_DECISION_ID, "run_id": run_id, "step_key": step_id,
+        "decision_id": original.decision_id, "run_id": run_id, "step_key": step_id,
         "workflow_id": run["workflow_id"], "workflow_version_id": run["workflow_version_id"],
         "selected_key": stored_scope.selected_key,
     }

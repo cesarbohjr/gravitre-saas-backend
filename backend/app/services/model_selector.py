@@ -15,6 +15,7 @@ from app.services.learning_strategy_keys import (
 )
 from app.services.model_router import ModelRouter
 from app.services.nexus_scoped_llm_reader import LLMReadScope, read_scoped_llm_choice
+from app.services.planner_decision_handoff import PlannerDecision, issue_planner_decision
 from app.workflows.repository import get_supabase_client
 from app.services.strategy_performance_ledger import get_strategy_performance_ledger, PROVIDER_STRATEGY_KEYS
 from app.services.domain_routing_policy import apply_model_selection_policy
@@ -117,24 +118,31 @@ class ModelSelector:
         self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
     ) -> dict[str, Any]:
         """Dark LLM-tier candidate. No deployed router constructs this scope."""
+        selection, _ = await self.select_scoped_llm_with_decision(org_id, classification, scope)
+        return selection
+
+    async def select_scoped_llm_with_decision(
+        self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
+    ) -> tuple[dict[str, Any], PlannerDecision | None]:
+        """Return the actual selection and its internal lineage, when eligible."""
         task = str(classification.get("intent") or "question_answering")
         segment = parse_segment_key(classification)
         selection = self._llm_selection(task, classification)
-        # Keep the initial eligibility boundary deliberately narrow.
         if task != "objective_review" or classification.get("risk_level") != "low":
-            return apply_model_selection_policy(selection, classification)
-        # Apply policy and model-safety limits after the scoped tier choice.
-        # Do not contact a legacy ranker, profile or meta-learner in this path.
+            return apply_model_selection_policy(selection, classification), None
         try:
             client = get_supabase_client(self.settings)
         except Exception:
-            return apply_model_selection_policy(selection, classification)
+            return apply_model_selection_policy(selection, classification), None
         default = f"llm:{selection['llm_tier']}"
         choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
                                               segment_key=segment, default_key=default)
         selection["llm_tier"] = choice.split(":", 1)[1]
         selection["segment_key"] = segment
-        return apply_model_selection_policy(selection, classification)
+        final = apply_model_selection_policy(selection, classification)
+        if choice == default or choice != f"llm:{final['llm_tier']}":
+            return final, None
+        return final, issue_planner_decision(org_id, scope, segment, choice)
 
     async def _list_deployed_ml_models(self, org_id: str) -> list[str]:
         # One read of the org's deployed/ready models for the whole catalog; it

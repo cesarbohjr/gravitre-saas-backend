@@ -118,9 +118,6 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         def capture_key(ctx, action, params):
             key, logical_id = original_key(ctx, action, params)
             if action == "hubspot.contacts.create" and ctx.run_id and ctx.step_id:
-                if not captured_write:  # Before the first canonical claim, never on replay.
-                    from tests.master_qa.core_nexus_receipt_proof import stage_original_decision
-                    stage_original_decision(client, ctx.org_id, str(ctx.run_id), str(ctx.step_id), key, action)
                 captured_write.add((str(ctx.step_id), key))
             return key, logical_id
 
@@ -152,6 +149,12 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             return ledger.rpc(name, params)
 
         monkeypatch.setattr(client, "rpc", rpc)
+    original_decision = None
+    if approve_write and agent_handoff:
+        from tests.master_qa.core_nexus_receipt_proof import plan_original_decision
+
+        # Produce the original decision before the Play and approval exist.
+        original_decision = await plan_original_decision(pg, monkeypatch, ORG)
     from tests.master_qa.test_canonical_repository_persistence_pg import (
         _core_effect_tables, _disable_optional_delivery,
     )
@@ -544,6 +547,36 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         assert vendor.call_count == 0 and receiver.writes == 0
     # No synthetic stand-in for the executor: route calls real implementation.
     monkeypatch.setattr(workflows, "execute_workflow_steps", execute.execute_workflow_steps)
+    if original_decision is not None:
+        from app.services.planner_decision_handoff import handoff_to_core_step, stage_current_step_decision
+
+        run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
+        target, = run["steps"]
+        step_key, step_row_id = target["step_id"], target["id"]
+        action_key = "hubspot.contacts.create"
+        with handoff_to_core_step(original_decision, run_id=run_id, step_row_id=step_row_id,
+                                  step_key=step_key, action_key=action_key):
+            other = SimpleNamespace(run_id=run_id, step_id=step_key, org_id=ORG, environment_name="other")
+            assert stage_current_step_decision(other, action_key, "not-a-write") == "rejected"
+            assert stage_current_step_decision(other, "another.action", "not-a-write") is None
+        assert stage_current_step_decision(other, action_key, "not-a-write") is None
+
+        from dataclasses import replace
+
+        stale = replace(original_decision, environment_id="77777777-7777-4777-8777-777777777777")
+        with handoff_to_core_step(stale, run_id=run_id, step_row_id=step_row_id,
+                                  step_key=step_key, action_key=action_key):
+            exact = SimpleNamespace(run_id=run_id, step_id=step_key, org_id=ORG,
+                                    environment_name="synthetic", client=client)
+            assert stage_current_step_decision(exact, action_key, "not-a-write") == "rejected"
+
+        def carry_original_decision(*args, **kwargs):
+            with handoff_to_core_step(original_decision, run_id=run_id, step_row_id=step_row_id,
+                                      step_key=step_key, action_key=action_key):
+                return execute.execute_workflow_steps(*args, **kwargs)
+
+        monkeypatch.setattr(workflows, "execute_workflow_steps", carry_original_decision)
+
     monkeypatch.setattr(workflows, "_step_to_out", lambda x: x)
     assert count_after_agent("domain_event_outbox") == "0"
     cancelled_before_dispatch = decision in {"cancel_before_dispatch", "cancel_write_before_dispatch"}
@@ -863,5 +896,6 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                                     {"connector_id": "local-conn", "id": "1"})
         await prove_core_receipt_to_scoped_planner(
             pg, monkeypatch, org=ORG, run_id=run_id, captured=captured_write, observed_contact=observed.data,
+            original=original_decision,
         )
         assert receiver.writes == 1
