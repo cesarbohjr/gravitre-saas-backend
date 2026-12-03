@@ -226,3 +226,24 @@ Governance dependencies and provider responses were fixtures; routing,
 adapter retry, SDK serialization and the HTTP boundary were exercised.
 Next prove that permitted live/shadow attempt evidence is exportable without
 assuming timeout or failure means zero spend. Production learning stays off.
+
+## Canonical records and settlement are different evidence
+
+Source inspection at the offline HTTP proof revision found no complete
+billing ledger for individual provider HTTP attempts:
+
+| Existing record | What it can show | What it cannot establish |
+|---|---|---|
+| `ModelRouter.complete` and `model_calls` | A completed normalized response that was logged, token counts or estimates, and Core's estimated cost. The dark handoff can prove an exact moderated call and scope. | Individual HTTP retries, failed/cancelled request usage, or final provider settlement. The native request ID is not persisted by this path. |
+| `guardrail_events` and failover attempt summaries | Best-effort operational events such as a pre-dispatch refusal, a final provider summary, or exhausted failover. | A durable per-request meter record. The exhausted/invalid route can emit an empty attempt list, and adapter-internal retries do not have a separate row here. |
+| `ModelCallCapture` and internal billing attribution | Request-local capture of logged billable completions for Gravitre's billing and attribution. | Final provider spend or a complete count of transport attempts. |
+| Independently verified provider settlement export | May establish billed usage or explicitly confirmed zero for one native request if exact identity, provider account and environment can be verified. | No such approved per-attempt export was collected or proven available in this work. |
+
+The new offline qualification gate admits only an approved, exact provider
+account's independently confirmed settlement with a native request identity
+and timely evidence. It leaves unresolved attempts visible and unmetered;
+this blocks the comparable budget score, it does not drop the case. A completed
+call is not necessarily settled, and a timeout, rejection or cancellation
+can have nonzero spend. Conflicting and reused rows are denied. The
+fixture approval list assumes source authentication happened upstream.
+No billing policy, provider integration, or production instrumentation changed.

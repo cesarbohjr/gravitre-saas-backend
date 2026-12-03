@@ -26,6 +26,7 @@ SUITES = {
         ("sales-evidence", ["tests/master_qa/test_nexus_sales_evidence.py"], "backend", 12),
         ("sales-reconciliation", ["tests/master_qa/test_nexus_sales_reconciliation.py"], "backend", 23),
         ("sales-transport", ["tests/master_qa/test_nexus_sales_transport.py"], "backend", 6),
+        ("sales-billing-evidence", ["tests/master_qa/test_nexus_sales_billing_evidence.py"], "backend", 19),
         ("recovery", ["tests/services/test_dec011_real_postgres_wakeup.py"], "backend", 5),
     ],
     "voice": [
