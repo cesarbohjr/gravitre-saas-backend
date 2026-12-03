@@ -1,0 +1,32 @@
+name: Voice synthetic RTC reply track provenance
+on:
+  push:
+    branches: [experiment/voice-rtc-reply-track-provenance-20261203]
+permissions:
+  contents: read
+jobs:
+  track-provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact synthetic fixture revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install repository-pinned browser tooling
+        run: |
+          npm --prefix backend/tests/e2e ci
+          backend/tests/e2e/node_modules/.bin/playwright install --with-deps chromium
+      - name: Run matched local-only Chromium RTC arms
+        run: node backend/tests/e2e/run_rtc_reply_track_provenance.mjs rtc-reply-track-provenance.json
+      - name: Preserve complete traces including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtc-reply-track-provenance-${{ github.sha }}
+          path: rtc-reply-track-provenance.json
+          if-no-files-found: error
