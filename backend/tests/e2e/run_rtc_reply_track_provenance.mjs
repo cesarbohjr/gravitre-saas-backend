@@ -11,7 +11,8 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 let browser
 const trials = []
-const count = process.env.RTC_SMOKE === '1' ? 1 : 10
+const baselineOnly = process.env.RTC_BASELINE_ONLY === '1'
+const count = baselineOnly ? 1 : 10
 
 try {
   browser = await chromium.launch({ executablePath:process.env.CHROMIUM_EXECUTABLE,
@@ -21,7 +22,7 @@ try {
   for (let repeat = 1; repeat <= count; repeat++) {
     const arms = []
     for (const split of repeat % 2 ? [false, true] : [true, false]) {
-      arms.push(await page.evaluate(async split => {
+      arms.push(await page.evaluate(async ({split,baselineOnly}) => {
         const src = new RTCPeerConnection({ iceServers: [] })
         const sink = new RTCPeerConnection({ iceServers: [] })
         const ctx = new AudioContext({ sampleRate: 48000 })
@@ -47,12 +48,26 @@ try {
         }
         const buffers = []
         const elements = []
+        const clockFloor = ctx.createConstantSource()
+        clockFloor.offset.value = 0
+        function checkTrace() {
+          const invalid = buffers.flatMap((rows, tap) => rows.flatMap((row, idx) =>
+            row.sampleRate !== 48000 || row.endFrameExclusive-row.startFrame !== 480 ||
+              idx > 0 && row.startFrame !== rows[idx-1].endFrameExclusive
+              ? [{tap,idx,start:row.startFrame,priorEnd:rows[idx-1]?.endFrameExclusive}] : []))
+          if (invalid.length || buffers.some(rows=>rows.length===800))
+            throw Error('Incomplete audio-clock trace: '+JSON.stringify(invalid.slice(0,5)))
+        }
         function tap(node) {
           const meter = new AudioWorkletNode(ctx, 'reference-measurement')
           const rows = []
           meter.port.onmessage = e => { if (rows.length < 800) rows.push(e.data) }
           const discard = ctx.createGain()
           discard.gain.value = 0
+          // Keep the passive meter input clocked even when an upstream RTC
+          // track produces no channel. Missing media stays zero; actual skipped
+          // render frames still fail checkTrace. The bus is not modified.
+          clockFloor.connect(meter)
           node.connect(meter).connect(discard).connect(ctx.destination)
           buffers.push(rows)
           return rows
@@ -71,6 +86,7 @@ try {
           sink.ontrack = ({track,transceiver}) => tracks.set(transceiver.mid, track)
           await ctx.audioWorklet.addModule('/measurement.js')
           await ctx.resume()
+          clockFloor.start()
           const bus = ctx.createGain()
           const output = tap(bus)
           const old = ctx.createMediaStreamDestination()
@@ -120,8 +136,17 @@ try {
           stage='baseline'
           const qualifiesOld = w => w.oldEnergy>.015 && w.oldEnergy>2*w.newEnergy
           const qualifiesNext = w => w.newEnergy>.015 && w.newEnergy>2*w.oldEnergy
-          for(let i=0;i<100 && output.filter(qualifiesOld).length<20;i++) await wait(20)
-          if(output.filter(qualifiesOld).length<20) throw Error('No played first tone')
+          for(let i=0;i<100 && (output.filter(qualifiesOld).length<20 ||
+              routes[0].witness.filter(qualifiesOld).length<20);i++) await wait(20)
+          const observed = output.filter(qualifiesOld).length
+          if(observed<20) throw Error('No played first tone')
+          checkTrace()
+          if (baselineOnly) {
+            const received = routes[0].witness.filter(qualifiesOld).length
+            if (received<20) throw Error('No witnessed first tone')
+            return {split,baselinePassed:true,oldBusBins:observed,oldWitnessBins:received,
+              measuredBins:buffers.map(rows=>rows.length)}
+          }
           stage='cut'
           const cut = ctx.currentTime+.050
           if(split){
@@ -135,9 +160,7 @@ try {
           await wait(1450)
           stage='reconcile'
           const cutFrame=Math.ceil(cut*ctx.sampleRate)
-          if(buffers.some(rows => rows.length===800 || rows.some((row,idx) => row.sampleRate!==48000 ||
-              row.endFrameExclusive-row.startFrame!==480 ||
-              (idx>0 && row.startFrame!==rows[idx-1].endFrameExclusive)))) throw Error('Incomplete audio-clock trace')
+          checkTrace()
           const after=output.filter(w=>w.startFrame>=cutFrame)
           const replacement=after.filter(qualifiesNext)
           const leaked=after.filter(w=>w.oldEnergy>.015)
@@ -171,7 +194,7 @@ try {
           }
           src.close();sink.close();await ctx.close()
         }
-      },split))
+      },{split,baselineOnly}))
     }
     trials.push({repeat,arms})
     console.error(JSON.stringify({repeat,arms:arms.map(({split,error,stage,rows,firstReplacementMs,oldAfterCutBins,maxSecondGapMs})=>({split,error,stage,rows,firstReplacementMs,oldAfterCutBins,maxSecondGapMs}))}))
@@ -180,8 +203,9 @@ try {
   await browser?.close()
   await new Promise(resolve=>server.close(resolve))
   writeFileSync(process.argv[2] || 'rtc-reply-track-provenance.json', JSON.stringify({
-    sourceSha:process.env.GITHUB_SHA ?? null, chromium:browser?.version(), syntheticOnly:true,
+    sourceSha:process.env.GITHUB_SHA ?? null, chromium:browser?.version(), syntheticOnly:true, baselineOnly,
     promotionEligible:false, provenance:'isolated-negotiated-track-to-WebAudio-bus (not per encoded frame or physical output)', trials
   },null,2)+'\n')
 }
-if(trials.length!==10||trials.some(t=>t.arms.some(a=>a.error || a.split&&a.oldAfterCutBins!==0)))process.exitCode=1
+if(trials.length!==count || trials.some(t=>t.arms.some(a=>a.error ||
+    (baselineOnly ? !a.baselinePassed : a.split&&a.oldAfterCutBins!==0)))) process.exitCode=1

@@ -21,6 +21,10 @@ jobs:
         run: |
           npm --prefix backend/tests/e2e ci
           backend/tests/e2e/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify baseline receiver playback before running the matrix
+        env:
+          RTC_BASELINE_ONLY: '1'
+        run: node backend/tests/e2e/run_rtc_reply_track_provenance.mjs rtc-reply-track-baseline.json
       - name: Run matched local-only Chromium RTC arms
         run: node backend/tests/e2e/run_rtc_reply_track_provenance.mjs rtc-reply-track-provenance.json
       - name: Preserve complete traces including failures
@@ -28,5 +32,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rtc-reply-track-provenance-${{ github.sha }}
-          path: rtc-reply-track-provenance.json
+          path: |
+            rtc-reply-track-baseline.json
+            rtc-reply-track-provenance.json
           if-no-files-found: error
