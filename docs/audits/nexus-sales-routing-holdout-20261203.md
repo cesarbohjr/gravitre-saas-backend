@@ -108,3 +108,19 @@ the stored call. It makes no inference request to a live provider and
 writes only to disposable PostgreSQL. Neither the migration nor model
 selection is enabled in production; the synthetic holdout remains tied
 at 2/4 and does not establish real recommendation improvement.
+
+### Exclusive claim under PostgreSQL contention
+
+The joined governed-write case exercises two independent database sessions,
+two distinct Core execute runs pending approval, and one logged, moderated
+decision per race. PostgreSQL's blocking graph confirms the second
+registration waits on the provider row before either handoff exists.
+
+- Commit first: one pinned handoff; the waiting claim returns conflict.
+- Roll back first: the waiting claim pins successfully; the rolled-back step
+  retains no handoff or consent pin.
+- In both cases the winning retry returns duplicate and the losing retry
+  returns conflict. The additional pending runs never dispatch a provider write.
+
+This is an offline transaction proof, not a live model call, deployment,
+learning activation, or evidence of recommendation quality improvement.

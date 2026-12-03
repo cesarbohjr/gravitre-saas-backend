@@ -126,17 +126,23 @@ async def confirm_original_offline_recommendation(decision, org, monkeypatch, pg
     return matched
 
 
-def reject_wrong_stored_model_observation(pg, decision, *, run_id, step_row_id, action_key):
+_OBSERVED_HANDOFF = "SELECT public.register_nexus_observed_handoff(" + ",".join(["%s"] * 15) + ")"
+
+
+def _observed_handoff_args(decision, *, run_id, step_row_id, action_key):
+    observed = decision._observation
+    scope = decision.scope
+    return (scope.org_id, decision.environment_id, scope.environment, run_id, step_row_id, action_key,
+            decision.decision_id, scope.consumer, scope.policy_version, scope.segment_key, scope.selected_key,
+            observed.model_call_id, observed.model, observed.provider, observed.recommendation_id)
+
+
+def reject_wrong_stored_model_observation(pg, decision, **target):
     """Change durable facts instead of trusting the Python response object."""
     from uuid import uuid4
 
     observed = decision._observation
-    org = decision.scope.org_id
-    args = (org, decision.environment_id, decision.scope.environment, run_id, step_row_id, action_key,
-            decision.decision_id, decision.scope.consumer, decision.scope.policy_version,
-            decision.scope.segment_key, decision.scope.selected_key, observed.model_call_id,
-            observed.model, observed.provider, observed.recommendation_id)
-    query = "SELECT public.register_nexus_observed_handoff(" + ",".join(["%s"] * len(args)) + ")"
+    args = _observed_handoff_args(decision, **target)
     with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
         with cx.transaction(force_rollback=True):
             cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
@@ -146,13 +152,76 @@ def reject_wrong_stored_model_observation(pg, decision, *, run_id, step_row_id, 
                 with cx.transaction(force_rollback=True):
                     cx.execute(f"UPDATE public.model_calls SET {field}=%s WHERE id=%s",
                                (wrong, observed.model_call_id))
-                    assert cx.execute(query, args).fetchone()[0] == "unobserved", field
+                    assert cx.execute(_OBSERVED_HANDOFF, args).fetchone()[0] == "unobserved", field
                     assert cx.execute("SELECT count(*) FROM public.core_planner_step_handoffs").fetchone()[0] == 0
-            assert cx.execute(query, (str(uuid4()), *args[1:])).fetchone()[0] == "unobserved"
+            assert cx.execute(_OBSERVED_HANDOFF, (str(uuid4()), *args[1:])).fetchone()[0] == "unobserved"
             assert not cx.execute("""
                 SELECT has_function_privilege('authenticated',
                   'public.attest_nexus_moderated_model_call(uuid,uuid,uuid,uuid,text,text)', 'EXECUTE')
             """).fetchone()[0]
+
+
+def prove_observed_handoff_claim_order(pg, decision, first_target, second_target, grant_id, *, rollback_first):
+    """Two real DB sessions claim one logged call on otherwise eligible Core steps."""
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from time import monotonic, sleep
+
+    options = dict(host=pg.host, port=pg.port, dbname="postgres", user="postgres")
+    first_args = _observed_handoff_args(decision, **first_target)
+    second_args = _observed_handoff_args(decision, **second_target)
+    pid = Queue()
+
+    def enter_service(cx):
+        cx.execute("SET LOCAL ROLE service_role")
+        cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+        cx.execute("SET LOCAL statement_timeout = '10s'")
+
+    def claim_second():
+        with psycopg.connect(**options) as cx:
+            enter_service(cx)
+            pid.put(cx.info.backend_pid)
+            return cx.execute(_OBSERVED_HANDOFF, second_args).fetchone()[0]
+
+    with psycopg.connect(**options) as first, ThreadPoolExecutor(max_workers=1) as pool:
+        # Hold only the provider row before either worker has inserted a claim.
+        # Waiting here cannot be explained by the handoff's unique constraints.
+        assert first.execute("SELECT id FROM public.model_calls WHERE id=%s FOR UPDATE",
+                             (decision._observation.model_call_id,)).fetchone()
+        enter_service(first)
+        competing = pool.submit(claim_second)
+        try:
+            waiting_pid = pid.get(timeout=3)
+            with psycopg.connect(**options, autocommit=True) as observer:
+                deadline = monotonic() + 4
+                while monotonic() < deadline:
+                    blockers, = observer.execute("SELECT pg_blocking_pids(%s)", (waiting_pid,)).fetchone()
+                    if first.info.backend_pid in blockers:
+                        break
+                    sleep(0.018)
+                else:
+                    raise AssertionError("the second claim did not wait on the provider row")
+            assert first.execute(_OBSERVED_HANDOFF, first_args).fetchone()[0] == "pinned"
+        finally:
+            if rollback_first:
+                first.rollback()
+            else:
+                first.commit()
+        assert competing.result(timeout=12) == ("pinned" if rollback_first else "conflict")
+
+    winner, loser = (second_args, first_args) if rollback_first else (first_args, second_args)
+    with psycopg.connect(**options) as replay:
+        # Check both step IDs, so a losing pin or orphan advisory row fails the test.
+        rows = replay.execute("""
+            SELECT h.run_id::text, h.step_row_id::text, h.observed_model_call_id::text, p.grant_id::text
+            FROM public.core_planner_step_handoffs h
+            LEFT JOIN public.nexus_step_consent_pins p USING (step_row_id)
+            WHERE h.step_row_id IN (%s,%s)
+        """, (first_target["step_row_id"], second_target["step_row_id"])).fetchall()
+        assert rows == [(winner[3], winner[4], decision._observation.model_call_id, grant_id)]
+        enter_service(replay)
+        assert replay.execute(_OBSERVED_HANDOFF, winner).fetchone()[0] == "duplicate"
+        assert replay.execute(_OBSERVED_HANDOFF, loser).fetchone()[0] == "conflict"
 
 
 def restart_workers_stage(pg, ctx, action, key):

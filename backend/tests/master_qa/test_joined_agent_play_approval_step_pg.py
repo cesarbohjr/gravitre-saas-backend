@@ -950,3 +950,31 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert pg.value(
         f"SELECT count(*) FROM public.domain_event_outbox "
         f"WHERE aggregate_id='{run_id}' AND status='delivered'") == "1"
+    if approve_write and agent_handoff:
+        from tests.master_qa.core_nexus_receipt_proof import prove_observed_handoff_claim_order
+
+        completed_run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
+
+        def pending_write():
+            row = repository.create_execute_run(
+                client=client, org_id=ORG, workflow_id=workflow_id,
+                triggered_by=member[0]["user_id"], definition_snapshot=definition, parameters={},
+                run_hash=completed_run["run_hash"], status="pending_approval",
+                approval_status="pending_approval", required_approvals=1, approver_roles=["admin"],
+                environment_name="synthetic", workflow_version_id=completed_run["workflow_version_id"],
+            )
+            source_step, = completed_run["steps"]
+            step = repository.create_step(
+                client, row["id"], ORG, source_step["step_id"], 0, "Claim contention", "invoke_tool",
+            )
+            return dict(run_id=row["id"], step_row_id=step["id"], action_key="hubspot.contacts.create")
+
+        for rollback_first in (False, True):
+            claim_decision = await confirm_original_offline_recommendation(
+                replace(original_decision, decision_id=str(uuid4())), ORG, monkeypatch, pg,
+            )
+            prove_observed_handoff_claim_order(
+                pg, claim_decision, pending_write(), pending_write(), grant_id, rollback_first=rollback_first,
+            )
+        assert vendor.call_count == receiver.writes == 1
+        print("NEXUS_PROVIDER_CLAIM_CONTENTION=commit_and_rollback_verified")
