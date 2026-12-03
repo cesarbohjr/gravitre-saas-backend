@@ -8,6 +8,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.ml.feature_extraction import collect_workflow_run_features
+from app.workflows.constants import RUN_TYPE_EXECUTE
 from app.workflows.repository import get_supabase_client
 
 CONFORMANCE_NOTE = "Conformance compares observed workflow sequences to declared process inventory."
@@ -243,12 +244,17 @@ class ProcessMiningService:
         }
 
     async def detect_process_bottlenecks(self, org_id: str) -> dict[str, Any]:
+        if not org_id:
+            return {"status": "ok", "advisory_only": True, "bottlenecks": []}
         client = self._client()
         since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         steps = (
             client.table("workflow_steps")
-            .select("step_name, step_type, started_at, completed_at")
+            .select("org_id, run_id, step_name, step_type, started_at, completed_at, "
+                    "run:workflow_runs!inner(id,org_id,run_type)")
             .eq("org_id", org_id)
+            .eq("run.org_id", org_id)
+            .eq("run.run_type", RUN_TYPE_EXECUTE)
             .gte("created_at", since)
             .eq("status", "completed")
             .limit(3000)
@@ -258,6 +264,14 @@ class ProcessMiningService:
         )
         durations: dict[str, list[float]] = defaultdict(list)
         for row in steps:
+            parent = row.get("run") if isinstance(row, dict) else None
+            if (
+                not isinstance(parent, dict) or not row.get("run_id")
+                or parent.get("id") != row["run_id"]
+                or row.get("org_id") != org_id or parent.get("org_id") != org_id
+                or parent.get("run_type") != RUN_TYPE_EXECUTE
+            ):
+                continue
             started = row.get("started_at")
             completed = row.get("completed_at")
             if not started or not completed:
