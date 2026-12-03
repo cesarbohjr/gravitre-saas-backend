@@ -1,0 +1,68 @@
+name: Core isolated required retrieval lifecycle
+on:
+  push:
+    branches: ["experiment/core-pgvector-required-hosted-20261203"]
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select exact candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 991f1f9b65c2222df27566191076a187c62d36dc
+          git checkout --detach 991f1f9b65c2222df27566191076a187c62d36dc
+          test "$(git rev-parse HEAD^{tree})" = 70b5909210c7e5cf57006181c72aa6d41907e5e2
+          echo "$(git rev-parse HEAD)" > "$RUNNER_TEMP/source-sha.txt"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Use the exact QA01 database provisioning step
+        run: |
+          set -euo pipefail
+          python -m pip install 'PyYAML==6.0.2'
+          python - <<'PY' > "$RUNNER_TEMP/qa01-pg.sh"
+          import yaml
+          from pathlib import Path
+          wf = yaml.safe_load(Path('.github/workflows/qa-01-core.yml').read_text())
+          job = next(j for j in wf['jobs'].values() if j.get('name') == 'Backend (pytest)')
+          print(next(s for s in job['steps'] if s.get('name') == 'Install PostgreSQL server (write invoke idempotency gate)')['run'])
+          assert next(s for s in job['steps'] if s.get('name') == 'Run tests')['env']['GRAVITRE_REQUIRE_PGVECTOR'] == '1'
+          PY
+          bash "$RUNNER_TEMP/qa01-pg.sh"
+      - name: Run ten exact retrieval lifecycle cases
+        working-directory: backend
+        env:
+          APP_ENV: dev
+          GRAVITRE_REQUIRE_PGVECTOR: '1'
+        run: |
+          set -euo pipefail
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+          "$GRAVITRE_PG_BIN/postgres" --version > "$RUNNER_TEMP/pgversion.txt"
+          python -m pytest tests/db/test_retrieval_dead_sources_pg.py -q --junitxml="$RUNNER_TEMP/pgvector-junit.xml"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          tests = list(ET.parse(Path(os.environ['RUNNER_TEMP'])/'pgvector-junit.xml').iter('testcase'))
+          assert len(tests) == 10
+          assert len({(t.get('classname'), t.get('name')) for t in tests}) == 10
+          assert all(t.get('classname') == 'tests.db.test_retrieval_dead_sources_pg' for t in tests)
+          assert not any(t.find(k) is not None for t in tests for k in ('skipped', 'error', 'failure'))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-pgvector-991f1f9b65c2222df27566191076a187c62d36dc-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/source-sha.txt
+            ${{ runner.temp }}/pgvector-junit.xml
+            ${{ runner.temp }}/pgversion.txt
+          if-no-files-found: error
