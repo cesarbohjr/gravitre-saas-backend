@@ -87,8 +87,9 @@ STATE: dict[str, Any] = {"pcm_bytes_in": 0, "llm_queries": [], "durable_history_
 class ScriptedFluxSTT(FrameProcessor):
     """Emits Deepgram Flux's turn frames once enough real browser PCM has arrived."""
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, *, explicit_transcript: bool = False, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self.explicit_transcript = explicit_transcript
         self._bytes = 0
         self._phase = "idle"
 
@@ -99,6 +100,8 @@ class ScriptedFluxSTT(FrameProcessor):
             return
         self._bytes += len(frame.audio)
         STATE["pcm_bytes_in"] = self._bytes
+        if self.explicit_transcript:
+            return
         if self._phase == "idle" and self._bytes >= START_AFTER_BYTES:
             self._phase = "speaking"
             await self.broadcast_frame(ProposedUserStartedSpeakingFrame)
@@ -353,8 +356,8 @@ async def open_native_playback(socket, reference=None):
         raise
 
 
-def build_app(*, allow_scripted_reference: bool = False) -> FastAPI:
-    if allow_scripted_reference and (LIVE_MODE or LIVE_FLUX):
+def build_app(*, allow_scripted_reference: bool = False, scripted_render_smoke: bool = False) -> FastAPI:
+    if (allow_scripted_reference or scripted_render_smoke) and (LIVE_MODE or LIVE_FLUX):
         raise ValueError("scripted reference testing must be offline")
     if LIVE_MODE and (not os.getenv("VOICE_BROWSER_ACCEPTANCE_KEY") or not re.fullmatch(r"[A-Za-z0-9]{16,64}", os.getenv("VOICE_BROWSER_CANDIDATE_ID","")) or os.getenv("VOICE_BROWSER_MODEL") not in {"eleven_v3","eleven_flash_v2_5"}):
         raise RuntimeError("Invalid isolated browser provider configuration")
@@ -368,7 +371,8 @@ def build_app(*, allow_scripted_reference: bool = False) -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic",
-                "stt": "live_flux" if LIVE_FLUX else "scripted_flux"}
+                "stt": "live_flux" if LIVE_FLUX else "scripted_flux",
+                **({"scripted_render_smoke": "true"} if scripted_render_smoke else {})}
 
     @app.post("/harness/reply-reference/{capture_id}/seal")
     async def seal_reply_reference(capture_id: str, cancelled_reply_id: int):
@@ -410,7 +414,7 @@ def build_app(*, allow_scripted_reference: bool = False) -> FastAPI:
 
         await websocket.accept()
         playback = websocket.query_params.get("playback", "pcm")
-        if playback not in {"pcm", "native"} or (playback == "native" and not LIVE_FLUX):
+        if playback not in {"pcm", "native"} or (playback == "native" and not (LIVE_FLUX or scripted_render_smoke)):
             await websocket.close(code=1008, reason="unsupported playback arm")
             return
         recovery_fault = not LIVE_MODE and websocket.query_params.get("recovery_fault") == "1"
@@ -438,7 +442,7 @@ def build_app(*, allow_scripted_reference: bool = False) -> FastAPI:
         capture_id = websocket.query_params.get("reply_reference")
         reference = None
         if capture_id is not None:
-            if (not (LIVE_FLUX or allow_scripted_reference) or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
+            if (not (LIVE_FLUX or allow_scripted_reference or scripted_render_smoke) or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
                     or capture_id in references or len(references) >= 4):
                 await websocket.close(code=1008, reason="invalid reply reference request")
                 return
@@ -459,7 +463,7 @@ def build_app(*, allow_scripted_reference: bool = False) -> FastAPI:
                 user_id=USER_ID,
                 conversation_id=conversation_id,
                 stt_provider=STT_FLUX if LIVE_FLUX else None,
-                stt_service=None if LIVE_FLUX else ScriptedFluxSTT(),
+                stt_service=None if LIVE_FLUX else ScriptedFluxSTT(explicit_transcript=scripted_render_smoke),
                 stt_service_info=None if LIVE_FLUX else {"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
                 tts_service=tts,
                 strict_injected_tts_generation=recovery_fault or LIVE_FLUX,
@@ -507,11 +511,12 @@ def main() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8799)
+    parser.add_argument("--scripted-render-smoke", action="store_true")
     args = parser.parse_args()
     # The spec reads /harness/state before and after a turn on one pooled
     # connection. Uvicorn closes idle keep-alive sockets after 5 s, so a turn
     # that takes about 5 s races the close and the second read gets ECONNRESET.
-    uvicorn.run(build_app(), host="127.0.0.1", port=args.port, log_level="info", timeout_keep_alive=120)
+    uvicorn.run(build_app(scripted_render_smoke=args.scripted_render_smoke), host="127.0.0.1", port=args.port, log_level="info", timeout_keep_alive=120)
 
 
 if __name__ == "__main__":

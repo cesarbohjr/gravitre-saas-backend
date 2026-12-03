@@ -592,3 +592,49 @@ test("matched live playback evidence", async ({ browser, request, baseURL }, inf
   expect(measurements).toHaveLength(40)
   expect(measurements.filter(row=>!(row.interruptResidualMs!<=300))).toEqual([])
 })
+
+test.describe("provider-free matched render startup", () => {
+  test.use({ bypassCSP: true })
+  for (const arm of ["native", "pcm"]) {
+    test(arm + " publishes audibly rendered startup through the actual browser graph", async ({ page, context, request }, info) => {
+      test.skip(process.env.VOICE_SCRIPTED_RENDER_SMOKE !== "1", "Dedicated provider-free harness only")
+      const { randomBytes } = await import("node:crypto")
+      const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+      const loopback = new URL(base)
+      expect(loopback.hostname).toBe("127.0.0.1")
+      expect(await (await request.get(base + "/health")).json()).toEqual({
+        ok: "true", mode: "synthetic", stt: "scripted_flux", scripted_render_smoke: "true",
+      })
+      await context.grantPermissions(["microphone"])
+      const q = new URLSearchParams({ transport: "pipecat", ws: base, playback: arm,
+        frameWitness: "1", replyReference: randomBytes(16).toString("hex") })
+      await page.goto("/e2e/voice-duplex?" + q)
+      const h = page.getByTestId("voice-duplex-harness")
+      const toggle = page.getByTestId("voice-duplex-start")
+      await expect(h).toHaveAttribute("data-ready", "true")
+      await toggle.click()
+      try {
+        await expect(h).toHaveAttribute("data-session-ready", "true")
+        await page.getByTestId("acoustic-capture-start").click()
+        await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+        await page.evaluate(() => window.__voiceDuplexHarness!.submitFinal("Give me the isolated render fixture."))
+        await expect.poll(() => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),
+          { timeout: 12000 }).toBeGreaterThanOrEqual(12)
+        if (arm === "native") {
+          const snapshot = await page.evaluate(() => window.__voiceDuplexHarness?.matchedPlaybackDiagnostics?.())
+          expect(snapshot).toMatchObject({ sourceAttached: true, trackState: "live", statsAvailable: true })
+          expect(Number(snapshot?.inboundAudioPackets ?? 0)).toBeGreaterThan(0)
+        }
+      } finally {
+        const snapshot = await page.evaluate(async () => await Promise.race([
+          window.__voiceDuplexHarness?.matchedPlaybackDiagnostics?.(),
+          new Promise<undefined>(resolve => setTimeout(resolve, 500)),
+        ])).catch(() => undefined)
+        await info.attach("render-startup-diagnostics", { body: JSON.stringify({ arm, snapshot }), contentType: "application/json" })
+      }
+      await page.getByTestId("acoustic-capture-stop").click()
+      await toggle.click()
+      await expect(h).toHaveAttribute("data-active", "false")
+    })
+  }
+})
