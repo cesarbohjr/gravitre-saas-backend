@@ -522,6 +522,7 @@ test("matched live playback evidence", async ({ browser, request, baseURL }, inf
         },{clips:speech.map(b=>b.toString("base64"))})
         const q=new URLSearchParams({transport:"pipecat",ws:harness,playback:arm,
           frameWitness:"1",replyReference:captureId,speechFixture:"1"})
+        if(arm==="native")q.set("nativeActivation","muted-element")
         await page.goto(baseURL+"/e2e/voice-duplex?"+q)
         const h=page.getByTestId("voice-duplex-harness"), toggle=page.getByTestId("voice-duplex-start")
         await expect(h).toHaveAttribute("data-ready","true")
@@ -531,6 +532,10 @@ test("matched live playback evidence", async ({ browser, request, baseURL }, inf
         await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
         await page.evaluate(()=> (window as any).__playMatchedSpeech(0))
         await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),{timeout:12000}).toBeGreaterThanOrEqual(12)
+        if(arm==="native") {
+          await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("muted",true)
+          await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("paused",false)
+        }
         await page.getByTestId("voice-duplex-interrupt").click()
         await expect.poll(async()=>Number(await h.getAttribute("data-interrupted-reply"))).toBeGreaterThanOrEqual(0)
         const done=async()=>Number(await h.getAttribute("data-turn-complete-messages") ?? 0)
@@ -552,7 +557,7 @@ test("matched live playback evidence", async ({ browser, request, baseURL }, inf
         }).toBe(200)
         const result=attributeRenderedVoice(manifest.renderWitness,reference)
         if(result.oldAfterNew)throw Error("Old audio after replacement onset")
-        results[arm].push({repeat,interruptResidualMs:result.interruptResidualMs,oldReplyAudiblyStarted:true})
+        results[arm].push({repeat,sampleRate:result.sampleRate,interruptResidualMs:result.interruptResidualMs,oldReplyAudiblyStarted:true})
       } catch(error) { results[arm].push({repeat,error:String(error)}) }
       finally {
         await context.close()

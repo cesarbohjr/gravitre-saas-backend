@@ -20,15 +20,15 @@ function source(frequency, frames) {
   }
   return result
 }
-function opus(input) {
+function opus(input, rate = 48000) {
   const encoded = ffmpeg(["-f","s16le","-ar","24000","-ac","1","-i","pipe:0",
     "-c:a","libopus","-application","voip","-b:a","64k","-f","opus","pipe:1"], input)
-  return ffmpeg(["-f","ogg","-i","pipe:0","-f","s16le","-ac","1","-ar","48000","pipe:1"], encoded)
+  return ffmpeg(["-f","ogg","-i","pipe:0","-f","s16le","-ac","1","-ar",String(rate),"pipe:1"], encoded)
 }
-function fixture(old, next, rendered) {
+function fixture(old, next, rendered, sampleRate = 48000) {
   const id = "2".repeat(32)
   return [{
-    captureId:id,path:"native",clockId:"decoder-test",sampleRate:48000,triggerFrames:[7680],cancelledReplyId:17,
+    captureId:id,path:"native",clockId:"decoder-test",sampleRate,triggerFrames:[sampleRate * .16],cancelledReplyId:17,
     windows:[{startFrame:0,pcm16:rendered.toString("base64")}],
   },{
     captureId:id,path:"native",complete:true,sampleRate:24000,frames:(old.length+next.length)/2,
@@ -36,13 +36,20 @@ function fixture(old, next, rendered) {
       {sourceStartFrame:old.length/2,replyId:18,pcm16:next.toString("base64")}],
   }]
 }
-test("Opus-decoded distinct replies retain identity", () => {
-  const old=source(430,7680),next=source(1120,11520)
-  const rendered=opus(Buffer.concat([old,Buffer.alloc(7680*2),next,Buffer.alloc(7680*2)]))
-  const result=attributeRenderedVoice(...fixture(old,next,rendered))
-  assert.equal(result.oldAfterNew,false)
-  assert.ok(Math.abs(result.interruptResidualMs-160)<=result.windowMs)
-})
+for (const rate of [24000, 44100, 48000]) {
+  test(`Opus-decoded distinct replies retain identity at ${rate} Hz`, () => {
+    const old=source(430,7680),next=source(1120,11520)
+    const rendered=opus(Buffer.concat([old,Buffer.alloc(7680*2),next,Buffer.alloc(7680*2)]), rate)
+    const result=attributeRenderedVoice(...fixture(old,next,rendered,rate))
+    assert.equal(result.sampleRate,rate)
+    assert.equal(result.oldAfterNew,false)
+    assert.ok(Math.abs(result.interruptResidualMs-160)<=result.windowMs)
+    assert.equal(result.windows.at(-1).endFrameExclusive, rendered.length/2)
+    if (rate===44100) {
+      assert.deepEqual(new Set(result.windows.slice(0,5).map(w=>w.endFrameExclusive-w.startFrame)),new Set([705,706]))
+    }
+  })
+}
 test("Opus-decoded identical replies do not create attribution evidence", () => {
   const old=source(430,7680)
   const rendered=opus(Buffer.concat([old,Buffer.alloc(7680*2),old,Buffer.alloc(7680*2)]))

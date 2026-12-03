@@ -144,6 +144,13 @@ export function VoiceDuplexHarness() {
     const params = new URLSearchParams(window.location.search)
     const referenceId = params.get("frameWitness") === "1" ? params.get("replyReference") : null
     const nativePeers = new Set<RTCPeerConnection>()
+    const nativeActivationElements = new Set<HTMLAudioElement>()
+    const releaseNativeActivation = (audio: HTMLAudioElement) => {
+      nativeActivationElements.delete(audio)
+      audio.pause()
+      audio.srcObject = null
+      audio.remove()
+    }
 
     const pcm = {
       bytes: 0,
@@ -252,8 +259,27 @@ export function VoiceDuplexHarness() {
             this.close()
           }
           peer.addTransceiver("audio", { direction: "recvonly" })
+          let activation: HTMLAudioElement | null = null
           peer.ontrack = ({ track }) => {
-            nativeStreamRef.current = new MediaStream([track])
+            const stream = new MediaStream([track])
+            nativeStreamRef.current = stream
+            if (activation) releaseNativeActivation(activation)
+            if (params.get("nativeActivation") === "muted-element") {
+              // The element activates the receiver. Web Audio remains the
+              // only audible route for this isolated measurement.
+              const audio = document.createElement("audio")
+              audio.muted = true
+              audio.defaultMuted = true
+              audio.hidden = true
+              audio.dataset.testid = "native-receiver-activation"
+              audio.srcObject = stream
+              document.body.append(audio)
+              activation = audio
+              nativeActivationElements.add(audio)
+              void audio.play().catch(error => {
+                if (nativeActivationElements.has(audio)) fail(error)
+              })
+            }
             attachNativePlayback()
           }
           const onMessage = (event: MessageEvent) => {
@@ -269,6 +295,7 @@ export function VoiceDuplexHarness() {
           this.addEventListener("close", () => {
             peer.close()
             nativePeers.delete(peer)
+            if (activation) releaseNativeActivation(activation)
             nativeSourceRef.current?.disconnect()
             nativeSourceRef.current = null
             nativeStreamRef.current = null
@@ -453,6 +480,7 @@ export function VoiceDuplexHarness() {
     return () => {
       window.clearInterval(interval)
       for (const peer of nativePeers) peer.close()
+      for (const audio of nativeActivationElements) releaseNativeActivation(audio)
       nativeSourceRef.current?.disconnect()
       nativeSourceRef.current = null
       nativeStreamRef.current = null

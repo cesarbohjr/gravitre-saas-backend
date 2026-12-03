@@ -310,12 +310,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
           ffmpeg -hide_banner -filters > "$RUNNER_TEMP/voice-fixture-filters.txt" 2>&1
           grep -w flite "$RUNNER_TEMP/voice-fixture-filters.txt"
+          node --test backend/tests/e2e/attribute_rendered_voice_opus.test.mjs
       - name: Install isolated harness dependencies
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           python -m pip install --no-cache-dir -r backend/requirements.txt
           npm install
           cd apps/web && pnpm install --frozen-lockfile
+      - name: Verify matched native reference dependencies
+        if: ${{ inputs.matched_live || github.event_name == 'push' }}
+        run: |
+          python -m pip install --no-cache-dir -r backend/requirements-voice-reference.txt
+          python -c 'import aiortc, av'
       - run: npx playwright install --with-deps chromium
       - name: Verify actual candidate browser journey
         env:

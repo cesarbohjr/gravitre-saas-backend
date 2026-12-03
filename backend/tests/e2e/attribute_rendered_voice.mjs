@@ -27,6 +27,21 @@ function decimate(data, ratio) {
   return out
 }
 
+function correlationWindow(data) {
+  if (data.length % WINDOW === 0) return decimate(data, data.length / WINDOW)
+  // Browser render frames remain on their native clock. Average fractional
+  // sample coverage only in the correlation copy of this rounded window.
+  return Array.from({ length: WINDOW }, (_, i) => {
+    const left = i * data.length / WINDOW
+    const right = (i + 1) * data.length / WINDOW
+    let sum = 0
+    for (let j = Math.floor(left); j < Math.ceil(right); j++) {
+      sum += data[j] * (Math.min(j + 1, right) - Math.max(j, left))
+    }
+    return sum / (right - left)
+  })
+}
+
 function bestMatch(signal, candidates) {
   const mean = signal.reduce((a,b) => a+b, 0) / signal.length
   const centered = signal.map(x => x-mean)
@@ -56,7 +71,7 @@ export function attributeRenderedVoice(witness, reference) {
   if (!/^[a-f0-9]{32}$/.test(witness.captureId ?? "") ||
       reference.captureId!==witness.captureId || reference.path!==witness.path ||
       !["pcm","native"].includes(witness.path) || !reference.complete || witness.truncated ||
-      !clockId || ![24000,48000].includes(sampleRate) || reference.sampleRate!==24000 ||
+      !clockId || ![24000,44100,48000].includes(sampleRate) || reference.sampleRate!==24000 ||
       triggerFrames?.length!==1 || !Number.isSafeInteger(cancelledReplyId) ||
       cancelledReplyId<0 || !Number.isSafeInteger(triggerFrames[0]))
     throw Error("unpaired or incomplete attribution evidence")
@@ -79,7 +94,7 @@ export function attributeRenderedVoice(witness, reference) {
     throw Error("expected two source replies with known cancellation")
   const candidates=ids.map(id=>runs.filter(r=>r.id===id).map(r=>decimate(r.data,3)))
 
-  const ratio=sampleRate/RATE, span=WINDOW*ratio, rendered=[]
+  const framesPerWindow=WINDOW*sampleRate/RATE, rendered=[]
   const start=witness.windows[0]?.startFrame
   if (!Number.isSafeInteger(start) || start<0) throw Error("missing browser samples")
   for (const chunk of witness.windows) {
@@ -88,13 +103,14 @@ export function attributeRenderedVoice(witness, reference) {
     if (rendered.length>sampleRate*40) throw Error("browser limit exceeded")
   }
   const windows=[]
-  for (let i=0;i<rendered.length;i+=span) {
-    const block=rendered.slice(i,i+span)
+  for (let index=0;Math.round(index*framesPerWindow)<rendered.length;index++) {
+    const i=Math.round(index*framesPerWindow), end=Math.round((index+1)*framesPerWindow)
+    const block=rendered.slice(i,end)
     const power=block.reduce((sum,x)=>sum+x*x,0)
     let identity="quiet"
     if (power>block.length*AUDIBLE_RMS**2) {
-      if (block.length!==span) throw Error("partial audible browser window")
-      const signal=decimate(block,ratio)
+      if (block.length!==end-i) throw Error("partial audible browser window")
+      const signal=correlationWindow(block)
       const old=bestMatch(signal,candidates[0]), next=bestMatch(signal,candidates[1])
       if (Math.max(old,next)<MIN_CORRELATION || Math.abs(old-next)<MIN_MARGIN)
         throw Error("ambiguous audible reply at render frame "+(start+i))
