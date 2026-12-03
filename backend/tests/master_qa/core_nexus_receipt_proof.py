@@ -298,6 +298,29 @@ if mode == "replay":
     assert rollback(pg, "other", update["history_id"], **kwargs) == "not_found"
     assert rollback(pg, "synthetic", update["history_id"], **kwargs) == "rolled_back"
     assert await later(scope) == "standard"
+    characterize_recorders_without_an_ownership_guard(pg, client, org, run_id, stored, actioned)
+
+
+def characterize_recorders_without_an_ownership_guard(pg, client, org, run_id, receipt, trusted):
+    """Offline negative control: deliberately run both without route selection."""
+    from app.services.execution_outcome import ExecutionOutcomeEvent, _record_play_actioned_result
+
+    event = ExecutionOutcomeEvent(
+        org_id=org, status="completed", source="workflow", run_id=run_id,
+        workflow_id=trusted["workflow_id"],
+        metadata={"invoke_action": receipt["invoke_action"],
+                  "result_data": receipt["result"]["data"], "verification": {"verified": True}},
+    )
+    assert _record_play_actioned_result(client, event, "completed", datetime.now(timezone.utc).isoformat())
+    rows = client.table("intelligence_outcome_events").select("*").eq("org_id", org).eq(
+        "workflow_run_id", run_id,
+    ).eq("outcome_event", "play_business_result").eq("metadata->>verification_state", "ACTIONED").execute().data
+    legacy, = [row for row in rows if row["id"] != trusted["id"]]
+    assert len(rows) == 2
+    assert legacy["metadata"]["source_record_keys"] == trusted["metadata"]["source_record_keys"]
+    assert legacy["metadata"].get("nexus_core_receipt_id") is None
+    assert pg.value("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence") == "1"
+
 
 async def prove_canonical_recipe_restart(pg, org, run_id, record_id, origin, capability, actioned):
     """Measure an independently read fixture record, once per metric after restart."""
@@ -512,6 +535,7 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
             c.execute("DELETE FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s", (receipt["id"],))
             assert read() is None
         cx.rollback()
+    prove_consent_recheck_at_mutation(pg, args, grant_id)
     assert pg.value(state) == before
     for function in ("lock_nexus_learning_eligibility(uuid,uuid,text,uuid)",
                      "lock_nexus_learning_eligibility_against_grant(uuid,uuid,text,uuid,uuid)"):
@@ -525,3 +549,52 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
     assert pg.value(
         "SELECT has_table_privilege('service_role','public.nexus_exact_learning_consent','INSERT')::text"
     ) == "false"
+
+
+
+def prove_consent_recheck_at_mutation(pg, args, grant_id):
+    """Test the existing private guard at the point of a dummy local mutation."""
+    from psycopg.errors import LockNotAvailable
+
+    connect = dict(host=pg.host, port=pg.port, dbname="postgres", user="postgres")
+    guard = "public.lock_nexus_learning_eligibility(%s,%s,%s,%s)"
+    mutate = "INSERT INTO pg_temp.qa_learning_mutation SELECT %s WHERE " + guard + " IS NOT NULL RETURNING marker"
+    with psycopg.connect(**connect) as cx:
+        with cx.cursor() as c:
+            c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            c.execute("CREATE TEMP TABLE qa_learning_mutation(marker text PRIMARY KEY) ON COMMIT DROP")
+            c.execute(mutate, ("allowed-in-control", *args))
+            assert c.fetchall() == [("allowed-in-control",)]
+
+            # A revocation transaction must not race past the guard's row lock.
+            with psycopg.connect(**connect) as revoker:
+                revoker.execute("SET LOCAL lock_timeout='100ms'")
+                try:
+                    revoker.execute(
+                        "UPDATE public.nexus_exact_learning_consent SET revoked_at=clock_timestamp() WHERE grant_id=%s",
+                        (grant_id,),
+                    )
+                except LockNotAvailable:
+                    revoker.rollback()
+                else:
+                    raise AssertionError("pinned consent was not locked through the mutation")
+
+            # A row lock cannot stop time. A cached positive precheck must not
+            # authorize a write after expiry. Shorten the fixture grant only
+            # inside this rolled-back transaction, after the real control.
+            c.execute(
+                "UPDATE public.nexus_exact_learning_consent "
+                "SET expires_at=clock_timestamp()+interval '1 second' WHERE grant_id=%s RETURNING expires_at",
+                (grant_id,),
+            )
+            expiry = c.fetchone()[0]
+            c.execute("SELECT " + guard, args)
+            assert c.fetchone()[0] == expiry, "precheck must actually have passed"
+            c.execute("SELECT pg_sleep(GREATEST(0, extract(epoch FROM (%s - clock_timestamp()))) + 0.02)", (expiry,))
+            c.execute("SELECT clock_timestamp() > %s", (expiry,))
+            assert c.fetchone()[0] is True
+            c.execute(mutate, ("expired-after-precheck", *args))
+            assert c.fetchall() == []
+            c.execute("SELECT marker FROM pg_temp.qa_learning_mutation")
+            assert c.fetchall() == [("allowed-in-control",)]
+        cx.rollback()
