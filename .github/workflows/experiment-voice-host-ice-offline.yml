@@ -1,0 +1,73 @@
+name: Voice matched host-only ICE offline
+on:
+  push:
+    branches: [experiment/voice-host-ice-offline-20261203]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify exact source and workflow contracts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "f2c712ac12faf7c365750206c409e4de5038e78f"
+          git checkout --detach "f2c712ac12faf7c365750206c409e4de5038e78f"
+          test "$(git rev-parse HEAD^{tree})" = "2146d33d542347bf6631a0b23a1863d397744978"
+          mkdir -p "$RUNNER_TEMP/voice-baseline"
+          git rev-parse HEAD > "$RUNNER_TEMP/voice-baseline/source-sha.txt"
+          python -m pip install PyYAML==6.0.4
+          python -m unittest discover -v -s scripts/tests -p test_voice_matched_live_baseline.py 2>&1 | tee "$RUNNER_TEMP/voice-baseline/offline.log"
+          grep -Eq '^Ran 4 tests? in ' "$RUNNER_TEMP/voice-baseline/offline.log"
+      - name: Verify native imports and spoken fixtures without provider credentials
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -hide_banner -filters > "$RUNNER_TEMP/voice-baseline/ffmpeg-filters.txt" 2>&1
+          grep -w flite "$RUNNER_TEMP/voice-baseline/ffmpeg-filters.txt"
+          bash backend/tests/e2e/install_voice_acceptance_dependencies.sh 1
+          fixtures="$RUNNER_TEMP/voice-fixtures"
+          bash backend/tests/e2e/generate_matched_voice_fixtures.sh "$fixtures"
+          python backend/tests/e2e/check_matched_voice_runtime.py "$fixtures" | tee "$RUNNER_TEMP/voice-baseline/native-preflight.json"
+          sha256sum "$fixtures/old.wav" "$fixtures/next.wav" > "$RUNNER_TEMP/voice-baseline/fixture-sha256.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exercise reference handoff and acoustic attribution offline
+        env:
+          VOICE_BROWSER_LIVE_PROVIDER: "0"
+          VOICE_BROWSER_LIVE_FLUX: "0"
+          APP_ENV: dev
+        run: |
+          set -euo pipefail
+          python -m pip install pytest==8.4.2
+          node --test --test-reporter=tap backend/tests/e2e/attribute_rendered_voice_opus.test.mjs | tee "$RUNNER_TEMP/voice-baseline/opus-controls.log"
+          grep -Eq '^# pass 2$' "$RUNNER_TEMP/voice-baseline/opus-controls.log"
+          cd backend
+          python -m pytest -q -p no:cacheprovider tests/e2e/test_matched_voice_reference_seal.py tests/e2e/test_matched_voice_native_host_ice.py --junitxml="$RUNNER_TEMP/voice-baseline/reference-seal.xml"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "voice-baseline" / "reference-seal.xml"
+          cases = list(ET.parse(p).getroot().iter("testcase"))
+          assert len(cases) == 8
+          assert all(c.find(k) is None for c in cases for k in ("error", "failure", "skipped"))
+          assert any(c.get("name") == "test_native_offer_answer_and_decoded_audio_without_external_ice" for c in cases)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-host-ice-f2c712ac12faf7c365750206c409e4de5038e78f
+          path: ${{ runner.temp }}/voice-baseline/
+          if-no-files-found: error
+          retention-days: 7
