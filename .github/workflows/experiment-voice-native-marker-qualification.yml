@@ -1,0 +1,65 @@
+name: Voice native synthetic marker qualification
+on:
+  push:
+    branches: [experiment/voice-native-marker-qualification-hosted-20261203]
+permissions:
+  contents: read
+env:
+  GRAVITRE_TESTED_SHA: 7557b05b1a63392f2ad6a27be58be437833f0831
+  GRAVITRE_REFERENCE_LIVE: "0"
+jobs:
+  native-clock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select the exact candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "$GRAVITRE_TESTED_SHA"
+          git checkout --detach "$GRAVITRE_TESTED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "e5f0b1ad2da18e1d4a73f98937c8a781cd899070"
+          printf '%s\n' "$GRAVITRE_TESTED_SHA" > native-source-sha.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify same-clock negative controls
+        run: |
+          set -o pipefail
+          node --test backend/tests/e2e/{analyze-native-source-clock.test,test_reference_paired_measurement,test-reference-aligned-measurement}.mjs | tee native-source-node-tests.log
+      - name: Set up native SDK and Chromium
+        run: |
+          python -m pip install -r backend/requirements-voice-reference.txt
+          python -m pip freeze > native-source-python-lock.txt
+          npm --prefix backend/tests/e2e ci
+          backend/tests/e2e/node_modules/.bin/esbuild backend/tests/e2e/native-interruption-client.mjs --bundle --platform=browser --outfile=backend/tests/e2e/reference-client.bundle.js
+          backend/tests/e2e/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify SDK contracts
+        run: |
+          set -o pipefail
+          cd backend
+          python -m unittest tests.e2e.test_native_voice_reference_contract tests.e2e.test_native_sender_probe -v 2>&1 | tee ../native-source-sdk-tests.log
+      - name: Run twenty native WebRTC loopback trials
+        run: |
+          cd backend
+          python -m uvicorn tests.e2e.native_reference_harness:app --host 127.0.0.1 --port 8797 > ../native-source-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8797/ >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8797/ >/dev/null
+          cd ..
+          node backend/tests/e2e/run_native_source_clock.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-source-clock-${{env.GRAVITRE_TESTED_SHA}}-${{github.run_attempt}}
+          path: |
+            native-source-clock.json
+            native-source-*.txt
+            native-source-*.log
+          if-no-files-found: error
