@@ -7,11 +7,13 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
+from hmac import digest
 import json
 import re
 
 from tests.master_qa.nexus_sales_benchmark import (
-    ARMS, BlindRun, Case, Label, Prediction, Usage, _budget_contains, collect_blind, score_blind,
+    ARMS, BlindRun, Case, Label, PairedScore, Prediction, Score, Usage, _budget_contains,
+    collect_blind, compare_blind, score_blind,
 )
 from tests.master_qa.nexus_sales_evidence import EvaluationScope
 
@@ -143,6 +145,9 @@ def assemble_blind_run(
     """Assemble a matched run from independent trace/meter artifacts and frozen answers."""
     pins = verify_frozen_cohort(plan, cases, approved_manifest_digest=approved_manifest_digest,
                                 observed_source_sha=observed_source_sha, observed_runner_sha256=observed_runner_sha256)
+    if type(blind_key) is not bytes or len(blind_key) < 16:
+        raise ValueError("missing blinding key")
+    cohort_key = digest(blind_key, b"nexus-reviewed-holdout-v1:" + bytes.fromhex(approved_manifest_digest), sha256)
     totals = reconcile_meter(plan, cases, pins, traces, meter_entries)
     if set(answers) != set(totals):
         raise ValueError("answers must cover the exact metered cohort")
@@ -156,18 +161,33 @@ def assemble_blind_run(
 
     return collect_blind(cases, training_entities=frozenset(plan.training_entities),
                          training_closed_at=plan.training_closed_at, common_budget=plan.budget,
-                         arms={name: arm_adapter(name) for name in ARMS}, blind_key=blind_key)
+                         arms={name: arm_adapter(name) for name in ARMS}, blind_key=cohort_key)
 
 
 def committed_blind_digest(run: BlindRun) -> str:
     return canonical_digest(asdict(run))
 
 
-def score_frozen_run(plan: FrozenCohort, run: BlindRun, labels: tuple[Label, ...], *,
-                     approved_manifest_digest: str, prelabel_run_digest: str):
+def _verify_frozen_scoring(plan: FrozenCohort, run: BlindRun, labels: tuple[Label, ...], *,
+                           approved_manifest_digest: str, prelabel_run_digest: str) -> None:
     if (canonical_digest(asdict(plan)) != approved_manifest_digest
             or cases_digest(run.cases) != plan.inputs_sha256 or labels_digest(labels) != plan.labels_sha256):
         raise ValueError("scoring cohort or labels differ from the frozen reviewed manifest")
     if committed_blind_digest(run) != prelabel_run_digest:
         raise ValueError("blinded answers differ from the pre-label commitment")
+
+
+def score_frozen_run(plan: FrozenCohort, run: BlindRun, labels: tuple[Label, ...], *,
+                     approved_manifest_digest: str, prelabel_run_digest: str) -> dict[str, Score]:
+    _verify_frozen_scoring(plan, run, labels, approved_manifest_digest=approved_manifest_digest,
+                           prelabel_run_digest=prelabel_run_digest)
     return score_blind(run, labels, independent_verifiers=frozenset(plan.independent_verifiers))
+
+
+def compare_frozen_run(plan: FrozenCohort, run: BlindRun, labels: tuple[Label, ...], *,
+                       approved_manifest_digest: str,
+                       prelabel_run_digest: str) -> dict[tuple[str, str], PairedScore]:
+    """Compute paired results only from the reviewed cohort and committed answers."""
+    _verify_frozen_scoring(plan, run, labels, approved_manifest_digest=approved_manifest_digest,
+                           prelabel_run_digest=prelabel_run_digest)
+    return compare_blind(run, labels, independent_verifiers=frozenset(plan.independent_verifiers))

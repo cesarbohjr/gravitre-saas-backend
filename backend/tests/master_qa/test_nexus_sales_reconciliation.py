@@ -2,11 +2,11 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from tests.master_qa.nexus_sales_benchmark import ARMS, Usage
+from tests.master_qa.nexus_sales_benchmark import ARMS, PairedScore, Usage
 from tests.master_qa.nexus_sales_evidence import EvaluationScope
 from tests.master_qa.nexus_sales_reconciliation import (
     FrozenCohort, Invocation, MeterEntry, Trace, assemble_blind_run, canonical_digest,
-    cases_digest, committed_blind_digest, labels_digest, score_frozen_run,
+    cases_digest, committed_blind_digest, compare_frozen_run, labels_digest, score_frozen_run,
 )
 from tests.master_qa.test_nexus_sales_benchmark import CASE, CUTOFF, LABELS, LATER, VERIFIERS
 
@@ -105,3 +105,62 @@ def test_answer_changes_after_commitment_are_rejected():
                                                   *values[1:])), *run.predictions[1:]))
     with pytest.raises(ValueError, match="pre-label commitment"):
         score_frozen_run(PLAN, changed, LABELS, approved_manifest_digest=APPROVED, prelabel_run_digest=commitment)
+
+
+def test_paired_result_uses_same_committed_answers_and_independent_meter():
+    run, reveal = _assemble(cases=CASES[::-1], meter_entries=ENTRIES[::-1])
+    args = dict(approved_manifest_digest=APPROVED, prelabel_run_digest=committed_blind_digest(run))
+    comparison = compare_frozen_run(PLAN, run, LABELS[::-1], **args)
+    totals = score_frozen_run(PLAN, run, LABELS, **args)
+    assert len(comparison) == 3
+    for (left, right), pair in comparison.items():
+        assert pair.both_correct + pair.left_only == totals[left].correct
+        assert pair.both_correct + pair.right_only == totals[right].correct
+        assert pair.both_correct + pair.left_only + pair.right_only + pair.neither_correct == len(CASES)
+        if "current-nexus" not in (reveal[left], reveal[right]):
+            assert pair == PairedScore(1, 0, 0, 1)
+
+
+@pytest.mark.parametrize("changed", ["labels", "answers", "cost", "case-order", "manifest"])
+def test_paired_result_cannot_bypass_the_reviewed_scoring_gate(changed):
+    run, _ = _assemble()
+    args = dict(approved_manifest_digest=APPROVED, prelabel_run_digest=committed_blind_digest(run))
+    labels, plan = LABELS, PLAN
+    arm, rows = run.predictions[0]
+    if changed == "labels":
+        labels = (replace(labels[0], correct_options=("qualify",)), labels[1])
+    elif changed in {"answers", "cost"}:
+        update = (dict(option="defer") if changed == "answers"
+                  else dict(usage=replace(rows[0].usage, cost_micros=99)))
+        first = replace(rows[0], **update)
+        run = replace(run, predictions=((arm, (first, *rows[1:])), *run.predictions[1:]))
+    elif changed == "case-order":
+        run = replace(run, cases=run.cases[::-1])
+    else:
+        plan = replace(plan, rubric_sha256="5" * 64)
+    with pytest.raises(ValueError, match="frozen reviewed manifest|pre-label commitment"):
+        compare_frozen_run(plan, run, labels, **args)
+
+
+def test_opaque_arms_are_stable_within_manifest_and_distinct_for_new_scope():
+    _, reveal = _assemble()
+    _, replay = _assemble(cases=CASES[::-1], meter_entries=ENTRIES[::-1])
+    assert reveal == replay
+    # Same name, different immutable environment; independently approved manifest.
+    scope = replace(PLAN.scope, environment_id="another-env-uuid")
+    plan = replace(PLAN, scope=scope)
+    def next_invocation(invocation):
+        return replace(invocation, scope=scope)
+    _, other = _assemble(
+        plan=plan, approved_manifest_digest=canonical_digest(asdict(plan)),
+        traces=tuple(replace(t, invocation=next_invocation(t.invocation)) for t in TRACES),
+        meter_entries=tuple(replace(m, invocation=next_invocation(m.invocation)) for m in ENTRIES),
+        answers={next_invocation(k): v for k, v in ANSWERS.items()},
+    )
+    assert set(reveal.values()) == set(other.values()) == ARMS
+    assert set(reveal).isdisjoint(other)
+
+
+def test_scope_derivation_does_not_accept_a_short_blinding_secret():
+    with pytest.raises(ValueError, match="blinding key"):
+        _assemble(blind_key=b"short")

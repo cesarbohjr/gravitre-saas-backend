@@ -257,3 +257,13 @@ different cases. Abstentions remain in the denominator and never count as
 correct. Paired scoring uses the same independently verified labels and exact
 matched-cohort checks as the existing totals. It does not choose thresholds,
 score customer data, or justify promotion.
+
+### Bind the paired comparison to the reviewed evidence
+
+Paired results now reuse the existing frozen manifest and pre-label answer
+commitment checks. Changing the held-out facts, rubric, outcome labels, selected
+actions, or metered usage invalidates the comparison. The approved manifest
+also scopes the opaque arm IDs, so they cannot be linked across distinct
+approved environments by comparing IDs. Only the internal offline evaluator
+changes. Real outcome consent, independent meter receipts and the quality,
+latency and reliability thresholds still need separate verified evidence.
