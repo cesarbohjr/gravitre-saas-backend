@@ -30,10 +30,13 @@ async def get_related_entities(
     entity_id: str,
     *,
     max_results: int = 5,
+    exclude_unscoped_query_clusters: bool = False,
     settings: Settings | None = None,
     client: Any | None = None,
 ) -> list[dict[str, Any]]:
     """One-hop neighbors only, ordered by confidence then evidence_count."""
+    if exclude_unscoped_query_clusters and entity_type == ENTITY_QUERY_CLUSTER:
+        return []
     active_settings = settings or get_settings()
     db = client or get_supabase_client(active_settings)
     limit = max(1, min(int(max_results), 25))
@@ -66,6 +69,8 @@ async def get_related_entities(
 
     related: list[dict[str, Any]] = []
     for row in outgoing:
+        if exclude_unscoped_query_clusters and row.get("target_entity_type") == ENTITY_QUERY_CLUSTER:
+            continue
         # Stored edge confidence is always a builder heuristic estimate (Module C).
         raw_out = row.get("confidence")
         labeled = label_confidence(
@@ -84,6 +89,8 @@ async def get_related_entities(
             }
         )
     for row in incoming:
+        if exclude_unscoped_query_clusters and row.get("source_entity_type") == ENTITY_QUERY_CLUSTER:
+            continue
         raw_in = row.get("confidence")
         labeled = label_confidence(
             float(raw_in) if raw_in is not None else None,
@@ -252,6 +259,9 @@ async def build_entity_context_section(
             ENTITY_GLOSSARY,
             term_id,
             max_results=_MAX_PROMPT_RELATED,
+            # Cluster-derived edges cannot attest current consent or exact
+            # environment. Keep them out before top-k and label resolution.
+            exclude_unscoped_query_clusters=True,
             settings=active_settings,
             client=db,
         )

@@ -2,6 +2,8 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from app.config import Settings
 from app.ml import learning_to_rank
 from app.ml.source_reliability import RELIABILITY_WEIGHT
@@ -207,3 +209,68 @@ async def test_hybrid_memory_keeps_ranked_sources_without_fetching_unused_cluste
     glossary.assert_awaited_once_with(ORG, "known terms", client)
     graph.assert_awaited_once_with(ORG, "known terms", client)
     client.table.assert_not_called()
+
+
+@pytest.mark.parametrize("has_eligible_neighbors", [True, False], ids=["full-budget", "glossary-fallback"])
+async def test_legacy_cluster_edges_cannot_enter_shared_entity_prompt(has_eligible_neighbors):
+    from app.services.entity_relationship_service import (
+        ENTITY_AGENT, ENTITY_GLOSSARY, ENTITY_QUERY_CLUSTER,
+        build_entity_context_section, list_relationships_for_entity,
+    )
+
+    def edge(direction, kind, key, confidence):
+        return {f"{direction}_entity_type": kind, f"{direction}_entity_id": key,
+                "relationship_type": "co-occurs-with", "confidence": confidence, "evidence_count": 1}
+
+    outgoing = [edge("target", ENTITY_QUERY_CLUSTER, f"out-history-{i}", 0.99) for i in range(6)]
+    incoming = [edge("source", ENTITY_QUERY_CLUSTER, "in-history", 0.98)]
+    if has_eligible_neighbors:
+        outgoing += [edge("target", ENTITY_AGENT, f"agent-{i}", weight)
+                     for i, weight in enumerate((0.1, 0.8, 0.7, 0.6, 0.5, 0.4))]
+
+    def client_for(*, administrative):
+        client = Mock()
+        rel = Mock()
+        rel.eq.return_value = rel
+        rel.is_.return_value = rel
+        rel.execute.side_effect = [SimpleNamespace(data=outgoing), SimpleNamespace(data=incoming)]
+        glossary = Mock()
+        glossary.select.return_value.eq.return_value.execute.return_value.data = [
+            {"id": "term", "term": "Pipeline", "associated_department": "Sales", "frequency": 12},
+        ]
+
+        def table(name):
+            if name == "org_entity_relationships":
+                return SimpleNamespace(select=lambda *_: rel)
+            if name == "org_glossary_terms":
+                return glossary
+            if name == "agents":
+                agents = Mock()
+                agents.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
+                return agents
+            if name == "org_query_clusters" and administrative:
+                labels = Mock()
+                labels.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+                    {"cluster_label": "Archived cluster"},
+                ]
+                return labels
+            raise AssertionError(f"unexpected table {name}")
+
+        client.table.side_effect = table
+        return client
+
+    prompt_client = client_for(administrative=False)
+    section = await build_entity_context_section(ORG, "Review the pipeline", settings=SETTINGS, client=prompt_client)
+    assert "query_cluster" not in section and "history" not in section
+    assert not any(call.args == ("org_query_clusters",) for call in prompt_client.table.call_args_list)
+    if has_eligible_neighbors:
+        assert "agent-0" not in section
+        expected = [section.index(f"agent-{i}") for i in range(1, 6)]
+        assert expected == sorted(expected)
+    else:
+        assert "associated with the Sales department" in section
+
+    admin = await list_relationships_for_entity(
+        ORG, ENTITY_GLOSSARY, "term", settings=SETTINGS, client=client_for(administrative=True),
+    )
+    assert any(row["entityLabel"] == "Archived cluster" for row in admin["relationships"])
