@@ -1,0 +1,74 @@
+name: Core Voice early compatibility proof
+'on':
+  push:
+    branches:
+    - experiment/core-voice-compat-preflight-hosted-20261203
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: New early compatibility and SDK gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: c76e25de7d27a44770857a11082a0e5c2ffd3ee1
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify exact candidate source
+      run: 'test "$(git rev-parse HEAD)" = "c76e25de7d27a44770857a11082a0e5c2ffd3ee1"
+
+        printf "%s\n" "c76e25de7d27a44770857a11082a0e5c2ffd3ee1" > "$RUNNER_TEMP/qa01-early-source.txt"'
+    - name: Reclaim unused hosted-runner SDKs before Python dependencies
+      run: "set -euo pipefail\necho \"Disk before cleanup:\"\ndf -h / /tmp\nfor dir in /usr/local/lib/android /usr/share/dotnet\
+        \ /opt/ghc /usr/local/share/powershell; do\n  if [ -d \"$dir\" ]; then\n    echo \"Removing unused SDK: $dir\"\n \
+        \   sudo rm -rf -- \"$dir\"\n  fi\ndone\npython -m pip cache purge || true\nsudo apt-get clean\necho \"Disk after\
+        \ cleanup:\"\ndf -h / /tmp\nfree_kib=$(df -Pk / | awk 'NR==2 {print $4}')\nif [ \"$free_kib\" -lt 10485760 ]; then\n\
+        \  echo \"::error::Backend CI needs at least 10 GiB disk free before heavy dependency install (KiB=$free_kib)\"\n\
+        \  exit 1\nfi\n"
+    - name: Install dependencies
+      run: 'python -m pip install --upgrade pip
+
+        python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+
+        '
+    - name: Core and Voice compatibility preflight (offline)
+      id: compat_preflight
+      run: python ../scripts/qa01-compat-preflight.py --junit "$RUNNER_TEMP/qa01-core-voice-preflight.xml"
+      env:
+        APP_ENV: dev
+        SUPABASE_URL: https://test.supabase.co
+        SUPABASE_ANON_KEY: anon-test
+        SUPABASE_SERVICE_ROLE_KEY: service-role-test
+        SUPABASE_JWT_SECRET: jwt-secret-test
+        OPENAI_API_KEY: sk-test-openai
+        GRAVITRE_SMOKE_RUN: ''
+        GRAVITREE_SMOKE_RUN: ''
+        GRAVITRE_CONVERSATION_SMOKE: ''
+        GRAVITREE_CONVERSATION_SMOKE: ''
+    - name: Run offline Voice SDK contracts in an isolated environment
+      run: "set -o pipefail\n{\nset -euo pipefail\nvoice_env=\"$(mktemp -d \"$RUNNER_TEMP/qa01-voice-sdk.XXXXXX\")\"\ntrap\
+        \ 'rm -rf -- \"$voice_env\"' EXIT\npython -m venv \"$voice_env\"\n\"$voice_env/bin/python\" -m pip install --no-cache-dir\
+        \ --no-compile \\\n  -r requirements-voice-reference.txt \\\n  -c tests/e2e/native-rtp-constraints.txt \\\n  'elevenlabs==2.77.0'\
+        \ 'fastapi>=0.109.0,<1.0' 'httpx>=0.27.0,<1.0'\n\"$voice_env/bin/python\" -m pip check\ntimeout 180s \"$voice_env/bin/python\"\
+        \ -m unittest -v \\\n  tests.e2e.test_native_sender_probe tests.e2e.test_speech_engine_sdk_protocol tests.e2e.test_native_voice_reference_contract\n\
+        \n} 2>&1 | tee \"$RUNNER_TEMP/qa01-early-sdk.log\""
+    - name: Preserve exact compatibility and SDK evidence
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: qa01-early-c76e25de7d27a44770857a11082a0e5c2ffd3ee1-${{ github.run_attempt }}
+        path: '${{ runner.temp }}/qa01-core-voice-preflight.xml
+
+          ${{ runner.temp }}/qa01-early-sdk.log
+
+          ${{ runner.temp }}/qa01-early-source.txt'
+        if-no-files-found: warn
+        retention-days: 14
