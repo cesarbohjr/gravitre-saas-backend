@@ -1,0 +1,48 @@
+name: Nexus web critical dependency acceptance
+on:
+  push:
+    branches: [experiment/nexus-web-critical-audit-20261203]
+permissions:
+  contents: read
+jobs:
+  web-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+      - name: Verify exact reviewed source before installing
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "85faf55d4b92dedf4f95a8678a17fc7617bc829c"
+          git checkout --detach "85faf55d4b92dedf4f95a8678a17fc7617bc829c"
+          test "$(git rev-parse HEAD^{tree})" = "4adffb361c4d9afe8acea88c201db62c8b1e0473"
+          mkdir -p "$RUNNER_TEMP/nexus-audit"
+          git rev-parse HEAD > "$RUNNER_TEMP/nexus-audit/source-sha.txt"
+          sha256sum apps/web/package.json apps/web/pnpm-lock.yaml > "$RUNNER_TEMP/nexus-audit/input-sha256.txt"
+          { node --version; pnpm --version; } > "$RUNNER_TEMP/nexus-audit/tool-versions.txt"
+      - name: Frozen install and strict critical gate
+        working-directory: apps/web
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile 2>&1 | tee "$RUNNER_TEMP/nexus-audit/frozen-install.log"
+          git diff --exit-code HEAD -- package.json pnpm-lock.yaml
+          pnpm audit --audit-level=critical --json > "$RUNNER_TEMP/nexus-audit/audit.json"
+          node -e 'const fs=require("fs"),a=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(a.metadata?.vulnerabilities?.critical!==0)process.exit(1); console.log(JSON.stringify(a.metadata.vulnerabilities));' "$RUNNER_TEMP/nexus-audit/audit.json" | tee "$RUNNER_TEMP/nexus-audit/summary.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-web-critical-85faf55d4b92dedf4f95a8678a17fc7617bc829c
+          path: ${{ runner.temp }}/nexus-audit/
+          if-no-files-found: error
+          retention-days: 14
