@@ -520,3 +520,51 @@ async def test_dependency_impact_keeps_actual_dependencies_and_excludes_unscoped
         ("neq", "target_entity_type", "query_cluster"),
         ("limit", 100),
     ]
+
+
+async def test_cluster_gap_generation_skips_unverified_history_before_provider_or_write():
+    from app.services.knowledge_intelligence_service import identify_knowledge_gaps
+
+    client = Mock()
+    router = Mock(complete=AsyncMock())
+    clusters = [{"id": "fresh-but-unbound", "failed_search_count": 12,
+                 "cluster_label": "Deployment", "representative_queries": ["Where is the checklist?"]}]
+    assert await identify_knowledge_gaps(SETTINGS, ORG, clusters, client=client, router=router) == []
+    client.table.assert_not_called()
+    router.complete.assert_not_awaited()
+
+
+async def test_saved_gap_recommendations_stay_out_of_active_review_and_other_inputs_continue(monkeypatch):
+    from app.services.domain_optimization_engine import TABLE, DomainOptimizationEngine
+
+    legacy = {"id": "legacy", "status": "pending_review", "recommendation_type": "add_missing_source"}
+    eligible = {"id": "freshness", "status": "pending_review", "recommendation_type": "refresh_stale_knowledge_source"}
+    engine = DomainOptimizationEngine(SETTINGS.model_copy(update={"domain_adaptive_learning_enabled": True}))
+    client = Mock()
+    query = Mock()
+    for name in ("select", "eq", "neq", "order", "limit"):
+        getattr(query, name).return_value = query
+    query.execute.return_value = SimpleNamespace(data=[legacy, eligible])
+    client.table.return_value = query
+    monkeypatch.setattr(engine, "_client", lambda: client)
+    outcome = AsyncMock()
+    monkeypatch.setattr(engine, "_record_advisory_outcome", outcome)
+    for name in ("learning_segments", "training_signals", "outcomes", "meta_learning"):
+        monkeypatch.setattr(engine, f"_recommendations_from_{name}", AsyncMock(return_value=[]))
+    freshness = AsyncMock(return_value=[eligible])
+    monkeypatch.setattr(engine, "_recommendations_from_freshness", freshness)
+    result = await engine.get_admin_summary(ORG, refresh=True)
+    assert result["pending_recommendations"] == [eligible]
+    assert result["pending_count"] == result["total_count"] == 1
+    assert result["advisory_only"] is True and result["auto_execution_enabled"] is False
+    freshness.assert_awaited_once_with(ORG)
+    client.table.assert_called_once_with(TABLE)
+    assert query.method_calls.index(("neq", ("recommendation_type", "add_missing_source"), {})) < (
+        query.method_calls.index(("limit", (200,), {}))
+    )
+    assert await engine._insert_recommendation(
+        ORG, segment_key="default:sales:general:general",
+        recommendation_type="add_missing_source", title="Legacy gap",
+    ) is None
+    client.table.assert_called_once_with(TABLE)
+    outcome.assert_not_awaited()

@@ -59,6 +59,7 @@ async def suggest_gap_content(
     router: ModelRouter | None = None,
 ) -> str:
     """Generate actionable documentation suggestion for a knowledge gap."""
+    """Historical suggestion formatter; serving requires eligible source evidence."""
     prompt = (
         f"Users repeatedly ask about '{cluster_label}' but searches fail. "
         "Suggest ONE specific document or runbook to add (1-2 sentences).\n\n"
@@ -317,36 +318,10 @@ async def identify_knowledge_gaps(
     router: ModelRouter | None = None,
     min_failed: int = 3,
 ) -> list[dict[str, Any]]:
-    """Surface clusters where failed searches dominate."""
-    if not cluster_rows:
-        return []
-    db = client or get_supabase_client(settings)
-    db.table("org_knowledge_gaps").delete().eq("org_id", org_id).eq("status", "open").execute()
-    gaps: list[dict[str, Any]] = []
-    for cluster in cluster_rows:
-        failed = int(cluster.get("failed_search_count") or 0)
-        if failed < min_failed:
-            continue
-        label = str(cluster.get("cluster_label") or "Unknown topic")
-        reps = cluster.get("representative_queries") or []
-        if isinstance(reps, str):
-            reps = [reps]
-        description = (
-            f"{failed} queries about '{label}' failed to find a good answer — "
-            "consider adding documentation on this topic."
-        )
-        suggestion = await suggest_gap_content(label, list(reps), org_id=org_id, router=router)
-        payload = {
-            "org_id": org_id,
-            "cluster_id": cluster.get("id"),
-            "description": description,
-            "suggested_content": suggestion,
-            "failed_query_count": failed,
-            "status": "open",
-        }
-        inserted = db.table("org_knowledge_gaps").insert(payload).execute()
-        gaps.append(inserted.data[0] if inserted.data else payload)
-    return gaps
+    """Pause gap advice until cluster sources have verified serving provenance."""
+    # Existing producers only attest the organization. A recent cluster label
+    # or query count cannot authorize replay, a provider send or gap updates.
+    return []
 
 
 async def load_admin_intelligence_snapshot(
