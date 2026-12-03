@@ -1,0 +1,51 @@
+name: Nexus effective model route transaction evidence
+on:
+  push:
+    branches: [experiment/nexus-effective-model-route-hosted-20261203]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 2c6888d6c07e9b2cd9ad5b336ba7d611a00fe9fc
+jobs:
+  core-records:
+    name: Locked original outbox recovery verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Confirm exact candidate source
+        run: test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+      - name: Run offline durable lineage suite
+        run: bash scripts/acceptance/run.sh core "$TESTED_SHA" "$RUNNER_TEMP/nexus-core-records"
+      - name: Verify the exact governed-write test and all lineage cases
+        run: |
+          python3 - <<'PY'
+          import json, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "nexus-core-records"
+          r = json.loads((p / "report.json").read_text())
+          assert r["source_sha"] == os.environ["TESTED_SHA"] and r["passed"] is True
+          cases = list(ET.parse(p / "lineage.xml").getroot().iter("testcase"))
+          assert len(cases) == 14 and not any(c.find(f) is not None for c in cases for f in ("failure", "error", "skipped"))
+          expected = "test_agent_play_approval_real_step_to_durable_consumer[approve_write-True]"
+          assert len([c for c in cases if c.get("name") == expected]) == 1
+          assert (p / "lineage.log").read_text().count("NEXUS_SALES_ROUTING_SYNTHETIC=") == 1
+          score = next(line.split("NEXUS_SALES_ROUTING_SYNTHETIC=", 1)[1] for line in (p / "lineage.log").read_text().splitlines() if "NEXUS_SALES_ROUTING_SYNTHETIC=" in line)
+          assert json.loads(score) == {"cases": 4, "current_nexus_control": 2, "model_default": 2, "scoped_genome": 2}
+          for suite in ("recovery", "scoped-reader", "canonical-router-parity", "partial-step-outcomes", "typed-spoken-parity", "runtime-disposition"):
+              joined = ET.parse(p / (suite + ".xml")).findall(".//testcase")
+              assert len(joined) == ({"recovery": 5, "partial-step-outcomes": 11, "typed-spoken-parity": 1125, "runtime-disposition": 86}.get(suite, 1))
+              assert all(c.find(k) is None for c in joined for k in ("failure", "error", "skipped"))
+          assert (p / "image-id.txt").stat().st_size and (p / "runner-sha256.txt").stat().st_size
+          print(json.dumps({"source_sha": r["source_sha"], "lineage_cases": len(cases), "joined_case": expected}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-core-records-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-core-records/
+          retention-days: 14
+          if-no-files-found: warn
