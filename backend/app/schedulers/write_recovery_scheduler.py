@@ -18,15 +18,54 @@ from app.services.write_recovery_worker import process_due_write_recoveries
 logger = get_logger(__name__)
 
 
+def resolve_run_bound_recovery_context(
+    settings, client, org_id: str, connector_id: str, key: str, lease_token: str,
+) -> ToolContext | None:
+    """Reconstruct readback scope from the current lease and canonical run.
+
+    Historical rows without a bound run carry no authoritative environment.
+    Never infer one from the current connector or the ToolContext default.
+    """
+    def exact_one(query):
+        data = query.limit(2).execute().data
+        return data[0] if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict) else None
+
+    ledger = exact_one(
+        client.table("write_invoke_idempotency").select("authority_run_id,connector_id")
+        .eq("org_id", org_id).eq("idempotency_key", key).eq("status", "uncertain")
+        .eq("recovery_lease_token", lease_token)
+    )
+    if not ledger or ledger.get("connector_id") != connector_id or not ledger.get("authority_run_id"):
+        return None
+    run_id = ledger["authority_run_id"]
+    run = exact_one(
+        client.table("workflow_runs").select("id,environment")
+        .eq("org_id", org_id).eq("id", run_id)
+    )
+    environment = (run or {}).get("environment")
+    if (not run or run.get("id") != run_id or not isinstance(environment, str)
+            or not environment or environment.strip() != environment):
+        return None
+    connector = exact_one(
+        client.table("connectors").select("id,environment,status,deleted_at")
+        .eq("org_id", org_id).eq("id", connector_id).eq("environment", environment)
+    )
+    if (not connector or connector.get("id") != connector_id
+            or connector.get("environment") != environment
+            or connector.get("status") != "connected" or connector.get("deleted_at") is not None):
+        return None
+    return ToolContext(
+        settings=settings, client=client, org_id=org_id, environment_name=environment,
+        run_id=run_id, actor_id="system:write-recovery", connector_id=connector_id,
+        write_idempotency_required=True,
+    )
+
+
 async def _loop(settings, interval: int) -> None:
     service_client = shared_service_client(settings, create_client)
 
-    def resolve_context(org_id: str, connector_id: str) -> ToolContext:
-        return ToolContext(
-            settings=settings, client=service_client, org_id=org_id,
-            actor_id="system:write-recovery", connector_id=connector_id,
-            write_idempotency_required=True,
-        )
+    def resolve_context(org_id: str, connector_id: str, key: str, lease_token: str) -> ToolContext | None:
+        return resolve_run_bound_recovery_context(settings, service_client, org_id, connector_id, key, lease_token)
 
     await asyncio.sleep(min(30, interval))
     while True:
@@ -34,7 +73,7 @@ async def _loop(settings, interval: int) -> None:
             stats = await asyncio.to_thread(
                 process_due_write_recoveries,
                 service_client=service_client,
-                context_factory=resolve_context,
+                leased_context_factory=resolve_context,
             )
             if stats["seen"] or stats["error"]:
                 logger.info("write_recovery_tick %s", stats)
