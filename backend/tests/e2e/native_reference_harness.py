@@ -16,7 +16,7 @@ from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.task import PipelineTask, PipelineParams
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
-from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+from pipecat.transports.smallwebrtc.transport import RawAudioTrack, SmallWebRTCTransport
 from pipecat.transports.base_transport import TransportParams
 
 app = FastAPI()
@@ -28,7 +28,7 @@ def observe(**values):
 
 class ScriptedAudio(FrameProcessor):
     """Detect synthetic input tones, emit deterministic distinct reply tones."""
-    def __init__(self, confirmation_frames=3):
+    def __init__(self, confirmation_frames=3, replacement=None, confirm_replacement=None):
         super().__init__()
         self.active = None
         self.last = 0
@@ -37,6 +37,8 @@ class ScriptedAudio(FrameProcessor):
         self.early = confirmation_frames == 2
         self.pending_marker = 0
         self.marker_count = 0
+        self.replacement = replacement
+        self.confirm_replacement = confirm_replacement
 
     async def emit(self, freq, generation):
         rate = 24000
@@ -46,7 +48,10 @@ class ScriptedAudio(FrameProcessor):
             pcm = struct.pack("<480h", *(int(8000*math.sin(2*math.pi*freq*(n*480+i)/rate)) for i in range(480)))
             if n == 0:
                 observe(boundary='server_output',generation=generation,frequency=freq)
-            await self.push_frame(OutputAudioRawFrame(audio=pcm, sample_rate=rate, num_channels=1))
+            if self.replacement is not None and generation == 2:
+                await self.replacement.add_audio_bytes(pcm)
+            else:
+                await self.push_frame(OutputAudioRawFrame(audio=pcm, sample_rate=rate, num_channels=1))
             await asyncio.sleep(.02)
 
     async def process_frame(self, frame, direction):
@@ -72,6 +77,8 @@ class ScriptedAudio(FrameProcessor):
                         observe(boundary='producer_cancelled',generation=self.generation-1)
                         await self.push_frame(InterruptionFrame())
                         observe(boundary='interrupt_forwarded',generation=self.generation-1)
+                    if self.generation == 2 and self.confirm_replacement is not None:
+                        self.confirm_replacement()
                     self.active = asyncio.create_task(self.emit(1100 if marker == 1 else 1700, self.generation))
             else:
                 self.gate.feed(0)
@@ -103,7 +110,7 @@ async def diagnostics():
     return observations[-5000:]
 
 @app.post("/offer")
-async def offer(body: dict, chunk_ms: int | None = Query(None), sender_clear: bool = Query(False), confirmation_frames: int = Query(3)):
+async def offer(body: dict, chunk_ms: int | None = Query(None), sender_clear: bool = Query(False), confirmation_frames: int = Query(3), split_reply: bool = Query(False)):
     if confirmation_frames not in (2,3):
         raise HTTPException(400, 'unsupported confirmation count')
     if chunk_ms is not None and chunk_ms not in (10,20,40):
@@ -112,7 +119,33 @@ async def offer(body: dict, chunk_ms: int | None = Query(None), sender_clear: bo
         raise RuntimeError('pinned SDK lacks native output chunk parameter')
     observations.clear()
     connection = SmallWebRTCConnection(ice_servers=[])
+    replacement = None
+    replacement_mid = None
+    if split_reply:
+        if chunk_ms != 10:
+            raise HTTPException(400, "split fixture requires the matched 10 ms profile")
+        replacement = RawAudioTrack(sample_rate=24000)
+        def observe_replacement(**event):
+            observe(**{**event, "route": "replacement"})
+        SenderProbe(replacement, observe_replacement)
+        native_directions = connection.force_transceivers_to_send_recv
+        def bind_split_mid():
+            nonlocal replacement_mid
+            native_directions()
+            audio = [t for t in connection.pc.getTransceivers() if t.kind == "audio"]
+            if len(audio) != 2 or not audio[1].mid or audio[0].mid == audio[1].mid:
+                raise RuntimeError("expected two distinct negotiated audio transceivers")
+            audio[1].direction = "sendonly"
+            audio[1].sender.replaceTrack(replacement)
+            replacement_mid = audio[1].mid
+            observe(boundary="split_route_bound", mid=replacement_mid)
+        connection.force_transceivers_to_send_recv = bind_split_mid
     await connection.initialize(body["sdp"], body["type"])
+    def confirm_replacement():
+        if replacement_mid is None:
+            raise RuntimeError("replacement MID unavailable")
+        connection.send_app_message({"type": "qa-reply-switch", "generation": 2, "mid": replacement_mid})
+        observe(boundary="split_route_confirmed", mid=replacement_mid)
     transport = SmallWebRTCTransport(webrtc_connection=connection, params=TransportParams(audio_in_enabled=True,audio_out_enabled=True,**({'audio_out_10ms_chunks':chunk_ms//10} if chunk_ms is not None else {})))
     output = transport.output()
     probe = None
@@ -156,12 +189,14 @@ async def offer(body: dict, chunk_ms: int | None = Query(None), sender_clear: bo
     output.process_frame = observed_process
     output.write_audio_frame = observed_write
     observe(boundary='configuration',chunkMs=chunk_ms)
-    script = ScriptedAudio(confirmation_frames)
+    script = ScriptedAudio(confirmation_frames, replacement, confirm_replacement if split_reply else None)
     task = PipelineTask(Pipeline([transport.input(),script,output]), params=PipelineParams())
     @transport.event_handler("on_client_disconnected")
     async def disconnected(*_):
         if script.active:
             script.active.cancel()
+        if replacement is not None:
+            replacement.stop()
         await task.cancel()
     running = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
     tasks.add(running)
