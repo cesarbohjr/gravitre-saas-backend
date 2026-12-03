@@ -27,6 +27,10 @@ SUITES = {
         ("learning", ["tests/db/test_nexus_versioned_strategy_learning_pg.py"], "backend", 6),
         ("learning-decision", ["tests/db/test_nexus_verified_learning_decision_pg.py"], "backend", 1),
         ("learning-planner-reuse", ["tests/db/test_nexus_planner_learning_reuse_pg.py"], "backend", 2),
+        ("learning-scoped-reader", ["tests/db/test_nexus_exact_scope_state_reader_pg.py"], "backend", 1),
+        ("canonical-router-parity", ["tests/services/test_domain_intelligence_wave_ab.py::test_intelligence_router_remains_single_hot_path_orchestrator"], "backend", 1),
+        ("learning-exact-scope", ["tests/db/test_nexus_environment_scope_pg.py"], "backend", 10),
+        ("learning-joined-receipt", ["tests/db/test_nexus_governed_receipt_planner_pg.py"], "backend", 1),
         ("provenance", ["tests/services/test_nexus_outcome_provenance.py", "tests/services/test_nexus_prediction_crm_provenance.py"], "backend", 1),
     ],
 }

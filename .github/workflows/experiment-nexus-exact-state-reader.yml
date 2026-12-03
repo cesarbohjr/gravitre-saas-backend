@@ -1,0 +1,47 @@
+name: Nexus exact-scope planner reader proof
+on:
+  push:
+    branches: [experiment/nexus-exact-scope-reader-hosted-20261203]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 63d8b5f5b7e475afa617dd9e9df3d8a471dd74e2
+jobs:
+  scoped-reader:
+    name: Locked exact-scope PostgreSQL proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact candidate parent
+        run: test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+      - name: Run locked Nexus checks with network disabled
+        run: bash scripts/acceptance/run.sh nexus "$TESTED_SHA" "$RUNNER_TEMP/nexus-scoped-reader"
+      - name: Enforce exact required case counts
+        run: |
+          python3 - <<'PY'
+          import json, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "nexus-scoped-reader"
+          r = json.loads((p / "report.json").read_text())
+          assert r["source_sha"] == os.environ["TESTED_SHA"] and r["passed"] is True
+          checks = {"learning": 6, "learning-decision": 1, "learning-planner-reuse": 2,
+                    "learning-scoped-reader": 1, "canonical-router-parity": 1, "learning-exact-scope": 10, "learning-joined-receipt": 1,
+                    "provenance": 13}
+          for name, count in checks.items():
+            cases = ET.parse(p / (name + ".xml")).findall(".//testcase")
+            assert len(cases) == count, (name, len(cases), count)
+            assert all(c.find(tag) is None for c in cases for tag in ("failure", "error", "skipped"))
+          assert (p / "image-id.txt").stat().st_size and (p / "runner-sha256.txt").stat().st_size
+          print(json.dumps({"source_sha": r["source_sha"], "checks": checks}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-scoped-reader-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-scoped-reader/
+          retention-days: 14
+          if-no-files-found: warn
