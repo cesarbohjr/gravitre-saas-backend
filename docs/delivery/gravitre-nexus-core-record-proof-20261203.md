@@ -1,0 +1,9 @@
+# Core record to scoped Nexus planner proof
+
+The existing Agent → Play → Canvas acceptance journey now also exercises scoped Nexus learning for the approved-write agent handoff. It does not activate any production learning path.
+
+The existing fixture runs the real persisted approval, registered step handler, DEC-012 atomic dispatch and finalization against disposable PostgreSQL. The provider is an independent loopback HTTP fixture backed by separate SQLite storage. During the actual step invocation the test captures the canonical idempotency key and step ID so it can read the **exact** completed receipt later. It reopens the Core run and step repository, checks the original scoped run, completed step, matching claim generation and sealed readback, and does a new independent fixture read. It then uses the canonical Play projection and verification functions to write and reread ACTIONED and independently measured rows. The measurement is a synthetic fixture count, not a business KPI.
+
+The test supplies the explicit receipt-to-decision reference and eligible policy as an adapter; existing production Core records do not yet persist that link. The fixture's compact outcome schema is extended only in disposable PostgreSQL to carry the real Play projection fields. The actual attribution resolver, scoped SQL functions and planner stage then prove the named environment alone changes choice, replay applies once, and rollback restores the choice without an extra provider effect. Missing receipt, unverified receipt, and foreign environment are rejected.
+
+Next implementation gate: persist the immutable decision-to-receipt reference at the server-owned boundary and read it from the authoritative store rather than a test capture. Thread environment-scoped state through the actual runtime consumer, with no department fallback. Do not enable learning, infer bindings for old records, or equate isolated verification with production readback.

@@ -108,6 +108,20 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         policy_max_steps=10, policy_max_runtime_seconds=60,
     )
     client = PgRepositoryClient(pg)
+    captured_write = set()
+    if approve_write and agent_handoff:
+        # Observe the real step-scoped key. No execution or authorization
+        # is replaced, and no key is reconstructed from an entity ID.
+        from app.services import write_invoke_idempotency as write_ids
+        original_key = write_ids.build_write_idempotency_key
+
+        def capture_key(ctx, action, params):
+            key, logical_id = original_key(ctx, action, params)
+            if action == "hubspot.contacts.create" and ctx.run_id and ctx.step_id:
+                captured_write.add((str(ctx.step_id), key))
+            return key, logical_id
+
+        monkeypatch.setattr(write_ids, "build_write_idempotency_key", capture_key)
     if approve_write:
         from tests.db.test_autonomous_full_dispatcher_pg import PgClient
         from tests.db.write_recovery_context_fixture import AUTH_ROLE_SQL, CONTEXT_SQL
@@ -836,3 +850,14 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert pg.value(
         f"SELECT count(*) FROM public.domain_event_outbox "
         f"WHERE aggregate_id='{run_id}' AND status='delivered'") == "1"
+
+    if approve_write and agent_handoff:
+        from tests.master_qa.core_nexus_receipt_proof import prove_core_receipt_to_scoped_planner
+
+        # New independent read, not the provider dispatch response or an in-memory proof flag.
+        observed = observed_contact(SimpleNamespace(org_id=ORG, run_id=run_id), "hubspot.contacts.get",
+                                    {"connector_id": "local-conn", "id": "1"})
+        await prove_core_receipt_to_scoped_planner(
+            pg, monkeypatch, org=ORG, run_id=run_id, captured=captured_write, observed_contact=observed.data,
+        )
+        assert receiver.writes == 1
