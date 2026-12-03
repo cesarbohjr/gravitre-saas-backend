@@ -1,0 +1,51 @@
+name: Nexus exact receipt-to-planner acceptance
+on:
+  push:
+    branches: [experiment/nexus-governed-planner-joined-hosted-20261203]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 5f9293b9043095798c8861e917a15799f9097a5b
+jobs:
+  locked-nexus:
+    name: Locked Nexus receipt and scope acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check runner and exact source identity
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          git cat-file -e "$TESTED_SHA:backend/tests/db/test_nexus_governed_receipt_planner_pg.py"
+      - name: Run locked Nexus checks with network disabled
+        run: bash scripts/acceptance/run.sh nexus "$TESTED_SHA" "$RUNNER_TEMP/nexus-joined-evidence"
+      - name: Require exact joined receipt and scope case counts
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "nexus-joined-evidence"
+          r = json.loads((p / "report.json").read_text())
+          assert r["source_sha"] == os.environ["TESTED_SHA"] and r["suite"] == "nexus" and r["passed"] is True
+          cases = {c["name"]: c for c in r["checks"]}
+          for name, expected in (("learning", 6), ("learning-decision", 1), ("learning-planner-reuse", 2),
+                                 ("learning-exact-scope", 10), ("learning-joined-receipt", 1)):
+              row = cases[name]
+              assert row["cases"] == expected and row["failure"] == row["error"] == row["skipped"] == 0
+              assert row["passed"] and (p / (name + ".xml")).stat().st_size
+          assert (p / "image-id.txt").stat().st_size and (p / "runner-sha256.txt").stat().st_size
+          print(json.dumps({"source_sha": r["source_sha"], "runner_sha": os.environ["GITHUB_SHA"], "checks": cases}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-joined-evidence-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-joined-evidence/
+          if-no-files-found: warn
+          retention-days: 14
