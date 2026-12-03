@@ -1,0 +1,44 @@
+name: Core decision receipt and exact-scope proof
+on:
+  push:
+    branches: [experiment/core-governed-decision-hosted-20261203]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: fd7dc3a791ae1571df60d89f30bbef5f4520b6c8
+jobs:
+  core-records:
+    name: Locked Core decision receipt and exact-scope reader
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fd7dc3a791ae1571df60d89f30bbef5f4520b6c8
+          persist-credentials: false
+      - name: Confirm exact candidate source
+        run: test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+      - name: Run offline durable lineage suite
+        run: bash scripts/acceptance/run.sh core "$TESTED_SHA" "$RUNNER_TEMP/nexus-core-records"
+      - name: Verify the exact governed-write test and all lineage cases
+        run: |
+          python3 - <<'PY'
+          import json, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "nexus-core-records"
+          r = json.loads((p / "report.json").read_text())
+          assert r["source_sha"] == os.environ["TESTED_SHA"] and r["passed"] is True
+          cases = list(ET.parse(p / "lineage.xml").getroot().iter("testcase"))
+          assert len(cases) == 14 and not any(c.find(f) is not None for c in cases for f in ("failure", "error", "skipped"))
+          expected = "test_agent_play_approval_real_step_to_durable_consumer[approve_write-True]"
+          assert len([c for c in cases if c.get("name") == expected]) == 1
+          assert (p / "image-id.txt").stat().st_size and (p / "runner-sha256.txt").stat().st_size
+          print(json.dumps({"source_sha": r["source_sha"], "lineage_cases": len(cases), "joined_case": expected}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-core-records-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-core-records/
+          retention-days: 14
+          if-no-files-found: warn
