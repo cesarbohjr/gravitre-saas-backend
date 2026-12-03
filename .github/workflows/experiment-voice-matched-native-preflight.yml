@@ -1,0 +1,48 @@
+name: Voice matched native stack offline preflight
+on:
+  push:
+    branches: [experiment/voice-matched-native-preflight-20261203]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify exact source and workflow contracts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "a54ff9d9c0a04cc920679e512e0863591a91cfb5"
+          git checkout --detach "a54ff9d9c0a04cc920679e512e0863591a91cfb5"
+          test "$(git rev-parse HEAD^{tree})" = "0ddedc8d3e6a020f9d834abe55f0b8ad043bf1f5"
+          mkdir -p "$RUNNER_TEMP/voice-baseline"
+          git rev-parse HEAD > "$RUNNER_TEMP/voice-baseline/source-sha.txt"
+          python -m pip install PyYAML==6.0.4
+          python -m unittest discover -v -s scripts/tests -p test_voice_matched_live_baseline.py 2>&1 | tee "$RUNNER_TEMP/voice-baseline/offline.log"
+          grep -Eq '^Ran 4 tests? in ' "$RUNNER_TEMP/voice-baseline/offline.log"
+      - name: Verify native imports and spoken fixtures without provider credentials
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -hide_banner -filters > "$RUNNER_TEMP/voice-baseline/ffmpeg-filters.txt" 2>&1
+          grep -w flite "$RUNNER_TEMP/voice-baseline/ffmpeg-filters.txt"
+          bash backend/tests/e2e/install_voice_acceptance_dependencies.sh 1
+          fixtures="$RUNNER_TEMP/voice-fixtures"
+          bash backend/tests/e2e/generate_matched_voice_fixtures.sh "$fixtures"
+          python backend/tests/e2e/check_matched_voice_runtime.py "$fixtures" | tee "$RUNNER_TEMP/voice-baseline/native-preflight.json"
+          sha256sum "$fixtures/old.wav" "$fixtures/next.wav" > "$RUNNER_TEMP/voice-baseline/fixture-sha256.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-native-preflight-a54ff9d9c0a04cc920679e512e0863591a91cfb5
+          path: ${{ runner.temp }}/voice-baseline/
+          if-no-files-found: error
+          retention-days: 7
