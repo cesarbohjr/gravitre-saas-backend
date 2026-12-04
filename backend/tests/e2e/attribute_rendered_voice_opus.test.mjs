@@ -119,3 +119,22 @@ test("fixture gain normalization identifies a cut fade but rejects an internal r
     mixed.writeInt16LE(Math.trunc((old.readInt16LE(i*2)+next.readInt16LE(i*2))/2),i*2)
   assert.throws(()=>attributeRenderedVoice(...evidence(mixed),options),/ambiguous audible reply/)
 })
+
+test("a short PCM fade tail must match the waveform phase, not simply inherit the previous label", () => {
+  const tone=hz=>{
+    const b=Buffer.alloc(48000)
+    for(let i=0;i<24000;i++)b.writeInt16LE(Math.round(4500*Math.sin(2*Math.PI*hz*i/24000)),i*2)
+    return b
+  }
+  const old=tone(330), next=tone(770), boundary=7680, end=boundary+60
+  const fade=Buffer.from(old.subarray(0,end*2))
+  for(let i=boundary-200;i<end;i++)fade.writeInt16LE(Math.round(fade.readInt16LE(i*2)*(end-i)/260),i*2)
+  const evidence=played=>fixture(old,next,
+    Buffer.concat([played,Buffer.alloc((7680-60)*2),next,Buffer.alloc(7680*2)]),24000)
+  const options={fixtureEdgeSplits:true}
+  const result=attributeRenderedVoice(...evidence(fade),options)
+  assert.equal(result.windows.find(w=>w.startFrame===boundary).identity,"old")
+  const wrongTail=Buffer.from(fade)
+  next.copy(wrongTail,boundary*2,boundary*2,end*2)
+  assert.throws(()=>attributeRenderedVoice(...evidence(wrongTail),options),/ambiguous audible reply/)
+})

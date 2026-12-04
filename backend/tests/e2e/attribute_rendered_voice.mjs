@@ -84,7 +84,7 @@ function identify(signal, candidates, remainingSplits) {
 // For an ambiguous synthetic edge, compare waveform shape independently of
 // gain in each 1 ms bin. Quiet bins cannot vote for a reply and are kept in
 // the raw continuity check. This fallback does not apply to provider speech.
-function matchFixtureEnvelope(signal, candidates) {
+function matchFixtureEnvelope(signal, candidates, tailStart = signal.length) {
   const active=[]
   for(let i=0;i<signal.length;i+=8) {
     let power=0
@@ -96,12 +96,19 @@ function matchFixtureEnvelope(signal, candidates) {
     let score=-1
     for (const source of runs) {
       for(let offset=0;offset+signal.length<=source.length;offset++){
-        let correlation=0
+        let correlation=0, tail=0, tailCount=0
         for(const {i,norm} of active){
           let dot=0, power=0
           for(let j=i;j<i+8;j++){const v=source[offset+j];dot+=v*signal[j];power+=v*v}
-          if(power>0)correlation+=dot/(norm*Math.sqrt(power))
+          const bin=power>0?dot/(norm*Math.sqrt(power)):0
+          correlation+=bin
+          if(i>=tailStart){tail+=bin;tailCount++}
         }
+        // When borrowing preceding phase context, the tail must match at the
+        // same source offset and polarity on its own. Strong preceding audio
+        // cannot outvote a discordant or mixed tail.
+        if(tailCount && Math.sign(tail)*Math.sign(correlation)<1)continue
+        if(tailCount && Math.abs(tail/tailCount)<MIN_CORRELATION)continue
         score=Math.max(score,Math.abs(correlation/active.length))
       }
     }
@@ -202,6 +209,19 @@ export function attributeRenderedVoice(witness, reference, {fixtureEdgeSplits=fa
       // the existing full-window matcher until separate calibration.
       identity=identify(signal,candidates,fixtureEdgeSplits?2:0)
       if (!identity && fixtureEdgeSplits) identity=matchFixtureEnvelope(signal,candidates)
+      if (!identity && fixtureEdgeSplits && (windows.at(-1)?.identity==="old" || windows.at(-1)?.identity==="next")) {
+        const bins=Array.from({length:16},(_,i)=>signal.slice(i*8,i*8+8)
+          .reduce((sum,x)=>sum+x*x,0)>8*AUDIBLE_RMS**2)
+        const active=bins.lastIndexOf(true)+1
+        // Only short ending fragments, never an onset, an interior gap, or
+        // separated islands. Keep the 16 ms timing bound as before.
+        if(active>0 && active<4 && bins.slice(0,active).every(Boolean)) {
+          const contextFrames=Math.round(sampleRate*.008)
+          const shifted=correlationWindow(rendered.slice(i-contextFrames,end-contextFrames))
+          const tail=matchFixtureEnvelope(shifted,candidates,64)
+          if(tail===windows.at(-1).identity)identity=tail
+        }
+      }
       if (!identity || identity==="quiet") identity="unknown"
     }
     windows.push({clockId,startFrame:start+i,endFrameExclusive:start+i+block.length,identity})
