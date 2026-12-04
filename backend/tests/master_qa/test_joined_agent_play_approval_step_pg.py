@@ -89,7 +89,9 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     definition = compiled.workflow_definition
     revoked_before_dispatch = decision == "revoke_before_dispatch"
     cancel_write_before_dispatch = decision == "cancel_write_before_dispatch"
-    approve_write = decision == "approve_write"
+    voice_joined = decision == "approve_reserved_pcm_play"
+    reviewer_id = "66666666-6666-4666-8666-666666666666" if voice_joined else "44444444-4444-4444-8444-444444444444"
+    approve_write = decision == "approve_write" or voice_joined
     governed_write = revoked_before_dispatch or cancel_write_before_dispatch or approve_write
     if governed_write:
         # Persist the write in the saved Canvas version so the approval
@@ -600,6 +602,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
 
             front_api = FastAPI()
             front_api.include_router(voice_outcomes.router)
+            front_api.include_router(workflows.router)
             front_api.dependency_overrides.update({
                 voice_auth_deps.get_current_user: lambda: member[0],
                 voice_auth_deps.get_org_context: lambda: ORG,
@@ -645,7 +648,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         assert result["playRunId"] == str(submission.play_run_id)
         original, = result["workflowRuns"]
         assert original["runId"] == run_id
-        client.table("play_runs").update({"workflow_run_ids": []}).eq("id", result["playRunId"]).execute()
+        if not voice_joined:
+            client.table("play_runs").update({"workflow_run_ids": []}).eq("id", result["playRunId"]).execute()
         again = await submit()
         assert again["canonicalPlayResult"]["workflowRuns"] == [original]
         run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
@@ -656,29 +660,32 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         with pytest.raises(HTTPException) as denied:
             await submit(replace(submission, conversation_id=uuid4()))
         assert denied.value.status_code == 409
-        persisted_scope = params["approval_scope"]
-        repository.merge_run_parameters(client, run_id, {"approval_scope": {
-            **persisted_scope, "definition_digest": "wrong-fixture-digest",
-        }})
-        with pytest.raises(HTTPException) as denied:
-            await submit()
-        assert denied.value.status_code == 409
-        repository.merge_run_parameters(client, run_id, {"approval_scope": persisted_scope, offline.READY_KEY: False})
-        with pytest.raises(HTTPException) as denied:
-            await submit()
-        assert denied.value.status_code == 409
-        monkeypatch.setattr(workflows, "get_run_with_steps", repository.get_run_with_steps)
-        monkeypatch.setattr(workflows, "get_user_role", lambda *_: "admin")
-        monkeypatch.setattr(workflows, "has_capability", lambda *_: True)
-        with pytest.raises(HTTPException) as denied:
-            await workflows.approve_run(UUID(run_id), workflows.ApproveRejectRequest(), member[0],
-                                        ORG, "synthetic", settings)
-        assert denied.value.status_code == 409
-        assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
-        assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
-        assert count_after_agent("domain_event_outbox") == "0"
-        return
-    if web_evidence:
+        if not voice_joined:
+            persisted_scope = params["approval_scope"]
+            repository.merge_run_parameters(client, run_id, {"approval_scope": {
+                **persisted_scope, "definition_digest": "wrong-fixture-digest",
+            }})
+            with pytest.raises(HTTPException) as denied:
+                await submit()
+            assert denied.value.status_code == 409
+            repository.merge_run_parameters(client, run_id, {"approval_scope": persisted_scope, offline.READY_KEY: False})
+            with pytest.raises(HTTPException) as denied:
+                await submit()
+            assert denied.value.status_code == 409
+            monkeypatch.setattr(workflows, "get_run_with_steps", repository.get_run_with_steps)
+            monkeypatch.setattr(workflows, "get_user_role", lambda *_: "admin")
+            monkeypatch.setattr(workflows, "has_capability", lambda *_: True)
+            with pytest.raises(HTTPException) as denied:
+                await workflows.approve_run(UUID(run_id), workflows.ApproveRejectRequest(), member[0],
+                                            ORG, "synthetic", settings)
+            assert denied.value.status_code == 409
+            assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
+            assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+            assert count_after_agent("domain_event_outbox") == "0"
+            return
+    if voice_joined:
+        handoff = first  # Reconcile the reservation made by Voice; never start a second HTTP Play.
+    elif web_evidence:
         from fastapi import FastAPI
         from httpx import ASGITransport, AsyncClient
         from app.auth import dependencies as auth
@@ -1026,7 +1033,52 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     else:
         terminal = "cancelled" if decision == "cancel_during_finalize" else "completed"
         step_status, expected_provider_calls = "completed", 1
-    if web_evidence:
+    if voice_joined:
+        assert reviewer_id != member[0]["user_id"]
+        with billing.connect() as db:
+            db.execute("INSERT INTO qa_billing_members (user_id, org_id, role) VALUES (%s,%s,'admin')",
+                       (reviewer_id, ORG))
+
+        def check_reviewer_role(_client, tenant, user_id):
+            with billing.connect() as db:
+                rows = db.execute("SELECT role FROM qa_billing_members WHERE org_id=%s AND user_id=%s",
+                                  (tenant, user_id)).fetchall()
+            return rows[0]["role"] if len(rows) == 1 else None
+
+        monkeypatch.setattr(workflows, "get_user_role", check_reviewer_role)
+        monkeypatch.setattr(workflows, "has_capability",
+                            lambda _client, _org, role, capability: role == "admin" and capability == "approve_writes")
+        with monkeypatch.context() as review:
+            review.setitem(front_api.dependency_overrides, voice_auth_deps.get_current_user,
+                           lambda: {"user_id": reviewer_id})
+            async with AsyncClient(transport=ASGITransport(app=front_api), base_url="http://fixture.invalid") as front:
+                approval_path = f"/api/workflows/runs/{run_id}/approve"
+                with monkeypatch.context() as wrong_scope:
+                    wrong_scope.setitem(front_api.dependency_overrides, voice_auth_deps.get_environment_context,
+                                        lambda: "other")
+                    assert (await front.post(approval_path, json={})).status_code == 404
+                with monkeypatch.context() as non_member:
+                    non_member.setitem(front_api.dependency_overrides, voice_auth_deps.get_current_user,
+                                       lambda: {"user_id": "77777777-7777-4777-8777-777777777777"})
+                    assert (await front.post(approval_path, json={})).status_code == 403
+                replacement_env = str(uuid4())
+                client.table("environments").update({"is_active": False}).eq("id", reserved_env).execute()
+                client.table("environments").insert({
+                    "id": replacement_env, "org_id": ORG, "name": "synthetic", "is_active": True,
+                }).execute()
+                try:
+                    assert (await front.post(approval_path, json={})).status_code == 409
+                    assert repository.get_approval_counts(client, run_id) == (0, False)
+                finally:
+                    client.table("environments").update({"is_active": False}).eq("id", replacement_env).execute()
+                    client.table("environments").update({"is_active": True}).eq("id", reserved_env).execute()
+                assert repository.get_approval_counts(client, run_id) == (0, False)
+                assert receiver.writes == 0
+                approved_http = await front.post(approval_path, json={"comment": "Independent fixture review"})
+                assert approved_http.status_code == 200, approved_http.text
+                approved = approved_http.json()
+        assert pg.value("SELECT approver_id::text FROM public.run_approvals") == reviewer_id
+    elif web_evidence:
         outcome_url = f"/api/business-outcomes/{run_id}"
         waiting = await request_web("GET", outcome_url)
         assert waiting.status_code == 200, waiting.text
@@ -1115,9 +1167,38 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     with pytest.raises(HTTPException) as replay:
         await workflows.approve_run(
             UUID(run_id), workflows.ApproveRejectRequest(),
-            {"user_id": "44444444-4444-4444-8444-444444444444"}, ORG, "synthetic", settings)
+            {"user_id": reviewer_id}, ORG, "synthetic", settings)
     assert replay.value.status_code == 400
     assert vendor.call_count == receiver.writes == expected_provider_calls
+
+    if voice_joined:
+        from tests.master_qa.nexus_joined_evidence_schema import (
+            install_nexus_joined_evidence_schema, prove_direct_voice_outcome_cannot_learn,
+        )
+
+        terminal_row = repository.get_run_with_steps(PgRepositoryClient(pg), ORG, run_id, "synthetic")
+        assert terminal_row["environment_id"] == reserved_env
+        step = terminal_row["steps"][0]["output_snapshot"]
+        assert step["outcome_verified"] is True and readback.call_count >= 1
+        independently_observed = observed_contact(
+            SimpleNamespace(org_id=ORG, run_id=run_id), "hubspot.contacts.get",
+            {"connector_id": "local-conn", "id": step["verification"]["resource_id"]},
+        )
+        assert independently_observed.success and receiver.writes == 1
+        for migration in ("20261203003900_nexus_exact_scope_state_reader.sql",
+                          "20261203005517_nexus_durable_core_handoff.sql"):
+            pg.psql((MIGRATIONS / migration).read_text())
+        install_nexus_joined_evidence_schema(pg)
+        prove_direct_voice_outcome_cannot_learn(pg, org_id=ORG, environment_id=reserved_env, run_id=run_id)
+
+        with monkeypatch.context() as final_projection:
+            final_projection.setattr(voice_outcomes, "get_supabase_client", lambda _: client)
+            async with AsyncClient(transport=ASGITransport(app=front_api), base_url="http://fixture.invalid") as front:
+                final_http = await front.get(f"/api/business-outcomes/{run_id}")
+                assert final_http.status_code == 200, final_http.text
+                final_dto = final_http.json()["businessOutcome"]
+        assert final_dto["id"] == dto["id"] == run_id and final_dto["status"] == "completed"
+        assert final_dto["sections"]["verification"]["verified"] is True
 
     pg.psql("CREATE TABLE public.qa_p27_joined_effects ("
             "event_id bigint PRIMARY KEY, org_id uuid NOT NULL, run_id uuid NOT NULL, "
@@ -1165,7 +1246,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             "org_id", ORG).eq("run_id", run_id).execute().data
         assert len(approvals) == 1
         assert approvals[0]["status"] == "approved"
-        assert approvals[0]["approver_id"] == "44444444-4444-4444-8444-444444444444"
+        assert approvals[0]["approver_id"] == reviewer_id
         assert len(durable["steps"]) == len(durable["definition_snapshot"]["steps"]) == 1
         observed_step = durable["steps"][0]
         assert observed_step["status"] == step_status
@@ -1281,6 +1362,16 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert pg.value(
         f"SELECT count(*) FROM public.domain_event_outbox "
         f"WHERE aggregate_id='{run_id}' AND status='delivered'") == "1"
+    if voice_joined:
+        final_output = os.getenv("GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE")
+        if final_output:
+            Path(final_output).write_text(json.dumps({
+                "schema": "gravitre.voice-play-verified.v1",
+                "sourceSha": os.environ["GRAVITRE_JOINED_SOURCE_SHA"], "providerMode": "synthetic",
+                "pending": dto, "completed": final_dto, "separateApprovalVotes": 1,
+                "independentReadback": True, "externalFixtureEffects": 1,
+                "nexusAdmission": "rejected_no_governed_measurement", "outboxDeliveryDeduplicated": True,
+            }, sort_keys=True) + "\n", encoding="utf-8")
     if approve_write and agent_handoff:
         from tests.master_qa.core_nexus_receipt_proof import (
             prove_observed_handoff_claim_order, prove_provider_retention_at_eligibility,
