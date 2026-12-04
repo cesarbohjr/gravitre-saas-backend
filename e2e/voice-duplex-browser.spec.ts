@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises"
 import { test, expect } from "@playwright/test"
+import { createJoinedNetworkPolicy } from "./support/joined-network"
 
 test.describe("Voice duplex browser pipeline", () => {
   test("mic open streams PCM and completes a session turn", async ({ page, context }) => {
@@ -718,9 +719,25 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
   const fixture = new URL(process.env.PIPECAT_HARNESS_URL ?? "")
   expect(fixture.hostname).toBe("127.0.0.1")
   const status = () => request.get(fixture.origin + "/harness/joined-progress").then(r => r.json())
-  const context = await browser.newContext({ permissions: ["microphone"], bypassCSP: true })
-  const page = await context.newPage()
+  if (!baseURL) throw new Error("Joined browser needs a loopback base URL")
+  const allowNetwork = createJoinedNetworkPolicy(baseURL, fixture.origin)
+  const context = await browser.newContext({ permissions: ["microphone"], bypassCSP: true, serviceWorkers: "block" })
+  let deniedAttempts = 0
   try {
+    await context.route("**/*", route => {
+      if (allowNetwork(route.request().url(), "http")) return route.continue()
+      deniedAttempts++
+      return route.abort("blockedbyclient")
+    })
+    await context.routeWebSocket("**/*", socket => {
+      if (allowNetwork(socket.url(), "socket")) {
+        socket.connectToServer()
+        return
+      }
+      deniedAttempts++
+      return socket.close({ code: 1008, reason: "Offline test session" })
+    })
+    const page = await context.newPage()
     await page.addInitScript(() => {
       const Audio = window.AudioContext, Socket = window.WebSocket
       const wire = { text: "" }
@@ -851,9 +868,11 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     })
     const receiptPath = process.env.GRAVITRE_JOINED_RENDER_MARKERS
     if (!receiptPath) throw new Error("Joined render receipt destination is missing")
-    await writeFile(receiptPath, receipt, { encoding: "utf8", flag: "wx" })
     await toggle.click()
     await expect(harness).toHaveAttribute("data-active", "false")
+    await context.close()
+    expect(deniedAttempts, "joined browser made a request outside the two loopback origins").toBe(0)
+    await writeFile(receiptPath, receipt, { encoding: "utf8", flag: "wx" })
   } finally {
     await context.close()
   }

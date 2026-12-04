@@ -396,6 +396,16 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             patch("app.services.notification_preference_service.channel_enabled", return_value=False),
                         ):
                             patch_stack.enter_context(context)
+                    # Middleware imports its own settings/client/membership aliases.
+                    # Route only that client to the disposable SQL fixture; keep
+                    # the real JWT, membership selection, entitlement and cache.
+                    from app.middleware import billing_gate
+                    from tests.e2e.joined_billing_gate import ScopedBillingClient
+                    billing = ScopedBillingClient(pg, ACTOR, ORG_A)
+                    patch_stack.enter_context(patch.object(billing_gate, "get_settings", return_value=settings))
+                    patch_stack.enter_context(patch.object(billing_gate, "get_supabase_client", return_value=billing))
+                    billing_gate.forget_user(ACTOR)
+                    patch_stack.callback(billing_gate.forget_user, ACTOR)
                     http = TestClient(app)
                     def confirm():
                         # Every request must revalidate ownership before provider
@@ -406,6 +416,18 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             json={"confirm": True}, headers={"Authorization": f"Bearer {token}"})
                         assert db.owner_checks >= db.required_owner_checks
                         return response
+                    if journey in {"voice_pcm_session", "voice_chromium_session"}:
+                        # Prove the stable test client did not merely turn a
+                        # network error into the middleware's permissive path.
+                        billing.set_billing_status("cancelled")
+                        blocked = http.post(f"/api/assistant/conversation/{CONVERSATION}/execute",
+                            json={"confirm": True}, headers={"Authorization": f"Bearer {token}"})
+                        assert blocked.status_code == 402 and blocked.json()["error"] == "plan_required"
+                        assert receiver.writes == 0 and not keys
+                        assert billing.reads == ["organization_members", "org_billing", "organizations"]
+                        billing.set_billing_status("active")
+                        billing_gate.forget_user(ACTOR)
+                        billing.reads.clear()
                     if journey == "voice_readback":
                         from app.services.approval_expectation import bind_expected_approval
                         from app.services.spoken_write_approval import classify_spoken_write_approval
@@ -487,6 +509,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             approved_revision=approved["approval_action_id"], invoke_core=confirm,
                             write_count=lambda: receiver.writes, browser=journey == "voice_chromium_session",
                         )
+                        assert billing.reads == ["organization_members", "org_billing", "organizations"]
                     else:
                         responses = [confirm()]
                     if journey in {"revoked_before_dispatch", "foreign_actor"}:
