@@ -100,6 +100,12 @@ class ScriptedFluxSTT(FrameProcessor):
         await self.push_frame(frame, direction)
         if not isinstance(frame, InputAudioRawFrame) or self._phase == "done":
             return
+        if MATCHED_OFFLINE and self._phase == "idle" and self._bytes == 0:
+            # The offline browser starts with a silent source. Wait for the
+            # test's oscillator release so the reply cannot beat the witness.
+            pcm = frame.audio[:len(frame.audio) & ~1]
+            if not any(abs(sample) >= 100 for (sample,) in struct.iter_unpack("<h", pcm)):
+                return
         self._bytes += len(frame.audio)
         STATE["pcm_bytes_in"] = self._bytes
         if self._phase == "idle" and self._bytes >= START_AFTER_BYTES:

@@ -486,7 +486,34 @@ test("offline matched playback startup", async ({ browser, request, baseURL }, i
     const row: Record<string, unknown> = { arm }
     rows.push(row)
     try {
-      const q = new URLSearchParams({ transport: "pipecat", ws, playback: arm })
+      await page.addInitScript(() => {
+        const Audio = window.AudioContext
+        let input: AudioContext | undefined
+        let destination: MediaStreamAudioDestinationNode | undefined
+        let released = false
+        navigator.mediaDevices.getUserMedia = async constraints => {
+          if (!constraints?.audio || constraints.video) throw new Error("Offline microphone fixture only")
+          input ??= new Audio()
+          destination ??= input.createMediaStreamDestination()
+          await input.resume()
+          return destination.stream
+        }
+        ;(window as Window & { releaseOfflineMic?: () => Promise<void> }).releaseOfflineMic = async () => {
+          if (!input || !destination || released) throw new Error("Offline microphone unavailable or already released")
+          released = true
+          await input.resume()
+          const tone = input.createOscillator(), gain = input.createGain()
+          gain.gain.value = 0.2
+          tone.frequency.value = 440
+          tone.connect(gain).connect(destination)
+          tone.start()
+          tone.stop(input.currentTime + 2)
+          tone.onended = () => { tone.disconnect(); gain.disconnect() }
+        }
+      })
+      const q = new URLSearchParams({
+        transport: "pipecat", ws, playback: arm, frameWitness: "1", speechFixture: "1",
+      })
       if (arm === "native") q.set("nativeActivation", "muted-element")
       await page.goto(baseURL + "/e2e/voice-duplex?" + q)
       const harness = page.getByTestId("voice-duplex-harness")
@@ -500,14 +527,31 @@ test("offline matched playback startup", async ({ browser, request, baseURL }, i
         await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("muted", true)
         await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("paused", false)
       }
+      row.measurementArmed = true
+      await page.evaluate(() => {
+        const release = (window as Window & { releaseOfflineMic?: () => Promise<void> }).releaseOfflineMic
+        if (!release) throw new Error("Offline microphone control missing")
+        return release()
+      })
       await expect.poll(async () => {
         row.audibleBlocks = await page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0)
         return row.audibleBlocks
       }, { timeout: 15_000 }).toBeGreaterThanOrEqual(12)
+      await page.getByTestId("acoustic-capture-stop").click()
+      const timing = page.getByRole("link", { name: "Save timing manifest" })
+      await expect(timing).toBeVisible()
+      row.witnessPresent = await timing.evaluate(async el => {
+        const data = await (await fetch((el as HTMLAnchorElement).href)).json()
+        return Array.isArray(data.renderWitness?.windows) && data.renderWitness.windows.length > 0
+      })
+      expect(row.witnessPresent).toBe(true)
       await start.click()
       await expect(harness).toHaveAttribute("data-active", "false")
     } catch (error) {
       row.error = String(error)
+      if (!page.isClosed()) {
+        row.watchdog = await page.getByTestId("voice-duplex-harness").getAttribute("data-last-error", { timeout: 1000 }).catch(() => null)
+      }
     } finally {
       await context.close()
       await writeFile(info.outputPath("offline-matched-startup.json"), JSON.stringify({
