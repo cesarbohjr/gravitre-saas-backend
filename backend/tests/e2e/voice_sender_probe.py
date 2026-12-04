@@ -1,11 +1,18 @@
 """Bounded provider-free Voice test evidence. Never stores media or text."""
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import itertools
 import json
 import time
 from collections.abc import Callable
 from typing import Any
+
+
+# Synthetic frames are ordinarily 10–100 ms, not arbitrary uploads.
+MAX_PCM_BYTES = 192_000
 
 
 class VoiceSenderProbe:
@@ -16,17 +23,38 @@ class VoiceSenderProbe:
         self._total = 0
         self._send_ids = itertools.count()
         self._rows: list[dict[str, Any]] = []
+        self._pcm_hash = {"source": hashlib.sha256(), "wire": hashlib.sha256()}
+        self._pcm_formats: dict[str, set[tuple[int, int]]] = {"source": set(), "wire": set()}
+        self._pcm_unknown = False
 
     def _note(self, event: str, **metadata: Any) -> None:
         self._total += 1
         if len(self._rows) < self._limit:
             self._rows.append({"event": event, "at_ms": (self._clock() - self._t0) * 1000, **metadata})
 
-    def produced(self, *, byte_count: int, sample_rate: int) -> None:
-        self._note("source_pcm_ready", pcm_frames=byte_count // 2, sample_rate=sample_rate)
+    def _observe_pcm(self, stage: str, pcm: bytes, rate: int, channels: int) -> None:
+        if self._total >= self._limit:
+            return
+        if not pcm or len(pcm) > MAX_PCM_BYTES or len(pcm) % (channels * 2):
+            self._pcm_unknown = True
+            return
+        self._pcm_hash[stage].update(pcm)
+        self._pcm_formats[stage].add((rate, channels))
+
+    def produced(self, *, pcm: bytes, sample_rate: int) -> None:
+        self._observe_pcm("source", pcm, sample_rate, 1)
+        self._note("source_pcm_ready", pcm_frames=len(pcm) // 2, sample_rate=sample_rate)
+
+    def _pcm_identity(self) -> str:
+        source, wire = self._pcm_formats["source"], self._pcm_formats["wire"]
+        if self._total > len(self._rows) or self._pcm_unknown or not source or not wire:
+            return "unavailable"
+        if len(source) != 1 or source != wire:
+            return "format_mismatch"
+        return "matched" if self._pcm_hash["source"].digest() == self._pcm_hash["wire"].digest() else "different_pcm"
 
     def start_send(self, text: str) -> int | None:
-        # Synthetic JSON only. Read shape, never decode or keep the base64.
+        # Decode bounded synthetic PCM only; hash it in memory, never export or retain it.
         try:
             frame = json.loads(text)
         except ValueError:
@@ -41,9 +69,16 @@ class VoiceSenderProbe:
             self._note("wire_shape_unknown")
             return None
         wire_bytes = len(audio) // 4 * 3 - (2 if audio.endswith("==") else int(audio.endswith("=")))
-        if wire_bytes % (channels * 2):
+        if wire_bytes > MAX_PCM_BYTES or not wire_bytes or wire_bytes % (channels * 2):
             self._note("wire_shape_unknown")
             return None
+        if self._total < self._limit:
+            try:
+                pcm = base64.b64decode(audio, validate=True)
+            except (binascii.Error, ValueError):
+                self._note("wire_shape_unknown")
+                return None
+            self._observe_pcm("wire", pcm, rate, channels)
         send_id = next(self._send_ids)
         reply_id = frame.get("reply_id")
         self._note("asgi_audio_send_started", send_id=send_id,
@@ -57,7 +92,7 @@ class VoiceSenderProbe:
     def snapshot(self) -> dict[str, Any]:
         return {"scope": "harness_only", "clock": "socket_monotonic_elapsed_ms",
                 "entry_count": self._total, "truncated": self._total > len(self._rows),
-                "events": [row.copy() for row in self._rows]}
+                "pcm_identity": self._pcm_identity(), "events": [row.copy() for row in self._rows]}
 
 
 class ObservedHarnessWebSocket:
@@ -87,7 +122,8 @@ def attribute_sender_timing(receipt: dict[str, Any]) -> dict[str, Any]:
     """Partition observed intra-reply sender gaps, not network/playout time.
 
     Source readiness is attributable only for a complete single reply whose
-    yielded and successfully written media durations reconcile exactly. On
+    yielded and successfully written media durations, format and PCM sequence
+    reconcile exactly. On
     incomplete or multi-reply receipts report only observed ASGI awaits.
     """
     from fractions import Fraction
@@ -148,6 +184,9 @@ def attribute_sender_timing(receipt: dict[str, Any]) -> dict[str, Any]:
     if (uncertain or pending or len(replies) != 1 or not source or not sends
             or total_source != total_wire):
         return {"source_attribution": "unreconciled_source", "replies": replies}
+
+    if receipt.get("pcm_identity") != "matched":
+        return {"source_attribution": "unverified_pcm_identity", "replies": replies}
 
     gaps = next(iter(replies.values()))["gaps"]
     ready_idx = 0

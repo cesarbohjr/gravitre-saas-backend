@@ -37,7 +37,7 @@ async def test_probe_brackets_actual_asgi_send_and_excludes_document_data() -> N
     await socket.accept()
     probe = VoiceSenderProbe(clock=lambda: now)
     wrapped = ObservedHarnessWebSocket(socket, probe)
-    probe.produced(byte_count=4800, sample_rate=24000)
+    probe.produced(pcm=b"ab" * 2400, sample_rate=24000)
     now += 0.025
     pending = asyncio.create_task(wrapped.send_text(frame))
     await started.wait()
@@ -67,7 +67,7 @@ async def test_cancelled_send_is_not_counted_as_asgi_return_and_trace_is_bounded
     probe = VoiceSenderProbe(limit=2)
     with pytest.raises(asyncio.CancelledError):
         await ObservedHarnessWebSocket(Unavailable(), probe).send_text(audio(reply_id=3, frames=1))
-    probe.produced(byte_count=42, sample_rate=24000)
+    probe.produced(pcm=b"ab" * 21, sample_rate=24000)
     snapshot = probe.snapshot()
     assert snapshot["truncated"] and snapshot["entry_count"] == 3
     assert [row["event"] for row in snapshot["events"]] == ["asgi_audio_send_started", "asgi_audio_send_aborted"]
@@ -98,7 +98,7 @@ async def test_sdk_serializer_preserves_reply_id_on_observed_transport() -> None
     ))
     output = transport.output()
     await output.send_message(reply_audio_mark(19))
-    probe.produced(byte_count=4800, sample_rate=24000)
+    probe.produced(pcm=b"ab" * 2400, sample_rate=24000)
     assert await output._write_frame(OutputAudioRawFrame(audio=b"ab" * 240, sample_rate=24000, num_channels=1))
     wire = json.loads(messages[-1]["text"])
     assert wire["reply_id"] == 19
@@ -115,12 +115,12 @@ def test_sender_timing_distinguishes_source_wait_from_asgi_await() -> None:
 
     now = 0.0
     probe = VoiceSenderProbe(clock=lambda: now)
-    probe.produced(byte_count=480, sample_rate=24000)
+    probe.produced(pcm=b"ab" * 240, sample_rate=24000)
     start = probe.start_send(audio(reply_id=1))
     now = 0.040
     probe.end_send(start, returned=True)
     now = 0.070
-    probe.produced(byte_count=480, sample_rate=24000)
+    probe.produced(pcm=b"ab" * 240, sample_rate=24000)
     now = 0.075
     start = probe.start_send(audio(reply_id=1))
     now = 0.077
@@ -138,3 +138,40 @@ def test_sender_timing_distinguishes_source_wait_from_asgi_await() -> None:
     assert multi["replies"][1]["gaps"] == multi["replies"][2]["gaps"] == []
     receipt["truncated"] = True
     assert attribute_sender_timing(receipt)["source_attribution"] == "incomplete_receipt"
+
+
+@pytest.mark.parametrize("source", [b"xy" * 240 + b"ab" * 240, b"ab" * 240 + b"zz" * 240])
+def test_equal_duration_reorder_or_substitution_does_not_attribute_source(source: bytes) -> None:
+    from tests.e2e.voice_sender_probe import attribute_sender_timing
+
+    probe = VoiceSenderProbe()
+    probe.produced(pcm=source, sample_rate=24000)
+    for pcm in (b"ab" * 240, b"xy" * 240):
+        wire = json.loads(audio(reply_id=3))
+        wire["pcm16_b64"] = base64.b64encode(pcm).decode()
+        send_id = probe.start_send(json.dumps(wire))
+        probe.end_send(send_id, returned=True)
+
+    receipt = probe.snapshot()
+    assert receipt["pcm_identity"] == "different_pcm"
+    timing = attribute_sender_timing(receipt)
+    assert timing["source_attribution"] == "unverified_pcm_identity"
+    assert timing["replies"][3]["gaps"] == []
+    assert len(timing["replies"][3]["asgi_await_ms"]) == 2
+    assert "digest" not in repr(receipt) and "pcm16_b64" not in repr(receipt)
+
+
+def test_one_source_chunk_can_reconcile_multiple_ordered_wire_packets() -> None:
+    from tests.e2e.voice_sender_probe import attribute_sender_timing
+
+    probe = VoiceSenderProbe()
+    probe.produced(pcm=b"ab" * 240 + b"xy" * 240, sample_rate=24000)
+    for pcm in (b"ab" * 240, b"xy" * 240):
+        wire = json.loads(audio(reply_id=3))
+        wire["pcm16_b64"] = base64.b64encode(pcm).decode()
+        send_id = probe.start_send(json.dumps(wire))
+        probe.end_send(send_id, returned=True)
+
+    receipt = probe.snapshot()
+    assert receipt["pcm_identity"] == "matched"
+    assert attribute_sender_timing(receipt)["source_attribution"] == "reconciled_single_reply"

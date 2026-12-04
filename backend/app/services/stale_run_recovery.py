@@ -167,9 +167,9 @@ def decide(run: dict[str, Any], steps: list[dict[str, Any]], *, now: datetime, t
 
 def _candidates(client: Any, cutoff: datetime) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    page = 0
+    last_id: str | None = None
     while True:
-        rows = (
+        query = (
             client.table("workflow_runs")
             .select(
                 "id,org_id,status,created_at,triggered_by,"
@@ -177,14 +177,16 @@ def _candidates(client: Any, cutoff: datetime) -> list[dict[str, Any]]:
             )
             .in_("status", ["running", "verifying"])
             .lt("created_at", cutoff.isoformat())
-            .order("created_at")
-            .range(page * _PAGE, page * _PAGE + _PAGE - 1)
-            .execute()
-        ).data or []
+        )
+        # Active rows can leave the result set between reads. An offset would
+        # then skip rows that slid into the preceding page.
+        if last_id is not None:
+            query = query.gt("id", last_id)
+        rows = query.order("id").limit(_PAGE).execute().data or []
         out.extend(rows)
         if len(rows) < _PAGE:
             return out
-        page += 1
+        last_id = str(rows[-1]["id"])
 
 
 def _apply(client: Any, decision: RecoveryDecision, now: datetime) -> bool:
@@ -246,14 +248,26 @@ def recover_stale_runs(
     threshold = timedelta(minutes=max(5, threshold_minutes))
     verifying_threshold = timedelta(minutes=max(threshold_minutes, verifying_threshold_minutes))
     decisions: list[RecoveryDecision] = []
+    scan_failures = 0
     for run in _candidates(client, now - threshold):
-        steps = (
-            client.table("workflow_steps")
-            .select("id,step_type,status,created_at,started_at,completed_at,input_snapshot,output_snapshot")
-            .eq("run_id", run["id"])
-            .execute()
-        ).data or []
-        decision = decide(run, steps, now=now, threshold=threshold, verifying_threshold=verifying_threshold)
+        try:
+            steps = (
+                client.table("workflow_steps")
+                .select("id,step_type,status,created_at,started_at,completed_at,input_snapshot,output_snapshot")
+                .eq("run_id", run["id"])
+                .execute()
+            ).data or []
+            decision = decide(run, steps, now=now, threshold=threshold, verifying_threshold=verifying_threshold)
+        except Exception as exc:  # noqa: BLE001
+            # Unread state is not evidence that no write was in flight.
+            # Leave this run untouched and keep working on independent runs.
+            scan_failures += 1
+            logger.warning(
+                "stale_run_recovery_scan_failed run_id=%s error_type=%s",
+                run.get("id"),
+                type(exc).__name__,
+            )
+            continue
         if decision:
             decisions.append(decision)
     applied = 0
@@ -270,6 +284,7 @@ def recover_stale_runs(
         "dry_run": dry_run,
         "candidates": len(decisions),
         "applied": applied,
+        "scan_failures": scan_failures,
         "by_outcome": summary,
         "runs": [d.as_dict() for d in decisions],
     }

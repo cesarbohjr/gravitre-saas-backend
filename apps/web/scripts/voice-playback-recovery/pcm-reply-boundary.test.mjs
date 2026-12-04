@@ -35,5 +35,5 @@ test("the actual socket handler supplies reply identity and the exact playback s
   const hook = readFileSync(new URL("../../hooks/use-voice-duplex-session.ts", import.meta.url), "utf8")
   assert.match(client, /decoder.decode\(msg.pcm16_b64, \{ replyId, sampleRate \}\)/)
   assert.match(hook, /decodePipecatPlaybackFrame\(pcmDecoderRef.current, msg\)/)
-  assert.match(hook, /enqueuePcm\(pcm, sampleRate\)/)
+  assert.match(hook, /enqueuePcm\(pcm, sampleRate, replyId\)/)
 })

@@ -133,7 +133,7 @@ class ToneTTS(TTSService):
         for offset in range(0, len(pcm), chunk):
             audio = pcm[offset : offset + chunk]
             if self._sender_probe is not None:
-                self._sender_probe.produced(byte_count=len(audio), sample_rate=rate)
+                self._sender_probe.produced(pcm=audio, sample_rate=rate)
             yield TTSAudioRawFrame(audio, rate, 1, context_id=context_id)
 
 

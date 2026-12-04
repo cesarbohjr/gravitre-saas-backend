@@ -52,6 +52,7 @@ import {
   collectRunSystems,
   lastCompletedStepSummary,
   runOutcomeHeadline,
+  runDetailRefreshInterval,
   refreshRunEvidence,
   runOutcomeProjectionKey,
 } from "@/lib/runs/run-outcome-display"
@@ -199,6 +200,9 @@ const statusVariants: Record<string, "success" | "error" | "warning" | "info"> =
   failed: "error",
   running: "info",
   verifying: "info",
+  queued: "info",
+  needs_approval: "warning",
+  flagged_for_review: "warning",
   pending: "warning",
   paused: "warning",
   cancelled: "error",
@@ -234,10 +238,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     `/api/runs/${id}`,
     fetcher,
     {
-      refreshInterval: (latest) => {
-        const status = String(latest?.run?.status ?? "").toLowerCase()
-        return ["running", "verifying", "paused", "awaiting_approval", "pending_approval"].includes(status) ? 2000 : 0
-      },
+      refreshInterval: (latest) => runDetailRefreshInterval(latest?.run?.status),
     },
   )
 

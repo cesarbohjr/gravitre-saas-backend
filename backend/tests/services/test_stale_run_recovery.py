@@ -98,7 +98,7 @@ class _Q:
         self.db, self.name, self.op, self.payload, self.f = db, name, "select", None, {}
 
     def __getattr__(self, attr):
-        if attr in ("select", "order", "range", "lt", "in_"):
+        if attr in ("select", "order", "range", "limit", "lt", "in_", "gt"):
             return lambda *a, **k: self
         raise AttributeError(attr)
 
@@ -135,6 +135,56 @@ class _DB:
 
     def table(self, name):
         return _Q(self, name)
+
+
+def test_candidate_scan_does_not_skip_rows_when_an_earlier_run_finishes():
+    db = _DB()
+    db.rows["workflow_runs"] = [_run(rid=rid) for rid in ("r1", "r2", "r3", "r4")]
+    pages_read = 0
+
+    class PagedQuery(_Q):
+        bounds = (0, 100)
+        after = None
+        order_field = "created_at"
+
+        def order(self, key):
+            self.order_field = key
+            return self
+
+        def range(self, first, last):
+            self.bounds = (first, last + 1)
+            return self
+
+        def limit(self, count):
+            self.bounds = (0, count)
+            return self
+
+        def gt(self, key, value):
+            assert key == "id"
+            self.after = value
+            return self
+
+        def execute(self):
+            nonlocal pages_read
+            pages_read += 1
+            items = super().execute().data
+            items.sort(key=lambda r: r[self.order_field])
+            if self.after is not None:
+                items = [r for r in items if r["id"] > self.after]
+            if pages_read == 1:
+                # A worker's terminal status removes r1 from the scan, after
+                # this page's snapshot but before the next network request.
+                db.rows["workflow_runs"][0]["status"] = "completed"
+            return SimpleNamespace(data=items[slice(*self.bounds)])
+
+    with (
+        patch.object(srr, "_PAGE", 2),
+        patch.object(db, "table", side_effect=lambda name: PagedQuery(db, name)),
+    ):
+        rows = srr._candidates(db, NOW - T)
+
+    assert [r["id"] for r in rows] == ["r1", "r2", "r3", "r4"]
+    assert pages_read == 3
 
 
 def test_dry_run_changes_nothing():
@@ -192,6 +242,35 @@ def test_run_finished_by_worker_meanwhile_is_not_overwritten():
         assert srr._apply(db, decision, NOW) is False
     assert db.rows["workflow_runs"][1]["status"] == "completed"
     audit.assert_not_called()
+
+
+def test_unreadable_steps_leave_that_run_untouched_but_do_not_block_other_runs():
+    db = _DB()
+
+    class FailingStepsQuery(_Q):
+        def execute(self):
+            if self.name == "workflow_steps" and self.f.get("run_id") == "r1":
+                raise TimeoutError("step query timed out")
+            return super().execute()
+
+    with (
+        patch.object(db, "table", side_effect=lambda name: FailingStepsQuery(db, name)),
+        patch("app.workflows.audit.write_audit_event") as audit,
+        patch("app.workflows.repository.mirror_legacy_run_to_contract"),
+        patch.object(srr.logger, "warning") as warning,
+    ):
+        outcome = srr.recover_stale_runs(db, dry_run=False, now=NOW)
+
+    assert outcome["scan_failures"] == 1
+    assert outcome["candidates"] == outcome["applied"] == 1
+    assert outcome["runs"][0]["run_id"] == "r2"
+    assert [r["status"] for r in db.rows["workflow_runs"]] == ["running", "failed"]
+    assert db.rows["workflow_steps"][0]["status"] == "running"
+    audit.assert_called_once()
+    assert audit.call_args.kwargs["resource_id"] == "r2"
+    warning.assert_called_once_with(
+        "stale_run_recovery_scan_failed run_id=%s error_type=%s", "r1", "TimeoutError"
+    )
 
 
 def test_scheduler_is_off_by_default():

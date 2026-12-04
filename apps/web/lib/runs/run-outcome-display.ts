@@ -3,6 +3,35 @@
  * Never invent a business result, system, or duration bar.
  */
 
+import type { RunStatus } from "@/types/api"
+
+// Keep this exhaustive: a newly introduced Core state must make its lifecycle
+// decision explicit rather than silently stopping pending evidence updates.
+const POLL_RUN_STATUS = {
+  pending: true,
+  pending_approval: true,
+  awaiting_approval: true,
+  approved: true,
+  running: true,
+  verifying: true,
+  paused: true,
+  completed: false,
+  partial_success: false,
+  flagged_for_review: false,
+  needs_approval: true,
+  queued: true,
+  verification_inconclusive: false,
+  failed: false,
+  cancelled: false,
+  rejected: false,
+} satisfies Record<RunStatus, boolean>
+
+export function runDetailRefreshInterval(status?: string | null): number {
+  const key = status?.trim().toLowerCase()
+  if (!key || !Object.hasOwn(POLL_RUN_STATUS, key)) return 0
+  return POLL_RUN_STATUS[key as RunStatus] ? 2000 : 0
+}
+
 export type RunOutcomeStepLike = {
   name?: string
   status?: string
