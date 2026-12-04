@@ -1,51 +1,40 @@
-name: Isolated adaptive PCM recovery comparison
+name: Joined Chromium PCM Core Front and Nexus
 on:
   push:
     branches: [experiment/voice-chromium-core-joined-20261204]
 permissions:
   contents: read
 env:
-  TESTED_SHA: ff11fdba555bf3e28249a64e2ddbf8ed9cc66b07
-  TESTED_TREE: 5dfb8a5e154d411c59858515b17207913414c0f3
+  TESTED_SHA: 3afd03a18d63b56bb132677b54e2417762d9673f
   APP_ENV: dev
+  GRAVITRE_REQUIRE_PG: "1"
+  GRAVITRE_PG_LOOPBACK: "1"
+  GRAVITRE_PCM_CORE_CHROMIUM: "1"
   VOICE_MATCHED_LIVE: "0"
   VOICE_BROWSER_LIVE_PROVIDER: "0"
   VOICE_BROWSER_LIVE_FLUX: "0"
   DEEPGRAM_API_KEY: ""
   ELEVENLABS_API_KEY: ""
   VOICE_BROWSER_ACCEPTANCE_KEY: ""
+  NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:65531
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture
   NEXT_TELEMETRY_DISABLED: "1"
+  NO_PROXY: localhost,127.0.0.1
+  PLAYWRIGHT_BASE_URL: http://localhost:3021
 jobs:
-  eight-scenario-playback:
+  joined-browser:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - { profile: clean, seed: 2 }
-        - { profile: burst, seed: 2 }
-        - { profile: burst, seed: 3 }
-    env:
-      TEST_PROFILE: ${{ matrix.profile }}
-      TEST_SEED: ${{ matrix.seed }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
-      - name: Verify exact source and create evidence directory
+      - name: Verify exact source
         run: |
-          set -euo pipefail
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "$TESTED_TREE"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "e772786a7fa9428a3b25ec20e64ff1aa4743988c"
           git checkout --detach "$TESTED_SHA"
-          evidence="$RUNNER_TEMP/voice-continuity-proof"
-          mkdir -p "$evidence"
-          git rev-parse HEAD > "$evidence/source-sha.txt"
-          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
-          printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$evidence/runner-image.txt"
-          : > "$evidence/stages.txt"
       - uses: pnpm/action-setup@v4
         with:
           version: 10.34.9
@@ -55,17 +44,54 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Verify continuity scoring contracts
-        run: node --test apps/web/scripts/voice-playback-continuity/standing-gate.test.mjs apps/web/scripts/voice-playback-continuity/startup-reserve.test.mjs apps/web/scripts/voice-playback-continuity/jitter-profile.test.mjs apps/web/scripts/voice-playback-continuity/adaptive-recovery.test.mjs
-      - name: Install locked Front test dependencies
+      - name: Record exact source and runner
         run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          mkdir -p "$evidence"
+          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
+          printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$evidence/runner-image.txt"
+          : > "$evidence/stages.txt"
+      - name: Resolve disposable PostgreSQL binaries
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          pg_bin() {
+            local dir
+            for dir in /usr/lib/postgresql/*/bin; do
+              if [[ -x "$dir/initdb" && -x "$dir/pg_ctl" && -x "$dir/postgres" && -x "$dir/psql" ]]; then
+                printf '%s\n' "$dir"
+              fi
+            done | sort -V | tail -1
+          }
+          pg="$(pg_bin)"
+          if [[ -z "$pg" ]]; then
+            echo postgres-install >> "$evidence/stages.txt"
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends postgresql
+            pg="$(pg_bin)"
+          fi
+          test -n "$pg"
+          echo "GRAVITRE_PG_BIN=$pg" >> "$GITHUB_ENV"
+          "$pg/postgres" --version > "$evidence/postgresql-version.txt"
+          echo postgres-ready >> "$evidence/stages.txt"
+      - name: Install the Python and Front test dependencies
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          echo python-install >> "$evidence/stages.txt"
+          python -m pip install --no-cache-dir -r backend/requirements-dev.txt -r backend/requirements-voice-reference.txt
+          echo node-install >> "$evidence/stages.txt"
           npm ci --ignore-scripts
           pnpm --dir apps/web install --frozen-lockfile --ignore-scripts
+          echo dependencies-ready >> "$evidence/stages.txt"
       - name: Start the locked Chromium build before testing
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          evidence="$RUNNER_TEMP/voice-continuity-proof"
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
           echo chromium-install >> "$evidence/stages.txt"
           npx --no-install playwright install chromium
           npx --no-install playwright --version > "$evidence/playwright-version.txt"
@@ -82,70 +108,35 @@ jobs:
             probe > "$evidence/chromium-version.txt"
           fi
           echo chromium-ready >> "$evidence/stages.txt"
-      - name: Run both unfiltered playback arms under the matched profile and seed
-        working-directory: apps/web
+      - name: Chromium microphone through one signed Core action
         run: |
           set -euo pipefail
-          evidence="$RUNNER_TEMP/voice-continuity-proof"
-          export VOICE_DUPLEX_SOURCE_SHA="$TESTED_SHA"
-          export PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/node_modules/@playwright/test"
-          unset SCENARIO_FILTER VOICE_COMPARISON_SEED
-          arms=(control adaptive)
-          [[ "$TEST_SEED" != 3 ]] || arms=(adaptive control)
-          for arm in "${arms[@]}"; do
-            args=()
-            [[ "$arm" != adaptive ]] || args=(--adaptive-recovery)
-            status=0
-            timeout 300s node scripts/voice-playback-continuity/run.mjs --quick --enforce --seed "$TEST_SEED" \
-              --jitter-profile "$TEST_PROFILE" "${args[@]}" --out "$evidence/$arm.json" 2>&1 | tee "$evidence/$arm.log" || status=$?
-            echo "$status" > "$evidence/$arm.exit"
-          done
-      - name: Validate paired cases and publish the measured trade-off
-        run: |
-          set -eu
-          cd "$RUNNER_TEMP/voice-continuity-proof"
-          sha256sum control.json adaptive.json > paired.sha256
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          mkdir -p "$evidence"
+          export GRAVITRE_VOICE_FRONT_EVIDENCE="$evidence/voice-front-dto.json"
+          export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$TESTED_SHA"
+          export GRAVITRE_VOICE_FRONT_EXPECTED_INGRESS="chromium_pcm"
+          echo journey-started >> "$evidence/stages.txt"
+          (cd backend && python -m pytest -q tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_chromium_session --junitxml="$evidence/core.xml")
+          sha256sum "$GRAVITRE_VOICE_FRONT_EVIDENCE" | cut -d " " -f1 > "$evidence/voice-front-dto.sha256"
+          (cd apps/web && pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit="$evidence/front.xml" __tests__/gravitre/voice-core-business-outcome-proof.test.tsx)
           python - <<'PY'
-          import itertools, json, math, os, statistics
-          from pathlib import Path
-          assert Path("source-and-tree.txt").read_text().splitlines() == [os.environ["TESTED_SHA"], os.environ["TESTED_TREE"]]
-          expected = set(itertools.product((1, 2), (44100, 48000), (False, True)))
-          profile, seed = os.environ["TEST_PROFILE"], int(os.environ["TEST_SEED"])
-          payload = {"profile": profile, "seed": seed, "source_sha": os.environ["TESTED_SHA"], "arms": {}}
-          packets = {}
-          for arm in ("control", "adaptive"):
-              data = json.loads(Path(arm + ".json").read_text())
-              status = int(Path(arm + ".exit").read_text())
-              assert data["sourceSha"] == os.environ["TESTED_SHA"] and data["enforced"] is True and data["synthetic"] is True
-              assert data["reserveCandidate"] is False and data["adaptiveRecovery"] is (arm == "adaptive") and data["jitterProfile"] == profile
-              assert len(data["results"]) == 8 and status == int(bool(data["violations"]))
-              cases, arrivals = {}, {}
-              for row in data["results"]:
-                  s, m = row["scenario"], row["metrics"]
-                  key = (s["pacing"], s["ctxRate"], s["oddSplit"])
-                  assert key not in cases and row["playerKind"] == "worklet"
-                  assert (s["impl"], s["seed"], s["jitterProfile"], s["jitterMaxMs"]) == ("after", seed, profile, 300)
-                  assert s["startupReserve"] is False and s["adaptiveRecovery"] is (arm == "adaptive")
-                  nums = [m["firstStartupMs"], m["secondStartupMs"], m["totals"]["gapMs"], m["residualMs"]]
-                  assert all(type(v) in (float,int) and math.isfinite(v) and v >= 0 for v in nums)
-                  why = [v["reason"] for v in data["violations"] if v.get("scenario") == s]
-                  cases[key] = {"key": key, "first_ms": nums[0], "second_ms": nums[1], "gap_ms": nums[2], "residue_ms": nums[3], "violations": why}
-                  arrivals[key] = [(x["reply"],x["byteLength"]) for x in row["arrivals"]]
-              assert cases.keys() == expected
-              packets[arm] = arrivals
-              payload["arms"][arm] = {"passed":sum(not v["violations"] for v in cases.values()),
-                  "median_first_ms":statistics.median(v["first_ms"] for v in cases.values()),
-                  "max_first_ms":max(v["first_ms"] for v in cases.values()),"cases":list(cases.values())}
-          assert packets["control"] == packets["adaptive"], "packet fixtures differ between the paired arms"
-          Path("matched-summary.json").write_text(json.dumps(payload, indent=2) + "\n")
-          print(json.dumps(payload["arms"], indent=2))
-          if payload["arms"]["adaptive"]["passed"] != 8:
-              raise SystemExit("Candidate failed the unchanged standing continuity gate")
+          import os, pathlib, json, xml.etree.ElementTree as ET
+          p = pathlib.Path(os.environ["GRAVITRE_VOICE_FRONT_EVIDENCE"])
+          d = json.loads(p.read_text())
+          assert d["sourceSha"] == os.environ["TESTED_SHA"] and d["voiceIngress"] == "chromium_pcm"
+          assert d["nexusAdmission"] == "rejected_no_governed_measurement"
+          for f, label in (("core.xml","voice_chromium_session"),("front.xml","same actual run")):
+              rows=list(ET.parse(p.with_name(f)).getroot().iter("testcase"))
+              assert len(rows)==1 and label in rows[0].attrib["name"]
+              assert all(rows[0].find(k) is None for k in ("failure","error","skipped"))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: voice-adaptive-${{ matrix.profile }}-${{ matrix.seed }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/voice-continuity-proof/
-          if-no-files-found: error
+          name: voice-chromium-joined-${{ env.TESTED_SHA }}
+          path: |
+            ${{ runner.temp }}/voice-chromium-joined/
+            test-results/**/error-context.md
+          if-no-files-found: warn
           retention-days: 14
