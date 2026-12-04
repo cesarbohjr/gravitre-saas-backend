@@ -53,6 +53,8 @@ import {
   lastCompletedStepSummary,
   runOutcomeHeadline,
   rollbackRunReceipt,
+  runApprovalReceipt,
+  compensationForContext,
   runDetailRefreshInterval,
   refreshRunEvidence,
   runOutcomeProjectionKey,
@@ -233,7 +235,11 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [isPausing, setIsPausing] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [isCompensating, setIsCompensating] = useState(false)
-  const [compensationSummary, setCompensationSummary] = useState<RunCompensationSummary | null>(null)
+  const [compensationReceipt, setCompensationReceipt] = useState<{
+    runId: string
+    environment: string
+    summary: RunCompensationSummary
+  } | null>(null)
   const [isResolvingApproval, setIsResolvingApproval] = useState(false)
   const [isResuming, setIsResuming] = useState(false)
 
@@ -267,6 +273,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     return normalizeRunDetail(data, id)
   }, [data, id])
 
+  const compensationSummary = compensationForContext(compensationReceipt, id, run.environment)
   const runErrorSummary = useMemo(() => summarizeStepError(run.errorMessage), [run.errorMessage])
 
   const canInterrupt =
@@ -456,20 +463,21 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleCompensate = async () => {
-    if (!isAdmin) {
+    if (!isAdmin || authLoading) {
       toast.error("Admin access required to run compensations")
       return
     }
     if (mutationLock.current) return
     mutationLock.current = true
     setIsCompensating(true)
+    setCompensationReceipt(null)
     try {
       const summary = await runsApi.compensate(id)
-      setCompensationSummary(summary)
+      setCompensationReceipt({ runId: id, environment: run.environment, summary })
       toast.success("Compensation run finished", {
-        description: `${summary.compensated} compensated · ${summary.failed} failed`,
+        description: `${summary.compensated} compensated · ${summary.failed} failed · ${summary.skipped} skipped`,
       })
-      await Promise.allSettled([mutate()])
+      await refreshRunEvidence(mutate, mutateBusinessOutcome)
     } catch (err) {
       toast.error("Compensation failed", {
         description: err instanceof Error ? err.message : "Please try again.",
@@ -489,8 +497,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     mutationLock.current = true
     setIsResolvingApproval(true)
     try {
-      await workflowsApi.resumeRun(id, { decision })
-      toast.success(decision === "approved" ? "Approval recorded — run resumed" : "Run rejected")
+      const result = await workflowsApi.resumeRun(id, { decision })
+      toast.success(runApprovalReceipt(decision, result.status))
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       toast.error("Could not resolve approval", {
@@ -521,10 +529,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
         })),
         resume: true,
       })
-      const resumed = ["running", "completed"].includes(result.status ?? "")
-      toast.success(
-        resumed ? "Batch decisions applied — run resumed" : "Batch decisions submitted",
-      )
+      toast.success(runApprovalReceipt("batch", result.status))
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       toast.error("Could not submit batch approval", {
@@ -545,13 +550,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     mutationLock.current = true
     setIsResolvingApproval(true)
     try {
-      if (decision === "approved") {
-        await approvalsApi.approve(id)
-        toast.success("Run approved")
-      } else {
-        await approvalsApi.reject(id)
-        toast.success("Run rejected")
-      }
+      const result = decision === "approved" ? await approvalsApi.approve(id) : await approvalsApi.reject(id)
+      toast.success(runApprovalReceipt(decision, result.status))
       await Promise.allSettled([mutate()])
     } catch (err) {
       toast.error("Approval action failed", {

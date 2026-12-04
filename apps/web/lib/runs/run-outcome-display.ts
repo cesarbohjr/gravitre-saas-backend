@@ -68,6 +68,42 @@ export function rollbackRunReceipt(originalRunId: string, response: { run_id?: u
   }
 }
 
+/** A recorded decision is not necessarily final approval or a completed execution. */
+export function runApprovalReceipt(decision: "approved" | "rejected" | "batch", reportedStatus?: string | null) {
+  const status = reportedStatus?.trim().toLowerCase()
+  if (decision === "rejected") {
+    return status === "cancelled" || status === "rejected" ? "Run rejected" : "Rejection submitted"
+  }
+  const prefix = decision === "batch" ? "Batch decisions submitted" : "Approval submitted"
+  switch (status) {
+    case "pending_approval":
+    case "awaiting_approval":
+    case "needs_approval":
+      return `${prefix}. This run still needs approval.`
+    case "queued":
+      return `${prefix}. This run is queued.`
+    case "running":
+      return `${prefix}. This run is executing.`
+    case "verifying":
+      return `${prefix}. Outcome verification is in progress.`
+    case "cancelled":
+    case "rejected":
+    case "failed":
+      return `${prefix}. Run status: ${status}.`
+    default:
+      return prefix
+  }
+}
+
+/** An in-memory compensation receipt never substitutes for another run or environment. */
+export function compensationForContext<T>(
+  receipt: { runId: string; environment: string; summary: T } | null,
+  runId: string,
+  environment: string,
+): T | null {
+  return receipt?.runId === runId && receipt.environment === environment ? receipt.summary : null
+}
+
 function trimText(value: unknown): string | null {
   if (typeof value !== "string") return null
   const next = value.trim()
