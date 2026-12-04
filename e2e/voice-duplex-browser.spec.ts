@@ -587,7 +587,14 @@ for (const mode of matchedModes) {
             oldReplyAudiblyStarted:true,nextReplyAudiblyStarted:true,
             cancelledReplyId:manifest.renderWitness.cancelledReplyId,
             ...(offline?{continuityGaps:0,falseCuts:0}:{})})
-        } catch(error) { results[arm].push({repeat,error:String(error)}) }
+        } catch(error) {
+          const diagnostic=await page.evaluate(()=>{
+            const h=window.__voiceDuplexHarness
+            return h && {sessionReady:h.sessionReady,lastError:h.lastError,
+              audibleBlocks:h.renderedAudibleBlocks?.(),interruptionEvents:h.interruptionEvents}
+          }).catch(()=>undefined)
+          results[arm].push({repeat,error:String(error),diagnostic})
+        }
         finally {
           await context.close()
           await writeFile(info.outputPath(arm+`-matched-${mode}.json`),JSON.stringify({...pins,

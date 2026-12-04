@@ -38,6 +38,8 @@ jobs:
           python-version: "3.12"
       - name: Install harness and browser
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
           python -m pip install --no-cache-dir -r backend/requirements-dev.txt -r backend/requirements-voice-reference.txt
           npm ci --ignore-scripts
           pnpm --dir apps/web install --frozen-lockfile

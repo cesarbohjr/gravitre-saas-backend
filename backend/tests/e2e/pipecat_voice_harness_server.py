@@ -77,6 +77,7 @@ LIVE_REPLY = ASSISTANT_REPLY + " We can review the current account priorities an
 LIVE_MODE = os.getenv("VOICE_BROWSER_LIVE_PROVIDER") == "1"
 LIVE_FLUX = os.getenv("VOICE_BROWSER_LIVE_FLUX") == "1"
 MATCHED_OFFLINE = os.getenv("VOICE_MATCHED_OFFLINE") == "1"
+OFFLINE_OLD = "matched offline old reply"
 OFFLINE_NEXT = "matched offline next reply"
 # 16 kHz mono int16: 32000 bytes per second of captured audio.
 START_AFTER_BYTES = 8_000
@@ -164,7 +165,7 @@ class ToneTTS(TTSService):
         await self.stop_ttfb_metrics()
         chunk = rate // 10 * 2
         for offset in range(0, len(pcm), chunk):
-            if self.recovery_fault:
+            if self.recovery_fault or (MATCHED_OFFLINE and offset):
                 await asyncio.sleep(0.08)
             yield TTSAudioRawFrame(pcm[offset : offset + chunk], rate, 1, context_id=context_id)
 
@@ -188,8 +189,8 @@ class ScriptedIntelligence:
         )
         query = str(kwargs.get("query") or "").lower()
         reply = RECOVERY_REPLY if LIVE_MODE and RECOVERY_QUERY in query else (LIVE_REPLY if LIVE_MODE else ASSISTANT_REPLY)
-        if MATCHED_OFFLINE and OFFLINE_NEXT in query:
-            reply = OFFLINE_NEXT + "."
+        if MATCHED_OFFLINE:
+            reply = (OFFLINE_NEXT if OFFLINE_NEXT in query else OFFLINE_OLD) + "."
         for word in reply.split(" "):
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": word + " "})
         yield AssistantStreamComplete(
