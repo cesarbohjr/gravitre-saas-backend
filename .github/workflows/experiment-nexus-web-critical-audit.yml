@@ -1,4 +1,4 @@
-name: Nexus web critical dependency acceptance
+name: Nexus isolated production dependency comparison
 on:
   push:
     branches: [experiment/nexus-web-critical-audit-20261203]
@@ -15,34 +15,63 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 10.34.9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: apps/web/pnpm-lock.yaml
-      - name: Verify exact reviewed source before installing
+      - name: Verify reviewed source and prepare both lockfiles
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "85faf55d4b92dedf4f95a8678a17fc7617bc829c"
-          git checkout --detach "85faf55d4b92dedf4f95a8678a17fc7617bc829c"
-          test "$(git rev-parse HEAD^{tree})" = "4adffb361c4d9afe8acea88c201db62c8b1e0473"
-          mkdir -p "$RUNNER_TEMP/nexus-audit"
-          git rev-parse HEAD > "$RUNNER_TEMP/nexus-audit/source-sha.txt"
-          sha256sum apps/web/package.json apps/web/pnpm-lock.yaml > "$RUNNER_TEMP/nexus-audit/input-sha256.txt"
-          { node --version; pnpm --version; } > "$RUNNER_TEMP/nexus-audit/tool-versions.txt"
-      - name: Frozen install and strict critical gate
+          test "$(git rev-parse HEAD^2)" = "3bf4b928a7dce791b49ea91c4d81b3a9c2235de7"
+          test "$(git rev-parse '3bf4b928a7dce791b49ea91c4d81b3a9c2235de7^{tree}')" = "4ff0ba67357524ac22ba0a1cd848602e51f76228"
+          evidence="$RUNNER_TEMP/nexus-audit"
+          mkdir -p "$evidence/baseline"
+          for f in package.json pnpm-lock.yaml; do
+            git show "85faf55d4b92dedf4f95a8678a17fc7617bc829c:apps/web/$f" > "$evidence/baseline/$f"
+          done
+          git checkout --detach "3bf4b928a7dce791b49ea91c4d81b3a9c2235de7"
+          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
+          sha256sum apps/web/package.json apps/web/pnpm-lock.yaml "$evidence/baseline/"* > "$evidence/input-sha256.txt"
+          { node --version; pnpm --version; } > "$evidence/tool-versions.txt"
+      - name: Frozen candidate install and critical dependency gate
         working-directory: apps/web
         run: |
           set -euo pipefail
-          pnpm install --frozen-lockfile 2>&1 | tee "$RUNNER_TEMP/nexus-audit/frozen-install.log"
+          pnpm install --frozen-lockfile --ignore-scripts 2>&1 | tee "$RUNNER_TEMP/nexus-audit/frozen-install.log"
           git diff --exit-code HEAD -- package.json pnpm-lock.yaml
-          pnpm audit --audit-level=critical --json > "$RUNNER_TEMP/nexus-audit/audit.json"
-          node -e 'const fs=require("fs"),a=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(a.metadata?.vulnerabilities?.critical!==0)process.exit(1); console.log(JSON.stringify(a.metadata.vulnerabilities));' "$RUNNER_TEMP/nexus-audit/audit.json" | tee "$RUNNER_TEMP/nexus-audit/summary.json"
+          pnpm audit --audit-level=critical --json > "$RUNNER_TEMP/nexus-audit/critical-audit.json"
+      - name: Verify the paired production audit
+        working-directory: apps/web
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/nexus-audit"
+          rc=0
+          (cd "$evidence/baseline" && pnpm audit --prod --audit-level=high --json) >"$evidence/baseline.json" || rc=$?
+          test "$rc" -eq 1
+          rc=0
+          pnpm audit --prod --audit-level=high --json >"$evidence/candidate.json" || rc=$?
+          test "$rc" -eq 1
+          python - "$evidence" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          def read(name):
+              data = json.loads((p / name).read_text())
+              return ({a["github_advisory_id"] for a in data["advisories"].values() if a["severity"] == "high"},
+                      data["metadata"]["vulnerabilities"])
+          a, ac = read("baseline.json")
+          b, bc = read("candidate.json")
+          result = {"baseline": ac, "candidate": bc, "removed": sorted(a - b), "added": sorted(b - a)}
+          (p / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
+          print(result)
+          assert ac["critical"] == bc["critical"] == 0
+          assert "GHSA-mrwp-f3q8-3g9p" in a - b and not b - a
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nexus-web-critical-85faf55d4b92dedf4f95a8678a17fc7617bc829c
+          name: nexus-paired-production-audit-3bf4b928a7dce791b49ea91c4d81b3a9c2235de7
           path: ${{ runner.temp }}/nexus-audit/
           if-no-files-found: error
           retention-days: 14
