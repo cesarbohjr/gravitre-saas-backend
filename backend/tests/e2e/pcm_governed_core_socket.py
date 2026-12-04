@@ -125,6 +125,31 @@ def _require_one_joined_chromium_pass(report):
     )
 
 
+def _validate_joined_render_receipt(receipt):
+    """Check the bounded stage summary without exposing raw browser PCM."""
+    assert isinstance(receipt, dict) and set(receipt) == {"sampleRate", "stages"}
+    rate, stages = receipt["sampleRate"], receipt["stages"]
+    assert type(rate) is int and 16000 <= rate <= 96000, "invalid render sample rate"
+    assert isinstance(stages, list) and len(stages) == 3, "missing render stage"
+    previous_reply, previous_frame = -1, -1
+    total_blocks = 0
+    for i, row in enumerate(stages):
+        assert isinstance(row, dict) and set(row) == {
+            "stage", "wireReplyId", "blocks", "firstFrame", "lastFrame",
+        }, "unexpected receipt fields"
+        assert all(type(value) is int for value in row.values()), "noninteger render field"
+        assert row["stage"] == i
+        reply, blocks, first, last = (row[k] for k in ("wireReplyId", "blocks", "firstFrame", "lastFrame"))
+        assert previous_reply < reply <= 2**53 - 1, "stale or unsafe wire reply identity"
+        assert previous_frame < first <= last <= 100 * rate, "unordered render window"
+        assert 3 <= blocks <= 12000 and last - first >= (blocks - 1) * 128, "insufficient render blocks"
+        assert (last - first) % 128 == 0, "misaligned render frames"
+        total_blocks += blocks
+        previous_reply, previous_frame = reply, last
+    assert total_blocks <= 12000, "render blocks exceed witness capacity"
+    return receipt
+
+
 def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, current_state,
                         approved_revision, invoke_core, write_count, browser=False):
     """Keep one production Pipecat session; never inject an approval ContextVar."""
@@ -268,7 +293,9 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                            "PLAYWRIGHT_REUSE_SERVER": "0"}
                     with tempfile.TemporaryDirectory(prefix="gravitre-joined-browser-") as directory:
                         report_path = Path(directory) / "result.json"
+                        marker_path = Path(directory) / "render-markers.json"
                         env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(report_path)
+                        env["GRAVITRE_JOINED_RENDER_MARKERS"] = str(marker_path)
                         completed = subprocess.run(
                             ["npx", "--no-install", "playwright", "test", "--config", "playwright.voice.config.ts",
                              "--grep", "joined Chromium PCM approval", "--reporter", "json", "--retries=0"],
@@ -278,7 +305,21 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                         assert completed.returncode == 0, completed.stdout[-18000:]
                         assert report_path.is_file(), "missing joined Chromium JSON report"
                         _require_one_joined_chromium_pass(json.loads(report_path.read_text(encoding="utf-8")))
+                        assert marker_path.is_file() and marker_path.stat().st_size <= 2048, (
+                            "missing or oversized joined render marker receipt"
+                        )
+                        render_receipt = _validate_joined_render_receipt(json.loads(marker_path.read_text(encoding="utf-8")))
                     assert stt.turns == 3 and write_count() == 1
+                    front_evidence = os.getenv("GRAVITRE_VOICE_FRONT_EVIDENCE")
+                    if front_evidence:
+                        source_sha = os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"]
+                        assert len(source_sha) == 40 and all(c in "0123456789abcdef" for c in source_sha)
+                        path = Path(front_evidence).with_name("joined-render-markers.json")
+                        path.write_text(json.dumps({
+                            "schema": "gravitre.joined-pcm-render.v1",
+                            "sourceSha": source_sha,
+                            **render_receipt,
+                        }, sort_keys=True) + "\\n", encoding="utf-8")
                 else:
                     asyncio.run(call(port))
             finally:

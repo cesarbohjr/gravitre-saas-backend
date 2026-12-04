@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises"
 import { test, expect } from "@playwright/test"
 
 test.describe("Voice duplex browser pipeline", () => {
@@ -773,6 +774,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       const raw = await harness.getAttribute("data-latest-audio-reply")
       return raw === null ? Number.NaN : Number(raw)
     }
+    const replyIds: number[] = []
     for (const [i, label] of ["Superseded QA", "Joined QA", "Received for independent verification"].entries()) {
       const before = await audible()
       const beforeReply = await latestReply()
@@ -784,6 +786,10 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       await expect(harness).toHaveAttribute("data-stale-audio-frames", "0")
       await expect.poll(audible).toBeGreaterThan(before)
       await expect(harness).toHaveAttribute("data-presence", "listening", { timeout: 20_000 })
+      const replyId = await latestReply()
+      expect(Number.isSafeInteger(replyId)).toBe(true)
+      expect(replyId).toBeGreaterThan(replyIds.at(-1) ?? -1)
+      replyIds.push(replyId)
       const commits = Number(i === 2)
       expect(await status()).toEqual({ sessions: 1, turns: i + 1, handoffs: commits, writes: commits })
     }
@@ -797,10 +803,17 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     })
     const stages = joinedRenderEvidence(manifest.renderWitness)
     // Attach bounded numeric evidence only, never PCM or conversation data.
+    const receipt = JSON.stringify({
+      sampleRate: manifest.renderWitness.sampleRate,
+      stages: stages.map((stage, i) => ({ ...stage, wireReplyId: replyIds[i] })),
+    })
     await test.info().attach("joined-post-duck-approval-markers", {
-      body: JSON.stringify({ sampleRate: manifest.renderWitness.sampleRate, stages }),
+      body: receipt,
       contentType: "application/json",
     })
+    const receiptPath = process.env.GRAVITRE_JOINED_RENDER_MARKERS
+    if (!receiptPath) throw new Error("Joined render receipt destination is missing")
+    await writeFile(receiptPath, receipt, { encoding: "utf8", flag: "wx" })
     await toggle.click()
     await expect(harness).toHaveAttribute("data-active", "false")
   } finally {
