@@ -17,8 +17,10 @@ provider readback certification.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -515,8 +517,6 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
             assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
         if decision == "approve_reserved_pcm_play":
-            import asyncio
-            import time
             import jwt
 
             from app.config import Settings
@@ -592,10 +592,40 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             assert pg.value("SELECT environment_id FROM public.workflow_runs") == reserved_env
             assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
             output = os.getenv("GRAVITRE_PLAY_PCM_EVIDENCE")
-            if output:
-                import json
-                from pathlib import Path
+            from fastapi import FastAPI
+            from httpx import ASGITransport, AsyncClient
+            from app.auth import dependencies as voice_auth_deps
+            from app.config import get_settings as voice_outcome_settings
+            from app.routers import business_outcomes as voice_outcomes
 
+            front_api = FastAPI()
+            front_api.include_router(voice_outcomes.router)
+            front_api.dependency_overrides.update({
+                voice_auth_deps.get_current_user: lambda: member[0],
+                voice_auth_deps.get_org_context: lambda: ORG,
+                voice_auth_deps.get_environment_context: lambda: "synthetic",
+                voice_outcome_settings: lambda: settings,
+            })
+            with monkeypatch.context() as voice_projection:
+                voice_projection.setattr(voice_outcomes, "get_supabase_client", lambda _: client)
+                async with AsyncClient(transport=ASGITransport(app=front_api), base_url="http://fixture.invalid") as front:
+                    outcome_path = f"/api/business-outcomes/{run_id}"
+                    response = await front.get(outcome_path)
+                    assert response.status_code == 200, response.text
+                    dto = response.json()["businessOutcome"]
+                    assert dto["id"] == dto["runId"] == run_id
+                    assert dto["status"] == dto["sections"]["approval"]["status"] == "pending_approval"
+                    assert (dto["sections"].get("verification") or {}).get("verified") is not True
+                    voice_projection.setitem(front_api.dependency_overrides,
+                                             voice_auth_deps.get_environment_context, lambda: "other")
+                    assert (await front.get(outcome_path)).status_code == 404
+                    voice_projection.setitem(front_api.dependency_overrides,
+                                             voice_auth_deps.get_environment_context, lambda: "synthetic")
+                    voice_projection.setitem(front_api.dependency_overrides, voice_auth_deps.get_org_context,
+                                             lambda: "99999999-9999-9999-9999-999999999999")
+                    assert (await front.get(outcome_path)).status_code == 404
+
+            if output:
                 Path(output).write_text(json.dumps({
                     "schema": "gravitre.voice-play-pending.v1",
                     "sourceSha": os.environ["GRAVITRE_JOINED_SOURCE_SHA"],
@@ -605,7 +635,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                     "voiceAuth": voice_auth,
                     "status": "pending_approval", "approvalVotes": 0, "pendingSteps": 1,
                     "pendingRuns": 1, "playReservations": 1, "businessOutcome": "NOT_MEASURED",
-                    "exactEnvironmentConfirmed": True,
+                    "exactEnvironmentConfirmed": True, "pendingOutcome": dto,
                 }, sort_keys=True) + "\n", encoding="utf-8")
         first = await submit()
         result = first["canonicalPlayResult"]

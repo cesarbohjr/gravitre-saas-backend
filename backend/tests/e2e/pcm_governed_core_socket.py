@@ -429,7 +429,9 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                         assert write_count() == 1
                     front_evidence = os.getenv("GRAVITRE_PLAY_PCM_EVIDENCE" if play else "GRAVITRE_VOICE_FRONT_EVIDENCE")
                     if front_evidence:
-                        source_sha = os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"]
+                        source_sha = os.environ[
+                            "GRAVITRE_JOINED_SOURCE_SHA" if play else "GRAVITRE_VOICE_FRONT_SOURCE_SHA"
+                        ]
                         assert len(source_sha) == 40 and all(c in "0123456789abcdef" for c in source_sha)
                         path = Path(front_evidence).with_name(
                             "joined-play-render-markers.json" if play else "joined-render-markers.json",
