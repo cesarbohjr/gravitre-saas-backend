@@ -176,7 +176,7 @@ export class StreamingResampler {
  */
 export class PcmPlayoutQueue {
   /**
-   * @param {{ sampleRate: number, initialLeadS?: number, maxLeadS?: number, leadStepS?: number, sameReplyGapS?: number, acceptanceStartupReserve?: boolean, fadeS?: number, flushFadeS?: number }} options
+   * @param {{ sampleRate: number, initialLeadS?: number, maxLeadS?: number, leadStepS?: number, sameReplyGapS?: number, acceptanceStartupReserve?: boolean, acceptanceAdaptiveRecovery?: boolean, fadeS?: number, flushFadeS?: number }} options
    */
   constructor(options) {
     const rate = options.sampleRate
@@ -193,6 +193,12 @@ export class PcmPlayoutQueue {
     this.startupReserve = options.acceptanceStartupReserve === true ? Math.round(.18 * rate) : 0
     this.startupDeadline = Math.round(.3 * rate)
     this.awaitingFirstStart = true
+    // Hold the existing fixed recovery timer when too little audio has
+    // arrived. When a burst refills the queue, use actual playable frames.
+    this.adaptiveRecovery = options.acceptanceAdaptiveRecovery === true
+    this.recoveryMin = Math.round(.02 * rate)
+    this.recoveryReserve = Math.round(.12 * rate)
+    this.recoveringSameReply = false
     /** @type {Float32Array[]} */
     this.chunks = []
     this.readOffset = 0
@@ -239,6 +245,7 @@ export class PcmPlayoutQueue {
         this.underruns += 1
         this.lead = Math.min(this.maxLead, this.lead + this.leadStep)
       }
+      this.recoveringSameReply = continuedReply
       this.state = "priming"
       this.primeStart = nowFrame
     }
@@ -259,6 +266,7 @@ export class PcmPlayoutQueue {
     this.buffered = 0
     this.state = "idle"
     this.awaitingFirstStart = true
+    this.recoveringSameReply = false
     this.lead = this.initialLead
     this.lastPushFrame = -Infinity
     this.starvedAtFrame = null
@@ -323,9 +331,12 @@ export class PcmPlayoutQueue {
         }
       }
       const primeAge = nowFrame + i - this.primeStart
-      if (this.state === "priming" && primeAge >= this.lead &&
+      const canActuallyResume = this.adaptiveRecovery && this.recoveringSameReply &&
+        primeAge >= this.recoveryMin && this.buffered >= this.recoveryReserve
+      if (this.state === "priming" && (primeAge >= this.lead || canActuallyResume) &&
           (!this.awaitingFirstStart || this.buffered >= this.startupReserve || primeAge >= this.startupDeadline)) {
         this.awaitingFirstStart = false
+        this.recoveringSameReply = false
         this.state = "playing"
         started = true
       }

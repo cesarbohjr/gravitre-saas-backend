@@ -2,7 +2,7 @@
 // user-onset-to-audible-stop 300 ms p95 acceptance measurement.
 const scenarioFields = [
   "impl", "ctxRate", "seed", "oddSplit", "pacing", "replyS", "flushAtS",
-  "secondReplyDelayS", "secondReplyS", "jitterMaxMs", "jitterProfile", "startupReserve",
+  "secondReplyDelayS", "secondReplyS", "jitterMaxMs", "jitterProfile", "startupReserve", "adaptiveRecovery",
 ]
 const scenarioKey = (scenario) => JSON.stringify(scenarioFields.map((k) => scenario[k]))
 

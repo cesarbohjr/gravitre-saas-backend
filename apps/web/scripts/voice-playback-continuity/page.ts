@@ -21,6 +21,7 @@ export type Scenario = {
   seed: number
   oddSplit: boolean
   startupReserve?: boolean
+  adaptiveRecovery?: boolean
   jitterProfile?: "clean" | "uniform" | "burst"
   replyS: number
   flushAtS: number
@@ -135,8 +136,8 @@ function beforePlayer(ctx: AudioContext, dest: AudioNode): Player {
   }
 }
 
-async function afterPlayer(ctx: AudioContext, dest: AudioNode, reserve?: boolean): Promise<Player & { kind: string }> {
-  const player = await createVoicePcmPlayer(ctx, { destination: dest, ...(reserve ? { acceptanceStartupReserve: true } : {}) })
+async function afterPlayer(ctx: AudioContext, dest: AudioNode, reserve?: boolean, adaptive?: boolean): Promise<Player & { kind: string }> {
+  const player = await createVoicePcmPlayer(ctx, { destination: dest, ...(reserve ? { acceptanceStartupReserve: true } : {}), ...(adaptive ? { acceptanceAdaptiveRecovery: true } : {}) })
   const decoder = createPcm16StreamDecoder()
   return {
     kind: player.kind,
@@ -168,7 +169,7 @@ export async function runScenario(sc: Scenario) {
       if (e.data.done) resolve()
     }
   })
-  const player = sc.impl === "before" ? beforePlayer(ctx, bus) : await afterPlayer(ctx, bus, sc.startupReserve)
+  const player = sc.impl === "before" ? beforePlayer(ctx, bus) : await afterPlayer(ctx, bus, sc.startupReserve, sc.adaptiveRecovery)
   const rand = rng(sc.seed)
   const t0 = performance.now()
 

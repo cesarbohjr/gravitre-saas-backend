@@ -43,6 +43,8 @@ export type AcousticTimingEvent = {
 export type VoicePcmPlayerOptions = {
   /** Synthetic continuity fixture only. Omitted by product surfaces. */
   acceptanceStartupReserve?: true
+  /** Synthetic continuity fixture only. Omitted by product surfaces. */
+  acceptanceAdaptiveRecovery?: true
   /** Where audio goes; defaults to ctx.destination. */
   destination?: AudioNode
   /**
@@ -122,7 +124,8 @@ export function createWorkletPcmPlayer(
     numberOfInputs: 0,
     numberOfOutputs: 1,
     outputChannelCount: [1],
-    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, acceptanceStartupReserve: options.acceptanceStartupReserve === true },
+    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, acceptanceStartupReserve: options.acceptanceStartupReserve === true,
+      acceptanceAdaptiveRecovery: options.acceptanceAdaptiveRecovery === true },
   })
   // Overlap ducking sits after the player, so it lowers what is already queued.
   const duck = createDuckControl(ctx, options.destination ?? ctx.destination, options.acceptanceOutputTap)

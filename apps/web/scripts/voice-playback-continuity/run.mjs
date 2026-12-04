@@ -31,6 +31,8 @@ const quick = args.includes("--quick")
 const enforce = args.includes("--enforce")
 const { jitterProfile, seeds } = pairedMatrixOptions(args, { quick, enforce })
 const reserveCandidate = args.includes("--reserve-candidate")
+const adaptiveRecovery = args.includes("--adaptive-recovery")
+if (adaptiveRecovery && (!enforce || reserveCandidate)) throw new Error("Adaptive recovery requires isolated unchanged standing gate")
 if (reserveCandidate && !enforce) throw new Error("The reserve candidate requires the unchanged standing gate")
 if (args.includes("--compare-policies") || process.env.VOICE_COMPARISON_SEED !== undefined) {
   throw new Error("Buffer-policy comparison is a separate Voice acceptance gate")
@@ -98,7 +100,7 @@ for (const pacing of [2, 1])
     for (const oddSplit of [false, true])
       for (const seed of seeds)
         for (const impl of enforce ? ["after"] : ["before", "after"])
-          matrix.push({ impl, ctxRate, seed, oddSplit, pacing, jitterProfile, startupReserve: reserveCandidate, replyS: 6, flushAtS: 3.2, secondReplyDelayS: 0.4, secondReplyS: 2.5, jitterMaxMs: 300 })
+          matrix.push({ impl, ctxRate, seed, oddSplit, pacing, jitterProfile, startupReserve: reserveCandidate, adaptiveRecovery, replyS: 6, flushAtS: 3.2, secondReplyDelayS: 0.4, secondReplyS: 2.5, jitterMaxMs: 300 })
 
 const results = []
 const label = (sc) => `${sc.impl} x${sc.pacing} ${sc.ctxRate} ${sc.oddSplit ? "odd" : "even"} seed=${sc.seed}`
@@ -118,7 +120,7 @@ await browser.close()
 server.close()
 const violations = enforce ? continuityViolations(results, matrix) : []
 if (outPath) await writeFile(outPath, JSON.stringify({
-  synthetic: true, enforced: enforce, reserveCandidate, jitterProfile, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null,
+  synthetic: true, enforced: enforce, reserveCandidate, adaptiveRecovery, jitterProfile, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null,
   violations, generatedAt: new Date().toISOString(), results,
 }, null, 2))
 if (violations.length) {
