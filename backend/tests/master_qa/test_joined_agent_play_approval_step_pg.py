@@ -43,7 +43,7 @@ pytestmark = requires_pg
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision,agent_handoff", [
     (decision, False) for decision in (
-        "approve", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
+        "approve", "approve_reserved", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
         "cancel_before_dispatch", "cancel_write_before_dispatch",
         "revoke_before_dispatch", "cancel_during_finalize", "terminal_persistence_failure",
     )
@@ -58,6 +58,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     from app.services.tool_types import NormalizedResult
     from app.services.connector_resource_resolver import ResourceResolution
 
+    reserved = decision in {"approve_reserved", "reject_reserved_without_policy"}
     workflow_id = "22222222-2222-4222-8222-222222222222"
     # Start from the actual goal-to-canvas compiler, not a hand-written
     # workflow definition. The established approval/runtime and canonical
@@ -112,6 +113,18 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         domain_adaptive_learning_enabled=False,
     )
     client = PgRepositoryClient(pg)
+    if reserved:
+        from uuid import uuid4
+
+        settings.app_env = "test"
+        settings.disable_connectors = True
+        reserved_env = str(uuid4())
+        pg.psql("CREATE TABLE public.environments(id uuid PRIMARY KEY, org_id uuid NOT NULL, name text NOT NULL,"
+                " is_active boolean NOT NULL); ALTER TABLE public.workflow_runs ADD COLUMN environment_id uuid "
+                "REFERENCES public.environments(id) ON DELETE SET NULL;")
+        client.table("environments").insert({
+            "id": reserved_env, "org_id": ORG, "name": "synthetic", "is_active": True,
+        }).execute()
     captured_write = set()
     if approve_write and agent_handoff:
         # Observe the real step-scoped key. No execution or authorization
@@ -268,16 +281,16 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     # Use actual repository functions without replacing their write logic.
     monkeypatch.setattr(workflows, "create_execute_run", repository.create_execute_run)
     monkeypatch.setattr(workflows, "create_step", repository.create_step)
-    production_execute = workflows.execute_workflow
+    production_execute = workflows._execute_workflow if reserved else workflows.execute_workflow
 
-    async def initial_execute(body, *, current_user, org_id, environment_name, settings):
+    async def initial_execute(body, *, current_user, org_id, environment_name, settings, **kwargs):
         nonlocal run_id, play_parameters
         assert count_after_agent("workflow_runs") == "0"
         assert org_id == ORG and str(body.workflow_id) == workflow_id
         assert body.play_key == "customer-rescue"
         result = await production_execute(
             body, current_user=current_user, org_id=org_id,
-            environment_name=environment_name, settings=settings)
+            environment_name=environment_name, settings=settings, **kwargs)
         run_id = result["run_id"]
         play_parameters = repository.get_run_with_steps(client, ORG, run_id,
                                                          "synthetic")["parameters"]
@@ -285,7 +298,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         return result
 
     # Thin inspection wrapper, not an execution stub.
-    monkeypatch.setattr(workflows, "execute_workflow", initial_execute)
+    monkeypatch.setattr(workflows, "_execute_workflow" if reserved else "execute_workflow", initial_execute)
     # Exercise the real upstream governed opportunity handoff, not a
     # manually assembled Play request. Evidence discovery alone is adapted;
     # confirmation, candidate selection, dispatch and attribution are real.
@@ -435,6 +448,101 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         assert pg.value("SELECT count(*) FROM public.core_governed_decision_links") == "0"
 
     web_evidence = os.environ.get("GRAVITRE_JOINED_WEB_EVIDENCE") if approve_write and agent_handoff else None
+    if reserved:
+        from app.services import offline_play_submission as offline
+        from app.services.governed_opportunity_handoff import submit_confirmed_opportunity
+        from app.services.workflow_approval_scope import scope_from_run_parameters
+
+        submission = offline.OfflinePlaySubmission(
+            uuid4(), UUID(reserved_env), uuid4(), UUID(workflow_id), ORG, member[0]["user_id"], member[2],
+        )
+
+        def assess_current(*, user, org_id, environment_name, settings):
+            return preview(goals.CrossSourceOpportunityRequest(crmRunId=crm_id, analyticsRunId=analytics_id),
+                           _user=user, org_id=org_id, environment_name=environment_name, settings=settings)
+
+        async def submit(scope=submission, confirmed=True):
+            return await submit_confirmed_opportunity(
+                opportunity_id=opportunity_id, confirmed_submission=confirmed, agent_job_id=None,
+                member=member, environment_name="synthetic", settings=settings, assess_current=assess_current,
+                offline_submission=scope,
+            )
+
+        with pytest.raises(HTTPException) as denied:
+            await submit(confirmed=False)
+        assert denied.value.status_code == 409
+        with monkeypatch.context() as disabled:
+            disabled.setattr(settings, "app_env", "production")
+            with pytest.raises(HTTPException) as denied:
+                await submit()
+        assert denied.value.status_code == 409
+        with monkeypatch.context() as disabled:
+            disabled.setattr(settings, "disable_connectors", False)
+            with pytest.raises(HTTPException) as denied:
+                await submit()
+        assert denied.value.status_code == 409
+        from dataclasses import replace
+        with pytest.raises(HTTPException) as denied:
+            await submit(replace(submission, role="member"))
+        assert denied.value.status_code == 409
+        with pytest.raises(HTTPException) as denied:
+            await submit(replace(submission, environment_id=uuid4()))
+        assert denied.value.status_code == 409
+        assert pg.value("SELECT count(*) FROM public.play_runs") == "0"
+        if decision == "reject_reserved_without_policy":
+            monkeypatch.setattr("app.services.org_approval_rules.required_approvals_for_definition", lambda *_: 0)
+            with pytest.raises(HTTPException) as denied:
+                await submit()
+            assert denied.value.status_code == 409
+            with pytest.raises(HTTPException) as denied:
+                await submit()
+            assert denied.value.status_code == 409
+            assert pg.value("SELECT count(*) FROM public.workflow_runs") == "0"
+            assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+            assert pg.value("SELECT status FROM public.play_runs") == "pending"
+            return
+
+        first = await submit()
+        result = first["canonicalPlayResult"]
+        assert first["approvalGrantedByIntelligence"] is False
+        assert first["businessOutcome"] == "NOT_MEASURED"
+        assert result["status"] == "awaiting_approval"
+        assert result["playRunId"] == str(submission.play_run_id)
+        original, = result["workflowRuns"]
+        assert original["runId"] == run_id
+        client.table("play_runs").update({"workflow_run_ids": []}).eq("id", result["playRunId"]).execute()
+        again = await submit()
+        assert again["canonicalPlayResult"]["workflowRuns"] == [original]
+        run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
+        params = run["parameters"]
+        assert run["environment_id"] == reserved_env
+        assert len(run["steps"]) == 1 and params[offline.READY_KEY] is True
+        assert params[offline.FENCE_KEY] == submission.marker() and scope_from_run_parameters(params)
+        with pytest.raises(HTTPException) as denied:
+            await submit(replace(submission, conversation_id=uuid4()))
+        assert denied.value.status_code == 409
+        persisted_scope = params["approval_scope"]
+        repository.merge_run_parameters(client, run_id, {"approval_scope": {
+            **persisted_scope, "definition_digest": "wrong-fixture-digest",
+        }})
+        with pytest.raises(HTTPException) as denied:
+            await submit()
+        assert denied.value.status_code == 409
+        repository.merge_run_parameters(client, run_id, {"approval_scope": persisted_scope, offline.READY_KEY: False})
+        with pytest.raises(HTTPException) as denied:
+            await submit()
+        assert denied.value.status_code == 409
+        monkeypatch.setattr(workflows, "get_run_with_steps", repository.get_run_with_steps)
+        monkeypatch.setattr(workflows, "get_user_role", lambda *_: "admin")
+        monkeypatch.setattr(workflows, "has_capability", lambda *_: True)
+        with pytest.raises(HTTPException) as denied:
+            await workflows.approve_run(UUID(run_id), workflows.ApproveRejectRequest(), member[0],
+                                        ORG, "synthetic", settings)
+        assert denied.value.status_code == 409
+        assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
+        assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+        assert count_after_agent("domain_event_outbox") == "0"
+        return
     if web_evidence:
         from fastapi import FastAPI
         from httpx import ASGITransport, AsyncClient

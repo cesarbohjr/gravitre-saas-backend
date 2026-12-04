@@ -7,6 +7,7 @@ from typing import Any, Protocol
 from fastapi import HTTPException
 
 from app.config import Settings
+from app.services.offline_play_submission import OfflinePlaySubmission, require_offline
 
 
 class CurrentOpportunityAssessment(Protocol):
@@ -24,6 +25,7 @@ async def submit_confirmed_opportunity(
     environment_name: str,
     settings: Settings,
     assess_current: CurrentOpportunityAssessment,
+    offline_submission: OfflinePlaySubmission | None = None,
 ) -> dict[str, Any]:
     """Submit the current installed Play for approval, never approve it.
 
@@ -34,8 +36,10 @@ async def submit_confirmed_opportunity(
     from app.routers.plays import RunPlayRequest, run_play, _run_play
 
     user, org_id, role = member
-    if not confirmed_submission:
+    if confirmed_submission is not True:
         raise HTTPException(status_code=409, detail="Explicit Play handoff confirmation required")
+    if offline_submission is not None:
+        require_offline(settings, environment_name)
     assessment = assess_current(user=user, org_id=org_id, environment_name=environment_name, settings=settings)
     candidates = [
         item for item in assessment.get("opportunities", [])
@@ -53,10 +57,12 @@ async def submit_confirmed_opportunity(
     # The optional Agent attribution is validated inside the canonical Play
     # dispatch, immediately before any run is created. Legacy handoffs retain
     # their original route; neither path can grant workflow approval.
-    dispatch = _run_play if agent_job_id is not None else run_play
+    dispatch = _run_play if agent_job_id is not None or offline_submission is not None else run_play
     lineage_args = ({"agent_job_id": agent_job_id,
                      "expected_workflow_id": candidate["workflow_id"]}
                     if agent_job_id is not None else {})
+    if offline_submission is not None:
+        lineage_args["offline_submission"] = offline_submission
     result = await dispatch(
         candidate["play_key"],
         RunPlayRequest(

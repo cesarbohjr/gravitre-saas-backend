@@ -28,6 +28,7 @@ from app.plays.workflow_bindings import (
     unbind_play_from_workflow,
 )
 from app.workflows.audit import write_audit_event
+from app.services import offline_play_submission as offline_submit
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -502,13 +503,18 @@ async def run_play(
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
                     agent_job_id: str | None = None,
-                    expected_workflow_id: str | None = None) -> dict[str, Any]:
+                    expected_workflow_id: str | None = None,
+                    offline_submission: offline_submit.OfflinePlaySubmission | None = None) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
     approval under canonical workflow policy before any workflow is started.
     """
     user, org_id, _role = member
+    if offline_submission is not None:
+        offline_submit.require_offline(settings, environment_name)
+        if _role != offline_submission.role or not body.opportunity_id:
+            raise offline_submit.blocked()
     play = get_platform_play(play_key)
     if play is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Play not found")
@@ -600,10 +606,17 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         except ValueError as exc:
             raise HTTPException(status_code=409, detail="Agent handoff unavailable") from exc
 
-    from app.routers.workflows import ExecuteRequest, execute_workflow
+    from app.routers.workflows import ExecuteRequest, _execute_workflow, execute_workflow
 
-    play_run_id = str(uuid4())
-    client.table("play_runs").insert({
+    if offline_submission is not None:
+        if len(bindings) != 1:
+            raise offline_submit.blocked()
+        offline_submission.check_scope(
+            client, settings=settings, environment_name=environment_name, org_id=org_id,
+            actor_id=user.get("user_id"), workflow_id=str(bindings[0].get("workflowId") or ""),
+        )
+    play_run_id = str(offline_submission.play_run_id) if offline_submission is not None else str(uuid4())
+    play_row = {
         "id": play_run_id,
         "org_id": org_id,
         "installation_id": body.installation_id,
@@ -624,14 +637,35 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             **({"work_object_id": work_object_id} if work_object_id else {}),
             **({"business_entity_id": business_entity_id} if business_entity_id else {}),
         },
-    }).execute()
+    }
+    creation_permit = None
+    if offline_submission is None:
+        client.table("play_runs").insert(play_row).execute()
+    else:
+        play_row["status"] = "pending"
+        play_row["metadata"]["offline_submission"] = offline_submission.marker()
+        play_row["metadata"]["objective_id"] = body.objective_id
+        play_row["metadata"]["capability_vendors"] = dict(body.capability_vendors or {})
+        creation_permit = offline_submit.reserve(client, play_row, offline_submission)
+        if creation_permit is None:
+            run_id = offline_submit.recover_pending(
+                client, offline_submission, play_key=play.key, environment_name=environment_name,
+            )
+            return {
+                "playRunId": play_run_id, "status": "awaiting_approval", "operatingMode": mode,
+                "workflowRuns": [{"workflowId": str(offline_submission.workflow_id), "runId": run_id,
+                                  "status": "pending_approval", "approvalRequired": True}],
+                "executionAuthority": "canonical_workflow_runtime",
+            }
 
     workflow_runs: list[dict[str, Any]] = []
     run_ids: list[str] = []
     try:
         for binding in bindings:
             workflow_id = str(binding.get("workflowId") or "")
-            result = await execute_workflow(
+            execute = _execute_workflow if offline_submission is not None else execute_workflow
+            extra = {"offline_creation_permit": creation_permit} if creation_permit is not None else {}
+            result = await execute(
                 ExecuteRequest(
                     workflow_id=workflow_id,
                     playKey=play.key,
@@ -658,6 +692,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 org_id=org_id,
                 environment_name=environment_name,
                 settings=settings,
+                **extra,
             )
             workflow_run_id = str(result.get("run_id") or "")
             if workflow_run_id:
@@ -673,7 +708,11 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             "workflow_run_ids": run_ids,
             "status": aggregate_status,
         }).eq("id", play_run_id).eq("org_id", org_id).execute()
-    except Exception:
+    except Exception as exc:
+        if offline_submission is not None:
+            # A transport failure does not establish whether Core committed.
+            # Keep the reservation intact and let a repeat reconcile by ID.
+            raise offline_submit.blocked() from exc
         client.table("play_runs").update({
             "workflow_run_ids": run_ids,
             "status": "partial_success" if run_ids else "failed",

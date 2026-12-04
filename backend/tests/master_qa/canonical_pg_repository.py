@@ -201,6 +201,8 @@ class PgTable:
             raise AssertionError(self.verb)
         if self.filters:
             def filter_column(key):
+                if key == "parameters->play->>run_id":
+                    return sql.SQL("parameters -> 'play' ->> 'run_id'")
                 if key.startswith("metadata->>"):
                     _, field = key.split("->>", 1)
                     return sql.SQL("{} ->> {}").format(sql.Identifier("metadata"), sql.Literal(field))
