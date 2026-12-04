@@ -5687,12 +5687,6 @@
             }
           },
           {
-            "uses": "swatinem/rust-cache@v2",
-            "with": {
-              "workspaces": "apps/desktop/src-tauri -> target"
-            }
-          },
-          {
             "uses": "actions/setup-python@v5",
             "with": {
               "python-version": "3.12"
@@ -5703,7 +5697,7 @@
             "run": "node --experimental-strip-types --test tests/approval-window.test.mjs"
           },
           {
-            "name": "Build a private installer candidate",
+            "name": "Build candidate installers without uploading them",
             "shell": "bash",
             "env": {
               "DESKTOP_TARGET": "${{ matrix.target }}",
@@ -5722,8 +5716,8 @@
           {
             "uses": "actions/upload-artifact@v4",
             "with": {
-              "name": "gravitre-desktop-candidate-${{ github.sha }}-${{ matrix.target }}",
-              "path": "${{ runner.temp }}/gravitre-desktop-candidate",
+              "name": "gravitre-desktop-evidence-${{ github.sha }}-${{ matrix.target }}",
+              "path": "${{ runner.temp }}/gravitre-desktop-candidate/desktop-candidate.json",
               "if-no-files-found": "error",
               "retention-days": 14
             }

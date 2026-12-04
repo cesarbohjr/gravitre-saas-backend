@@ -5,7 +5,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 
 BUNDLES = {
@@ -49,13 +48,10 @@ def collect(root, target, output, expected_sha):
     output.mkdir(parents=True, exist_ok=False)
     files = []
     for kind, installer in installers:
-        # Prefix with the format and retain the original filename for testers.
-        dest = output / f"{kind}-{installer.name}"
-        shutil.copyfile(installer, dest)
-        with dest.open("rb") as stream:
+        with installer.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        files.append({"kind": kind, "name": dest.name, "sizeBytes": dest.stat().st_size, "sha256": digest})
-    manifest = {"schemaVersion": 1, "scope": "private_desktop_candidate", "sourceSha": source,
+        files.append({"kind": kind, "name": installer.name, "sizeBytes": installer.stat().st_size, "sha256": digest})
+    manifest = {"schemaVersion": 1, "scope": "build_evidence_only", "sourceSha": source,
                 "sourceTree": tree, "version": version, "target": target,
                 "releaseSigningVerified": False, "installationVerified": False, "installers": files}
     (output / "desktop-candidate.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf8")

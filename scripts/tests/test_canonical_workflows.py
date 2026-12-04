@@ -33,7 +33,10 @@ class CanonicalContracts(unittest.TestCase):
         rendered = json.dumps(job)
         for forbidden in ('GITHUB_TOKEN', 'secrets.', 'gh release', 'releaseId', 'tauri-action', 'make_latest'):
             self.assertNotIn(forbidden, rendered)
-        self.assertIn('actions/upload-artifact@v4', rendered)
+        uploads = [step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0]['with']['path'], '${{ runner.temp }}/gravitre-desktop-candidate/desktop-candidate.json')
+        self.assertNotIn('swatinem/rust-cache', rendered)
         self.assertIn('desktop-candidate-evidence.py', rendered)
         self.assertEqual(len(job['strategy']['matrix']['include']), 4)
 

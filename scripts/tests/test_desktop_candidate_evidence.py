@@ -50,8 +50,11 @@ class DesktopCandidateEvidence(unittest.TestCase):
         self.assertFalse(data["releaseSigningVerified"])
         self.assertFalse(data["installationVerified"])
         self.assertEqual({x["kind"] for x in data["installers"]}, {"msi", "nsis"})
+        self.assertEqual(data["scope"], "build_evidence_only")
+        self.assertEqual([p.name for p in self.out.iterdir()], ["desktop-candidate.json"])
         for rec in data["installers"]:
-            self.assertEqual(hashlib.sha256((self.out / rec["name"]).read_bytes()).hexdigest(), rec["sha256"])
+            built = self.bundle / rec["kind"] / rec["name"]
+            self.assertEqual(hashlib.sha256(built.read_bytes()).hexdigest(), rec["sha256"])
 
     def test_missing_or_duplicate_installers_fail_without_evidence(self):
         self.file("msi", "One.msi", b"msi")

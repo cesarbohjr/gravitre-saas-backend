@@ -16,7 +16,7 @@ Companion shell for macOS / Windows / Linux. Phase 0 scope: `docs/desktop/PHASE0
   - macOS: Xcode CLT
   - Linux: `webkit2gtk` etc. (see Tauri docs)
 
-For private installers, use **QA 07-browser-product** with source `desktop-tauri`. The job produces an Actions artifact per target with exact source and installer hashes. It does not publish downloads or certify signing or installation.
+For installer build verification, use **QA 07-browser-product** with source `desktop-tauri` only on a revision carrying the evidence-only fix. It publishes a JSON build receipt per target, never installer bytes. Signing, installation and distribution are separate steps on an approved private host.
 
 ## Develop
 
