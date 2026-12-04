@@ -709,6 +709,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     const harness = page.getByTestId("voice-duplex-harness")
     const toggle = page.getByTestId("voice-duplex-start")
     await expect(harness).toHaveAttribute("data-ready", "true")
+    expect(await status()).toEqual({ sessions: 0, turns: 0, handoffs: 0, writes: 0 })
     await toggle.click()
     await expect(harness).toHaveAttribute("data-session-ready", "true", { timeout: 20_000 })
     await page.getByTestId("acoustic-capture-start").click()
@@ -721,7 +722,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       await expect.poll(audible).toBeGreaterThan(before)
       await expect(harness).toHaveAttribute("data-presence", "listening", { timeout: 20_000 })
       const commits = Number(i === 2)
-      expect(await status()).toEqual({ turns: i + 1, handoffs: commits, writes: commits })
+      expect(await status()).toEqual({ sessions: 1, turns: i + 1, handoffs: commits, writes: commits })
     }
     await page.getByTestId("acoustic-capture-stop").click()
     await toggle.click()

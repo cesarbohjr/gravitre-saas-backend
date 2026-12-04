@@ -79,6 +79,7 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
     responses = []
     pcm_frames = []
     voice_errors = []
+    socket_sessions = 0
 
     async def revision(_settings, *, org_id, conversation_id):
         assert (org_id, conversation_id) == (org, conversation)
@@ -100,11 +101,21 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
     async def counters():
         # No credentials, approval identities or write endpoint are given to
         # Chromium. It drives only the microphone on this test socket.
-        return {"turns": stt.turns, "handoffs": len(responses), "writes": write_count()}
+        return {
+            "sessions": socket_sessions, "turns": stt.turns,
+            "handoffs": len(responses), "writes": write_count(),
+        }
 
     @voice_app.websocket("/api/voice/pipecat/ws")
     @voice_app.websocket("/pcm")
     async def pcm(ws: WebSocket):
+        nonlocal socket_sessions
+        socket_sessions += 1
+        if socket_sessions != 1:
+            # A retry cannot share the fixture's conversation counters while
+            # bypassing the one-connection acceptance requirement.
+            await ws.close(code=1008)
+            return
         await ws.accept()
         task, _ = build_pipecat_voice_task(
             websocket=ws, settings=settings, org_id=org, user_id=actor,
@@ -212,6 +223,7 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                 server.should_exit = True
                 thread.join(timeout=8)
                 assert not thread.is_alive(), "test Voice transport did not shut down"
+    assert socket_sessions == 1, "governed journey must use exactly one Voice socket"
     assert not voice_errors, voice_errors
     assert len(responses) == 1
     return responses
