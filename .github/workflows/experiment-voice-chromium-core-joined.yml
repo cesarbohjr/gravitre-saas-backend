@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 95f902d245333b36aab529e10904d62dc78d728d
+  TESTED_SHA: 53643933298b63c5cf273464067a27f14c3055d7
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "9c008c1a959073e0e9c14dab029a3ce29280d1cb"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "f18e68159e524e02470dc6d842bd2ce13fe6c50f"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -171,8 +171,9 @@ jobs:
           set -euo pipefail
           evidence="$RUNNER_TEMP/voice-chromium-joined"
           (cd backend && python -m pytest -q -p tests.offline_network tests/services/test_background_verification_conversation.py tests/services/test_write_success_verification.py tests/master_qa/test_canonical_repository_persistence_pg.py::test_owned_write_verification_rpc_fences_status_and_owner_on_locked_run --junitxml="$evidence/owned-verification.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/services/test_chat_write_verification_scheduling.py -k inline_conversation --junitxml="$evidence/direct-verdict.xml")
           GITHUB_SHA="$TESTED_SHA" BURST_OUTPUT="$evidence/burst-diagnostic.json" node backend/tests/e2e/voice_burst_capacity_diagnostic.mjs
-          (cd "$evidence" && sha256sum owned-verification.xml burst-diagnostic.json >> evidence.sha256)
+          (cd "$evidence" && sha256sum owned-verification.xml direct-verdict.xml burst-diagnostic.json >> evidence.sha256)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
