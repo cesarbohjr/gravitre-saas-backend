@@ -78,6 +78,7 @@ LIVE_REPLY = ASSISTANT_REPLY + " We can review the current account priorities an
 LIVE_MODE = os.getenv("VOICE_BROWSER_LIVE_PROVIDER") == "1"
 LIVE_FLUX = os.getenv("VOICE_BROWSER_LIVE_FLUX") == "1"
 MATCHED_OFFLINE = os.getenv("VOICE_MATCHED_OFFLINE") == "1"
+PCM_APPROVAL_FIXTURE = os.getenv("VOICE_PCM_APPROVAL_FIXTURE") == "1"
 OFFLINE_OLD = "matched offline old reply"
 OFFLINE_NEXT = "matched offline next reply"
 # 16 kHz mono int16: 32000 bytes per second of captured audio.
@@ -117,6 +118,56 @@ class ScriptedFluxSTT(FrameProcessor):
                 TranscriptionFrame(USER_UTTERANCE, USER_ID, time_now_iso8601(), finalized=True)
             )
             await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+
+
+class ScriptedApprovalSTT(FrameProcessor):
+    """Turn real browser PCM bursts into deterministic finalized yes transcripts."""
+
+    def __init__(self):
+        super().__init__()
+        self.active_samples = 0
+        self.quiet_samples = 0
+        self.turns = 0
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+        if not isinstance(frame, InputAudioRawFrame):
+            return
+        pcm = frame.audio[:len(frame.audio) & ~1]
+        samples = tuple(s for (s,) in struct.iter_unpack("<h", pcm))
+        if not samples:
+            return
+        STATE["approval_pcm_samples"] += len(samples)
+        if sum(s*s for s in samples) > 200**2 * len(samples):
+            if self.active_samples == 0:
+                await self.broadcast_frame(ProposedUserStartedSpeakingFrame)
+            self.active_samples += len(samples)
+            self.quiet_samples = 0
+        elif self.active_samples:
+            self.quiet_samples += len(samples)
+            if self.quiet_samples < frame.sample_rate // 8:
+                return
+            enough = self.active_samples >= frame.sample_rate // 5
+            self.active_samples = self.quiet_samples = 0
+            if enough:
+                self.turns += 1
+                STATE["approval_pcm_turns"] = self.turns
+                await self.push_frame(
+                    TranscriptionFrame("yes", USER_ID, time_now_iso8601(), finalized=True)
+                )
+            await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+
+
+def _approval_state(recipient):
+    from app.services.approval_action_binding import bind_plan_dict
+
+    return {"pending_task": {"type": "connector_action", "status": "awaiting_confirm",
+        "params": bind_plan_dict({
+            "invoke_action": "gmail.messages.send", "tool_name": "gmail_send",
+            "integration": "gmail", "kind": "write", "requires_approval": True, "label": "Send email",
+            "args": {"to": recipient, "subject": "Synthetic fixture", "body": "Provider-free test."},
+        })}}
 
 
 class ToneTTS(TTSService):
@@ -192,6 +243,14 @@ class ScriptedIntelligence:
         reply = RECOVERY_REPLY if LIVE_MODE and RECOVERY_QUERY in query else (LIVE_REPLY if LIVE_MODE else ASSISTANT_REPLY)
         if MATCHED_OFFLINE:
             reply = (OFFLINE_NEXT if OFFLINE_NEXT in query else OFFLINE_OLD) + "."
+        if PCM_APPROVAL_FIXTURE and not is_speculative():
+            from app.services.approval_expectation import expected_approval
+
+            bound = expected_approval()
+            STATE["approval_handoffs"].append(
+                {"query": query, "approvalId": bound.approval_action_id if bound else None}
+            )
+            reply = "Approval handoff recorded in this test. No write was made."
         for word in reply.split(" "):
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": word + " "})
         yield AssistantStreamComplete(
@@ -247,6 +306,18 @@ def _install_fakes() -> None:
     tool_retrieval_embedding.embed_tool_retrieval_query_timed = synthetic_query_embedding
     unified_turn_tool_retrieval.warm_tool_document_embeddings = synthetic_document_warm
     speculative_prefetch._warm_knowledge_blocking = synthetic_knowledge_warm
+
+    if PCM_APPROVAL_FIXTURE:
+        from app.services.pipecat_voice import cognitive_llm
+
+        async def fixture_revision(_settings, *, org_id, conversation_id):
+            if org_id != ORG_ID or conversation_id != STATE.get("seeded_conversation_id"):
+                raise RuntimeError("Approval fixture must stay in its seeded conversation")
+            # The fixture stages a new revision after the first PCM turn.
+            return STATE["_approval_revisions"][int(STATE["approval_pcm_turns"] >= 2)]
+
+        cognitive_llm.load_revision_task_state = fixture_revision
+        cognitive_llm.confirmation_hold_seconds = lambda *_a, **_k: 0.0
 
     repository.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
     # This module captures the factory at import time, before repository is patched.
@@ -386,6 +457,8 @@ async def open_native_playback(socket, reference=None):
 
 
 def build_app() -> FastAPI:
+    if PCM_APPROVAL_FIXTURE and (MATCHED_OFFLINE or LIVE_MODE or LIVE_FLUX or os.getenv("VOICE_MATCHED_LIVE") == "1"):
+        raise RuntimeError("PCM approval fixture cannot use live or other matched modes")
     if MATCHED_OFFLINE and (LIVE_MODE or LIVE_FLUX or os.getenv("VOICE_MATCHED_LIVE") == "1"):
         raise RuntimeError("Matched offline cannot enable live providers")
     if LIVE_MODE and (not os.getenv("VOICE_BROWSER_ACCEPTANCE_KEY") or not re.fullmatch(r"[A-Za-z0-9]{16,64}", os.getenv("VOICE_BROWSER_CANDIDATE_ID","")) or os.getenv("VOICE_BROWSER_MODEL") not in {"eleven_v3","eleven_flash_v2_5"}):
@@ -400,7 +473,8 @@ def build_app() -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"ok": "true", "mode": "live" if LIVE_MODE else "matched_offline" if MATCHED_OFFLINE else "synthetic",
-                "stt": "live_flux" if LIVE_FLUX else "scripted_flux"}
+                "stt": "live_flux" if LIVE_FLUX else "scripted_flux",
+                "approvalFixture": "1" if PCM_APPROVAL_FIXTURE else "0"}
 
     @app.get("/harness/reply-reference/{capture_id}")
     async def reply_reference(capture_id: str):
@@ -413,7 +487,7 @@ def build_app() -> FastAPI:
     @app.get("/harness/state")
     async def state() -> dict[str, Any]:
         return {
-            **STATE,
+            **{key: value for key, value in STATE.items() if not key.startswith("_")},
             "seeded_conversation_id": STATE.get("seeded_conversation_id"),
             "conversation_task_states": [
                 {"id": row.get("id"), "task_state": row.get("task_state")}
@@ -455,6 +529,12 @@ def build_app() -> FastAPI:
         # history and persistence can be asserted per session.
         conversation_id = websocket.query_params.get("conversation_id") or _seed()
         STATE["seeded_conversation_id"] = conversation_id
+        if PCM_APPROVAL_FIXTURE:
+            revisions = [_approval_state("old@example.test"), _approval_state("current@example.test")]
+            STATE.update(_approval_revisions=revisions, approval_pcm_samples=0, approval_pcm_turns=0,
+                         approval_handoffs=[], approval_revisions=[
+                             s["pending_task"]["params"]["approval_action_id"] for s in revisions
+                         ])
         STATE["dispatch_events"] = []
         def record_dispatch(stage: str, meta: dict[str, Any]) -> None:
             row = {"stage": stage, **meta}
@@ -485,7 +565,7 @@ def build_app() -> FastAPI:
                 user_id=USER_ID,
                 conversation_id=conversation_id,
                 stt_provider=STT_FLUX if LIVE_FLUX else None,
-                stt_service=None if LIVE_FLUX else ScriptedFluxSTT(),
+                stt_service=None if LIVE_FLUX else ScriptedApprovalSTT() if PCM_APPROVAL_FIXTURE else ScriptedFluxSTT(),
                 stt_service_info=None if LIVE_FLUX else {"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
                 tts_service=tts,
                 strict_injected_tts_generation=recovery_fault or matched,

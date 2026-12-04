@@ -1,8 +1,8 @@
-name: Voice PCM provider-free development gate
+name: Voice PCM provider-free read-back gate
 
 on:
   push:
-    branches: [experiment/voice-pcm-development-gate-20261204]
+    branches: [experiment/voice-pcm-browser-readback-20261204]
 
 permissions:
   contents: read
@@ -50,10 +50,20 @@ jobs:
           node --test backend/tests/e2e/attribute_rendered_voice_opus.test.mjs
           export VOICE_MATCHED_PIPECAT_VERSION="$(python -c 'from importlib.metadata import version; print(version("pipecat-ai"))')"
           npx playwright test --config=playwright.voice.config.ts --grep "matched offline playback evidence"
+      - name: Exercise provider-free PCM read-back in Chromium
+        env:
+          VOICE_MATCHED_OFFLINE: "0"
+          VOICE_PCM_DEVELOPMENT_ONLY: "0"
+          VOICE_PCM_APPROVAL_FIXTURE: "1"
+        run: |
+          npx playwright test --config=playwright.voice.config.ts --grep "provider-free PCM keeps read-back" --output=approval-results
+          test "$(find approval-results -name pcm-approval-browser.json | wc -l)" -eq 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pcm-development-provider-free-${{ github.sha }}
-          path: test-results/
+          path: |
+            test-results/
+            approval-results/**/pcm-approval-browser.json
           if-no-files-found: warn
           retention-days: 7

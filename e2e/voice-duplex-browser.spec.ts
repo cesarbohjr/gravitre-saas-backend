@@ -471,6 +471,86 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
 })
 
 
+test("provider-free PCM keeps read-back approval scoped to the latest revision", async ({ browser, request, baseURL }, info) => {
+  test.skip(process.env.VOICE_PCM_APPROVAL_FIXTURE !== "1", "Dedicated provider-free approval fixture")
+  test.setTimeout(120_000)
+  const { writeFile } = await import("node:fs/promises")
+  const server = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+  expect(await (await request.get(server + "/health")).json()).toMatchObject({
+    mode: "synthetic", stt: "scripted_flux", approvalFixture: "1",
+  })
+  const context = await browser.newContext({ permissions: ["microphone"], bypassCSP: true })
+  const page = await context.newPage()
+  const state = async () => (await request.get(server + "/harness/state")).json()
+  try {
+    await page.addInitScript(() => {
+      const Audio = window.AudioContext
+      let input: AudioContext | undefined
+      let stream: MediaStreamAudioDestinationNode | undefined
+      navigator.mediaDevices.getUserMedia = async constraints => {
+        if (!constraints?.audio || constraints.video) throw Error("Synthetic PCM microphone only")
+        input ??= new Audio()
+        stream ??= input.createMediaStreamDestination()
+        await input.resume()
+        return stream.stream
+      }
+      ;(window as any).__approvalBurst = async () => {
+        if (!input || !stream) throw Error("PCM microphone unavailable")
+        await input.resume()
+        const tone = input.createOscillator(), gain = input.createGain()
+        gain.gain.value = 0.16
+        tone.frequency.value = 440
+        tone.connect(gain).connect(stream)
+        tone.start()
+        tone.stop(input.currentTime + 0.6)
+        tone.onended = () => { tone.disconnect(); gain.disconnect() }
+      }
+    })
+    const q = new URLSearchParams({ transport: "pipecat", ws: server, playback: "pcm",
+      speechFixture: "1", frameWitness: "1" })
+    await page.goto(baseURL + "/e2e/voice-duplex?" + q)
+    const h = page.getByTestId("voice-duplex-harness")
+    await expect(h).toHaveAttribute("data-ready", "true")
+    const start = page.getByTestId("voice-duplex-start")
+    await start.click()
+    await expect(h).toHaveAttribute("data-session-ready", "true", { timeout: 20_000 })
+    await page.getByTestId("acoustic-capture-start").click()
+    await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+    const burst = () => page.evaluate(() => (window as any).__approvalBurst())
+    const audible = () => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0)
+    for (const [i, recipient] of ["old@example.test", "current@example.test"].entries()) {
+      const before = await audible()
+      await burst()
+      await expect(h).toHaveAttribute("data-assistant-text", new RegExp(recipient.replace(".", "\\.")), { timeout: 20_000 })
+      await expect.poll(audible).toBeGreaterThan(before)
+      await expect(h).toHaveAttribute("data-presence", "listening", { timeout: 20_000 })
+      const step = await state()
+      expect(step.approval_pcm_turns).toBe(i + 1)
+      expect(step.approval_handoffs).toEqual([])
+    }
+    const before = await audible()
+    await burst()
+    await expect(h).toHaveAttribute("data-assistant-text", /No write was made/, { timeout: 20_000 })
+    await expect.poll(audible).toBeGreaterThan(before)
+    const observed = await state()
+    expect(observed.approval_pcm_turns).toBe(3)
+    expect(observed.approval_pcm_samples).toBeGreaterThan(16000)
+    expect(new Set(observed.approval_revisions).size).toBe(2)
+    expect(observed.approval_handoffs).toEqual([{ query: "yes", approvalId: observed.approval_revisions[1] }])
+    await page.getByTestId("acoustic-capture-stop").click()
+    await start.click()
+    await expect(h).toHaveAttribute("data-active", "false")
+    await writeFile(info.outputPath("pcm-approval-browser.json"), JSON.stringify({
+      sourceSha: process.env.GITHUB_SHA, browser: browser.version(), providerMode: "synthetic",
+      pcmTurns: observed.approval_pcm_turns, sampleCount: observed.approval_pcm_samples,
+      readBacksBeforeHandoff: 2, currentRevisionHandoffs: observed.approval_handoffs.length,
+      coreWriteExercised: false,
+    }, null, 2))
+  } finally {
+    await context.close()
+  }
+})
+
 const matchedModes = process.env.VOICE_MATCHED_OFFLINE === "1" ? ["offline"] as const : ["live"] as const
 for (const mode of matchedModes) {
   test(`matched ${mode} playback evidence`, async ({ browser, request, baseURL }, info) => {
