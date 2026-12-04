@@ -52,6 +52,7 @@ import {
   collectRunSystems,
   lastCompletedStepSummary,
   runOutcomeHeadline,
+  runOutcomeProjectionKey,
 } from "@/lib/runs/run-outcome-display"
 import { TYPE } from "@/lib/design-system"
 import { EvidenceChip, grammarToneForStepStatus } from "@/components/gravitre/creative-grammar"
@@ -291,7 +292,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const approvalBatch = approvalBatchData?.batch ?? null
 
   const { data: businessOutcomePayload } = useSWR(
-    id ? `/api/business-outcomes/${id}` : null,
+    runOutcomeProjectionKey(id, data?.run?.status),
     () => businessOutcomesApi.get(id),
     { revalidateOnFocus: false },
   )

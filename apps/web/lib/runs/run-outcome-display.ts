@@ -10,6 +10,16 @@ export type RunOutcomeStepLike = {
   outputSnapshot?: Record<string, unknown> | null
 }
 
+/**
+ * Core run state invalidates Front's independent outcome projection. Do not
+ * infer the outcome's verification state from the run status itself.
+ */
+export function runOutcomeProjectionKey(runId: string, observedStatus?: string | null) {
+  return runId && observedStatus
+    ? [`/api/business-outcomes/${runId}`, observedStatus.toLowerCase()] as const
+    : null
+}
+
 function trimText(value: unknown): string | null {
   if (typeof value !== "string") return null
   const next = value.trim()
