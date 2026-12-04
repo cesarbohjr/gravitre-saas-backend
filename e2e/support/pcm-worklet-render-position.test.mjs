@@ -99,3 +99,15 @@ test("dispose stops the callback even when the render position repeats", () => {
   assert.equal(render(proc, 0).keep, false)
   assert.equal(proc.queue.playedFrames, played)
 })
+
+test("worklet confirms the initial block and then reports rendered progress at bounded cadence", () => {
+  const proc = make()
+  render(proc, 0)
+  assert.equal(proc.port.messages.find(m => m.type === "progress")?.played, quantum)
+  globalThis.currentFrame = quantum
+  send(proc, 0, 2, 1)
+  for (let frame = quantum; frame < 16 * quantum; frame += quantum) render(proc, frame)
+  const progress = proc.port.messages.filter(m => m.type === "progress")
+  assert.ok(progress.length >= 2)
+  assert.ok(progress[1].played - progress[0].played <= Math.round(sampleRate * 0.025) + quantum)
+})

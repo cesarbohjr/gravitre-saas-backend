@@ -16,7 +16,7 @@
  *
  * `progress` counts output frames of real audio played (never the silence of
  * an underrun or a flush fade) since the flush that started `epoch`, about every
- * 50 ms while playing and once at each flush. The main thread turns it into the
+ * 25 ms while playing and once at each flush. The main thread turns it into the
  * played milliseconds it reports per reply to the server.
  */
 import { PcmPlayoutQueue, StreamingResampler, int16ArrayToFloat } from "./voice-dsp.js"
@@ -35,7 +35,7 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     this.cancelledThrough = -1
     this.epochBase = 0
     this.lastProgress = 0
-    this.progressFrames = Math.max(128, Math.round(0.05 * sampleRate))
+    this.progressFrames = Math.max(128, Math.round(0.025 * sampleRate))
     this.renderFrame = -1
     this.renderEpoch = -1
     this.renderQuantum = null
@@ -123,7 +123,7 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     for (let c = 1; c < outputs[0].length; c++) outputs[0][c].set(out)
     if (started) this.port.postMessage({ type: "started", frame, epoch: this.epoch })
     const played = this.queue.playedFrames - this.epochBase
-    if (played - this.lastProgress >= this.progressFrames || (played > this.lastProgress && !this.queue.isActive())) {
+    if (played > this.lastProgress && (started || played - this.lastProgress >= this.progressFrames || !this.queue.isActive())) {
       this.reportProgress()
     }
     this.reportActive()

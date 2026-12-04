@@ -93,9 +93,6 @@ export type VoicePcmPlayer = {
   dispose: () => void
 }
 
-/** Most a worklet player extrapolates past its last progress report (s). */
-export const PLAYED_EXTRAPOLATION_MAX_S = 0.1
-
 export async function createVoicePcmPlayer(
   ctx: AudioContext,
   options: VoicePcmPlayerOptions = {},
@@ -153,7 +150,6 @@ export function createWorkletPcmPlayer(
   let epoch = 0
   const generationFence = createPlaybackGenerationFence()
   let playedFrames = 0
-  let progressAt: number | null = null
   let postedSeconds = 0
   let lastReportedRebuffer = 0
   const noteRecoveredStarvation = (count: unknown, frames: unknown) => {
@@ -183,12 +179,12 @@ export function createWorkletPcmPlayer(
       rebuffer_frames?: number
     }
     if (msg?.type === "progress") {
-      if (msg.epoch !== epoch || typeof msg.played !== "number") return
+      if (msg.epoch !== epoch || typeof msg.played !== "number"
+          || !Number.isSafeInteger(msg.played) || msg.played < 0) return
       diagnostics.noteQueue(msg.underruns, typeof msg.buffered_frames === "number" ? msg.buffered_frames / ctx.sampleRate * 1000 : undefined)
       diagnostics.noteRebuffer(msg.rebuffer_events, typeof msg.rebuffer_frames === "number" ? msg.rebuffer_frames / ctx.sampleRate * 1000 : undefined)
       noteRecoveredStarvation(msg.rebuffer_events, msg.rebuffer_frames)
       playedFrames = Math.max(playedFrames, msg.played)
-      progressAt = typeof msg.frame === "number" ? msg.frame / ctx.sampleRate : ctx.currentTime
       return
     }
     if (msg?.type === "started") {
@@ -242,7 +238,6 @@ export function createWorkletPcmPlayer(
       epoch += 1
       const cancelledThrough = generationFence.flush()
       playedFrames = 0
-      progressAt = null
       postedSeconds = 0
       node.port.postMessage({ type: "flush", epoch, cancelledThrough })
       origin = null
@@ -256,12 +251,10 @@ export function createWorkletPcmPlayer(
     isActive: () => active,
     originTime: () => origin,
     playedSeconds() {
-      let seconds = playedFrames / ctx.sampleRate
-      if (active && progressAt != null) {
-        // Between reports (~50 ms apart) assume playback kept going, briefly.
-        seconds += Math.min(PLAYED_EXTRAPOLATION_MAX_S, Math.max(0, ctx.currentTime - progressAt))
-      }
-      return Math.max(0, Math.min(postedSeconds, seconds))
+      // The server uses this as the heard boundary when it trims a reply on
+      // interruption. Context time can advance while the queue is empty or
+      // re-priming; only count frames confirmed by the current worklet epoch.
+      return Math.min(postedSeconds, playedFrames / ctx.sampleRate)
     },
     dispose() {
       try {
