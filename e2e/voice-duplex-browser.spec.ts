@@ -471,7 +471,8 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
 })
 
 
-for (const mode of ["live", "offline"] as const) {
+const matchedModes = process.env.VOICE_MATCHED_OFFLINE === "1" ? ["offline"] as const : ["live"] as const
+for (const mode of matchedModes) {
   test(`matched ${mode} playback evidence`, async ({ browser, request, baseURL }, info) => {
     const offline = mode === "offline"
     test.skip(process.env[`VOICE_MATCHED_${mode.toUpperCase()}`] !== "1", "Isolated matched opt-in only")
@@ -543,19 +544,21 @@ for (const mode of ["live", "offline"] as const) {
             await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("muted",true)
             await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("paused",false)
           }
-          if(offline)await expect(h).toHaveAttribute("data-interrupted-reply","-1")
+          if(offline)await expect(h).toHaveAttribute("data-interruption-events","0")
           await page.getByTestId("voice-duplex-interrupt").click()
           await expect.poll(async()=>Number(await h.getAttribute("data-interrupted-reply"))).toBeGreaterThanOrEqual(0)
           const done=async()=>Number(await h.getAttribute("data-turn-complete-messages") ?? 0)
           const before=await done()
+          const audibleBeforeNext=offline
+            ? await page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0) : 0
           await submit(1)
           await expect.poll(done,{timeout:15000}).toBeGreaterThan(before)
           await expect(h).toHaveAttribute("data-presence","listening",{timeout:15000})
           if(offline) {
             const cancelled=await h.getAttribute("data-interrupted-reply")
-            const audible=await page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks() ?? 0)
-            await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks() ?? 0))
-              .toBeGreaterThanOrEqual(audible+40)
+            await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0))
+              .toBeGreaterThanOrEqual(audibleBeforeNext+40)
+            await expect(h).toHaveAttribute("data-interruption-events","1")
             await expect(h).toHaveAttribute("data-interrupted-reply",cancelled!)
           }
           await page.getByTestId("acoustic-capture-stop").click()

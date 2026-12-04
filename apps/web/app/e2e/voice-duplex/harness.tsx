@@ -29,6 +29,7 @@ type HarnessMetrics = {
   sessionReady: boolean
   audioFramesReceived: number
   turnCompleteMessages: number
+  interruptionEvents: number
   interruptedReply: number
   latestAudioReply: number
   staleAudioFrames: number
@@ -75,6 +76,7 @@ const EMPTY_METRICS: HarnessMetrics = {
   sessionReady: false,
   audioFramesReceived: 0,
   turnCompleteMessages: 0,
+  interruptionEvents: 0,
   interruptedReply: -1,
   latestAudioReply: -1,
   staleAudioFrames: 0,
@@ -159,6 +161,7 @@ export function VoiceDuplexHarness() {
       sessionReady: false,
       audioFrames: 0,
       turnComplete: 0,
+      interruptionEvents: 0,
       interruptedReply: -1,
       latestAudioReply: -1,
       staleAudioFrames: 0,
@@ -235,7 +238,10 @@ export function VoiceDuplexHarness() {
             try {
               const msg = JSON.parse(String(ev.data)) as { type?: string; reply_id?: number }
               if (msg.type === "session.ready") pcm.sessionReady = true
-              if (msg.type === "speech.interrupted" && typeof msg.reply_id === "number") pcm.interruptedReply = Math.max(pcm.interruptedReply, msg.reply_id)
+              if (msg.type === "speech.interrupted") {
+                pcm.interruptionEvents += 1
+                if (typeof msg.reply_id === "number") pcm.interruptedReply = Math.max(pcm.interruptedReply, msg.reply_id)
+              }
               if (msg.type === "audio") {
                 pcm.audioFrames += 1
                 if (typeof msg.reply_id === "number") {
@@ -471,6 +477,7 @@ export function VoiceDuplexHarness() {
         sessionReady: pcm.sessionReady,
         audioFramesReceived: pcm.audioFrames,
         turnCompleteMessages: pcm.turnComplete,
+        interruptionEvents: pcm.interruptionEvents,
         interruptedReply: pcm.interruptedReply,
         latestAudioReply: pcm.latestAudioReply,
         staleAudioFrames: pcm.staleAudioFrames,
@@ -650,6 +657,7 @@ export function VoiceDuplexHarness() {
       data-session-ready={metrics.sessionReady ? "true" : "false"}
       data-audio-frames={metrics.audioFramesReceived}
       data-turn-complete-messages={metrics.turnCompleteMessages}
+      data-interruption-events={metrics.interruptionEvents}
       data-interrupted-reply={metrics.interruptedReply}
       data-latest-audio-reply={metrics.latestAudioReply}
       data-stale-audio-frames={metrics.staleAudioFrames}
