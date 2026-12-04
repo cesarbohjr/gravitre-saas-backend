@@ -5,8 +5,8 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 8edc1d7b32862fc9621a1234d8fffee98dee3a27
-  TESTED_TREE: b1f2b02edf00f3a99010f75606c427367f693cb6
+  TESTED_SHA: 979f64f76d0e1b26d965d26c0c16779def0c75c1
+  TESTED_TREE: 523b7cfa59ea1790dde1918024e1a90f30b206c6
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -75,13 +75,13 @@ jobs:
             tests/operators/test_agent_intelligence.py::test_shared_kernel_typed_and_spoken_plan_hold_both_complete \
             tests/operators/test_agent_intelligence.py::test_spoken_revenue_objective_reaches_real_composer \
             tests/operators/test_agent_intelligence.py::test_dec012_agent_write_to_durable_outcome \
-            tests/services/test_business_outcome.py tests/e2e/test_voice_sender_probe.py tests/e2e/test_voice_sender_socket_receipt.py tests/services/test_chat_write_verification_scheduling.py tests/services/test_stale_run_recovery.py \
+            tests/services/test_business_outcome.py tests/e2e/test_voice_sender_probe.py tests/e2e/test_voice_sender_socket_receipt.py tests/services/test_chat_write_verification_scheduling.py tests/services/test_stale_run_recovery.py tests/services/test_background_verification_conversation.py \
             --junitxml="$RUNNER_TEMP/core-front-proof/core.xml"
       - name: Confirm Front refreshes independent outcome and keeps topology checks
         working-directory: apps/web
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm exec vitest run __tests__/gravitre/run-outcome-projection-key.test.ts __tests__/lib/production-topology.audit.test.ts __tests__/gravitre/run-evidence-refresh.test.ts __tests__/lib/voice-playback-unlock.test.ts __tests__/gravitre/business-outcome-partial.test.tsx __tests__/gravitre/run-detail-polling.test.ts __tests__/gravitre/business-outcome-verification-lifecycle.test.tsx --reporter=junit --outputFile="$RUNNER_TEMP/core-front-proof/front.xml"
+          pnpm exec vitest run __tests__/gravitre/run-outcome-projection-key.test.ts __tests__/lib/production-topology.audit.test.ts __tests__/gravitre/run-evidence-refresh.test.ts __tests__/lib/voice-playback-unlock.test.ts __tests__/gravitre/business-outcome-partial.test.tsx __tests__/gravitre/run-detail-polling.test.ts __tests__/gravitre/business-outcome-verification-lifecycle.test.tsx __tests__/gravitre/run-rollback-receipt.test.ts --reporter=junit --outputFile="$RUNNER_TEMP/core-front-proof/front.xml"
       - name: Verify playback recovery and cancel behavior
         run: node --test --test-reporter=junit apps/web/scripts/voice-playback-recovery/*.test.mjs > "$RUNNER_TEMP/core-front-proof/voice.xml"
       - name: Require three exact evidence files with no skips
@@ -92,7 +92,7 @@ jobs:
           sha256sum source-and-tree.txt core.xml front.xml voice.xml > evidence.sha256
           python - <<'PY'
           import xml.etree.ElementTree as E
-          for name, n in (("core.xml",70),("front.xml",41),("voice.xml",29)):
+          for name, n in (("core.xml",81),("front.xml",48),("voice.xml",36)):
               cases=list(E.parse(name).iter("testcase"))
               assert len(cases)==len({(x.get("classname"),x.get("name")) for x in cases})==n
               assert not any(x.find(k) is not None for x in cases for k in ("failure","error","skipped"))
