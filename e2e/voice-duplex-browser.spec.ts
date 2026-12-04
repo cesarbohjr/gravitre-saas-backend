@@ -553,7 +553,10 @@ for (const mode of matchedModes) {
             ? await page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0) : 0
           await submit(1)
           await expect.poll(done,{timeout:15000}).toBeGreaterThan(before)
-          await expect(h).toHaveAttribute("data-presence","listening",{timeout:15000})
+          // The native fixture taps MediaStream audio, not the browser PCM
+          // player whose activity drives the existing presence watchdog.
+          // Use the render witness for this synthetic native path only.
+          if(!offline || arm==="pcm")await expect(h).toHaveAttribute("data-presence","listening",{timeout:15000})
           if(offline) {
             const cancelled=await h.getAttribute("data-interrupted-reply")
             await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0))
@@ -573,6 +576,8 @@ for (const mode of matchedModes) {
             if(res.ok())reference=await res.json()
             return res.status()
           }).toBe(200)
+          if(offline)await writeFile(info.outputPath(`${arm}-capture-${repeat}.json`),
+            JSON.stringify({witness:manifest.renderWitness,reference}))
           const result=attributeRenderedVoice(manifest.renderWitness,reference)
           if(result.oldAfterNew)throw Error("Old audio after replacement onset")
           if(offline) {

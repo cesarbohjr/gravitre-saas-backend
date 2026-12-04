@@ -52,6 +52,7 @@ for _key, _value in {
 from fastapi import FastAPI, WebSocket  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pipecat.frames.frames import (  # noqa: E402
+    EndFrame,
     Frame,
     InputAudioRawFrame,
     InterimTranscriptionFrame,
@@ -275,9 +276,21 @@ class NativePlaybackSocket:
         self.socket = socket
         self.track = track
         self.reference = reference
+        self.finish_on_disconnect = None
 
     def __getattr__(self, key):
         return getattr(self.socket, key)
+
+    async def receive(self):
+        message = await self.socket.receive()
+        if message["type"] == "websocket.disconnect":
+            # Pipecat's transport disconnect is not a runner exit. Seal the
+            # source at the actual socket boundary, then end the harness task.
+            if self.reference is not None:
+                self.reference["complete"] = True
+            if self.finish_on_disconnect is not None:
+                await self.finish_on_disconnect()
+        return message
 
     async def send_text(self, data):
         import base64
@@ -287,6 +300,8 @@ class NativePlaybackSocket:
         if message.get("type") != "audio":
             await self.socket.send_text(data)
             return
+        if self.reference is not None and self.reference["complete"]:
+            return  # The closed socket cannot deliver any later samples.
         rate = message.get("sample_rate")
         reply = message.get("reply_id")
         if rate != 24000 or type(reply) is not int or reply < 0 or message.get("num_channels", 1) != 1:
@@ -476,6 +491,10 @@ def build_app() -> FastAPI:
                 strict_injected_tts_generation=recovery_fault or matched,
                 dispatch_diagnostic_sink=record_dispatch,
             )
+            if isinstance(pipeline_socket, NativePlaybackSocket):
+                async def finish_on_disconnect():
+                    await task.queue_frame(EndFrame())
+                pipeline_socket.finish_on_disconnect = finish_on_disconnect
             if LIVE_FLUX and (_meta.get("stt_provider_key") != STT_FLUX or
                               _meta.get("strict_audio_generation") is not True):
                 await websocket.close(code=1011, reason="Live Flux or strict audio not selected")
@@ -499,8 +518,6 @@ def build_app() -> FastAPI:
             probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
             try:
                 await PipelineRunner(handle_sigint=False).run(task)
-                if reference is not None:
-                    reference["complete"] = True
             finally:
                 if probe is not None:
                     probe.cancel()
