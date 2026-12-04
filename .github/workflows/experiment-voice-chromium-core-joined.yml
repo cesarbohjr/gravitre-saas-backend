@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 8237c389fcbd72a36bf44835821afbdbb325e54f
+  TESTED_SHA: 51202ef6183c33bff3c9e146d4f40e6e27cff738
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "58cca7e0ed97fc1113541229a7179b21a6751121"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "f5d8b6d02e73fe79a4676e8c53107a5a33da6846"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -121,6 +121,12 @@ jobs:
           assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == 140
           assert all(r.find(k) is None for r in rows for k in ("skipped", "failure", "error"))
           PYHOLDOUT
+      - name: Check joined render clock diagnostics without audio
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          node --experimental-strip-types --test --test-reporter=junit e2e/support/joined-render-clock.test.mjs > "$evidence/joined-render-clock.xml"
+          (cd "$evidence" && sha256sum joined-render-clock.xml >> evidence.sha256)
       - name: Start the locked Chromium build before testing
         timeout-minutes: 10
         run: |
