@@ -1,0 +1,101 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+
+let Processor
+globalThis.AudioWorkletProcessor = class {
+  constructor() { this.port = { messages: [], postMessage(msg) { this.messages.push(msg) } } }
+}
+globalThis.registerProcessor = (name, klass) => {
+  assert.equal(name, "gravitre-pcm-player")
+  Processor = klass
+}
+globalThis.sampleRate = 44100
+globalThis.currentFrame = 0
+await import("../../apps/web/public/voice-worklets/pcm-player-processor.js")
+
+const quantum = 128
+function make() {
+  globalThis.currentFrame = 0
+  const proc = new Processor({ processorOptions: { initialLeadS: 0, fadeS: 0 } })
+  send(proc, 0, 1, 1)
+  return proc
+}
+function send(proc, epoch, seq, replyId) {
+  const pcm = Int16Array.from({ length: 8 * quantum }, (_, i) => (Math.floor(i / quantum) + 1) * 2000)
+  proc.onMessage({ type: "pcm", pcm, sampleRate, epoch, seq, replyId })
+}
+function render(proc, frame, size = quantum) {
+  globalThis.currentFrame = frame
+  const audio = [new Float32Array(size), new Float32Array(size)]
+  const keep = proc.process([], [audio])
+  assert.deepEqual(audio[0], audio[1])
+  return { data: audio[0], keep }
+}
+
+test("same-frame callback returns the same audible block without consuming or counting it twice", () => {
+  const proc = make()
+  const first = render(proc, 0).data
+  const { playedFrames, buffered } = proc.queue
+  const messages = proc.port.messages.length
+  assert.ok(first.some(x => x > 0))
+  assert.deepEqual(render(proc, 0).data, first)
+  assert.equal(proc.queue.playedFrames, playedFrames)
+  assert.equal(proc.queue.buffered, buffered)
+  assert.equal(proc.port.messages.length, messages)
+  const next = render(proc, quantum).data
+  const control = make()
+  render(control, 0)
+  assert.deepEqual(next, render(control, quantum).data)
+  assert.equal(proc.queue.playedFrames, playedFrames + quantum)
+})
+
+test("flush invalidates the repeated quantum without consuming the replacement reply or extending the fade", () => {
+  const proc = make()
+  const old = render(proc, 0).data
+  proc.onMessage({ type: "flush", epoch: 1, cancelledThrough: 1 })
+  send(proc, 1, 2, 2)
+  const { playedFrames, buffered } = proc.queue
+  const messages = proc.port.messages.length
+  assert.notDeepEqual(old, render(proc, 0).data)
+  assert.ok(render(proc, 0).data.every(x => x === 0))
+  assert.equal(proc.queue.playedFrames, playedFrames)
+  assert.equal(proc.queue.buffered, buffered)
+  assert.equal(proc.port.messages.length, messages)
+  const next = render(proc, quantum).data
+  assert.deepEqual(render(proc, quantum).data, next)
+  assert.ok(proc.port.messages.filter(m => m.type === "started").length <= 2)
+})
+
+test("backwards or partly overlapping callbacks cannot drain the queue or substitute an old block", () => {
+  const proc = make()
+  render(proc, 0)
+  render(proc, quantum)
+  const { playedFrames, buffered } = proc.queue
+  for (const frame of [0, 64, quantum + 32]) assert.ok(render(proc, frame).data.every(x => x === 0))
+  assert.ok(render(proc, quantum, 64).data.every(x => x === 0))
+  assert.equal(proc.queue.playedFrames, playedFrames)
+  assert.equal(proc.queue.buffered, buffered)
+  render(proc, 2 * quantum)
+  assert.equal(proc.queue.playedFrames, playedFrames + quantum)
+})
+
+test("same-frame callback during rebuffer does not create another underrun or active message", () => {
+  const proc = make()
+  for (let frame = 0; frame < 16 * quantum; frame += quantum) render(proc, frame)
+  const { playedFrames, underruns, rebufferFrames } = proc.queue
+  const messages = proc.port.messages.length
+  render(proc, 15 * quantum)
+  assert.equal(proc.queue.playedFrames, playedFrames)
+  assert.equal(proc.queue.underruns, underruns)
+  assert.equal(proc.queue.rebufferFrames, rebufferFrames)
+  assert.equal(proc.port.messages.length, messages)
+})
+
+test("dispose stops the callback even when the render position repeats", () => {
+  const proc = make()
+  render(proc, 0)
+  const played = proc.queue.playedFrames
+  proc.onMessage({ type: "dispose" })
+  assert.equal(render(proc, 0).keep, false)
+  assert.equal(proc.queue.playedFrames, played)
+})
