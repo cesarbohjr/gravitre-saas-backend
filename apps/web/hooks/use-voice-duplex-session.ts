@@ -65,6 +65,7 @@ import {
   type AcousticTimingEvent,
 } from "@/lib/voice-pcm-player"
 import { retainBlockedPcmAfterCut, type BlockedVoicePcm } from "@/lib/voice-blocked-pcm"
+import { ownVoiceStartupResource } from "@/lib/voice-startup-resource"
 import { createVoiceRenderReceipt } from "@/lib/voice-render-receipt"
 import { createOverlapDuckState } from "@/lib/voice-overlap-duck"
 import {
@@ -360,6 +361,7 @@ export function useVoiceDuplexSession(options: Options) {
   const orchestrationRef = useRef<"http" | "pipecat">("http")
   // Pipecat reply playback (AudioWorklet player, or the buffer-source fallback).
   const pcmPlayerRef = useRef<VoicePcmPlayer | null>(null)
+  const pcmPlayerStartupCancelRef = useRef<(() => void) | null>(null)
   const pcmPlaybackEpochRef = useRef(0)
   const pcmRenderReceiptRef = useRef(createVoiceRenderReceipt())
   const pcmBlockedQueueRef = useRef<BlockedVoicePcm[]>([])
@@ -1202,6 +1204,8 @@ export function useVoiceDuplexSession(options: Options) {
     processorRef.current = null
     stopPlaybackReportTimer()
     playbackReportsEnabledRef.current = false
+    pcmPlayerStartupCancelRef.current?.()
+    pcmPlayerStartupCancelRef.current = null
     pcmPlayerRef.current?.dispose()
     pcmPlayerRef.current = null
     try {
@@ -1667,6 +1671,7 @@ export function useVoiceDuplexSession(options: Options) {
       return
     }
 
+    let startupPlayer: ReturnType<typeof ownVoiceStartupResource<VoicePcmPlayer>> | undefined
     try {
       const AC =
         window.AudioContext ||
@@ -1708,11 +1713,13 @@ export function useVoiceDuplexSession(options: Options) {
       // No audio recording, telemetry upload or session behavior is activated
       // unless a test explicitly supplies the factory.
       acousticAcceptancePlayerOptionsRef.current = optsRef.current.acousticAcceptanceFactory?.(ctx) ?? {}
-      const playerReady = createVoicePcmPlayer(ctx, {
+      pcmPlayerStartupCancelRef.current?.()
+      startupPlayer = ownVoiceStartupResource(createVoicePcmPlayer(ctx, {
         onActiveChange: handlePcmActiveChange,
         onStarted: (renderedAt) => reportPcmRenderStart(ctx, renderedAt),
         ...acousticAcceptancePlayerOptionsRef.current,
-      })
+      }))
+      pcmPlayerStartupCancelRef.current = startupPlayer.cancel
 
       const { stream, tuning, prerollEnabled } = await setupVoiceMicrophone(ctx)
       if (!isCurrentStartup()) {
@@ -1726,10 +1733,10 @@ export function useVoiceDuplexSession(options: Options) {
         playbackBlockedRef.current = true
         setPlaybackBlocked(true)
       }
-      const player = await playerReady
-      if (!isCurrentStartup() || audioCtxRef.current !== ctx) {
+      const player = await startupPlayer.take()
+      if (!player || !isCurrentStartup() || audioCtxRef.current !== ctx) {
         // Torn down while we waited: release what this attempt acquired.
-        player.dispose()
+        player?.dispose()
         // This attempt's mic is ours to stop even if a newer start already
         // replaced streamRef; only clear the ref when it still points here.
         stream.getTracks().forEach((t) => t.stop())
@@ -2142,15 +2149,16 @@ export function useVoiceDuplexSession(options: Options) {
         prerollEnabled,
         silentTapV2: phase2FlagsRef.current.silentTapV2,
         onPcm: (pcm) => {
-          if (micMutedRef.current) return
-          if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return
+          if (!isCurrentStartup() || wsRef.current !== ws || micMutedRef.current) return
+          if (ws.readyState !== WebSocket.OPEN) return
           try {
-            wsRef.current.send(encodePipecatAudioMessage(pcm, 16000, 1))
+            ws.send(encodePipecatAudioMessage(pcm, 16000, 1))
           } catch {
             /* ignore */
           }
         },
         onLevels: (snapshot) => {
+          if (!isCurrentStartup() || wsRef.current !== ws) return
           setMicLevels(snapshot)
           if (phase2FlagsRef.current.echoTestMode && agentSpeakingRef.current) {
             echoLeakRef.current.observe(snapshot.rms)
@@ -2171,6 +2179,7 @@ export function useVoiceDuplexSession(options: Options) {
       micProcessorRef.current = mic
       processorRef.current = mic.processor
     } catch (err) {
+      if (!isCurrentStartup()) return
       // A throw here is a local setup failure (mic permission, AudioContext), not a
       // transport fault, so it is reported directly and never retried.
       sessionWantedRef.current = false
@@ -2181,6 +2190,9 @@ export function useVoiceDuplexSession(options: Options) {
       optsRef.current.onError?.(
         err instanceof Error ? err.message : "Microphone permission denied",
       )
+    } finally {
+      startupPlayer?.cancel()
+      if (pcmPlayerStartupCancelRef.current === startupPlayer?.cancel) pcmPlayerStartupCancelRef.current = null
     }
   }, [applyMicMuted, armAudioReplyWatchdog, bargeIn, cancelReconnect, clearAudioReplyWatchdog, enqueuePcm, handlePcmActiveChange, handlePipecatSocketFailure, reportPcmRenderStart, sendPlaybackProgress, setupVoiceMicrophone, startMicTelemetry, stopPcmPlayback, stopPlaybackReportTimer, teardownMic])
 
@@ -2319,11 +2331,12 @@ export function useVoiceDuplexSession(options: Options) {
           prerollEnabled,
           silentTapV2: phase2FlagsRef.current.silentTapV2,
           onPcm: (pcm) => {
-            if (micMutedRef.current) return
-            if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return
-            wsRef.current.send(pcm.buffer)
+            if (startupEpoch !== startupEpochRef.current || !sessionWantedRef.current ||
+                wsRef.current !== ws || micMutedRef.current || ws.readyState !== WebSocket.OPEN) return
+            ws.send(pcm.buffer)
           },
           onLevels: (snapshot) => {
+            if (startupEpoch !== startupEpochRef.current || !sessionWantedRef.current || wsRef.current !== ws) return
             setMicLevels(snapshot)
             if (phase2FlagsRef.current.echoTestMode && agentSpeakingRef.current) {
               echoLeakRef.current.observe(snapshot.rms)
@@ -2356,7 +2369,7 @@ export function useVoiceDuplexSession(options: Options) {
         err instanceof Error ? err.message : "Voice session failed to start. Try again.",
       )
     } finally {
-      startingRef.current = false
+      if (startupEpoch === startupEpochRef.current) startingRef.current = false
     }
   }, [handleDeepgramMessage, options.enabled, options.forceHttpDuplex, setupVoiceMicrophone, startMicTelemetry, startPipecat, teardownMic])
 
@@ -2367,6 +2380,7 @@ export function useVoiceDuplexSession(options: Options) {
     sessionWantedRef.current = false
     clearPendingFinal()
     startupEpochRef.current += 1
+    startingRef.current = false
     reconnectAttemptRef.current = 0
     activeRef.current = false
     setIsActive(false)

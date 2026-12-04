@@ -534,36 +534,18 @@ def _finalize_verified_write_run(
         ),
     }
 
-    from app.workflows.repository import merge_run_parameters
-
-    merge_run_parameters(
-        client,
-        run_id,
-        {
-            "execution_lifecycle": (
-                "completed"
-                if terminal == "completed"
-                else ("failed" if terminal == "failed" else "verification_inconclusive")
-            ),
-            "verification_status": verification_payload["status"],
-            "verification": verification_payload,
-            "outcome_effect": effect or params.get("outcome_effect"),
-        },
-    )
-
-    _update_conversation_after_verification(
-        client=client,
-        org_id=org_id,
-        conversation_id=str(params.get("conversation_id") or "").strip() or None,
-        invoke_action=invoke_action,
-        provider_record=str(
-            verification.get("entity_id") or params.get("provider_record_id") or ""
-        ).strip() or None,
-        terminal=terminal,
-        verification=verification_payload,
-    )
+    proof_patch = {
+        "execution_lifecycle": terminal,
+        "verification_status": verification_payload["status"],
+        "verification": verification_payload,
+        "outcome_effect": effect or params.get("outcome_effect"),
+    }
 
     if not owns_terminal:
+        from app.workflows.repository import merge_run_parameters
+
+        # Evidence-only callers do not own the workflow's terminal transition.
+        merge_run_parameters(client, run_id, proof_patch)
         logger.info(
             "write_verify_evidence_only run_id=%s action=%s terminal_candidate=%s",
             run_id,
@@ -589,7 +571,7 @@ def _finalize_verified_write_run(
         body = f"{label} was accepted by the provider, but Gravitre could not independently verify the final source state."
         error_summary = detail or "Source-of-record verification was inconclusive."
 
-    finalize_execution_outcome(
+    result = finalize_execution_outcome(
         client,
         org_id=org_id,
         status=terminal,
@@ -612,10 +594,29 @@ def _finalize_verified_write_run(
             "tool_name": params.get("tool_name"),
             "integration": integration,
             "action_args": params.get("action_args"),
-            "outcome_effect": effect or params.get("outcome_effect"),
-            "verification": verification_payload,
+            **proof_patch,
             "provider_acceptance_is_terminal_success": False,
         },
+    )
+    receipt = getattr(result, "fanout", None)
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("run_persisted") is not True
+        or getattr(result, "run_id", None) != run_id
+        or getattr(result, "status", None) != terminal
+    ):
+        return
+
+    _update_conversation_after_verification(
+        client=client,
+        org_id=org_id,
+        conversation_id=str(params.get("conversation_id") or "").strip() or None,
+        invoke_action=invoke_action,
+        provider_record=str(
+            verification.get("entity_id") or params.get("provider_record_id") or ""
+        ).strip() or None,
+        terminal=terminal,
+        verification=verification_payload,
     )
 
 

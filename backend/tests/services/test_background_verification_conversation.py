@@ -1,7 +1,10 @@
 """A background read-back result reaches the conversation, without clobbering newer work."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from app.services.action_lifecycle import background_verification_patch, semantic_stage_from_state
 
@@ -95,21 +98,66 @@ def test_finalize_carries_the_result_into_the_conversation():
     client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [run_row]
     stored = _verifying_state()
     saved: list[dict] = []
+    events: list[str] = []
+
+    def persist(*args, **kwargs):
+        metadata = kwargs["metadata"]
+        assert metadata["execution_lifecycle"] == "completed"
+        assert metadata["verification_status"] == "verified"
+        assert metadata["verification"]["kind"] == "entity_get"
+        events.append("persisted")
+        return SimpleNamespace(
+            status=kwargs["status"], run_id=kwargs["run_id"], fanout={"run_persisted": True},
+        )
 
     class _State:
         async def update_task_state_from(self, conversation_id, org_id, build, *, client=None, effect_record=False):
             assert conversation_id == "conv-1" and effect_record is True
             p = build(stored)
             if p:
+                events.append("conversation")
                 saved.append(p)
 
     with (
         patch("app.services.conversation_state_service.get_conversation_state_service", return_value=_State()),
-        patch("app.workflows.repository.merge_run_parameters"),
-        patch("app.services.execution_outcome.finalize_execution_outcome"),
+        patch("app.workflows.repository.merge_run_parameters") as preliminary_write,
+        patch("app.services.execution_outcome.finalize_execution_outcome", side_effect=persist),
     ):
         wsv._finalize_verified_write_run(
             client=client, org_id="org-1", run_id="run-1", invoke_action="hubspot.contacts.create",
             verification_kind="entity_get", verification={"verified": True, "entity_id": "101"},
         )
     assert saved and saved[0]["action_lifecycle"] == "COMPLETED"
+    assert events == ["persisted", "conversation"]
+    preliminary_write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("status", "run_id", "receipt"),
+    [
+        ("verification_inconclusive", "run-1", {"persistence_failed": True}),
+        ("cancelled", "run-1", {"terminal_conflict": True}),
+        ("verification_inconclusive", "run-1", {"run_persisted": True}),
+        ("completed", "different-run", {"run_persisted": True}),
+    ],
+)
+def test_unacknowledged_or_different_outcome_does_not_update_conversation(status, run_id, receipt):
+    from app.services import write_success_verification as wsv
+
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value
+    query.execute.return_value.data = [{
+        "status": "verifying",
+        "parameters": {"conversation_id": "conv-1", "verification_owns_terminal": True},
+    }]
+    result = SimpleNamespace(status=status, run_id=run_id, fanout=receipt)
+    with (
+        patch("app.workflows.repository.merge_run_parameters"),
+        patch("app.services.execution_outcome.finalize_execution_outcome", return_value=result),
+        patch.object(wsv, "_update_conversation_after_verification") as update,
+    ):
+        wsv._finalize_verified_write_run(
+            client=client, org_id="org-1", run_id="run-1", invoke_action="hubspot.contacts.create",
+            verification_kind="entity_get", verification={"verified": True, "entity_id": "101"},
+        )
+    update.assert_not_called()

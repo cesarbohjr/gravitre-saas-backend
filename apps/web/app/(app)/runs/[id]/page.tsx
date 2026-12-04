@@ -52,6 +52,7 @@ import {
   collectRunSystems,
   lastCompletedStepSummary,
   runOutcomeHeadline,
+  rollbackRunReceipt,
   runDetailRefreshInterval,
   refreshRunEvidence,
   runOutcomeProjectionKey,
@@ -226,6 +227,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [showRollbackConfirm, setShowRollbackConfirm] = useState(false)
   const [isRollingBack, setIsRollingBack] = useState(false)
   const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const [submittedRollback, setSubmittedRollback] = useState<ReturnType<typeof rollbackRunReceipt> | null>(null)
+  const rollbackReceipt = submittedRollback?.originalRunId === id ? submittedRollback : null
   const [isRetryingStep, setIsRetryingStep] = useState(false)
   const [isPausing, setIsPausing] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
@@ -430,20 +433,20 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleRequestRollback = () => {
+    if (!isAdmin || authLoading || rollbackReceipt) return
     setShowRollbackConfirm(true)
     setRollbackError(null)
   }
 
   const handleConfirmRollback = async () => {
-    if (mutationLock.current) return
+    if (!isAdmin || authLoading || rollbackReceipt || mutationLock.current) return
     mutationLock.current = true
     setIsRollingBack(true)
     setRollbackError(null)
     try {
-      await runsApi.rollback(id)
+      const result = await runsApi.rollback(id)
+      setSubmittedRollback(rollbackRunReceipt(id, result))
       setShowRollbackConfirm(false)
-      toast.success("Rollback initiated")
-      await Promise.allSettled([mutate()])
     } catch (err) {
       setRollbackError(err instanceof Error ? err.message : "Failed to initiate rollback. Please try again.")
     } finally {
@@ -1216,8 +1219,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
               <div className="mb-4 flex items-start gap-2 rounded-[var(--np-radius-md)] border border-warning/20 bg-warning/10 px-3 py-2">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                 <p className="text-xs text-warning">
-                  Rollback will revert this run and any changes it made. This action cannot be
-                  undone and may affect dependent workflows.
+                  Rollback requests a separate execution that may require approval. Check its outcome before assuming changes were reversed.
                 </p>
               </div>
 
@@ -1228,7 +1230,20 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
                 </div>
               )}
 
-              {!showRollbackConfirm ? (
+              {rollbackReceipt ? (
+                <div role="status" className="space-y-2 text-sm text-muted-foreground">
+                  {rollbackReceipt.href ? (
+                    <>
+                      <p>Rollback requested. Track approval, execution, and verification in the rollback run.</p>
+                      <Link href={rollbackReceipt.href} className="font-medium text-foreground underline">
+                        Open rollback run
+                      </Link>
+                    </>
+                  ) : (
+                    <p>The rollback response did not identify a separate run. Check Activity before requesting another rollback.</p>
+                  )}
+                </div>
+              ) : !showRollbackConfirm ? (
                 <Button
                   variant="outline"
                   size="sm"

@@ -57,6 +57,17 @@ export function refreshRunEvidence(
   return Promise.allSettled([refreshRun(), refreshOutcome()])
 }
 
+/** A successful HTTP response acknowledges the request, not a verified reversal. */
+export function rollbackRunReceipt(originalRunId: string, response: { run_id?: unknown } | null | undefined) {
+  const candidate = typeof response?.run_id === "string" ? response.run_id.trim() : ""
+  const distinctRun = candidate.toLowerCase() !== originalRunId.toLowerCase()
+  const isRunId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(candidate)
+  return {
+    originalRunId,
+    href: distinctRun && isRunId ? `/runs/${candidate}` : null,
+  }
+}
+
 function trimText(value: unknown): string | null {
   if (typeof value !== "string") return null
   const next = value.trim()

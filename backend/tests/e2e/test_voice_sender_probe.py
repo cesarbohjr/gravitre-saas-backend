@@ -258,3 +258,37 @@ def test_equal_clock_values_do_not_hide_overlapping_asgi_writes() -> None:
     timing = attribute_sender_timing(probe.snapshot())
     assert timing["source_attribution"] == "inconsistent_order"
     assert timing["replies"][2] == {"asgi_await_ms": [0, 0], "gaps": []}
+
+
+def test_nominal_media_credit_covers_long_await_but_partitions_late_return() -> None:
+    from tests.e2e.voice_sender_probe import attribute_sender_timing
+
+    now = 0.0
+    probe = VoiceSenderProbe(clock=lambda: now)
+
+    def write(frames, start, end):
+        nonlocal now
+        now = start
+        send = probe.start_send(audio(reply_id=5, frames=frames))
+        now = end
+        probe.end_send(send, returned=True)
+
+    probe.produced(pcm=b"ab" * (24 * 110), sample_rate=24000)
+    write(24 * 100, 0, .040)
+    # 60 ms ASGI await, but first return already supplied 100 ms of media
+    # so this subsequent return has no nominal deadline miss.
+    write(24 * 10, .055, .115)
+    # Third packet needs to return by .150. It misses by 40 ms, in each
+    # of the three separable stages; no stage is counted twice.
+    now = .160
+    probe.produced(pcm=b"ab" * 240, sample_rate=24000)
+    write(240, .165, .190)
+
+    reply = attribute_sender_timing(probe.snapshot())["replies"][5]
+    assert reply["asgi_await_ms"] == pytest.approx([40, 60, 25])
+    budget = reply["nominal_asgi_continuity"]
+    assert budget["worst_return_lateness_ms"] == pytest.approx(40)
+    assert budget["late_returns"] == [pytest.approx({
+        "send_id": 2, "return_lateness_ms": 40, "source_not_ready_ms": 10,
+        "ready_not_sending_ms": 5, "awaiting_asgi_ms": 25,
+    })]

@@ -196,6 +196,8 @@ def attribute_sender_timing(receipt: dict[str, Any]) -> dict[str, Any]:
     reply = next(iter(replies.values()))
     gaps = reply["gaps"]
     backlog = []
+    late_returns = []
+    startup_return = sends[0]["end_ms"]
     ready_idx = 0
     ready_media = source[0][1]
     written = Fraction(0)
@@ -220,10 +222,29 @@ def attribute_sender_timing(receipt: dict[str, Any]) -> dict[str, Any]:
                         "on_send_return_ms": float(record["ready_at_return"] - written),
                         "source_ready_during_send_ms": float(record["ready_at_return"] - record["ready_at_start"])})
         if prior is not None:
+            # Counterfactual, server-only observation: after the first ASGI
+            # return, consume proven media at its nominal sample rate and
+            # compare subsequent return times against the accumulated credit.
+            # This neither models a browser buffer nor recommends a reserve.
+            deadline = startup_return + float(before)
+            end = record["end_ms"]
+            if end > deadline:
+                late_returns.append({
+                    "send_id": record["send_id"],
+                    "return_lateness_ms": end - deadline,
+                    "source_not_ready_ms": max(0, ready_at - deadline),
+                    "ready_not_sending_ms": max(0, at - max(ready_at, deadline)),
+                    "awaiting_asgi_ms": max(0, end - max(at, deadline)),
+                })
             elapsed = at - prior["end_ms"]
             upstream = max(0, ready_at - prior["end_ms"])
             gaps.append({"upstream_ready_wait_ms": upstream,
                          "post_ready_pre_send_ms": elapsed - upstream})
         prior = record
     reply["verified_not_yet_written"] = backlog
+    reply["nominal_asgi_continuity"] = {
+        "clock_anchor": "first_asgi_audio_send_return",
+        "worst_return_lateness_ms": max((row["return_lateness_ms"] for row in late_returns), default=0),
+        "late_returns": late_returns,
+    }
     return {"source_attribution": "reconciled_single_reply", "replies": replies}
