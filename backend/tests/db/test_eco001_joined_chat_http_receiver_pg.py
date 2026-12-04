@@ -171,7 +171,7 @@ class SqlConversationState:
         return bool(accepted)
 
 
-@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor"])
+@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor", "voice_readback"])
 def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledger(tmp_path, journey):
     settings = Settings(
         app_env="dev", supabase_url="https://test.supabase.co",
@@ -197,6 +197,13 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
         "_approval_queue_id": "eco001-joined-chat-approval",
         "hitl_action_kind": "write",
     }
+    readback_revision = None
+    if journey == "voice_readback":
+        from app.services.approval_action_binding import bind_plan_dict
+        old = bind_plan_dict({**approved, "args": {"properties": {"firstname": "Superseded QA"}}})
+        approved = bind_plan_dict(approved)
+        readback_revision = old["approval_action_id"]
+        assert readback_revision != approved["approval_action_id"]
     state = {"pending_task": {
         "type": "connector_action", "status": "awaiting_confirm",
         "params": approved,
@@ -396,7 +403,32 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             json={"confirm": True}, headers={"Authorization": f"Bearer {token}"})
                         assert db.owner_checks >= db.required_owner_checks
                         return response
-                    responses = [confirm()]
+                    if journey == "voice_readback":
+                        from app.services.approval_expectation import bind_expected_approval
+                        from app.services.spoken_write_approval import classify_spoken_write_approval
+
+                        # Exercise the production Voice read-back binding at the
+                        # Core boundary, not a browser or acoustic simulation.
+                        for readback in ("", readback_revision):
+                            with bind_expected_approval(readback):
+                                spoken = classify_spoken_write_approval("yes", task_state=state)
+                                assert not spoken.invoke_allowed
+                                refused = confirm()
+                            assert refused.status_code == 200, refused.text
+                            assert refused.json()["success"] is False, refused.json()
+                            assert receiver.writes == 0 and keys == [] and verification_work == []
+                            for table in ("workflow_runs", "runs", "write_invoke_idempotency", "domain_event_outbox"):
+                                assert pg.value(f"SELECT count(*) FROM public.{table}") == "0"
+
+                        with bind_expected_approval(approved["approval_action_id"]):
+                            held = classify_spoken_write_approval("Yes, wait. Hold on.", task_state=state)
+                            assert held.decision == "hold_commit" and not held.invoke_allowed
+                            assert receiver.writes == 0
+                            spoken = classify_spoken_write_approval("yes", task_state=state)
+                            assert spoken.invoke_allowed
+                            responses = [confirm()]
+                    else:
+                        responses = [confirm()]
                     if journey in {"revoked_before_dispatch", "foreign_actor"}:
                         responses.append(confirm())
                         assert all(response.status_code == 200 for response in responses)
@@ -433,7 +465,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.workflow_steps") == "1"
                         assert pg.value("SELECT count(*) FROM public.run_steps") == "1"
                         assert pg.value("SELECT jsonb_array_length(state->'execution_observations') FROM public.qa_chat_state") == "1"
-                        if journey == "durable":
+                        if journey in {"durable", "voice_readback"}:
                             assert pg.value("SELECT parameters->'verification'->>'verified' FROM public.workflow_runs") == "true"
                             assert pg.value("SELECT state->'pending_task'->>'lifecycle' FROM public.qa_chat_state") == "COMPLETED"
                         assert pg.value("SELECT environment FROM public.workflow_runs") == "synthetic"
