@@ -559,6 +559,21 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             events._handlers.update(saved_handlers)
                         assert pg.value("SELECT count(*) FROM public.qa_chat_consumer_effect") == "1"
                         assert pg.value("SELECT status FROM public.domain_event_outbox") == "delivered"
+                        if journey == "voice_session":
+                            import os
+                            from pathlib import Path
+
+                            evidence_path = os.environ.get("GRAVITRE_VOICE_FRONT_EVIDENCE")
+                            if evidence_path:
+                                # These are the two authenticated HTTP responses
+                                # from the same completed synthetic Core run, not
+                                # hand-authored examples or a second run.
+                                Path(evidence_path).write_text(json.dumps({
+                                    "sourceSha": os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"],
+                                    "providerMode": "synthetic",
+                                    "pending": waiting_dto,
+                                    "completed": done_dto,
+                                }) + "\n", encoding="utf-8")
                     responses.append(confirm())
                     if durable:
                         assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
