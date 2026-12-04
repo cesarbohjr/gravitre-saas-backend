@@ -375,6 +375,8 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         "connector_output_refs",
         "batch_degeneracy",
         "population_verify",
+        "entity_get_verify",
+        "field_assert_verify",
         "verification",
         "outcome_rollup",
         "requires_outcome_verification",

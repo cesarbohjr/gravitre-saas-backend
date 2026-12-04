@@ -280,6 +280,9 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
             patch("app.services.shared_turn_preparation.build_turn_system_prompt", return_value="Offline fixture"),
             patch("app.services.shared_turn_preparation.persist_completed_turn", return_value=(conversation, "qa-turn")),
             patch("app.services.pipecat_voice.voice_latency_metrics._write"),
+            # Timing persistence is not part of the business-outcome fixture. Keep
+            # its independent background writer off the external DB as well.
+            patch("app.services.turn_latency_trace.record_voice_turn_critical_path"),
             patch(f"{target}.load_revision_task_state", side_effect=revision),
             patch(f"{target}.confirmation_hold_seconds", return_value=0.0),
             patch.object(GravitreCognitiveLLMService, "_ensure_durable_context", new=noop),

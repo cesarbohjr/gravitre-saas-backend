@@ -210,6 +210,7 @@ def test_strip_non_answer_speech_removes_only_spoken_filler_sentences():
 async def test_tracker_waits_for_the_interrupted_client_report():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 4)
     tracker.note_assistant_text("Revenue was up.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(900))
     tracker.mark_interrupted(4)
 
     async def _report_later() -> None:
@@ -231,6 +232,7 @@ async def test_tracker_waits_for_the_interrupted_client_report():
 async def test_tracker_returns_none_when_no_report_arrives():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 2)
     tracker.note_assistant_text("Hello.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(200))
     # A periodic (not interrupted) report is not the cut position.
     tracker.note_client_report({"reply_id": 2, "played_ms": 100, "interrupted": False})
     assert await tracker.wait_for_client_report(2, timeout_s=0.01) is None
@@ -240,6 +242,7 @@ async def test_tracker_returns_none_when_no_report_arrives():
 def test_tracker_ignores_malformed_reports_and_keeps_played_monotonic():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 1)
     tracker.note_assistant_text("Hi.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(500))
     assert tracker.note_client_report({"reply_id": "1", "played_ms": 10}) is False
     assert tracker.note_client_report({"reply_id": True, "played_ms": 10}) is False
     assert tracker.note_client_report({"reply_id": 1, "played_ms": -5}) is False
@@ -290,6 +293,7 @@ def test_tracker_keeps_a_bounded_number_of_replies():
 def test_playback_report_handler_routes_reports_and_passes_everything_else():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 3)
     tracker.note_assistant_text("Hi.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(200))
     report = json.dumps({"type": "playback.progress", "reply_id": 3, "played_ms": 120})
     assert handle_playback_report(report, tracker) is True
     assert tracker.reply(3, create=False).client_played_ms == 120
@@ -303,6 +307,7 @@ def test_playback_report_handler_routes_reports_and_passes_everything_else():
 async def test_reporting_serializer_consumes_reports_and_keeps_other_messages():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 1)
     tracker.note_assistant_text("Hi.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(100))
     ser = PlaybackReportingSerializer(playback_tracker=tracker)
     frame = await ser.deserialize(
         json.dumps({"type": "playback.progress", "reply_id": 1, "played_ms": 50, "interrupted": True})
@@ -356,3 +361,15 @@ def test_client_reports_are_clamped_to_what_was_sent_and_received():
     # Late, out-of-order reports never move played backwards.
     reply2.apply_client_report({"reply_id": 2, "played_ms": 100, "received_ms": 900})
     assert reply2.client_played_ms == pytest.approx(340)
+
+
+def test_premature_positive_playback_report_does_not_claim_first_audio() -> None:
+    reply = ReplyPlayback(reply_id=1)
+    assert not reply.apply_client_report({"played_ms": 5000, "received_ms": 5000, "interrupted": True})
+    assert reply.client_reports == 0
+    assert not reply.client_interrupted
+    assert reply.client_played_ms is None
+    # A real interruption before receiving anything is still reportable.
+    assert reply.apply_client_report({"played_ms": 0, "received_ms": 0, "interrupted": True})
+    assert reply.client_played_ms == 0
+    assert reply.client_interrupted

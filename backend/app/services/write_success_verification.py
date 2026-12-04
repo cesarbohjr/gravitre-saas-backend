@@ -297,7 +297,7 @@ def schedule_write_success_verification(
 
     def _work() -> None:
         try:
-            status, effect, verify = apply_population_verify_to_status(
+            _, effect, verify = apply_population_verify_to_status(
                 status="completed",
                 invoke_action=invoke_action,
                 result_data=result_data,
@@ -309,28 +309,13 @@ def schedule_write_success_verification(
             )
             if verify is None:
                 return
-            from app.workflows.repository import merge_run_parameters
-
-            # Stamp verify evidence always. Never terminalize an in-flight multi-step
-            # execute — mid-step writes (e.g. apollo.lists.add) used to mark the whole
-            # run ``completed`` while later agent/Clay/HubSpot steps were still pending.
-            current_status = ""
-            try:
-                row = (
-                    client.table("workflow_runs")
-                    .select("status")
-                    .eq("id", run_id)
-                    .limit(1)
-                    .execute()
-                )
-                current_status = str(((row.data or [{}])[0] or {}).get("status") or "")
-            except Exception:  # noqa: BLE001
-                current_status = ""
-
-            merge_run_parameters(
-                client,
-                run_id,
-                {
+            _finalize_verified_write_run(
+                client=client,
+                org_id=org_id,
+                run_id=run_id,
+                invoke_action=invoke_action,
+                verification_kind="membership",
+                recipe_evidence={
                     "outcome_effect": effect or ("created" if verify.verified else verify.effect),
                     "population_verify": {
                         "verified": verify.verified,
@@ -340,13 +325,6 @@ def schedule_write_success_verification(
                         "async": True,
                     },
                 },
-            )
-            _finalize_verified_write_run(
-                client=client,
-                org_id=org_id,
-                run_id=run_id,
-                invoke_action=invoke_action,
-                verification_kind="membership",
                 verification={
                     "verified": verify.verified,
                     "effect": verify.effect,
@@ -465,6 +443,7 @@ def _finalize_verified_write_run(
     invoke_action: str,
     verification_kind: str,
     verification: dict[str, Any],
+    recipe_evidence: dict[str, Any] | None = None,
 ) -> None:
     """Terminalize a verifying write only after source-of-record proof returns."""
     from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome, is_terminal_run_status
@@ -501,7 +480,19 @@ def _finalize_verified_write_run(
         "approved",
     }
     owns_terminal = bool(params.get("verification_owns_terminal"))
+    if owns_terminal and current_status not in {"verifying", "running"}:
+        logger.info(
+            "write_verify_inactive_owner_skip run_id=%s action=%s current_status=%s",
+            run_id,
+            invoke_action,
+            current_status,
+        )
+        return
     if mid_step and not owns_terminal:
+        if recipe_evidence:
+            from app.workflows.repository import merge_run_parameters
+
+            merge_run_parameters(client, run_id, recipe_evidence)
         logger.info(
             "write_verify_params_only run_id=%s action=%s current_status=%s",
             run_id,
@@ -534,36 +525,21 @@ def _finalize_verified_write_run(
         ),
     }
 
-    from app.workflows.repository import merge_run_parameters
-
-    merge_run_parameters(
-        client,
-        run_id,
-        {
-            "execution_lifecycle": (
-                "completed"
-                if terminal == "completed"
-                else ("failed" if terminal == "failed" else "verification_inconclusive")
-            ),
-            "verification_status": verification_payload["status"],
-            "verification": verification_payload,
-            "outcome_effect": effect or params.get("outcome_effect"),
-        },
-    )
-
-    _update_conversation_after_verification(
-        client=client,
-        org_id=org_id,
-        conversation_id=str(params.get("conversation_id") or "").strip() or None,
-        invoke_action=invoke_action,
-        provider_record=str(
-            verification.get("entity_id") or params.get("provider_record_id") or ""
-        ).strip() or None,
-        terminal=terminal,
-        verification=verification_payload,
-    )
+    proof_patch = {
+        **(recipe_evidence or {}),
+        "execution_lifecycle": terminal,
+        "verification_status": verification_payload["status"],
+        "verification": verification_payload,
+        "outcome_effect": effect
+        or (recipe_evidence or {}).get("outcome_effect")
+        or params.get("outcome_effect"),
+    }
 
     if not owns_terminal:
+        from app.workflows.repository import merge_run_parameters
+
+        # Evidence-only callers do not own the workflow's terminal transition.
+        merge_run_parameters(client, run_id, proof_patch)
         logger.info(
             "write_verify_evidence_only run_id=%s action=%s terminal_candidate=%s",
             run_id,
@@ -589,7 +565,7 @@ def _finalize_verified_write_run(
         body = f"{label} was accepted by the provider, but Gravitre could not independently verify the final source state."
         error_summary = detail or "Source-of-record verification was inconclusive."
 
-    finalize_execution_outcome(
+    result = finalize_execution_outcome(
         client,
         org_id=org_id,
         status=terminal,
@@ -612,10 +588,62 @@ def _finalize_verified_write_run(
             "tool_name": params.get("tool_name"),
             "integration": integration,
             "action_args": params.get("action_args"),
-            "outcome_effect": effect or params.get("outcome_effect"),
-            "verification": verification_payload,
+            **proof_patch,
             "provider_acceptance_is_terminal_success": False,
         },
+    )
+    receipt = getattr(result, "fanout", None)
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("run_persisted") is not True
+        or getattr(result, "run_id", None) != run_id
+        or getattr(result, "status", None) != terminal
+    ):
+        return
+
+    try:
+        committed_rows = (
+            client.table("workflow_runs")
+            .select("status, parameters")
+            .eq("id", run_id)
+            .eq("org_id", org_id)
+            .limit(1)
+            .execute()
+        ).data
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "write_verify_committed_snapshot_unavailable run_id=%s error_type=%s",
+            run_id,
+            type(exc).__name__,
+        )
+        return
+    committed = (committed_rows or [{}])[0] or {}
+    if committed.get("status") != terminal:
+        return
+    stored = committed.get("parameters")
+    if not isinstance(stored, dict) or not isinstance(stored.get("verification"), dict):
+        return
+    proof = stored["verification"]
+    from app.services.outcome_verification import evidence_is_verified
+
+    if terminal == "completed" and not evidence_is_verified(proof):
+        return
+    committed_action = str(stored.get("invoke_action") or "").strip()
+    if not committed_action:
+        return
+
+    # Same-status retries may acknowledge a previous writer's terminal record.
+    # Publish its committed scope and proof, never this callback's candidate.
+    _update_conversation_after_verification(
+        client=client,
+        org_id=org_id,
+        conversation_id=str(stored.get("conversation_id") or "").strip() or None,
+        invoke_action=committed_action,
+        provider_record=str(
+            proof.get("entity_id") or proof.get("list_id") or stored.get("provider_record_id") or ""
+        ).strip() or None,
+        terminal=terminal,
+        verification=proof,
     )
 
 
@@ -641,23 +669,18 @@ def _schedule_field_assert_verification(
                 request_params=request_params,
                 ctx=ctx,
             )
-            from app.workflows.repository import merge_run_parameters
-
-            merge_run_parameters(
-                client,
-                run_id,
-                {
-                    "outcome_effect": verify.effect,
-                    "field_assert_verify": {**verify.as_dict(), "async": True},
-                },
-            )
+            evidence = verify.as_dict()
             _finalize_verified_write_run(
                 client=client,
                 org_id=org_id,
                 run_id=run_id,
                 invoke_action=invoke_action,
                 verification_kind="field_assert",
-                verification=verify.as_dict(),
+                verification=evidence,
+                recipe_evidence={
+                    "outcome_effect": verify.effect,
+                    "field_assert_verify": {**evidence, "async": True},
+                },
             )
             logger.info(
                 "async_field_assert_verify run_id=%s action=%s verified=%s detail=%s",
@@ -695,23 +718,18 @@ def _schedule_entity_get_verification(
             verify = verify_entity_get(
                 invoke_action=invoke_action, result_data=result_data, ctx=ctx
             )
-            from app.workflows.repository import merge_run_parameters
-
-            merge_run_parameters(
-                client,
-                run_id,
-                {
-                    "outcome_effect": verify.effect,
-                    "entity_get_verify": {**verify.as_dict(), "async": True},
-                },
-            )
+            evidence = verify.as_dict()
             _finalize_verified_write_run(
                 client=client,
                 org_id=org_id,
                 run_id=run_id,
                 invoke_action=invoke_action,
                 verification_kind="entity_get",
-                verification=verify.as_dict(),
+                verification=evidence,
+                recipe_evidence={
+                    "outcome_effect": verify.effect,
+                    "entity_get_verify": {**evidence, "async": True},
+                },
             )
             logger.info(
                 "async_entity_get_verify run_id=%s action=%s verified=%s detail=%s",

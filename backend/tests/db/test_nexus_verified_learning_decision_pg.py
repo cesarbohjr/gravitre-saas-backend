@@ -10,6 +10,7 @@ import psycopg
 import pytest
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.services.learning_signal_aggregator import LearningSignalAggregator
 from app.services.strategy_performance_ledger import StrategyPerformanceLedger
@@ -36,6 +37,7 @@ class ReadQuery:
         self.client = client
         self.table = table
         self.filters = []
+        self.orders = []
         self.limit_value = None
 
     def select(self, columns):
@@ -48,6 +50,14 @@ class ReadQuery:
 
     def gte(self, column, value):
         self.filters.append((column, sql.SQL(">="), value))
+        return self
+
+    def lte(self, column, value):
+        self.filters.append((column, sql.SQL("<="), value))
+        return self
+
+    def order(self, column, *, desc=False):
+        self.orders.append((column, desc))
         return self
 
     def limit(self, value):
@@ -64,6 +74,11 @@ class ReadQuery:
             ),
         )
         params = [value for _, _, value in self.filters]
+        if self.orders:
+            query += sql.SQL(" ORDER BY ") + sql.SQL(", ").join(
+                sql.SQL("{} {}").format(sql.Identifier(column), sql.SQL("DESC" if desc else "ASC"))
+                for column, desc in self.orders
+            )
         if self.limit_value is not None:
             query += sql.SQL(" LIMIT %s")
             params.append(self.limit_value)
@@ -84,7 +99,7 @@ class LocalLearningGateway:
     def table(self, name):
         if name == "intelligence_outcome_events":
             return self.sources.table(name)
-        assert name in {"strategy_performance_records", "nexus_strategy_learning_state"}
+        assert name in {"strategy_performance_records", "nexus_strategy_learning_state", "organizations"}
         return ReadQuery(self, name)
 
     def rpc(self, name, params):
@@ -163,3 +178,174 @@ async def test_verified_learning_improves_later_fixture_and_rollback_restores_ch
     assert gateway.receipts[-1]["status"] == "applied"
     assert state(pg) == {"version": 3, "weight": 0.95}
     assert (await decide())["selected_key"] == DEFAULT
+
+
+@pytest.mark.asyncio
+async def test_ranking_ignores_future_and_stale_strategy_records(pg, monkeypatch):
+    """Real PostgreSQL time-window reads, not a stubbed ranking or quality claim."""
+    gateway = LocalLearningGateway(pg, [])
+    with gateway.connect() as conn:
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity, created_at) "
+            "SELECT %s, %s, %s, 'win', now() + interval '1 day' "
+            "FROM generate_series(1, 24)",
+            (ORG, LEARNED, SEGMENT),
+        )
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity, created_at) VALUES "
+            "(%s, %s, %s, 'win', now() - interval '31 days'), "
+            "(%s, %s, %s, 'loss', now() - interval '1 day'), "
+            "(%s, %s, %s, 'win', now() - interval '1 day')",
+            (ORG, LEARNED, SEGMENT, ORG, LEARNED, SEGMENT, ORG, DEFAULT, SEGMENT),
+        )
+    ledger = StrategyPerformanceLedger(SimpleNamespace())
+    monkeypatch.setattr(ledger, "_client", lambda: gateway)
+    ranked = await ledger.rank_strategies(ORG, [LEARNED, DEFAULT], segment_key=SEGMENT)
+    assert [entry["strategy_key"] for entry in ranked] == [DEFAULT, LEARNED]
+    assert (ranked[0]["wins"], ranked[0]["losses"]) == (1, 0)
+    assert (ranked[1]["wins"], ranked[1]["losses"], ranked[1]["sample_size"]) == (0, 1, 1)
+
+
+@pytest.mark.asyncio
+async def test_ranking_rejects_invalid_persisted_strategy_weights(pg, monkeypatch):
+    """Read real legacy JSONB and evidence rows through the active selector."""
+    from app.services.org_learning_profile_service import OrgLearningProfileService
+
+    gateway = LocalLearningGateway(pg, [])
+    with gateway.connect() as conn:
+        conn.execute("ALTER TABLE public.organizations ADD COLUMN settings jsonb NOT NULL DEFAULT '{}'::jsonb")
+        for strategy in (DEFAULT, LEARNED):
+            conn.execute(
+                "INSERT INTO public.strategy_performance_records "
+                "(org_id, strategy_key, segment_key, outcome_polarity) "
+                "SELECT %s, %s, %s, 'win' FROM generate_series(1, 5)",
+                (ORG, strategy, SEGMENT),
+            )
+    settings = SimpleNamespace()
+    profile = OrgLearningProfileService(settings)
+    monkeypatch.setattr(profile, "_client", lambda: gateway)
+    monkeypatch.setattr("app.services.org_learning_profile_service.get_org_learning_profile_service", lambda _: profile)
+    ledger = StrategyPerformanceLedger(settings)
+    monkeypatch.setattr(ledger, "_client", lambda: gateway)
+
+    async def decide(weights):
+        with gateway.connect() as conn:
+            conn.execute(
+                "UPDATE public.organizations SET settings = %s WHERE id = %s",
+                (Jsonb({"learning_profile": {"segments": {SEGMENT: {"strategy_weights": weights}}}}), ORG),
+            )
+        return await ledger.choose_preferred_strategy(ORG, DEFAULT, [DEFAULT, LEARNED], segment_key=SEGMENT)
+
+    for invalid in (float("inf"), float("nan"), 100, 0, False, None, "bad"):
+        # JSONB uses strings for nonfinite values; numeric PostgreSQL input
+        # cannot represent these as normal versioned weights.
+        encoded = str(invalid) if isinstance(invalid, float) else invalid
+        assert (await decide({LEARNED: encoded}))["selected_key"] == DEFAULT
+    blocked_default = await decide({DEFAULT: False, LEARNED: 1.05})
+    assert blocked_default["selected_key"] == DEFAULT
+    assert blocked_default["reason"] == "default_invalid_strategy_profile"
+    blocked_profile = await decide(["malformed"])
+    assert blocked_profile["selected_key"] == DEFAULT
+    assert blocked_profile["reason"] == "default_invalid_strategy_profile"
+    assert (await decide({LEARNED: 1.05}))["selected_key"] == LEARNED
+
+
+@pytest.mark.asyncio
+async def test_ranking_caps_to_latest_rows_with_stable_time_ties(pg, monkeypatch):
+    """The real PostgreSQL query keeps the newest capped window, not heap order."""
+    class HeapScanGateway(LocalLearningGateway):
+        def connect(self):
+            conn = super().connect()
+            try:
+                # The predecessor must not pass accidentally via an index plan.
+                conn.execute("SET enable_indexscan TO off")
+                conn.execute("SET enable_indexonlyscan TO off")
+                conn.execute("SET enable_bitmapscan TO off")
+            except BaseException:
+                conn.close()
+                raise
+            return conn
+
+    gateway = HeapScanGateway(pg, [])
+    with gateway.connect() as conn:
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity, created_at) "
+            "SELECT %s, %s, %s, 'win', now() - interval '5 days' FROM generate_series(1, 5000)",
+            (ORG, LEARNED, SEGMENT),
+        )
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(id, org_id, strategy_key, segment_key, outcome_polarity, created_at) VALUES "
+            "('00000000-0000-0000-0000-000000000001', %s, %s, %s, 'win', now() - interval '1 day')",
+            (ORG, LEARNED, SEGMENT),
+        )
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(id, org_id, strategy_key, segment_key, outcome_polarity, created_at) "
+            "SELECT ('00000000-0000-0000-0000-' || lpad(to_hex(n + 1), 12, '0'))::uuid, "
+            "%s, %s, %s, 'loss', now() - interval '1 day' "
+            "FROM generate_series(1, 5000) AS g(n)",
+            (ORG, LEARNED, SEGMENT),
+        )
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity, created_at) "
+            "VALUES (%s, %s, %s, 'win', now() - interval '1 day')",
+            (ORG, DEFAULT, SEGMENT),
+        )
+    ledger = StrategyPerformanceLedger(SimpleNamespace())
+    monkeypatch.setattr(ledger, "_client", lambda: gateway)
+    ranked = await ledger.rank_strategies(ORG, [LEARNED, DEFAULT], segment_key=SEGMENT)
+    assert [entry["strategy_key"] for entry in ranked] == [DEFAULT, LEARNED]
+    assert (ranked[1]["sample_size"], ranked[1]["wins"], ranked[1]["losses"]) == (5000, 0, 5000)
+
+
+@pytest.mark.asyncio
+async def test_ranking_falls_back_when_cluster_default_has_no_measured_comparator(pg, monkeypatch):
+    """One measured challenger must not bypass a measured base policy."""
+    from app.services.org_learning_profile_service import OrgLearningProfileService
+
+    cluster = f"cluster:fixture:{SEGMENT}"
+    gateway = LocalLearningGateway(pg, [])
+    with gateway.connect() as conn:
+        conn.execute("ALTER TABLE public.organizations ADD COLUMN settings jsonb NOT NULL DEFAULT '{}'::jsonb")
+        for strategy, segment, polarity, samples in (
+            (DEFAULT, SEGMENT, "win", 5),
+            (LEARNED, SEGMENT, "loss", 5),
+            (LEARNED, cluster, "win", 5),
+            (DEFAULT, cluster, "neutral", 5),
+        ):
+            conn.execute(
+                "INSERT INTO public.strategy_performance_records "
+                "(org_id, strategy_key, segment_key, outcome_polarity) "
+                "SELECT %s, %s, %s, %s FROM generate_series(1, %s)",
+                (ORG, strategy, segment, polarity, samples),
+            )
+    settings = SimpleNamespace()
+    profile = OrgLearningProfileService(settings)
+    monkeypatch.setattr(profile, "_client", lambda: gateway)
+    monkeypatch.setattr("app.services.org_learning_profile_service.get_org_learning_profile_service", lambda _: profile)
+    ledger = StrategyPerformanceLedger(settings)
+    monkeypatch.setattr(ledger, "_client", lambda: gateway)
+
+    async def decide():
+        return await ledger.choose_preferred_strategy(ORG, DEFAULT, [DEFAULT, LEARNED], segment_key=cluster)
+
+    fallback = await decide()
+    assert fallback["selected_key"] == DEFAULT
+    assert fallback["segment_key"] == SEGMENT
+    assert fallback["fallback_from_segment"] == cluster
+    with gateway.connect() as conn:
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity) "
+            "SELECT %s, %s, %s, 'loss' FROM generate_series(1, 5)",
+            (ORG, DEFAULT, cluster),
+        )
+    measured = await decide()
+    assert measured["selected_key"] == LEARNED
+    assert measured["reason"] == "ledger_ucb_v3"
+    assert measured["segment_key_used"] == cluster
