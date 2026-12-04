@@ -1,104 +1,351 @@
-name: Gravitre native build evidence only
-'on':
+name: Joined Chromium PCM Core Front and Nexus
+on:
   push:
-    branches:
-    - experiment/voice-chromium-core-joined-20261204
+    branches: [experiment/voice-chromium-core-joined-20261204]
 permissions:
   contents: read
 env:
-  TESTED_SHA: 9b9a1b53dc9d1b927fda5668ed09209eb8c60cf5
-  TESTED_TREE: e82392decfe23c5b13dac532b6343a965cd8ed8e
+  TESTED_SHA: 6d72130d801b5df9f7618c0194ddd464704ca315
+  APP_ENV: dev
+  GRAVITRE_REQUIRE_PG: "1"
+  GRAVITRE_PG_LOOPBACK: "1"
+  GRAVITRE_PCM_CORE_CHROMIUM: "1"
+  VOICE_MATCHED_LIVE: "0"
+  VOICE_BROWSER_LIVE_PROVIDER: "0"
+  VOICE_BROWSER_LIVE_FLUX: "0"
+  DEEPGRAM_API_KEY: ""
+  ELEVENLABS_API_KEY: ""
+  VOICE_BROWSER_ACCEPTANCE_KEY: ""
+  NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:65531
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture
+  NEXT_TELEMETRY_DISABLED: "1"
+  NO_PROXY: localhost,127.0.0.1
+  PLAYWRIGHT_BASE_URL: http://localhost:3021
 jobs:
-  native-evidence:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - platform: macos-latest
-          target: aarch64-apple-darwin
-          bundles: dmg
-        - platform: macos-latest
-          target: x86_64-apple-darwin
-          bundles: dmg
-        - platform: ubuntu-22.04
-          target: x86_64-unknown-linux-gnu
-          bundles: appimage,deb
-        - platform: windows-latest
-          target: x86_64-pc-windows-msvc
-          bundles: msi,nsis
-    runs-on: ${{ matrix.platform }}
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: apps/desktop
+  joined-browser:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
     steps:
-    - uses: actions/checkout@v4
-      with:
-        ref: ${{ github.sha }}
-        persist-credentials: false
-        fetch-depth: 3
-    - name: Verify exact candidate source and tree
-      shell: bash
-      working-directory: .
-      run: 'set -euo pipefail
-
-        test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-
-        test "$(git rev-parse "$TESTED_SHA^{tree}")" = "$TESTED_TREE"
-
-        git checkout --detach "$TESTED_SHA"
-
-        '
-    - name: Install Linux dependencies
-      if: runner.os == 'Linux'
-      run: 'sudo apt-get update
-
-        sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-        '
-    - uses: pnpm/action-setup@v4
-      with:
-        version: 10.34.9
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 22
-        cache: pnpm
-        cache-dependency-path: apps/desktop/pnpm-lock.yaml
-    - name: Install frontend deps
-      run: pnpm install --frozen-lockfile --ignore-scripts
-    - uses: dtolnay/rust-toolchain@stable
-      with:
-        targets: ${{ matrix.target }}
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify scoped approval before constructing the installer
-      run: node --experimental-strip-types --test tests/approval-window.test.mjs
-    - name: Build candidate installers without uploading them
-      shell: bash
-      env:
-        DESKTOP_TARGET: ${{ matrix.target }}
-        DESKTOP_BUNDLES: ${{ matrix.bundles }}
-      run: 'set -euo pipefail
-
-        pnpm tauri:build --target "$DESKTOP_TARGET" --bundles "$DESKTOP_BUNDLES" -- --locked
-
-        '
-    - name: Record the exact checkout and installer hashes
-      shell: bash
-      env:
-        DESKTOP_TARGET: ${{ matrix.target }}
-      run: 'set -euo pipefail
-
-        python ../../scripts/desktop-candidate-evidence.py --target "$DESKTOP_TARGET" --output "$RUNNER_TEMP/gravitre-desktop-candidate"
-        --source-sha "$TESTED_SHA"
-
-        '
-    - uses: actions/upload-artifact@v4
-      with:
-        name: gravitre-desktop-evidence-${{ env.TESTED_SHA }}-${{ matrix.target }}
-        path: ${{ runner.temp }}/gravitre-desktop-candidate/desktop-candidate.json
-        if-no-files-found: error
-        retention-days: 14
-    permissions:
-      contents: read
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "6b1bd27300fa59a05bfc5e7df358baddac0c05de"
+          git checkout --detach "$TESTED_SHA"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record exact source and runner
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          mkdir -p "$evidence"
+          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
+          printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$evidence/runner-image.txt"
+          : > "$evidence/stages.txt"
+      - name: Resolve disposable PostgreSQL binaries
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          pg_bin() {
+            local dir
+            for dir in /usr/lib/postgresql/*/bin; do
+              if [[ -x "$dir/initdb" && -x "$dir/pg_ctl" && -x "$dir/postgres" && -x "$dir/psql" ]]; then
+                printf '%s\n' "$dir"
+              fi
+            done | sort -V | tail -1
+          }
+          pg="$(pg_bin)"
+          if [[ -z "$pg" ]]; then
+            echo postgres-install >> "$evidence/stages.txt"
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends postgresql
+            pg="$(pg_bin)"
+          fi
+          test -n "$pg"
+          echo "GRAVITRE_PG_BIN=$pg" >> "$GITHUB_ENV"
+          "$pg/postgres" --version > "$evidence/postgresql-version.txt"
+          echo postgres-ready >> "$evidence/stages.txt"
+      - name: Install the Python and Front test dependencies
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          echo python-install >> "$evidence/stages.txt"
+          cat > "$RUNNER_TEMP/gravitre-offline-otel-constraints.txt" <<'CONSTRAINTS'
+          fastapi==0.165.1
+          opentelemetry-api==1.45.3
+          opentelemetry-sdk==1.45.3
+          opentelemetry-exporter-otlp-proto-http==1.45.3
+          opentelemetry-exporter-otlp-proto-common==1.45.3
+          opentelemetry-proto==1.45.3
+          CONSTRAINTS
+          python -m pip install --no-cache-dir -c "$RUNNER_TEMP/gravitre-offline-otel-constraints.txt" -r backend/requirements-dev.txt -r backend/requirements-voice-reference.txt
+          python - <<'PYOTEL'
+          from importlib.metadata import version
+          from inspect import signature
+          from opentelemetry import _logs
+          from pathlib import Path
+          import os
+          packages = ("fastapi", "opentelemetry-api", "opentelemetry-sdk",
+                      "opentelemetry-exporter-otlp-proto-http", "opentelemetry-exporter-otlp-proto-common",
+                      "opentelemetry-proto")
+          signature(_logs.get_logger).bind("fastapi", version("fastapi"), None, schema_url="https://opentelemetry.io/schemas/1.27.0")
+          path = Path(os.environ["RUNNER_TEMP"]) / "voice-chromium-joined" / "telemetry-dependencies.txt"
+          path.write_text("".join(f"{package}=={version(package)}\n" for package in packages))
+          PYOTEL
+          (cd "$evidence" && sha256sum source-and-tree.txt telemetry-dependencies.txt > evidence.sha256)
+          echo node-install >> "$evidence/stages.txt"
+          npm ci --ignore-scripts
+          pnpm --dir apps/web install --frozen-lockfile --ignore-scripts
+          echo dependencies-ready >> "$evidence/stages.txt"
+      - name: Verify canonical Core and Front contracts on the integrated source
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_dec019_terminal_writer_mirror_contract.py tests/master_qa/test_p2701_release_identity_contract.py tests/services/test_nexus_outcome_provenance.py --junitxml="$evidence/integrated-core-nexus.xml")
+          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/integrated-front-topology.xml" __tests__/lib/production-topology.audit.test.ts)
+          (cd "$evidence" && sha256sum integrated-core-nexus.xml integrated-front-topology.xml >> evidence.sha256)
+          python - "$evidence/integrated-core-nexus.xml" "$evidence/integrated-front-topology.xml" <<'PYINTEGRATED'
+          import sys, xml.etree.ElementTree as E
+          for path in sys.argv[1:]:
+              rows = list(E.parse(path).iter("testcase"))
+              assert rows and all(r.find(k) is None for r in rows for k in ("skipped", "failure", "error"))
+          PYINTEGRATED
+      - name: Verify blinded holdout scoring and uncertainty
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_nexus_sales_reconciliation.py tests/master_qa/test_nexus_sales_benchmark.py tests/master_qa/test_nexus_sales_transport.py tests/master_qa/test_nexus_sales_evidence.py tests/master_qa/test_nexus_sales_billing_evidence.py tests/master_qa/test_nexus_sales_custody.py --junitxml="$evidence/nexus-holdout.xml")
+          (cd "$evidence" && sha256sum nexus-holdout.xml >> evidence.sha256)
+          python - "$evidence/nexus-holdout.xml" <<'PYHOLDOUT'
+          import sys, xml.etree.ElementTree as E
+          rows = list(E.parse(sys.argv[1]).iter("testcase"))
+          assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == 165
+          assert all(r.find(k) is None for r in rows for k in ("skipped", "failure", "error"))
+          PYHOLDOUT
+      - name: Check joined render clock diagnostics without audio
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          node --experimental-strip-types --test --test-reporter=junit e2e/support/joined-render-clock.test.mjs > "$evidence/joined-render-clock.xml"
+          (cd "$evidence" && sha256sum joined-render-clock.xml >> evidence.sha256)
+      - name: Prove consented Voice decision persistence before Core approval
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          export GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA"
+          export GRAVITRE_JOINED_VOICE_LINEAGE_EVIDENCE="$evidence/voice-preapproval-lineage.json"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_joined_agent_play_approval_step_pg.py -k pin_reserved_pcm_play --junitxml="$evidence/voice-preapproval-lineage.xml")
+          (cd "$evidence" && sha256sum voice-preapproval-lineage.xml voice-preapproval-lineage.json >> evidence.sha256)
+          python - "$evidence/voice-preapproval-lineage.xml" <<'PYLINEAGE'
+          import sys, xml.etree.ElementTree as E
+          row, = E.parse(sys.argv[1]).iter("testcase")
+          assert "pin_reserved_pcm_play-False" in row.get("name", "")
+          assert all(row.find(k) is None for k in ("skipped", "failure", "error"))
+          PYLINEAGE
+      - name: Verify measured signed Voice outcome using fresh Core lineage workers
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          export GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA"
+          export GRAVITRE_JOINED_MEASURED_VOICE_EVIDENCE="$evidence/voice-measured-lineage.json"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_joined_agent_play_approval_step_pg.py -k consume_reserved_pcm_play --junitxml="$evidence/voice-measured-lineage.xml")
+          (cd "$evidence" && sha256sum voice-measured-lineage.xml voice-measured-lineage.json >> evidence.sha256)
+          python - "$evidence/voice-measured-lineage.xml" <<'PYMEASURED'
+          import sys, xml.etree.ElementTree as E
+          row, = E.parse(sys.argv[1]).iter("testcase")
+          assert "consume_reserved_pcm_play-False" in row.get("name", "")
+          assert all(row.find(k) is None for k in ("skipped", "failure", "error"))
+          PYMEASURED
+      - name: Verify actual PCM renderer does not consume a repeated render position twice
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          node --experimental-strip-types --test --test-reporter=junit e2e/support/pcm-worklet-render-position.test.mjs e2e/support/pcm-player-confirmed-progress.test.mjs e2e/support/voice-startup-ownership.test.mjs e2e/support/voice-interruption-fence.test.mjs > "$evidence/pcm-runtime-render.xml"
+          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/voice-playback-progress.xml" __tests__/lib/voice-playback-progress.test.ts __tests__/lib/voice-pcm-player-stale-inactive.test.ts)
+          (cd "$evidence" && sha256sum pcm-runtime-render.xml voice-playback-progress.xml >> evidence.sha256)
+      - name: Start the locked Chromium build before testing
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          echo chromium-install >> "$evidence/stages.txt"
+          npx --no-install playwright install chromium
+          npx --no-install playwright --version > "$evidence/playwright-version.txt"
+          probe() {
+            node -e 'const {chromium}=require("playwright");(async()=>{ const browser=await chromium.launch({timeout:15000}); try{ console.log(browser.version()); } finally{ await browser.close(); } })().catch(error=>{console.error(error);process.exitCode=1})'
+          }
+          if ! probe > "$evidence/chromium-version.txt" 2> "$evidence/chromium-first-launch.log"; then
+            if ! grep -Ei 'missing dependencies|error while loading shared libraries|Host system is missing' "$evidence/chromium-first-launch.log"; then
+              cat "$evidence/chromium-first-launch.log" >&2
+              exit 1
+            fi
+            echo chromium-os-deps >> "$evidence/stages.txt"
+            npx --no-install playwright install-deps chromium
+            probe > "$evidence/chromium-version.txt"
+          fi
+          echo chromium-ready >> "$evidence/stages.txt"
+      - name: Compare controlled Chromium render topology arms
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA" GRAVITRE_RENDER_TOPOLOGY_EVIDENCE="$evidence/render-topology.json" node e2e/support/joined-render-topology.mjs
+          (cd "$evidence" && sha256sum render-topology.json >> evidence.sha256)
+      - name: Validate strict startup evidence format
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/e2e/test_joined_render_receipt.py --junitxml="$evidence/joined-render-receipt.xml")
+          (cd "$evidence" && sha256sum joined-render-receipt.xml >> evidence.sha256)
+      - name: Compare signed PCM playback with a primed recorder
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          mkdir -p "$evidence/recorder-warmup"
+          export GRAVITRE_JOINED_RECORDER_WARMUP=1 GRAVITRE_JOINED_PCM_PLAY_CHROMIUM=1
+          export GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA"
+          export GRAVITRE_PLAY_PCM_EVIDENCE="$evidence/recorder-warmup/voice-play-pending.json"
+          export GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE="$evidence/recorder-warmup/voice-play-final.json"
+          status=0
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_joined_agent_play_approval_step_pg.py -k approve_reserved_pcm_play --junitxml="$evidence/recorder-warmup/joined.xml") || status=$?
+          printf '%s\n' "$status" > "$evidence/recorder-warmup/exit-code.txt"
+          (cd "$evidence" && sha256sum recorder-warmup/* >> evidence.sha256)
+          exit "$status"
+      - name: Chromium microphone through one signed Core action
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          mkdir -p "$evidence"
+          export GRAVITRE_VOICE_FRONT_EVIDENCE="$evidence/voice-front-dto.json"
+          export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$TESTED_SHA"
+          export GRAVITRE_VOICE_FRONT_EXPECTED_INGRESS="chromium_pcm"
+          echo journey-started >> "$evidence/stages.txt"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_chromium_session --junitxml="$evidence/core.xml")
+          python - "$evidence/joined-render-markers.json" <<'PYRECEIPT'
+          import json, os, sys
+          from pathlib import Path
+          raw = Path(sys.argv[1]).read_bytes()
+          assert raw.endswith(bytes((125, 10))) and len(raw) < 2000, "receipt must be one LF-terminated object"
+          receipt = json.loads(raw)
+          assert receipt["sourceSha"] == os.environ["TESTED_SHA"] and receipt["clippedUnfinalizedTurns"] == 1
+          assert len(receipt["stages"]) == 3 and all(stage["blocks"] > 0 for stage in receipt["stages"])
+          PYRECEIPT
+          test -s "$evidence/joined-render-markers.json"
+          (cd "$evidence" && sha256sum joined-render-markers.json > joined-render-markers.sha256)
+          (cd backend && env -u GRAVITRE_VOICE_FRONT_EVIDENCE python -m pytest -q -p tests.offline_network tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_pcm_session --junitxml="$evidence/voice-signed-pcm.xml")
+          sha256sum "$GRAVITRE_VOICE_FRONT_EVIDENCE" | cut -d " " -f1 > "$evidence/voice-front-dto.sha256"
+          (cd apps/web && pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit="$evidence/front.xml" __tests__/gravitre/voice-core-business-outcome-proof.test.tsx)
+          python - <<'PY'
+          import os, pathlib, json, xml.etree.ElementTree as ET
+          p = pathlib.Path(os.environ["GRAVITRE_VOICE_FRONT_EVIDENCE"])
+          d = json.loads(p.read_text())
+          assert d["sourceSha"] == os.environ["TESTED_SHA"] and d["voiceIngress"] == "chromium_pcm"
+          assert d["voiceAuth"] == {"route": "pipecat_voice_ws", "acceptedSessions": 1, "deniedBeforePipeline": ["missing_token", "invalid_token", "expired_token", "wrong_org"], "membership": "disposable_postgresql"}
+          assert d["nexusAdmission"] == "rejected_no_governed_measurement"
+          assert d["nexusAdmissionMigration"] == "20261204104000_nexus_preserve_core_objective_and_retention_order.sql"
+          assert d["nexusCoreDecisionLinked"] is False and d["nexusLearningEligible"] is False
+          for f, label in (("core.xml","voice_chromium_session"),("voice-signed-pcm.xml","voice_pcm_session"),("front.xml","same actual run")):
+              rows=list(ET.parse(p.with_name(f)).getroot().iter("testcase"))
+              assert len(rows)==1 and label in rows[0].attrib["name"]
+              assert all(rows[0].find(k) is None for k in ("failure","error","skipped"))
+          PY
+      - name: Check exact Nexus lineage and Front receipts
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          export GRAVITRE_JOINED_PCM_PLAY_CHROMIUM=1 GRAVITRE_PLAY_PCM_EVIDENCE="$evidence/voice-play-pending.json" GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE="$evidence/voice-play-final.json"
+          export GRAVITRE_JOINED_WEB_EVIDENCE="$evidence/governed-play-dto.json" GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_nexus_verified_learning_decision_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py -k 'not pin_reserved_pcm_play and not consume_reserved_pcm_play' --junitxml="$evidence/nexus.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_cross_source_opportunities.py --junitxml="$evidence/shared-handoff.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_voice_governed_play_offer.py --junitxml="$evidence/voice-play-offer.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_voice_play_submission_recovery_pg.py --junitxml="$evidence/play-restart.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_offline_voice_play_boundary.py --junitxml="$evidence/voice-final-boundary.xml")
+          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/front-receipts.xml" __tests__/gravitre/run-approval-receipt.test.ts __tests__/gravitre/run-compensation-context.test.ts __tests__/gravitre/run-governed-actions.test.ts)
+          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/voice-play-front.xml" __tests__/gravitre/voice-play-pending-front.test.tsx)
+          cd "$evidence"
+          sha256sum core.xml voice-play-front.xml voice-play-final.json voice-play-pending.json joined-play-render-markers.json voice-signed-pcm.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml play-restart.xml voice-final-boundary.xml >> evidence.sha256
+          python - <<'PYJOINED'
+          import json, os, xml.etree.ElementTree as E
+          from pathlib import Path
+          voice_play = json.loads(Path("voice-play-pending.json").read_bytes())
+          original_voice = json.loads(Path("voice-front-dto.json").read_bytes())
+          pending_dto = voice_play.pop("pendingOutcome")
+          from uuid import UUID
+          assert str(UUID(pending_dto["id"])) == pending_dto["id"] == pending_dto["runId"]
+          assert pending_dto["status"] == pending_dto["sections"]["approval"]["status"] == "pending_approval"
+          assert (pending_dto["sections"].get("verification") or {}).get("verified") is not True
+          assert voice_play == {
+              "schema": "gravitre.voice-play-pending.v1", "sourceSha": os.environ["TESTED_SHA"],
+              "voiceIngress": "chromium_pcm", "providerMode": "synthetic", "voiceAuth": original_voice["voiceAuth"],
+              "status": "pending_approval", "approvalVotes": 0, "pendingSteps": 1, "pendingRuns": 1,
+              "playReservations": 1, "businessOutcome": "NOT_MEASURED", "exactEnvironmentConfirmed": True,
+          }
+          final_voice = json.loads(Path("voice-play-final.json").read_bytes())
+          assert final_voice["schema"] == "gravitre.voice-play-verified.v1"
+          assert final_voice["sourceSha"] == os.environ["TESTED_SHA"] and final_voice["providerMode"] == "synthetic"
+          assert final_voice["pending"] == pending_dto and final_voice["completed"]["id"] == pending_dto["id"]
+          assert final_voice["completed"]["runId"] == pending_dto["runId"]
+          assert final_voice["completed"]["status"] == "completed"
+          assert final_voice["completed"]["sections"]["verification"]["verified"] is True
+          assert final_voice["separateApprovalVotes"] == final_voice["externalFixtureEffects"] == 1
+          assert final_voice["independentReadback"] is final_voice["outboxDeliveryDeduplicated"] is True
+          assert final_voice["nexusAdmission"] == "rejected_no_governed_measurement"
+          vpcm = json.loads(Path("joined-play-render-markers.json").read_bytes())
+          assert vpcm["sourceSha"] == os.environ["TESTED_SHA"] and vpcm["clippedUnfinalizedTurns"] == 1
+          assert [stage["wireReplyId"] for stage in vpcm["stages"]] == [1, 2, 3]
+          assert vpcm["stages"][1]["lastFrame"] < vpcm["clippedInputFrame"] < vpcm["stages"][2]["ingressFrame"]
+          assert any("approve_reserved_pcm_play-False" in row.get("name", "") for row in E.parse("nexus.xml").iter("testcase"))
+          proof = json.loads(Path("governed-play-dto.json").read_bytes())
+          assert proof["source_sha"] == os.environ["TESTED_SHA"]
+          assert proof["planner_attribution"] == {
+              "model_call_observed_before_play": True,
+              "step_pinned_before_human_approval": True,
+              "independent_measurement_admitted": True,
+              "entry": "confirmed_opportunity_http",
+              "provider_mode": "synthetic",
+          }
+          assert proof["pending"]["id"] == proof["completed"]["id"]
+          assert proof["completed"]["status"] == "completed"
+          for filename, expected in (("nexus.xml",23),("voice-play-front.xml",2),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21),("play-restart.xml",14),("voice-final-boundary.xml",26)):
+              rows = list(E.parse(filename).iter("testcase"))
+              assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == expected
+              assert all(r.find(k) is None for r in rows for k in ("skipped","failure","error"))
+          PYJOINED
+      - name: Verify browser network policy and PostgreSQL restart evidence
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          node --experimental-strip-types --test --test-reporter=junit e2e/support/joined-network.test.mjs > "$evidence/browser-policy.xml"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_sales_read_evidence_recovery_pg.py --junitxml="$evidence/sales-restart.xml")
+          (cd "$evidence" && sha256sum browser-policy.xml sales-restart.xml >> evidence.sha256)
+      - name: Check atomic Core readback and burst accounting
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/services/test_background_verification_conversation.py tests/services/test_write_success_verification.py tests/master_qa/test_canonical_repository_persistence_pg.py::test_owned_write_verification_rpc_fences_status_and_owner_on_locked_run --junitxml="$evidence/owned-verification.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/services/test_chat_write_verification_scheduling.py -k inline_conversation --junitxml="$evidence/direct-verdict.xml")
+          GITHUB_SHA="$TESTED_SHA" BURST_OUTPUT="$evidence/burst-diagnostic.json" node backend/tests/e2e/voice_burst_capacity_diagnostic.mjs
+          (cd "$evidence" && sha256sum owned-verification.xml direct-verdict.xml burst-diagnostic.json >> evidence.sha256)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-chromium-joined-${{ env.TESTED_SHA }}
+          path: |
+            ${{ runner.temp }}/voice-chromium-joined/
+            test-results/**/error-context.md
+          if-no-files-found: warn
+          retention-days: 14
