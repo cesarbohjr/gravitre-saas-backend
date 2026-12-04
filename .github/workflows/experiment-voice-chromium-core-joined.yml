@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: eca16d8bf52401305ce5e409dbeb612ca8295cb4
+  TESTED_SHA: 4a8cdadc814c99661a1f358699f704c718140abf
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "2ecb6f46de1fc709a49bc90980c393076768bdb3"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "4676f0192c5e83b7a3e034f118cd41f73531de2d"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -158,13 +158,19 @@ jobs:
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_voice_play_submission_recovery_pg.py --junitxml="$evidence/play-restart.xml")
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_offline_voice_play_boundary.py --junitxml="$evidence/voice-final-boundary.xml")
           (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/front-receipts.xml" __tests__/gravitre/run-approval-receipt.test.ts __tests__/gravitre/run-compensation-context.test.ts __tests__/gravitre/run-governed-actions.test.ts)
+          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/voice-play-front.xml" __tests__/gravitre/voice-play-pending-front.test.tsx)
           cd "$evidence"
-          sha256sum source-and-tree.txt core.xml voice-play-pending.json joined-play-render-markers.json voice-signed-pcm.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml play-restart.xml voice-final-boundary.xml > evidence.sha256
+          sha256sum source-and-tree.txt core.xml voice-play-front.xml voice-play-pending.json joined-play-render-markers.json voice-signed-pcm.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml play-restart.xml voice-final-boundary.xml > evidence.sha256
           python - <<'PYJOINED'
           import json, os, xml.etree.ElementTree as E
           from pathlib import Path
           voice_play = json.loads(Path("voice-play-pending.json").read_bytes())
           original_voice = json.loads(Path("voice-front-dto.json").read_bytes())
+          pending_dto = voice_play.pop("pendingOutcome")
+          from uuid import UUID
+          assert str(UUID(pending_dto["id"])) == pending_dto["id"] == pending_dto["runId"]
+          assert pending_dto["status"] == pending_dto["sections"]["approval"]["status"] == "pending_approval"
+          assert (pending_dto["sections"].get("verification") or {}).get("verified") is not True
           assert voice_play == {
               "schema": "gravitre.voice-play-pending.v1", "sourceSha": os.environ["TESTED_SHA"],
               "voiceIngress": "chromium_pcm", "providerMode": "synthetic", "voiceAuth": original_voice["voiceAuth"],
@@ -187,7 +193,7 @@ jobs:
           }
           assert proof["pending"]["id"] == proof["completed"]["id"]
           assert proof["completed"]["status"] == "completed"
-          for filename, expected in (("nexus.xml",23),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21),("play-restart.xml",14),("voice-final-boundary.xml",26)):
+          for filename, expected in (("nexus.xml",23),("voice-play-front.xml",1),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21),("play-restart.xml",14),("voice-final-boundary.xml",26)):
               rows = list(E.parse(filename).iter("testcase"))
               assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == expected
               assert all(r.find(k) is None for r in rows for k in ("skipped","failure","error"))
