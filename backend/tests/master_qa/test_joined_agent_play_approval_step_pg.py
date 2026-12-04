@@ -188,6 +188,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             "20261203083826_nexus_order_provider_retention_lock.sql",
             "20261204100000_nexus_admission_observed_time.sql",
             "20261204100500_nexus_require_recorder_owned_admission.sql",
+            "20261204101000_nexus_preserve_recorder_replay_provenance.sql",
+            "20261204101500_nexus_snapshot_pinned_consent_window.sql",
         ):
             pg.psql((MIGRATIONS / migration).read_text())
         from tests.master_qa.nexus_recorder_owner_proof import FIXTURE as RECORDER_OWNER_FIXTURE

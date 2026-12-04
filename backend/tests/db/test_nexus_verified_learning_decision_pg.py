@@ -50,6 +50,10 @@ class ReadQuery:
         self.filters.append((column, sql.SQL(">="), value))
         return self
 
+    def lte(self, column, value):
+        self.filters.append((column, sql.SQL("<="), value))
+        return self
+
     def limit(self, value):
         self.limit_value = value
         return self
@@ -163,3 +167,31 @@ async def test_verified_learning_improves_later_fixture_and_rollback_restores_ch
     assert gateway.receipts[-1]["status"] == "applied"
     assert state(pg) == {"version": 3, "weight": 0.95}
     assert (await decide())["selected_key"] == DEFAULT
+
+
+@pytest.mark.asyncio
+async def test_ranking_ignores_future_and_stale_strategy_records(pg, monkeypatch):
+    """Real PostgreSQL time-window reads, not a stubbed ranking or quality claim."""
+    gateway = LocalLearningGateway(pg, [])
+    with gateway.connect() as conn:
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity, created_at) "
+            "SELECT %s, %s, %s, 'win', now() + interval '1 day' "
+            "FROM generate_series(1, 24)",
+            (ORG, LEARNED, SEGMENT),
+        )
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity, created_at) VALUES "
+            "(%s, %s, %s, 'win', now() - interval '31 days'), "
+            "(%s, %s, %s, 'loss', now() - interval '1 day'), "
+            "(%s, %s, %s, 'win', now() - interval '1 day')",
+            (ORG, LEARNED, SEGMENT, ORG, LEARNED, SEGMENT, ORG, DEFAULT, SEGMENT),
+        )
+    ledger = StrategyPerformanceLedger(SimpleNamespace())
+    monkeypatch.setattr(ledger, "_client", lambda: gateway)
+    ranked = await ledger.rank_strategies(ORG, [LEARNED, DEFAULT], segment_key=SEGMENT)
+    assert [entry["strategy_key"] for entry in ranked] == [DEFAULT, LEARNED]
+    assert (ranked[0]["wins"], ranked[0]["losses"]) == (1, 0)
+    assert (ranked[1]["wins"], ranked[1]["losses"], ranked[1]["sample_size"]) == (0, 1, 1)

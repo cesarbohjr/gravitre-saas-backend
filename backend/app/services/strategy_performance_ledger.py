@@ -118,7 +118,10 @@ class StrategyPerformanceLedger:
         segment_key: str | None = None,
         since_days: int = 30,
     ) -> dict[str, Any]:
-        since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
+        # Take one UTC boundary for this read; a future-dated row cannot
+        # be evidence for a strategy selected now.
+        as_of = datetime.now(timezone.utc)
+        since = (as_of - timedelta(days=since_days)).isoformat()
 
         def _read() -> list[dict[str, Any]]:
             query = (
@@ -128,6 +131,7 @@ class StrategyPerformanceLedger:
                 .eq("org_id", org_id)
                 .eq("strategy_key", strategy_key)
                 .gte("created_at", since)
+                .lte("created_at", as_of.isoformat())
             )
             if segment_key:
                 query = query.eq("segment_key", segment_key)

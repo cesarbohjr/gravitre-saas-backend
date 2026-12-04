@@ -419,6 +419,26 @@ if mode in {"race", "replay"}:
     assert actioned["metadata"]["verified"] is False
     assert actioned["metadata"]["nexus_core_receipt_id"] == stored["id"]
     assert actioned["metadata"]["nexus_environment_id"] == original.environment_id
+    from psycopg.types.json import Jsonb
+
+    candidates = actioned["metadata"]["source_record_candidates"]
+    recorder_call = "SELECT public.record_nexus_trusted_play_action(%s,%s,%s,%s,%s,%s)"
+    recorder_base = (org, original.environment_id, original.scope.environment, stored["id"], stored["invoke_action"])
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.transaction(force_rollback=True):
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            assert str(cx.execute(recorder_call, (*recorder_base, Jsonb(candidates[::-1]))).fetchone()[0]) == action_id
+            changed = [{**candidates[0], "recipe_key": "different-recipe"}, *candidates[1:]]
+            assert cx.execute(recorder_call, (*recorder_base, Jsonb(changed))).fetchone()[0] is None
+            assert cx.execute(
+                "SELECT metadata->'source_record_candidates' FROM public.intelligence_outcome_events WHERE id=%s",
+                (action_id,),
+            ).fetchone()[0] == candidates
+            assert cx.execute(
+                "SELECT count(*) FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s",
+                (stored["id"],),
+            ).fetchone()[0] == 1
+
     measured = await prove_canonical_recipe_restart(
         pg, org, run_id, record_id, source_origin, source_capability, actioned,
     )
@@ -800,6 +820,8 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
                 ("segment_key", "sales:other"),
                 ("granted_at", receipt_at + timedelta(microseconds=1)),
                 ("expires_at", now - timedelta(microseconds=1)),
+                ("expires_at", grant_expiry + timedelta(hours=1)),
+                ("granted_at", receipt_at - timedelta(days=1)),
                 ("revoked_at", now),
             ):
                 c.execute("SAVEPOINT negative_case")
@@ -817,6 +839,12 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
             assert read() is None, "revocation cannot be bypassed by a new version"
             c.execute("ROLLBACK TO SAVEPOINT renewed_grant")
             c.execute("RELEASE SAVEPOINT renewed_grant")
+            c.execute("SAVEPOINT old_pin")
+            c.execute("UPDATE public.nexus_step_consent_pins SET grant_start_at=NULL, grant_end_at=NULL WHERE grant_id=%s",
+                      (grant_id,))
+            assert read() is None, "legacy pins cannot infer consent terms from a current grant"
+            c.execute("ROLLBACK TO SAVEPOINT old_pin")
+            c.execute("RELEASE SAVEPOINT old_pin")
             c.execute("SAVEPOINT no_pin")
             c.execute("DELETE FROM public.nexus_step_consent_pins WHERE grant_id=%s", (grant_id,))
             assert read() is None
@@ -878,6 +906,12 @@ def prove_consent_recheck_at_mutation(pg, args, grant_id):
                 (grant_id,),
             )
             expiry = c.fetchone()[0]
+            # Simulate a genuinely short original grant, not an in-place
+            # renewal. Only this rollback-only fixture can set both records.
+            c.execute(
+                "UPDATE public.nexus_step_consent_pins SET grant_end_at=%s WHERE grant_id=%s",
+                (expiry, grant_id),
+            )
             c.execute("SELECT " + guard, args)
             assert c.fetchone()[0] == expiry, "precheck must actually have passed"
             c.execute("SELECT pg_sleep(GREATEST(0, extract(epoch FROM (%s - clock_timestamp()))) + 0.02)", (expiry,))
