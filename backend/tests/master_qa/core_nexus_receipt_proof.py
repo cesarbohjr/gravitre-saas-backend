@@ -562,6 +562,96 @@ if mode in {"race", "replay"}:
     assert rollback(pg, "synthetic", update["history_id"], **kwargs) == "rolled_back"
     assert await later(scope) == "standard"
     characterize_recorders_without_an_ownership_guard(pg, client, org, run_id, stored, actioned)
+    await asyncio.to_thread(prove_exact_objective_and_cleanup_order, pg, original, stored, actioned, measured)
+
+
+
+def prove_exact_objective_and_cleanup_order(pg, original, receipt, actioned, measured):
+    """Exercise the guarded publication decision with real consent and retention transactions."""
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from time import monotonic, sleep
+
+    from psycopg.errors import LockNotAvailable
+    from psycopg.types.json import Jsonb
+
+    conn = dict(host=pg.host, port=pg.port, dbname="postgres", user="postgres")
+    query = "SELECT public.lock_nexus_learning_eligibility(%s,%s,%s,%s)"
+    args = (original.scope.org_id, original.environment_id, original.scope.environment, receipt["id"])
+    jwt = "SET LOCAL request.jwt.claim.role = 'service_role'"
+    outcome_drift = []
+    with psycopg.connect(**conn) as cx:
+        for ids in ((measured["id"],), (measured["id"], actioned["id"])):
+            with cx.transaction(force_rollback=True):
+                cx.execute(jwt)
+                assert cx.execute(query, args).fetchone()[0] is not None
+                for row_id in ids:
+                    cx.execute(
+                        "UPDATE public.intelligence_outcome_events "
+                        "SET metadata=jsonb_set(metadata,'{objective_id}',%s) WHERE id=%s",
+                        (Jsonb("other-objective"), row_id),
+                    )
+                if cx.execute(query, args).fetchone()[0] is not None:
+                    outcome_drift.append(len(ids))
+
+    # Retention holds the observation row first, then cascades to its pending
+    # child. The publication reader must not hold that child while waiting.
+    validator_pid = Queue(maxsize=1)
+
+    def decide():
+        with psycopg.connect(**conn) as reader:
+            reader.execute(jwt)
+            reader.execute("SET LOCAL statement_timeout='6s'")
+            validator_pid.put(reader.info.backend_pid)
+            return reader.execute(query, args).fetchone()[0]
+
+    with ThreadPoolExecutor(max_workers=1) as pool, psycopg.connect(**conn) as eraser:
+        (measurement_fixture,) = eraser.execute(
+            "SELECT to_jsonb(m)::text FROM public.intelligence_outcome_events m WHERE id=%s FOR UPDATE",
+            (measured["id"],),
+        ).fetchone()
+        (pending_fixture,) = eraser.execute(
+            "SELECT to_jsonb(e)::text FROM public.nexus_pending_verified_receipt_evidence e WHERE receipt_id=%s",
+            (receipt["id"],),
+        ).fetchone()
+        check = pool.submit(decide)
+        pid = validator_pid.get(timeout=3)
+        deadline = monotonic() + 3
+        while not eraser.execute(
+            "SELECT %s=ANY(pg_blocking_pids(%s))", (eraser.info.backend_pid, pid),
+        ).fetchone()[0]:
+            assert monotonic() < deadline, "eligibility did not wait on the measured row"
+            sleep(0.01)
+        eraser.execute("SET LOCAL lock_timeout='400ms'")
+        try:
+            removed = eraser.execute(
+                "DELETE FROM public.intelligence_outcome_events WHERE id=%s", (measured["id"],),
+            ).rowcount
+        except LockNotAvailable:
+            eraser.rollback()
+            removed = 0
+        else:
+            eraser.commit()
+        effective_expiry = check.result(timeout=6)
+        if removed:
+            # The committed race has finished. Restore the exact disposable
+            # fixtures as owner for the independent model-log retention probe.
+            with eraser.transaction():
+                eraser.execute(
+                    "INSERT INTO public.intelligence_outcome_events "
+                    "SELECT (jsonb_populate_record(NULL::public.intelligence_outcome_events,%s::jsonb)).*",
+                    (measurement_fixture,),
+                )
+                eraser.execute(
+                    "INSERT INTO public.nexus_pending_verified_receipt_evidence "
+                    "SELECT (jsonb_populate_record(NULL::public.nexus_pending_verified_receipt_evidence,%s::jsonb)).*",
+                    (pending_fixture,),
+                )
+
+    assert (outcome_drift, removed, effective_expiry is None) == ([], 1, True), (
+        outcome_drift, removed, effective_expiry is None,
+    )
+
 
 
 def characterize_recorders_without_an_ownership_guard(pg, client, org, run_id, receipt, trusted):

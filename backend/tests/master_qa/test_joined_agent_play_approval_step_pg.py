@@ -193,6 +193,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             "20261204102500_nexus_admit_only_accounted_recipe_outcomes.sql",
             "20261204103000_nexus_require_exact_causal_measurement.sql",
             "20261204103500_nexus_retained_receipt_replay_claims.sql",
+            "20261204104000_nexus_preserve_core_objective_and_retention_order.sql",
         ):
             pg.psql((MIGRATIONS / migration).read_text())
         from tests.master_qa.nexus_recorder_owner_proof import FIXTURE as RECORDER_OWNER_FIXTURE
