@@ -64,7 +64,7 @@ export default defineConfig({
               PLAYWRIGHT_E2E: "1",
             },
           },
-          {
+          ...(process.env.GRAVITRE_PCM_CORE_CHROMIUM === "1" ? [] : [{
             command: `${pipecatHarnessPython} -m tests.e2e.pipecat_voice_harness_server --port ${pipecatHarnessPort}${scriptedRenderFlag}`,
             cwd: "backend",
             url: `${pipecatHarnessURL}/health`,
@@ -73,6 +73,6 @@ export default defineConfig({
               VOICE_BROWSER_ACCEPTANCE_KEY: process.env.VOICE_BROWSER_ACCEPTANCE_KEY ?? "",
               VOICE_BROWSER_CANDIDATE_ID: process.env.VOICE_BROWSER_CANDIDATE_ID ?? "",
               VOICE_BROWSER_MODEL: process.env.VOICE_BROWSER_MODEL ?? "" },
-          },
+          }]),
         ],
 })

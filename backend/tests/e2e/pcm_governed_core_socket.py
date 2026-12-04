@@ -5,6 +5,9 @@ import asyncio
 import base64
 import json
 import math
+import os
+from pathlib import Path
+import subprocess
 import socket
 import struct
 import threading
@@ -65,7 +68,7 @@ class PcmApprovalSTT(FrameProcessor):
 
 
 def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, current_state,
-                        approved_revision, invoke_core, write_count):
+                        approved_revision, invoke_core, write_count, browser=False):
     """Keep one production Pipecat session; never inject an approval ContextVar."""
     from app.services.approval_expectation import expected_approval
     from app.services.speculative_execution import is_speculative
@@ -93,6 +96,13 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": reply})
             yield AssistantStreamComplete(full_content=reply, tool_results=[], react_result=None, model="test")
 
+    @voice_app.get("/harness/joined-progress")
+    async def counters():
+        # No credentials, approval identities or write endpoint are given to
+        # Chromium. It drives only the microphone on this test socket.
+        return {"turns": stt.turns, "handoffs": len(responses), "writes": write_count()}
+
+    @voice_app.websocket("/api/voice/pipecat/ws")
     @voice_app.websocket("/pcm")
     async def pcm(ws: WebSocket):
         await ws.accept()
@@ -179,7 +189,25 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                 while not server.started and thread.is_alive() and time.monotonic() < deadline:
                     time.sleep(.025)
                 assert server.started
-                asyncio.run(call(port))
+                if browser:
+                    assert os.environ.get("GRAVITRE_PCM_CORE_CHROMIUM") == "1"
+                    assert not any(os.getenv(k) == "1" for k in (
+                        "VOICE_MATCHED_LIVE", "VOICE_BROWSER_LIVE_PROVIDER", "VOICE_BROWSER_LIVE_FLUX",
+                    ))
+                    root = Path(__file__).resolve().parents[3]
+                    env = {**os.environ, "PIPECAT_HARNESS_URL": f"http://127.0.0.1:{port}",
+                           "PLAYWRIGHT_REUSE_SERVER": "0"}
+                    completed = subprocess.run(
+                        ["npx", "--no-install", "playwright", "test", "--config", "playwright.voice.config.ts",
+                         "--grep", "joined Chromium PCM approval", "--reporter", "line"],
+                        cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, timeout=180,
+                    )
+                    assert completed.returncode == 0, completed.stdout[-18000:]
+                    assert "1 passed" in completed.stdout, completed.stdout[-18000:]
+                    assert stt.turns == 3 and write_count() == 1
+                else:
+                    asyncio.run(call(port))
             finally:
                 server.should_exit = True
                 thread.join(timeout=8)

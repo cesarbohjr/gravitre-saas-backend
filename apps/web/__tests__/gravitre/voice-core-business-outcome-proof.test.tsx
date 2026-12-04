@@ -20,7 +20,7 @@ describe.runIf(Boolean(evidencePath))("Voice-originated Core outcome consumed by
     expect(evidence.sourceSha).toBe(process.env.GRAVITRE_VOICE_FRONT_SOURCE_SHA)
     expect(evidence.providerMode).toBe("synthetic")
     expect(evidence.nexusAdmission).toBe("rejected_no_governed_measurement")
-    expect(evidence.voiceIngress).toBe("pcm_websocket")
+    expect(evidence.voiceIngress).toBe(process.env.GRAVITRE_VOICE_FRONT_EXPECTED_INGRESS ?? "pcm_websocket")
     expect(evidence.pending.id).toMatch(/^[a-f0-9-]{36}$/)
     expect(evidence.pending.id).toBe(evidence.completed.id)
     expect(evidence.pending.status).toBe("verifying")

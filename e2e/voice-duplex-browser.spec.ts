@@ -654,3 +654,79 @@ test.describe("provider-free matched render startup", () => {
     })
   }
 })
+
+test("joined Chromium PCM approval keeps one scoped Core write", async ({ browser, request, baseURL }) => {
+  test.skip(process.env.GRAVITRE_PCM_CORE_CHROMIUM !== "1", "Dedicated loopback integration")
+  test.setTimeout(100_000)
+  expect(process.env.VOICE_BROWSER_LIVE_PROVIDER).not.toBe("1")
+  expect(process.env.VOICE_BROWSER_LIVE_FLUX).not.toBe("1")
+  const fixture = new URL(process.env.PIPECAT_HARNESS_URL ?? "")
+  expect(fixture.hostname).toBe("127.0.0.1")
+  const status = () => request.get(fixture.origin + "/harness/joined-progress").then(r => r.json())
+  const context = await browser.newContext({ permissions: ["microphone"], bypassCSP: true })
+  const page = await context.newPage()
+  try {
+    await page.addInitScript(() => {
+      const Audio = window.AudioContext, Socket = window.WebSocket
+      const wire = { text: "" }
+      ;(window as any).__joinedWire = wire
+      window.WebSocket = class extends Socket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols ?? [])
+          if (!String(url).includes("/api/voice/pipecat/ws")) return
+          this.addEventListener("message", ({ data }) => {
+            if (typeof data !== "string") return
+            const event = JSON.parse(data)
+            if (event.type === "assistant_text" && typeof event.delta === "string")
+              wire.text = (wire.text + event.delta).slice(-32768)
+          })
+        }
+      }
+      let input: AudioContext | undefined
+      let stream: MediaStreamAudioDestinationNode | undefined
+      navigator.mediaDevices.getUserMedia = async constraints => {
+        if (!constraints?.audio || constraints.video) throw Error("Synthetic PCM microphone only")
+        input ??= new Audio()
+        stream ??= input.createMediaStreamDestination()
+        await input.resume()
+        return stream.stream
+      }
+      ;(window as any).__joinedPcmBurst = async () => {
+        if (!input || !stream) throw Error("PCM microphone unavailable")
+        await input.resume()
+        const tone = input.createOscillator(), gain = input.createGain()
+        tone.frequency.value = 440
+        gain.gain.value = 0.16
+        tone.connect(gain).connect(stream)
+        tone.start()
+        tone.stop(input.currentTime + 0.6)
+        tone.onended = () => { tone.disconnect(); gain.disconnect() }
+      }
+    })
+    const q = new URLSearchParams({ transport: "pipecat", ws: fixture.origin, playback: "pcm",
+      speechFixture: "1", frameWitness: "1" })
+    await page.goto(baseURL + "/e2e/voice-duplex?" + q)
+    const harness = page.getByTestId("voice-duplex-harness")
+    const toggle = page.getByTestId("voice-duplex-start")
+    await expect(harness).toHaveAttribute("data-ready", "true")
+    await toggle.click()
+    await expect(harness).toHaveAttribute("data-session-ready", "true", { timeout: 20_000 })
+    await page.getByTestId("acoustic-capture-start").click()
+    await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+    const audible = () => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0)
+    for (const [i, label] of ["Superseded QA", "Joined QA", "Received for independent verification"].entries()) {
+      const before = await audible()
+      await page.evaluate(() => (window as any).__joinedPcmBurst())
+      await expect.poll(() => page.evaluate(() => (window as any).__joinedWire.text as string), { timeout: 15_000 }).toContain(label)
+      await expect.poll(audible).toBeGreaterThan(before)
+      await expect(harness).toHaveAttribute("data-presence", "listening", { timeout: 20_000 })
+      const commits = Number(i === 2)
+      expect(await status()).toEqual({ turns: i + 1, handoffs: commits, writes: commits })
+    }
+    await page.getByTestId("acoustic-capture-stop").click()
+    await toggle.click()
+    await expect(harness).toHaveAttribute("data-active", "false")
+  } finally {
+    await context.close()
+  }
+})
