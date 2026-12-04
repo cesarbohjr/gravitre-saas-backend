@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 813381b6a6f0296a2d51c29ee015277c0488ba0a
+  TESTED_SHA: 007c4902c3939848e47aa7737c0a33a5b9e1be6c
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "f1a8fc51c22e6a008e86d07c4c0e255d442f5576"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "e9e7047dd5669703a9f310db3b4a0479b2d5b6eb"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -137,6 +137,8 @@ jobs:
           d = json.loads(p.read_text())
           assert d["sourceSha"] == os.environ["TESTED_SHA"] and d["voiceIngress"] == "chromium_pcm"
           assert d["nexusAdmission"] == "rejected_no_governed_measurement"
+          assert d["nexusAdmissionMigration"] == "20261204104000_nexus_preserve_core_objective_and_retention_order.sql"
+          assert d["nexusCoreDecisionLinked"] is False and d["nexusLearningEligible"] is False
           for f, label in (("core.xml","voice_chromium_session"),("front.xml","same actual run")):
               rows=list(ET.parse(p.with_name(f)).getroot().iter("testcase"))
               assert len(rows)==1 and label in rows[0].attrib["name"]
@@ -147,12 +149,12 @@ jobs:
           set -euo pipefail
           evidence="$RUNNER_TEMP/voice-chromium-joined"
           (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_nexus_verified_learning_decision_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml="$evidence/nexus.xml")
-          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/front-receipts.xml" __tests__/gravitre/run-approval-receipt.test.ts __tests__/gravitre/run-compensation-context.test.ts)
+          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/front-receipts.xml" __tests__/gravitre/run-approval-receipt.test.ts __tests__/gravitre/run-compensation-context.test.ts __tests__/gravitre/run-governed-actions.test.ts)
           cd "$evidence"
           sha256sum source-and-tree.txt core.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json > evidence.sha256
           python - <<'PYJOINED'
           import xml.etree.ElementTree as E
-          for filename, expected in (("nexus.xml",19),("front-receipts.xml",7)):
+          for filename, expected in (("nexus.xml",19),("front-receipts.xml",11)):
               rows = list(E.parse(filename).iter("testcase"))
               assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == expected
               assert all(r.find(k) is None for r in rows for k in ("skipped","failure","error"))
@@ -164,6 +166,13 @@ jobs:
           node --experimental-strip-types --test --test-reporter=junit e2e/support/joined-network.test.mjs > "$evidence/browser-policy.xml"
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_sales_read_evidence_recovery_pg.py --junitxml="$evidence/sales-restart.xml")
           (cd "$evidence" && sha256sum browser-policy.xml sales-restart.xml >> evidence.sha256)
+      - name: Check atomic Core readback and burst accounting
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/services/test_background_verification_conversation.py tests/services/test_write_success_verification.py tests/master_qa/test_canonical_repository_persistence_pg.py::test_owned_write_verification_rpc_fences_status_and_owner_on_locked_run --junitxml="$evidence/owned-verification.xml")
+          GITHUB_SHA="$TESTED_SHA" BURST_OUTPUT="$evidence/burst-diagnostic.json" node backend/tests/e2e/voice_burst_capacity_diagnostic.mjs
+          (cd "$evidence" && sha256sum owned-verification.xml burst-diagnostic.json >> evidence.sha256)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
