@@ -208,16 +208,37 @@ def _apply(client: Any, decision: RecoveryDecision, now: datetime) -> bool:
     )
     if not (updated.data or []):
         return False  # the worker finished it, or another replica recovered it
+    step_updates_failed: list[str] = []
+    step_updates_skipped: list[str] = []
     for step_id in decision.interrupted_steps:
-        client.table("workflow_steps").update(
-            {
-                "status": "failed",
-                "error_code": INTERRUPTED,
-                "error_message": "Interrupted by a worker restart; not re-run",
-                "completed_at": now.isoformat(),
-                "is_retryable": decision.to_status == "failed",
-            }
-        ).eq("id", step_id).eq("status", "running").execute()
+        try:
+            step_result = (
+                client.table("workflow_steps")
+                .update(
+                    {
+                        "status": "failed",
+                        "error_code": INTERRUPTED,
+                        "error_message": "Interrupted by a worker restart; not re-run",
+                        "completed_at": now.isoformat(),
+                        "is_retryable": decision.to_status == "failed",
+                    }
+                )
+                .eq("id", step_id)
+                .eq("status", "running")
+                .execute()
+            )
+            if not (step_result.data or []):
+                step_updates_skipped.append(step_id)
+        except Exception as exc:  # noqa: BLE001
+            # Run CAS already committed. Preserve the other step updates and
+            # audit the partial recovery rather than reporting an unapplied run.
+            step_updates_failed.append(step_id)
+            logger.warning(
+                "stale_run_recovery_step_update_failed run_id=%s step_id=%s error_type=%s",
+                decision.run_id,
+                step_id,
+                type(exc).__name__,
+            )
     try:
         from app.workflows.repository import mirror_legacy_run_to_contract
 
@@ -231,7 +252,11 @@ def _apply(client: Any, decision: RecoveryDecision, now: datetime) -> bool:
         action="workflow.run.recovered",
         resource_type="workflow_run",
         resource_id=decision.run_id,
-        metadata=decision.as_dict(),
+        metadata={
+            **decision.as_dict(),
+            "step_updates_failed": step_updates_failed,
+            "step_updates_skipped": step_updates_skipped,
+        },
     )
     return True
 
@@ -246,7 +271,7 @@ def recover_stale_runs(
 ) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     threshold = timedelta(minutes=max(5, threshold_minutes))
-    verifying_threshold = timedelta(minutes=max(threshold_minutes, verifying_threshold_minutes))
+    verifying_threshold = max(threshold, timedelta(minutes=verifying_threshold_minutes))
     decisions: list[RecoveryDecision] = []
     scan_failures = 0
     for run in _candidates(client, now - threshold):

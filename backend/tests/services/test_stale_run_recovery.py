@@ -187,6 +187,24 @@ def test_candidate_scan_does_not_skip_rows_when_an_earlier_run_finishes():
     assert pages_read == 3
 
 
+def test_verification_threshold_cannot_bypass_the_five_minute_recovery_floor():
+    db = _DB()
+    db.rows["workflow_steps"] = []
+    db.rows["workflow_runs"] = [{
+        **_run("verifying"),
+        "verification_started_at": (NOW - timedelta(minutes=2)).isoformat(),
+    }]
+    before = srr.recover_stale_runs(
+        db, threshold_minutes=1, verifying_threshold_minutes=1, now=NOW,
+    )
+    after = srr.recover_stale_runs(
+        db, threshold_minutes=1, verifying_threshold_minutes=1, now=NOW + timedelta(minutes=3),
+    )
+
+    assert before["candidates"] == 0
+    assert after["by_outcome"] == {"verification_inconclusive": 1}
+
+
 def test_dry_run_changes_nothing():
     db = _DB()
     out = srr.recover_stale_runs(db, dry_run=True, now=NOW)
@@ -242,6 +260,43 @@ def test_run_finished_by_worker_meanwhile_is_not_overwritten():
         assert srr._apply(db, decision, NOW) is False
     assert db.rows["workflow_runs"][1]["status"] == "completed"
     audit.assert_not_called()
+
+
+def test_step_write_timeout_does_not_hide_committed_recovery_or_block_other_steps():
+    db = _DB()
+    db.rows["workflow_runs"] = [_run()]
+    db.rows["workflow_steps"] = [
+        {**db.rows["workflow_steps"][0], "id": step}
+        for step in ("s1", "s2", "s3")
+    ]
+
+    class PartialStepUpdate(_Q):
+        def execute(self):
+            if self.name == "workflow_steps" and self.op == "update":
+                if self.f.get("id") == "s1":
+                    raise TimeoutError("interrupted step update timed out")
+                if self.f.get("id") == "s2":
+                    # The worker finished this step after the recovery read.
+                    db.rows["workflow_steps"][1]["status"] = "completed"
+            return super().execute()
+
+    with (
+        patch.object(db, "table", side_effect=lambda name: PartialStepUpdate(db, name)),
+        patch("app.workflows.audit.write_audit_event") as audit,
+        patch("app.workflows.repository.mirror_legacy_run_to_contract") as mirror,
+    ):
+        outcome = srr.recover_stale_runs(db, dry_run=False, now=NOW)
+
+    assert outcome["applied"] == 1
+    assert db.rows["workflow_runs"][0]["status"] == "flagged_for_review"
+    assert [row["status"] for row in db.rows["workflow_steps"]] == [
+        "running", "completed", "failed",
+    ]
+    assert db.rows["workflow_steps"][2]["is_retryable"] is False
+    mirror.assert_called_once_with(db, "r1")
+    audit.assert_called_once()
+    assert audit.call_args.kwargs["metadata"]["step_updates_failed"] == ["s1"]
+    assert audit.call_args.kwargs["metadata"]["step_updates_skipped"] == ["s2"]
 
 
 def test_unreadable_steps_leave_that_run_untouched_but_do_not_block_other_runs():

@@ -110,3 +110,28 @@ export function resetSharedPlaybackContextForTests(): void {
   sharedPlaybackContext = null
   listenersBound = false
 }
+
+/** Only the latest observation of the session's own output clock may change the UI. */
+export function createVoiceOutputObserver(
+  ctx: AudioContext,
+  isCurrent: () => boolean,
+  requestResume: (ctx: AudioContext) => Promise<boolean>,
+  onBlocked: () => void,
+  onRunning: () => void,
+): () => void {
+  let observation = 0
+  return () => {
+    const mine = ++observation
+    if (!isCurrent()) return
+    if (ctx.state === "running") {
+      onRunning()
+      return
+    }
+    if (!isResumableAudioState(ctx.state)) return
+    void requestResume(ctx).then(() => {
+      if (mine !== observation || !isCurrent()) return
+      // The Promise's old result can be overtaken by a resume or route change.
+      if (isResumableAudioState(ctx.state)) onBlocked()
+    })
+  }
+}

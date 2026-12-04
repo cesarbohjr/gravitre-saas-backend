@@ -281,6 +281,7 @@ export function createBufferSourcePcmPlayer(
   let out = ctx.createGain()
   out.connect(destination)
   let sources: AudioBufferSourceNode[] = []
+  const sourceStarts = new WeakMap<AudioBufferSourceNode, number>()
   let resampler: StreamingResampler | null = null
   let jitter = createPcmJitterState()
   /** Next start position in output frames; integer so chunks abut exactly. */
@@ -330,6 +331,7 @@ export function createBufferSourcePcmPlayer(
       nextFrame = startFrame + samples.length
       if (sources.length === 0) setActive(true)
       sources.push(src)
+      sourceStarts.set(src, startFrame / rate)
       note("playback_started")
       options.onStarted?.(startFrame / rate)
       src.onended = () => {
@@ -344,27 +346,30 @@ export function createBufferSourcePcmPlayer(
       const old = out
       const oldSources = sources
       const now = ctx.currentTime
+      // A suspended clock cannot consume a fade. And a source that has
+      // never reached its start must not leak stale audio during a fade.
+      const mayFade = (src: AudioBufferSourceNode) =>
+        ctx.state === "running" && (sourceStarts.get(src) ?? Infinity) <= now
+      const hasFade = oldSources.some(mayFade)
       try {
-        old.gain.setValueAtTime(old.gain.value, now)
-        old.gain.linearRampToValueAtTime(0, now + PCM_FLUSH_FADE_S)
+        old.gain.setValueAtTime(hasFade ? old.gain.value : 0, now)
+        if (hasFade) old.gain.linearRampToValueAtTime(0, now + PCM_FLUSH_FADE_S)
       } catch {
         /* ignore */
       }
       for (const src of oldSources) {
         src.onended = null
         try {
-          src.stop(now + PCM_FLUSH_FADE_S + 0.005)
+          src.stop(mayFade(src) ? now + PCM_FLUSH_FADE_S + 0.005 : now)
         } catch {
           /* ignore */
         }
       }
-      setTimeout(() => {
-        try {
-          old.disconnect()
-        } catch {
-          /* ignore */
-        }
-      }, (PCM_FLUSH_FADE_S + 0.05) * 1000)
+      const disconnect = () => {
+        try { old.disconnect() } catch { /* ignore */ }
+      }
+      if (hasFade) setTimeout(disconnect, (PCM_FLUSH_FADE_S + 0.05) * 1000)
+      else disconnect()
       out = ctx.createGain()
       out.connect(destination)
       const wasActive = oldSources.length > 0

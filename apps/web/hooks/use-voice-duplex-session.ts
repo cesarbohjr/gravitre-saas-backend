@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { createVoiceAnalyser, type VoiceAnalyserHandle } from "@/lib/voice-analyser"
 import {
+  createVoiceOutputObserver,
   ensureAudioOutputRunning,
   getSharedPlaybackContext,
   isResumableAudioState,
@@ -1681,23 +1682,19 @@ export function useVoiceDuplexSession(options: Options) {
       audioCtxSharedRef.current = Boolean(sharedOutput && ctx === sharedOutput)
       audioCtxRef.current = ctx
       outputFailureNotifiedRef.current = false
-      const onOutputStateChange = () => {
-        if (audioCtxRef.current !== ctx) return
-        if (!sessionWantedRef.current) return
-        if (ctx.state === "running") {
-          // iOS hands output back after an interruption (mic start, call, route
-          // change) without a tap; recover on our own instead of waiting for one.
-          if (playbackBlockedRef.current) void resumeBlockedPlaybackRef.current?.()
-          return
-        }
-        // Try to resume before asking for a tap: an "interrupted" context usually
-        // resumes by itself, and only a real autoplay gate needs Enable sound.
-        void ensureAudioOutputRunning(ctx).then((running) => {
-          if (running || audioCtxRef.current !== ctx || !sessionWantedRef.current) return
+      const onOutputStateChange = createVoiceOutputObserver(
+        ctx,
+        () => audioCtxRef.current === ctx && isCurrentStartup(),
+        ensureAudioOutputRunning,
+        () => {
           playbackBlockedRef.current = true
           setPlaybackBlocked(true)
-        })
-      }
+        },
+        // iOS can return this audio route without a new user gesture.
+        () => {
+          if (playbackBlockedRef.current) void resumeBlockedPlaybackRef.current?.()
+        },
+      )
       outputContextStateHandlerRef.current = onOutputStateChange
       ctx.addEventListener("statechange", onOutputStateChange)
       await ensureAudioOutputRunning(ctx)
@@ -1724,7 +1721,8 @@ export function useVoiceDuplexSession(options: Options) {
       }
       // Opening the mic is what interrupts output on iOS. Resume after it, and
       // only then decide whether the person has to tap Enable sound.
-      if (!(await ensureAudioOutputRunning(ctx)) && audioCtxRef.current === ctx) {
+      await ensureAudioOutputRunning(ctx)
+      if (isCurrentStartup() && audioCtxRef.current === ctx && isResumableAudioState(ctx.state)) {
         playbackBlockedRef.current = true
         setPlaybackBlocked(true)
       }
@@ -2260,7 +2258,9 @@ export function useVoiceDuplexSession(options: Options) {
           stream.getTracks().forEach((track) => track.stop())
           return
         }
-        if (!(await ensureAudioOutputRunning(ctx)) && audioCtxRef.current === ctx) {
+        await ensureAudioOutputRunning(ctx)
+        if (startupEpoch === startupEpochRef.current && sessionWantedRef.current &&
+            audioCtxRef.current === ctx && isResumableAudioState(ctx.state)) {
           playbackBlockedRef.current = true
           setPlaybackBlocked(true)
         }

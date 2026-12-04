@@ -106,6 +106,7 @@ type Props = {
 /**
  * Presentation states, all derived from DTO fields:
  * - failed:   the action did not happen (destructive).
+ * - verifying/inconclusive: independent verification is pending or ended without confirmation.
  * - partial:  some action outcomes succeeded; never a whole-run success claim.
  * - flagged:  Phase 4 degenerate batch (or review_state) — calm concern, not failure.
  * - verified: it happened AND was independently verified (success).
@@ -114,7 +115,7 @@ type Props = {
  *   "Verified" with the caveat buried in a collapsed detail line.
  * - unproven: it happened but carries no verification proof — calm/neutral.
  */
-type OutcomeState = "verified" | "accepted" | "unproven" | "failed" | "flagged" | "partial"
+type OutcomeState = "verified" | "accepted" | "unproven" | "failed" | "flagged" | "partial" | "verifying" | "inconclusive"
 
 const STATE_STYLES: Record<
   OutcomeState,
@@ -151,6 +152,22 @@ const STATE_STYLES: Record<
     pillClass: "bg-muted text-muted-foreground ring-1 ring-inset ring-border",
     pillLabel: "Not verified",
   },
+  verifying: {
+    icon: Clock,
+    iconClass: "text-muted-foreground",
+    accent: "border-l-border",
+    surface: "border-border/80",
+    pillClass: "bg-muted text-muted-foreground ring-1 ring-inset ring-border",
+    pillLabel: "Verification in progress",
+  },
+  inconclusive: {
+    icon: Flag,
+    iconClass: "text-warning",
+    accent: "border-l-warning",
+    surface: "border-warning/30",
+    pillClass: "bg-warning/15 text-warning ring-1 ring-inset ring-warning/25",
+    pillLabel: "Verification inconclusive",
+  },
   partial: {
     icon: Flag,
     iconClass: "text-warning",
@@ -182,11 +199,13 @@ const STATE_STYLES: Record<
 }
 
 function resolveOutcomeState(outcome: BusinessOutcomeDto): OutcomeState {
-  const status = (outcome.status || "").toLowerCase()
+  const status = (outcome.status || "").trim().toLowerCase()
   const reviewState = (outcome.sections?.verification?.reviewState || "").toLowerCase()
   if (status === "failed") return "failed"
   if (status === "flagged_for_review" || reviewState === "flagged_for_review") return "flagged"
   if (status === "partial_success") return "partial"
+  if (status === "verifying") return "verifying"
+  if (status === "verification_inconclusive") return "inconclusive"
   const verification = outcome.sections?.verification
   const confidence =
     verification?.confidence ?? (verification?.verified ? "verified" : "unverified")
@@ -276,6 +295,10 @@ export function BusinessOutcomeView({
   // Fall back for outcomes projected before `confidence` existed.
   const confidence =
     verification?.confidence ?? (verification?.verified ? "verified" : "unverified")
+  const awaitingProof = state === "verifying" || state === "inconclusive"
+  // Do not render a contradictory positive proof summary or method next to
+  // Core's explicit pending/inconclusive lifecycle state.
+  const hideContradictoryProof = awaitingProof && confidence !== "unverified"
   // Only the inspector surface collapses; chat and export stay fully expanded.
   const collapsibleSections = density === "timeline"
 
@@ -350,6 +373,14 @@ export function BusinessOutcomeView({
             </p>
           ) : null}
 
+          {awaitingProof ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {state === "verifying"
+                ? "Gravitre is checking the result in the source system."
+                : "The run ended without confirming the result in the source system."}
+            </p>
+          ) : null}
+
           {/* Evidence — the real vendor link. Requirement #1 elevates this to the
               top of the body and gives external (vendor) links a filled CTA so
               the proof is the most prominent action; internal links stay outline. */}
@@ -400,14 +431,14 @@ export function BusinessOutcomeView({
             </Section>
           ) : null}
 
-          {verification ? (
+          {verification && !hideContradictoryProof ? (
             <Section
               title="Verification"
               defaultOpen={state === "partial" || state === "flagged" || confidence !== "verified"}
             >
               <p>
-                {state === "flagged"
-                  ? "Flagged for review"
+                {state === "flagged" || awaitingProof
+                  ? style.pillLabel
                   : confidence === "verified"
                     ? state === "partial"
                       ? "Verification evidence recorded"

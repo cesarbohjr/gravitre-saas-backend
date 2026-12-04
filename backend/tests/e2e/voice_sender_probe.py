@@ -138,6 +138,7 @@ def attribute_sender_timing(receipt: dict[str, Any]) -> dict[str, Any]:
     source: list[tuple[float, Fraction]] = []
     previous = 0.0
     uncertain = False
+    ready_total = Fraction(0)
 
     def duration(row: dict[str, Any]) -> Fraction:
         frames, rate = row["pcm_frames"], row["sample_rate"]
@@ -145,18 +146,20 @@ def attribute_sender_timing(receipt: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("invalid sender audio duration")
         return Fraction(frames * 1000, rate)
 
-    for row in rows:
+    for ordinal, row in enumerate(rows):
         at, kind = row["at_ms"], row["event"]
         if not isfinite(at) or at < previous:
             raise ValueError("non-monotonic sender trace")
         previous = at
         if kind == "source_pcm_ready":
-            source.append((at, duration(row)))
+            span = duration(row)
+            ready_total += span
+            source.append((at, span))
         elif kind == "asgi_audio_send_started":
             if row["send_id"] in seen_sends:
                 raise ValueError("duplicate send start")
             seen_sends.add(row["send_id"])
-            record = {**row, "media_ms": duration(row)}
+            record = {**row, "media_ms": duration(row), "ready_at_start": ready_total, "started_order": ordinal}
             pending[row["send_id"]] = record
             sends.append(record)
         elif kind in {"asgi_audio_send_returned", "asgi_audio_send_aborted"}:
@@ -164,6 +167,8 @@ def attribute_sender_timing(receipt: dict[str, Any]) -> dict[str, Any]:
             if start is None or "end_ms" in start:
                 raise ValueError("unmatched send completion")
             start["end_ms"] = at
+            start["ended_order"] = ordinal
+            start["ready_at_return"] = ready_total
             start["returned"] = kind == "asgi_audio_send_returned"
             uncertain |= not start["returned"]
         else:
@@ -188,25 +193,37 @@ def attribute_sender_timing(receipt: dict[str, Any]) -> dict[str, Any]:
     if receipt.get("pcm_identity") != "matched":
         return {"source_attribution": "unverified_pcm_identity", "replies": replies}
 
-    gaps = next(iter(replies.values()))["gaps"]
+    reply = next(iter(replies.values()))
+    gaps = reply["gaps"]
+    backlog = []
     ready_idx = 0
     ready_media = source[0][1]
     written = Fraction(0)
     prior = None
     for record in sends:
+        before = written
         written += record["media_ms"]
         while ready_media < written:
             ready_idx += 1
             ready_media += source[ready_idx][1]
         at = record["at_ms"]
         ready_at = source[ready_idx][0]
-        if ready_at > at or (prior is not None and prior["end_ms"] > at):
+        if (ready_at > at or record["ready_at_start"] < written
+                or record["ready_at_return"] < record["ready_at_start"]
+                or (prior is not None and prior["ended_order"] > record["started_order"])):
             gaps.clear()
             return {"source_attribution": "inconsistent_order", "replies": replies}
+        # These are verified source frames not yet accounted for by ASGI
+        # returns, not an estimate of the SDK's internal queue occupancy.
+        backlog.append({"send_id": record["send_id"],
+                        "before_send_ms": float(record["ready_at_start"] - before),
+                        "on_send_return_ms": float(record["ready_at_return"] - written),
+                        "source_ready_during_send_ms": float(record["ready_at_return"] - record["ready_at_start"])})
         if prior is not None:
             elapsed = at - prior["end_ms"]
             upstream = max(0, ready_at - prior["end_ms"])
             gaps.append({"upstream_ready_wait_ms": upstream,
                          "post_ready_pre_send_ms": elapsed - upstream})
         prior = record
+    reply["verified_not_yet_written"] = backlog
     return {"source_attribution": "reconciled_single_reply", "replies": replies}

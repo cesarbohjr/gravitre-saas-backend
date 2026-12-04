@@ -175,3 +175,86 @@ def test_one_source_chunk_can_reconcile_multiple_ordered_wire_packets() -> None:
     receipt = probe.snapshot()
     assert receipt["pcm_identity"] == "matched"
     assert attribute_sender_timing(receipt)["source_attribution"] == "reconciled_single_reply"
+
+
+@pytest.mark.asyncio
+async def test_real_asgi_burst_replay_shows_source_accumulation_during_blocked_write() -> None:
+    from pipecat.frames.frames import OutputAudioRawFrame
+    from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
+
+    from app.services.pipecat_voice.json_audio_serializer import GravitreJsonAudioSerializer, reply_audio_mark
+    from tests.e2e.voice_sender_probe import attribute_sender_timing
+
+    now = 0.0
+    stalled = asyncio.Event()
+    release = asyncio.Event()
+    packets = [bytes((i, i + 1)) * 240 for i in range(4)]
+    wire = []
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    async def send(message):
+        if message["type"] != "websocket.send":
+            return
+        wire.append(json.loads(message["text"]))
+        if len(wire) == 1:
+            stalled.set()
+            await release.wait()
+
+    socket = WebSocket({"type": "websocket", "path": "/", "headers": [], "query_string": b""}, receive, send)
+    await socket.accept()
+    probe = VoiceSenderProbe(clock=lambda: now)
+    transport = FastAPIWebsocketTransport(websocket=ObservedHarnessWebSocket(socket, probe),
+        params=FastAPIWebsocketParams(audio_out_enabled=True, audio_out_10ms_chunks=1,
+                                    serializer=GravitreJsonAudioSerializer()))
+    output = transport.output()
+    await output.send_message(reply_audio_mark(17))
+
+    async def write(pcm):
+        return await output._write_frame(OutputAudioRawFrame(audio=pcm, sample_rate=24000, num_channels=1))
+
+    probe.produced(pcm=b"".join(packets[:2]), sample_rate=24000)
+    first = asyncio.create_task(write(packets[0]))
+    try:
+        await asyncio.wait_for(stalled.wait(), timeout=2)
+        now = .020
+        probe.produced(pcm=b"".join(packets[2:]), sample_rate=24000)
+        now = .060
+        release.set()
+        assert await asyncio.wait_for(first, timeout=2)
+    finally:
+        if not first.done():
+            first.cancel()
+            await asyncio.gather(first, return_exceptions=True)
+
+    for packet in packets[1:]:
+        now += .005
+        assert await write(packet)
+
+    assert [base64.b64decode(row["pcm16_b64"]) for row in wire] == packets
+    timing = attribute_sender_timing(probe.snapshot())
+    assert timing["source_attribution"] == "reconciled_single_reply"
+    result = timing["replies"][17]
+    assert result["asgi_await_ms"] == pytest.approx([60, 0, 0, 0])
+    assert result["verified_not_yet_written"] == [
+        {"send_id": 0, "before_send_ms": 20, "on_send_return_ms": 30, "source_ready_during_send_ms": 20},
+        {"send_id": 1, "before_send_ms": 30, "on_send_return_ms": 20, "source_ready_during_send_ms": 0},
+        {"send_id": 2, "before_send_ms": 20, "on_send_return_ms": 10, "source_ready_during_send_ms": 0},
+        {"send_id": 3, "before_send_ms": 10, "on_send_return_ms": 0, "source_ready_during_send_ms": 0},
+    ]
+    assert all(gap["upstream_ready_wait_ms"] == 0 for gap in result["gaps"])
+
+
+def test_equal_clock_values_do_not_hide_overlapping_asgi_writes() -> None:
+    from tests.e2e.voice_sender_probe import attribute_sender_timing
+
+    probe = VoiceSenderProbe(clock=lambda: 0.0)
+    probe.produced(pcm=b"ab" * 480, sample_rate=24000)
+    first = probe.start_send(audio(reply_id=2))
+    second = probe.start_send(audio(reply_id=2))
+    probe.end_send(first, returned=True)
+    probe.end_send(second, returned=True)
+    timing = attribute_sender_timing(probe.snapshot())
+    assert timing["source_attribution"] == "inconsistent_order"
+    assert timing["replies"][2] == {"asgi_await_ms": [0, 0], "gaps": []}
