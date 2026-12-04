@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 9da79c428ab55dc7cf22ed6d50c0a7ffae32021f
+  TESTED_SHA: 8f0dfb48799b0b64b44fb6192a62839669f54ed3
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "f187f95e3d7184c016aededca20846e795649449"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "3671f4dc38b7a90ec8dc64f0f5f7bb3c7d822785"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -183,6 +183,28 @@ jobs:
           evidence="$RUNNER_TEMP/voice-chromium-joined"
           GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA" GRAVITRE_RENDER_TOPOLOGY_EVIDENCE="$evidence/render-topology.json" node e2e/support/joined-render-topology.mjs
           (cd "$evidence" && sha256sum render-topology.json >> evidence.sha256)
+      - name: Validate strict startup evidence format
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/e2e/test_joined_render_receipt.py --junitxml="$evidence/joined-render-receipt.xml")
+          (cd "$evidence" && sha256sum joined-render-receipt.xml >> evidence.sha256)
+      - name: Compare signed PCM playback with a primed recorder
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          mkdir -p "$evidence/recorder-warmup"
+          export GRAVITRE_JOINED_RECORDER_WARMUP=1 GRAVITRE_JOINED_PCM_PLAY_CHROMIUM=1
+          export GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA"
+          export GRAVITRE_PLAY_PCM_EVIDENCE="$evidence/recorder-warmup/voice-play-pending.json"
+          export GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE="$evidence/recorder-warmup/voice-play-final.json"
+          status=0
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_joined_agent_play_approval_step_pg.py -k approve_reserved_pcm_play --junitxml="$evidence/recorder-warmup/joined.xml") || status=$?
+          printf '%s\n' "$status" > "$evidence/recorder-warmup/exit-code.txt"
+          (cd "$evidence" && sha256sum recorder-warmup/* >> evidence.sha256)
+          exit "$status"
       - name: Chromium microphone through one signed Core action
         run: |
           set -euo pipefail
