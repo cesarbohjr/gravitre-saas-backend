@@ -43,6 +43,7 @@ declare global {
       resumeOutput?: () => Promise<void>
       outputState?: () => string
       renderedAudibleBlocks?: () => number
+      renderedQuietMs?: () => number
       armRenderedCut?: () => void
     }
     __GRAVITRE_VOICE_DUPLEX_HARNESS?: boolean
@@ -100,6 +101,7 @@ export function VoiceDuplexHarness() {
   const restoreAcceptanceResumeRef = useRef<(() => void) | null>(null)
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
   const renderedAudibleBlocksRef = useRef(0)
+  const renderedQuietMsRef = useRef(0)
   const renderedCutArmedRef = useRef(false)
   const cutButtonRef = useRef<HTMLButtonElement | null>(null)
   const captureBusRef = useRef<GainNode | null>(null)
@@ -558,10 +560,14 @@ export function VoiceDuplexHarness() {
         const data: RenderWitness = { clockId: crypto.randomUUID(), sampleRate: ctx.sampleRate,
           triggerFrames: [], windows: [], truncated: false }
         renderedAudibleBlocksRef.current = 0
+        renderedQuietMsRef.current = 0
         witnessRef.current = { node, bus, data }
         node.port.onmessage = ({ data: { startFrame, observedFrame, pcm } }: MessageEvent<{startFrame: number; observedFrame: number; pcm: Int16Array}>) => {
           if (data.windows.length >= 12000) { data.truncated = true; return }
           if (pcm.some(sample => Math.abs(sample) > 500)) renderedAudibleBlocksRef.current++
+          const power = pcm.reduce((sum, sample) => sum + sample * sample, 0)
+          renderedQuietMsRef.current = power <= pcm.length * 48 ** 2
+            ? renderedQuietMsRef.current + 1000 * pcm.length / ctx.sampleRate : 0
           const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
           data.windows.push({ startFrame, observedFrame, pcm16: btoa(String.fromCharCode(...bytes)) })
           // Exercise the same button handler without a cross-process poll and
@@ -650,6 +656,7 @@ export function VoiceDuplexHarness() {
       },
       outputState: () => acceptanceContextRef.current?.state ?? "absent",
       renderedAudibleBlocks: () => renderedAudibleBlocksRef.current,
+      renderedQuietMs: () => renderedQuietMsRef.current,
       armRenderedCut: () => {
         if (!witnessRef.current || renderedAudibleBlocksRef.current ||
             new URLSearchParams(window.location.search).get("offlineTrigger") !== "1")

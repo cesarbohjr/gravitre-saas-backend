@@ -81,6 +81,60 @@ function identify(signal, candidates, remainingSplits) {
   return a==="quiet"?b:a
 }
 
+// For an ambiguous synthetic edge, compare waveform shape independently of
+// gain in each 1 ms bin. Quiet bins cannot vote for a reply and are kept in
+// the raw continuity check. This fallback does not apply to provider speech.
+function matchFixtureEnvelope(signal, candidates) {
+  const active=[]
+  for(let i=0;i<signal.length;i+=8) {
+    let power=0
+    for(let j=i;j<i+8;j++)power+=signal[j]**2
+    if(power>8*AUDIBLE_RMS**2)active.push({i,norm:Math.sqrt(power)})
+  }
+  if(active.length<4)return null
+  const best=candidates.map(runs=>{
+    let score=-1
+    for (const source of runs) {
+      for(let offset=0;offset+signal.length<=source.length;offset++){
+        let correlation=0
+        for(const {i,norm} of active){
+          let dot=0, power=0
+          for(let j=i;j<i+8;j++){const v=source[offset+j];dot+=v*signal[j];power+=v*v}
+          if(power>0)correlation+=dot/(norm*Math.sqrt(power))
+        }
+        score=Math.max(score,Math.abs(correlation/active.length))
+      }
+    }
+    return score
+  })
+  return Math.max(...best)>=MIN_CORRELATION && Math.abs(best[0]-best[1])>=MIN_MARGIN
+    ? (best[0]>best[1]?"old":"next") : null
+}
+
+// Inspect the original render samples, not the gain-normalized matcher.
+// Do not bridge a sustained quiet span between two proven pieces of the
+// same continuous tone. The intentional silence between replies is outside
+// each reply's own bounds. Unknown audio is still rejected separately.
+function assertFixtureContinuity(rendered, windows, start, sampleRate) {
+  for(const identity of ["old","next"]) {
+    const proven=windows.filter(w=>w.identity===identity)
+    if(proven.length<2)continue
+    const first=proven[0].endFrameExclusive-start
+    const limit=proven.at(-1).startFrame-start
+    let quiet=0
+    for(let ms=0;;ms++) {
+      const left=first+Math.round(ms*sampleRate/1000)
+      const right=first+Math.round((ms+1)*sampleRate/1000)
+      if(right>limit)break
+      let power=0
+      for(let i=left;i<right;i++)power+=rendered[i]**2
+      quiet=power<=(right-left)*AUDIBLE_RMS**2?quiet+1:0
+      if(quiet>=4)throw Error("audible continuity gap within "+identity+" reply at render frame "+
+        (start+first+Math.round((ms-quiet+1)*sampleRate/1000)))
+    }
+  }
+}
+
 export function attributeRenderedVoice(witness, reference, {fixtureEdgeSplits=false}={}) {
   const {clockId,sampleRate,triggerFrames,cancelledReplyId} = witness
   if (!/^[a-f0-9]{32}$/.test(witness.captureId ?? "") ||
@@ -137,18 +191,25 @@ export function attributeRenderedVoice(witness, reference, {fixtureEdgeSplits=fa
     const power=block.reduce((sum,x)=>sum+x*x,0)
     let identity="quiet"
     if (power>block.length*AUDIBLE_RMS**2) {
-      if (block.length!==end-i) throw Error("partial audible browser window")
+      if (block.length!==end-i) {
+        windows.push({clockId,startFrame:start+i,endFrameExclusive:start+i+block.length,identity:"partial"})
+        continue
+      }
       const signal=correlationWindow(block)
       // A synthetic tone crossing an arbitrary block edge can be partly
       // silent or faded. Keep the same thresholds on the audible slices (at
       // least 4 ms), and the original 16 ms timing bound. Paid speech keeps
       // the existing full-window matcher until separate calibration.
       identity=identify(signal,candidates,fixtureEdgeSplits?2:0)
-      if (!identity || identity==="quiet")
-        throw Error("ambiguous audible reply at render frame "+(start+i))
+      if (!identity && fixtureEdgeSplits) identity=matchFixtureEnvelope(signal,candidates)
+      if (!identity || identity==="quiet") identity="unknown"
     }
     windows.push({clockId,startFrame:start+i,endFrameExclusive:start+i+block.length,identity})
   }
+  if(fixtureEdgeSplits)assertFixtureContinuity(rendered,windows,start,sampleRate)
+  if(windows.some(w=>w.identity==="partial"))throw Error("partial audible browser window")
+  const unknown=windows.find(w=>w.identity==="unknown")
+  if(unknown)throw Error("ambiguous audible reply at render frame "+unknown.startFrame)
   const result=measureInterruption({clockId,sampleRate,trigger:{clockId,frame:triggerFrames[0]},windows})
   // Never let clock reconciliation move a trial under the acceptance limit.
   const clockAllowanceMs=1000*clockAllowanceFrames/sampleRate

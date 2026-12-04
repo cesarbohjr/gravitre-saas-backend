@@ -92,3 +92,30 @@ test("fixture-only slice matching recovers an unaligned fading PCM boundary", ()
   const identical={...reference,chunks:[reference.chunks[0],{...reference.chunks[1],pcm16:old.toString("base64")}]}
   assert.throws(()=>attributeRenderedVoice(witness,identical,{fixtureEdgeSplits:true}),/ambiguous audible reply/)
 })
+
+test("fixture gain normalization identifies a cut fade but rejects an internal raw gap and mixed replies", () => {
+  const tone=(hz, frames=24000)=> {
+    const samples=Buffer.alloc(frames*2)
+    for(let i=0;i<frames;i++)samples.writeInt16LE(Math.trunc(4500*Math.sin(2*Math.PI*hz*i/24000)),i*2)
+    return samples
+  }
+  const old=tone(330), next=tone(770)
+  const oldHeard=Buffer.from(old.subarray(0,7680*2))
+  // Deliberately start the abrupt PCM cut fade inside a measurement window.
+  for(let i=7344;i<7680;i++)oldHeard.writeInt16LE(Math.trunc(oldHeard.readInt16LE(i*2)*(7680-i)/336),i*2)
+  const evidence=(played)=>{
+    const rendered=ffmpeg(["-f","s16le","-ar","24000","-ac","1","-i","pipe:0","-f","s16le","-ar","44100","pipe:1"],
+      Buffer.concat([played,Buffer.alloc(7600*2),next,Buffer.alloc(4600*2)]))
+    return fixture(old,next,rendered,44100)
+  }
+  const options={fixtureEdgeSplits:true}
+  assert.equal(attributeRenderedVoice(...evidence(oldHeard),options).oldAfterNew,false)
+  const gapped=Buffer.from(oldHeard)
+  // Less than one original 16 ms window, well inside one reply.
+  gapped.fill(0,4000*2,4168*2)
+  assert.throws(()=>attributeRenderedVoice(...evidence(gapped),options),/audible continuity gap/)
+  const mixed=Buffer.from(oldHeard)
+  for(let i=3600;i<4300;i++)
+    mixed.writeInt16LE(Math.trunc((old.readInt16LE(i*2)+next.readInt16LE(i*2))/2),i*2)
+  assert.throws(()=>attributeRenderedVoice(...evidence(mixed),options),/ambiguous audible reply/)
+})

@@ -570,6 +570,10 @@ for (const mode of matchedModes) {
             const cancelled=await h.getAttribute("data-interrupted-reply")
             await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0))
               .toBeGreaterThanOrEqual(audibleBeforeNext+155)
+            // Do not stop mid-reply and accidentally present a truncated
+            // audible window as complete continuity evidence.
+            await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedQuietMs?.() ?? 0))
+              .toBeGreaterThanOrEqual(100)
             await expect(h).toHaveAttribute("data-interruption-events","1")
             await expect(h).toHaveAttribute("data-interrupted-reply",cancelled!)
           }
@@ -615,8 +619,8 @@ for (const mode of matchedModes) {
             path:arm==="native"?"native-webrtc":"gravitre-pcm",trials:results[arm]},null,2))
         }
       }
-      // A preflight failure is sufficient to stop using paid providers.
-      if(Object.values(results).some(rows=>rows.some(row=>"error" in (row as object))))break
+      // Capture every offline pair, but stop spending on the first live failure.
+      if(!offline && Object.values(results).some(rows=>rows.some(row=>"error" in (row as object))))break
     }
     const measurements=Object.values(results).flat() as Array<{interruptResidualMs?:number;error?:string}>
     expect(measurements.filter(row=>row.error)).toEqual([])
