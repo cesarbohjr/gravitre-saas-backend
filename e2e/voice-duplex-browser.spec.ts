@@ -746,7 +746,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
         await input.resume()
         return stream.stream
       }
-      ;(window as any).__joinedPcmBurst = async () => {
+      ;(window as any).__joinedPcmBurst = async (seconds = 0.6) => {
         if (!input || !stream) throw Error("PCM microphone unavailable")
         await input.resume()
         const tone = input.createOscillator(), gain = input.createGain()
@@ -754,7 +754,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
         gain.gain.value = 0.16
         tone.connect(gain).connect(stream)
         tone.start()
-        tone.stop(input.currentTime + 0.6)
+        tone.stop(input.currentTime + seconds)
         tone.onended = () => { tone.disconnect(); gain.disconnect() }
       }
     })
@@ -764,7 +764,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     const harness = page.getByTestId("voice-duplex-harness")
     const toggle = page.getByTestId("voice-duplex-start")
     await expect(harness).toHaveAttribute("data-ready", "true")
-    expect(await status()).toEqual({ sessions: 0, turns: 0, handoffs: 0, writes: 0 })
+    expect(await status()).toEqual({ sessions: 0, turns: 0, handoffs: 0, writes: 0, discardedUnfinalized: 0 })
     await toggle.click()
     await expect(harness).toHaveAttribute("data-session-ready", "true", { timeout: 20_000 })
     await page.getByTestId("acoustic-capture-start").click()
@@ -791,7 +791,23 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       expect(replyId).toBeGreaterThan(replyIds.at(-1) ?? -1)
       replyIds.push(replyId)
       const commits = Number(i === 2)
-      expect(await status()).toEqual({ sessions: 1, turns: i + 1, handoffs: commits, writes: commits })
+      expect(await status()).toEqual({
+        sessions: 1, turns: i + 1, handoffs: commits, writes: commits, discardedUnfinalized: Number(i === 2),
+      })
+      if (i === 1) {
+        // The fresh readback is now armed. Send actual browser mic PCM, but
+        // cut it short before the fixture STT can emit a final confirmation.
+        // A counter at the server's speech-stop boundary proves this was not
+        // silence, an omitted command or a disconnected microphone.
+        await page.evaluate(() => { (window as any).__joinedWire.text = "" })
+        await page.evaluate(() => (window as any).__joinedPcmBurst(0.09))
+        await expect.poll(status, { timeout: 12_000 }).toEqual({
+          sessions: 1, turns: 2, handoffs: 0, writes: 0, discardedUnfinalized: 1,
+        })
+        await expect(harness).toHaveAttribute("data-presence", "listening", { timeout: 12_000 })
+        expect(await latestReply()).toBe(replyId)
+        expect(await page.evaluate(() => (window as any).__joinedWire.text)).toBe("")
+      }
     }
     await page.getByTestId("acoustic-capture-stop").click()
     const manifestLink = page.getByRole("link", { name: "Save timing manifest" })

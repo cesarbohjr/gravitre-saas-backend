@@ -49,10 +49,11 @@ def test_rejects_wrong_joined_render_receipt(section, key, value):
 
 def test_archived_joined_render_receipt_is_one_json_object():
     receipt = _valid()
-    raw = _joined_render_receipt_bytes(receipt, "a" * 40)
+    raw = _joined_render_receipt_bytes(receipt, "a" * 40, 1)
     assert raw.endswith(b"}\n") and raw.count(b"\n") == 1
     assert json.loads(raw) == {
         "schema": "gravitre.joined-pcm-render.v1",
         "sourceSha": "a" * 40,
+        "clippedUnfinalizedTurns": 1,
         **receipt,
     }

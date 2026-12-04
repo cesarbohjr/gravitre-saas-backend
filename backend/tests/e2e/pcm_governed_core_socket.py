@@ -40,12 +40,12 @@ from tests.e2e.pipecat_voice_harness_server import ToneTTS
 
 
 class PcmApprovalSTT(FrameProcessor):
-    """Script the word yes only after real PCM energy and a silence boundary."""
+    """Finalize yes only after enough real PCM energy and a silence boundary."""
 
     def __init__(self, user_id):
         super().__init__()
         self.user_id = user_id
-        self.turns = self.active = self.quiet = 0
+        self.turns = self.active = self.quiet = self.discarded_unfinalized = 0
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
@@ -68,6 +68,8 @@ class PcmApprovalSTT(FrameProcessor):
                 self.turns += 1
                 await self.push_frame(TranscriptionFrame("yes", self.user_id, time_now_iso8601(), finalized=True))
             await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+            if not enough:
+                self.discarded_unfinalized += 1
 
 
 # Fixture-only fingerprints; neither spoken words nor live TTS quality are inferred.
@@ -150,11 +152,12 @@ def _validate_joined_render_receipt(receipt):
     return receipt
 
 
-def _joined_render_receipt_bytes(receipt, source_sha):
+def _joined_render_receipt_bytes(receipt, source_sha, clipped_unfinalized):
     """Archive a single JSON value with a real terminal LF, never escaped text."""
     return (json.dumps({
         "schema": "gravitre.joined-pcm-render.v1",
         "sourceSha": source_sha,
+        "clippedUnfinalizedTurns": clipped_unfinalized,
         **receipt,
     }, sort_keys=True) + "\n").encode("utf-8")
 
@@ -196,6 +199,7 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
         return {
             "sessions": socket_sessions, "turns": stt.turns,
             "handoffs": len(responses), "writes": write_count(),
+            "discardedUnfinalized": stt.discarded_unfinalized,
         }
 
     @voice_app.websocket("/api/voice/pipecat/ws")
@@ -318,13 +322,15 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                             "missing or oversized joined render marker receipt"
                         )
                         render_receipt = _validate_joined_render_receipt(json.loads(marker_path.read_text(encoding="utf-8")))
-                    assert stt.turns == 3 and write_count() == 1
+                    assert stt.turns == 3 and stt.discarded_unfinalized == 1 and write_count() == 1
                     front_evidence = os.getenv("GRAVITRE_VOICE_FRONT_EVIDENCE")
                     if front_evidence:
                         source_sha = os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"]
                         assert len(source_sha) == 40 and all(c in "0123456789abcdef" for c in source_sha)
                         path = Path(front_evidence).with_name("joined-render-markers.json")
-                        path.write_bytes(_joined_render_receipt_bytes(render_receipt, source_sha))
+                        path.write_bytes(_joined_render_receipt_bytes(
+                            render_receipt, source_sha, stt.discarded_unfinalized,
+                        ))
                 else:
                     asyncio.run(call(port))
             finally:
