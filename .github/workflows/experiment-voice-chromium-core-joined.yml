@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 05f9809343aecdae9f9a0dba2846d1b6f7cfd3c7
+  TESTED_SHA: 39f8b053fb1b5ba7e2c2178f870121c9c5e78674
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -23,7 +23,7 @@ env:
   PLAYWRIGHT_BASE_URL: http://127.0.0.1:3021
 jobs:
   joined-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "ab700809e8287c56b05af96239443796006f96ca"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "17594f7d35c0170ebfc102cc6f827fc95a9363e8"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -44,27 +44,79 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install isolated browser and database dependencies
+      - name: Record exact source and runner
         run: |
           set -euo pipefail
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql ffmpeg redis-server
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          mkdir -p "$evidence"
+          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
+          printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$evidence/runner-image.txt"
+          : > "$evidence/stages.txt"
+      - name: Resolve disposable PostgreSQL binaries
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          pg_bin() {
+            local dir
+            for dir in /usr/lib/postgresql/*/bin; do
+              if [[ -x "$dir/initdb" && -x "$dir/pg_ctl" && -x "$dir/postgres" && -x "$dir/psql" ]]; then
+                printf '%s\n' "$dir"
+              fi
+            done | sort -V | tail -1
+          }
+          pg="$(pg_bin)"
+          if [[ -z "$pg" ]]; then
+            echo postgres-install >> "$evidence/stages.txt"
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends postgresql
+            pg="$(pg_bin)"
+          fi
+          test -n "$pg"
+          echo "GRAVITRE_PG_BIN=$pg" >> "$GITHUB_ENV"
+          "$pg/postgres" --version > "$evidence/postgresql-version.txt"
+          echo postgres-ready >> "$evidence/stages.txt"
+      - name: Install the Python and Front test dependencies
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          echo python-install >> "$evidence/stages.txt"
           python -m pip install --no-cache-dir -r backend/requirements-dev.txt -r backend/requirements-voice-reference.txt
+          echo node-install >> "$evidence/stages.txt"
           npm ci --ignore-scripts
           pnpm --dir apps/web install --frozen-lockfile --ignore-scripts
-          npx --no-install playwright install --with-deps chromium
+          echo dependencies-ready >> "$evidence/stages.txt"
+      - name: Start the locked Chromium build before testing
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          echo chromium-install >> "$evidence/stages.txt"
+          npx --no-install playwright install chromium
+          npx --no-install playwright --version > "$evidence/playwright-version.txt"
+          probe() {
+            node -e 'const {chromium}=require("playwright");(async()=>{ const browser=await chromium.launch({timeout:15000}); try{ console.log(browser.version()); } finally{ await browser.close(); } })().catch(error=>{console.error(error);process.exitCode=1})'
+          }
+          if ! probe > "$evidence/chromium-version.txt" 2> "$evidence/chromium-first-launch.log"; then
+            if ! grep -Ei 'missing dependencies|error while loading shared libraries|Host system is missing' "$evidence/chromium-first-launch.log"; then
+              cat "$evidence/chromium-first-launch.log" >&2
+              exit 1
+            fi
+            echo chromium-os-deps >> "$evidence/stages.txt"
+            npx --no-install playwright install-deps chromium
+            probe > "$evidence/chromium-version.txt"
+          fi
+          echo chromium-ready >> "$evidence/stages.txt"
       - name: Chromium microphone through one signed Core action
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/voice-chromium-joined"
           mkdir -p "$evidence"
-          export GRAVITRE_PG_BIN="$(pg_config --bindir)"
           export GRAVITRE_VOICE_FRONT_EVIDENCE="$evidence/voice-front-dto.json"
           export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$TESTED_SHA"
           export GRAVITRE_VOICE_FRONT_EXPECTED_INGRESS="chromium_pcm"
-          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
-          npx --no-install playwright --version > "$evidence/playwright-version.txt"
+          echo journey-started >> "$evidence/stages.txt"
           (cd backend && python -m pytest -q tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_chromium_session --junitxml="$evidence/core.xml")
           sha256sum "$GRAVITRE_VOICE_FRONT_EVIDENCE" | cut -d " " -f1 > "$evidence/voice-front-dto.sha256"
           (cd apps/web && pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit="$evidence/front.xml" __tests__/gravitre/voice-core-business-outcome-proof.test.tsx)
