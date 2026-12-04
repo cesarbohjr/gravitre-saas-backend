@@ -3,6 +3,7 @@ import asyncio
 import inspect
 import logging
 import math
+import os
 import struct
 import time
 from fractions import Fraction
@@ -23,6 +24,9 @@ from tests.e2e.rtp_provenance_ledger import Ledger
 app = FastAPI()
 sessions = {}
 ROOT = Path(__file__).parent
+DTLS_ANSWER_ROLE = os.environ.get("EPOCH_DTLS_ANSWER_ROLE", "active")
+if DTLS_ANSWER_ROLE not in {"active", "passive"}:
+    raise RuntimeError("invalid epoch fixture DTLS answer role")
 
 class Source(MediaStreamTrack):
     kind = "audio"
@@ -289,7 +293,17 @@ async def offer(body: dict):
         sender.transport._send_rtp = send_rtp
     await pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"],type=body["type"]))
     snapshot('after-remote')
-    await pc.setLocalDescription(await pc.createAnswer())
+    answer = await pc.createAnswer()
+    if DTLS_ANSWER_ROLE == "passive":
+        # Set the role before aiortc starts DTLS so its transport and the
+        # browser receive the same negotiation. The Chromium offer is actpass.
+        if "a=setup:active\r\n" not in answer.sdp:
+            raise RuntimeError("expected an active audio answer before applying the role experiment")
+        answer = RTCSessionDescription(
+            sdp=answer.sdp.replace("a=setup:active\r\n", "a=setup:passive\r\n"),
+            type=answer.type,
+        )
+    await pc.setLocalDescription(answer)
     snapshot('after-local')
     state['offerSdp']=body['sdp']
     state['answerSdp']=pc.localDescription.sdp
