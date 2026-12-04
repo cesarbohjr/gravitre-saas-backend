@@ -42,6 +42,7 @@ declare global {
       resumeOutput?: () => Promise<void>
       outputState?: () => string
       renderedAudibleBlocks?: () => number
+      renderWitnessBlocks?: () => number
       renderClockFrame?: () => number | null
       matchedPlaybackDiagnostics?: () => Promise<Record<string, number | boolean | string>>
     }
@@ -51,12 +52,20 @@ declare global {
 
 const WITNESS_MODULE = `
 class Capture extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    this.inline = options.processorOptions?.inline === true;
+  }
   process(inputs, outputs) {
-    const length = outputs[0][0].length
+    const output = outputs[0][0]
+    const length = output.length
     const src = inputs[0]?.[0]
     const pcm = new Int16Array(length)
-    for (let i = 0; src && i < length; i++)
-      pcm[i] = Math.round(Math.max(-1, Math.min(1, src[i])) * 32767)
+    for (let i = 0; i < length; i++) {
+      const sample = src?.[i] ?? 0
+      if (this.inline) output[i] = sample
+      pcm[i] = Math.round(Math.max(-1, Math.min(1, sample)) * 32767)
+    }
     this.port.postMessage({ startFrame: currentFrame, pcm }, [pcm.buffer])
     return true
   }
@@ -98,7 +107,9 @@ export function VoiceDuplexHarness() {
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
   const renderedAudibleBlocksRef = useRef(0)
   const captureBusRef = useRef<GainNode | null>(null)
-  const witnessRef = useRef<{ node: AudioWorkletNode; bus: GainNode; data: RenderWitness } | null>(null)
+  const witnessRef = useRef<{
+    node: AudioWorkletNode; bus: GainNode; data: RenderWitness; inlineTap?: AudioNode;
+  } | null>(null)
   const detachWitness = () => {
     const w = witnessRef.current
     if (!w) return
@@ -107,6 +118,7 @@ export function VoiceDuplexHarness() {
     w.bus.disconnect(w.node)
     w.node.disconnect()
     w.node.port.close()
+    if (w.inlineTap) w.bus.connect(w.inlineTap)
   }
   const diagnosticPeerRef = useRef<RTCPeerConnection | null>(null)
   const nativeActivationRef = useRef<HTMLAudioElement | null>(null)
@@ -540,7 +552,8 @@ export function VoiceDuplexHarness() {
     try {
       if (!acousticCaptureRef.current) throw new Error("Start the Pipecat voice harness first")
       const activeCapture = acousticCaptureRef.current
-      if (new URLSearchParams(window.location.search).get("frameWitness") === "1") {
+      const witnessMode = new URLSearchParams(window.location.search).get("frameWitness")
+      if (witnessMode === "1" || witnessMode === "joined-inline") {
         const ctx = acceptanceContextRef.current
         const bus = captureBusRef.current
         if (!ctx || !bus || !ctx.audioWorklet) throw new Error("Render witness unavailable")
@@ -548,21 +561,32 @@ export function VoiceDuplexHarness() {
         const url = URL.createObjectURL(new Blob([WITNESS_MODULE.replace("gravitre-acceptance-witness", processorName)], { type: "text/javascript" }))
         try { await ctx.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
         if (captureBusRef.current !== bus) throw new Error("Capture context changed")
+        const inline = witnessMode === "joined-inline"
+        const inlineTap = inline ? activeCapture.outputTap : undefined
         const node = new AudioWorkletNode(ctx, processorName, {
           channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
+          processorOptions: { inline },
         })
         const data: RenderWitness = { clockId: crypto.randomUUID(), sampleRate: ctx.sampleRate,
           triggerFrames: [], windows: [], truncated: false }
         renderedAudibleBlocksRef.current = 0
-        witnessRef.current = { node, bus, data }
+        witnessRef.current = { node, bus, data, inlineTap }
         node.port.onmessage = ({ data: { startFrame, pcm } }: MessageEvent<{startFrame: number; pcm: Int16Array}>) => {
           if (data.windows.length >= 12000) { data.truncated = true; return }
           if (pcm.some(sample => Math.abs(sample) > 500)) renderedAudibleBlocksRef.current++
           const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
           data.windows.push({ startFrame, pcm16: btoa(String.fromCharCode(...bytes)) })
         }
-        bus.connect(node)
-        node.connect(ctx.destination) // silent output keeps the probe scheduled
+        if (inlineTap) {
+          // The joined proof uses one capture branch: witness and recorder see
+          // the same post-duck float stream before recording starts.
+          bus.disconnect(inlineTap)
+          bus.connect(node)
+          node.connect(inlineTap)
+        } else {
+          bus.connect(node)
+          node.connect(ctx.destination) // silent output keeps legacy probes scheduled
+        }
       }
       activeCapture.start()
       setCaptureError("")
@@ -640,6 +664,7 @@ export function VoiceDuplexHarness() {
       },
       outputState: () => acceptanceContextRef.current?.state ?? "absent",
       renderedAudibleBlocks: () => renderedAudibleBlocksRef.current,
+      renderWitnessBlocks: () => witnessRef.current?.data.windows.length ?? 0,
       renderClockFrame: () => {
         const ctx = acceptanceContextRef.current
         if (!ctx || !witnessRef.current || ctx.state !== "running") return null

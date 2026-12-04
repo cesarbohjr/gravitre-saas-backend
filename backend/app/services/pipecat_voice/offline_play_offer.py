@@ -16,6 +16,8 @@ from fastapi import HTTPException
 
 from app.services.governed_opportunity_handoff import (
     CurrentOpportunityAssessment,
+    OpportunityReadback,
+    OpportunityReviewRequired,
     submit_confirmed_opportunity,
 )
 from app.services.offline_play_submission import OfflinePlaySubmission, require_offline
@@ -45,16 +47,16 @@ class _HardFinal:
 
 class OfflineVoicePlayOffer:
     def __init__(self, *, settings: Any, session: Any, submission: OfflinePlaySubmission,
-                 opportunity_id: str, readback: str, expected_reply_id: int, environment_name: str,
+                 reviewed_opportunity: OpportunityReadback, readback: str, expected_reply_id: int, environment_name: str,
                  resolve_member: Callable[[], tuple[dict[str, Any], str, str] | None],
                  assess_current: CurrentOpportunityAssessment,
                  agent_job_id: str | None = None, clock: Callable[[], float] = time.monotonic):
         require_offline(settings, environment_name)
-        if (not opportunity_id or not readback.strip()
+        if (reviewed_opportunity.workflow_id != str(submission.workflow_id) or not readback.strip()
                 or type(expected_reply_id) is not int or expected_reply_id <= 0):
             raise ValueError("server offer must have an opportunity and a specific reply")
         self._settings, self._session, self._submission = settings, session, submission
-        self._opportunity_id, self._readback, self._env = opportunity_id, readback, environment_name
+        self._reviewed, self._readback, self._env = reviewed_opportunity, readback, environment_name
         self._resolve_member, self._assess = resolve_member, assess_current
         self._expected_reply_id = expected_reply_id
         self._agent_job_id, self._clock = agent_job_id, clock
@@ -136,10 +138,12 @@ class OfflineVoicePlayOffer:
             ):
                 return REVIEW
             result = await submit_confirmed_opportunity(
-                opportunity_id=self._opportunity_id, confirmed_submission=True, agent_job_id=self._agent_job_id,
+                opportunity_id=self._reviewed.opportunity_id, confirmed_submission=True, agent_job_id=self._agent_job_id,
                 member=member, environment_name=self._env, settings=self._settings, assess_current=self._assess,
-                offline_submission=self._submission,
+                offline_submission=self._submission, reviewed_opportunity=self._reviewed,
             )
+        except OpportunityReviewRequired:
+            return REVIEW
         except (HTTPException, TimeoutError, ConnectionError):
             return UNRESOLVED
         canonical = result.get("canonicalPlayResult") if isinstance(result, dict) else None

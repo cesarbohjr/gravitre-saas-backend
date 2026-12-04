@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.services.governed_opportunity_handoff import OpportunityReadback
 from app.services.offline_play_submission import OfflinePlaySubmission
 from app.services.pipecat_voice.offline_play_offer import REVIEW, UNRESOLVED
 from tests.master_qa.offline_voice_play_acceptance import drive_finalized_offer
@@ -19,9 +20,12 @@ def fixture(monkeypatch):
     scope = OfflinePlaySubmission(uuid4(), uuid4(), uuid4(), uuid4(), "org", "actor", "member")
     send = AsyncMock(return_value={"canonicalPlayResult": {"status": "completed"}})
     monkeypatch.setattr("app.services.pipecat_voice.offline_play_offer.submit_confirmed_opportunity", send)
+    assessment = {"opportunities": [{"id": "sales-review", "status": "REVIEW_REQUIRED",
+        "play_key": "sales", "installation_id": "install", "workflow_id": str(scope.workflow_id)}],
+        "source_runs": {"crm": "crm-run", "analytics": "analytics-run"}}
     return scope, send, dict(settings=settings, submission=scope,
                              member=({"user_id": "actor"}, "org", "member"),
-                             opportunity_id="sales-review", assess_current=Mock())
+                             opportunity_id="sales-review", assess_current=Mock(return_value=assessment))
 
 
 @pytest.mark.parametrize("scenario", [
@@ -66,7 +70,8 @@ def test_server_readback_binds_one_completed_reply_and_original_expiry(fixture, 
     session = VoicePipelineSession(reply_id=7 if case == "different_revision" else 6)
     controller = OfflineVoicePlayOffer(
         settings=kwargs["settings"], session=session, submission=scope,
-        opportunity_id=kwargs["opportunity_id"], readback="Review this Play?",
+        reviewed_opportunity=OpportunityReadback.from_assessment(
+            kwargs["assess_current"].return_value, kwargs["opportunity_id"]), readback="Review this Play?",
         expected_reply_id=6, environment_name="synthetic",
         resolve_member=lambda: kwargs["member"], assess_current=kwargs["assess_current"],
         clock=lambda: now[0],
@@ -87,3 +92,30 @@ def test_server_readback_binds_one_completed_reply_and_original_expiry(fixture, 
         assert controller._presented.expires_at == record.completed_at + READBACK_TTL_SECONDS
         assert controller.attest_readback() is False  # Never refresh the original deadline.
     send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("field", ["installation_id", "workflow_id", "play_key", "crm", "analytics", "status", "ambiguous"])
+@pytest.mark.asyncio
+async def test_voice_readback_rechecks_original_opportunity_before_canonical_dispatch(monkeypatch, fixture, field):
+    from copy import deepcopy
+
+    from app.routers import plays
+    from app.services.governed_opportunity_handoff import submit_confirmed_opportunity
+
+    scope, _mock_send, kwargs = fixture
+    monkeypatch.setattr("app.services.pipecat_voice.offline_play_offer.submit_confirmed_opportunity",
+                        submit_confirmed_opportunity)
+    dispatch = AsyncMock()
+    monkeypatch.setattr(plays, "_run_play", dispatch)
+    original = kwargs["assess_current"].return_value
+    updated = deepcopy(original)
+    if field in ("crm", "analytics"):
+        updated["source_runs"][field] = "substituted-run"
+    elif field == "ambiguous":
+        updated["opportunities"].append(deepcopy(updated["opportunities"][0]))
+    else:
+        updated["opportunities"][0][field] = "changed"
+    assessor = Mock(side_effect=[original, updated])
+    assert await drive_finalized_offer(monkeypatch, **{**kwargs, "assess_current": assessor}) == REVIEW
+    assert assessor.call_count == 2
+    dispatch.assert_not_awaited()

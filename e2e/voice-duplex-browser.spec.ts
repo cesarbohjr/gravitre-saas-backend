@@ -797,7 +797,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       }
     }, signedScope)
     const q = new URLSearchParams({ transport: "pipecat", ws: fixture.origin, playback: "pcm",
-      speechFixture: "1", frameWitness: "1" })
+      speechFixture: "1", frameWitness: "joined-inline" })
     await page.goto(baseURL + "/e2e/voice-duplex?" + q)
     const harness = page.getByTestId("voice-duplex-harness")
     const toggle = page.getByTestId("voice-duplex-start")
@@ -807,6 +807,8 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     await expect(harness).toHaveAttribute("data-session-ready", "true", { timeout: 20_000 })
     await page.getByTestId("acoustic-capture-start").click()
     await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+    await expect.poll(() => page.evaluate(() => window.__voiceDuplexHarness?.renderWitnessBlocks?.() ?? 0))
+      .toBeGreaterThan(0)
     const audible = () => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0)
     const latestReply = async () => {
       const raw = await harness.getAttribute("data-latest-audio-reply")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from fastapi import HTTPException
@@ -16,6 +17,41 @@ class CurrentOpportunityAssessment(Protocol):
     ) -> dict[str, Any]: ...
 
 
+class OpportunityReviewRequired(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(409, "Opportunity changed or is no longer available; review it again")
+
+
+@dataclass(frozen=True, slots=True)
+class OpportunityReadback:
+    """The server-owned recommendation inputs actually offered to Voice."""
+
+    opportunity_id: str
+    play_key: str
+    installation_id: str
+    workflow_id: str
+    crm_run_id: str
+    analytics_run_id: str
+
+    @classmethod
+    def from_assessment(cls, assessment: dict[str, Any], opportunity_id: str) -> OpportunityReadback:
+        if not isinstance(assessment, dict):
+            raise OpportunityReviewRequired()
+        entries = assessment.get("opportunities")
+        runs = assessment.get("source_runs")
+        if not isinstance(entries, list) or not isinstance(runs, dict):
+            raise OpportunityReviewRequired()
+        candidates = [row for row in entries if isinstance(row, dict) and row.get("id") == opportunity_id]
+        if len(candidates) != 1 or candidates[0].get("status") != "REVIEW_REQUIRED":
+            raise OpportunityReviewRequired()
+        row = candidates[0]
+        values = (opportunity_id, row.get("play_key"), row.get("installation_id"), row.get("workflow_id"),
+                  runs.get("crm"), runs.get("analytics"))
+        if not all(isinstance(value, str) and value and value.strip() == value for value in values):
+            raise OpportunityReviewRequired()
+        return cls(*values)
+
+
 async def submit_confirmed_opportunity(
     *,
     opportunity_id: str,
@@ -26,6 +62,7 @@ async def submit_confirmed_opportunity(
     settings: Settings,
     assess_current: CurrentOpportunityAssessment,
     offline_submission: OfflinePlaySubmission | None = None,
+    reviewed_opportunity: OpportunityReadback | None = None,
 ) -> dict[str, Any]:
     """Submit the current installed Play for approval, never approve it.
 
@@ -41,6 +78,11 @@ async def submit_confirmed_opportunity(
     if offline_submission is not None:
         require_offline(settings, environment_name)
     assessment = assess_current(user=user, org_id=org_id, environment_name=environment_name, settings=settings)
+    if reviewed_opportunity is not None:
+        if (offline_submission is None
+                or reviewed_opportunity.workflow_id != str(offline_submission.workflow_id)
+                or OpportunityReadback.from_assessment(assessment, opportunity_id) != reviewed_opportunity):
+            raise OpportunityReviewRequired()
     candidates = [
         item for item in assessment.get("opportunities", [])
         if item.get("id") == opportunity_id

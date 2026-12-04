@@ -10,6 +10,7 @@ from pipecat.processors.frame_processor import FrameDirection
 from pipecat.utils.base_object import BaseObject
 from pipecat.utils.asyncio.task_manager import TaskManager
 
+from app.services.governed_opportunity_handoff import OpportunityReadback
 from app.services.pipecat_voice import cognitive_llm
 from app.services.pipecat_voice.cognitive_llm import GravitreCognitiveLLMService
 from app.services.pipecat_voice.final_turn_stability import FinalTurnStabilityProcessor
@@ -22,11 +23,14 @@ READBACK = "Should I submit the sales review Play for separate approval?"
 
 async def drive_finalized_offer(monkeypatch, *, settings, submission, member,
                                 opportunity_id, assess_current, case="confirmed"):
+    reviewed = OpportunityReadback.from_assessment(assess_current(
+        user=member[0], org_id=member[1], environment_name="synthetic", settings=settings,
+    ), opportunity_id)
     session = VoicePipelineSession(reply_id=3)
     session.remember_completed_reply(3, READBACK)
     session.offline_play_offer = controller = OfflineVoicePlayOffer(
         settings=settings, session=session, submission=submission, environment_name="synthetic",
-        opportunity_id=opportunity_id, readback=READBACK, expected_reply_id=3, resolve_member=lambda: (
+        reviewed_opportunity=reviewed, readback=READBACK, expected_reply_id=3, resolve_member=lambda: (
             None if case == "membership_revoked" else member
         ),
         assess_current=assess_current,
