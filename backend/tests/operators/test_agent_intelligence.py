@@ -666,7 +666,9 @@ def _packed_reply(text: str, text_id: str, kind: str) -> object:
 
 
 @pytest.mark.asyncio
-async def test_shared_kernel_typed_and_spoken_plan_hold_both_complete(intelligence: AgentIntelligence):
+async def test_shared_kernel_typed_and_spoken_plan_hold_both_complete(
+    intelligence: AgentIntelligence, monkeypatch,
+):
     """Typed and spoken plan-hold take the SAME path: intent gateway, kernel, ReAct, Composer.
 
     Spoken "show me the plan before you execute" used to short-circuit into a
@@ -674,8 +676,12 @@ async def test_shared_kernel_typed_and_spoken_plan_hold_both_complete(intelligen
     modalities reach the gateway, run the shared engine and finish with the
     same model label.
     """
+    from app.outcome_packs.memory_store import MemoryStore
     from app.services.intent_gateway import GatewayDecision
 
+    # Optional policy and background reads are local, like the scripted turn.
+    store = MemoryStore()
+    monkeypatch.setattr("app.core.db.shared_service_client", lambda *_args, **_kwargs: store)
     client = MagicMock()
     state_svc = MagicMock()
     state_svc.get_task_state = AsyncMock(return_value={})
@@ -1611,3 +1617,53 @@ async def test_dec012_agent_write_to_durable_outcome(
         for table in ("notifications", "intelligence_outcome_events"):
             assert pg.value(f"SELECT count(*) FROM public.{table}") == "1"
         assert pg.value("SELECT count(*) FROM public.domain_event_outbox WHERE status='delivered'") == "1"
+
+@pytest.mark.asyncio
+async def test_spoken_revenue_objective_reaches_real_composer(intelligence, monkeypatch):
+    """Exercise streaming and the real kernel/composer; external model output is scripted."""
+    from app.outcome_packs.memory_store import MemoryStore
+    from app.services.cognitive_turn_kernel import CognitiveTurnKernel
+    from app.services.operator_task_intent import resolve_voice_session_intelligence_mode
+    query = "I want to increase sales by 15% this month. Analyze my business, identify the best opportunities and determine what actions we should take."
+    # Keep the real organization, policy and entitlement lookups, with the
+    # same disposable storage for direct reads and background conversation reads.
+    store = MemoryStore()
+    monkeypatch.setattr("app.core.db.shared_service_client", lambda *_args, **_kwargs: store)
+    state = MagicMock()
+    state.get_task_state = AsyncMock(return_value={})
+    state.update_task_state = AsyncMock()
+    kernel = CognitiveTurnKernel(intelligence.settings)
+    kernel._recall = AsyncMock(return_value={})
+    kernel._persist_trace = AsyncMock()
+    real_run = kernel.run_pre_act
+    observed = []
+    async def capture(request):
+        ctx = await real_run(request)
+        observed.append((request, ctx))
+        return ctx
+    kernel.run_pre_act = capture
+    async def fake_streaming(**kwargs):
+        yield SimpleNamespace(kind="done", react_result=ReActResult(status=ReActStatus.COMPLETED, answer="Review the proposed growth plan before execution."))
+    intelligence.react_engine.run_streaming = fake_streaming
+    with (
+        patch("app.services.cognitive_turn_kernel.get_cognitive_turn_kernel", return_value=kernel),
+        patch("app.services.conversation_state_service.get_conversation_state_service", return_value=state),
+        patch("app.capabilities.registry.connected_vendors", return_value={"hubspot"}),
+        patch("app.services.capability_availability.web_research_available", return_value=False),
+        patch("app.services.cognitive_knowledge_layer.merge", AsyncMock(return_value={"prompt_section": ""})),
+        patch("app.services.mcp_client_service.get_mcp_client_service") as mcp,
+        patch("app.services.risk_approval_evaluator.assert_org_not_blocked"),
+        patch("app.operators.agent_intelligence.compose_reply_events", AsyncMock(return_value=_packed_reply("Review the proposed growth plan before execution.", "objective-test", "plan"))),
+        patch_agent_streaming_dialogue_pipeline(),
+    ):
+        mcp.return_value.get_enabled_tools_for_org = AsyncMock(return_value=[])
+        events = [event async for event in intelligence.execute_task_streaming(
+            org_id="org-1", user_id="user-1", query=query, mode=resolve_voice_session_intelligence_mode(query),
+            conversation_id="conv-revenue", client=store, spoken_mode=True,
+        )]
+    assert observed, "streaming bypassed the kernel"
+    request, ctx = observed[0]
+    assert request.spoken_mode and request.reasoning_depth == "full"
+    assert ctx.plan["objective"]["contract"]["target"]["requested"] == 15
+    assert ctx.plan["objective"]["plan"]["capabilityLedger"]
+    assert any(isinstance(e, AssistantStreamComplete) for e in events)
