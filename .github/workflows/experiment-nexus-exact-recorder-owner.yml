@@ -1,48 +1,82 @@
-name: Nexus exact recorder ownership evidence
+name: Nexus sealed replay and evidence eligibility
 on:
   push:
     branches: [experiment/nexus-exact-recorder-owner-hosted-20261203]
 permissions:
   contents: read
 env:
-  TESTED_SHA: d0fab2d8f8dcfce48919476938e3183560e0dcef
+  TESTED_SHA: 8bf4a54aef3e166e60cbe725b2a42706f9a776ce
+  TESTED_TREE: 1813ce73fc2c403832dd479d67d1ddd61bfdbdaf
+  APP_ENV: dev
+  GRAVITRE_REQUIRE_PG: "1"
+  GRAVITRE_PG_LOOPBACK: "1"
+  SUPABASE_URL: http://127.0.0.1:65531
+  SUPABASE_ANON_KEY: fixture
+  SUPABASE_SERVICE_ROLE_KEY: fixture
+  SUPABASE_JWT_SECRET: synthetic-local-fixture
+  OPENAI_API_KEY: sk-test-openai
+  DEEPGRAM_API_KEY: ""
+  ELEVENLABS_API_KEY: ""
+  NO_PROXY: localhost,127.0.0.1
 jobs:
-  core-records:
-    name: Locked exact writer ownership verification
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  nexus-offline:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
-          fetch-depth: 3
-      - name: Confirm exact candidate source
-        run: test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
-      - name: Run offline durable lineage suite
-        run: bash scripts/acceptance/run.sh core "$TESTED_SHA" "$RUNNER_TEMP/nexus-core-records"
-      - name: Verify the exact governed-write test and all lineage cases
+      - name: Pin exact reviewed Nexus source
         run: |
-          python3 - <<'PY'
-          import json, os, xml.etree.ElementTree as ET
-          from pathlib import Path
-          p = Path(os.environ["RUNNER_TEMP"]) / "nexus-core-records"
-          r = json.loads((p / "report.json").read_text())
-          assert r["source_sha"] == os.environ["TESTED_SHA"] and r["passed"] is True
-          cases = list(ET.parse(p / "lineage.xml").getroot().iter("testcase"))
-          assert len(cases) == 14 and not any(c.find(f) is not None for c in cases for f in ("failure", "error", "skipped"))
-          expected = "test_agent_play_approval_real_step_to_durable_consumer[approve_write-True]"
-          assert len([c for c in cases if c.get("name") == expected]) == 1
-          for suite in ("recovery", "scoped-reader", "canonical-router-parity"):
-              joined = ET.parse(p / (suite + ".xml")).findall(".//testcase")
-              assert len(joined) == (5 if suite == "recovery" else 1)
-              assert all(c.find(k) is None for c in joined for k in ("failure", "error", "skipped"))
-          assert (p / "image-id.txt").stat().st_size and (p / "runner-sha256.txt").stat().st_size
-          print(json.dumps({"source_sha": r["source_sha"], "lineage_cases": len(cases), "joined_case": expected}))
-          PY
+          set -euo pipefail
+          test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "$TESTED_TREE"
+          git checkout --detach "$TESTED_SHA"
+          mkdir -p "$RUNNER_TEMP/nexus-eligibility"
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/nexus-eligibility/source-and-tree.txt"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          pg_bin() {
+            for d in /usr/lib/postgresql/*/bin; do
+              if [[ -x "$d/initdb" && -x "$d/postgres" && -x "$d/pg_ctl" ]]; then printf '%s\n' "$d"; fi
+            done | sort -V | tail -1
+          }
+          pg="$(pg_bin)"
+          if [[ -z "$pg" ]]; then
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends postgresql
+            pg="$(pg_bin)"
+          fi
+          test -n "$pg"
+          echo "GRAVITRE_PG_BIN=$pg" >> "$GITHUB_ENV"
+          "$pg/postgres" --version > "$RUNNER_TEMP/nexus-eligibility/postgresql-version.txt"
+      - name: Install fixed repository requirements
+        run: python -m pip install --no-cache-dir -r backend/requirements-dev.txt
+      - name: Verify replay, consent and as-of strategy selection offline
+        working-directory: backend
+        run: |
+          python -m pytest -q -p tests.offline_network tests/db/test_nexus_verified_learning_decision_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml="$RUNNER_TEMP/nexus-eligibility/nexus.xml"
+      - name: Verify complete exact evidence
+        if: always()
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/nexus-eligibility"
+          sha256sum source-and-tree.txt nexus.xml > evidence.sha256
+          python - <<'PYXML'
+          import xml.etree.ElementTree as E
+          c=list(E.parse("nexus.xml").iter("testcase"))
+          assert len(c)==len({(x.get("classname"),x.get("name")) for x in c})==16
+          assert not any(x.find(k) is not None for x in c for k in ("failure","error","skipped"))
+          PYXML
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nexus-core-records-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/nexus-core-records/
+          name: nexus-eligibility-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-eligibility/
+          if-no-files-found: error
           retention-days: 14
-          if-no-files-found: warn
