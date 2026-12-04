@@ -20,7 +20,7 @@ env:
   NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture
   NEXT_TELEMETRY_DISABLED: "1"
   NO_PROXY: localhost,127.0.0.1
-  PLAYWRIGHT_BASE_URL: http://127.0.0.1:3021
+  PLAYWRIGHT_BASE_URL: http://localhost:3021
 jobs:
   joined-browser:
     runs-on: ubuntu-26.04
@@ -28,11 +28,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify exact source
         run: |
-          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          test "$(git rev-parse HEAD^^)" = "$TESTED_SHA"
           test "$(git rev-parse "$TESTED_SHA^{tree}")" = "17594f7d35c0170ebfc102cc6f827fc95a9363e8"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
