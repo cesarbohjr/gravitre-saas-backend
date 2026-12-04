@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 8f0dfb48799b0b64b44fb6192a62839669f54ed3
+  TESTED_SHA: 5fb0f7a2fac071889d8a219355092cb585fa5ca8
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "3671f4dc38b7a90ec8dc64f0f5f7bb3c7d822785"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "95b2eb756af3ccf17cf9b369e57101e81fb00e4a"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -155,6 +155,12 @@ jobs:
           assert "consume_reserved_pcm_play-False" in row.get("name", "")
           assert all(row.find(k) is None for k in ("skipped", "failure", "error"))
           PYMEASURED
+      - name: Verify actual PCM renderer does not consume a repeated render position twice
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          node --test --test-reporter=junit e2e/support/pcm-worklet-render-position.test.mjs > "$evidence/pcm-runtime-render.xml"
+          (cd "$evidence" && sha256sum pcm-runtime-render.xml >> evidence.sha256)
       - name: Start the locked Chromium build before testing
         timeout-minutes: 10
         run: |
