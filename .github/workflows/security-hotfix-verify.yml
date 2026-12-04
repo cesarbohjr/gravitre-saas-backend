@@ -1,0 +1,97 @@
+name: Isolated security hotfix verification
+on:
+  push:
+    branches: [ci/isolated-next-security-dc9ba2f]
+permissions:
+  contents: read
+concurrency:
+  group: isolated-hotfix-dc9ba2f
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      TARGET_SHA: "dc9ba2f77b9af377c8a7c6ce5298dee6c975d2a5"
+      TARGET_TREE: "565e28a8e6479269ede1dd9426c3b75702a2194c"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: "dc9ba2f77b9af377c8a7c6ce5298dee6c975d2a5"
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Verify immutable source and prepare package tools
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TARGET_TREE"
+          git diff-tree --no-commit-id --name-only -r HEAD
+          npm install --prefix "$RUNNER_TEMP/grav-pnpm" --ignore-scripts --no-audit --no-fund pnpm@10.34.9
+          echo "$RUNNER_TEMP/grav-pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Verify patched dependency resolution and advisory
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --lockfile-only --ignore-scripts
+          npm ci --dry-run --ignore-scripts --no-audit --no-fund
+          pnpm --dir apps/web install --frozen-lockfile --ignore-scripts
+          pnpm --dir apps/web why next
+          node <<'NODE'
+          const fs=require('node:fs'), a=require('node:assert/strict');
+          for (const f of ['pnpm-lock.yaml','apps/web/pnpm-lock.yaml']) {
+            const versions=[...new Set([...fs.readFileSync(f,'utf8').matchAll(/\bnext@(\d+\.\d+\.\d+)/g)].map(x=>x[1]))];
+            a.deepEqual(versions,['16.4.5']);
+          }
+          a.equal(require('./package-lock.json').packages['node_modules/next'].version,'16.4.5');
+          const p=require('./apps/web/package.json');
+          a.equal(p.dependencies.next,'16.4.5');
+          for (const n of ['@next/bundle-analyzer','eslint-config-next']) a.equal(p.devDependencies[n],'16.4.5');
+          a.equal(require('./apps/web/node_modules/next/package.json').version,'16.4.5');
+          const dirs=fs.readdirSync('apps/web/node_modules/.pnpm').filter(n=>n.startsWith('next@'));
+          a.equal(dirs.length,1);
+          a.match(dirs[0],/^next@16\.4\.5_/);
+          NODE
+          cd apps/web
+          set +e
+          pnpm audit --prod --json > "$RUNNER_TEMP/web-production-audit.json"
+          result=$?
+          set -e
+          echo "Registry audit exit: $result (non-zero can indicate unrelated findings)"
+          node - "$RUNNER_TEMP/web-production-audit.json" <<'NODE'
+          const fs=require('node:fs'), a=require('node:assert/strict');
+          const raw=fs.readFileSync(process.argv[2],'utf8'), j=JSON.parse(raw);
+          a.ok(j.metadata?.vulnerabilities, 'Registry audit did not return a valid report');
+          a.ok(!raw.includes('GHSA-f3mh-rxg3-f5g2'), 'Target advisory still present');
+          console.log('Production audit severity counts:', j.metadata.vulnerabilities);
+          for (const v of Object.values(j.advisories || {})) console.log(v.module_name, v.severity, v.github_advisory_id || '');
+          NODE
+      - name: Focused auth and route regressions
+        working-directory: apps/web
+        run: ./node_modules/.bin/vitest run --maxWorkers=1 __tests__/api/ai-route-intent-auth.test.ts __tests__/api/require-authenticated-org.test.ts __tests__/api/sessions-route-auth.test.ts __tests__/api/settings-team-role-change-auth.test.ts __tests__/auth/callback-hash-handoff.test.ts __tests__/lib/marketing-gtg-proxy.test.ts __tests__/lib/billing-proxy-routes.test.ts
+      - name: Full production-mode build and loopback smoke
+        working-directory: apps/web
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=3200
+          FASTAPI_BASE_URL: http://127.0.0.1:9
+          SUPABASE_URL: http://127.0.0.1:9
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:9
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-local-only
+          SUPABASE_SERVICE_ROLE_KEY: synthetic-local-only
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/next build
+          ./node_modules/.bin/next start -H 127.0.0.1 -p 34817 > "$RUNNER_TEMP/loopback.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for try in $(seq 1 30); do
+            if curl -sf --max-time 3 -o /dev/null http://127.0.0.1:34817/; then break; fi
+            sleep 1
+          done
+          curl -fsS --max-time 10 -D "$RUNNER_TEMP/headers" -o /dev/null http://127.0.0.1:34817/
+          test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:34817/api/sessions)" = 401
+          grep -qi '^content-security-policy:' "$RUNNER_TEMP/headers"
+          grep -qi '^strict-transport-security:' "$RUNNER_TEMP/headers"
+          echo 'Loopback smoke passed: homepage, unauthenticated sessions, CSP, HSTS'
