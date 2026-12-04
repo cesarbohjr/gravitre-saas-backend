@@ -685,6 +685,26 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
                           (receipt["id"],))
                 assert c.fetchone()[0] == 0
             cx.rollback()
+    # A removed recorder ownership row is not replaceable by ledger metadata.
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.transaction(force_rollback=True):
+            removed = cx.execute(
+                "DELETE FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s AND actioned_id=%s",
+                (receipt["id"], actioned["id"]),
+            )
+            assert removed.rowcount == 1
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            observed = cx.execute(
+                "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
+                 scope.segment_key, scope.selected_key, receipt["id"], measured["id"]),
+            ).fetchone()[0]
+            assert observed == "rejected", observed
+            assert cx.execute(
+                "SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence WHERE receipt_id=%s",
+                (receipt["id"],),
+            ).fetchone()[0] == 0
+
     # Independently measured data is still not eligible if its enclosing run
     # is partial under the current learning contract. Exercise real SQL in a
     # rollback-only transaction so the original terminal outbox remains intact.
