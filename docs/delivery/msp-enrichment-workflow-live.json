@@ -1,9 +1,0 @@
-{
-  "pass": false,
-  "partial": false,
-  "ran_at": "2026-09-14T03:00:14.026743+00:00",
-  "error": "ModuleNotFoundError: No module named 'fastapi'",
-  "note": "Smoke crashed before writing full artifact — CI runner lacked backend requirements-dev.txt install (fixed in railway-backend-production.yml next commit)",
-  "prod_git_sha": "8cfe12c4241d114435a188da3de0d191a2bd0d65",
-  "ci_run": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/34800846973"
-}
