@@ -10,6 +10,7 @@ import psycopg
 import pytest
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.services.learning_signal_aggregator import LearningSignalAggregator
 from app.services.strategy_performance_ledger import StrategyPerformanceLedger
@@ -88,7 +89,7 @@ class LocalLearningGateway:
     def table(self, name):
         if name == "intelligence_outcome_events":
             return self.sources.table(name)
-        assert name in {"strategy_performance_records", "nexus_strategy_learning_state"}
+        assert name in {"strategy_performance_records", "nexus_strategy_learning_state", "organizations"}
         return ReadQuery(self, name)
 
     def rpc(self, name, params):
@@ -195,3 +196,47 @@ async def test_ranking_ignores_future_and_stale_strategy_records(pg, monkeypatch
     assert [entry["strategy_key"] for entry in ranked] == [DEFAULT, LEARNED]
     assert (ranked[0]["wins"], ranked[0]["losses"]) == (1, 0)
     assert (ranked[1]["wins"], ranked[1]["losses"], ranked[1]["sample_size"]) == (0, 1, 1)
+
+
+@pytest.mark.asyncio
+async def test_ranking_rejects_invalid_persisted_strategy_weights(pg, monkeypatch):
+    """Read real legacy JSONB and evidence rows through the active selector."""
+    from app.services.org_learning_profile_service import OrgLearningProfileService
+
+    gateway = LocalLearningGateway(pg, [])
+    with gateway.connect() as conn:
+        conn.execute("ALTER TABLE public.organizations ADD COLUMN settings jsonb NOT NULL DEFAULT '{}'::jsonb")
+        for strategy in (DEFAULT, LEARNED):
+            conn.execute(
+                "INSERT INTO public.strategy_performance_records "
+                "(org_id, strategy_key, segment_key, outcome_polarity) "
+                "SELECT %s, %s, %s, 'win' FROM generate_series(1, 5)",
+                (ORG, strategy, SEGMENT),
+            )
+    settings = SimpleNamespace()
+    profile = OrgLearningProfileService(settings)
+    monkeypatch.setattr(profile, "_client", lambda: gateway)
+    monkeypatch.setattr("app.services.org_learning_profile_service.get_org_learning_profile_service", lambda _: profile)
+    ledger = StrategyPerformanceLedger(settings)
+    monkeypatch.setattr(ledger, "_client", lambda: gateway)
+
+    async def decide(weights):
+        with gateway.connect() as conn:
+            conn.execute(
+                "UPDATE public.organizations SET settings = %s WHERE id = %s",
+                (Jsonb({"learning_profile": {"segments": {SEGMENT: {"strategy_weights": weights}}}}), ORG),
+            )
+        return await ledger.choose_preferred_strategy(ORG, DEFAULT, [DEFAULT, LEARNED], segment_key=SEGMENT)
+
+    for invalid in (float("inf"), float("nan"), 100, 0, False, None, "bad"):
+        # JSONB uses strings for nonfinite values; numeric PostgreSQL input
+        # cannot represent these as normal versioned weights.
+        encoded = str(invalid) if isinstance(invalid, float) else invalid
+        assert (await decide({LEARNED: encoded}))["selected_key"] == DEFAULT
+    blocked_default = await decide({DEFAULT: False, LEARNED: 1.05})
+    assert blocked_default["selected_key"] == DEFAULT
+    assert blocked_default["reason"] == "default_invalid_strategy_profile"
+    blocked_profile = await decide(["malformed"])
+    assert blocked_profile["selected_key"] == DEFAULT
+    assert blocked_profile["reason"] == "default_invalid_strategy_profile"
+    assert (await decide({LEARNED: 1.05}))["selected_key"] == LEARNED

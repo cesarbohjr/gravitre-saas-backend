@@ -29,6 +29,17 @@ MIN_SAMPLES_FOR_UCB = 5
 PROVIDER_STRATEGY_KEYS = ("provider:openai", "provider:anthropic", "provider:google")
 
 
+def _validated_strategy_weight(value: Any) -> float | None:
+    """Accept only weights in the same range as versioned learning storage."""
+    if isinstance(value, bool):
+        return None
+    try:
+        weight = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return weight if math.isfinite(weight) and 0.5 <= weight <= 2.0 else None
+
+
 def _ucb_score(wins: int, losses: int, total_trials: int) -> float:
     decided = wins + losses
     if decided <= 0:
@@ -248,9 +259,23 @@ class StrategyPerformanceLedger:
             self.rank_strategies(org_id, keys, segment_key=segment_key),
             get_org_learning_profile_service(self.settings).load_profile(org_id),
         )
-        segment_weights = (
-            (profile.get("segments") or {}).get(segment_key, {}).get("strategy_weights") or {}
-        )
+        default_stats = next((item for item in ranked if item["strategy_key"] == default_key), None)
+        invalid_evidence = {
+            "selected_key": default_key,
+            "reason": "default_invalid_strategy_profile",
+            "bandit_version": bandit_version,
+            "stats": default_stats,
+            "segment_key": segment_key,
+        }
+        segments = profile.get("segments", {})
+        if not isinstance(segments, dict):
+            return invalid_evidence
+        segment = segments.get(segment_key, {})
+        if not isinstance(segment, dict):
+            return invalid_evidence
+        segment_weights = segment.get("strategy_weights", {})
+        if not isinstance(segment_weights, dict):
+            return invalid_evidence
         # Versioned weights take precedence over legacy mutable profile weights.
         try:
             versioned = await run_io(lambda: self._client().table("nexus_strategy_learning_state")
@@ -258,11 +283,16 @@ class StrategyPerformanceLedger:
             segment_weights = {**segment_weights, **{r["strategy_key"]: r["weight"] for r in versioned}}
         except Exception:
             pass
-        default_stats = next((item for item in ranked if item["strategy_key"] == default_key), None)
+        weights = {key: _validated_strategy_weight(segment_weights.get(key, 1.0)) for key in keys}
+        if weights[default_key] is None:
+            return invalid_evidence
+        # Invalid persisted weights may neither promote a strategy nor crash
+        # the shared model route; only a missing weight takes the neutral prior.
+        ranked = [item for item in ranked if weights.get(item["strategy_key"]) is not None]
         default_rate = (default_stats or {}).get("win_rate") or 0.0
         for item in ranked:
-            weight = float(segment_weights.get(item["strategy_key"]) or 1.0)
-            if item.get("ucb_score") is not None:
+            weight = weights[item["strategy_key"]]
+            if weight is not None and item.get("ucb_score") is not None:
                 item["weighted_ucb_score"] = round(float(item["ucb_score"]) * weight, 4)
         for item in ranked:
             if item["strategy_key"] == default_key:

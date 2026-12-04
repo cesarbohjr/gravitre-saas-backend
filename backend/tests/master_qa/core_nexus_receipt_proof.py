@@ -690,7 +690,14 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
         ("metadata=jsonb_set(metadata,'{source_records,0,record_id}',to_jsonb('different'::text))", measured["id"]),
         ("metadata=jsonb_set(metadata,'{source_of_record_verified}','false'::jsonb)", measured["id"]),
         ("metadata=jsonb_set(metadata,'{counted_in_total}','false'::jsonb)", measured["id"]),
+        ("metadata=metadata-'counted_in_total'", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{verification_state}',to_jsonb('VERIFIED FAILURE'::text))", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{recipe_key}',to_jsonb('other-recipe'::text))", measured["id"]),
+        ("metadata=metadata-'recipe_key'", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{pack_id}',to_jsonb('other-pack'::text))", measured["id"]),
+        ("metadata=metadata-'pack_id'", measured["id"]),
     )
+    invalid_admissions = []
     for change, row_id in queries:
         with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
             with cx.cursor() as c:
@@ -700,11 +707,13 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
                           (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
                            scope.segment_key, scope.selected_key, receipt["id"], measured["id"]))
                 observed = c.fetchone()[0]
-                assert observed == "rejected", (change, observed)
                 c.execute("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence WHERE receipt_id=%s",
                           (receipt["id"],))
-                assert c.fetchone()[0] == 0
+                queued = c.fetchone()[0]
+                if observed != "rejected" or queued:
+                    invalid_admissions.append((change, observed, queued))
             cx.rollback()
+    assert not invalid_admissions, invalid_admissions
     # A removed recorder ownership row is not replaceable by ledger metadata.
     with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
         with cx.transaction(force_rollback=True):
