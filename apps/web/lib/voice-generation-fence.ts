@@ -45,3 +45,12 @@ export function capturePlaybackRecovery<T, C>(
     return initial.socket === current.socket && initial.context === current.context && initial.epoch === current.epoch
   }
 }
+
+/** A delayed interruption for old output must not flush or reconcile the current reply. */
+export function classifyVoiceInterruption(
+  strict: boolean, replyId: unknown, highestAudioReply: number,
+): "apply" | "stale" | "invalid" {
+  if (!strict) return "apply"
+  if (typeof replyId !== "number" || !Number.isSafeInteger(replyId) || replyId < 0) return "invalid"
+  return replyId < highestAudioReply ? "stale" : "apply"
+}

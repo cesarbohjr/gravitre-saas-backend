@@ -11,7 +11,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { createAudioGenerationNegotiation, capturePlaybackRecovery } from "@/lib/voice-generation-fence"
+import { createAudioGenerationNegotiation, capturePlaybackRecovery, classifyVoiceInterruption } from "@/lib/voice-generation-fence"
 import { createVoiceAnalyser, type VoiceAnalyserHandle } from "@/lib/voice-analyser"
 import {
   ensureAudioOutputRunning,
@@ -2017,10 +2017,17 @@ export function useVoiceDuplexSession(options: Options) {
           }
           return
         }
-        if (kind === "speech.interrupted" && strictAudioGenerationRef.current && (typeof msg.reply_id !== "number" || !Number.isSafeInteger(msg.reply_id) || msg.reply_id < 0)) {
-          generationFaultRef.current = true
-          stopPcmPlayback()
-          return
+        if (kind === "speech.interrupted") {
+          const relevance = classifyVoiceInterruption(
+            strictAudioGenerationRef.current, msg.reply_id, highestAudioReplyRef.current,
+          )
+          // A delayed control applies to neither the new audio nor its transcript.
+          if (relevance === "stale") return
+          if (relevance === "invalid") {
+            generationFaultRef.current = true
+            stopPcmPlayback()
+            return
+          }
         }
         if (kind === "speech.interrupted" && speechInterruptionKind(msg) === "speech_stop") {
           // "Stop talking, keep working": silence this reply and drop the rest
