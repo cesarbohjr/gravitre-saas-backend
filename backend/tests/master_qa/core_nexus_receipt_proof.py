@@ -446,6 +446,7 @@ if mode in {"race", "replay"}:
     verified = verified_play_result(measured, org, "business_metric_improved")
     assert verified and not verified_play_result(actioned, org, "business_metric_improved")
     await prove_verified_evidence_admission(pg, client, original, stored, actioned, measured)
+    prove_retention_does_not_reopen_receipt(pg, original, stored, actioned, measured)
     prove_exact_consent_gate(pg, original, stored, grant_id, grant_expiry)
     from tests.master_qa.nexus_sales_evidence import prove_joined_benchmark_evidence
     prove_joined_benchmark_evidence(pg, original, stored, actioned, measured)
@@ -774,6 +775,60 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
     assert pg.value("SELECT decision_id::text FROM public.nexus_pending_verified_receipt_evidence") == original.decision_id
     assert pg.value(state) == before, "admission must not mutate planner weights or counts"
 
+
+
+
+def prove_retention_does_not_reopen_receipt(pg, original, receipt, actioned, measured):
+    """Remove only the child projection, then replay the exact retained Core receipt."""
+    from psycopg.types.json import Jsonb
+
+    scope = original.scope
+    env = original.environment_id
+    rid = receipt["id"]
+    candidates = actioned["metadata"]["source_record_candidates"]
+    recorded = "SELECT count(*) FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s"
+    pending = "SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence WHERE receipt_id=%s"
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.transaction(force_rollback=True):
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            assert cx.execute("DELETE FROM public.intelligence_outcome_events WHERE id=%s", (actioned["id"],)).rowcount == 1
+            assert cx.execute(recorded, (rid,)).fetchone()[0] == 0
+            new_actioned_id = cx.execute(
+                "SELECT public.record_nexus_trusted_play_action(%s,%s,%s,%s,%s,%s)",
+                (scope.org_id, env, scope.environment, rid, receipt["invoke_action"], Jsonb(candidates)),
+            ).fetchone()[0]
+            observed_action = (new_actioned_id is None, cx.execute(recorded, (rid,)).fetchone()[0])
+
+        with cx.transaction(force_rollback=True):
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            assert cx.execute(pending, (rid,)).fetchone()[0] == 1
+            (alternate_id,) = cx.execute(
+                "SELECT id FROM public.intelligence_outcome_events "
+                "WHERE org_id=%s AND metadata->>'verified_from_actioned_outcome_id'=%s "
+                "AND metadata->>'metric_key'='mql' AND metadata->>'verification_state'='VERIFIED SUCCESS'",
+                (scope.org_id, actioned["id"]),
+            ).fetchone()
+            assert str(alternate_id) != measured["id"]
+            assert cx.execute("DELETE FROM public.intelligence_outcome_events WHERE id=%s", (measured["id"],)).rowcount == 1
+            assert cx.execute(pending, (rid,)).fetchone()[0] == 0
+            disposition = cx.execute(
+                "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
+                 scope.segment_key, scope.selected_key, rid, alternate_id),
+            ).fetchone()[0]
+            observed_evidence = (disposition, cx.execute(pending, (rid,)).fetchone()[0])
+
+        assert (observed_action, observed_evidence) == ((True, 0), ("conflict", 0)), (
+            observed_action, observed_evidence,
+        )
+        with cx.transaction(force_rollback=True):
+            for table in ("nexus_trusted_action_receipt_claims", "nexus_measured_evidence_receipt_claims"):
+                assert cx.execute("SELECT count(*) FROM public." + table + " WHERE receipt_id=%s", (rid,)).fetchone()[0] == 1
+            assert cx.execute("DELETE FROM public.write_invoke_idempotency WHERE id=%s", (rid,)).rowcount == 1
+            for table in ("nexus_trusted_action_receipt_claims", "nexus_measured_evidence_receipt_claims"):
+                assert cx.execute("SELECT count(*) FROM public." + table + " WHERE receipt_id=%s", (rid,)).fetchone()[0] == 0
+            assert cx.execute(recorded, (rid,)).fetchone()[0] == 0
+            assert cx.execute(pending, (rid,)).fetchone()[0] == 0
 
 
 def seed_exact_consent(pg, original, handoff):

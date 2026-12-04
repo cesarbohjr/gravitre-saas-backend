@@ -291,7 +291,23 @@ class StrategyPerformanceLedger:
         # Invalid persisted weights may neither promote a strategy nor crash
         # the shared model route; only a missing weight takes the neutral prior.
         ranked = [item for item in ranked if weights.get(item["strategy_key"]) is not None]
-        default_rate = (default_stats or {}).get("win_rate") or 0.0
+        # An unmeasured default is not a 0% competitor. Keep the default here
+        # (or let the caller fall back from a sparse cluster to its base segment)
+        # unless both arms have the existing minimum decided UCB support.
+        if (
+            default_stats is None
+            or int(default_stats.get("decided_samples") or 0) < MIN_SAMPLES_FOR_UCB
+            or default_stats.get("win_rate") is None
+            or default_stats.get("ucb_score") is None
+        ):
+            return {
+                "selected_key": default_key,
+                "reason": "default_insufficient_evidence",
+                "bandit_version": bandit_version,
+                "stats": default_stats,
+                "segment_key": segment_key,
+            }
+        default_rate = default_stats["win_rate"]
         for item in ranked:
             weight = weights[item["strategy_key"]]
             if weight is not None and item.get("ucb_score") is not None:

@@ -301,3 +301,51 @@ async def test_ranking_caps_to_latest_rows_with_stable_time_ties(pg, monkeypatch
     ranked = await ledger.rank_strategies(ORG, [LEARNED, DEFAULT], segment_key=SEGMENT)
     assert [entry["strategy_key"] for entry in ranked] == [DEFAULT, LEARNED]
     assert (ranked[1]["sample_size"], ranked[1]["wins"], ranked[1]["losses"]) == (5000, 0, 5000)
+
+
+@pytest.mark.asyncio
+async def test_ranking_falls_back_when_cluster_default_has_no_measured_comparator(pg, monkeypatch):
+    """One measured challenger must not bypass a measured base policy."""
+    from app.services.org_learning_profile_service import OrgLearningProfileService
+
+    cluster = f"cluster:fixture:{SEGMENT}"
+    gateway = LocalLearningGateway(pg, [])
+    with gateway.connect() as conn:
+        conn.execute("ALTER TABLE public.organizations ADD COLUMN settings jsonb NOT NULL DEFAULT '{}'::jsonb")
+        for strategy, segment, polarity, samples in (
+            (DEFAULT, SEGMENT, "win", 5),
+            (LEARNED, SEGMENT, "loss", 5),
+            (LEARNED, cluster, "win", 5),
+            (DEFAULT, cluster, "neutral", 5),
+        ):
+            conn.execute(
+                "INSERT INTO public.strategy_performance_records "
+                "(org_id, strategy_key, segment_key, outcome_polarity) "
+                "SELECT %s, %s, %s, %s FROM generate_series(1, %s)",
+                (ORG, strategy, segment, polarity, samples),
+            )
+    settings = SimpleNamespace()
+    profile = OrgLearningProfileService(settings)
+    monkeypatch.setattr(profile, "_client", lambda: gateway)
+    monkeypatch.setattr("app.services.org_learning_profile_service.get_org_learning_profile_service", lambda _: profile)
+    ledger = StrategyPerformanceLedger(settings)
+    monkeypatch.setattr(ledger, "_client", lambda: gateway)
+
+    async def decide():
+        return await ledger.choose_preferred_strategy(ORG, DEFAULT, [DEFAULT, LEARNED], segment_key=cluster)
+
+    fallback = await decide()
+    assert fallback["selected_key"] == DEFAULT
+    assert fallback["segment_key"] == SEGMENT
+    assert fallback["fallback_from_segment"] == cluster
+    with gateway.connect() as conn:
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity) "
+            "SELECT %s, %s, %s, 'loss' FROM generate_series(1, 5)",
+            (ORG, DEFAULT, cluster),
+        )
+    measured = await decide()
+    assert measured["selected_key"] == LEARNED
+    assert measured["reason"] == "ledger_ucb_v3"
+    assert measured["segment_key_used"] == cluster
