@@ -9,7 +9,7 @@
  * recorded with an AudioWorklet tap and scanned for discontinuities.
  *
  * Usage (from apps/web):
- *   node scripts/voice-playback-continuity/run.mjs [--out results.json] [--quick]
+ *   node scripts/voice-playback-continuity/run.mjs [--out results.json] [--quick] [--enforce]
  * Env: PLAYWRIGHT_MODULE (path to a playwright / @playwright/test package),
  *      CHROMIUM_PATH (browser executable; default: Playwright's bundled one).
  */
@@ -18,6 +18,8 @@ import { readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { continuityViolations } from "./standing-gate.mjs"
+import { analyse } from "./analyse.mjs"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.resolve(here, "../..")
@@ -25,6 +27,11 @@ const require = createRequire(import.meta.url)
 const args = process.argv.slice(2)
 const outPath = args.includes("--out") ? args[args.indexOf("--out") + 1] : null
 const quick = args.includes("--quick")
+const enforce = args.includes("--enforce")
+if (args.includes("--compare-policies") || process.env.VOICE_COMPARISON_SEED !== undefined) {
+  throw new Error("Buffer-policy comparison is a separate Voice acceptance gate")
+}
+if (enforce && process.env.SCENARIO_FILTER) throw new Error("Enforced matrix cannot be filtered")
 
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "@playwright/test")
 function loadEsbuild() {
@@ -81,100 +88,13 @@ page.on("console", (m) => {
 await page.goto(base)
 await page.waitForFunction(() => window.harnessReady === true)
 
-/** Largest per-sample change the clean signal can have (see signalAt in page.ts). */
-function maxSignalStep(rate) {
-  const f0 = 210
-  const deriv = 0.5 * (0.6 * 2 * Math.PI * f0 + 0.3 * 2 * Math.PI * 2 * f0 + 0.1 * 2 * Math.PI * 4 * f0) + 0.5 * 0.4 * 2 * Math.PI * 1.3
-  return deriv / rate
-}
-
-/** About -46 dBFS: a step into or out of silence larger than this is audible. */
-const HARD_EDGE = 0.005
-
-function analyse({ samples, sampleRate, flushFrame }) {
-  const x = Float32Array.from(samples)
-  const thr = 2 * maxSignalStep(sampleRate)
-  const nz = (v) => Math.abs(v) > 1e-5
-  // A reply "starts" once it is clearly audible, so a fade-in's first
-  // near-zero samples are not mistaken for a gap.
-  const firstFrom = (from) => {
-    for (let i = from; i < x.length; i++) if (Math.abs(x[i]) > 0.01) return i
-    return -1
-  }
-  let last = -1
-  for (let i = x.length - 1; i >= 0; i--) if (nz(x[i])) { last = i; break }
-  const r1Start = firstFrom(0)
-  const flushGuard = Math.round(0.35 * sampleRate)
-  const r2Start = firstFrom(flushFrame + flushGuard)
-  const windows = [
-    ["reply1", r1Start, flushFrame - Math.round(0.02 * sampleRate)],
-    ["reply2", r2Start, last],
-  ]
-  const minGap = Math.round(0.001 * sampleRate)
-  const res = { threshold: thr }
-  let jumpsTotal = 0
-  let hardEdgesTotal = 0
-  let gapsTotal = 0
-  let gapMsTotal = 0
-  for (const [name, a, b] of windows) {
-    let jumps = 0
-    let maxJump = 0
-    let gaps = 0
-    let gapFrames = 0
-    let run = 0
-    let hardEdges = 0
-    const edges = []
-    if (a < 0 || b <= a) {
-      res[name] = { missing: true }
-      continue
-    }
-    for (let i = a + 1; i <= b; i++) {
-      const d = Math.abs(x[i] - x[i - 1])
-      if (d > maxJump) maxJump = d
-      if (d > thr) jumps += 1
-      if (!nz(x[i])) run += 1
-      else {
-        if (run >= minGap) {
-          gaps += 1
-          gapFrames += run
-          // Entering or leaving the silence on a non-faded sample is a click.
-          if (Math.abs(x[i - run - 1]) > HARD_EDGE) hardEdges += 1
-          if (Math.abs(x[i]) > HARD_EDGE) hardEdges += 1
-          // Level just before and after the silent run: a hard cut shows here.
-          edges.push([+((i - run) / sampleRate).toFixed(3), +x[i - run - 1].toFixed(4), +x[i].toFixed(4), +x[i + 1].toFixed(4)])
-          if (process.env.DEBUG_DUMP) console.error("gap", (i - run) / sampleRate, run, Array.from(x.subarray(i - run - 6, i - run + 1)).map((v) => v.toFixed(5)).join(" "), "|", Array.from(x.subarray(i - 3, i + 12)).map((v) => v.toFixed(5)).join(" "))
-        }
-        run = 0
-      }
-    }
-    res[name] = { jumps, maxJump: +maxJump.toFixed(4), gaps, hardEdges, gapMs: +((gapFrames / sampleRate) * 1000).toFixed(1), gapEdges: edges }
-    jumpsTotal += jumps
-    hardEdgesTotal += hardEdges
-    gapsTotal += gaps
-    gapMsTotal += (gapFrames / sampleRate) * 1000
-  }
-  // The flush itself: from 20 ms before the flush to the start of reply 2.
-  let flushJumps = 0
-  let flushMax = 0
-  const fa = Math.max(1, flushFrame - Math.round(0.02 * sampleRate))
-  const fb = r2Start > 0 ? r2Start : Math.min(x.length, flushFrame + flushGuard)
-  for (let i = fa; i < fb; i++) {
-    const d = Math.abs(x[i] - x[i - 1])
-    if (d > flushMax) flushMax = d
-    if (d > thr) flushJumps += 1
-  }
-  res.flush = { jumps: flushJumps, maxJump: +flushMax.toFixed(4) }
-  res.totals = { jumps: jumpsTotal + flushJumps, hardGapEdges: hardEdgesTotal, gaps: gapsTotal, gapMs: +gapMsTotal.toFixed(1) }
-  return res
-}
-
 const matrix = []
 const seeds = quick ? [1] : [1, 2, 3]
 for (const pacing of [2, 1])
   for (const ctxRate of [48000, 44100])
     for (const oddSplit of [false, true])
       for (const seed of seeds)
-        for (const impl of ["before", "after"])
+        for (const impl of enforce ? ["after"] : ["before", "after"])
           matrix.push({ impl, ctxRate, seed, oddSplit, pacing, replyS: 6, flushAtS: 3.2, secondReplyDelayS: 0.4, secondReplyS: 2.5, jitterMaxMs: 300 })
 
 const results = []
@@ -184,13 +104,21 @@ for (const sc of matrix) {
   if (filter && !filter.test(label(sc))) continue
   const raw = await page.evaluate((s) => window.runScenario(s), sc)
   const metrics = analyse(raw)
-  results.push({ scenario: sc, playerKind: raw.playerKind, recordedS: +(raw.samples.length / raw.sampleRate).toFixed(2), metrics })
+  results.push({ scenario: sc, playerKind: raw.playerKind, recordedS: +(raw.samples.length / raw.sampleRate).toFixed(2), metrics, arrivals: raw.arrivals })
   console.log(
-    `${sc.impl.padEnd(6)} x${sc.pacing} ${sc.ctxRate} ${sc.oddSplit ? "odd " : "even"} seed=${sc.seed} [${raw.playerKind}]`,
+    `${label(sc)} [${results.length}/${matrix.length}] [${raw.playerKind}]`,
     `jumps=${metrics.totals.jumps} hardGapEdges=${metrics.totals.hardGapEdges} gaps=${metrics.totals.gaps} gapMs=${metrics.totals.gapMs}`,
-    `flushJumps=${metrics.flush.jumps} flushMax=${metrics.flush.maxJump}`,
+    `flushJumps=${metrics.flush.jumps} flushMax=${metrics.flush.maxJump} startupMs=${metrics.firstStartupMs}/${metrics.secondStartupMs} replyGapMs=${metrics.reply1.gapMs}/${metrics.reply2.gapMs}`,
   )
 }
 await browser.close()
 server.close()
-if (outPath) await writeFile(outPath, JSON.stringify({ synthetic: true, generatedAt: new Date().toISOString(), results }, null, 2))
+const violations = enforce ? continuityViolations(results, matrix) : []
+if (outPath) await writeFile(outPath, JSON.stringify({
+  synthetic: true, enforced: enforce, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null,
+  violations, generatedAt: new Date().toISOString(), results,
+}, null, 2))
+if (violations.length) {
+  console.error(JSON.stringify(violations))
+  process.exitCode = 1
+}
