@@ -1,9 +1,10 @@
 """Regression cases for the provider-free joined render artifact gate."""
 from copy import deepcopy
+import json
 
 import pytest
 
-from tests.e2e.pcm_governed_core_socket import _validate_joined_render_receipt
+from tests.e2e.pcm_governed_core_socket import _joined_render_receipt_bytes, _validate_joined_render_receipt
 
 
 def _valid():
@@ -44,3 +45,14 @@ def test_rejects_wrong_joined_render_receipt(section, key, value):
     target[key] = deepcopy(value)
     with pytest.raises(AssertionError):
         _validate_joined_render_receipt(receipt)
+
+
+def test_archived_joined_render_receipt_is_one_json_object():
+    receipt = _valid()
+    raw = _joined_render_receipt_bytes(receipt, "a" * 40)
+    assert raw.endswith(b"}\n") and raw.count(b"\n") == 1
+    assert json.loads(raw) == {
+        "schema": "gravitre.joined-pcm-render.v1",
+        "sourceSha": "a" * 40,
+        **receipt,
+    }

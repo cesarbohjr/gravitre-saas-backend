@@ -150,6 +150,15 @@ def _validate_joined_render_receipt(receipt):
     return receipt
 
 
+def _joined_render_receipt_bytes(receipt, source_sha):
+    """Archive a single JSON value with a real terminal LF, never escaped text."""
+    return (json.dumps({
+        "schema": "gravitre.joined-pcm-render.v1",
+        "sourceSha": source_sha,
+        **receipt,
+    }, sort_keys=True) + "\n").encode("utf-8")
+
+
 def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, current_state,
                         approved_revision, invoke_core, write_count, browser=False):
     """Keep one production Pipecat session; never inject an approval ContextVar."""
@@ -315,11 +324,7 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                         source_sha = os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"]
                         assert len(source_sha) == 40 and all(c in "0123456789abcdef" for c in source_sha)
                         path = Path(front_evidence).with_name("joined-render-markers.json")
-                        path.write_text(json.dumps({
-                            "schema": "gravitre.joined-pcm-render.v1",
-                            "sourceSha": source_sha,
-                            **render_receipt,
-                        }, sort_keys=True) + "\\n", encoding="utf-8")
+                        path.write_bytes(_joined_render_receipt_bytes(render_receipt, source_sha))
                 else:
                     asyncio.run(call(port))
             finally:
