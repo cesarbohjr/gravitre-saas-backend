@@ -413,6 +413,27 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert pg.value("SELECT count(*) FROM public.play_runs") == "0"
     assert count_after_agent("workflow_runs") == "0"
 
+    # Complete and persist the original recommendation before the user submits
+    # the Play. A model observation produced after the confirmed submission
+    # would not prove which decision actually preceded this business action.
+    unobserved_decision = original_decision
+    cost_only = None
+    if unobserved_decision is not None:
+        from tests.master_qa.core_nexus_receipt_proof import confirm_original_offline_recommendation
+
+        cost_only = await confirm_original_offline_recommendation(
+            unobserved_decision, ORG, monkeypatch, pg, attest=False,
+        )
+        original_decision = await confirm_original_offline_recommendation(
+            unobserved_decision, ORG, monkeypatch, pg,
+        )
+        observed_call_id = original_decision._observation.model_call_id
+        observed_row, = client.table("model_calls").select("*").eq("id", observed_call_id).execute().data
+        assert observed_row["nexus_decision_id"] == unobserved_decision.decision_id
+        assert pg.value("SELECT count(*) FROM public.play_runs") == "0"
+        assert count_after_agent("workflow_runs") == "0"
+        assert pg.value("SELECT count(*) FROM public.core_governed_decision_links") == "0"
+
     web_evidence = os.environ.get("GRAVITRE_JOINED_WEB_EVIDENCE") if approve_write and agent_handoff else None
     if web_evidence:
         from fastapi import FastAPI
@@ -611,10 +632,13 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
         target, = run["steps"]
         kwargs = dict(run_id=run_id, step_row_id=target["id"], action_key="hubspot.contacts.create")
-        assert register_consented_step_decision(client, original_decision, **kwargs) == "unobserved"
-        cost_only = await confirm_original_offline_recommendation(original_decision, ORG, monkeypatch, pg, attest=False)
+        assert unobserved_decision is not None and cost_only is not None
+        assert register_consented_step_decision(client, unobserved_decision, **kwargs) == "unobserved"
         assert register_consented_step_decision(client, cost_only, **kwargs) == "unobserved"
-        original_decision = await confirm_original_offline_recommendation(original_decision, ORG, monkeypatch, pg)
+        assert original_decision._observation.model_call_id == observed_call_id
+        assert run["status"] == "pending_approval"
+        assert repository.get_approval_counts(client, run_id) == (0, False)
+        assert vendor.call_count == receiver.writes == 0
         wrong_call = replace(original_decision, _observation=replace(
             original_decision._observation, model_call_id=str(uuid4()),
         ))
@@ -966,6 +990,13 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             Path(web_evidence).write_text(json.dumps({
                 "pending": pending_dto, "completed": completed_dto,
                 "source_sha": os.environ["GRAVITRE_JOINED_SOURCE_SHA"],
+                "planner_attribution": {
+                    "model_call_observed_before_play": True,
+                    "step_pinned_before_human_approval": True,
+                    "independent_measurement_admitted": True,
+                    "entry": "confirmed_opportunity_http",
+                    "provider_mode": "synthetic",
+                },
             }, sort_keys=True))
         # The specialized proof used the original terminal row on its first
         # claim. Replay afterward for the generic, pre-existing QA consumer.
