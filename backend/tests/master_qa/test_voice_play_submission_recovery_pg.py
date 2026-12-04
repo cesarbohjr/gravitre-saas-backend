@@ -153,3 +153,119 @@ def test_restart_rejects_deactivated_environment(submission):
     assert _read_existing(pg, scope) == ("unresolved", None)
     assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
     assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+
+
+@pytest.fixture
+def unreserved_submission(submission):
+    pg, scope = submission
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as tx:
+        assert tx.execute("DELETE FROM public.play_runs WHERE id=%s", (scope.play_run,)).rowcount == 1
+    return pg, scope
+
+
+def _reserve(pg, scope, client=None):
+    from app.core.durable_insert import insert_once
+
+    if _exact_environment_id(PgRepositoryClient(pg), org_id=scope.org,
+                             name=scope.environment_name, pinned_id=scope.environment_id) is None:
+        return False, False
+    return insert_once(
+        client or PgRepositoryClient(pg), "play_runs", {
+            "id": scope.play_run, "org_id": scope.org, "created_by": scope.actor,
+            "play_key": "sales-review", "status": "pending", "workflow_run_ids": [],
+            "metadata": {
+                "conversation_id": scope.conversation,
+                "environment_id": scope.environment_id,
+                "workflow_id": scope.workflow,
+                "execution_authority": "canonical_workflow_runtime",
+            },
+        },
+        identity=("org_id", "created_by", "play_key", "metadata"),
+    )
+
+
+def _reserve_then_submit(pg, scope):
+    acknowledged, created = _reserve(pg, scope)
+    if not acknowledged:
+        return ("unresolved", None)
+    if created:
+        return ("created", _create(pg, scope))
+    return _read_existing(pg, scope)
+
+
+def test_competing_reservations_only_one_enters_canonical_creation(unreserved_submission):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    pg, scope = unreserved_submission
+    barrier = Barrier(2)
+
+    def attempt():
+        barrier.wait(timeout=5)
+        return _reserve_then_submit(pg, scope)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(attempt) for _ in range(2)]
+        results = [future.result(timeout=15) for future in futures]
+    winner, = [run_id for state, run_id in results if state == "created"]
+    loser, = [row for row in results if row[0] != "created"]
+    assert loser in {("unresolved", None), ("awaiting_approval", winner)}
+    assert _reserve_then_submit(pg, scope) == ("awaiting_approval", winner)
+    assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
+    assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+
+
+def test_reservation_survives_lost_worker_before_workflow_commit(unreserved_submission):
+    pg, scope = unreserved_submission
+    assert _reserve(pg, scope) == (True, True)
+    # Winner stops after reservation, before reaching canonical creation.
+    assert _reserve_then_submit(pg, scope) == ("unresolved", None)
+    assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
+    assert pg.value("SELECT count(*) FROM public.workflow_runs") == "0"
+
+
+def test_reservation_reconciles_after_commit_without_play_projection(unreserved_submission):
+    pg, scope = unreserved_submission
+    assert _reserve(pg, scope) == (True, True)
+    run_id = _create(pg, scope)
+    assert pg.value("SELECT workflow_run_ids FROM public.play_runs") == "[]"
+    assert _reserve_then_submit(pg, scope) == ("awaiting_approval", run_id)
+    assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
+    assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+    assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "0"
+
+
+def test_reservation_ack_loss_cannot_authorize_a_fresh_dispatch(unreserved_submission):
+    pg, scope = unreserved_submission
+
+    class LostReply:
+        def table(self, name):
+            real = PgRepositoryClient(pg).table(name)
+
+            class InsertThenLoseReply:
+                def insert(self, row):
+                    real.insert(row)
+                    return self
+
+                def execute(self):
+                    real.execute()
+                    raise TimeoutError("fixture drops the acknowledgement after commit")
+
+            return InsertThenLoseReply()
+
+    with pytest.raises(TimeoutError, match="after commit"):
+        _reserve(pg, scope, LostReply())
+    assert _reserve_then_submit(pg, scope) == ("unresolved", None)
+    assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
+    assert pg.value("SELECT count(*) FROM public.workflow_runs") == "0"
+
+
+def test_conflicting_reservation_identity_is_not_acknowledged(unreserved_submission):
+    pg, scope = unreserved_submission
+    assert _reserve(pg, scope) == (True, True)
+    for field in ("actor", "conversation", "workflow"):
+        conflicting = replace(scope, **{field: str(uuid4())})
+        assert _reserve(pg, conflicting) == (False, False)
+        assert _reserve_then_submit(pg, conflicting) == ("unresolved", None)
+    assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
+    assert pg.value("SELECT count(*) FROM public.workflow_runs") == "0"
