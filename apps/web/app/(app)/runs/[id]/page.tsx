@@ -52,6 +52,12 @@ import {
   collectRunSystems,
   lastCompletedStepSummary,
   runOutcomeHeadline,
+  rollbackRunReceipt,
+  runApprovalReceipt,
+  compensationForContext,
+  runDetailRefreshInterval,
+  refreshRunEvidence,
+  runOutcomeProjectionKey,
 } from "@/lib/runs/run-outcome-display"
 import { TYPE } from "@/lib/design-system"
 import { EvidenceChip, grammarToneForStepStatus } from "@/components/gravitre/creative-grammar"
@@ -197,6 +203,9 @@ const statusVariants: Record<string, "success" | "error" | "warning" | "info"> =
   failed: "error",
   running: "info",
   verifying: "info",
+  queued: "info",
+  needs_approval: "warning",
+  flagged_for_review: "warning",
   pending: "warning",
   paused: "warning",
   cancelled: "error",
@@ -220,11 +229,17 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [showRollbackConfirm, setShowRollbackConfirm] = useState(false)
   const [isRollingBack, setIsRollingBack] = useState(false)
   const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const [submittedRollback, setSubmittedRollback] = useState<ReturnType<typeof rollbackRunReceipt> | null>(null)
+  const rollbackReceipt = submittedRollback?.originalRunId === id ? submittedRollback : null
   const [isRetryingStep, setIsRetryingStep] = useState(false)
   const [isPausing, setIsPausing] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [isCompensating, setIsCompensating] = useState(false)
-  const [compensationSummary, setCompensationSummary] = useState<RunCompensationSummary | null>(null)
+  const [compensationReceipt, setCompensationReceipt] = useState<{
+    runId: string
+    environment: string
+    summary: RunCompensationSummary
+  } | null>(null)
   const [isResolvingApproval, setIsResolvingApproval] = useState(false)
   const [isResuming, setIsResuming] = useState(false)
 
@@ -232,10 +247,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     `/api/runs/${id}`,
     fetcher,
     {
-      refreshInterval: (latest) => {
-        const status = String(latest?.run?.status ?? "").toLowerCase()
-        return ["running", "verifying", "paused", "awaiting_approval", "pending_approval"].includes(status) ? 2000 : 0
-      },
+      refreshInterval: (latest) => runDetailRefreshInterval(latest?.run?.status),
     },
   )
 
@@ -261,6 +273,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     return normalizeRunDetail(data, id)
   }, [data, id])
 
+  const compensationSummary = compensationForContext(compensationReceipt, id, run.environment)
   const runErrorSummary = useMemo(() => summarizeStepError(run.errorMessage), [run.errorMessage])
 
   const canInterrupt =
@@ -290,8 +303,13 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   )
   const approvalBatch = approvalBatchData?.batch ?? null
 
-  const { data: businessOutcomePayload } = useSWR(
-    id ? `/api/business-outcomes/${id}` : null,
+  const {
+    data: businessOutcomePayload,
+    error: businessOutcomeError,
+    isValidating: isValidatingBusinessOutcome,
+    mutate: mutateBusinessOutcome,
+  } = useSWR(
+    runOutcomeProjectionKey(id, data?.run?.status),
     () => businessOutcomesApi.get(id),
     { revalidateOnFocus: false },
   )
@@ -422,20 +440,20 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleRequestRollback = () => {
+    if (!isAdmin || authLoading || rollbackReceipt) return
     setShowRollbackConfirm(true)
     setRollbackError(null)
   }
 
   const handleConfirmRollback = async () => {
-    if (mutationLock.current) return
+    if (!isAdmin || authLoading || rollbackReceipt || mutationLock.current) return
     mutationLock.current = true
     setIsRollingBack(true)
     setRollbackError(null)
     try {
-      await runsApi.rollback(id)
+      const result = await runsApi.rollback(id)
+      setSubmittedRollback(rollbackRunReceipt(id, result))
       setShowRollbackConfirm(false)
-      toast.success("Rollback initiated")
-      await Promise.allSettled([mutate()])
     } catch (err) {
       setRollbackError(err instanceof Error ? err.message : "Failed to initiate rollback. Please try again.")
     } finally {
@@ -445,20 +463,21 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleCompensate = async () => {
-    if (!isAdmin) {
+    if (!isAdmin || authLoading) {
       toast.error("Admin access required to run compensations")
       return
     }
     if (mutationLock.current) return
     mutationLock.current = true
     setIsCompensating(true)
+    setCompensationReceipt(null)
     try {
       const summary = await runsApi.compensate(id)
-      setCompensationSummary(summary)
+      setCompensationReceipt({ runId: id, environment: run.environment, summary })
       toast.success("Compensation run finished", {
-        description: `${summary.compensated} compensated · ${summary.failed} failed`,
+        description: `${summary.compensated} compensated · ${summary.failed} failed · ${summary.skipped} skipped`,
       })
-      await Promise.allSettled([mutate()])
+      await refreshRunEvidence(mutate, mutateBusinessOutcome)
     } catch (err) {
       toast.error("Compensation failed", {
         description: err instanceof Error ? err.message : "Please try again.",
@@ -478,8 +497,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     mutationLock.current = true
     setIsResolvingApproval(true)
     try {
-      await workflowsApi.resumeRun(id, { decision })
-      toast.success(decision === "approved" ? "Approval recorded — run resumed" : "Run rejected")
+      const result = await workflowsApi.resumeRun(id, { decision })
+      toast.success(runApprovalReceipt(decision, result.status))
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       toast.error("Could not resolve approval", {
@@ -510,10 +529,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
         })),
         resume: true,
       })
-      const resumed = ["running", "completed"].includes(result.status ?? "")
-      toast.success(
-        resumed ? "Batch decisions applied — run resumed" : "Batch decisions submitted",
-      )
+      toast.success(runApprovalReceipt("batch", result.status))
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       toast.error("Could not submit batch approval", {
@@ -534,13 +550,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     mutationLock.current = true
     setIsResolvingApproval(true)
     try {
-      if (decision === "approved") {
-        await approvalsApi.approve(id)
-        toast.success("Run approved")
-      } else {
-        await approvalsApi.reject(id)
-        toast.success("Run rejected")
-      }
+      const result = decision === "approved" ? await approvalsApi.approve(id) : await approvalsApi.reject(id)
+      toast.success(runApprovalReceipt(decision, result.status))
       await Promise.allSettled([mutate()])
     } catch (err) {
       toast.error("Approval action failed", {
@@ -571,8 +582,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     <div className="flex flex-wrap items-center gap-2">
       <DataFreshness
         updatedAt={data ? Date.now() : null}
-        isRefreshing={isValidating}
-        onRefresh={() => void mutate()}
+        isRefreshing={isValidating || isValidatingBusinessOutcome}
+        onRefresh={() => void refreshRunEvidence(mutate, mutateBusinessOutcome)}
       />
       {canResumePaused && (
         <Button
@@ -730,6 +741,25 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
               ))}
             </dl>
           </section>
+
+          {businessOutcomeError && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+              <span>
+                {businessOutcome
+                  ? "Could not refresh outcome evidence. Showing the last loaded evidence."
+                  : "Could not load outcome evidence. Verification status is unavailable."}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7"
+                disabled={isValidatingBusinessOutcome}
+                onClick={() => void mutateBusinessOutcome().catch(() => undefined)}
+              >
+                Retry outcome evidence
+              </Button>
+            </div>
+          )}
 
           {businessOutcome ? (
             <div className="space-y-2">
@@ -1189,8 +1219,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
               <div className="mb-4 flex items-start gap-2 rounded-[var(--np-radius-md)] border border-warning/20 bg-warning/10 px-3 py-2">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                 <p className="text-xs text-warning">
-                  Rollback will revert this run and any changes it made. This action cannot be
-                  undone and may affect dependent workflows.
+                  Rollback requests a separate execution that may require approval. Check its outcome before assuming changes were reversed.
                 </p>
               </div>
 
@@ -1201,7 +1230,20 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
                 </div>
               )}
 
-              {!showRollbackConfirm ? (
+              {rollbackReceipt ? (
+                <div role="status" className="space-y-2 text-sm text-muted-foreground">
+                  {rollbackReceipt.href ? (
+                    <>
+                      <p>Rollback requested. Track approval, execution, and verification in the rollback run.</p>
+                      <Link href={rollbackReceipt.href} className="font-medium text-foreground underline">
+                        Open rollback run
+                      </Link>
+                    </>
+                  ) : (
+                    <p>The rollback response did not identify a separate run. Check Activity before requesting another rollback.</p>
+                  )}
+                </div>
+              ) : !showRollbackConfirm ? (
                 <Button
                   variant="outline"
                   size="sm"

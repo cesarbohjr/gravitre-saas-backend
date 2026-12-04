@@ -98,6 +98,7 @@ async def test_ledger_v3_falls_back_to_v2_when_cluster_under_gated():
             "strategy_key": "llm:standard",
             "decided_samples": MIN_SAMPLES_FOR_PREFERENCE,
             "win_rate": 0.55,
+            "ucb_score": 0.7,
         },
         {
             "strategy_key": "llm:fast",

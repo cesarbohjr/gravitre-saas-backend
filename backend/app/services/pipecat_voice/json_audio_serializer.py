@@ -180,6 +180,7 @@ class GravitreJsonAudioSerializer(FrameSerializer):
         self._audio_reply_id: int | None = None
         self._marks_seen = False
         self._strict_generation = False
+        self._audio_mark_required = False
 
     async def setup(self, frame: StartFrame) -> None:
         pass
@@ -194,13 +195,8 @@ class GravitreJsonAudioSerializer(FrameSerializer):
         if self._audio_reply_id is not None:
             return self._audio_reply_id
         session = self._voice_session
-        if self._marks_seen:
-            # Marked stream, but the mark was cleared by an interruption and no
-            # new one arrived: only a stale frame can get here. Label it as the
-            # cut-off reply so the browser drops it, never as the new one.
-            through = getattr(session, "cancelled_through_reply_id", None)
-            if isinstance(through, int) and through >= 0:
-                return through
+        if self._audio_mark_required:
+            return None
         reply_id = getattr(session, "reply_id", None)
         return reply_id if isinstance(reply_id, int) else None
 
@@ -211,15 +207,23 @@ class GravitreJsonAudioSerializer(FrameSerializer):
             msg = frame.message if isinstance(frame.message, dict) else {}
             if msg.get("type") == REPLY_AUDIO_MARK:
                 reply_id = msg.get("reply_id")
-                self._audio_reply_id = reply_id if type(reply_id) is int else None
+                self._audio_reply_id = reply_id if type(reply_id) is int and reply_id >= 0 else None
+                self._audio_mark_required = True
                 self._marks_seen = True
                 return None
         if isinstance(frame, InterruptionFrame):
             self._audio_reply_id = None
+            if self._voice_session is not None:
+                self._audio_mark_required = True
             return None
         if isinstance(frame, (OutputAudioRawFrame, TTSAudioRawFrame)):
             reply_id = self._audio_reply_stamp()
-            if self._strict_generation and reply_id is None:
+            if reply_id is None and (self._strict_generation or self._audio_mark_required):
+                return None
+            # The frame may have passed the stamper before the user cut in.
+            # Recheck at the last serializing boundary before starting the send.
+            suppressed = getattr(self._voice_session, "reply_audio_suppressed", None)
+            if reply_id is not None and callable(suppressed) and suppressed(reply_id):
                 return None
             payload: dict[str, Any] = {
                 "type": "audio",
