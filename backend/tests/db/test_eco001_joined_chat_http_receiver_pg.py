@@ -510,13 +510,17 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         from tests.e2e.pcm_governed_core_socket import exercise_pcm_socket
 
                         prior_state = {"pending_task": {**state["pending_task"], "params": old}}
-                        responses = exercise_pcm_socket(
+                        responses, voice_auth_evidence = exercise_pcm_socket(
                             settings=settings, org=ORG_A, actor=ACTOR, conversation=CONVERSATION,
                             old_state=prior_state, current_state=state,
                             approved_revision=approved["approval_action_id"], invoke_core=confirm,
-                            write_count=lambda: receiver.writes, browser=journey == "voice_chromium_session",
+                            write_count=lambda: receiver.writes, access_token=token, membership_client=billing,
+                            browser=journey == "voice_chromium_session",
                         )
-                        assert billing.reads == ["organization_members", "org_billing", "organizations"]
+                        # Denied out-of-scope connection and authorized connection
+                        # each read membership before the independent HTTP middleware.
+                        assert billing.reads == ["organization_members", "organization_members",
+                                                  "organization_members", "org_billing", "organizations"]
                     else:
                         responses = [confirm()]
                     if journey in {"revoked_before_dispatch", "foreign_actor"}:
@@ -641,6 +645,8 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                                     "nexusLearningEligible": False,
                                     "voiceIngress": ({"voice_pcm_session": "pcm_websocket",
                                                       "voice_chromium_session": "chromium_pcm"}.get(journey, "scripted_text")),
+                                    **({"voiceAuth": voice_auth_evidence}
+                                       if journey in {"voice_pcm_session", "voice_chromium_session"} else {}),
                                     "pending": waiting_dto,
                                     "completed": done_dto,
                                 }) + "\n", encoding="utf-8")

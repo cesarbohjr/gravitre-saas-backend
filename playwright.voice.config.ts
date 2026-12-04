@@ -33,7 +33,8 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   use: {
     baseURL,
-    trace: "retain-on-failure",
+    // Signed acceptance tokens are disposable, but never record their WebSocket URL.
+    trace: process.env.GRAVITRE_PCM_CORE_CHROMIUM === "1" ? "off" : "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
     launchOptions: {

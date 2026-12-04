@@ -13,13 +13,15 @@ import socket
 import struct
 import tempfile
 import threading
+import time
 import urllib.parse
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 
+import jwt
 import uvicorn
 import websockets
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI
 from pipecat.frames.frames import (
     Frame,
     InputAudioRawFrame,
@@ -28,7 +30,6 @@ from pipecat.frames.frames import (
     TranscriptionFrame,
     TTSAudioRawFrame,
 )
-from pipecat.pipeline.runner import PipelineRunner
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.utils.time import time_now_iso8601
 
@@ -168,18 +169,23 @@ def _joined_render_receipt_bytes(receipt, source_sha, clipped_unfinalized):
 
 
 def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, current_state,
-                        approved_revision, invoke_core, write_count, browser=False):
-    """Keep one production Pipecat session; never inject an approval ContextVar."""
+                        approved_revision, invoke_core, write_count, access_token, membership_client, browser=False):
+    """Use the real signed Voice router with isolated STT/TTS and a real Core callback."""
+    from app.routers import pipecat_voice as voice_router
     from app.services.approval_expectation import expected_approval
     from app.services.speculative_execution import is_speculative
 
     assert not (settings.deepgram_api_key or settings.elevenlabs_api_key)
     stt = PcmApprovalSTT(actor)
     voice_app = FastAPI()
+    voice_app.include_router(voice_router.router)
+    voice_settings = settings.model_copy(update={"voice_pipecat_enabled": True,
+                                                  "voice_pipecat_stt_fallback_enabled": False})
     responses = []
     pcm_frames = []
-    voice_errors = []
     socket_sessions = 0
+    bound_session = None
+    rejected = []
 
     async def revision(_settings, *, org_id, conversation_id):
         assert (org_id, conversation_id) == (org, conversation)
@@ -207,36 +213,52 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
             "discardedUnfinalized": stt.discarded_unfinalized,
         }
 
-    @voice_app.websocket("/api/voice/pipecat/ws")
-    @voice_app.websocket("/pcm")
-    async def pcm(ws: WebSocket):
-        nonlocal socket_sessions
+    def build_fixture_task(**kwargs):
+        nonlocal socket_sessions, bound_session
+        # The router must authenticate and resolve scope before selecting a provider.
+        assert (kwargs["org_id"], kwargs["user_id"], kwargs["conversation_id"]) == (org, actor, conversation)
         socket_sessions += 1
-        if socket_sessions != 1:
-            # A retry cannot share the fixture's conversation counters while
-            # bypassing the one-connection acceptance requirement.
-            await ws.close(code=1008)
-            return
-        await ws.accept()
-        task, _ = build_pipecat_voice_task(
-            websocket=ws, settings=settings, org_id=org, user_id=actor,
-            conversation_id=conversation, stt_service=stt,
+        assert socket_sessions == 1
+        task, metadata = build_pipecat_voice_task(
+            **kwargs, stt_service=stt,
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "offline_pcm"},
-            tts_service=JoinedApprovalToneTTS(stt=stt) if browser else ToneTTS(sample_rate=24000),
+            tts_service=JoinedApprovalToneTTS(stt=stt),
             strict_injected_tts_generation=True,
         )
-        try:
-            await PipelineRunner(handle_sigint=False).run(task)
-        except Exception as exc:
-            voice_errors.append(type(exc).__name__)
-            raise
+        bound_session = task.gravitre_voice_session
+        return task, metadata
+
+    async def verify_socket_refusals(port):
+        endpoint = f"ws://127.0.0.1:{port}/api/voice/pipecat/ws"
+        query = {"org_id": org, "conversation_id": conversation}
+        expired_token = jwt.encode(
+            {"sub": actor, "aud": settings.jwt_audience, "iss": settings.jwt_issuer,
+             "exp": int(time.time()) - settings.supabase_jwt_leeway_seconds - 60},
+            settings.supabase_jwt_secret, algorithm="HS256",
+        )
+        for label, fields, expected in (
+            ("missing_token", {}, "auth"),
+            ("invalid_token", {"access_token": "invalid-test-token"}, "auth"),
+            ("expired_token", {"access_token": expired_token}, "auth"),
+            ("wrong_org", {"access_token": access_token, "org_id": "99999999-9999-4999-8999-999999999999"}, "forbidden"),
+        ):
+            async with websockets.connect(endpoint + "?" + urllib.parse.urlencode(query | fields), proxy=None) as ws:
+                error = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+                assert error["type"] == "error" and error["error_class"] == expected
+                rejected.append(label)
+        assert socket_sessions == stt.turns == len(responses) == write_count() == 0
 
     async def call(port):
-        uri = f"ws://127.0.0.1:{port}/pcm?" + urllib.parse.urlencode({"audio_origin": "user_mic"})
-        async with websockets.connect(uri, proxy=None) as ws:
+        uri = f"ws://127.0.0.1:{port}/api/voice/pipecat/ws?" + urllib.parse.urlencode({
+            "audio_origin": "user_mic", "org_id": org, "conversation_id": conversation,
+        })
+        async with websockets.connect(uri, proxy=None, additional_headers={"Authorization": f"Bearer {access_token}"}) as ws:
             async def ready():
-                while json.loads(await ws.recv()).get("type") != "session.ready":
-                    pass
+                while True:
+                    event = json.loads(await ws.recv())
+                    if event.get("type") == "session.ready":
+                        return
+                    assert event.get("type") != "error", event.get("error_class")
             await asyncio.wait_for(ready(), timeout=12)
             replies = []
             async def collect():
@@ -258,9 +280,9 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                         }))
                         await asyncio.sleep(.02)
                     async def wait_reply():
-                        while expected.lower() not in "".join(replies)[previous_text:].lower() or len(pcm_frames) <= previous_pcm:
-                            if voice_errors:
-                                raise AssertionError(voice_errors)
+                        while (expected.lower() not in "".join(replies)[previous_text:].lower()
+                               or len(pcm_frames) <= previous_pcm
+                               or bound_session is None or getattr(bound_session, "bot_speaking", False)):
                             await asyncio.sleep(.025)
                     await asyncio.wait_for(wait_reply(), timeout=12)
                     assert stt.turns == i + 1
@@ -275,6 +297,13 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
     with ExitStack() as stack:
         target = "app.services.pipecat_voice.cognitive_llm"
         for guard in (
+            patch.object(voice_router, "get_settings", return_value=voice_settings),
+            patch.object(voice_router, "get_supabase_client", return_value=membership_client),
+            patch.object(voice_router, "is_platform_admin", return_value=False),
+            patch.object(voice_router, "assert_voice_org_enabled", return_value={}),
+            patch.object(voice_router, "resolve_seat_context", return_value={"is_full_seat": True}),
+            patch("app.services.chat_turn_cancel_service.clear_stop"),
+            patch("app.services.pipecat_voice.pipeline.build_pipecat_voice_task", new=build_fixture_task),
             patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=ScriptedIntelligence()),
             patch("app.services.shared_turn_preparation.guard_spoken_turn", new=AsyncMock(return_value=None)),
             patch("app.services.shared_turn_preparation.build_turn_system_prompt", return_value="Offline fixture"),
@@ -302,16 +331,15 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
             listener.bind(("127.0.0.1", 0))
             listener.listen()
             port = listener.getsockname()[1]
-            server = uvicorn.Server(uvicorn.Config(voice_app, log_level="warning", timeout_graceful_shutdown=3))
+            server = uvicorn.Server(uvicorn.Config(voice_app, log_level="warning", access_log=False, timeout_graceful_shutdown=3))
             thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
             thread.start()
             try:
-                import time
-
                 deadline = time.monotonic() + 10
                 while not server.started and thread.is_alive() and time.monotonic() < deadline:
                     time.sleep(.025)
                 assert server.started
+                asyncio.run(verify_socket_refusals(port))
                 if browser:
                     assert os.environ.get("GRAVITRE_PCM_CORE_CHROMIUM") == "1"
                     assert not any(os.getenv(k) == "1" for k in (
@@ -319,7 +347,8 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                     ))
                     root = Path(__file__).resolve().parents[3]
                     env = {**os.environ, "PIPECAT_HARNESS_URL": f"http://127.0.0.1:{port}",
-                           "PLAYWRIGHT_REUSE_SERVER": "0"}
+                           "PLAYWRIGHT_REUSE_SERVER": "0", "GRAVITRE_JOINED_WS_TOKEN": access_token,
+                           "GRAVITRE_JOINED_WS_ORG": org, "GRAVITRE_JOINED_WS_CONVERSATION": conversation}
                     with tempfile.TemporaryDirectory(prefix="gravitre-joined-browser-") as directory:
                         report_path = Path(directory) / "result.json"
                         marker_path = Path(directory) / "render-markers.json"
@@ -354,6 +383,7 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                 thread.join(timeout=8)
                 assert not thread.is_alive(), "test Voice transport did not shut down"
     assert socket_sessions == 1, "governed journey must use exactly one Voice socket"
-    assert not voice_errors, voice_errors
     assert len(responses) == 1
-    return responses
+    auth_evidence = {"route": "pipecat_voice_ws", "acceptedSessions": socket_sessions,
+                     "deniedBeforePipeline": rejected, "membership": "disposable_postgresql"}
+    return responses, auth_evidence

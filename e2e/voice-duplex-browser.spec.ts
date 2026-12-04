@@ -743,14 +743,30 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       return socket.close({ code: 1008, reason: "Offline test session" })
     })
     const page = await context.newPage()
-    await page.addInitScript(() => {
+    const signedScope = {
+      host: fixture.host,
+      token: process.env.GRAVITRE_JOINED_WS_TOKEN ?? "",
+      org: process.env.GRAVITRE_JOINED_WS_ORG ?? "",
+      conversation: process.env.GRAVITRE_JOINED_WS_CONVERSATION ?? "",
+    }
+    if (!signedScope.token || !signedScope.org || !signedScope.conversation)
+      throw new Error("Missing disposable signed Voice scope")
+    await page.addInitScript(({ host, token, org, conversation }) => {
       const Audio = window.AudioContext, Socket = window.WebSocket
       const wire = { text: "" }
       ;(window as any).__joinedWire = wire
       window.WebSocket = class extends Socket {
         constructor(url: string | URL, protocols?: string | string[]) {
-          super(url, protocols ?? [])
-          if (!String(url).includes("/api/voice/pipecat/ws")) return
+          const endpoint = new URL(url, window.location.href)
+          const joined = endpoint.protocol === "ws:" && endpoint.host === host &&
+            endpoint.pathname === "/api/voice/pipecat/ws"
+          if (joined) {
+            endpoint.searchParams.set("access_token", token)
+            endpoint.searchParams.set("org_id", org)
+            endpoint.searchParams.set("conversation_id", conversation)
+          }
+          super(joined ? endpoint : url, protocols ?? [])
+          if (!joined) return
           this.addEventListener("message", ({ data }) => {
             if (typeof data !== "string") return
             const event = JSON.parse(data)
@@ -779,7 +795,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
         tone.stop(input.currentTime + seconds)
         tone.onended = () => { tone.disconnect(); gain.disconnect() }
       }
-    })
+    }, signedScope)
     const q = new URLSearchParams({ transport: "pipecat", ws: fixture.origin, playback: "pcm",
       speechFixture: "1", frameWitness: "1" })
     await page.goto(baseURL + "/e2e/voice-duplex?" + q)
