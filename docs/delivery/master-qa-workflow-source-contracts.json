@@ -4228,7 +4228,15 @@
         "timeout-minutes": 30,
         "steps": [
           {
-            "uses": "actions/checkout@v4"
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Record and enforce exact Voice source",
+            "run": "set -eu\ntest \"$(git rev-parse HEAD)\" = \"$VOICE_DUPLEX_SOURCE_SHA\"\nmkdir -p evidence/voice-duplex\ngit rev-parse HEAD > evidence/voice-duplex/source-sha.txt\n"
           },
           {
             "uses": "pnpm/action-setup@v4",
@@ -4249,6 +4257,10 @@
             }
           },
           {
+            "name": "Verify evidence rejection contracts",
+            "run": "python -m unittest scripts.tests.test_voice_duplex_evidence"
+          },
+          {
             "name": "Reclaim unused runner toolchains before Python installation",
             "run": "df -h /\nsudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL\ndf -h /\n"
           },
@@ -4267,15 +4279,22 @@
           {
             "name": "Verify local cancellation candidate remains shadow-only",
             "working-directory": "apps/web",
-            "run": "pnpm exec vitest run __tests__/voice-local-cancel-candidate.test.ts __tests__/voice-local-cancel-shadow-probe.test.ts"
+            "run": "pnpm exec vitest run __tests__/voice-local-cancel-candidate.test.ts __tests__/voice-local-cancel-shadow-probe.test.ts --reporter=junit --outputFile=../../evidence/voice-duplex/cancellation.xml",
+            "id": "cancellation"
           },
           {
             "name": "Install Playwright Chromium",
             "run": "npx playwright install --with-deps chromium"
           },
           {
+            "name": "Verify PCM queue regression contracts",
+            "id": "pcm",
+            "working-directory": "apps/web",
+            "run": "pnpm exec vitest run __tests__/lib/voice-audio-dsp.test.ts --reporter=junit --outputFile=../../evidence/voice-duplex/pcm.xml"
+          },
+          {
             "name": "Run voice duplex guard",
-            "run": "npx playwright test --config=playwright.voice.config.ts",
+            "run": "npx playwright test --config=playwright.voice.config.ts --grep-invert \"live provider:|matched live playback evidence\" --reporter=junit,list",
             "env": {
               "CI": "true",
               "PLAYWRIGHT_BASE_URL": "http://localhost:3021",
@@ -4283,24 +4302,48 @@
               "PLAYWRIGHT_E2E": "1",
               "PIPECAT_HARNESS_URL": "http://127.0.0.1:8799",
               "PIPECAT_HARNESS_PYTHON": "python",
-              "SUPABASE_URL": "${{ secrets.SUPABASE_URL }}",
-              "SUPABASE_ANON_KEY": "${{ secrets.SUPABASE_ANON_KEY }}",
-              "NEXT_PUBLIC_SUPABASE_URL": "${{ secrets.SUPABASE_URL }}",
-              "NEXT_PUBLIC_SUPABASE_ANON_KEY": "${{ secrets.SUPABASE_ANON_KEY }}"
-            }
+              "PLAYWRIGHT_JUNIT_OUTPUT_FILE": "evidence/voice-duplex/browser.xml"
+            },
+            "id": "browser"
+          },
+          {
+            "name": "Validate exact-source provider-free baseline evidence",
+            "if": "always()",
+            "env": {
+              "CANCELLATION_RESULT": "${{ steps.cancellation.outcome }}",
+              "PCM_RESULT": "${{ steps.pcm.outcome }}",
+              "BROWSER_RESULT": "${{ steps.browser.outcome }}"
+            },
+            "run": "python scripts/verify-voice-duplex-evidence.py evidence/voice-duplex   --expected-sha \"$VOICE_DUPLEX_SOURCE_SHA\" --checked-sha \"$(git rev-parse HEAD)\"   --run-id \"$GITHUB_RUN_ID\" --run-attempt \"$GITHUB_RUN_ATTEMPT\"   --cancellation \"$CANCELLATION_RESULT\" --pcm \"$PCM_RESULT\" --browser \"$BROWSER_RESULT\"\n"
           },
           {
             "name": "Upload Playwright artifacts",
             "if": "always()",
             "uses": "actions/upload-artifact@v4",
             "with": {
-              "name": "voice-duplex-guard-artifacts",
-              "if-no-files-found": "ignore",
+              "name": "voice-duplex-guard-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}",
+              "if-no-files-found": "error",
               "retention-days": 14,
-              "path": "test-results/\nplaywright-report/\n"
+              "path": "test-results/\nplaywright-report/\nevidence/voice-duplex/\n"
             }
           }
-        ]
+        ],
+        "env": {
+          "CI": "true",
+          "VOICE_DUPLEX_SOURCE_SHA": "${{ github.event.pull_request.head.sha || github.sha }}",
+          "VOICE_BROWSER_LIVE_PROVIDER": "0",
+          "VOICE_MATCHED_LIVE": "0",
+          "VOICE_BROWSER_LIVE_FLUX": "0",
+          "DEEPGRAM_API_KEY": "",
+          "ELEVENLABS_API_KEY": "",
+          "SUPABASE_URL": "https://test.supabase.co",
+          "SUPABASE_ANON_KEY": "anon-test",
+          "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
+          "SUPABASE_JWT_SECRET": "jwt-secret-test",
+          "OPENAI_API_KEY": "sk-test-openai",
+          "NEXT_PUBLIC_SUPABASE_URL": "https://test.supabase.co",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon-test"
+        }
       }
     }
   },
