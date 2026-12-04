@@ -1,49 +1,107 @@
-name: Gravitre Desktop scoped approval candidate
-on:
+name: Gravitre private native installer candidate
+'on':
   push:
-    branches: [experiment/voice-chromium-core-joined-20261204]
+    branches:
+    - experiment/voice-chromium-core-joined-20261204
 permissions:
   contents: read
 env:
-  TESTED_SHA: e2420ecdf91a7d358824ad90b809bc32df240dfb
-  TESTED_TREE: e626e86f667c0e7bc292c5f0f6cab0ea979d2fc0
+  TESTED_SHA: 6f60872dd12386aea2c194a3b21868ef35fbd498
+  TESTED_TREE: 4ca2990a13c25453509052f7bebc06f1d4830753
 jobs:
-  desktop-approval:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
+  native-candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: macos-latest
+          target: aarch64-apple-darwin
+          bundles: dmg
+        - platform: macos-latest
+          target: x86_64-apple-darwin
+          bundles: dmg
+        - platform: ubuntu-22.04
+          target: x86_64-unknown-linux-gnu
+          bundles: appimage,deb
+        - platform: windows-latest
+          target: x86_64-pc-windows-msvc
+          bundles: msi,nsis
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 3
-          persist-credentials: false
-      - name: Verify exact source
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "$TESTED_TREE"
-          git checkout --detach "$TESTED_SHA"
-          mkdir -p "$RUNNER_TEMP/desktop-approval"
-          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/desktop-approval/source-and-tree.txt"
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.34.9
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Verify scoped desktop approval and compile the existing UI
-        run: |
-          set -euo pipefail
-          evidence="$RUNNER_TEMP/desktop-approval"
-          node --version > "$evidence/node-version.txt"
-          pnpm --version > "$evidence/pnpm-version.txt"
-          pnpm --dir apps/desktop install --frozen-lockfile --ignore-scripts
-          node --experimental-strip-types --test --test-reporter=junit apps/desktop/tests/approval-window.test.mjs > "$evidence/desktop-approval.xml"
-          pnpm --dir apps/desktop build
-          (cd apps/desktop/dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$evidence/frontend-dist.sha256"
-          (cd "$evidence" && sha256sum source-and-tree.txt node-version.txt pnpm-version.txt desktop-approval.xml frontend-dist.sha256 > evidence.sha256)
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: desktop-approval-${{ env.TESTED_SHA }}
-          path: ${{ runner.temp }}/desktop-approval
-          if-no-files-found: error
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+        fetch-depth: 3
+    - name: Verify exact candidate source and tree
+      shell: bash
+      working-directory: .
+      run: 'set -euo pipefail
+
+        test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
+
+        test "$(git rev-parse "$TESTED_SHA^{tree}")" = "$TESTED_TREE"
+
+        git checkout --detach "$TESTED_SHA"
+
+        '
+    - name: Install Linux dependencies
+      if: runner.os == 'Linux'
+      run: 'sudo apt-get update
+
+        sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+        '
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 10.34.9
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+        cache-dependency-path: apps/desktop/pnpm-lock.yaml
+    - name: Install frontend deps
+      run: pnpm install --frozen-lockfile --ignore-scripts
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ matrix.target }}
+    - uses: swatinem/rust-cache@v2
+      with:
+        workspaces: apps/desktop/src-tauri -> target
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify scoped approval before constructing the installer
+      run: node --experimental-strip-types --test tests/approval-window.test.mjs
+    - name: Build a private installer candidate
+      shell: bash
+      env:
+        DESKTOP_TARGET: ${{ matrix.target }}
+        DESKTOP_BUNDLES: ${{ matrix.bundles }}
+      run: 'set -euo pipefail
+
+        pnpm tauri:build --target "$DESKTOP_TARGET" --bundles "$DESKTOP_BUNDLES" -- --locked
+
+        '
+    - name: Record the exact checkout and installer hashes
+      shell: bash
+      env:
+        DESKTOP_TARGET: ${{ matrix.target }}
+      run: 'set -euo pipefail
+
+        python ../../scripts/desktop-candidate-evidence.py --target "$DESKTOP_TARGET" --output "$RUNNER_TEMP/gravitre-desktop-candidate"
+        --source-sha "$TESTED_SHA"
+
+        '
+    - uses: actions/upload-artifact@v4
+      with:
+        name: gravitre-desktop-candidate-${{ env.TESTED_SHA }}-${{ matrix.target }}
+        path: ${{ runner.temp }}/gravitre-desktop-candidate
+        if-no-files-found: error
+        retention-days: 14
+    permissions:
+      contents: read
