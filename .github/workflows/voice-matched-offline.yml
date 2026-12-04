@@ -3,11 +3,6 @@ name: Voice matched provider-free preflight
 on:
   push:
     branches: [experiment/voice-matched-offline-20261204]
-    paths:
-      - .github/workflows/voice-matched-offline.yml
-      - backend/tests/e2e/**
-      - e2e/voice-duplex-browser.spec.ts
-      - apps/web/app/e2e/voice-duplex/**
 
 permissions:
   contents: read
