@@ -59,7 +59,7 @@ jobs:
           python-version: "3.12"
       - name: Validate workflow and fail-closed evidence contracts
         run: |
-          python -m pip install --no-cache-dir -r backend/requirements-dev.txt -r backend/requirements-voice-reference.txt
+          python -m pip install --no-cache-dir -r backend/requirements-dev.txt
           python scripts/build-canonical-workflows.py --check
           python -m unittest scripts.tests.test_canonical_workflows scripts.tests.test_voice_duplex_evidence
       - name: Install locked Front test dependencies
