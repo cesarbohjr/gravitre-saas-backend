@@ -42,6 +42,8 @@ declare global {
       resumeOutput?: () => Promise<void>
       outputState?: () => string
       renderedAudibleBlocks?: () => number
+      renderWitnessBlocks?: () => number
+      renderClockFrame?: () => number | null
       matchedPlaybackDiagnostics?: () => Promise<Record<string, number | boolean | string>>
     }
     __GRAVITRE_VOICE_DUPLEX_HARNESS?: boolean
@@ -50,21 +52,35 @@ declare global {
 
 const WITNESS_MODULE = `
 class Capture extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    this.inline = options.processorOptions?.inline === true;
+    this.sequence = 0;
+  }
   process(inputs, outputs) {
-    const length = outputs[0][0].length
+    const output = outputs[0][0]
+    const length = output.length
     const src = inputs[0]?.[0]
     const pcm = new Int16Array(length)
-    for (let i = 0; src && i < length; i++)
-      pcm[i] = Math.round(Math.max(-1, Math.min(1, src[i])) * 32767)
-    this.port.postMessage({ startFrame: currentFrame, pcm }, [pcm.buffer])
+    for (let i = 0; i < length; i++) {
+      const sample = src?.[i] ?? 0
+      if (this.inline) output[i] = sample
+      pcm[i] = Math.round(Math.max(-1, Math.min(1, sample)) * 32767)
+    }
+    const clock = this.inline
+      ? { sequence: this.sequence++, renderTime: currentTime, inputFrames: src?.length ?? 0 }
+      : {}
+    this.port.postMessage({ startFrame: currentFrame, pcm, ...clock }, [pcm.buffer])
     return true
   }
 }
 registerProcessor("gravitre-acceptance-witness", Capture)
 `
+type WitnessClock = { sequence: number; renderTime: number; inputFrames: number }
 type RenderWitness = {
   clockId: string; sampleRate: number; triggerFrames: number[]; truncated: boolean
-  windows: Array<{ startFrame: number; pcm16: string }>
+  windows: Array<{ startFrame: number; pcm16: string } & Partial<WitnessClock>>
+  recorderWarmup?: { observedBlocks: number; lastWarmupFrame: number }
 }
 
 const EMPTY_METRICS: HarnessMetrics = {
@@ -97,7 +113,9 @@ export function VoiceDuplexHarness() {
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
   const renderedAudibleBlocksRef = useRef(0)
   const captureBusRef = useRef<GainNode | null>(null)
-  const witnessRef = useRef<{ node: AudioWorkletNode; bus: GainNode; data: RenderWitness } | null>(null)
+  const witnessRef = useRef<{
+    node: AudioWorkletNode; bus: GainNode; data: RenderWitness; inlineTap?: AudioNode;
+  } | null>(null)
   const detachWitness = () => {
     const w = witnessRef.current
     if (!w) return
@@ -106,6 +124,7 @@ export function VoiceDuplexHarness() {
     w.bus.disconnect(w.node)
     w.node.disconnect()
     w.node.port.close()
+    if (w.inlineTap) w.bus.connect(w.inlineTap)
   }
   const diagnosticPeerRef = useRef<RTCPeerConnection | null>(null)
   const nativeActivationRef = useRef<HTMLAudioElement | null>(null)
@@ -133,6 +152,8 @@ export function VoiceDuplexHarness() {
     nativeSourceRef.current = source
   }
   const [recording, setRecording] = useState(false)
+  const [captureStarting, setCaptureStarting] = useState(false)
+  const captureStartingRef = useRef(false)
   const [captureError, setCaptureError] = useState("")
   const [captureArtifacts, setCaptureArtifacts] = useState<{ audioUrl: string; manifestUrl: string; audioFilename: string } | null>(null)
   const [config, setConfig] = useState<HarnessConfig | null>(null)
@@ -536,10 +557,16 @@ export function VoiceDuplexHarness() {
   // Capture is only enabled by an explicit click on this gated /e2e page.
   // Keep binary audio local to the browser; links are object URLs, not uploads.
   const startAcousticCapture = async () => {
+    if (captureStartingRef.current || recording) return
+    captureStartingRef.current = true
+    setCaptureStarting(true)
     try {
       if (!acousticCaptureRef.current) throw new Error("Start the Pipecat voice harness first")
       const activeCapture = acousticCaptureRef.current
-      if (new URLSearchParams(window.location.search).get("frameWitness") === "1") {
+      const params = new URLSearchParams(window.location.search)
+      const witnessMode = params.get("frameWitness")
+      const warmRecorder = witnessMode === "joined-inline" && params.get("joinedRecorderWarmup") === "1"
+      if (witnessMode === "1" || witnessMode === "joined-inline") {
         const ctx = acceptanceContextRef.current
         const bus = captureBusRef.current
         if (!ctx || !bus || !ctx.audioWorklet) throw new Error("Render witness unavailable")
@@ -547,21 +574,50 @@ export function VoiceDuplexHarness() {
         const url = URL.createObjectURL(new Blob([WITNESS_MODULE.replace("gravitre-acceptance-witness", processorName)], { type: "text/javascript" }))
         try { await ctx.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
         if (captureBusRef.current !== bus) throw new Error("Capture context changed")
+        const inline = witnessMode === "joined-inline"
+        const inlineTap = inline ? activeCapture.outputTap : undefined
         const node = new AudioWorkletNode(ctx, processorName, {
           channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
+          processorOptions: { inline },
         })
         const data: RenderWitness = { clockId: crypto.randomUUID(), sampleRate: ctx.sampleRate,
           triggerFrames: [], windows: [], truncated: false }
         renderedAudibleBlocksRef.current = 0
-        witnessRef.current = { node, bus, data }
-        node.port.onmessage = ({ data: { startFrame, pcm } }: MessageEvent<{startFrame: number; pcm: Int16Array}>) => {
+        witnessRef.current = { node, bus, data, inlineTap }
+        node.port.onmessage = ({ data: { startFrame, pcm, ...clock } }: MessageEvent<{ startFrame: number; pcm: Int16Array } & Partial<WitnessClock>>) => {
           if (data.windows.length >= 12000) { data.truncated = true; return }
           if (pcm.some(sample => Math.abs(sample) > 500)) renderedAudibleBlocksRef.current++
           const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
-          data.windows.push({ startFrame, pcm16: btoa(String.fromCharCode(...bytes)) })
+          data.windows.push({ startFrame, pcm16: btoa(String.fromCharCode(...bytes)), ...(inline ? {
+            sequence: clock.sequence, renderTime: clock.renderTime, inputFrames: clock.inputFrames,
+          } : {}) })
         }
-        bus.connect(node)
-        node.connect(ctx.destination) // silent output keeps the probe scheduled
+        if (inlineTap) {
+          // The joined proof uses one capture branch: witness and recorder see
+          // the same post-duck float stream before recording starts.
+          bus.disconnect(inlineTap)
+          bus.connect(node)
+          node.connect(inlineTap)
+        } else {
+          bus.connect(node)
+          node.connect(ctx.destination) // silent output keeps legacy probes scheduled
+        }
+        if (warmRecorder) {
+          // Delay only recorder startup. The trace retains every worklet
+          // window, including warmup silence and any startup discontinuity.
+          const deadline = performance.now() + 2500
+          while (data.windows.length < 64 && performance.now() < deadline && witnessRef.current?.node === node) {
+            await new Promise<void>(resolve => setTimeout(resolve, 8))
+          }
+          if (witnessRef.current?.node !== node || acceptanceContextRef.current !== ctx
+              || acousticCaptureRef.current !== activeCapture || ctx.state !== "running"
+              || data.windows.length < 64 || data.truncated || renderedAudibleBlocksRef.current !== 0) {
+            throw new Error("Joined recorder warmup did not complete on the same idle audio graph")
+          }
+          data.recorderWarmup = {
+            observedBlocks: data.windows.length, lastWarmupFrame: data.windows.at(-1)!.startFrame,
+          }
+        }
       }
       activeCapture.start()
       setCaptureError("")
@@ -569,6 +625,9 @@ export function VoiceDuplexHarness() {
     } catch (error) {
       detachWitness()
       setCaptureError(error instanceof Error ? error.message : "Capture could not start")
+    } finally {
+      captureStartingRef.current = false
+      setCaptureStarting(false)
     }
   }
 
@@ -639,6 +698,12 @@ export function VoiceDuplexHarness() {
       },
       outputState: () => acceptanceContextRef.current?.state ?? "absent",
       renderedAudibleBlocks: () => renderedAudibleBlocksRef.current,
+      renderWitnessBlocks: () => witnessRef.current?.data.windows.length ?? 0,
+      renderClockFrame: () => {
+        const ctx = acceptanceContextRef.current
+        if (!ctx || !witnessRef.current || ctx.state !== "running") return null
+        return Math.round(ctx.currentTime * ctx.sampleRate)
+      },
       matchedPlaybackDiagnostics: async () => {
         const peer = diagnosticPeerRef.current
         const track = nativeStreamRef.current?.getAudioTracks()[0]
@@ -713,7 +778,7 @@ export function VoiceDuplexHarness() {
       </p>
       <div className="mt-3 flex gap-2">
         <button type="button" data-testid="acoustic-capture-start"
-          disabled={!harnessReady || recording || !duplex.isActive || !acousticCaptureRef.current}
+          disabled={!harnessReady || captureStarting || recording || !duplex.isActive || !acousticCaptureRef.current}
           onClick={startAcousticCapture} className="rounded-md border px-3 py-2 text-sm">
           Start local audio capture
         </button>

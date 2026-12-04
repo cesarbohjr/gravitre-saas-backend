@@ -78,3 +78,25 @@ async def test_real_sdk_adapter_context_creation_without_provider_network(model)
     assert len(observed) == 1
     assert observed[0][1] == 1
     assert session.audio_context_replies[observed[0][0]] == 1
+
+
+@pytest.mark.asyncio
+async def test_delayed_open_never_starts_a_retired_provider_context():
+    from pipecat.frames.frames import TTSSpeakFrame
+
+    session = VoicePipelineSession()
+    tts = Adapter()
+    tts.session = session
+    install_generation_binding(tts, session)
+    old_id = session.begin_reply()
+    new_id = session.begin_reply()
+
+    def open_frame(frame, context, reply_id):
+        frame.context = context
+        frame.gravitre_reply_id = reply_id
+        return frame
+
+    await tts.process_frame(open_frame(LLMFullResponseStartFrame(), "current", new_id), FrameDirection.DOWNSTREAM)
+    await tts.process_frame(open_frame(LLMFullResponseStartFrame(), "stale", old_id), FrameDirection.DOWNSTREAM)
+    await tts.process_frame(open_frame(TTSSpeakFrame("stale filler"), "stale-filler", old_id), FrameDirection.DOWNSTREAM)
+    assert session.audio_context_replies == {"current": new_id}

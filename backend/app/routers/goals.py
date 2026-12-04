@@ -175,60 +175,26 @@ async def handoff_cross_source_opportunity(
     Recompute evidence and tenant bindings on every request. A submitted Play
     is still governed by Play readiness, workflow policy and human approval.
     """
-    from app.routers.plays import RunPlayRequest, run_play, _run_play
+    from app.services.governed_opportunity_handoff import submit_confirmed_opportunity
 
-    user, org_id, role = member
-    if not body.confirm_submit_to_play:
-        raise HTTPException(status_code=409, detail="Explicit Play handoff confirmation required")
-    assessment = preview_cross_source_opportunities(
-        CrossSourceOpportunityRequest(
-            crm_run_id=body.crm_run_id, analytics_run_id=body.analytics_run_id,
-        ),
-        _user=user, org_id=org_id, environment_name=environment_name, settings=settings,
-    )
-    candidates = [
-        item for item in assessment.get("opportunities", [])
-        if item.get("id") == body.opportunity_id
-    ]
-    if len(candidates) != 1:
-        raise HTTPException(status_code=404, detail="Opportunity not available")
-    candidate = candidates[0]
-    if candidate["status"] != "REVIEW_REQUIRED" or not (
-        candidate.get("play_key") and candidate.get("installation_id") and candidate.get("workflow_id")
-    ):
-        raise HTTPException(status_code=409, detail="A tenant-installed, workflow-bound Play is required")
-    # This request never supplies approval or writes directly. Existing
-    # run_play enforces all provider, installation, approval and policy checks.
-    # The optional Agent attribution is validated inside the canonical Play
-    # dispatch, immediately before any run is created. Legacy handoffs retain
-    # their original route; neither path can grant workflow approval.
-    dispatch = _run_play if body.agent_job_id is not None else run_play
-    lineage_args = ({"agent_job_id": body.agent_job_id,
-                     "expected_workflow_id": candidate["workflow_id"]}
-                    if body.agent_job_id is not None else {})
-    result = await dispatch(
-        candidate["play_key"],
-        RunPlayRequest(
-            installationId=candidate["installation_id"],
-            opportunityId=body.opportunity_id,
-            sourceRunIds={
-                "crm": assessment["source_runs"]["crm"],
-                "analytics": assessment["source_runs"]["analytics"],
-            },
-        ),
-        member=(user, org_id, role),
+    def assess_current(*, user: dict[str, Any], org_id: str, environment_name: str,
+                       settings: Settings) -> dict[str, Any]:
+        return preview_cross_source_opportunities(
+            CrossSourceOpportunityRequest(
+                crm_run_id=body.crm_run_id, analytics_run_id=body.analytics_run_id,
+            ),
+            _user=user, org_id=org_id, environment_name=environment_name, settings=settings,
+        )
+
+    return await submit_confirmed_opportunity(
+        opportunity_id=body.opportunity_id,
+        confirmed_submission=body.confirm_submit_to_play,
+        agent_job_id=body.agent_job_id,
+        member=member,
         environment_name=environment_name,
         settings=settings,
-        **lineage_args,
+        assess_current=assess_current,
     )
-    return {
-        "opportunityId": body.opportunity_id,
-        "playKey": candidate["play_key"],
-        "workflowId": candidate["workflow_id"],
-        "canonicalPlayResult": result,
-        "approvalGrantedByIntelligence": False,
-        "businessOutcome": "NOT_MEASURED",
-    }
 
 
 @router.get("/diagnostics/opportunities/play-runs/{play_run_id}/acceptance")

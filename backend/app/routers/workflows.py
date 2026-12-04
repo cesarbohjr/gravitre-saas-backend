@@ -110,6 +110,7 @@ from app.rag.ingest import get_source
 from app.services.goal_service import GoalService, get_goal_service
 from app.plays.workflow_bindings import play_binding_for_workflow
 from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
+from app.services import offline_play_submission as offline_submit
 from app.workflows.builder_sync import (
     definition_to_builder_nodes,
     prepare_builder_edge,
@@ -1699,6 +1700,14 @@ async def execute_workflow(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
     """Create execute run. Approval required if policy requires it; else run immediately."""
+    return await _execute_workflow(body, current_user, org_id, environment_name, settings)
+
+
+async def _execute_workflow(
+    body: ExecuteRequest, current_user: dict, org_id: str | None, environment_name: str,
+    settings: Settings, *, offline_creation_permit: offline_submit.WorkflowCreationPermit | None = None,
+) -> dict:
+    offline_submission = offline_creation_permit.consume() if offline_creation_permit is not None else None
     if org_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1707,6 +1716,11 @@ async def execute_workflow(
     start = time.perf_counter()
     workflow_id = str(body.workflow_id)
     client = get_supabase_client(settings)
+    if offline_submission is not None:
+        offline_submission.check_scope(
+            client, settings=settings, environment_name=environment_name, org_id=org_id,
+            actor_id=current_user.get("user_id"), workflow_id=workflow_id,
+        )
     plan = get_plan_for_org(client, org_id)
     wf = get_workflow_def(client, org_id, workflow_id)
     if not wf:
@@ -1773,6 +1787,15 @@ async def execute_workflow(
                 "execution_authority": "canonical_workflow_runtime",
             },
         }
+    parameters.pop(offline_submit.FENCE_KEY, None)
+    parameters.pop(offline_submit.READY_KEY, None)
+    if offline_submission is not None:
+        if play_binding is None or parameters["play"].get("run_id") != str(offline_submission.play_run_id):
+            raise offline_submit.blocked()
+        parameters[offline_submit.FENCE_KEY] = offline_submission.marker()
+        from app.services.workflow_approval_scope import seal_approval_scope
+
+        parameters["approval_scope"] = seal_approval_scope(definition)
     schema_version = active.get("schema_version") or definition.get("schema_version") or SCHEMA_VERSION
     run_hash = compute_run_hash(definition, parameters, schema_version)
 
@@ -1837,6 +1860,8 @@ async def execute_workflow(
     required_approvals = required_approvals_for_definition(client, org_id, definition, required_approvals)
 
     approval_required = required_approvals > 0
+    if offline_submission is not None and not approval_required:
+        raise offline_submit.blocked()
     if approval_required:
         try:
             run = create_execute_run(
@@ -1853,6 +1878,8 @@ async def execute_workflow(
                 approver_roles=approver_roles,
                 environment_name=environment_name,
                 workflow_version_id=workflow_version_id,
+                **({"offline_environment_id": str(offline_submission.environment_id)}
+                   if offline_submission is not None else {}),
             )
         except Exception:
             active_run_id = check_concurrency(client, org_id, workflow_id, environment_name=environment_name)
@@ -1888,6 +1915,10 @@ async def execute_workflow(
                 step_name=sdef["name"],
                 step_type=sdef["type"],
             )
+        if offline_submission is not None:
+            from app.workflows.repository import merge_run_parameters
+
+            merge_run_parameters(client, run_id, {offline_submit.READY_KEY: True})
         emit_execute_created(client, org_id, current_user["user_id"], run_id, workflow_id)
         emit_execute_pending_approval(client, org_id, current_user["user_id"], run_id, workflow_id)
         from app.services.approval_record_service import sync_workflow_pending_approval
@@ -2887,6 +2918,7 @@ async def approve_run(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=capability_denied_detail("approve_writes"),
         )
+    offline_submit.approval_ready(run, settings, client, environment_name)
     insert_run_approval(
         client=client,
         run_id=run_id_str,

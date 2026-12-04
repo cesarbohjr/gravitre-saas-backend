@@ -16,7 +16,7 @@
  *
  * `progress` counts output frames of real audio played (never the silence of
  * an underrun or a flush fade) since the flush that started `epoch`, about every
- * 50 ms while playing and once at each flush. The main thread turns it into the
+ * 25 ms while playing and once at each flush. The main thread turns it into the
  * played milliseconds it reports per reply to the server.
  */
 import { PcmPlayoutQueue, StreamingResampler, int16ArrayToFloat } from "./voice-dsp.js"
@@ -35,7 +35,10 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     this.cancelledThrough = -1
     this.epochBase = 0
     this.lastProgress = 0
-    this.progressFrames = Math.max(128, Math.round(0.05 * sampleRate))
+    this.progressFrames = Math.max(128, Math.round(0.025 * sampleRate))
+    this.renderFrame = -1
+    this.renderEpoch = -1
+    this.renderQuantum = null
     this.port.onmessage = (event) => this.onMessage(event.data)
   }
 
@@ -62,6 +65,9 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
       this.queue.flush()
       if (this.resampler) this.resampler.reset()
       this.epoch = msg.epoch
+      // A repeated callback may arrive at the old frame boundary. Never
+      // replay a quantum rendered before this cancellation.
+      this.renderEpoch = -1
       this.epochBase = this.queue.playedFrames
       this.lastProgress = 0
       this.reportProgress()
@@ -87,7 +93,21 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
   process(_inputs, outputs) {
     if (this.disposed) return false
     const out = outputs[0] && outputs[0][0]
-    if (!out) return true
+    if (!out?.length) return true
+    const frame = currentFrame
+    if (this.renderQuantum && frame < this.renderFrame + this.renderQuantum.length) {
+      // A second callback for the same render position is not another moment
+      // of playback. Do not consume the next speech block, advance progress,
+      // re-prime the queue, or re-announce a start on that callback.
+      if (frame === this.renderFrame && this.renderEpoch === this.epoch && out.length === this.renderQuantum.length) {
+        out.set(this.renderQuantum)
+      } else {
+        // Reject backwards/overlapping callbacks and stale cached speech.
+        out.fill(0)
+      }
+      for (let c = 1; c < outputs[0].length; c++) outputs[0][c].set(out)
+      return true
+    }
     // Do not flush/resample-with-zero-padding when a temporary PCM delivery
     // gap empties the playout queue. StreamingResampler.flush() resets its
     // filter/phase history, so the next chunk of the *same* TTS reply would
@@ -95,11 +115,15 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     // The queue already fades a true underrun and re-primes on recovery.
     // Retain the sub-millisecond FIR lookahead until the next PCM message;
     // an explicit barge-in flush still resets the resampler below.
-    const { started } = this.queue.process(out, currentFrame)
+    const { started } = this.queue.process(out, frame)
+    if (!this.renderQuantum || this.renderQuantum.length !== out.length) this.renderQuantum = new Float32Array(out.length)
+    this.renderQuantum.set(out)
+    this.renderFrame = frame
+    this.renderEpoch = this.epoch
     for (let c = 1; c < outputs[0].length; c++) outputs[0][c].set(out)
-    if (started) this.port.postMessage({ type: "started", frame: currentFrame, epoch: this.epoch })
+    if (started) this.port.postMessage({ type: "started", frame, epoch: this.epoch })
     const played = this.queue.playedFrames - this.epochBase
-    if (played - this.lastProgress >= this.progressFrames || (played > this.lastProgress && !this.queue.isActive())) {
+    if (played > this.lastProgress && (started || played - this.lastProgress >= this.progressFrames || !this.queue.isActive())) {
       this.reportProgress()
     }
     this.reportActive()

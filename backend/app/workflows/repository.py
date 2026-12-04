@@ -375,9 +375,11 @@ def persist_run_outcome(
     client: Client, run_id: str, *, org_id: str, status: str,
     parameters: dict[str, Any], completed_at: str, error_message: str | None,
     approval_status: str | None, completion_proven: bool, actor_id: str | None,
+    require_verification_owner: bool = False,
 ) -> dict[str, Any]:
     """Arbitrate proof and terminal state under a tenant-scoped database lock."""
-    data = client.rpc("persist_workflow_run_outcome", {
+    rpc = "persist_owned_write_verification" if require_verification_owner else "persist_workflow_run_outcome"
+    data = client.rpc(rpc, {
         "p_run_id": run_id, "p_org_id": org_id, "p_status": status,
         "p_patch": parameters, "p_completed_at": completed_at,
         "p_error_message": error_message, "p_approval_status": approval_status,
@@ -450,6 +452,7 @@ def create_execute_run(
     trigger_type: str = "manual",
     schedule_id: str | None = None,
     rollback_of_run_id: str | None = None,
+    offline_environment_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required."""
     row: dict[str, Any] = {
@@ -468,7 +471,19 @@ def create_execute_run(
     }
     # New opt-in Play runs pin the environment via the existing run FK.
     # A deleted environment clears this binding; recovery must not recreate it.
-    if (parameters or {}).get("play"):
+    if offline_environment_id is not None:
+        from app.services.core_partial_play_outcome import _exact_environment_id
+        from app.services.offline_play_submission import FENCE_KEY
+
+        marker = (parameters or {}).get(FENCE_KEY)
+        if (status != "pending_approval" or approval_status != "pending_approval"
+                or required_approvals < 1 or environment_name != "synthetic"
+                or not isinstance(marker, dict) or marker.get("environment_id") != offline_environment_id
+                or not _exact_environment_id(client, org_id=org_id, name=environment_name,
+                                             pinned_id=offline_environment_id)):
+            raise RuntimeError("offline Play workflow environment is not bound")
+        row["environment_id"] = offline_environment_id
+    elif (parameters or {}).get("play"):
         from app.services.core_partial_play_outcome import bind_partial_play_run_environment
 
         environment_id = bind_partial_play_run_environment(

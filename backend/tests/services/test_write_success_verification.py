@@ -1,6 +1,11 @@
 """Phase 3 — catalog-wide success verification declarations."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
 from app.services.write_success_verification import (
     build_default_verification,
     coverage_report,
@@ -177,3 +182,83 @@ def test_f6_verify_does_not_terminalize_running_workflow(monkeypatch):
     assert done.wait(2)
     assert calls["merge"], "expected population_verify merge"
     assert not calls["update"], "must not update_run(status) while run is still running"
+
+
+@pytest.mark.parametrize(
+    ("mode", "key"),
+    [
+        ("follow_up_entity_get", "entity_get_verify"),
+        ("follow_up_field_assert", "field_assert_verify"),
+        ("follow_up_membership", "population_verify"),
+    ],
+)
+@pytest.mark.parametrize("current_status", ["verifying", "cancelled"])
+def test_owned_recipe_evidence_is_written_only_with_the_terminal_outcome(
+    monkeypatch, mode, key, current_status,
+):
+    from app.services import execution_outcome, write_success_verification as mod
+    from app.workflows import repository
+
+    evidence = {
+        "verified": True,
+        "effect": "created",
+        "entity_id": "42",
+        "detail": "independent_readback",
+    }
+    verify = SimpleNamespace(
+        **evidence, membership_count=1, follow_up_attempted=True, as_dict=lambda: evidence,
+    )
+    monkeypatch.setattr(mod, "_dispatch_background", lambda fn, _name: fn())
+    monkeypatch.setattr(
+        mod, "is_population_write_action", lambda _action: mode == "follow_up_membership",
+    )
+    monkeypatch.setattr(
+        mod, "resolve_success_verification", lambda _action: SimpleNamespace(mode=mode),
+    )
+    monkeypatch.setattr(mod, "apply_population_verify_to_status", lambda **_kw: ("completed", "created", verify))
+    monkeypatch.setattr("app.services.entity_get_verify.verify_entity_get", lambda **_kw: verify)
+    monkeypatch.setattr("app.services.field_assert_verify.verify_field_assert", lambda **_kw: verify)
+
+    client = MagicMock()
+    read = client.table.return_value.select.return_value.eq
+    read.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{
+        "status": current_status,
+        "parameters": {"verification_owns_terminal": True},
+    }]
+    merge = MagicMock()
+    monkeypatch.setattr(repository, "merge_run_parameters", merge)
+
+    writes = []
+
+    def capture_atomic_patch(client, *, org_id, run_id, status, source, actor_id,
+                             persist_run, require_verification_owner, error_summary, verified_output,
+                             notification_body, metadata):
+        event = execution_outcome.ExecutionOutcomeEvent(
+            org_id=org_id, run_id=run_id, status=status, source=source, actor_id=actor_id,
+            persist_run=persist_run, require_verification_owner=require_verification_owner,
+            error_summary=error_summary, verified_output=verified_output,
+            notification_body=notification_body, metadata=metadata,
+        )
+        execution_outcome._persist_run(client, event, status, "2026-12-04T00:00:00Z")
+        return SimpleNamespace(status=status, run_id=run_id, fanout={"run_persisted": True})
+
+    def persist(client, run_id, *, parameters, status, **_kwargs):
+        writes.append((run_id, status, parameters))
+        return {"accepted": True, "parameters": parameters, "status": status}
+
+    monkeypatch.setattr(execution_outcome, "finalize_execution_outcome", capture_atomic_patch)
+    monkeypatch.setattr(repository, "persist_run_outcome", persist)
+    mod.schedule_write_success_verification(
+        client=client, org_id="o", run_id="r1", invoke_action="hubspot.contacts.create",
+        result_data=evidence, settings=None, ctx=object(),
+    )
+
+    merge.assert_not_called()
+    if current_status == "cancelled":
+        assert not writes
+    else:
+        assert len(writes) == 1
+        run_id, status, patch = writes[0]
+        assert (run_id, status) == ("r1", "completed")
+        assert patch[key]["verified"] is True and patch[key]["async"] is True
+        assert patch["verification_status"] == "verified"

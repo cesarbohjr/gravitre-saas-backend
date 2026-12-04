@@ -1,7 +1,7 @@
 {
   "source_count": 100,
   "candidate_count": 12,
-  "source_job_count": 132,
+  "source_job_count": 130,
   "static_contract_parity": "PASS",
   "runtime_parity": "REQUIRES_INDEPENDENT_RUN_EVIDENCE",
   "automatic_trigger_parity": "STATIC_REPLAY_PASS_RUNTIME_PENDING",
@@ -1617,9 +1617,7 @@
       "display_name": "Desktop Tauri",
       "lane": "07-browser-product",
       "jobs": {
-        "plan": "desktop_tauri__plan",
-        "build": "desktop_tauri__build",
-        "publish": "desktop_tauri__publish"
+        "build": "desktop_tauri__build"
       },
       "automatic_trigger_contract": {
         "workflow_dispatch": null,

@@ -3165,11 +3165,18 @@ class ChatConnectorExecutionService:
                 }
         if result.structured is None:
             result = replace(result, structured={})
-        if verification:
+        if result.success and plan.kind == "write":
+            from app.services.outcome_verification import evidence_is_verified
+
+            if not isinstance(verification, dict):
+                verification = {"detail": "verification_invalid", "follow_up_attempted": True}
+            # The spoken/typed response and the durable outcome use the
+            # same strict, attributable readback verdict. Provider-rendered
+            # metadata and unexpected truthy flags cannot publish success.
+            verified = verification.get("verified") is True and evidence_is_verified(verification)
+            verification = {**verification, "verified": verified}
             result.structured["verification"] = verification
-            result.structured["verification_status"] = (
-                "verified" if verification.get("verified") else "unverified"
-            )
+            result.structured["verification_status"] = "verified" if verified else "unverified"
         record_id = provider_id or (verification or {}).get("entity_id")
         merged_structured = {**dict(structured or {}), **dict(result.structured or {})}
 

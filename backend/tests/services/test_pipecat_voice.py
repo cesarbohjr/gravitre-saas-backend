@@ -206,3 +206,20 @@ def test_text_turn_kick_targets_browser_finals_only():
     mic = TranscriptionFrame(text="hi", user_id="deepgram", timestamp="", finalized=True)
     assert bool(getattr(browser, "finalized", False)) and browser.user_id == "browser"
     assert mic.user_id != "browser"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overrides", [
+    {"pcm16_b64": "A"},
+    {"pcm16_b64": "??AAEC"},
+    {"pcm16_b64": "AA=="},
+    {"sample_rate": -1},
+    {"sample_rate": "bad"},
+    {"num_channels": True},
+    {"num_channels": 2},  # only 1 mono sample in the fixture
+])
+async def test_malformed_pcm_is_dropped_and_next_packet_is_still_usable(overrides):
+    serializer = GravitreJsonAudioSerializer()
+    valid = {"type": "audio", "pcm16_b64": "AAE=", "sample_rate": 16000, "num_channels": 1}
+    assert await serializer.deserialize(json.dumps({**valid, **overrides})) is None
+    assert (await serializer.deserialize(json.dumps(valid))).audio == b"\x00\x01"

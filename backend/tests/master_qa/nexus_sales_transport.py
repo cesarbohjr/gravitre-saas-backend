@@ -1,14 +1,15 @@
 """HTTP-level attempt observation for the offline sales benchmark rehearsal."""
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from itertools import count
+from time import monotonic_ns
 
 import asyncio
 import httpx
 
-from tests.master_qa.nexus_sales_reconciliation import Invocation, Trace
+from tests.master_qa.nexus_sales_reconciliation import Invocation, Trace, observed_answer_digest
 
 
 @dataclass(slots=True)
@@ -30,6 +31,7 @@ class OfflineTransportObserver:
         self._invocation: ContextVar[Invocation | None] = ContextVar("offline_benchmark_invocation", default=None)
         self._attempts: dict[Invocation, list[Attempt]] = {}
         self._sealed: set[Invocation] = set()
+        self._answers: dict[Invocation, tuple[str, str, int]] = {}
 
     @contextmanager
     def observe(self, invocation: Invocation) -> Iterator[None]:
@@ -42,6 +44,20 @@ class OfflineTransportObserver:
         finally:
             self._invocation.reset(token)
             self._sealed.add(invocation)
+
+    async def observe_answer(
+        self, invocation: Invocation, arm_pin: str, produce: Callable[[], Awaitable[tuple[str | None, float]]],
+    ) -> tuple[str | None, float]:
+        """Seal only an actual terminal output, before the caller can export it."""
+        with self.observe(invocation):
+            started = monotonic_ns()
+            answer = await produce()
+            elapsed = monotonic_ns() - started
+            commitment = observed_answer_digest(invocation, arm_pin, answer)
+            if elapsed <= 0:
+                raise ValueError("invalid observed execution time")
+            self._answers[invocation] = (arm_pin, commitment, elapsed)
+        return answer
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         key = self._invocation.get()
@@ -67,8 +83,12 @@ class OfflineTransportObserver:
 
     def trace(self, invocation: Invocation, arm_pin: str) -> Trace:
         items = self._attempts[invocation]
+        answer = self._answers.get(invocation)
+        if answer is not None and answer[0] != arm_pin:
+            raise ValueError("observed answer belongs to another arm configuration")
         return Trace(invocation, arm_pin, tuple(a.attempt_id for a in items),
-                     invocation in self._sealed and all(a.state != "pending" for a in items))
+                     invocation in self._sealed and all(a.state != "pending" for a in items),
+                     elapsed_ns=answer[2] if answer else None, answer_sha256=answer[1] if answer else None)
 
     def states(self, invocation: Invocation) -> tuple[str, ...]:
         return tuple(a.state for a in self._attempts[invocation])

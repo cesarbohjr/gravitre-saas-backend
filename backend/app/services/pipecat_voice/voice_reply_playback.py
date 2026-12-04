@@ -289,11 +289,15 @@ class ReplyPlayback:
         received = _ms_or_none(report.get("received_ms"))
         if played is None and received is None:
             return False
+        # A positive claim before the first observed PCM cannot legitimately
+        # settle an interrupted reply or become a permanent playback maximum.
+        # Explicit zero progress still acknowledges a cut before first audio.
+        if not self.sent_audio_ms and (played or received):
+            return False
         # played <= received <= sent: the browser cannot receive audio the
         # server never sent, nor play audio it never received. Frame rounding
         # gets a little slack; anything beyond it is clamped, not believed.
-        # (No ceiling while the server has seen none of this reply's audio.)
-        ceiling = self.sent_audio_ms + REPORT_SLACK_MS if self.sent_audio_ms > 0 else float("inf")
+        ceiling = self.sent_audio_ms + REPORT_SLACK_MS if self.sent_audio_ms > 0 else 0.0
         if received is not None:
             received = min(received, ceiling)
             self.client_received_ms = max(self.client_received_ms or 0.0, received)
@@ -305,7 +309,7 @@ class ReplyPlayback:
             # Reports can arrive late or out of order: played only grows.
             self.client_played_ms = max(self.client_played_ms or 0.0, played)
         self.client_reports += 1
-        if bool(report.get("interrupted")):
+        if report.get("interrupted") is True:
             self.client_interrupted = True
             if self._report_event is not None:
                 self._report_event.set()
@@ -367,6 +371,8 @@ def _round(value: float | None) -> int | None:
 
 
 def _ms_or_none(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         ms = float(value)
     except (TypeError, ValueError):

@@ -150,6 +150,7 @@ class ExecutionOutcomeEvent:
     approval_status: str | None = None
     persist_run: bool = True
     metadata: dict[str, Any] = field(default_factory=dict)
+    require_verification_owner: bool = False
     _partial_play_recording_mode: str | None = field(default=None, init=False, repr=False)
 
 
@@ -375,6 +376,8 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         "connector_output_refs",
         "batch_degeneracy",
         "population_verify",
+        "entity_get_verify",
+        "field_assert_verify",
         "verification",
         "outcome_rollup",
         "requires_outcome_verification",
@@ -404,6 +407,7 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         error_message=auditish if status == "failed" else event.error_summary,
         approval_status=event.approval_status,
         completion_proven=_completion_proven(event.metadata), actor_id=event.actor_id,
+        **({"require_verification_owner": True} if event.require_verification_owner else {}),
     )
     if result["accepted"]:
         # Retries deliver the first committed outcome's proof/actor, not a late
@@ -932,6 +936,7 @@ def finalize_execution_outcome(
     approval_status: str | None = None,
     persist_run: bool = True,
     metadata: dict[str, Any] | None = None,
+    require_verification_owner: bool = False,
 ) -> FinalizeExecutionOutcomeResult:
     """Persist and checkpoint core fanout for one terminal execution outcome.
 
@@ -960,6 +965,7 @@ def finalize_execution_outcome(
             approval_status=approval_status,
             persist_run=persist_run,
             metadata=dict(metadata or {}),
+            require_verification_owner=require_verification_owner,
         )
 
     terminal = _normalize_status(event.status)

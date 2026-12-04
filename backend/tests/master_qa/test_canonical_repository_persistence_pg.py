@@ -1341,3 +1341,38 @@ def test_historical_repair_preserves_lossless_source_lifecycle(source,projected)
         _historical_call(pg,'undo',applied)
         assert pg.value(f"SELECT status FROM public.runs WHERE id='{_HISTORY_RUN}'") == 'running'
         assert pg.value('SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM public.domain_event_outbox e') == outbox
+
+
+def test_owned_write_verification_rpc_fences_status_and_owner_on_locked_run():
+    from tests.db.pg_harness import MIGRATIONS
+    with canonical_pg_cluster() as pg:
+        pg.psql((MIGRATIONS / "20261204093017_owned_write_verification_fence.sql").read_text())
+        run_id, _ = _fanout_run(pg)
+
+        def finish(summary):
+            sql = (
+                "SELECT public.persist_owned_write_verification("
+                f"'{run_id}', '{ORG}', 'completed', "
+                f"'{json.dumps({'verified_output': {'summary': summary}})}'::jsonb, "
+                "'2026-12-04T00:00:00Z', null, null, true, 'synthetic-actor')"
+            )
+            return json.loads(pg.value(sql))
+
+        assert finish("not owned") == {"accepted": False, "status": "running"}
+        pg.psql(f"""
+            UPDATE public.workflow_runs
+               SET status='paused',
+                   parameters=parameters || '{{"verification_owns_terminal":true}}'::jsonb
+             WHERE id='{run_id}';
+        """)
+        assert finish("lost to pause") == {"accepted": False, "status": "paused"}
+        assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "0"
+        pg.psql(f"UPDATE public.workflow_runs SET status='running' WHERE id='{run_id}'")
+        assert finish("winning proof")["accepted"] is True
+        replay = finish("late competing proof")
+        assert replay["accepted"] is True
+        assert replay["parameters"]["verified_output"]["summary"] == "winning proof"
+        assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "1"
+        function = "public.persist_owned_write_verification(uuid,uuid,text,jsonb,timestamptz,text,text,boolean,text)"
+        assert pg.value(f"SELECT has_function_privilege('authenticated','{function}','EXECUTE')") == "f"
+        assert pg.value(f"SELECT has_function_privilege('service_role','{function}','EXECUTE')") == "t"

@@ -28,11 +28,11 @@ describe("worklet PCM player after a barge-in flush", () => {
     const player = createWorkletPcmPlayer(ctx, { onActiveChange: (a) => changes.push(a) })
 
     player.enqueue(new Int16Array(960), 24000) // seq 1
-    emit({ type: "active", active: true, seq: 1 })
+    emit({ type: "active", active: true, seq: 1, epoch: 0 })
     player.flush()
     player.enqueue(new Int16Array(960), 24000) // seq 2, the next reply
     // The flush fade finished before the worklet saw seq 2.
-    emit({ type: "active", active: false, seq: 1 })
+    emit({ type: "active", active: false, seq: 1, epoch: 1 })
 
     expect(player.isActive()).toBe(true)
     expect(changes).toEqual([true])
@@ -44,8 +44,8 @@ describe("worklet PCM player after a barge-in flush", () => {
     const player = createWorkletPcmPlayer(ctx, { onActiveChange: (a) => changes.push(a) })
 
     player.enqueue(new Int16Array(960), 24000)
-    emit({ type: "active", active: true, seq: 1 })
-    emit({ type: "active", active: false, seq: 1 })
+    emit({ type: "active", active: true, seq: 1, epoch: 0 })
+    emit({ type: "active", active: false, seq: 1, epoch: 0 })
 
     expect(player.isActive()).toBe(false)
     expect(changes).toEqual([true, false])

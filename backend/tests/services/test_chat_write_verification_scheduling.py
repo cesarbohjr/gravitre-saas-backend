@@ -344,3 +344,40 @@ def test_connector_outcome_persists_the_execution_environment(
                       with_context=with_context, ingress_environment=ingress_environment)
     spies["create_run"].assert_called_once()
     assert spies["create_run"].call_args.kwargs["environment_name"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("proof", "expected"), [
+    ({"verified": "false", "method": "follow_up_entity_get"}, False),
+    ({"verified": 1, "method": "follow_up_entity_get"}, False),
+    ({"verified": True}, False),
+    (["unexpected", "shape"], False),
+    ({"verified": True, "method": "follow_up_entity_get", "entity_id": "record-1"}, True),
+])
+async def test_inline_conversation_readback_shares_core_verification_verdict(proof, expected):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock, Mock
+
+    original_proof = proof.copy()
+    plan = _plan("hubspot.contacts.create", "hubspot", {"properties": {"firstname": "Fixture"}})
+    # Conflicting provider-side metadata cannot determine the returned or
+    # persisted public verification verdict.
+    result = replace(_ok_result("hubspot"), structured={"verification_status": "verified"})
+    service = ChatConnectorExecutionService()
+    patches = []
+
+    async def store_patch(_conversation, _org, build_patch, **_kwargs):
+        patches.append(build_patch({}))
+
+    service._state = Mock(update_task_state_from=AsyncMock(side_effect=store_patch))
+    with patch("app.services.entity_get_verify.verify_entity_get",
+               return_value=Mock(as_dict=Mock(return_value=proof))):
+        await service._persist_canonical_write_outcome(
+            conversation_id="conversation-1", org_id="org-1", plan=plan, result=result,
+            structured={"id": "record-1"}, connector_id="conn-1", provider_id="record-1",
+            file_ledger_patch={}, session_updates={}, client=Mock(), ctx=Mock(),
+        )
+    assert result.structured["verification_status"] == ("verified" if expected else "unverified")
+    assert result.structured["verification"]["verified"] is expected
+    assert patches[0]["pending_task"]["lifecycle"] == ("COMPLETED" if expected else "VERIFYING")
+    assert proof == original_proof

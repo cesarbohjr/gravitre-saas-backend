@@ -104,6 +104,8 @@ class VoicePipelineSession:
     pending_approval: Any = None
     approval_read_back_id: str | None = None
     approval_readback_reply_id: int | None = None
+    # Installed only by disposable integration tests, not websocket input or config.
+    offline_play_offer: Any = None
     # voice_pause_gate: "hold on" paused this reply ({"reply_id", "heard_chars"}),
     # and the reporter / brain handlers that pause and resume it.
     paused_reply: Any = None

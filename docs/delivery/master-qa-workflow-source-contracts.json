@@ -5611,53 +5611,33 @@
       "cancel-in-progress": false
     },
     "permissions": {
-      "contents": "write"
+      "contents": "read"
     },
     "jobs": {
-      "plan": {
-        "runs-on": "ubuntu-latest",
-        "timeout-minutes": 5,
-        "outputs": {
-          "version": "${{ steps.plan.outputs.version }}",
-          "publish": "${{ steps.plan.outputs.publish }}",
-          "release_id": "${{ steps.plan.outputs.release_id }}"
-        },
-        "steps": [
-          {
-            "uses": "actions/checkout@v4"
-          },
-          {
-            "name": "Decide whether to publish, and prepare the draft release",
-            "id": "plan",
-            "env": {
-              "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
-              "EVENT": "${{ github.event_name }}"
-            },
-            "run": "set -euo pipefail\nVERSION=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)\nTAG=\"desktop-v${VERSION}\"\necho \"version=${VERSION}\" >> \"$GITHUB_OUTPUT\"\n# Newest release carrying this tag (an old stale draft may share it).\nRELEASE=$(gh api \"repos/${GITHUB_REPOSITORY}/releases?per_page=100\" \\\n  --jq \"[.[] | select(.tag_name == \\\"${TAG}\\\")] | sort_by(.draft) | .[0] // empty\")\nif [ -n \"$RELEASE\" ] && [ \"$(jq -r .draft <<<\"$RELEASE\")\" = \"false\" ] && [ \"$EVENT\" != \"workflow_dispatch\" ]; then\n  echo \"${TAG} is already published; building without publishing.\"\n  echo \"publish=false\" >> \"$GITHUB_OUTPUT\"\n  exit 0\nfi\nif [ -n \"$RELEASE\" ]; then\n  RELEASE_ID=$(jq -r .id <<<\"$RELEASE\")\nelse\n  RELEASE_ID=$(gh api \"repos/${GITHUB_REPOSITORY}/releases\" -X POST \\\n    -f tag_name=\"${TAG}\" -f target_commitish=\"${GITHUB_SHA}\" \\\n    -f name=\"Gravitre Desktop v${VERSION}\" \\\n    -f body=\"Gravitre Desktop v${VERSION}. Early unsigned builds: see https://gravitre.app/download for install steps.\" \\\n    -F draft=true -F prerelease=false --jq .id)\nfi\necho \"publish=true\" >> \"$GITHUB_OUTPUT\"\necho \"release_id=${RELEASE_ID}\" >> \"$GITHUB_OUTPUT\"\n"
-          }
-        ]
-      },
       "build": {
-        "needs": "plan",
         "strategy": {
           "fail-fast": false,
           "matrix": {
             "include": [
               {
                 "platform": "macos-latest",
-                "args": "--target aarch64-apple-darwin"
+                "target": "aarch64-apple-darwin",
+                "bundles": "dmg"
               },
               {
                 "platform": "macos-latest",
-                "args": "--target x86_64-apple-darwin"
+                "target": "x86_64-apple-darwin",
+                "bundles": "dmg"
               },
               {
                 "platform": "ubuntu-22.04",
-                "args": ""
+                "target": "x86_64-unknown-linux-gnu",
+                "bundles": "appimage,deb"
               },
               {
                 "platform": "windows-latest",
-                "args": ""
+                "target": "x86_64-pc-windows-msvc",
+                "bundles": "msi,nsis"
               }
             ]
           }
@@ -5671,7 +5651,11 @@
         },
         "steps": [
           {
-            "uses": "actions/checkout@v4"
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.sha }}",
+              "persist-credentials": false
+            }
           },
           {
             "name": "Install Linux dependencies",
@@ -5681,64 +5665,67 @@
           {
             "uses": "pnpm/action-setup@v4",
             "with": {
-              "version": 10
+              "version": "10.34.9"
             }
           },
           {
             "uses": "actions/setup-node@v4",
             "with": {
-              "node-version": 20,
+              "node-version": 22,
               "cache": "pnpm",
               "cache-dependency-path": "apps/desktop/pnpm-lock.yaml"
             }
           },
           {
             "name": "Install frontend deps",
-            "run": "pnpm install"
+            "run": "pnpm install --frozen-lockfile --ignore-scripts"
           },
           {
             "uses": "dtolnay/rust-toolchain@stable",
             "with": {
-              "targets": "${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}"
+              "targets": "${{ matrix.target }}"
             }
           },
           {
-            "uses": "swatinem/rust-cache@v2",
+            "uses": "actions/setup-python@v5",
             "with": {
-              "workspaces": "apps/desktop/src-tauri -> target"
+              "python-version": "3.12"
             }
           },
           {
-            "uses": "tauri-apps/tauri-action@v0",
+            "name": "Verify scoped approval before constructing the installer",
+            "run": "node --experimental-strip-types --test tests/approval-window.test.mjs"
+          },
+          {
+            "name": "Build candidate installers without uploading them",
+            "shell": "bash",
             "env": {
-              "GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
+              "DESKTOP_TARGET": "${{ matrix.target }}",
+              "DESKTOP_BUNDLES": "${{ matrix.bundles }}"
             },
+            "run": "set -euo pipefail\npnpm tauri:build --target \"$DESKTOP_TARGET\" --bundles \"$DESKTOP_BUNDLES\" -- --locked\n"
+          },
+          {
+            "name": "Record the exact checkout and installer hashes",
+            "shell": "bash",
+            "env": {
+              "DESKTOP_TARGET": "${{ matrix.target }}"
+            },
+            "run": "set -euo pipefail\npython ../../scripts/desktop-candidate-evidence.py --target \"$DESKTOP_TARGET\" --output \"$RUNNER_TEMP/gravitre-desktop-candidate\" --source-sha \"$GITHUB_SHA\"\n"
+          },
+          {
+            "uses": "actions/upload-artifact@v4",
             "with": {
-              "projectPath": "apps/desktop",
-              "releaseId": "${{ needs.plan.outputs.publish == 'true' && needs.plan.outputs.release_id || '' }}",
-              "args": "${{ matrix.args }}"
+              "name": "gravitre-desktop-evidence-${{ github.sha }}-${{ matrix.target }}",
+              "path": "${{ runner.temp }}/gravitre-desktop-candidate/desktop-candidate.json",
+              "if-no-files-found": "error",
+              "retention-days": 14
             }
           }
-        ]
-      },
-      "publish": {
-        "needs": [
-          "plan",
-          "build"
         ],
-        "if": "needs.plan.outputs.publish == 'true'",
-        "runs-on": "ubuntu-latest",
-        "timeout-minutes": 5,
-        "steps": [
-          {
-            "name": "Publish the release (all platforms built)",
-            "env": {
-              "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
-              "RELEASE_ID": "${{ needs.plan.outputs.release_id }}"
-            },
-            "run": "gh api \"repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}\" -X PATCH \\\n  -F draft=false -f make_latest=true --jq '.html_url' \n"
-          }
-        ]
+        "permissions": {
+          "contents": "read"
+        }
       }
     }
   },

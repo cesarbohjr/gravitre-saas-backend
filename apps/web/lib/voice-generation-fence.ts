@@ -2,11 +2,15 @@
 export function createPlaybackGenerationFence() {
   let highest = -1
   let cancelled = -1
+  const allows = (replyId?: number) =>
+    replyId === undefined
+      ? highest < 0 && cancelled < 0
+      : Number.isSafeInteger(replyId) && replyId >= 0 && replyId >= highest && replyId > cancelled
   return {
+    allows,
     accept(replyId?: number) {
-      if (replyId === undefined) return highest < 0 && cancelled < 0
-      if (!Number.isSafeInteger(replyId) || replyId < 0 || replyId < highest || replyId <= cancelled) return false
-      highest = replyId
+      if (!allows(replyId)) return false
+      if (replyId !== undefined) highest = replyId
       return true
     },
     flush() {
@@ -40,4 +44,13 @@ export function capturePlaybackRecovery<T, C>(
     const current = read()
     return initial.socket === current.socket && initial.context === current.context && initial.epoch === current.epoch
   }
+}
+
+/** A delayed interruption for old output must not flush or reconcile the current reply. */
+export function classifyVoiceInterruption(
+  strict: boolean, replyId: unknown, highestAudioReply: number,
+): "apply" | "stale" | "invalid" {
+  if (!strict) return "apply"
+  if (typeof replyId !== "number" || !Number.isSafeInteger(replyId) || replyId < 0) return "invalid"
+  return replyId < highestAudioReply ? "stale" : "apply"
 }

@@ -1,4 +1,7 @@
+import { writeFile } from "node:fs/promises"
 import { test, expect } from "@playwright/test"
+import { createJoinedNetworkPolicy } from "./support/joined-network"
+import { joinedClockFault, type JoinedClockWindow } from "./support/joined-render-clock"
 
 test.describe("Voice duplex browser pipeline", () => {
   test("mic open streams PCM and completes a session turn", async ({ page, context }) => {
@@ -655,25 +658,124 @@ test.describe("provider-free matched render startup", () => {
   }
 })
 
+
+type ApprovalRenderWitness = {
+  sampleRate: number
+  path: string
+  truncated: boolean
+  windows: Array<JoinedClockWindow & { pcm16: string }>
+}
+
+// Correlate each post-duck render block against fixture-only marker tones.
+// Squared projection is phase-independent. Ignore silence and uncertain
+// transitions; every accepted marker must win against the other candidates.
+function approvalMarker(samples: Int16Array, sampleRate: number): number | null {
+  const energy = samples.reduce((sum, x) => sum + x * x, 0)
+  if (energy < samples.length * 500 ** 2) return null
+  const scores = [700, 1400, 2400].map((hz, index) => {
+    let sin = 0, cos = 0
+    for (const [n, sample] of samples.entries()) {
+      const phase = 2 * Math.PI * hz * n / sampleRate
+      sin += sample * Math.sin(phase)
+      cos += sample * Math.cos(phase)
+    }
+    return { index, score: 2 * (sin ** 2 + cos ** 2) / (samples.length * energy) }
+  }).sort((a, b) => b.score - a.score)
+  return scores[0].score >= 0.72 && scores[0].score - scores[1].score >= 0.30
+    ? scores[0].index : null
+}
+
+function joinedRenderEvidence(witness: ApprovalRenderWitness) {
+  expect(witness.path).toBe("pcm")
+  expect(witness.truncated).toBe(false)
+  expect(witness.sampleRate).toBeGreaterThanOrEqual(16_000)
+  const stages: Array<{ stage: number; blocks: number; firstFrame: number; lastFrame: number }> = []
+  let last: (JoinedClockWindow & { pcm16: string }) | undefined
+  for (const entry of witness.windows) {
+    const { startFrame, pcm16 } = entry
+    const bytes = Buffer.from(pcm16, "base64")
+    expect(bytes.length).toBe(256)
+    const fault = joinedClockFault(last, entry, bytes.length / 2, witness.sampleRate)
+    if (fault) throw new Error("Joined render discontinuity: " + JSON.stringify({
+      ...fault, adjacentSamplesIdentical: last ? last.pcm16 === pcm16 : null,
+    }))
+    const samples = Int16Array.from({ length: bytes.length / 2 }, (_, i) => bytes.readInt16LE(i * 2))
+    last = entry
+    const stage = approvalMarker(samples, witness.sampleRate)
+    if (stage === null) continue
+    const previous = stages.at(-1)
+    if (previous?.stage === stage) {
+      previous.blocks++
+      previous.lastFrame = startFrame
+    } else {
+      stages.push({ stage, blocks: 1, firstFrame: startFrame, lastFrame: startFrame })
+    }
+  }
+  expect(stages.map(row => row.stage)).toEqual([0, 1, 2])
+  for (const row of stages) expect(row.blocks).toBeGreaterThanOrEqual(3)
+  return stages
+}
+
 test("joined Chromium PCM approval keeps one scoped Core write", async ({ browser, request, baseURL }) => {
   test.skip(process.env.GRAVITRE_PCM_CORE_CHROMIUM !== "1", "Dedicated loopback integration")
   test.setTimeout(100_000)
+  const play = process.env.GRAVITRE_JOINED_PCM_PLAY === "1"
+  const labels = play
+    ? ["Should I submit the sales review Play for separate approval?", "I submitted the Play for separate approval.", "The Play still needs separate approval."]
+    : ["Superseded QA", "Joined QA", "Received for independent verification"]
   expect(process.env.VOICE_BROWSER_LIVE_PROVIDER).not.toBe("1")
   expect(process.env.VOICE_BROWSER_LIVE_FLUX).not.toBe("1")
   const fixture = new URL(process.env.PIPECAT_HARNESS_URL ?? "")
   expect(fixture.hostname).toBe("127.0.0.1")
   const status = () => request.get(fixture.origin + "/harness/joined-progress").then(r => r.json())
-  const context = await browser.newContext({ permissions: ["microphone"], bypassCSP: true })
-  const page = await context.newPage()
+  if (!baseURL) throw new Error("Joined browser needs a loopback base URL")
+  const allowNetwork = createJoinedNetworkPolicy(baseURL, fixture.origin)
+  const context = await browser.newContext({ permissions: ["microphone"], bypassCSP: true, serviceWorkers: "block" })
+  const deniedKinds = new Set<string>()
+  const noteDenied = (raw: string, kind: string) => {
+    const url = new URL(raw)
+    // Never log path, query, userinfo, or any fixture content.
+    deniedKinds.add(`${kind}:${url.origin}`)
+  }
   try {
-    await page.addInitScript(() => {
+    await context.route("**/*", route => {
+      if (allowNetwork(route.request().url(), "http")) return route.continue()
+      noteDenied(route.request().url(), "http")
+      return route.abort("blockedbyclient")
+    })
+    await context.routeWebSocket("**/*", socket => {
+      if (allowNetwork(socket.url(), "socket")) {
+        socket.connectToServer()
+        return
+      }
+      noteDenied(socket.url(), "socket")
+      return socket.close({ code: 1008, reason: "Offline test session" })
+    })
+    const page = await context.newPage()
+    const signedScope = {
+      host: fixture.host,
+      token: process.env.GRAVITRE_JOINED_WS_TOKEN ?? "",
+      org: process.env.GRAVITRE_JOINED_WS_ORG ?? "",
+      conversation: process.env.GRAVITRE_JOINED_WS_CONVERSATION ?? "",
+    }
+    if (!signedScope.token || !signedScope.org || !signedScope.conversation)
+      throw new Error("Missing disposable signed Voice scope")
+    await page.addInitScript(({ host, token, org, conversation }) => {
       const Audio = window.AudioContext, Socket = window.WebSocket
       const wire = { text: "" }
       ;(window as any).__joinedWire = wire
       window.WebSocket = class extends Socket {
         constructor(url: string | URL, protocols?: string | string[]) {
-          super(url, protocols ?? [])
-          if (!String(url).includes("/api/voice/pipecat/ws")) return
+          const endpoint = new URL(url, window.location.href)
+          const joined = endpoint.protocol === "ws:" && endpoint.host === host &&
+            endpoint.pathname === "/api/voice/pipecat/ws"
+          if (joined) {
+            endpoint.searchParams.set("access_token", token)
+            endpoint.searchParams.set("org_id", org)
+            endpoint.searchParams.set("conversation_id", conversation)
+          }
+          super(joined ? endpoint : url, protocols ?? [])
+          if (!joined) return
           this.addEventListener("message", ({ data }) => {
             if (typeof data !== "string") return
             const event = JSON.parse(data)
@@ -691,7 +793,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
         await input.resume()
         return stream.stream
       }
-      ;(window as any).__joinedPcmBurst = async () => {
+      ;(window as any).__joinedPcmBurst = async (seconds = 0.6) => {
         if (!input || !stream) throw Error("PCM microphone unavailable")
         await input.resume()
         const tone = input.createOscillator(), gain = input.createGain()
@@ -699,34 +801,125 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
         gain.gain.value = 0.16
         tone.connect(gain).connect(stream)
         tone.start()
-        tone.stop(input.currentTime + 0.6)
+        tone.stop(input.currentTime + seconds)
         tone.onended = () => { tone.disconnect(); gain.disconnect() }
       }
-    })
+    }, signedScope)
     const q = new URLSearchParams({ transport: "pipecat", ws: fixture.origin, playback: "pcm",
-      speechFixture: "1", frameWitness: "1" })
+      speechFixture: "1", frameWitness: "joined-inline" })
+    const recorderWarmup = process.env.GRAVITRE_JOINED_RECORDER_WARMUP === "1"
+    if (recorderWarmup) q.set("joinedRecorderWarmup", "1")
     await page.goto(baseURL + "/e2e/voice-duplex?" + q)
     const harness = page.getByTestId("voice-duplex-harness")
     const toggle = page.getByTestId("voice-duplex-start")
     await expect(harness).toHaveAttribute("data-ready", "true")
-    expect(await status()).toEqual({ sessions: 0, turns: 0, handoffs: 0, writes: 0 })
+    const untouchedApproval = play ? { approvalVotes: 0 } : {}
+    expect(await status()).toEqual({
+      sessions: 0, turns: 0, handoffs: 0, writes: 0, discardedUnfinalized: 0, ...untouchedApproval,
+    })
     await toggle.click()
     await expect(harness).toHaveAttribute("data-session-ready", "true", { timeout: 20_000 })
     await page.getByTestId("acoustic-capture-start").click()
     await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+    await expect.poll(() => page.evaluate(() => window.__voiceDuplexHarness?.renderWitnessBlocks?.() ?? 0))
+      .toBeGreaterThan(0)
     const audible = () => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0)
-    for (const [i, label] of ["Superseded QA", "Joined QA", "Received for independent verification"].entries()) {
+    const latestReply = async () => {
+      const raw = await harness.getAttribute("data-latest-audio-reply")
+      return raw === null ? Number.NaN : Number(raw)
+    }
+    const burstAtRenderFrame = (seconds?: number) => page.evaluate(async length => {
+      const frame = window.__voiceDuplexHarness?.renderClockFrame?.()
+      if (frame == null || !Number.isSafeInteger(frame) || frame < 0) {
+        throw new Error("Joined render clock unavailable for microphone input")
+      }
+      await (window as any).__joinedPcmBurst(length)
+      return frame
+    }, seconds)
+    const replyIds: number[] = []
+    const ingressFrames: number[] = []
+    let clippedInputFrame: number | undefined
+    for (const [i, label] of labels.entries()) {
       const before = await audible()
-      await page.evaluate(() => (window as any).__joinedPcmBurst())
+      const beforeReply = await latestReply()
+      expect(Number.isSafeInteger(beforeReply)).toBe(true)
+      await page.evaluate(() => { (window as any).__joinedWire.text = "" })
+      ingressFrames.push(await burstAtRenderFrame())
       await expect.poll(() => page.evaluate(() => (window as any).__joinedWire.text as string), { timeout: 15_000 }).toContain(label)
+      await expect.poll(latestReply).toBeGreaterThan(beforeReply)
+      await expect(harness).toHaveAttribute("data-stale-audio-frames", "0")
       await expect.poll(audible).toBeGreaterThan(before)
       await expect(harness).toHaveAttribute("data-presence", "listening", { timeout: 20_000 })
+      const replyId = await latestReply()
+      expect(Number.isSafeInteger(replyId)).toBe(true)
+      expect(replyId).toBeGreaterThan(replyIds.at(-1) ?? -1)
+      replyIds.push(replyId)
       const commits = Number(i === 2)
-      expect(await status()).toEqual({ sessions: 1, turns: i + 1, handoffs: commits, writes: commits })
+      expect(await status()).toEqual({
+        sessions: 1, turns: i + 1, handoffs: play ? Number(i >= 1) : commits,
+        writes: play ? 0 : commits, discardedUnfinalized: Number(i === 2), ...untouchedApproval,
+      })
+      if (i === 1) {
+        // The fresh readback is now armed. Send actual browser mic PCM, but
+        // cut it short before the fixture STT can emit a final confirmation.
+        // A counter at the server's speech-stop boundary proves this was not
+        // silence, an omitted command or a disconnected microphone.
+        await page.evaluate(() => { (window as any).__joinedWire.text = "" })
+        clippedInputFrame = await burstAtRenderFrame(0.09)
+        await expect.poll(status, { timeout: 12_000 }).toEqual({
+          sessions: 1, turns: 2, handoffs: Number(play), writes: 0, discardedUnfinalized: 1, ...untouchedApproval,
+        })
+        await expect(harness).toHaveAttribute("data-presence", "listening", { timeout: 12_000 })
+        expect(await latestReply()).toBe(replyId)
+        expect(await page.evaluate(() => (window as any).__joinedWire.text)).toBe("")
+      }
     }
     await page.getByTestId("acoustic-capture-stop").click()
+    const manifestLink = page.getByRole("link", { name: "Save timing manifest" })
+    await expect(manifestLink).toBeVisible()
+    const manifest = await manifestLink.evaluate(async element => {
+      const response = await fetch((element as HTMLAnchorElement).href)
+      if (!response.ok) throw new Error("Missing local render witness")
+      return response.json()
+    })
+    const stages = joinedRenderEvidence(manifest.renderWitness)
+    const startup = manifest.renderWitness.recorderWarmup
+    if (recorderWarmup) {
+      expect(Number.isSafeInteger(startup?.observedBlocks)).toBe(true)
+      expect(startup.observedBlocks).toBeGreaterThanOrEqual(64)
+      expect(startup.lastWarmupFrame).toBeLessThan(ingressFrames[0])
+    } else {
+      expect(startup).toBeUndefined()
+    }
+    expect(clippedInputFrame).toBeDefined()
+    expect(ingressFrames[1]).toBeLessThan(clippedInputFrame!)
+    expect(clippedInputFrame!).toBeLessThan(ingressFrames[2])
+    for (const [i, stage] of stages.entries()) {
+      expect(stage.firstFrame).toBeGreaterThanOrEqual(ingressFrames[i])
+      if (i + 1 < ingressFrames.length) {
+        expect(stage.lastFrame).toBeLessThan(ingressFrames[i + 1])
+      }
+    }
+    // Attach bounded numeric evidence only, never PCM or conversation data.
+    const receipt = JSON.stringify({
+      sampleRate: manifest.renderWitness.sampleRate,
+      clippedInputFrame,
+      ...(recorderWarmup ? { recorderWarmup: startup } : {}),
+      stages: stages.map((stage, i) => ({
+        ...stage, wireReplyId: replyIds[i], ingressFrame: ingressFrames[i],
+      })),
+    })
+    await test.info().attach("joined-post-duck-approval-markers", {
+      body: receipt,
+      contentType: "application/json",
+    })
+    const receiptPath = process.env.GRAVITRE_JOINED_RENDER_MARKERS
+    if (!receiptPath) throw new Error("Joined render receipt destination is missing")
     await toggle.click()
     await expect(harness).toHaveAttribute("data-active", "false")
+    await context.close()
+    expect([...deniedKinds], "joined browser attempted requests outside its loopback origins").toEqual([])
+    await writeFile(receiptPath, receipt, { encoding: "utf8", flag: "wx" })
   } finally {
     await context.close()
   }

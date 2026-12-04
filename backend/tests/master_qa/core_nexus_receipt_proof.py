@@ -29,23 +29,25 @@ from tests.db.test_nexus_governed_receipt_planner_pg import ScopedPlannerRead, T
 from tests.master_qa.canonical_pg_repository import PgRepositoryClient
 
 
-async def plan_original_decision(pg, monkeypatch, org):
+async def plan_original_decision(pg, monkeypatch, org, *, existing_environment_id=None):
     """The fixture seeds scoped state; the real selector issues the decision."""
     from tests.db.pg_harness import MIGRATIONS
     from tests.db.test_nexus_exact_scope_state_reader_pg import PgTransport, SANDBOX
 
-    pg.psql("""
-        CREATE TABLE public.environments (
-            id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES public.organizations(id),
-            name text NOT NULL, is_active boolean NOT NULL DEFAULT true, UNIQUE(org_id,name)
-        )
-    """)
+    env_id = existing_environment_id or SANDBOX
+    if existing_environment_id is None:
+        pg.psql("""
+            CREATE TABLE public.environments (
+                id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES public.organizations(id),
+                name text NOT NULL, is_active boolean NOT NULL DEFAULT true, UNIQUE(org_id,name)
+            )
+        """)
+        pg.psql(f"INSERT INTO public.environments VALUES ('{env_id}', '{org}', 'synthetic', true)")
     pg.psql((MIGRATIONS / "20261203003900_nexus_exact_scope_state_reader.sql").read_text())
     pg.psql(f"""
-        INSERT INTO public.environments VALUES ('{SANDBOX}', '{org}', 'synthetic', true);
         INSERT INTO public.nexus_scoped_llm_state VALUES
-          ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:standard',5,0,1,now()+interval '1 hour'),
-          ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:reasoning',5,0,1.05,now()+interval '1 hour');
+          ('{env_id}','model-selector','v2','sales:objective_review','llm:standard',5,0,1,now()+interval '1 hour'),
+          ('{env_id}','model-selector','v2','sales:objective_review','llm:reasoning',5,0,1.05,now()+interval '1 hour');
     """)
     settings = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="", redis_url="",
                         domain_adaptive_learning_enabled=False)
@@ -53,7 +55,7 @@ async def plan_original_decision(pg, monkeypatch, org):
     transport = PgTransport(pg)
     with monkeypatch.context() as patch:
         patch.setattr("app.services.model_selector.get_supabase_client", lambda _: transport)
-        scope = LLMReadScope(SANDBOX, "synthetic", "v2")
+        scope = LLMReadScope(env_id, "synthetic", "v2")
         _, absent = await selector.select_scoped_llm_with_decision(org, TASK, replace(scope, environment="other"))
         assert absent is None
         _, ineligible = await selector.select_scoped_llm_with_decision(org, {**TASK, "risk_level": "high"}, scope)
@@ -66,7 +68,8 @@ async def plan_original_decision(pg, monkeypatch, org):
     return decision
 
 
-async def confirm_original_offline_recommendation(decision, org, monkeypatch, pg, *, attest=True):
+async def confirm_original_offline_recommendation(decision, org, monkeypatch, pg, *, attest=True,
+                                                  recommendation_id="qualify"):
     """Use the real dark deliberation method with a controlled completion transport."""
     from uuid import uuid4
     from app.services.decision_intelligence_service import DecisionIntelligenceService, ScopedRecommendationOption
@@ -74,14 +77,14 @@ async def confirm_original_offline_recommendation(decision, org, monkeypatch, pg
     from app.services.providers.provider_tool_router import resolve_provider_for_model
 
     source = (
-        ScopedRecommendationOption(org, "qualify", "hubspot.contacts.create",
+        ScopedRecommendationOption(org, recommendation_id, "hubspot.contacts.create",
                                    "Loopback CRM: contact is independently eligible for qualification."),
         ScopedRecommendationOption(org, "defer", "hubspot.contacts.get",
                                    "Defer and recheck account context before any write."),
     )
     response = ModelResponse(
         provider=resolve_provider_for_model(decision.requested_model), model=decision.requested_model,
-        content='{"recommendation_id":"qualify"}', parsed={"recommendation_id": "qualify"},
+        content=json.dumps({"recommendation_id": recommendation_id}), parsed={"recommendation_id": recommendation_id},
         input_tokens=20, output_tokens=8, latency_ms=10, cost_usd=0.0, model_call_id=str(uuid4()),
     )
     completion = AsyncMock()
@@ -419,6 +422,26 @@ if mode in {"race", "replay"}:
     assert actioned["metadata"]["verified"] is False
     assert actioned["metadata"]["nexus_core_receipt_id"] == stored["id"]
     assert actioned["metadata"]["nexus_environment_id"] == original.environment_id
+    from psycopg.types.json import Jsonb
+
+    candidates = actioned["metadata"]["source_record_candidates"]
+    recorder_call = "SELECT public.record_nexus_trusted_play_action(%s,%s,%s,%s,%s,%s)"
+    recorder_base = (org, original.environment_id, original.scope.environment, stored["id"], stored["invoke_action"])
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.transaction(force_rollback=True):
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            assert str(cx.execute(recorder_call, (*recorder_base, Jsonb(candidates[::-1]))).fetchone()[0]) == action_id
+            changed = [{**candidates[0], "recipe_key": "different-recipe"}, *candidates[1:]]
+            assert cx.execute(recorder_call, (*recorder_base, Jsonb(changed))).fetchone()[0] is None
+            assert cx.execute(
+                "SELECT metadata->'source_record_candidates' FROM public.intelligence_outcome_events WHERE id=%s",
+                (action_id,),
+            ).fetchone()[0] == candidates
+            assert cx.execute(
+                "SELECT count(*) FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s",
+                (stored["id"],),
+            ).fetchone()[0] == 1
+
     measured = await prove_canonical_recipe_restart(
         pg, org, run_id, record_id, source_origin, source_capability, actioned,
     )
@@ -426,6 +449,7 @@ if mode in {"race", "replay"}:
     verified = verified_play_result(measured, org, "business_metric_improved")
     assert verified and not verified_play_result(actioned, org, "business_metric_improved")
     await prove_verified_evidence_admission(pg, client, original, stored, actioned, measured)
+    prove_retention_does_not_reopen_receipt(pg, original, stored, actioned, measured)
     prove_exact_consent_gate(pg, original, stored, grant_id, grant_expiry)
     from tests.master_qa.nexus_sales_evidence import prove_joined_benchmark_evidence
     prove_joined_benchmark_evidence(pg, original, stored, actioned, measured)
@@ -541,6 +565,96 @@ if mode in {"race", "replay"}:
     assert rollback(pg, "synthetic", update["history_id"], **kwargs) == "rolled_back"
     assert await later(scope) == "standard"
     characterize_recorders_without_an_ownership_guard(pg, client, org, run_id, stored, actioned)
+    await asyncio.to_thread(prove_exact_objective_and_cleanup_order, pg, original, stored, actioned, measured)
+
+
+
+def prove_exact_objective_and_cleanup_order(pg, original, receipt, actioned, measured):
+    """Exercise the guarded publication decision with real consent and retention transactions."""
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from time import monotonic, sleep
+
+    from psycopg.errors import LockNotAvailable
+    from psycopg.types.json import Jsonb
+
+    conn = dict(host=pg.host, port=pg.port, dbname="postgres", user="postgres")
+    query = "SELECT public.lock_nexus_learning_eligibility(%s,%s,%s,%s)"
+    args = (original.scope.org_id, original.environment_id, original.scope.environment, receipt["id"])
+    jwt = "SET LOCAL request.jwt.claim.role = 'service_role'"
+    outcome_drift = []
+    with psycopg.connect(**conn) as cx:
+        for ids in ((measured["id"],), (measured["id"], actioned["id"])):
+            with cx.transaction(force_rollback=True):
+                cx.execute(jwt)
+                assert cx.execute(query, args).fetchone()[0] is not None
+                for row_id in ids:
+                    cx.execute(
+                        "UPDATE public.intelligence_outcome_events "
+                        "SET metadata=jsonb_set(metadata,'{objective_id}',%s) WHERE id=%s",
+                        (Jsonb("other-objective"), row_id),
+                    )
+                if cx.execute(query, args).fetchone()[0] is not None:
+                    outcome_drift.append(len(ids))
+
+    # Retention holds the observation row first, then cascades to its pending
+    # child. The publication reader must not hold that child while waiting.
+    validator_pid = Queue(maxsize=1)
+
+    def decide():
+        with psycopg.connect(**conn) as reader:
+            reader.execute(jwt)
+            reader.execute("SET LOCAL statement_timeout='6s'")
+            validator_pid.put(reader.info.backend_pid)
+            return reader.execute(query, args).fetchone()[0]
+
+    with ThreadPoolExecutor(max_workers=1) as pool, psycopg.connect(**conn) as eraser:
+        (measurement_fixture,) = eraser.execute(
+            "SELECT to_jsonb(m)::text FROM public.intelligence_outcome_events m WHERE id=%s FOR UPDATE",
+            (measured["id"],),
+        ).fetchone()
+        (pending_fixture,) = eraser.execute(
+            "SELECT to_jsonb(e)::text FROM public.nexus_pending_verified_receipt_evidence e WHERE receipt_id=%s",
+            (receipt["id"],),
+        ).fetchone()
+        check = pool.submit(decide)
+        pid = validator_pid.get(timeout=3)
+        deadline = monotonic() + 3
+        while not eraser.execute(
+            "SELECT %s=ANY(pg_blocking_pids(%s))", (eraser.info.backend_pid, pid),
+        ).fetchone()[0]:
+            assert monotonic() < deadline, "eligibility did not wait on the measured row"
+            sleep(0.01)
+        eraser.execute("SET LOCAL lock_timeout='400ms'")
+        try:
+            removed = eraser.execute(
+                "DELETE FROM public.intelligence_outcome_events WHERE id=%s", (measured["id"],),
+            ).rowcount
+        except LockNotAvailable:
+            eraser.rollback()
+            removed = 0
+        else:
+            eraser.commit()
+        effective_expiry = check.result(timeout=6)
+        if removed:
+            # The committed race has finished. Restore the exact disposable
+            # fixtures as owner for the independent model-log retention probe.
+            with eraser.transaction():
+                eraser.execute(
+                    "INSERT INTO public.intelligence_outcome_events "
+                    "SELECT (jsonb_populate_record(NULL::public.intelligence_outcome_events,%s::jsonb)).*",
+                    (measurement_fixture,),
+                )
+                eraser.execute(
+                    "INSERT INTO public.nexus_pending_verified_receipt_evidence "
+                    "SELECT (jsonb_populate_record(NULL::public.nexus_pending_verified_receipt_evidence,%s::jsonb)).*",
+                    (pending_fixture,),
+                )
+
+    assert (outcome_drift, removed, effective_expiry is None) == ([], 1, True), (
+        outcome_drift, removed, effective_expiry is None,
+    )
+
 
 
 def characterize_recorders_without_an_ownership_guard(pg, client, org, run_id, receipt, trusted):
@@ -646,6 +760,7 @@ assert not reads and summary.verified == summary.assisted == 0, summary.as_dict(
 
 async def prove_verified_evidence_admission(pg, client, original, receipt, actioned, measured):
     import asyncio
+    from datetime import timedelta
     from app.services.nexus_verified_receipt_evidence import admit_verified_receipt_evidence
     scope = original.scope
     env = original.environment_id
@@ -664,11 +779,32 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
     # This verifies that the evidence must originate from the explicitly
     # persisted receipt and same independently observed record, not a guessed join.
     queries = (
+        # A future observation must not even reserve the receipt's one admission slot.
+        ("measured_at=clock_timestamp()+interval '1 day'", measured["id"]),
         ("metadata=metadata-'nexus_core_receipt_id'", actioned["id"]),
         ("metadata=jsonb_set(metadata,'{source_records,0,record_id}',to_jsonb('different'::text))", measured["id"]),
         ("metadata=jsonb_set(metadata,'{source_of_record_verified}','false'::jsonb)", measured["id"]),
         ("metadata=jsonb_set(metadata,'{counted_in_total}','false'::jsonb)", measured["id"]),
+        ("metadata=metadata-'counted_in_total'", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{verification_state}',to_jsonb('VERIFIED FAILURE'::text))", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{recipe_key}',to_jsonb('other-recipe'::text))", measured["id"]),
+        ("metadata=metadata-'recipe_key'", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{pack_id}',to_jsonb('other-pack'::text))", measured["id"]),
+        ("metadata=metadata-'pack_id'", measured["id"]),
+        ("metadata=metadata-'claim_key'", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{claim_key}',to_jsonb('different-claim'::text))", measured["id"]),
+        ("metadata=metadata-'decision_key'", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{decision_key}',to_jsonb('different-decision'::text))", measured["id"]),
+        # Dispatch authorization precedes the trusted ACTIONED record and is
+        # not evidence that the source measurement already followed the write.
+        ("measured_at=(SELECT created_at-interval '1 microsecond' FROM public.intelligence_outcome_events AS recorded "
+         "WHERE recorded.id=(intelligence_outcome_events.metadata->>'verified_from_actioned_outcome_id')::uuid)",
+         measured["id"]),
     )
+    actioned_at = datetime.fromisoformat(actioned["created_at"])
+    dispatched_at = datetime.fromisoformat(receipt["dispatch_committed_at"])
+    assert actioned_at - dispatched_at > timedelta(microseconds=1)
+    invalid_admissions = []
     for change, row_id in queries:
         with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
             with cx.cursor() as c:
@@ -677,8 +813,34 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
                 c.execute("SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                           (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
                            scope.segment_key, scope.selected_key, receipt["id"], measured["id"]))
-                assert c.fetchone()[0] == "rejected"
+                observed = c.fetchone()[0]
+                c.execute("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence WHERE receipt_id=%s",
+                          (receipt["id"],))
+                queued = c.fetchone()[0]
+                if observed != "rejected" or queued:
+                    invalid_admissions.append((change, observed, queued))
             cx.rollback()
+    assert not invalid_admissions, invalid_admissions
+    # A removed recorder ownership row is not replaceable by ledger metadata.
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.transaction(force_rollback=True):
+            removed = cx.execute(
+                "DELETE FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s AND actioned_id=%s",
+                (receipt["id"], actioned["id"]),
+            )
+            assert removed.rowcount == 1
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            observed = cx.execute(
+                "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
+                 scope.segment_key, scope.selected_key, receipt["id"], measured["id"]),
+            ).fetchone()[0]
+            assert observed == "rejected", observed
+            assert cx.execute(
+                "SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence WHERE receipt_id=%s",
+                (receipt["id"],),
+            ).fetchone()[0] == 0
+
     # Independently measured data is still not eligible if its enclosing run
     # is partial under the current learning contract. Exercise real SQL in a
     # rollback-only transaction so the original terminal outbox remains intact.
@@ -706,6 +868,60 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
     assert pg.value("SELECT decision_id::text FROM public.nexus_pending_verified_receipt_evidence") == original.decision_id
     assert pg.value(state) == before, "admission must not mutate planner weights or counts"
 
+
+
+
+def prove_retention_does_not_reopen_receipt(pg, original, receipt, actioned, measured):
+    """Remove only the child projection, then replay the exact retained Core receipt."""
+    from psycopg.types.json import Jsonb
+
+    scope = original.scope
+    env = original.environment_id
+    rid = receipt["id"]
+    candidates = actioned["metadata"]["source_record_candidates"]
+    recorded = "SELECT count(*) FROM public.nexus_trusted_play_outcome_links WHERE receipt_id=%s"
+    pending = "SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence WHERE receipt_id=%s"
+    with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+        with cx.transaction(force_rollback=True):
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            assert cx.execute("DELETE FROM public.intelligence_outcome_events WHERE id=%s", (actioned["id"],)).rowcount == 1
+            assert cx.execute(recorded, (rid,)).fetchone()[0] == 0
+            new_actioned_id = cx.execute(
+                "SELECT public.record_nexus_trusted_play_action(%s,%s,%s,%s,%s,%s)",
+                (scope.org_id, env, scope.environment, rid, receipt["invoke_action"], Jsonb(candidates)),
+            ).fetchone()[0]
+            observed_action = (new_actioned_id is None, cx.execute(recorded, (rid,)).fetchone()[0])
+
+        with cx.transaction(force_rollback=True):
+            cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+            assert cx.execute(pending, (rid,)).fetchone()[0] == 1
+            (alternate_id,) = cx.execute(
+                "SELECT id FROM public.intelligence_outcome_events "
+                "WHERE org_id=%s AND metadata->>'verified_from_actioned_outcome_id'=%s "
+                "AND metadata->>'metric_key'='mql' AND metadata->>'verification_state'='VERIFIED SUCCESS'",
+                (scope.org_id, actioned["id"]),
+            ).fetchone()
+            assert str(alternate_id) != measured["id"]
+            assert cx.execute("DELETE FROM public.intelligence_outcome_events WHERE id=%s", (measured["id"],)).rowcount == 1
+            assert cx.execute(pending, (rid,)).fetchone()[0] == 0
+            disposition = cx.execute(
+                "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
+                 scope.segment_key, scope.selected_key, rid, alternate_id),
+            ).fetchone()[0]
+            observed_evidence = (disposition, cx.execute(pending, (rid,)).fetchone()[0])
+
+        assert (observed_action, observed_evidence) == ((True, 0), ("conflict", 0)), (
+            observed_action, observed_evidence,
+        )
+        with cx.transaction(force_rollback=True):
+            for table in ("nexus_trusted_action_receipt_claims", "nexus_measured_evidence_receipt_claims"):
+                assert cx.execute("SELECT count(*) FROM public." + table + " WHERE receipt_id=%s", (rid,)).fetchone()[0] == 1
+            assert cx.execute("DELETE FROM public.write_invoke_idempotency WHERE id=%s", (rid,)).rowcount == 1
+            for table in ("nexus_trusted_action_receipt_claims", "nexus_measured_evidence_receipt_claims"):
+                assert cx.execute("SELECT count(*) FROM public." + table + " WHERE receipt_id=%s", (rid,)).fetchone()[0] == 0
+            assert cx.execute(recorded, (rid,)).fetchone()[0] == 0
+            assert cx.execute(pending, (rid,)).fetchone()[0] == 0
 
 
 def seed_exact_consent(pg, original, handoff):
@@ -774,6 +990,8 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
                 ("segment_key", "sales:other"),
                 ("granted_at", receipt_at + timedelta(microseconds=1)),
                 ("expires_at", now - timedelta(microseconds=1)),
+                ("expires_at", grant_expiry + timedelta(hours=1)),
+                ("granted_at", receipt_at - timedelta(days=1)),
                 ("revoked_at", now),
             ):
                 c.execute("SAVEPOINT negative_case")
@@ -791,6 +1009,12 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
             assert read() is None, "revocation cannot be bypassed by a new version"
             c.execute("ROLLBACK TO SAVEPOINT renewed_grant")
             c.execute("RELEASE SAVEPOINT renewed_grant")
+            c.execute("SAVEPOINT old_pin")
+            c.execute("UPDATE public.nexus_step_consent_pins SET grant_start_at=NULL, grant_end_at=NULL WHERE grant_id=%s",
+                      (grant_id,))
+            assert read() is None, "legacy pins cannot infer consent terms from a current grant"
+            c.execute("ROLLBACK TO SAVEPOINT old_pin")
+            c.execute("RELEASE SAVEPOINT old_pin")
             c.execute("SAVEPOINT no_pin")
             c.execute("DELETE FROM public.nexus_step_consent_pins WHERE grant_id=%s", (grant_id,))
             assert read() is None
@@ -852,6 +1076,12 @@ def prove_consent_recheck_at_mutation(pg, args, grant_id):
                 (grant_id,),
             )
             expiry = c.fetchone()[0]
+            # Simulate a genuinely short original grant, not an in-place
+            # renewal. Only this rollback-only fixture can set both records.
+            c.execute(
+                "UPDATE public.nexus_step_consent_pins SET grant_end_at=%s WHERE grant_id=%s",
+                (expiry, grant_id),
+            )
             c.execute("SELECT " + guard, args)
             assert c.fetchone()[0] == expiry, "precheck must actually have passed"
             c.execute("SELECT pg_sleep(GREATEST(0, extract(epoch FROM (%s - clock_timestamp()))) + 0.02)", (expiry,))

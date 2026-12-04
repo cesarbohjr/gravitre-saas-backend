@@ -153,3 +153,22 @@ async def test_cancel_between_reservation_and_provider_dispatch():
         assert h.provider.calls == []
         assert h.wire == []
         h.assert_no_reexecution()
+
+
+@pytest.mark.asyncio
+async def test_boolean_end_id_does_not_admit_recovery_for_reply_one():
+    with patch.object(FrameProcessor, "process_frame", new=AsyncMock()), patch.object(
+        LLMService, "process_frame", new=AsyncMock()
+    ):
+        h = Harness()
+        await h.start()
+        assert h.rid == 1
+        invalid_end = LLMFullResponseEndFrame()
+        invalid_end.gravitre_reply_id = True
+        await h.stamp.process_frame(invalid_end, DOWN)
+        await h.request()
+        assert h.provider.calls == []
+        await h.settle()
+        await h.request()
+        assert h.provider.calls == ["Completed answer."]
+        h.assert_no_reexecution()

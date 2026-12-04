@@ -301,3 +301,52 @@ def test_multiple_play_bindings_must_not_be_silently_dispatched(monkeypatch):
     assert resp.status_code == 200
     assert resp.json()["opportunities"][0]["status"] == "NEEDS_PLAY_SETUP"
     assert resp.json()["opportunities"][0]["workflow_id"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_internal_confirmed_handoff_keeps_submission_separate_from_approval(monkeypatch, confirmed):
+    from unittest.mock import AsyncMock, Mock
+
+    from app.routers import plays
+    from app.services.governed_opportunity_handoff import submit_confirmed_opportunity
+
+    settings = object()
+    user = {"user_id": "advisory-user"}
+    member = (user, "tenant-A", "member")
+    assessor = Mock(return_value={
+        "source_runs": {"crm": CRM_RUN, "analytics": GA_RUN},
+        "opportunities": [{
+            "id": "sales_pipeline_review", "status": "REVIEW_REQUIRED",
+            "play_key": "revenue-leak-hunter", "installation_id": "installation-1", "workflow_id": WF,
+        }],
+    })
+    canonical = AsyncMock(return_value={"status": "awaiting_approval"})
+    monkeypatch.setattr(plays, "_run_play", canonical)
+    kwargs = dict(
+        opportunity_id="sales_pipeline_review", confirmed_submission=confirmed,
+        agent_job_id="server-resolved-job", member=member, environment_name="synthetic",
+        settings=settings, assess_current=assessor,
+    )
+    if not confirmed:
+        with pytest.raises(HTTPException) as rejected:
+            await submit_confirmed_opportunity(**kwargs)
+        assert rejected.value.status_code == 409
+        assessor.assert_not_called()
+        canonical.assert_not_awaited()
+        return
+
+    result = await submit_confirmed_opportunity(**kwargs)
+    assessor.assert_called_once_with(user=user, org_id="tenant-A", environment_name="synthetic", settings=settings)
+    assert canonical.await_count == 1
+    key, request = canonical.await_args.args
+    assert key == "revenue-leak-hunter"
+    assert request.source_run_ids == {"crm": CRM_RUN, "analytics": GA_RUN}
+    assert request.installation_id == "installation-1"
+    assert canonical.await_args.kwargs == {
+        "member": member, "environment_name": "synthetic", "settings": settings,
+        "agent_job_id": "server-resolved-job", "expected_workflow_id": WF,
+    }
+    assert result["canonicalPlayResult"] == {"status": "awaiting_approval"}
+    assert result["approvalGrantedByIntelligence"] is False
+    assert result["businessOutcome"] == "NOT_MEASURED"
