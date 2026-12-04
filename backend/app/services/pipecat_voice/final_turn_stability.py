@@ -104,6 +104,9 @@ class FinalTurnStabilityProcessor(FrameProcessor):
                 self._stops.clear()
                 self._release_task = None
                 self._continuing = False
+                controller = getattr(self._session, "offline_play_offer", None)
+                if controller is not None:
+                    controller.note_stable_release(finals, stops)
                 # Preserve the real provider frames, their order, and the
                 # canonical Pipecat stop; no invented transcript or approval.
                 for frame in (*finals, *stops):
@@ -118,6 +121,11 @@ class FinalTurnStabilityProcessor(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         async with self._lock:
+            controller = getattr(self._session, "offline_play_offer", None)
+            if controller is not None and isinstance(frame, (
+                CancelFrame, EndFrame, InterruptionFrame, ProposedUserStartedSpeakingFrame, UserStartedSpeakingFrame,
+            )):
+                controller.invalidate_final()
             if isinstance(frame, (CancelFrame, EndFrame)):
                 self._closed = True
                 self._clear()

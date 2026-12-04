@@ -1341,8 +1341,10 @@ class GravitreCognitiveLLMService(LLMService):
             return
         confirm_hold_s = confirmation_hold_seconds(self._app_settings)
         bare_yes = is_bare_confirmation(user_text)
+        offline_offer = getattr(self._voice_session(), "offline_play_offer", None)
+        handles_offline_offer = bool(bare_yes and offline_offer is not None and offline_offer.expects_confirmation)
         if confirm_hold_s > 0 and bare_yes and (
-            self._approval_read_back_here() or answers_assistant_question(user_text, history)
+            handles_offline_offer or self._approval_read_back_here() or answers_assistant_question(user_text, history)
         ):
             # voice_confirmation_hold_v1: before the brain runs (so before any
             # approval is consumed or write executed) make sure the go-ahead
@@ -1417,6 +1419,32 @@ class GravitreCognitiveLLMService(LLMService):
         # What an earlier connection's work did while the user was away, said
         # once before this answer (voice_connection_recovery).
         recovered = await self._say_recovery_line() if self._recovery_line else None
+        if handles_offline_offer:
+            from app.services.pipecat_voice.offline_play_offer import REVIEW
+            from app.services.shared_turn_preparation import TurnGuardrailBlocked, guard_spoken_turn
+
+            message = REVIEW
+            if confirm_hold_s > 0 and not carried and intent is not InterruptIntent.EXPLAIN:
+                try:
+                    await guard_spoken_turn(
+                        self._app_settings, org_id=self._org_id, user_text=user_text,
+                        system_prompt="", history=history, mode=None,
+                    )
+                    state = await load_revision_task_state(
+                        self._app_settings, org_id=self._org_id, conversation_id=self._conversation_id,
+                    )
+                    if not await self._lost_ownership():
+                        message = await offline_offer.submit_final(
+                            text=user_text, org_id=self._org_id, actor_id=self._user_id,
+                            conversation_id=self._conversation_id,
+                            has_pending_task=(not isinstance(state, dict) or bool(
+                                state.get("_unavailable") or state.get("pending_task") or state.get("pending_action")
+                            )),
+                        )
+                except TurnGuardrailBlocked:
+                    offline_offer.invalidate_final()
+            await self._speak_narration_now(message, kind=ANSWER)
+            return
         if bare_yes and not carried and intent is not InterruptIntent.EXPLAIN:
             expected = await self._approval_expectation_for_yes()
             if expected is _REREAD_APPROVAL:

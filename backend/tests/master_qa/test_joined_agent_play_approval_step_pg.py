@@ -43,7 +43,7 @@ pytestmark = requires_pg
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision,agent_handoff", [
     (decision, False) for decision in (
-        "approve", "approve_reserved", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
+        "approve", "approve_reserved", "approve_reserved_voice", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
         "cancel_before_dispatch", "cancel_write_before_dispatch",
         "revoke_before_dispatch", "cancel_during_finalize", "terminal_persistence_failure",
     )
@@ -58,7 +58,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     from app.services.tool_types import NormalizedResult
     from app.services.connector_resource_resolver import ResourceResolution
 
-    reserved = decision in {"approve_reserved", "reject_reserved_without_policy"}
+    reserved = decision in {"approve_reserved", "approve_reserved_voice", "reject_reserved_without_policy"}
     workflow_id = "22222222-2222-4222-8222-222222222222"
     # Start from the actual goal-to-canvas compiler, not a hand-written
     # workflow definition. The established approval/runtime and canonical
@@ -502,6 +502,18 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             assert pg.value("SELECT status FROM public.play_runs") == "pending"
             return
 
+        if decision == "approve_reserved_voice":
+            from tests.master_qa.offline_voice_play_acceptance import drive_finalized_offer
+            from app.services.pipecat_voice.offline_play_offer import PENDING
+
+            message = await drive_finalized_offer(
+                monkeypatch, settings=settings, submission=submission, member=member,
+                opportunity_id=opportunity_id, assess_current=assess_current,
+            )
+            assert message == PENDING
+            assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
+            assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+            assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
         first = await submit()
         result = first["canonicalPlayResult"]
         assert first["approvalGrantedByIntelligence"] is False
