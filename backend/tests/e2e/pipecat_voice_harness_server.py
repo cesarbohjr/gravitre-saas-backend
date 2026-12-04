@@ -23,6 +23,7 @@ Run from ``backend/``: ``python -m tests.e2e.pipecat_voice_harness_server --port
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 import os
 import struct
@@ -38,6 +39,8 @@ for _key, _value in {
     "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
     "SUPABASE_JWT_SECRET": "jwt-secret-test",
     "OPENAI_API_KEY": "sk-test-openai",
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
     # The guard asserts the exact reply; a slow CI runner would otherwise get
     # the deep-turn "one moment" acknowledgement spoken ahead of it.
     "VOICE_DEEP_ACK_SECONDS": "0",
@@ -150,11 +153,36 @@ class ScriptedIntelligence:
         )
 
 
+class FixtureToolEncoder:
+    """Hermetic vector boundary; exercise retrieval/cache, not model quality."""
+
+    def encode(self, texts: list[str], **_kwargs: Any) -> list[list[float]]:
+        STATE["tool_encoder_calls"] = STATE.get("tool_encoder_calls", 0) + 1
+        out = []
+        for text in texts:
+            row = [float(v) / 127.5 - 1.0 for v in hashlib.shake_256(text.encode()).digest(384)]
+            norm = math.sqrt(sum(v * v for v in row))
+            out.append([v / norm for v in row])
+        return out
+
+
+async def _fixture_moderation(_text: str, _model: str, _client: Any) -> bool:
+    return False
+
+
 def _install_fakes() -> None:
     import app.operators.agent_intelligence as agent_intelligence
     import app.routers.assistant as assistant_router
     import app.workflows.repository as repository
-    from app.services import chat_turn_cancel_service
+    from app.core import db as core_db
+    from app.rag import tool_retrieval_embedding
+    from app.services import ai_guardrails, chat_turn_cancel_service
+
+    encoder = FixtureToolEncoder()
+    core_db.shared_service_client = lambda *_args, **_kwargs: DB  # type: ignore[assignment]
+    tool_retrieval_embedding._use_local_tool_embed = lambda _settings: True  # type: ignore[assignment]
+    tool_retrieval_embedding._get_sentence_encoder = lambda _settings: encoder  # type: ignore[assignment]
+    ai_guardrails._moderation_flagged = _fixture_moderation
 
     repository.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
     assistant_router.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
