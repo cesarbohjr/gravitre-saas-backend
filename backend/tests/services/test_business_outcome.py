@@ -449,3 +449,49 @@ def test_provider_id_without_read_back_is_accepted_not_verified():
     assert section["confidence"] == "accepted_unproven"
     assert section["method"] == "provider_accepted_not_read_back"
     assert section["verified"] is False
+
+@pytest.mark.parametrize(
+    ("status", "expected_method"),
+    [
+        ("verifying", "module_a_verification_pending"),
+        ("verification_inconclusive", "module_a_verification_inconclusive"),
+    ],
+)
+def test_persisted_run_status_owns_verification_projection(status, expected_method):
+    """In-flight/inconclusive runs cannot become verified from a retained result."""
+    run = _sample_run(
+        status=status,
+        parameters={"invoke_action": "hubspot.contacts.create", "outcome_effect": "created"},
+    )
+    result = {
+        "body": "Provider returned a contact.",
+        "result_url": "/runs/r",
+        "structured": {
+            "id": "42",
+            "outcome_effect": "created",
+            "verification": {
+                "verified": True,
+                "method": "entity_get",
+                "detail": "entity_found",
+            },
+        },
+    }
+
+    def project(current_run):
+        return run_business_outcome_pipeline(
+            PipelineContext(org_id="org-1", run=current_run, execution_result=result)
+        ).to_dict()
+
+    interim = project(run)
+    assert interim["status"] == status
+    assert interim["kind"] == "other"
+    section = interim["sections"]["verification"]
+    assert section["method"] == expected_method
+    assert section["verified"] is False
+    assert section["confidence"] == "unverified"
+    assert "verified" not in interim["lifecycleStatesReached"]
+
+    completed = project({**run, "status": "completed"})
+    assert completed["kind"] == "created_record"
+    assert completed["sections"]["verification"]["confidence"] == "verified"
+    assert "verified" in completed["lifecycleStatesReached"]

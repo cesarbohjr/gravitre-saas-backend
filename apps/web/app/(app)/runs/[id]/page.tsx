@@ -52,6 +52,7 @@ import {
   collectRunSystems,
   lastCompletedStepSummary,
   runOutcomeHeadline,
+  refreshRunEvidence,
   runOutcomeProjectionKey,
 } from "@/lib/runs/run-outcome-display"
 import { TYPE } from "@/lib/design-system"
@@ -291,7 +292,12 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   )
   const approvalBatch = approvalBatchData?.batch ?? null
 
-  const { data: businessOutcomePayload } = useSWR(
+  const {
+    data: businessOutcomePayload,
+    error: businessOutcomeError,
+    isValidating: isValidatingBusinessOutcome,
+    mutate: mutateBusinessOutcome,
+  } = useSWR(
     runOutcomeProjectionKey(id, data?.run?.status),
     () => businessOutcomesApi.get(id),
     { revalidateOnFocus: false },
@@ -572,8 +578,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     <div className="flex flex-wrap items-center gap-2">
       <DataFreshness
         updatedAt={data ? Date.now() : null}
-        isRefreshing={isValidating}
-        onRefresh={() => void mutate()}
+        isRefreshing={isValidating || isValidatingBusinessOutcome}
+        onRefresh={() => void refreshRunEvidence(mutate, mutateBusinessOutcome)}
       />
       {canResumePaused && (
         <Button
@@ -731,6 +737,25 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
               ))}
             </dl>
           </section>
+
+          {businessOutcomeError && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+              <span>
+                {businessOutcome
+                  ? "Could not refresh outcome evidence. Showing the last loaded evidence."
+                  : "Could not load outcome evidence. Verification status is unavailable."}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7"
+                disabled={isValidatingBusinessOutcome}
+                onClick={() => void mutateBusinessOutcome().catch(() => undefined)}
+              >
+                Retry outcome evidence
+              </Button>
+            </div>
+          )}
 
           {businessOutcome ? (
             <div className="space-y-2">

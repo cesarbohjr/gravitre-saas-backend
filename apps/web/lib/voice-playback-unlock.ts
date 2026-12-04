@@ -39,13 +39,16 @@ export async function ensureAudioOutputRunning(
   if (!ctx) return false
   if (ctx.state === "running") return true
   if (!isResumableAudioState(ctx.state)) return false
+  let timeout: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([
       ctx.resume(),
-      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+      new Promise<void>((resolve) => { timeout = setTimeout(resolve, timeoutMs) }),
     ])
   } catch {
     /* fall through to the state check */
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout)
   }
   // Re-read through a widened type: TS narrowed `state` before the await.
   return (ctx.state as string) === "running"
@@ -67,16 +70,11 @@ export function preferPlayAndRecordAudioSession(): void {
   }
 }
 
-export async function unlockVoicePlayback(): Promise<AudioContext | null> {
-  const ctx = getSharedPlaybackContext()
-  if (!ctx) return null
-  if (isResumableAudioState(ctx.state)) {
-    try {
-      await ctx.resume()
-    } catch {
-      return ctx
-    }
-  }
+export async function unlockVoicePlayback(
+  preferredContext?: AudioContext,
+): Promise<AudioContext | null> {
+  const ctx = preferredContext ?? getSharedPlaybackContext()
+  if (!ctx || !(await ensureAudioOutputRunning(ctx))) return ctx
   // Prime output once so later Audio().play() calls are less likely to hit
   // autoplay gating after the initial user gesture.
   try {

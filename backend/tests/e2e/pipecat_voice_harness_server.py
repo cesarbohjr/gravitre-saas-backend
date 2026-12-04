@@ -23,6 +23,7 @@ Run from ``backend/``: ``python -m tests.e2e.pipecat_voice_harness_server --port
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 import os
 import struct
@@ -62,6 +63,7 @@ from pipecat.utils.time import time_now_iso8601  # noqa: E402
 
 from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent  # noqa: E402
 from tests.support.fake_supabase import FakeSupabase  # noqa: E402
+from tests.e2e.voice_sender_probe import ObservedHarnessWebSocket, VoiceSenderProbe  # noqa: E402
 
 ORG_ID = "00000000-0000-4000-8000-0000000000a1"
 USER_ID = "00000000-0000-4000-8000-0000000000c3"
@@ -109,7 +111,8 @@ class ScriptedFluxSTT(FrameProcessor):
 class ToneTTS(TTSService):
     """Synthesizes an audible 330 Hz tone, 40 ms per word."""
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, *, sender_probe: VoiceSenderProbe | None = None, **kwargs: Any) -> None:
+        self._sender_probe = sender_probe
         from pipecat.services.settings import TTSSettings
 
         super().__init__(
@@ -128,7 +131,10 @@ class ToneTTS(TTSService):
         await self.stop_ttfb_metrics()
         chunk = rate // 10 * 2
         for offset in range(0, len(pcm), chunk):
-            yield TTSAudioRawFrame(pcm[offset : offset + chunk], rate, 1, context_id=context_id)
+            audio = pcm[offset : offset + chunk]
+            if self._sender_probe is not None:
+                self._sender_probe.produced(byte_count=len(audio), sample_rate=rate)
+            yield TTSAudioRawFrame(audio, rate, 1, context_id=context_id)
 
 
 class ScriptedIntelligence:
@@ -150,11 +156,36 @@ class ScriptedIntelligence:
         )
 
 
+class FixtureToolEncoder:
+    """Hermetic vector boundary; exercise retrieval/cache, not model quality."""
+
+    def encode(self, texts: list[str], **_kwargs: Any) -> list[list[float]]:
+        STATE["tool_encoder_calls"] = STATE.get("tool_encoder_calls", 0) + 1
+        out = []
+        for text in texts:
+            row = [float(v) / 127.5 - 1.0 for v in hashlib.shake_256(text.encode()).digest(384)]
+            norm = math.sqrt(sum(v * v for v in row))
+            out.append([v / norm for v in row])
+        return out
+
+
+async def _fixture_moderation(_text: str, _model: str, _client: Any) -> bool:
+    return False
+
+
 def _install_fakes() -> None:
     import app.operators.agent_intelligence as agent_intelligence
     import app.routers.assistant as assistant_router
     import app.workflows.repository as repository
-    from app.services import chat_turn_cancel_service
+    from app.core import db as core_db
+    from app.rag import tool_retrieval_embedding
+    from app.services import ai_guardrails, chat_turn_cancel_service
+
+    encoder = FixtureToolEncoder()
+    core_db.shared_service_client = lambda *_args, **_kwargs: DB  # type: ignore[assignment]
+    tool_retrieval_embedding._use_local_tool_embed = lambda _settings: True  # type: ignore[assignment]
+    tool_retrieval_embedding._get_sentence_encoder = lambda _settings: encoder  # type: ignore[assignment]
+    ai_guardrails._moderation_flagged = _fixture_moderation
 
     repository.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
     assistant_router.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
@@ -176,6 +207,7 @@ def _seed() -> str:
 
 def build_app() -> FastAPI:
     _install_fakes()
+    sender_probe: VoiceSenderProbe | None = None
     app = FastAPI()
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -187,6 +219,7 @@ def build_app() -> FastAPI:
     async def state() -> dict[str, Any]:
         return {
             **STATE,
+            "sender_probe": sender_probe.snapshot() if sender_probe is not None else None,
             "seeded_conversation_id": STATE.get("seeded_conversation_id"),
             "conversation_messages": [
                 {k: row.get(k) for k in ("id", "conversation_id", "role", "content")}
@@ -202,20 +235,23 @@ def build_app() -> FastAPI:
         from app.services.pipecat_voice.pipeline import build_pipecat_voice_task
         from app.services.pipecat_voice.stt_factory import STT_FLUX
 
+        nonlocal sender_probe
         await websocket.accept()
+        probe = VoiceSenderProbe() if os.environ.get("VOICE_HARNESS_SENDER_PROBE") == "1" else None
+        sender_probe = probe
         # Each socket resumes its own freshly seeded conversation, so durable
         # history and persistence can be asserted per session.
         conversation_id = websocket.query_params.get("conversation_id") or _seed()
         STATE["seeded_conversation_id"] = conversation_id
         task, _meta = build_pipecat_voice_task(
-            websocket=websocket,
+            websocket=ObservedHarnessWebSocket(websocket, probe) if probe is not None else websocket,
             settings=get_settings(),
             org_id=ORG_ID,
             user_id=USER_ID,
             conversation_id=conversation_id,
             stt_service=ScriptedFluxSTT(),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
-            tts_service=ToneTTS(sample_rate=24000),
+            tts_service=ToneTTS(sample_rate=24000, sender_probe=probe),
         )
         await PipelineRunner(handle_sigint=False).run(task)
 

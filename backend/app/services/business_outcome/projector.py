@@ -22,6 +22,7 @@ from app.services.business_outcome.models import (
     VerificationSection,
 )
 from app.services.execution_outcome import OUTCOME_SCHEMA_VERSION
+from app.workflows.constants import RUN_STATUS_VERIFICATION_INCONCLUSIVE, RUN_STATUS_VERIFYING
 
 
 def project_business_outcome(
@@ -172,8 +173,13 @@ def _infer_kind(
     params: dict[str, Any],
     er: dict[str, Any],
 ) -> BusinessOutcomeKind:
-    if str(status).lower() in {"failed", "error", "cancelled"}:
+    normalized_status = status.strip().lower()
+    if normalized_status in {"failed", "error", "cancelled"}:
         return "failed_action"
+    if normalized_status in {RUN_STATUS_VERIFYING, RUN_STATUS_VERIFICATION_INCONCLUSIVE}:
+        # The persisted transition owns the result; an interim provider response
+        # (or earlier read-back in a snapshot) cannot assert a verified effect.
+        return "other"
     if str(status).lower() == "flagged_for_review":
         # Not a successful create — honesty state, not a net-new verified record.
         return "other"
@@ -279,7 +285,20 @@ def _verification(
     invoke_action: str | None = None,
     params: dict[str, Any] | None = None,
 ) -> VerificationSection | None:
-    if str(status).lower() in {"failed", "error", "cancelled"}:
+    normalized_status = status.strip().lower()
+    if normalized_status == RUN_STATUS_VERIFYING:
+        return VerificationSection(
+            verified=False,
+            method="module_a_verification_pending",
+            detail="Source-of-record verification is still in progress.",
+        )
+    if normalized_status == RUN_STATUS_VERIFICATION_INCONCLUSIVE:
+        return VerificationSection(
+            verified=False,
+            method="module_a_verification_inconclusive",
+            detail="The run ended without confirming the outcome in the source system.",
+        )
+    if normalized_status in {"failed", "error", "cancelled"}:
         return VerificationSection(
             verified=False,
             method="module_a_terminal_status",

@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+
+import pytest
+from starlette.websockets import WebSocket
+
+from tests.e2e.voice_sender_probe import ObservedHarnessWebSocket, VoiceSenderProbe
+
+
+def audio(*, reply_id: int, frames: int = 240) -> str:
+    return json.dumps({"type": "audio", "reply_id": reply_id, "sample_rate": 24000,
+                       "num_channels": 1, "pcm16_b64": base64.b64encode(b"ab" * frames).decode()})
+
+
+@pytest.mark.asyncio
+async def test_probe_brackets_actual_asgi_send_and_excludes_document_data() -> None:
+    now = 40.0
+    started = asyncio.Event()
+    release = asyncio.Event()
+    wire = []
+    frame = audio(reply_id=7)
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    async def send(message):
+        wire.append(message)
+        if message.get("text") == frame:
+            started.set()
+            await release.wait()
+
+    scope = {"type": "websocket", "path": "/", "headers": [], "query_string": b""}
+    socket = WebSocket(scope, receive, send)
+    await socket.accept()
+    probe = VoiceSenderProbe(clock=lambda: now)
+    wrapped = ObservedHarnessWebSocket(socket, probe)
+    probe.produced(byte_count=4800, sample_rate=24000)
+    now += 0.025
+    pending = asyncio.create_task(wrapped.send_text(frame))
+    await started.wait()
+    await wrapped.send_text('{"type":"transcript","text":"do not retain"}')
+    assert wrapped.client_state == socket.client_state
+    now += 0.080
+    release.set()
+    await pending
+    events = probe.snapshot()["events"]
+    assert events == [
+        {"event": "source_pcm_ready", "at_ms": pytest.approx(0), "pcm_frames": 2400, "sample_rate": 24000},
+        {"event": "asgi_audio_send_started", "at_ms": pytest.approx(25), "reply_id": 7, "send_id": 0,
+         "pcm_frames": 240, "sample_rate": 24000},
+        {"event": "asgi_audio_send_returned", "at_ms": pytest.approx(105), "send_id": 0},
+    ]
+    assert wire[1]["text"] == frame
+    assert wire[2]["text"] == '{"type":"transcript","text":"do not retain"}'
+    assert "pcm16_b64" not in repr(events) and "do not retain" not in repr(events)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_send_is_not_counted_as_asgi_return_and_trace_is_bounded() -> None:
+    class Unavailable:
+        async def send_text(self, data: str) -> None:
+            raise asyncio.CancelledError
+
+    probe = VoiceSenderProbe(limit=2)
+    with pytest.raises(asyncio.CancelledError):
+        await ObservedHarnessWebSocket(Unavailable(), probe).send_text(audio(reply_id=3, frames=1))
+    probe.produced(byte_count=42, sample_rate=24000)
+    snapshot = probe.snapshot()
+    assert snapshot["truncated"] and snapshot["entry_count"] == 3
+    assert [row["event"] for row in snapshot["events"]] == ["asgi_audio_send_started", "asgi_audio_send_aborted"]
+    assert snapshot["events"][0]["pcm_frames"] == 1
+
+
+@pytest.mark.asyncio
+async def test_sdk_serializer_preserves_reply_id_on_observed_transport() -> None:
+    from pipecat.frames.frames import OutputAudioRawFrame
+    from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
+
+    from app.services.pipecat_voice.json_audio_serializer import GravitreJsonAudioSerializer, reply_audio_mark
+
+    messages = []
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    async def send(message):
+        messages.append(message)
+
+    socket = WebSocket({"type": "websocket", "path": "/", "headers": [], "query_string": b""}, receive, send)
+    await socket.accept()
+    probe = VoiceSenderProbe()
+    wrapped = ObservedHarnessWebSocket(socket, probe)
+    transport = FastAPIWebsocketTransport(websocket=wrapped, params=FastAPIWebsocketParams(
+        audio_out_enabled=True, audio_out_10ms_chunks=1, serializer=GravitreJsonAudioSerializer(),
+    ))
+    output = transport.output()
+    await output.send_message(reply_audio_mark(19))
+    probe.produced(byte_count=4800, sample_rate=24000)
+    assert await output._write_frame(OutputAudioRawFrame(audio=b"ab" * 240, sample_rate=24000, num_channels=1))
+    wire = json.loads(messages[-1]["text"])
+    assert wire["reply_id"] == 19
+    assert base64.b64decode(wire["pcm16_b64"]) == b"ab" * 240
+    source, start, end = probe.snapshot()["events"]
+    assert source["pcm_frames"] == 2400
+    assert (start["pcm_frames"], start["reply_id"]) == (240, 19)
+    assert start["send_id"] == end["send_id"]
+    assert source["at_ms"] <= start["at_ms"] <= end["at_ms"]

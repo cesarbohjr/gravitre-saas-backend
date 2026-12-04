@@ -20,6 +20,14 @@ export function runOutcomeProjectionKey(runId: string, observedStatus?: string |
     : null
 }
 
+/** Refresh recorded execution state and its independent outcome, even if status did not change. */
+export function refreshRunEvidence(
+  refreshRun: () => Promise<unknown>,
+  refreshOutcome: () => Promise<unknown>,
+) {
+  return Promise.allSettled([refreshRun(), refreshOutcome()])
+}
+
 function trimText(value: unknown): string | null {
   if (typeof value !== "string") return null
   const next = value.trim()

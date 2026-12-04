@@ -355,6 +355,7 @@ export function useVoiceDuplexSession(options: Options) {
   const orchestrationRef = useRef<"http" | "pipecat">("http")
   // Pipecat reply playback (AudioWorklet player, or the buffer-source fallback).
   const pcmPlayerRef = useRef<VoicePcmPlayer | null>(null)
+  const pcmPlaybackEpochRef = useRef(0)
   const pcmBlockedQueueRef = useRef<Array<{ pcm: Int16Array; sampleRate: number }>>([])
   // One decoder per reply stream, so a sample split across two messages survives.
   const pcmDecoderRef = useRef(createPcm16StreamDecoder())
@@ -565,6 +566,7 @@ export function useVoiceDuplexSession(options: Options) {
   }, [clearAudioReplyWatchdog, emitOutputDiagnostic])
 
   const stopPcmPlayback = useCallback(() => {
+    pcmPlaybackEpochRef.current += 1
     // Short fade-out in the player rather than a hard stop: cutting a waveform
     // mid-cycle is itself a click.
     pcmPlayerRef.current?.flush()
@@ -808,10 +810,7 @@ export function useVoiceDuplexSession(options: Options) {
     const generation = playbackGenerationRef.current
 
     await unlockVoicePlayback()
-    if (generation !== playbackGenerationRef.current) {
-      playingRef.current = false
-      return
-    }
+    if (generation !== playbackGenerationRef.current) return
 
     // A prepared element avoids a decode/startup gap at segment boundaries.
     const standbyMatches = standbyBlobRef.current === next
@@ -826,37 +825,32 @@ export function useVoiceDuplexSession(options: Options) {
       clearStandbyAudio()
     }
 
-    if (!audioElRef.current) {
-      const el = new Audio()
-      el.onended = () => {
-        if (generation !== playbackGenerationRef.current) return
-        playingRef.current = false
-        if (playingUrlRef.current) URL.revokeObjectURL(playingUrlRef.current)
-        playingUrlRef.current = null
-        audioElRef.current = null
-        playbackWiredRef.current = false
-        void playNext()
-      }
-      el.onerror = () => {
-        playingRef.current = false
-        optsRef.current.onError?.("Audio playback failed during voice reply")
-        void playNext()
-      }
-      audioElRef.current = el
-    }
-    const el = audioElRef.current
-    // Rebind callbacks on a promoted standby player too.
-    el.onended = () => {
-      if (generation !== playbackGenerationRef.current) return
+    const el = audioElRef.current ?? new Audio()
+    audioElRef.current = el
+    const url = playingUrlRef.current || URL.createObjectURL(next)
+    playingUrlRef.current = url
+    const ownsPlayback = () =>
+      generation === playbackGenerationRef.current &&
+      audioElRef.current === el && playingUrlRef.current === url
+    const release = () => {
       playingRef.current = false
-      if (playingUrlRef.current) URL.revokeObjectURL(playingUrlRef.current)
+      URL.revokeObjectURL(url)
       playingUrlRef.current = null
       audioElRef.current = null
       playbackWiredRef.current = false
+    }
+    // Rebind callbacks on a promoted standby player too.
+    el.onended = () => {
+      if (!ownsPlayback()) return
+      release()
       void playNext()
     }
-    const url = playingUrlRef.current || URL.createObjectURL(next)
-    playingUrlRef.current = url
+    el.onerror = () => {
+      if (!ownsPlayback()) return
+      release()
+      optsRef.current.onError?.("Audio playback failed during voice reply")
+      void playNext()
+    }
     if (analyserRef.current && !playbackWiredRef.current) {
       try {
         analyserRef.current.connectElement(el)
@@ -868,7 +862,7 @@ export function useVoiceDuplexSession(options: Options) {
     if (el.src !== url && !el.src.endsWith(url)) el.src = url
     try {
       await el.play()
-      if (generation !== playbackGenerationRef.current) return
+      if (!ownsPlayback()) return
       preloadNextAudio()
       if (!browserAudioPlaybackStartedRef.current) {
         emitOutputDiagnostic("playback_started")
@@ -876,9 +870,8 @@ export function useVoiceDuplexSession(options: Options) {
       browserAudioPlaybackStartedRef.current = true
       setLatency((prev) => ({ ...prev, browser_audio_playback_started: true }))
     } catch (err) {
-      playingRef.current = false
-      URL.revokeObjectURL(url)
-      playingUrlRef.current = null
+      if (!ownsPlayback()) return
+      release()
       const blocked =
         err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "AbortError")
       if (blocked) {
@@ -903,24 +896,31 @@ export function useVoiceDuplexSession(options: Options) {
   /** Fresh user gesture (tap "Enable sound" / mic) — retry the held-back reply. */
   const resumeBlockedPlayback = useCallback(async () => {
     if (!playbackBlockedRef.current) return
-    const unlocked = await unlockVoicePlayback()
     const ctx = audioCtxRef.current
-    if (ctx && isResumableAudioState(ctx.state)) {
-      await ensureAudioOutputRunning(ctx)
+    const generation = playbackGenerationRef.current
+    const pcmEpoch = pcmPlaybackEpochRef.current
+    const unlocked = await unlockVoicePlayback(ctx ?? undefined)
+    // A prior reply or context may have been canceled while resume was pending.
+    if (!playbackBlockedRef.current || audioCtxRef.current !== ctx ||
+        playbackGenerationRef.current !== generation || pcmPlaybackEpochRef.current !== pcmEpoch) return
+    if (ctx && ctx.state !== "running") {
+      setPlaybackBlocked(true)
+      return
     }
-    const outputRunning = !ctx || ctx.state === "running" || unlocked?.state === "running"
-    if (!outputRunning) {
+    // A missing WebAudio context still allows the legacy HTMLAudio path.
+    if (!ctx && unlocked && unlocked.state !== "running" && pcmBlockedQueueRef.current.length) {
       setPlaybackBlocked(true)
       return
     }
     playbackBlockedRef.current = false
     outputFailureNotifiedRef.current = false
     setPlaybackBlocked(false)
-    emitOutputDiagnostic("playback_recovered")
     const queuedPcm = pcmBlockedQueueRef.current.splice(0)
     for (const chunk of queuedPcm) {
       enqueuePcm(chunk.pcm, chunk.sampleRate)
     }
+    if (playbackBlockedRef.current) return
+    emitOutputDiagnostic("playback_recovered")
     void playNext()
   }, [emitOutputDiagnostic, enqueuePcm, playNext])
   const resumeBlockedPlaybackRef = useRef(resumeBlockedPlayback)
