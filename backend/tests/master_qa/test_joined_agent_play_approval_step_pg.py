@@ -45,7 +45,7 @@ pytestmark = requires_pg
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision,agent_handoff", [
     (decision, False) for decision in (
-        "approve", "approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "pin_reserved_pcm_play", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
+        "approve", "approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "pin_reserved_pcm_play", "consume_reserved_pcm_play", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
         "cancel_before_dispatch", "cancel_write_before_dispatch",
         "revoke_before_dispatch", "cancel_during_finalize", "terminal_persistence_failure",
     )
@@ -60,7 +60,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     from app.services.tool_types import NormalizedResult
     from app.services.connector_resource_resolver import ResourceResolution
 
-    reserved = decision in {"approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "pin_reserved_pcm_play", "reject_reserved_without_policy"}
+    reserved = decision in {"approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "pin_reserved_pcm_play", "consume_reserved_pcm_play", "reject_reserved_without_policy"}
     workflow_id = "22222222-2222-4222-8222-222222222222"
     # Start from the actual goal-to-canvas compiler, not a hand-written
     # workflow definition. The established approval/runtime and canonical
@@ -89,8 +89,9 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     definition = compiled.workflow_definition
     revoked_before_dispatch = decision == "revoke_before_dispatch"
     cancel_write_before_dispatch = decision == "cancel_write_before_dispatch"
-    voice_joined = decision in {"approve_reserved_pcm_play", "pin_reserved_pcm_play"}
-    voice_lineage = decision == "pin_reserved_pcm_play"
+    voice_joined = decision in {"approve_reserved_pcm_play", "pin_reserved_pcm_play", "consume_reserved_pcm_play"}
+    voice_consume = decision == "consume_reserved_pcm_play"
+    voice_lineage = decision == "pin_reserved_pcm_play" or voice_consume
     reviewer_id = "66666666-6666-4666-8666-666666666666" if voice_joined else "44444444-4444-4444-8444-444444444444"
     approve_write = decision == "approve_write" or voice_joined
     governed_write = revoked_before_dispatch or cancel_write_before_dispatch or approve_write
@@ -131,7 +132,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             "id": reserved_env, "org_id": ORG, "name": "synthetic", "is_active": True,
         }).execute()
     captured_write = set()
-    if approve_write and agent_handoff:
+    if (approve_write and agent_handoff) or voice_consume:
         # Observe the real step-scoped key. No execution or authorization
         # is replaced, and no key is reconstructed from an entity ID.
         from app.services import write_invoke_idempotency as write_ids
@@ -204,6 +205,9 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         voice_choice = await plan_original_decision(pg, monkeypatch, ORG, existing_environment_id=reserved_env)
         pg.psql((MIGRATIONS / "20261203005517_nexus_durable_core_handoff.sql").read_text())
         install_nexus_joined_evidence_schema(pg)
+        if voice_consume:
+            from tests.master_qa.nexus_recorder_owner_proof import FIXTURE as RECORDER_OWNER_FIXTURE
+            pg.psql(RECORDER_OWNER_FIXTURE.read_text())
     _disable_optional_delivery(monkeypatch)
     pg.psql("ALTER TABLE public.audit_logs ALTER COLUMN id SET DEFAULT gen_random_uuid();"
             "ALTER TABLE public.audit_events ALTER COLUMN id SET DEFAULT gen_random_uuid();")
@@ -630,10 +634,10 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                     client, replace(voice_choice, environment_id=str(uuid4())), **target,
                 ) == "unobserved"
                 assert pg.value("SELECT count(*) FROM public.nexus_step_consent_pins") == "0"
-                ledger = "SELECT jsonb_agg(to_jsonb(s) ORDER BY strategy_key)::text FROM public.nexus_scoped_llm_state s"
-                scoped_state = pg.value(ledger)
+                scoped_state_query = "SELECT jsonb_agg(to_jsonb(s) ORDER BY strategy_key)::text FROM public.nexus_scoped_llm_state s"
+                scoped_state = pg.value(scoped_state_query)
                 assert scoped_state
-                grant, _ = seed_exact_consent(pg, voice_choice, target)
+                grant, voice_expiry = seed_exact_consent(pg, voice_choice, target)
                 assert register_consented_step_decision(client, voice_choice, **target) == "pinned"
                 reopened = PgRepositoryClient(pg)
                 assert register_consented_step_decision(reopened, voice_choice, **target) == "duplicate"
@@ -654,10 +658,10 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                 assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "0"
                 assert pg.value("SELECT count(*) FROM public.core_governed_decision_links") == "0"
                 assert pg.value("SELECT status FROM public.workflow_steps") == "pending"
-                assert pg.value(ledger) == scoped_state
+                assert pg.value(scoped_state_query) == scoped_state
                 assert settings.nexus_durable_core_handoff_enabled is settings.domain_adaptive_learning_enabled is False
                 lineage_evidence = os.getenv("GRAVITRE_JOINED_VOICE_LINEAGE_EVIDENCE")
-                if lineage_evidence:
+                if lineage_evidence and not voice_consume:
                     Path(lineage_evidence).write_text(json.dumps({
                         "schema": "gravitre.voice-preapproval-lineage.v1",
                         "sourceSha": os.environ["GRAVITRE_JOINED_SOURCE_SHA"],
@@ -668,8 +672,9 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                         "freshClientReplay": "duplicate", "approvalVotes": 0, "writeReceipts": 0,
                         "plannerStateChanged": False, "productionLearningEnabled": False,
                     }, sort_keys=True) + "\n", encoding="utf-8")
-                return
-            output = os.getenv("GRAVITRE_PLAY_PCM_EVIDENCE")
+                if not voice_consume:
+                    return
+            output = None if voice_consume else os.getenv("GRAVITRE_PLAY_PCM_EVIDENCE")
             from fastapi import FastAPI
             from httpx import ASGITransport, AsyncClient
             from app.auth import dependencies as voice_auth_deps
@@ -1261,11 +1266,12 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             {"connector_id": "local-conn", "id": step["verification"]["resource_id"]},
         )
         assert independently_observed.success and receiver.writes == 1
-        for migration in ("20261203003900_nexus_exact_scope_state_reader.sql",
-                          "20261203005517_nexus_durable_core_handoff.sql"):
-            pg.psql((MIGRATIONS / migration).read_text())
-        install_nexus_joined_evidence_schema(pg)
-        prove_direct_voice_outcome_cannot_learn(pg, org_id=ORG, environment_id=reserved_env, run_id=run_id)
+        if not voice_consume:
+            for migration in ("20261203003900_nexus_exact_scope_state_reader.sql",
+                              "20261203005517_nexus_durable_core_handoff.sql"):
+                pg.psql((MIGRATIONS / migration).read_text())
+            install_nexus_joined_evidence_schema(pg)
+            prove_direct_voice_outcome_cannot_learn(pg, org_id=ORG, environment_id=reserved_env, run_id=run_id)
 
         with monkeypatch.context() as final_projection:
             final_projection.setattr(voice_outcomes, "get_supabase_client", lambda _: client)
@@ -1360,7 +1366,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                 "(event_id,org_id,run_id,status,verified_write) "
                 f"VALUES ({int(event['id'])},'{ORG}','{run_id}','{terminal}',"
                 f"{str(verified_write).lower()}) ON CONFLICT (event_id) DO NOTHING")
-    if approve_write and agent_handoff:
+    if (approve_write and agent_handoff) or voice_consume:
         from tests.master_qa.core_nexus_receipt_proof import prove_core_receipt_to_scoped_planner
 
         # New independent read, not the provider dispatch response or an in-memory proof flag.
@@ -1368,7 +1374,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                                     {"connector_id": "local-conn", "id": "1"})
         await prove_core_receipt_to_scoped_planner(
             pg, monkeypatch, org=ORG, run_id=run_id, captured=captured_write, observed_contact=observed.data,
-            original=original_decision, grant_id=grant_id, grant_expiry=expires_at,
+            original=voice_choice if voice_consume else original_decision,
+            grant_id=grant if voice_consume else grant_id, grant_expiry=voice_expiry if voice_consume else expires_at,
             source_origin=receiver.origin, source_capability="joined-agent-cap",
         )
         assert receiver.writes == 1
@@ -1438,7 +1445,21 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     assert pg.value(
         f"SELECT count(*) FROM public.domain_event_outbox "
         f"WHERE aggregate_id='{run_id}' AND status='delivered'") == "1"
-    if voice_joined:
+    if voice_consume:
+        assert settings.nexus_durable_core_handoff_enabled is settings.domain_adaptive_learning_enabled is False
+        output = os.getenv("GRAVITRE_JOINED_MEASURED_VOICE_EVIDENCE")
+        if output:
+            Path(output).write_text(json.dumps({
+                "schema": "gravitre.voice-measured-lineage.v1",
+                "sourceSha": os.environ["GRAVITRE_JOINED_SOURCE_SHA"],
+                "entry": "signed_pcm_websocket", "providerMode": "synthetic",
+                "runId": run_id, "decisionId": voice_choice.decision_id,
+                "freshLineageProcesses": True, "separateApprovalVotes": 1,
+                "externalFixtureEffects": 1, "independentReadback": True,
+                "independentFixtureMeasurementAdmitted": True, "outboxDeliveryDeduplicated": True,
+                "productionLearningEnabled": False,
+            }, sort_keys=True) + "\n", encoding="utf-8")
+    if voice_joined and not voice_consume:
         final_output = os.getenv("GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE")
         if final_output:
             Path(final_output).write_text(json.dumps({
