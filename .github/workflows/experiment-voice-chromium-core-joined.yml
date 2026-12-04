@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 17ea2db68cf45120f8cdcd0da92eda96b2bde48f
+  TESTED_SHA: eca16d8bf52401305ce5e409dbeb612ca8295cb4
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "b72ba941dc822dae994808df7b92db23d31bf370"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "2ecb6f46de1fc709a49bc90980c393076768bdb3"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -150,6 +150,7 @@ jobs:
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/voice-chromium-joined"
+          export GRAVITRE_JOINED_PCM_PLAY_CHROMIUM=1 GRAVITRE_PLAY_PCM_EVIDENCE="$evidence/voice-play-pending.json"
           export GRAVITRE_JOINED_WEB_EVIDENCE="$evidence/governed-play-dto.json" GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA"
           (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_nexus_verified_learning_decision_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml="$evidence/nexus.xml")
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_cross_source_opportunities.py --junitxml="$evidence/shared-handoff.xml")
@@ -158,10 +159,23 @@ jobs:
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_offline_voice_play_boundary.py --junitxml="$evidence/voice-final-boundary.xml")
           (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/front-receipts.xml" __tests__/gravitre/run-approval-receipt.test.ts __tests__/gravitre/run-compensation-context.test.ts __tests__/gravitre/run-governed-actions.test.ts)
           cd "$evidence"
-          sha256sum source-and-tree.txt core.xml voice-signed-pcm.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml play-restart.xml voice-final-boundary.xml > evidence.sha256
+          sha256sum source-and-tree.txt core.xml voice-play-pending.json joined-play-render-markers.json voice-signed-pcm.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml play-restart.xml voice-final-boundary.xml > evidence.sha256
           python - <<'PYJOINED'
           import json, os, xml.etree.ElementTree as E
           from pathlib import Path
+          voice_play = json.loads(Path("voice-play-pending.json").read_bytes())
+          original_voice = json.loads(Path("voice-front-dto.json").read_bytes())
+          assert voice_play == {
+              "schema": "gravitre.voice-play-pending.v1", "sourceSha": os.environ["TESTED_SHA"],
+              "voiceIngress": "chromium_pcm", "providerMode": "synthetic", "voiceAuth": original_voice["voiceAuth"],
+              "status": "pending_approval", "approvalVotes": 0, "pendingSteps": 1, "pendingRuns": 1,
+              "playReservations": 1, "businessOutcome": "NOT_MEASURED", "exactEnvironmentConfirmed": True,
+          }
+          vpcm = json.loads(Path("joined-play-render-markers.json").read_bytes())
+          assert vpcm["sourceSha"] == os.environ["TESTED_SHA"] and vpcm["clippedUnfinalizedTurns"] == 1
+          assert [stage["wireReplyId"] for stage in vpcm["stages"]] == [1, 2, 3]
+          assert vpcm["stages"][1]["lastFrame"] < vpcm["clippedInputFrame"] < vpcm["stages"][2]["ingressFrame"]
+          assert any("approve_reserved_pcm_play-False" in row.get("name", "") for row in E.parse("nexus.xml").iter("testcase"))
           proof = json.loads(Path("governed-play-dto.json").read_bytes())
           assert proof["source_sha"] == os.environ["TESTED_SHA"]
           assert proof["planner_attribution"] == {
@@ -173,7 +187,7 @@ jobs:
           }
           assert proof["pending"]["id"] == proof["completed"]["id"]
           assert proof["completed"]["status"] == "completed"
-          for filename, expected in (("nexus.xml",22),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21),("play-restart.xml",14),("voice-final-boundary.xml",26)):
+          for filename, expected in (("nexus.xml",23),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21),("play-restart.xml",14),("voice-final-boundary.xml",26)):
               rows = list(E.parse(filename).iter("testcase"))
               assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == expected
               assert all(r.find(k) is None for r in rows for k in ("skipped","failure","error"))
