@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 111d70e9633aaf7b3d0a5d1c40d53b859b99ed48
+  TESTED_SHA: 77cfbed2627596198789b7a24bc61a820847ef77
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "2ca37235af81aa3c39dd5c85cee5d0aadd76c6ec"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "4467892f179c34cc7eabf4f6105db92b9865a169"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -109,6 +109,19 @@ jobs:
           npm ci --ignore-scripts
           pnpm --dir apps/web install --frozen-lockfile --ignore-scripts
           echo dependencies-ready >> "$evidence/stages.txt"
+      - name: Verify canonical Core and Front contracts on the integrated source
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_dec019_terminal_writer_mirror_contract.py tests/master_qa/test_p2701_release_identity_contract.py tests/services/test_nexus_outcome_provenance.py --junitxml="$evidence/integrated-core-nexus.xml")
+          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/integrated-front-topology.xml" __tests__/lib/production-topology.audit.test.ts)
+          (cd "$evidence" && sha256sum integrated-core-nexus.xml integrated-front-topology.xml >> evidence.sha256)
+          python - "$evidence/integrated-core-nexus.xml" "$evidence/integrated-front-topology.xml" <<'PYINTEGRATED'
+          import sys, xml.etree.ElementTree as E
+          for path in sys.argv[1:]:
+              rows = list(E.parse(path).iter("testcase"))
+              assert rows and all(r.find(k) is None for r in rows for k in ("skipped", "failure", "error"))
+          PYINTEGRATED
       - name: Verify blinded holdout scoring and uncertainty
         run: |
           set -euo pipefail
