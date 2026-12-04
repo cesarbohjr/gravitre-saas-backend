@@ -484,7 +484,27 @@ test("provider-free PCM keeps read-back approval scoped to the latest revision",
   const state = async () => (await request.get(server + "/harness/state")).json()
   try {
     await page.addInitScript(() => {
-      const Audio = window.AudioContext
+      const Audio = window.AudioContext, Socket = window.WebSocket
+      const wire = { text: "", messages: 0 }
+      ;(window as any).__approvalWire = wire
+      // The browser UI suppresses some control narration in its text view.
+      // Read the genuine Voice socket event without substituting for audio.
+      window.WebSocket = class extends Socket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols ?? [])
+          if (!String(url).includes("/api/voice/pipecat/ws")) return
+          this.addEventListener("message", ({ data }) => {
+            if (typeof data !== "string") return
+            try {
+              const event = JSON.parse(data)
+              if (event.type === "assistant_text" && typeof event.delta === "string") {
+                wire.text = (wire.text + event.delta).slice(-32768)
+                wire.messages++
+              }
+            } catch { /* ignore non-protocol payloads */ }
+          })
+        }
+      }
       let input: AudioContext | undefined
       let stream: MediaStreamAudioDestinationNode | undefined
       navigator.mediaDevices.getUserMedia = async constraints => {
@@ -518,10 +538,11 @@ test("provider-free PCM keeps read-back approval scoped to the latest revision",
     await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
     const burst = () => page.evaluate(() => (window as any).__approvalBurst())
     const audible = () => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0)
+    const wireText = () => page.evaluate(() => (window as any).__approvalWire.text as string)
     for (const [i, recipient] of ["old@example.test", "current@example.test"].entries()) {
       const before = await audible()
       await burst()
-      await expect(h).toHaveAttribute("data-assistant-text", new RegExp(recipient.replace(".", "\\.")), { timeout: 20_000 })
+      await expect.poll(wireText, { timeout: 20_000 }).toContain(recipient)
       await expect.poll(audible).toBeGreaterThan(before)
       await expect(h).toHaveAttribute("data-presence", "listening", { timeout: 20_000 })
       const step = await state()
@@ -530,7 +551,7 @@ test("provider-free PCM keeps read-back approval scoped to the latest revision",
     }
     const before = await audible()
     await burst()
-    await expect(h).toHaveAttribute("data-assistant-text", /No write was made/, { timeout: 20_000 })
+    await expect.poll(wireText, { timeout: 20_000 }).toContain("No write was made")
     await expect.poll(audible).toBeGreaterThan(before)
     const observed = await state()
     expect(observed.approval_pcm_turns).toBe(3)
@@ -546,6 +567,18 @@ test("provider-free PCM keeps read-back approval scoped to the latest revision",
       readBacksBeforeHandoff: 2, currentRevisionHandoffs: observed.approval_handoffs.length,
       coreWriteExercised: false,
     }, null, 2))
+  } catch (error) {
+    const snapshot = await state().catch(() => ({}))
+    const client = await page.evaluate(() => ({
+      wireMessages: (window as any).__approvalWire?.messages ?? 0,
+      audibleBlocks: window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0,
+    })).catch(() => ({}))
+    await writeFile(info.outputPath("pcm-approval-browser.json"), JSON.stringify({
+      sourceSha: process.env.GITHUB_SHA, providerMode: "synthetic", coreWriteExercised: false,
+      pcmTurns: snapshot.approval_pcm_turns, handoffs: snapshot.approval_handoffs?.length,
+      client, error: String(error).slice(0, 800),
+    }, null, 2))
+    throw error
   } finally {
     await context.close()
   }
