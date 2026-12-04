@@ -5,8 +5,8 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 0d85d1953f9bda0c252ee644e24420da6da85dd8
-  TESTED_TREE: 3ead2fa77eba7406ccafb3da1b69e95ab1be1f5b
+  TESTED_SHA: ff1e70353d955f1f215065a6428535863f85ca0a
+  TESTED_TREE: de229b39a3016d7eb2b2375cd250cde1a0a453db
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -70,7 +70,7 @@ jobs:
           python - <<'PYXML'
           import xml.etree.ElementTree as E
           c=list(E.parse("nexus.xml").iter("testcase"))
-          assert len(c)==len({(x.get("classname"),x.get("name")) for x in c})==17
+          assert len(c)==len({(x.get("classname"),x.get("name")) for x in c})==18
           assert not any(x.find(k) is not None for x in c for k in ("failure","error","skipped"))
           PYXML
       - uses: actions/upload-artifact@v4
