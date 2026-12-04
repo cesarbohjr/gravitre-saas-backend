@@ -25,6 +25,7 @@ from app.services.pipecat_voice.voice_audio_origin import USER_MIC
 PENDING = "I submitted the Play for separate approval. It hasn't run."
 UNRESOLVED = "I can't confirm the Play submission. I won't retry it automatically."
 REVIEW = "I didn't submit the Play. Review the offer before confirming again."
+READBACK_TTL_SECONDS = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,16 +45,18 @@ class _HardFinal:
 
 class OfflineVoicePlayOffer:
     def __init__(self, *, settings: Any, session: Any, submission: OfflinePlaySubmission,
-                 opportunity_id: str, readback: str, environment_name: str,
+                 opportunity_id: str, readback: str, expected_reply_id: int, environment_name: str,
                  resolve_member: Callable[[], tuple[dict[str, Any], str, str] | None],
                  assess_current: CurrentOpportunityAssessment,
                  agent_job_id: str | None = None, clock: Callable[[], float] = time.monotonic):
         require_offline(settings, environment_name)
-        if not opportunity_id or not readback.strip():
-            raise ValueError("server offer must have an opportunity and a readback")
+        if (not opportunity_id or not readback.strip()
+                or type(expected_reply_id) is not int or expected_reply_id <= 0):
+            raise ValueError("server offer must have an opportunity and a specific reply")
         self._settings, self._session, self._submission = settings, session, submission
         self._opportunity_id, self._readback, self._env = opportunity_id, readback, environment_name
         self._resolve_member, self._assess = resolve_member, assess_current
+        self._expected_reply_id = expected_reply_id
         self._agent_job_id, self._clock = agent_job_id, clock
         self._presented: _Presented | None = None
         self._final: _HardFinal | None = None
@@ -68,13 +71,16 @@ class OfflineVoicePlayOffer:
         """Pin the server-rendered reply revision, not client playback telemetry."""
         s = self._session
         record = s.recovery_record
-        if (self._retired or self._presented is not None or record is None
-                or record.reply_id != s.reply_id or record.text != self._readback
+        now = self._clock()
+        if (s.offline_play_offer is not self or self._retired or self._presented is not None or record is None
+                or record.reply_id != self._expected_reply_id or record.reply_id != s.reply_id
+                or record.text != self._readback
+                or not 0 <= now - record.completed_at < READBACK_TTL_SECONDS
                 or not s.client_connected or s.superseded or s.user_speaking
                 or s.pending_approval is not None or s.reply_audio_suppressed(record.reply_id)):
             return False
         self._presented = _Presented(record.reply_id, s.connection_token,
-                                     s.user_turn_starts, self._clock() + 30)
+                                     s.user_turn_starts, record.completed_at + READBACK_TTL_SECONDS)
         return True
 
     def invalidate_final(self) -> None:
@@ -103,7 +109,7 @@ class OfflineVoicePlayOffer:
         s, p, f = self._session, self._presented, self._final
         scope = self._submission
         return (
-            not self._retired and p is not None and f is not None
+            s.offline_play_offer is self and not self._retired and p is not None and f is not None
             and not has_pending_task and s.pending_approval is None and not s.user_speaking
             and s.origin == USER_MIC
             and s.client_connected and not s.superseded and p.connection == s.connection_token

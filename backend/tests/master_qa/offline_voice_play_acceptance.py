@@ -26,7 +26,7 @@ async def drive_finalized_offer(monkeypatch, *, settings, submission, member,
     session.remember_completed_reply(3, READBACK)
     session.offline_play_offer = controller = OfflineVoicePlayOffer(
         settings=settings, session=session, submission=submission, environment_name="synthetic",
-        opportunity_id=opportunity_id, readback=READBACK, resolve_member=lambda: (
+        opportunity_id=opportunity_id, readback=READBACK, expected_reply_id=3, resolve_member=lambda: (
             None if case == "membership_revoked" else member
         ),
         assess_current=assess_current,
