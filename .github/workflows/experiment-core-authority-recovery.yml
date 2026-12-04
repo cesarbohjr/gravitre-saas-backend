@@ -1,12 +1,12 @@
-name: Isolated Core and Front shared proof
+name: Isolated Voice, Core and Front recovery proof
 on:
   push:
     branches: [experiment/core-authority-recovery-hosted-20261203]
 permissions:
   contents: read
 env:
-  TESTED_SHA: 7b1113140cd98732ffff6602b2d94acda75d785b
-  TESTED_TREE: 1727e9a21fc55ccb4a253f4136136091fb96c18a
+  TESTED_SHA: 34d8ee15004a675f58732be41699c3b0583009c5
+  TESTED_TREE: 6f431773a66a32f4aa3ee400ad1258acc0b130ba
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -75,21 +75,24 @@ jobs:
             tests/operators/test_agent_intelligence.py::test_shared_kernel_typed_and_spoken_plan_hold_both_complete \
             tests/operators/test_agent_intelligence.py::test_spoken_revenue_objective_reaches_real_composer \
             tests/operators/test_agent_intelligence.py::test_dec012_agent_write_to_durable_outcome \
+            tests/services/test_business_outcome.py tests/e2e/test_voice_sender_probe.py \
             --junitxml="$RUNNER_TEMP/core-front-proof/core.xml"
       - name: Confirm Front refreshes independent outcome and keeps topology checks
         working-directory: apps/web
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm exec vitest run __tests__/gravitre/run-outcome-projection-key.test.ts __tests__/lib/production-topology.audit.test.ts --reporter=junit --outputFile="$RUNNER_TEMP/core-front-proof/front.xml"
-      - name: Require both exact evidence files with no skips
+          pnpm exec vitest run __tests__/gravitre/run-outcome-projection-key.test.ts __tests__/lib/production-topology.audit.test.ts __tests__/gravitre/run-evidence-refresh.test.ts __tests__/lib/voice-playback-unlock.test.ts --reporter=junit --outputFile="$RUNNER_TEMP/core-front-proof/front.xml"
+      - name: Verify playback recovery and cancel behavior
+        run: node --test --test-reporter=junit apps/web/scripts/voice-playback-recovery/*.test.mjs > "$RUNNER_TEMP/core-front-proof/voice.xml"
+      - name: Require three exact evidence files with no skips
         if: always()
         run: |
           set -eu
           cd "$RUNNER_TEMP/core-front-proof"
-          sha256sum source-and-tree.txt core.xml front.xml > evidence.sha256
+          sha256sum source-and-tree.txt core.xml front.xml voice.xml > evidence.sha256
           python - <<'PY'
           import xml.etree.ElementTree as E
-          for name, n in (("core.xml",5),("front.xml",8)):
+          for name, n in (("core.xml",25),("front.xml",14),("voice.xml",8)):
               cases=list(E.parse(name).iter("testcase"))
               assert len(cases)==len({(x.get("classname"),x.get("name")) for x in cases})==n
               assert not any(x.find(k) is not None for x in cases for k in ("failure","error","skipped"))
