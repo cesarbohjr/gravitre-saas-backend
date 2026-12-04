@@ -1,0 +1,105 @@
+name: Voice provider-free reply provenance baseline
+on:
+  push:
+    branches: [experiment/voice-epoch-proof-host-ice-20261204]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 5b5ffdcd8c3e05ad515aa6724670b9cbfe4b3b52
+  GRAVITRE_REFERENCE_LIVE: '0'
+  VOICE_BROWSER_LIVE_PROVIDER: '0'
+  VOICE_BROWSER_LIVE_FLUX: '0'
+  VOICE_MATCHED_LIVE: '0' 
+jobs:
+  deterministic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "fc9e5dc8489c03559f02526e8a8343b6d69d0a77"
+          git checkout --detach "$TESTED_SHA"
+          node --check backend/tests/e2e/run_live_epoch_matrix.mjs
+          node backend/tests/e2e/test_live_epoch_receiver.mjs | tee deterministic.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-epoch-deterministic-${{ github.sha }}
+          path: deterministic.txt
+  matrix:
+    needs: deterministic
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [clean]
+        proof: [poll, push]
+        clock: [continuous]
+    env:
+      PROFILE: ${{ matrix.profile }}
+      PROOF_MODE: ${{ matrix.proof }}
+      CLOCK_MODE: ${{ matrix.clock }}
+      GRAVITRE_REFERENCE_LIVE: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "fc9e5dc8489c03559f02526e8a8343b6d69d0a77"
+          git checkout --detach "$TESTED_SHA"
+          python -m pip install -r backend/requirements-voice-reference.txt -c backend/tests/e2e/native-rtp-constraints.txt
+          python -m pip freeze > live-dependencies.txt
+          node --check backend/tests/e2e/run_live_epoch_matrix.mjs
+          node backend/tests/e2e/test_live_epoch_receiver.mjs
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium
+      - run: |
+          cd backend
+          python -m uvicorn tests.e2e.native_live_epoch:app --host 127.0.0.1 --port 8797 > ../live-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8797/ >/dev/null && break; sleep 1; done
+          cd ..
+          test "$PROFILE" = clean
+          sudo tc -s qdisc show dev lo > live-qdisc-before.txt
+          status=0
+          GITHUB_SHA="$TESTED_SHA" node backend/tests/e2e/run_live_epoch_matrix.mjs || status=$?
+          sudo tc -s qdisc show dev lo > live-qdisc-after.txt
+          exit "$status"
+      - name: Require source and six explicit browser trials
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=json.loads(Path("live-epoch-matrix.json").read_text())
+          assert p["sourceSha"]==os.environ["TESTED_SHA"] and p["promotionEligible"] is False
+          assert (p["profile"],p["proofMode"],p["clockMode"])==("clean",os.environ["PROOF_MODE"],"continuous")
+          assert sorted(r["repeat"] for r in p["trials"])==list(range(1,7))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-epoch-${{ github.sha }}-${{ matrix.profile }}-${{ matrix.proof }}-${{ matrix.clock }}
+          path: |
+            live-epoch-matrix.json
+            live-dependencies.txt
+            live-server.log
+            live-qdisc-before.txt
+            live-qdisc-after.txt
