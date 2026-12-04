@@ -1,0 +1,61 @@
+name: Voice matched provider-free preflight
+
+on:
+  push:
+    branches: [experiment/voice-matched-offline-20261204]
+    paths:
+      - .github/workflows/voice-matched-offline.yml
+      - backend/tests/e2e/**
+      - e2e/voice-duplex-browser.spec.ts
+      - apps/web/app/e2e/voice-duplex/**
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: "true"
+      VOICE_MATCHED_OFFLINE: "1"
+      VOICE_MATCHED_LIVE: "0"
+      VOICE_BROWSER_LIVE_PROVIDER: "0"
+      VOICE_BROWSER_LIVE_FLUX: "0"
+      VOICE_BROWSER_ACCEPTANCE_KEY: ""
+      DEEPGRAM_API_KEY: ""
+      NEXT_PUBLIC_SUPABASE_URL: https://test.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: anon-test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install harness and browser
+        run: |
+          python -m pip install --no-cache-dir -r backend/requirements-dev.txt -r backend/requirements-voice-reference.txt
+          npm ci --ignore-scripts
+          pnpm --dir apps/web install --frozen-lockfile
+          npx playwright install --with-deps chromium
+      - name: Verify browser attribution and run both arms
+        run: |
+          node --test backend/tests/e2e/attribute_rendered_voice_opus.test.mjs
+          export VOICE_MATCHED_PIPECAT_VERSION="$(python -c 'from importlib.metadata import version; print(version("pipecat-ai"))')"
+          npx playwright test --config=playwright.voice.config.ts --grep "matched offline playback evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-provider-free-${{ github.sha }}
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7

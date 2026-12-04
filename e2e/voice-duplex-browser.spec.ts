@@ -471,105 +471,132 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
 })
 
 
-test("matched live playback evidence", async ({ browser, request, baseURL }, info) => {
-  test.skip(process.env.VOICE_MATCHED_LIVE !== "1", "Isolated live opt-in only")
-  test.setTimeout(45 * 60 * 1000)
-  const { readFile, writeFile } = await import("node:fs/promises")
-  const { randomBytes, createHash } = await import("node:crypto")
-  const { attributeRenderedVoice } = await import("../backend/tests/e2e/attribute_rendered_voice.mjs")
-  const required = (k:string) => {
-    const v=process.env[k]
-    if(!v)throw Error("Missing matched run configuration: "+k)
-    return v
-  }
-  const speech=await Promise.all(["VOICE_MATCHED_OLD_WAV","VOICE_MATCHED_NEXT_WAV"]
-    .map(k=>readFile(required(k))))
-  const digest=createHash("sha256")
-  for(const clip of speech)digest.update(String(clip.length)+":").update(clip)
-  const pins={sourceSha:required("GITHUB_SHA"),fixtureDigest:digest.digest("hex"),
-    deepgramModel:required("VOICE_MATCHED_FLUX_MODEL"),elevenlabsModel:required("VOICE_BROWSER_MODEL"),
-    elevenlabsVoice:required("VOICE_BROWSER_CANDIDATE_ID"),pipecatVersion:required("VOICE_MATCHED_PIPECAT_VERSION"),
-    browserBuild:browser.version(),networkProfile:"isolated-loopback",trigger:"after-rendered-old-reply",
-    measurement:"same-clock-interrupt-to-last-old-rendered-sample",providerMode:"live-deepgram-elevenlabs"}
-  const harness=process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
-  expect(await (await request.get(harness+"/health")).json()).toMatchObject({mode:"live",stt:"live_flux"})
-  const results:Record<string,unknown[]>={native:[],pcm:[]}
-  for(let repeat=1;repeat<=20;repeat++){
-    for(const arm of repeat%2?["native","pcm"]:["pcm","native"]){
-      const context=await browser.newContext({ permissions:["microphone"], bypassCSP:true })
-      const page=await context.newPage()
-      const captureId=randomBytes(16).toString("hex")
-      try {
-        await page.addInitScript(({clips})=>{
-          const Original=window.AudioContext
-          let ctx:AudioContext|undefined, dest:MediaStreamAudioDestinationNode|undefined
-          navigator.mediaDevices.getUserMedia=async constraints=>{
-            if(!constraints?.audio||constraints.video)throw Error("Audio fixture only")
-            ctx ??= new Original()
-            dest ??= ctx.createMediaStreamDestination()
-            await ctx.resume()
-            return dest.stream
-          }
-          ;(window as any).__playMatchedSpeech=async(i:number)=>{
-            if(!ctx||!dest)throw Error("Speech fixture microphone not connected")
-            const bytes=Uint8Array.from(atob(clips[i]),x=>x.charCodeAt(0))
-            const node=ctx.createBufferSource()
-            node.buffer=await ctx.decodeAudioData(bytes.buffer)
-            node.connect(dest)
-            node.onended=()=>node.disconnect()
-            node.start()
-          }
-        },{clips:speech.map(b=>b.toString("base64"))})
-        const q=new URLSearchParams({transport:"pipecat",ws:harness,playback:arm,
-          frameWitness:"1",replyReference:captureId,speechFixture:"1"})
-        if(arm==="native")q.set("nativeActivation","muted-element")
-        await page.goto(baseURL+"/e2e/voice-duplex?"+q)
-        const h=page.getByTestId("voice-duplex-harness"), toggle=page.getByTestId("voice-duplex-start")
-        await expect(h).toHaveAttribute("data-ready","true")
-        await toggle.click()
-        await expect(h).toHaveAttribute("data-session-ready","true")
-        await page.getByTestId("acoustic-capture-start").click()
-        await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
-        await page.evaluate(()=> (window as any).__playMatchedSpeech(0))
-        await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),{timeout:12000}).toBeGreaterThanOrEqual(12)
-        if(arm==="native") {
-          await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("muted",true)
-          await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("paused",false)
-        }
-        await page.getByTestId("voice-duplex-interrupt").click()
-        await expect.poll(async()=>Number(await h.getAttribute("data-interrupted-reply"))).toBeGreaterThanOrEqual(0)
-        const done=async()=>Number(await h.getAttribute("data-turn-complete-messages") ?? 0)
-        const before=await done()
-        await page.evaluate(()=> (window as any).__playMatchedSpeech(1))
-        await expect.poll(done,{timeout:15000}).toBeGreaterThan(before)
-        await expect(h).toHaveAttribute("data-presence","listening",{timeout:15000})
-        await page.getByTestId("acoustic-capture-stop").click()
-        const link=page.getByRole("link",{name:"Save timing manifest"})
-        await expect(link).toBeVisible()
-        const manifest=await link.evaluate(async el=>(await fetch((el as HTMLAnchorElement).href)).json())
-        await toggle.click()
-        await expect(h).toHaveAttribute("data-active","false")
-        let reference:any
-        await expect.poll(async()=>{
-          const res=await request.get(harness+"/harness/reply-reference/"+captureId)
-          if(res.ok())reference=await res.json()
-          return res.status()
-        }).toBe(200)
-        const result=attributeRenderedVoice(manifest.renderWitness,reference)
-        if(result.oldAfterNew)throw Error("Old audio after replacement onset")
-        results[arm].push({repeat,sampleRate:result.sampleRate,interruptResidualMs:result.interruptResidualMs,oldReplyAudiblyStarted:true})
-      } catch(error) { results[arm].push({repeat,error:String(error)}) }
-      finally {
-        await context.close()
-        await writeFile(info.outputPath(arm+"-matched-live.json"),JSON.stringify({...pins,
-          path:arm==="native"?"native-webrtc":"gravitre-pcm",trials:results[arm]},null,2))
-      }
+for (const mode of ["live", "offline"] as const) {
+  test(`matched ${mode} playback evidence`, async ({ browser, request, baseURL }, info) => {
+    const offline = mode === "offline"
+    test.skip(process.env[`VOICE_MATCHED_${mode.toUpperCase()}`] !== "1", "Isolated matched opt-in only")
+    const scripted = ["matched offline old reply", "matched offline next reply"]
+    test.setTimeout(45 * 60 * 1000)
+    const { readFile, writeFile } = await import("node:fs/promises")
+    const { randomBytes, createHash } = await import("node:crypto")
+    const { attributeRenderedVoice } = await import("../backend/tests/e2e/attribute_rendered_voice.mjs")
+    const required = (k:string) => {
+      const v=process.env[k]
+      if(!v)throw Error("Missing matched run configuration: "+k)
+      return v
     }
-    // A preflight failure is sufficient to stop using paid providers.
-    if(Object.values(results).some(rows=>rows.some(row=>"error" in (row as object))))break
-  }
-  const measurements=Object.values(results).flat() as Array<{interruptResidualMs?:number;error?:string}>
-  expect(measurements.filter(row=>row.error)).toEqual([])
-  expect(measurements).toHaveLength(40)
-  expect(measurements.filter(row=>!(row.interruptResidualMs!<=300))).toEqual([])
-})
+    const speech=offline ? scripted.map(text=>Buffer.from(text)) : await Promise.all(["VOICE_MATCHED_OLD_WAV","VOICE_MATCHED_NEXT_WAV"]
+      .map(k=>readFile(required(k))))
+    const digest=createHash("sha256")
+    for(const clip of speech)digest.update(String(clip.length)+":").update(clip)
+    const pins={sourceSha:required("GITHUB_SHA"),fixtureDigest:digest.digest("hex"),
+      deepgramModel:offline?null:required("VOICE_MATCHED_FLUX_MODEL"),elevenlabsModel:offline?null:required("VOICE_BROWSER_MODEL"),
+      elevenlabsVoice:offline?null:required("VOICE_BROWSER_CANDIDATE_ID"),pipecatVersion:required("VOICE_MATCHED_PIPECAT_VERSION"),
+      browserBuild:browser.version(),networkProfile:"isolated-loopback",trigger:"after-rendered-old-reply",
+      measurement:"same-clock-interrupt-to-last-old-rendered-sample",providerMode:offline?"scripted-provider-free":"live-deepgram-elevenlabs"}
+    const harness=process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+    expect(await (await request.get(harness+"/health")).json()).toMatchObject({mode:offline?"matched_offline":"live",stt:offline?"scripted_flux":"live_flux"})
+    const results:Record<string,unknown[]>={native:[],pcm:[]}
+    for(let repeat=1;repeat<=(offline?6:20);repeat++){
+      for(const arm of repeat%2?["native","pcm"]:["pcm","native"]){
+        const context=await browser.newContext({ permissions:["microphone"], bypassCSP:true })
+        const page=await context.newPage()
+        const captureId=randomBytes(16).toString("hex")
+        try {
+          if(!offline)await page.addInitScript(({clips})=>{
+            const Original=window.AudioContext
+            let ctx:AudioContext|undefined, dest:MediaStreamAudioDestinationNode|undefined
+            navigator.mediaDevices.getUserMedia=async constraints=>{
+              if(!constraints?.audio||constraints.video)throw Error("Audio fixture only")
+              ctx ??= new Original()
+              dest ??= ctx.createMediaStreamDestination()
+              await ctx.resume()
+              return dest.stream
+            }
+            ;(window as any).__playMatchedSpeech=async(i:number)=>{
+              if(!ctx||!dest)throw Error("Speech fixture microphone not connected")
+              const bytes=Uint8Array.from(atob(clips[i]),x=>x.charCodeAt(0))
+              const node=ctx.createBufferSource()
+              node.buffer=await ctx.decodeAudioData(bytes.buffer)
+              node.connect(dest)
+              node.onended=()=>node.disconnect()
+              node.start()
+            }
+          },{clips:speech.map(b=>b.toString("base64"))})
+          const q=new URLSearchParams({transport:"pipecat",ws:harness,playback:arm,
+            frameWitness:"1",replyReference:captureId})
+          if(!offline)q.set("speechFixture","1")
+          if(arm==="native")q.set("nativeActivation","muted-element")
+          await page.goto(baseURL+"/e2e/voice-duplex?"+q)
+          const h=page.getByTestId("voice-duplex-harness"), toggle=page.getByTestId("voice-duplex-start")
+          await expect(h).toHaveAttribute("data-ready","true")
+          await toggle.click()
+          await expect(h).toHaveAttribute("data-session-ready","true")
+          await page.getByTestId("acoustic-capture-start").click()
+          await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+          const submit = (i:number) => offline
+            ? page.evaluate(text=>window.__voiceDuplexHarness?.submitFinal(text),scripted[i])
+            : page.evaluate(index=>(window as any).__playMatchedSpeech(index),i)
+          await submit(0)
+          await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),{timeout:12000}).toBeGreaterThanOrEqual(12)
+          if(arm==="native") {
+            await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("muted",true)
+            await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("paused",false)
+          }
+          if(offline)await expect(h).toHaveAttribute("data-interrupted-reply","-1")
+          await page.getByTestId("voice-duplex-interrupt").click()
+          await expect.poll(async()=>Number(await h.getAttribute("data-interrupted-reply"))).toBeGreaterThanOrEqual(0)
+          const done=async()=>Number(await h.getAttribute("data-turn-complete-messages") ?? 0)
+          const before=await done()
+          await submit(1)
+          await expect.poll(done,{timeout:15000}).toBeGreaterThan(before)
+          await expect(h).toHaveAttribute("data-presence","listening",{timeout:15000})
+          if(offline) {
+            const cancelled=await h.getAttribute("data-interrupted-reply")
+            const audible=await page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks() ?? 0)
+            await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks() ?? 0))
+              .toBeGreaterThanOrEqual(audible+40)
+            await expect(h).toHaveAttribute("data-interrupted-reply",cancelled!)
+          }
+          await page.getByTestId("acoustic-capture-stop").click()
+          const link=page.getByRole("link",{name:"Save timing manifest"})
+          await expect(link).toBeVisible()
+          const manifest=await link.evaluate(async el=>(await fetch((el as HTMLAnchorElement).href)).json())
+          await toggle.click()
+          await expect(h).toHaveAttribute("data-active","false")
+          let reference:any
+          await expect.poll(async()=>{
+            const res=await request.get(harness+"/harness/reply-reference/"+captureId)
+            if(res.ok())reference=await res.json()
+            return res.status()
+          }).toBe(200)
+          const result=attributeRenderedVoice(manifest.renderWitness,reference)
+          if(result.oldAfterNew)throw Error("Old audio after replacement onset")
+          if(offline) {
+            for(const identity of ["old","next"]) {
+              const frames=result.windows.map((w:{identity:string},i:number)=>w.identity===identity?i:-1)
+                .filter((i:number)=>i>=0)
+              expect(frames.length,identity+" audible windows").toBeGreaterThanOrEqual(4)
+              expect(frames.at(-1)!-frames[0]+1,identity+" continuity").toBe(frames.length)
+            }
+          }
+          results[arm].push({repeat,sampleRate:result.sampleRate,interruptResidualMs:result.interruptResidualMs,
+            oldReplyAudiblyStarted:true,nextReplyAudiblyStarted:true,
+            cancelledReplyId:manifest.renderWitness.cancelledReplyId,
+            ...(offline?{continuityGaps:0,falseCuts:0}:{})})
+        } catch(error) { results[arm].push({repeat,error:String(error)}) }
+        finally {
+          await context.close()
+          await writeFile(info.outputPath(arm+`-matched-${mode}.json`),JSON.stringify({...pins,
+            path:arm==="native"?"native-webrtc":"gravitre-pcm",trials:results[arm]},null,2))
+        }
+      }
+      // A preflight failure is sufficient to stop using paid providers.
+      if(Object.values(results).some(rows=>rows.some(row=>"error" in (row as object))))break
+    }
+    const measurements=Object.values(results).flat() as Array<{interruptResidualMs?:number;error?:string}>
+    expect(measurements.filter(row=>row.error)).toEqual([])
+    expect(measurements).toHaveLength(offline?12:40)
+    expect(measurements.filter(row=>!(row.interruptResidualMs!<=300))).toEqual([])
+  })
+}

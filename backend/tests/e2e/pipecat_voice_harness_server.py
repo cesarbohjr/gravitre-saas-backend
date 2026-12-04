@@ -76,6 +76,8 @@ RECOVERY_REPLY = "The recovery response is ready. Thank you for waiting."
 LIVE_REPLY = ASSISTANT_REPLY + " We can review the current account priorities and discuss the next steps." * 5
 LIVE_MODE = os.getenv("VOICE_BROWSER_LIVE_PROVIDER") == "1"
 LIVE_FLUX = os.getenv("VOICE_BROWSER_LIVE_FLUX") == "1"
+MATCHED_OFFLINE = os.getenv("VOICE_MATCHED_OFFLINE") == "1"
+OFFLINE_NEXT = "matched offline next reply"
 # 16 kHz mono int16: 32000 bytes per second of captured audio.
 START_AFTER_BYTES = 8_000
 FINAL_AFTER_BYTES = 24_000
@@ -95,7 +97,7 @@ class ScriptedFluxSTT(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         await self.push_frame(frame, direction)
-        if not isinstance(frame, InputAudioRawFrame) or self._phase == "done":
+        if not isinstance(frame, InputAudioRawFrame) or self._phase == "done" or MATCHED_OFFLINE:
             return
         self._bytes += len(frame.audio)
         STATE["pcm_bytes_in"] = self._bytes
@@ -150,8 +152,14 @@ class ToneTTS(TTSService):
         samples = max(1, len(text.split())) * rate // 25
         if self.recovery_fault:
             samples = max(samples, rate * 3)
+        frequency = 770 if MATCHED_OFFLINE and OFFLINE_NEXT in text.lower() else 330
+        if MATCHED_OFFLINE:
+            samples = rate  # Enough rendered overlap to interrupt while each reply is audible.
+        fade = rate // 12
         pcm = b"".join(
-            struct.pack("<h", int(6000 * math.sin(2 * math.pi * 330 * i / rate))) for i in range(samples)
+            struct.pack("<h", int(6000 * math.sin(2 * math.pi * frequency * i / rate)
+                * (min(1, i / fade, (samples - 1 - i) / fade) if MATCHED_OFFLINE else 1)))
+            for i in range(samples)
         )
         await self.stop_ttfb_metrics()
         chunk = rate // 10 * 2
@@ -180,6 +188,8 @@ class ScriptedIntelligence:
         )
         query = str(kwargs.get("query") or "").lower()
         reply = RECOVERY_REPLY if LIVE_MODE and RECOVERY_QUERY in query else (LIVE_REPLY if LIVE_MODE else ASSISTANT_REPLY)
+        if MATCHED_OFFLINE and OFFLINE_NEXT in query:
+            reply = OFFLINE_NEXT + "."
         for word in reply.split(" "):
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": word + " "})
         yield AssistantStreamComplete(
@@ -304,7 +314,7 @@ async def open_native_playback(socket, reference=None):
     import time
     from fractions import Fraction
     from av import AudioFrame
-    from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+    from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
     class PlaybackTrack(MediaStreamTrack):
         kind = "audio"
@@ -335,7 +345,7 @@ async def open_native_playback(socket, reference=None):
             self.pts += 480
             return frame
 
-    pc = RTCPeerConnection()
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     track = PlaybackTrack()
     pc.addTrack(track)
     try:
@@ -343,7 +353,15 @@ async def open_native_playback(socket, reference=None):
         if msg.get("type") != "native.offer" or not isinstance(msg.get("sdp"), str):
             raise ValueError("native playback offer required")
         await pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="offer"))
-        await pc.setLocalDescription(await pc.createAnswer())
+        answer = await pc.createAnswer()
+        # Chromium initiates DTLS on this loopback, as verified by the
+        # provider-free reply-trace role comparison. Never changes product SDP.
+        active = "a=setup:active\r\n"
+        if answer.sdp.count(active) != 1:
+            raise RuntimeError("expected one active DTLS answer media section")
+        await pc.setLocalDescription(RTCSessionDescription(
+            sdp=answer.sdp.replace(active, "a=setup:passive\r\n"), type=answer.type
+        ))
         await socket.send_json({"type": "native.answer", "sdp": pc.localDescription.sdp})
         return pc, NativePlaybackSocket(socket, track, reference)
     except BaseException:
@@ -352,6 +370,8 @@ async def open_native_playback(socket, reference=None):
 
 
 def build_app() -> FastAPI:
+    if MATCHED_OFFLINE and (LIVE_MODE or LIVE_FLUX or os.getenv("VOICE_MATCHED_LIVE") == "1"):
+        raise RuntimeError("Matched offline cannot enable live providers")
     if LIVE_MODE and (not os.getenv("VOICE_BROWSER_ACCEPTANCE_KEY") or not re.fullmatch(r"[A-Za-z0-9]{16,64}", os.getenv("VOICE_BROWSER_CANDIDATE_ID","")) or os.getenv("VOICE_BROWSER_MODEL") not in {"eleven_v3","eleven_flash_v2_5"}):
         raise RuntimeError("Invalid isolated browser provider configuration")
     if LIVE_FLUX and (not LIVE_MODE or not os.getenv("DEEPGRAM_API_KEY", "").strip()):
@@ -363,7 +383,7 @@ def build_app() -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic",
+        return {"ok": "true", "mode": "live" if LIVE_MODE else "matched_offline" if MATCHED_OFFLINE else "synthetic",
                 "stt": "live_flux" if LIVE_FLUX else "scripted_flux"}
 
     @app.get("/harness/reply-reference/{capture_id}")
@@ -399,7 +419,8 @@ def build_app() -> FastAPI:
 
         await websocket.accept()
         playback = websocket.query_params.get("playback", "pcm")
-        if playback not in {"pcm", "native"} or (playback == "native" and not LIVE_FLUX):
+        matched = LIVE_FLUX or MATCHED_OFFLINE
+        if playback not in {"pcm", "native"} or (playback == "native" and not matched):
             await websocket.close(code=1008, reason="unsupported playback arm")
             return
         recovery_fault = not LIVE_MODE and websocket.query_params.get("recovery_fault") == "1"
@@ -427,7 +448,7 @@ def build_app() -> FastAPI:
         capture_id = websocket.query_params.get("reply_reference")
         reference = None
         if capture_id is not None:
-            if (not LIVE_FLUX or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
+            if (not matched or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
                     or capture_id in references or len(references) >= 4):
                 await websocket.close(code=1008, reason="invalid reply reference request")
                 return
@@ -451,7 +472,7 @@ def build_app() -> FastAPI:
                 stt_service=None if LIVE_FLUX else ScriptedFluxSTT(),
                 stt_service_info=None if LIVE_FLUX else {"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
                 tts_service=tts,
-                strict_injected_tts_generation=recovery_fault or LIVE_FLUX,
+                strict_injected_tts_generation=recovery_fault or matched,
                 dispatch_diagnostic_sink=record_dispatch,
             )
             if LIVE_FLUX and (_meta.get("stt_provider_key") != STT_FLUX or
