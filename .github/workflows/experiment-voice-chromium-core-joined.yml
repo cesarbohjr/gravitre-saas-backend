@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 4345515050f343431a94e90eac5932ea17c07a7e
+  TESTED_SHA: 91947c77ef55ecfe08f3dbe940e05b190138d3d1
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "29aced90408e3df35190ca8ca29afbdd64cedeca"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "c0e7e93e8f734b3e411eefe0b952d3c078c2e7b1"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -152,9 +152,10 @@ jobs:
           (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_nexus_verified_learning_decision_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml="$evidence/nexus.xml")
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_cross_source_opportunities.py --junitxml="$evidence/shared-handoff.xml")
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_voice_governed_play_offer.py --junitxml="$evidence/voice-play-offer.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_voice_play_submission_recovery_pg.py --junitxml="$evidence/play-restart.xml")
           (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/front-receipts.xml" __tests__/gravitre/run-approval-receipt.test.ts __tests__/gravitre/run-compensation-context.test.ts __tests__/gravitre/run-governed-actions.test.ts)
           cd "$evidence"
-          sha256sum source-and-tree.txt core.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml > evidence.sha256
+          sha256sum source-and-tree.txt core.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml play-restart.xml > evidence.sha256
           python - <<'PYJOINED'
           import json, os, xml.etree.ElementTree as E
           from pathlib import Path
@@ -169,7 +170,7 @@ jobs:
           }
           assert proof["pending"]["id"] == proof["completed"]["id"]
           assert proof["completed"]["status"] == "completed"
-          for filename, expected in (("nexus.xml",19),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21)):
+          for filename, expected in (("nexus.xml",19),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21),("play-restart.xml",9)):
               rows = list(E.parse(filename).iter("testcase"))
               assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == expected
               assert all(r.find(k) is None for r in rows for k in ("skipped","failure","error"))
