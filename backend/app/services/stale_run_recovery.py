@@ -101,6 +101,11 @@ def decide(run: dict[str, Any], steps: list[dict[str, Any]], *, now: datetime, t
     if last is None:
         return None
     if status == "verifying":
+        # Standalone writes can enter verification on an older run, with no
+        # fresh step row. Use the persisted handoff, not the run's age.
+        started = _ts(run.get("verification_started_at"))
+        if started is not None and last < started <= now:
+            last = started
         if now - last < verifying_threshold:
             return None
         return RecoveryDecision(
@@ -131,6 +136,22 @@ def decide(run: dict[str, Any], steps: list[dict[str, Any]], *, now: datetime, t
             interrupted_steps=[str(s.get("id")) for s in in_flight],
             write_in_flight=True,
         )
+    if any(
+        s.get("status") == "completed" and _step_may_have_external_effect(s)
+        for s in steps
+    ):
+        return RecoveryDecision(
+            run_id=str(run["id"]),
+            org_id=str(run["org_id"]),
+            from_status=status,
+            to_status="flagged_for_review",
+            reason=(
+                "Interrupted after a step that can change an external system completed "
+                f"(no activity since {last.isoformat()}). Reconcile any prior changes "
+                "before retrying the run. Nothing was re-run."
+            ),
+            interrupted_steps=[str(s.get("id")) for s in in_flight],
+        )
     return RecoveryDecision(
         run_id=str(run["id"]),
         org_id=str(run["org_id"]),
@@ -150,7 +171,10 @@ def _candidates(client: Any, cutoff: datetime) -> list[dict[str, Any]]:
     while True:
         rows = (
             client.table("workflow_runs")
-            .select("id,org_id,status,created_at,triggered_by")
+            .select(
+                "id,org_id,status,created_at,triggered_by,"
+                "verification_started_at:parameters->>verification_started_at"
+            )
             .in_("status", ["running", "verifying"])
             .lt("created_at", cutoff.isoformat())
             .order("created_at")
@@ -189,7 +213,7 @@ def _apply(client: Any, decision: RecoveryDecision, now: datetime) -> bool:
                 "error_code": INTERRUPTED,
                 "error_message": "Interrupted by a worker restart; not re-run",
                 "completed_at": now.isoformat(),
-                "is_retryable": not decision.write_in_flight,
+                "is_retryable": decision.to_status == "failed",
             }
         ).eq("id", step_id).eq("status", "running").execute()
     try:

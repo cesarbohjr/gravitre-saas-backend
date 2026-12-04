@@ -73,6 +73,21 @@ def test_verifying_becomes_inconclusive_only_after_its_longer_threshold():
     assert d.to_status == "verification_inconclusive"
 
 
+def test_old_run_gets_full_verification_window_from_persisted_handoff():
+    run = {**_run("verifying"), "verification_started_at": RECENT}
+    assert srr.decide(run, [], now=NOW, threshold=T, verifying_threshold=VT) is None
+    decision = srr.decide(run, [], now=NOW + VT, threshold=T, verifying_threshold=VT)
+    assert decision is not None and decision.to_status == "verification_inconclusive"
+    assert RECENT in decision.reason
+
+
+def test_invalid_or_future_verification_handoff_falls_back_to_legacy_age():
+    for started in ("not-a-timestamp", (NOW + timedelta(hours=1)).isoformat()):
+        run = {**_run("verifying"), "verification_started_at": started}
+        decision = srr.decide(run, [], now=NOW, threshold=T, verifying_threshold=VT)
+        assert decision is not None and decision.to_status == "verification_inconclusive"
+
+
 def test_other_statuses_untouched():
     for status in ("pending_approval", "paused", "completed", "partial_success"):
         assert srr.decide(_run(status), [], now=NOW, threshold=T, verifying_threshold=VT) is None
@@ -144,6 +159,29 @@ def test_apply_transitions_marks_steps_and_audits():
     step = db.rows["workflow_steps"][0]
     assert step["status"] == "failed" and step["error_code"] == "interrupted" and step["is_retryable"] is False
     assert {a["action"] for a in audits} == {"workflow.run.recovered"}
+
+
+def test_recovery_preserves_completed_write_and_prevents_retry_before_reconciliation():
+    db = _DB()
+    db.rows["workflow_runs"] = [_run()]
+    steps = db.rows["workflow_steps"]
+    steps[0].update(status="completed", completed_at=OLD)
+    steps[1].update(run_id="r1", status="running", started_at=OLD)
+    steps[1].pop("completed_at")
+    with (
+        patch("app.workflows.audit.write_audit_event") as audit,
+        patch("app.workflows.repository.mirror_legacy_run_to_contract"),
+    ):
+        outcome = srr.recover_stale_runs(db, dry_run=False, now=NOW)
+    assert outcome["applied"] == 1
+    assert outcome["by_outcome"] == {"flagged_for_review": 1}
+    assert "Reconcile any prior changes" in outcome["runs"][0]["reason"]
+    assert outcome["runs"][0]["write_in_flight"] is False
+    assert steps[0]["status"] == "completed"
+    assert steps[0]["completed_at"] == OLD
+    assert steps[1]["status"] == "failed"
+    assert steps[1]["is_retryable"] is False
+    audit.assert_called_once()
 
 
 def test_run_finished_by_worker_meanwhile_is_not_overwritten():

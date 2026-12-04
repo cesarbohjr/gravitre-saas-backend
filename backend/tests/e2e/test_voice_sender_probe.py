@@ -108,3 +108,33 @@ async def test_sdk_serializer_preserves_reply_id_on_observed_transport() -> None
     assert (start["pcm_frames"], start["reply_id"]) == (240, 19)
     assert start["send_id"] == end["send_id"]
     assert source["at_ms"] <= start["at_ms"] <= end["at_ms"]
+
+
+def test_sender_timing_distinguishes_source_wait_from_asgi_await() -> None:
+    from tests.e2e.voice_sender_probe import attribute_sender_timing
+
+    now = 0.0
+    probe = VoiceSenderProbe(clock=lambda: now)
+    probe.produced(byte_count=480, sample_rate=24000)
+    start = probe.start_send(audio(reply_id=1))
+    now = 0.040
+    probe.end_send(start, returned=True)
+    now = 0.070
+    probe.produced(byte_count=480, sample_rate=24000)
+    now = 0.075
+    start = probe.start_send(audio(reply_id=1))
+    now = 0.077
+    probe.end_send(start, returned=True)
+    receipt = probe.snapshot()
+    timing = attribute_sender_timing(receipt)
+    assert timing["source_attribution"] == "reconciled_single_reply"
+    assert timing["replies"][1]["asgi_await_ms"] == pytest.approx([40, 2])
+    assert timing["replies"][1]["gaps"] == [pytest.approx({
+        "upstream_ready_wait_ms": 30, "post_ready_pre_send_ms": 5,
+    })]
+    receipt["events"][-2]["reply_id"] = 2
+    multi = attribute_sender_timing(receipt)
+    assert multi["source_attribution"] == "unreconciled_source"
+    assert multi["replies"][1]["gaps"] == multi["replies"][2]["gaps"] == []
+    receipt["truncated"] = True
+    assert attribute_sender_timing(receipt)["source_attribution"] == "incomplete_receipt"

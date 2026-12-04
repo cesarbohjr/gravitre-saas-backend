@@ -12,6 +12,7 @@ The earlier tests missed it because they called
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -133,6 +134,9 @@ def test_provider_acceptance_enters_verifying_before_terminal_success():
     pending = spies["merge_params"].call_args.args[2]
     assert pending["verification_status"] == "pending"
     assert pending["execution_lifecycle"] == "verifying"
+    started = datetime.fromisoformat(pending["verification_started_at"])
+    assert started.utcoffset() == timezone.utc.utcoffset(started)
+    assert (datetime.now(timezone.utc) - started).total_seconds() < 60
 
 
 def test_verifier_owns_completed_fanout_after_positive_source_proof():

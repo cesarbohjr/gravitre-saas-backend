@@ -124,9 +124,11 @@ export function base64ToPcm16(b64: string): Int16Array {
   return bytesToPcm16(bytes, 0, Math.floor(bytes.byteLength / 2))
 }
 
+export type Pcm16StreamScope = { replyId: number | null; sampleRate: number }
+
 export type Pcm16StreamDecoder = {
   /** Decode the next message of a stream; a split sample is completed by the next call. */
-  decode: (b64: string) => Int16Array
+  decode: (b64: string, scope?: Pcm16StreamScope) => Int16Array
   reset: () => void
 }
 
@@ -137,8 +139,15 @@ export type Pcm16StreamDecoder = {
  */
 export function createPcm16StreamDecoder(): Pcm16StreamDecoder {
   let carry: number | null = null
+  let replyId: number | null | undefined
+  let sampleRate: number | undefined
   return {
-    decode(b64) {
+    decode(b64, scope) {
+      // A half sample belongs only to the immediately preceding chunk at the
+      // same reply and source rate. Never splice bytes from separate replies.
+      if (scope?.replyId !== replyId || scope?.sampleRate !== sampleRate) carry = null
+      replyId = scope?.replyId
+      sampleRate = scope?.sampleRate
       let bytes = base64ToBytes(b64)
       if (carry !== null) {
         const joined = new Uint8Array(bytes.length + 1)
@@ -153,7 +162,43 @@ export function createPcm16StreamDecoder(): Pcm16StreamDecoder {
     },
     reset() {
       carry = null
+      replyId = undefined
+      sampleRate = undefined
     },
+  }
+}
+
+/** Ignore non-object or untyped WebSocket data before looking up its fields. */
+export function parsePipecatMessage(data: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(data)
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null
+    const msg = value as Record<string, unknown>
+    return typeof msg.type === "string" && msg.type.length > 0 ? msg : null
+  } catch {
+    return null
+  }
+}
+
+/** Only PCM16 mono is supported by the playback queue. */
+export function decodePipecatPlaybackFrame(
+  decoder: Pcm16StreamDecoder, msg: Record<string, unknown>,
+): { pcm: Int16Array; replyId: number | null; sampleRate: number } | null {
+  const sampleRate = msg.sample_rate === undefined ? 16000 : msg.sample_rate
+  const replyId = msg.reply_id === undefined ? null : msg.reply_id
+  if (typeof msg.pcm16_b64 !== "string" || (msg.num_channels !== undefined && msg.num_channels !== 1) ||
+      typeof sampleRate !== "number" || !Number.isSafeInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96000 ||
+      (replyId !== null && (typeof replyId !== "number" || !Number.isSafeInteger(replyId) || replyId < 0))) {
+    decoder.reset()
+    return null
+  }
+  try {
+    const pcm = decoder.decode(msg.pcm16_b64, { replyId, sampleRate })
+    return { pcm, replyId, sampleRate }
+  } catch {
+    // A discarded packet cannot own the byte carried into the next packet.
+    decoder.reset()
+    return null
   }
 }
 

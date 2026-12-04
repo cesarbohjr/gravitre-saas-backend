@@ -35,6 +35,8 @@ import {
   encodePipecatAudioMessage,
   encodePipecatInterrupt,
   createPcm16StreamDecoder,
+  decodePipecatPlaybackFrame,
+  parsePipecatMessage,
   encodePipecatPlaybackStarted,
   inspectPcm16Energy,
   shouldUsePipecatVoice,
@@ -1782,13 +1784,9 @@ export function useVoiceDuplexSession(options: Options) {
       ws.onmessage = (ev) => {
         // Ignore delayed frames from a socket replaced during recovery.
         if (wsRef.current !== ws || !isCurrentStartup()) return
-        let msg: Record<string, unknown>
-        try {
-          msg = JSON.parse(String(ev.data)) as Record<string, unknown>
-        } catch {
-          return
-        }
-        const kind = String(msg.type || "")
+        const msg = parsePipecatMessage(String(ev.data))
+        if (!msg) return
+        const kind = String(msg.type)
         const acousticSink = acousticAcceptancePlayerOptionsRef.current.onAcousticTiming
         if (acousticSink) {
           const stage = ACOUSTIC_SERVER_STAGES[kind as keyof typeof ACOUSTIC_SERVER_STAGES]
@@ -2047,18 +2045,18 @@ export function useVoiceDuplexSession(options: Options) {
           })
           return
         }
-        if (kind === "audio" && typeof msg.pcm16_b64 === "string") {
-          // HTTP TTS owns this turn after the no-audio watchdog fires. A late
-          // provider frame must not create overlapping speech.
-          if (audioFallbackTriggeredRef.current) return
-          if (isInterruptedReplyAudio(msg.reply_id)) return
-          // A newer reply never plays ducked.
-          if (overlapDuckRef.current.audio(msg.reply_id)) {
-            // A newer reply releases the server's previous duck, but must
-            // not override an active local microphone hold.
-            if (!localDuckActiveRef.current) pcmPlayerRef.current?.setDuck(false)
+        if (kind === "audio") {
+          // HTTP TTS owns this turn after no-audio recovery. A late provider
+          // frame must not create overlapping speech or affect decoder state.
+          if (audioFallbackTriggeredRef.current || isInterruptedReplyAudio(msg.reply_id)) return
+          const frame = decodePipecatPlaybackFrame(pcmDecoderRef.current, msg)
+          if (!frame) return
+          const { pcm, replyId, sampleRate } = frame
+          // A newer reply releases the server's previous duck, but must not
+          // override an active local microphone hold.
+          if (overlapDuckRef.current.audio(replyId) && !localDuckActiveRef.current) {
+            pcmPlayerRef.current?.setDuck(false)
           }
-          const pcm = pcmDecoderRef.current.decode(msg.pcm16_b64)
           if (pcm.length > 0) {
             if (firstAudioReceivedAtRef.current == null) {
               firstAudioReceivedAtRef.current = performance.now()
@@ -2073,10 +2071,10 @@ export function useVoiceDuplexSession(options: Options) {
             playbackTrackerRef.current.noteReceived(
               msg.reply_id,
               pcm.length,
-              Number(msg.sample_rate) || 16000,
+              sampleRate,
             )
           }
-          enqueuePcm(pcm, Number(msg.sample_rate) || 16000)
+          enqueuePcm(pcm, sampleRate)
         }
       }
 

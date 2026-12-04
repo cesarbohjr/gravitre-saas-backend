@@ -5,7 +5,7 @@
  * Zero business logic — displays exactly what the DTO provides.
  * Shared by chat, timeline, Activity, and export preview surfaces.
  *
- * Five honest presentation states derived from DTO fields only:
+ * Presentation states derive from DTO fields only:
  * `status` + `sections.verification` (confidence / reviewState / finding).
  */
 
@@ -104,8 +104,9 @@ type Props = {
 }
 
 /**
- * Four honest presentation states, all derived from DTO fields:
+ * Presentation states, all derived from DTO fields:
  * - failed:   the action did not happen (destructive).
+ * - partial:  some action outcomes succeeded; never a whole-run success claim.
  * - flagged:  Phase 4 degenerate batch (or review_state) — calm concern, not failure.
  * - verified: it happened AND was independently verified (success).
  * - accepted: the vendor acknowledged the write, but nothing has confirmed it
@@ -113,7 +114,7 @@ type Props = {
  *   "Verified" with the caveat buried in a collapsed detail line.
  * - unproven: it happened but carries no verification proof — calm/neutral.
  */
-type OutcomeState = "verified" | "accepted" | "unproven" | "failed" | "flagged"
+type OutcomeState = "verified" | "accepted" | "unproven" | "failed" | "flagged" | "partial"
 
 const STATE_STYLES: Record<
   OutcomeState,
@@ -150,6 +151,14 @@ const STATE_STYLES: Record<
     pillClass: "bg-muted text-muted-foreground ring-1 ring-inset ring-border",
     pillLabel: "Not verified",
   },
+  partial: {
+    icon: Flag,
+    iconClass: "text-warning",
+    accent: "border-l-warning",
+    surface: "border-warning/30",
+    pillClass: "bg-warning/15 text-warning ring-1 ring-inset ring-warning/25",
+    pillLabel: "Partial success",
+  },
   flagged: {
     icon: Flag,
     iconClass: "text-warning",
@@ -177,6 +186,7 @@ function resolveOutcomeState(outcome: BusinessOutcomeDto): OutcomeState {
   const reviewState = (outcome.sections?.verification?.reviewState || "").toLowerCase()
   if (status === "failed") return "failed"
   if (status === "flagged_for_review" || reviewState === "flagged_for_review") return "flagged"
+  if (status === "partial_success") return "partial"
   const verification = outcome.sections?.verification
   const confidence =
     verification?.confidence ?? (verification?.verified ? "verified" : "unverified")
@@ -334,6 +344,12 @@ export function BusinessOutcomeView({
               .join(" · ")}
           </p>
 
+          {state === "partial" ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              The run only partly succeeded. Available evidence does not verify the whole run.
+            </p>
+          ) : null}
+
           {/* Evidence — the real vendor link. Requirement #1 elevates this to the
               top of the body and gives external (vendor) links a filled CTA so
               the proof is the most prominent action; internal links stay outline. */}
@@ -387,13 +403,15 @@ export function BusinessOutcomeView({
           {verification ? (
             <Section
               title="Verification"
-              defaultOpen={state === "flagged" || confidence !== "verified"}
+              defaultOpen={state === "partial" || state === "flagged" || confidence !== "verified"}
             >
               <p>
                 {state === "flagged"
                   ? "Flagged for review"
                   : confidence === "verified"
-                    ? "Verified"
+                    ? state === "partial"
+                      ? "Verification evidence recorded"
+                      : "Verified"
                     : confidence === "accepted_unproven"
                       ? "Accepted — not yet confirmed"
                       : "Not verified"}

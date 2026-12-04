@@ -5,6 +5,7 @@ import asyncio
 import re
 import time
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -3285,7 +3286,6 @@ class ChatConnectorExecutionService:
             return None
         from uuid import uuid4
 
-        from datetime import datetime, timezone
 
         from app.services.connector_outcome_effects import (
             classify_write_effect,
@@ -3566,6 +3566,7 @@ class ChatConnectorExecutionService:
                         {
                             "execution_lifecycle": "verifying",
                             "verification_status": "pending",
+                            "verification_started_at": datetime.now(timezone.utc).isoformat(),
                             "verification_mode": verification_mode,
                             "verification_owns_terminal": True,
                             "provider_accepted": True,
