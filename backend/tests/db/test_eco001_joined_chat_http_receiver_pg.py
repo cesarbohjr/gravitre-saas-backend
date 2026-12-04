@@ -591,6 +591,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                                 "20261203003051_core_governed_decision_link.sql",
                                 "20261203005517_nexus_durable_core_handoff.sql",
                                 "20261203015033_nexus_verified_receipt_evidence.sql",
+                                "20261204100000_nexus_admission_observed_time.sql",
                             ):
                                 pg.psql((MIGRATIONS / migration_name).read_text())
                             receipt_id = pg.value("SELECT id::text FROM public.write_invoke_idempotency "

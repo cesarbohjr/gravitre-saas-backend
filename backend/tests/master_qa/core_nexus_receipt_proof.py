@@ -664,6 +664,8 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
     # This verifies that the evidence must originate from the explicitly
     # persisted receipt and same independently observed record, not a guessed join.
     queries = (
+        # A future observation must not even reserve the receipt's one admission slot.
+        ("measured_at=clock_timestamp()+interval '1 day'", measured["id"]),
         ("metadata=metadata-'nexus_core_receipt_id'", actioned["id"]),
         ("metadata=jsonb_set(metadata,'{source_records,0,record_id}',to_jsonb('different'::text))", measured["id"]),
         ("metadata=jsonb_set(metadata,'{source_of_record_verified}','false'::jsonb)", measured["id"]),
@@ -677,7 +679,11 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
                 c.execute("SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                           (scope.org_id, env, scope.environment, scope.consumer, scope.policy_version,
                            scope.segment_key, scope.selected_key, receipt["id"], measured["id"]))
-                assert c.fetchone()[0] == "rejected"
+                observed = c.fetchone()[0]
+                assert observed == "rejected", (change, observed)
+                c.execute("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence WHERE receipt_id=%s",
+                          (receipt["id"],))
+                assert c.fetchone()[0] == 0
             cx.rollback()
     # Independently measured data is still not eligible if its enclosing run
     # is partial under the current learning contract. Exercise real SQL in a
