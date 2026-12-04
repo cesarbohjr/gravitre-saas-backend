@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: f8877a2e4fd1b68041024327c803b3bf4463ba6c
+  TESTED_SHA: 813381b6a6f0296a2d51c29ee015277c0488ba0a
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "d45d3a0711b99785d801713f19e5976c7c5f0a5a"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "f1a8fc51c22e6a008e86d07c4c0e255d442f5576"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -157,6 +157,13 @@ jobs:
               assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == expected
               assert all(r.find(k) is None for r in rows for k in ("skipped","failure","error"))
           PYJOINED
+      - name: Verify browser network policy and PostgreSQL restart evidence
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          node --experimental-strip-types --test --test-reporter=junit e2e/support/joined-network.test.mjs > "$evidence/browser-policy.xml"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_sales_read_evidence_recovery_pg.py --junitxml="$evidence/sales-restart.xml")
+          (cd "$evidence" && sha256sum browser-policy.xml sales-restart.xml >> evidence.sha256)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
