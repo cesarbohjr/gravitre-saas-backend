@@ -714,6 +714,10 @@ function joinedRenderEvidence(witness: ApprovalRenderWitness) {
 test("joined Chromium PCM approval keeps one scoped Core write", async ({ browser, request, baseURL }) => {
   test.skip(process.env.GRAVITRE_PCM_CORE_CHROMIUM !== "1", "Dedicated loopback integration")
   test.setTimeout(100_000)
+  const play = process.env.GRAVITRE_JOINED_PCM_PLAY === "1"
+  const labels = play
+    ? ["Should I submit the sales review Play for separate approval?", "I submitted the Play for separate approval.", "The Play still needs separate approval."]
+    : ["Superseded QA", "Joined QA", "Received for independent verification"]
   expect(process.env.VOICE_BROWSER_LIVE_PROVIDER).not.toBe("1")
   expect(process.env.VOICE_BROWSER_LIVE_FLUX).not.toBe("1")
   const fixture = new URL(process.env.PIPECAT_HARNESS_URL ?? "")
@@ -802,7 +806,10 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     const harness = page.getByTestId("voice-duplex-harness")
     const toggle = page.getByTestId("voice-duplex-start")
     await expect(harness).toHaveAttribute("data-ready", "true")
-    expect(await status()).toEqual({ sessions: 0, turns: 0, handoffs: 0, writes: 0, discardedUnfinalized: 0 })
+    const untouchedApproval = play ? { approvalVotes: 0 } : {}
+    expect(await status()).toEqual({
+      sessions: 0, turns: 0, handoffs: 0, writes: 0, discardedUnfinalized: 0, ...untouchedApproval,
+    })
     await toggle.click()
     await expect(harness).toHaveAttribute("data-session-ready", "true", { timeout: 20_000 })
     await page.getByTestId("acoustic-capture-start").click()
@@ -825,7 +832,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     const replyIds: number[] = []
     const ingressFrames: number[] = []
     let clippedInputFrame: number | undefined
-    for (const [i, label] of ["Superseded QA", "Joined QA", "Received for independent verification"].entries()) {
+    for (const [i, label] of labels.entries()) {
       const before = await audible()
       const beforeReply = await latestReply()
       expect(Number.isSafeInteger(beforeReply)).toBe(true)
@@ -842,7 +849,8 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       replyIds.push(replyId)
       const commits = Number(i === 2)
       expect(await status()).toEqual({
-        sessions: 1, turns: i + 1, handoffs: commits, writes: commits, discardedUnfinalized: Number(i === 2),
+        sessions: 1, turns: i + 1, handoffs: play ? Number(i >= 1) : commits,
+        writes: play ? 0 : commits, discardedUnfinalized: Number(i === 2), ...untouchedApproval,
       })
       if (i === 1) {
         // The fresh readback is now armed. Send actual browser mic PCM, but
@@ -852,7 +860,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
         await page.evaluate(() => { (window as any).__joinedWire.text = "" })
         clippedInputFrame = await burstAtRenderFrame(0.09)
         await expect.poll(status, { timeout: 12_000 }).toEqual({
-          sessions: 1, turns: 2, handoffs: 0, writes: 0, discardedUnfinalized: 1,
+          sessions: 1, turns: 2, handoffs: Number(play), writes: 0, discardedUnfinalized: 1, ...untouchedApproval,
         })
         await expect(harness).toHaveAttribute("data-presence", "listening", { timeout: 12_000 })
         expect(await latestReply()).toBe(replyId)

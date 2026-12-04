@@ -43,7 +43,7 @@ pytestmark = requires_pg
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision,agent_handoff", [
     (decision, False) for decision in (
-        "approve", "approve_reserved", "approve_reserved_voice", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
+        "approve", "approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
         "cancel_before_dispatch", "cancel_write_before_dispatch",
         "revoke_before_dispatch", "cancel_during_finalize", "terminal_persistence_failure",
     )
@@ -58,7 +58,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     from app.services.tool_types import NormalizedResult
     from app.services.connector_resource_resolver import ResourceResolution
 
-    reserved = decision in {"approve_reserved", "approve_reserved_voice", "reject_reserved_without_policy"}
+    reserved = decision in {"approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "reject_reserved_without_policy"}
     workflow_id = "22222222-2222-4222-8222-222222222222"
     # Start from the actual goal-to-canvas compiler, not a hand-written
     # workflow definition. The established approval/runtime and canonical
@@ -514,6 +514,99 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
             assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
             assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
+        if decision == "approve_reserved_pcm_play":
+            import asyncio
+            import time
+            import jwt
+
+            from app.config import Settings
+            from app.services.governed_opportunity_handoff import OpportunityReadback
+            from app.services.org_membership import list_member_org_ids
+            from app.services.pipecat_voice.offline_play_offer import OfflineVoicePlayOffer
+            from tests.e2e.joined_billing_gate import ScopedBillingClient
+            from tests.e2e.pcm_governed_core_socket import (
+                PLAY_READBACK, PlayPcmIntake, exercise_pcm_socket,
+            )
+
+            actor = submission.actor_id
+            billing = ScopedBillingClient(pg, actor, ORG)
+            with billing.connect() as db:
+                db.execute("ALTER TABLE qa_billing_members ADD COLUMN role text")
+                db.execute("UPDATE qa_billing_members SET role=%s WHERE user_id=%s AND org_id=%s",
+                           (member[2], actor, ORG))
+            voice_settings = Settings(
+                app_env="test", supabase_url="http://127.0.0.1:65531",
+                supabase_anon_key="fixture", supabase_service_role_key="fixture",
+                supabase_jwt_secret=uuid4().hex + uuid4().hex,
+            )
+            token = jwt.encode(
+                {"sub": actor, "aud": voice_settings.jwt_audience, "iss": voice_settings.jwt_issuer,
+                 "exp": int(time.time()) + 300},
+                voice_settings.supabase_jwt_secret, algorithm="HS256",
+            )
+
+            def member_now():
+                if ORG not in list_member_org_ids(billing, actor):
+                    return None
+                with billing.connect() as db:
+                    rows = db.execute("SELECT role FROM qa_billing_members WHERE user_id=%s AND org_id=%s",
+                                      (actor, ORG)).fetchall()
+                if len(rows) != 1 or not rows[0]["role"]:
+                    return None
+                return {"user_id": actor}, ORG, rows[0]["role"]
+
+            def build_offer(session):
+                assert member_now() == member
+                submission.check_scope(client, settings=settings, environment_name="synthetic",
+                                       org_id=ORG, actor_id=actor, workflow_id=workflow_id)
+                scope = OpportunityReadback.from_assessment(assess_current(
+                    user=member[0], org_id=ORG, environment_name="synthetic", settings=settings,
+                ), opportunity_id)
+                return OfflineVoicePlayOffer(
+                    settings=settings, session=session, submission=submission,
+                    environment_name="synthetic", reviewed_opportunity=scope, readback=PLAY_READBACK,
+                    expected_reply_id=1, resolve_member=member_now, assess_current=assess_current,
+                )
+
+            def count(table):
+                assert table in {"run_approvals", "play_runs"}
+                return int(pg.value(f"SELECT count(*) FROM public.{table}"))
+
+            def started_steps():
+                return int(pg.value("SELECT count(*) FROM public.workflow_steps WHERE status <> 'pending'"))
+
+            result, voice_auth = await asyncio.to_thread(
+                exercise_pcm_socket, settings=voice_settings, org=ORG, actor=actor,
+                conversation=str(submission.conversation_id), old_state={}, current_state={},
+                approved_revision=None, invoke_core=None, write_count=started_steps,
+                access_token=token, membership_client=billing,
+                browser=os.getenv("GRAVITRE_JOINED_PCM_PLAY_CHROMIUM") == "1",
+                play=PlayPcmIntake(build_offer, member_now, lambda: count("play_runs"),
+                                   lambda: count("run_approvals")),
+            )
+            assert not result and voice_auth["acceptedSessions"] == 1
+            assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
+            assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+            assert pg.value("SELECT status FROM public.workflow_runs") == "pending_approval"
+            assert pg.value("SELECT status FROM public.workflow_steps") == "pending"
+            assert pg.value("SELECT environment_id FROM public.workflow_runs") == reserved_env
+            assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
+            output = os.getenv("GRAVITRE_PLAY_PCM_EVIDENCE")
+            if output:
+                import json
+                from pathlib import Path
+
+                Path(output).write_text(json.dumps({
+                    "schema": "gravitre.voice-play-pending.v1",
+                    "sourceSha": os.environ["GRAVITRE_JOINED_SOURCE_SHA"],
+                    "voiceIngress": "chromium_pcm" if os.getenv("GRAVITRE_JOINED_PCM_PLAY_CHROMIUM") == "1"
+                                    else "pcm_websocket",
+                    "providerMode": "synthetic",
+                    "voiceAuth": voice_auth,
+                    "status": "pending_approval", "approvalVotes": 0, "pendingSteps": 1,
+                    "pendingRuns": 1, "playReservations": 1, "businessOutcome": "NOT_MEASURED",
+                    "exactEnvironmentConfirmed": True,
+                }, sort_keys=True) + "\n", encoding="utf-8")
         first = await submit()
         result = first["canonicalPlayResult"]
         assert first["approvalGrantedByIntelligence"] is False
