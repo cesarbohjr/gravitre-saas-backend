@@ -715,10 +715,19 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     await page.getByTestId("acoustic-capture-start").click()
     await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
     const audible = () => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0)
+    const latestReply = async () => {
+      const raw = await harness.getAttribute("data-latest-audio-reply")
+      return raw === null ? Number.NaN : Number(raw)
+    }
     for (const [i, label] of ["Superseded QA", "Joined QA", "Received for independent verification"].entries()) {
       const before = await audible()
+      const beforeReply = await latestReply()
+      expect(Number.isSafeInteger(beforeReply)).toBe(true)
+      await page.evaluate(() => { (window as any).__joinedWire.text = "" })
       await page.evaluate(() => (window as any).__joinedPcmBurst())
       await expect.poll(() => page.evaluate(() => (window as any).__joinedWire.text as string), { timeout: 15_000 }).toContain(label)
+      await expect.poll(latestReply).toBeGreaterThan(beforeReply)
+      await expect(harness).toHaveAttribute("data-stale-audio-frames", "0")
       await expect.poll(audible).toBeGreaterThan(before)
       await expect(harness).toHaveAttribute("data-presence", "listening", { timeout: 20_000 })
       const commits = Number(i === 2)

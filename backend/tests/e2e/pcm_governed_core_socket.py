@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import socket
 import struct
+import tempfile
 import threading
 import urllib.parse
 from contextlib import ExitStack
@@ -65,6 +66,33 @@ class PcmApprovalSTT(FrameProcessor):
                 self.turns += 1
                 await self.push_frame(TranscriptionFrame("yes", self.user_id, time_now_iso8601(), finalized=True))
             await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+
+
+def _require_one_joined_chromium_pass(report):
+    """Only a single exact, non-skipped Chromium test can qualify the fixture."""
+    target = "joined Chromium PCM approval keeps one scoped Core write"
+
+    def all_specs(suites):
+        for suite in suites:
+            yield from suite.get("specs", [])
+            yield from all_specs(suite.get("suites", []))
+
+    specs = list(all_specs(report.get("suites", [])))
+    stats = report.get("stats", {})
+    assert not report.get("errors") and all(
+        stats.get(key) == value
+        for key, value in {"expected": 1, "unexpected": 0, "flaky": 0, "skipped": 0}.items()
+    ), "joined Chromium reporter did not return exactly one clean pass"
+    assert len(specs) == 1 and specs[0].get("title") == target, "wrong joined browser spec"
+    assert specs[0].get("file") == "voice-duplex-browser.spec.ts", "wrong joined browser test file"
+    tests = specs[0].get("tests", [])
+    assert len(tests) == 1 and tests[0].get("projectName") == "chromium", "wrong browser project"
+    test = tests[0]
+    attempts = test.get("results", [])
+    assert test.get("expectedStatus") == "passed" and test.get("status") == "expected", "joined browser test did not pass"
+    assert len(attempts) == 1 and attempts[0].get("status") == "passed" and attempts[0].get("retry") == 0, (
+        "joined browser journey must pass on its first attempt"
+    )
 
 
 def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, current_state,
@@ -208,14 +236,18 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                     root = Path(__file__).resolve().parents[3]
                     env = {**os.environ, "PIPECAT_HARNESS_URL": f"http://127.0.0.1:{port}",
                            "PLAYWRIGHT_REUSE_SERVER": "0"}
-                    completed = subprocess.run(
-                        ["npx", "--no-install", "playwright", "test", "--config", "playwright.voice.config.ts",
-                         "--grep", "joined Chromium PCM approval", "--reporter", "line"],
-                        cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        text=True, timeout=180,
-                    )
-                    assert completed.returncode == 0, completed.stdout[-18000:]
-                    assert "1 passed" in completed.stdout, completed.stdout[-18000:]
+                    with tempfile.TemporaryDirectory(prefix="gravitre-joined-browser-") as directory:
+                        report_path = Path(directory) / "result.json"
+                        env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(report_path)
+                        completed = subprocess.run(
+                            ["npx", "--no-install", "playwright", "test", "--config", "playwright.voice.config.ts",
+                             "--grep", "joined Chromium PCM approval", "--reporter", "json", "--retries=0"],
+                            cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, timeout=180,
+                        )
+                        assert completed.returncode == 0, completed.stdout[-18000:]
+                        assert report_path.is_file(), "missing joined Chromium JSON report"
+                        _require_one_joined_chromium_pass(json.loads(report_path.read_text(encoding="utf-8")))
                     assert stt.turns == 3 and write_count() == 1
                 else:
                     asyncio.run(call(port))
