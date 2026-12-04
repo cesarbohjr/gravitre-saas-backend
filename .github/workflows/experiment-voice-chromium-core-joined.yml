@@ -1,12 +1,12 @@
-name: Isolated exact-source Voice duplex baseline
+name: Isolated eight-scenario PCM continuity
 on:
   push:
     branches: [experiment/voice-chromium-core-joined-20261204]
 permissions:
   contents: read
 env:
-  TESTED_SHA: 91e010f6fb50b84dc21913a80d378c46a07e8878
-  TESTED_TREE: b0769fa16c96510d54543f7c2ddce96513fd28f5
+  TESTED_SHA: c1571d952515ce741a1fd6666a1c8beed689caf3
+  TESTED_TREE: 7a4c371745ad6d6b890c8c2657beaa6805146f40
   APP_ENV: dev
   VOICE_MATCHED_LIVE: "0"
   VOICE_BROWSER_LIVE_PROVIDER: "0"
@@ -14,21 +14,9 @@ env:
   DEEPGRAM_API_KEY: ""
   ELEVENLABS_API_KEY: ""
   VOICE_BROWSER_ACCEPTANCE_KEY: ""
-  SUPABASE_URL: http://127.0.0.1:65531
-  SUPABASE_ANON_KEY: fixture
-  SUPABASE_SERVICE_ROLE_KEY: fixture
-  SUPABASE_JWT_SECRET: synthetic-local-fixture
-  OPENAI_API_KEY: ""
-  NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:65531
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture
   NEXT_TELEMETRY_DISABLED: "1"
-  NO_PROXY: localhost,127.0.0.1
-  PLAYWRIGHT_BASE_URL: http://localhost:3021
-  PIPECAT_HARNESS_URL: http://127.0.0.1:8799
-  NEXT_PUBLIC_PLAYWRIGHT_E2E: "1"
-  PLAYWRIGHT_E2E: "1"
 jobs:
-  offline-duplex-baseline:
+  eight-scenario-playback:
     runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
@@ -42,7 +30,7 @@ jobs:
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
           test "$(git rev-parse "$TESTED_SHA^{tree}")" = "$TESTED_TREE"
           git checkout --detach "$TESTED_SHA"
-          evidence="$RUNNER_TEMP/voice-duplex-proof"
+          evidence="$RUNNER_TEMP/voice-continuity-proof"
           mkdir -p "$evidence"
           git rev-parse HEAD > "$evidence/source-sha.txt"
           git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
@@ -57,11 +45,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Validate workflow and fail-closed evidence contracts
-        run: |
-          python -m pip install --no-cache-dir -r backend/requirements-dev.txt
-          python scripts/build-canonical-workflows.py --check
-          python -m unittest scripts.tests.test_canonical_workflows scripts.tests.test_voice_duplex_evidence
+      - name: Verify continuity scoring contracts
+        run: node --test apps/web/scripts/voice-playback-continuity/standing-gate.test.mjs
       - name: Install locked Front test dependencies
         run: |
           npm ci --ignore-scripts
@@ -70,7 +55,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          evidence="$RUNNER_TEMP/voice-duplex-proof"
+          evidence="$RUNNER_TEMP/voice-continuity-proof"
           echo chromium-install >> "$evidence/stages.txt"
           npx --no-install playwright install chromium
           npx --no-install playwright --version > "$evidence/playwright-version.txt"
@@ -87,43 +72,47 @@ jobs:
             probe > "$evidence/chromium-version.txt"
           fi
           echo chromium-ready >> "$evidence/stages.txt"
-      - name: Verify cancellation stays shadow-only
-        id: cancellation
+      - name: Run all eight actual Chromium AudioWorklet playback scenarios
         working-directory: apps/web
         run: |
-          pnpm exec vitest run __tests__/voice-local-cancel-candidate.test.ts __tests__/voice-local-cancel-shadow-probe.test.ts \
-            --reporter=junit --outputFile="$RUNNER_TEMP/voice-duplex-proof/cancellation.xml"
-      - name: Verify PCM queue regressions
-        id: pcm
-        working-directory: apps/web
-        run: |
-          pnpm exec vitest run __tests__/lib/voice-audio-dsp.test.ts \
-            --reporter=junit --outputFile="$RUNNER_TEMP/voice-duplex-proof/pcm.xml"
-      - name: Verify the two Core browser scenarios
-        id: browser
-        env:
-          PIPECAT_HARNESS_PYTHON: python
-        run: |
-          export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$RUNNER_TEMP/voice-duplex-proof/browser.xml"
-          npx --no-install playwright test --config=playwright.voice.config.ts \
-            --grep-invert "live provider:|matched live playback evidence" --reporter=junit,list
-      - name: Enforce exact-source evidence
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-continuity-proof"
+          export VOICE_DUPLEX_SOURCE_SHA="$TESTED_SHA"
+          export PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/node_modules/@playwright/test"
+          unset SCENARIO_FILTER VOICE_COMPARISON_SEED
+          timeout 300s node scripts/voice-playback-continuity/run.mjs --quick --enforce --out "$evidence/continuity.json" 2>&1 | tee "$evidence/playback.log"
+      - name: Record and independently validate all eight evidence rows
         if: always()
-        env:
-          CANCELLATION_RESULT: ${{ steps.cancellation.outcome }}
-          PCM_RESULT: ${{ steps.pcm.outcome }}
-          BROWSER_RESULT: ${{ steps.browser.outcome }}
         run: |
-          python scripts/verify-voice-duplex-evidence.py "$RUNNER_TEMP/voice-duplex-proof" \
-            --expected-sha "$TESTED_SHA" --checked-sha "$(git rev-parse HEAD)" \
-            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
-            --cancellation "$CANCELLATION_RESULT" --pcm "$PCM_RESULT" --browser "$BROWSER_RESULT"
+          set -eu
+          evidence="$RUNNER_TEMP/voice-continuity-proof"
+          cd "$evidence"
+          test -s continuity.json
+          sha256sum continuity.json | cut -d ' ' -f1 > continuity.sha256
+          python - <<'PY'
+          import itertools, json, os
+          from pathlib import Path
+          p = Path("continuity.json")
+          data = json.loads(p.read_text())
+          assert Path("source-and-tree.txt").read_text().splitlines() == [os.environ["TESTED_SHA"], os.environ["TESTED_TREE"]]
+          assert data["sourceSha"] == os.environ["TESTED_SHA"] and data["synthetic"] is True and data["enforced"] is True
+          rows = data["results"]
+          assert len(rows) == 8
+          expected = set(itertools.product((1, 2), (44100, 48000), (False, True)))
+          actual = {(x["scenario"]["pacing"], x["scenario"]["ctxRate"], x["scenario"]["oddSplit"]) for x in rows}
+          assert actual == expected
+          for x in rows:
+              s, m = x["scenario"], x["metrics"]
+              assert s["impl"] == "after" and s["seed"] == 1 and s["jitterMaxMs"] == 300
+              assert x["playerKind"] == "worklet"
+              print(s["pacing"], s["ctxRate"], s["oddSplit"], m["totals"]["gapMs"], m["residualMs"], m["secondReplySpanMs"])
+          if data["violations"]:
+              raise SystemExit("Standing PCM continuity violations: " + json.dumps(data["violations"]))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: voice-duplex-proof-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/voice-duplex-proof/
-            test-results/**/error-context.md
+          name: voice-eight-playback-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/voice-continuity-proof/
           if-no-files-found: error
           retention-days: 14
