@@ -28,6 +28,9 @@ class FrozenCohort:
     runner_sha256: str
     rubric_sha256: str
     training_entities: tuple[str, ...]
+    # Canonical references for every source consumed during training. The
+    # independent custodian attests inventory completeness outside this evaluator.
+    training_source_refs: tuple[str, ...]
     training_closed_at: datetime
     inputs_sha256: str
     labels_sha256: str
@@ -107,6 +110,22 @@ def labels_digest(labels: tuple[Label, ...]) -> str:
     return canonical_digest([asdict(label) for label in sorted(labels, key=lambda x: x.case_id)])
 
 
+def _assert_disjoint_training_sources(
+    plan: FrozenCohort, cases: tuple[Case, ...], labels: tuple[Label, ...] = (),
+) -> None:
+    refs = plan.training_source_refs
+    if (type(refs) is not tuple
+            or (bool(plan.training_entities) and not refs)
+            or any(type(ref) is not str or not ref or ref.strip() != ref for ref in refs)
+            or len(set(refs)) != len(refs)):
+        raise ValueError("invalid frozen training source inventory")
+    training = frozenset(refs)
+    if any(fact.source_ref in training for case in cases for fact in case.facts):
+        raise ValueError("holdout input reuses a frozen training source")
+    if any(label.source_ref in training for label in labels):
+        raise ValueError("holdout label reuses a frozen training source")
+
+
 def verify_frozen_cohort(plan: FrozenCohort, cases: tuple[Case, ...], *,
                          approved_manifest_digest: str, observed_source_sha: str,
                          observed_runner_sha256: str) -> dict[str, str]:
@@ -124,6 +143,7 @@ def verify_frozen_cohort(plan: FrozenCohort, cases: tuple[Case, ...], *,
             or observed_source_sha != plan.source_sha or observed_runner_sha256 != plan.runner_sha256
             or cases_digest(cases) != plan.inputs_sha256):
         raise ValueError("run does not match the frozen reviewed manifest")
+    _assert_disjoint_training_sources(plan, cases)
     return pins
 
 
@@ -252,6 +272,7 @@ def _verify_frozen_scoring(plan: FrozenCohort, run: BlindRun, labels: tuple[Labe
         raise ValueError("scoring cohort or labels differ from the frozen reviewed manifest")
     if committed_blind_digest(run) != prelabel_run_digest:
         raise ValueError("blinded answers differ from the pre-label commitment")
+    _assert_disjoint_training_sources(plan, run.cases, labels)
 
 
 def score_frozen_run(plan: FrozenCohort, run: BlindRun, labels: tuple[Label, ...], *,

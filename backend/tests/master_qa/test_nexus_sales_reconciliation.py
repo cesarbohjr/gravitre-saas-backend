@@ -15,7 +15,7 @@ from tests.master_qa.test_nexus_sales_benchmark import CASE, CUTOFF, LABELS, LAT
 
 CASES = (CASE, LATER)
 PLAN = FrozenCohort("offline-run", EvaluationScope("tenant", "env-uuid", "sandbox"), "f" * 40, "e" * 64,
-                    "a" * 64, ("training-only",), CUTOFF, cases_digest(CASES), labels_digest(LABELS),
+                    "a" * 64, ("training-only",), ("crm:historical-only",), CUTOFF, cases_digest(CASES), labels_digest(LABELS),
                     tuple(sorted(VERIFIERS)), Usage(2, 60, 10), tuple(zip(sorted(ARMS), ["b" * 64, "c" * 64, "d" * 64], strict=True)))
 APPROVED = canonical_digest(asdict(PLAN))
 KEYS = tuple(Invocation(PLAN.run_id, PLAN.scope, c.case_id, arm) for c in CASES for arm in sorted(ARMS))
@@ -315,3 +315,31 @@ def test_numeric_confidence_has_one_canonical_representation():
     assert observed_answer_digest(key, pin, (None, -0.0)) == observed_answer_digest(key, pin, (None, 0))
     assert observed_answer_digest(key, pin, ("qualify", 1)) == observed_answer_digest(key, pin, ("qualify", 1.0))
     assert observed_answer_digest(key, pin, ("qualify", 1)) != observed_answer_digest(key, "0" * 64, ("qualify", 1))
+
+
+@pytest.mark.parametrize("inventory", [(), ("",), (" crm:training",), ("crm:x", "crm:x"), ("crm:x", 42)])
+def test_reviewed_manifest_cannot_omit_or_malform_nonempty_training_source_inventory(inventory):
+    plan = replace(PLAN, training_source_refs=inventory)
+    with pytest.raises(ValueError, match="training source inventory"):
+        _assemble(plan=plan, approved_manifest_digest=canonical_digest(asdict(plan)))
+
+
+def test_frozen_manifest_binds_training_source_inventory():
+    with pytest.raises(ValueError, match="frozen reviewed manifest"):
+        _assemble(plan=replace(PLAN, training_source_refs=("crm:other",)))
+
+
+def test_new_entity_name_cannot_hide_training_source_reuse_in_inputs():
+    source = CASE.facts[0].source_ref
+    plan = replace(PLAN, training_source_refs=(source,))
+    with pytest.raises(ValueError, match="holdout input reuses"):
+        _assemble(plan=plan, approved_manifest_digest=canonical_digest(asdict(plan)))
+
+
+@pytest.mark.parametrize("score", [score_frozen_run, compare_frozen_run, quantify_frozen_run])
+def test_outcome_label_reuse_is_rejected_even_for_an_independently_frozen_manifest(score):
+    plan = replace(PLAN, training_source_refs=(LABELS[0].source_ref,))
+    approval = canonical_digest(asdict(plan))
+    run, _ = _assemble(plan=plan, approved_manifest_digest=approval)
+    with pytest.raises(ValueError, match="holdout label reuses"):
+        score(plan, run, LABELS, approved_manifest_digest=approval, prelabel_run_digest=committed_blind_digest(run))
