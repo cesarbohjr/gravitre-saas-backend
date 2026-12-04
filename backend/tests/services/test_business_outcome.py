@@ -488,3 +488,26 @@ def test_canvas_projection_requires_all_consequential_step_readbacks(
     assert result.sections.verification.method == (
         "core_step_readback" if verified else "core_step_readback_incomplete"
     )
+
+def test_finalized_single_tool_readback_does_not_upgrade_a_multi_step_canvas():
+    from app.services.business_outcome.projector import _verification
+
+    receipt = {"kind": "entity_get", "verified": True, "follow_up_attempted": True,
+               "read_action": "hubspot.contacts.get", "entity_id": "123"}
+    params = {"provider_record_id": "123", "outcome_effect": "created", "outcome_finalized": True,
+              "verification_status": "verified", "verification": receipt, "entity_get_verify": dict(receipt)}
+    one = {"step_type": "invoke_tool", "status": "completed",
+           "input_snapshot": {"invoke_action": "hubspot.contacts.create"}}
+    result = {"result_url": "/runs/001", "entity_id": "001", "entity_type": "workflow_run"}
+
+    def check(steps, metadata=params, status="completed"):
+        return _verification(result, status=status, invoke_action="hubspot.contacts.create",
+                             params=metadata, steps=steps)
+
+    assert check([one]).method == "core_single_write_readback"
+    assert check([one, one]).verified is False
+    assert check([one, {**one, "step_type": "read"}]).verified is False
+    assert check([{**one, "input_snapshot": {"invoke_action": "hubspot.deals.create"}}]).verified is False
+    assert check([one], {**params, "provider_record_id": "other"}).verified is False
+    assert check([one], {**params, "entity_get_verify": None}).verified is False
+    assert check([one], status="partial_success").verified is False

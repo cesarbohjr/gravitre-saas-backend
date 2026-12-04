@@ -171,7 +171,7 @@ class SqlConversationState:
         return bool(accepted)
 
 
-@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor"])
+@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor", "voice_readback", "voice_session"])
 def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledger(tmp_path, journey):
     settings = Settings(
         app_env="dev", supabase_url="https://test.supabase.co",
@@ -197,6 +197,13 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
         "_approval_queue_id": "eco001-joined-chat-approval",
         "hitl_action_kind": "write",
     }
+    readback_revision = None
+    if journey in {"voice_readback", "voice_session"}:
+        from app.services.approval_action_binding import bind_plan_dict
+        old = bind_plan_dict({**approved, "args": {"properties": {"firstname": "Superseded QA"}}})
+        approved = bind_plan_dict(approved)
+        readback_revision = old["approval_action_id"]
+        assert readback_revision != approved["approval_action_id"]
     state = {"pending_task": {
         "type": "connector_action", "status": "awaiting_confirm",
         "params": approved,
@@ -396,7 +403,79 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             json={"confirm": True}, headers={"Authorization": f"Bearer {token}"})
                         assert db.owner_checks >= db.required_owner_checks
                         return response
-                    responses = [confirm()]
+                    if journey == "voice_readback":
+                        from app.services.approval_expectation import bind_expected_approval
+                        from app.services.spoken_write_approval import classify_spoken_write_approval
+
+                        # Exercise the production Voice read-back binding at the
+                        # Core boundary, not a browser or acoustic simulation.
+                        for readback in ("", readback_revision):
+                            with bind_expected_approval(readback):
+                                spoken = classify_spoken_write_approval("yes", task_state=state)
+                                assert not spoken.invoke_allowed
+                                refused = confirm()
+                            assert refused.status_code == 200, refused.text
+                            assert refused.json()["success"] is False, refused.json()
+                            assert receiver.writes == 0 and keys == [] and verification_work == []
+                            for table in ("workflow_runs", "runs", "write_invoke_idempotency", "domain_event_outbox"):
+                                assert pg.value(f"SELECT count(*) FROM public.{table}") == "0"
+
+                        with bind_expected_approval(approved["approval_action_id"]):
+                            held = classify_spoken_write_approval("Yes, wait. Hold on.", task_state=state)
+                            assert held.decision == "hold_commit" and not held.invoke_allowed
+                            assert receiver.writes == 0
+                            spoken = classify_spoken_write_approval("yes", task_state=state)
+                            assert spoken.invoke_allowed
+                            responses = [confirm()]
+                    elif journey == "voice_session":
+                        from copy import deepcopy
+                        from app.operators.stream_events import AssistantStreamComplete
+                        from app.services.approval_expectation import expected_approval
+                        from tests.services.pipecat_voice import test_interrupt_intents as voice
+
+                        # The real Voice turn processor produces the revision
+                        # context. Test transport substitutes for speech-to-text;
+                        # the HTTP authority, durable write and readback stay real.
+                        prior_state = deepcopy(state)
+                        prior_state["pending_task"]["params"] = old
+                        current_readback = [prior_state]
+                        responses = []
+
+                        async def invoke_from_turn(**_kwargs):
+                            bound = expected_approval()
+                            assert bound is not None
+                            assert bound.approval_action_id == approved["approval_action_id"]
+                            responses.append(confirm())
+                            yield AssistantStreamComplete(
+                                full_content="Submitted for verification.",
+                                tool_results=[], react_result=None, model="test",
+                            )
+
+                        with patch.multiple(voice, ORG=ORG_A, USER=ACTOR, CONV=CONVERSATION), patch(
+                            "app.services.pipecat_voice.cognitive_llm.load_revision_task_state",
+                            new=AsyncMock(side_effect=lambda *_a, **_kw: current_readback[0]),
+                        ), patch(
+                            "app.services.pipecat_voice.cognitive_llm.confirmation_hold_seconds", return_value=0.0,
+                        ), patch(
+                            "app.services.pipecat_voice.voice_latency_metrics._write",
+                        ):
+                            spoken = voice._Harness(True, conversation_id=CONVERSATION)
+                            spoken._stream = invoke_from_turn
+
+                            async def replay_dialogue():
+                                await spoken.turn("yes")
+                                assert spoken.session.approval_read_back_id == readback_revision
+                                assert not responses and receiver.writes == 0
+                                current_readback[0] = state
+                                await spoken.turn("yes", "yes")
+                                assert spoken.session.approval_read_back_id == approved["approval_action_id"]
+                                assert not responses and receiver.writes == 0
+                                await spoken.turn("yes", "yes", "yes")
+
+                            spoken.run(replay_dialogue)
+                        assert len(responses) == 1
+                    else:
+                        responses = [confirm()]
                     if journey in {"revoked_before_dispatch", "foreign_actor"}:
                         responses.append(confirm())
                         assert all(response.status_code == 200 for response in responses)
@@ -416,6 +495,17 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "0"
                         assert len(verification_work) == 1
                         run_id = pg.value("SELECT id FROM public.workflow_runs")
+                        if journey == "voice_session":
+                            from app.routers import business_outcomes
+
+                            patch_stack.enter_context(patch.object(business_outcomes, "get_supabase_client", return_value=db))
+                            outcome_url = f"/api/business-outcomes/{run_id}"
+                            headers = {"Authorization": f"Bearer {token}"}
+                            before = http.get(outcome_url, headers=headers)
+                            assert before.status_code == 200, before.text
+                            waiting_dto = before.json()["businessOutcome"]
+                            assert waiting_dto["id"] == run_id and waiting_dto["status"] != "completed"
+                            assert (waiting_dto["sections"].get("verification") or {}).get("verified") is not True
                         if journey == "cancel_before_verify":
                             from app.services.execution_outcome import finalize_execution_outcome
                             finalize_execution_outcome(db, org_id=ORG_A, run_id=run_id,
@@ -433,9 +523,21 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.workflow_steps") == "1"
                         assert pg.value("SELECT count(*) FROM public.run_steps") == "1"
                         assert pg.value("SELECT jsonb_array_length(state->'execution_observations') FROM public.qa_chat_state") == "1"
-                        if journey == "durable":
+                        if journey in {"durable", "voice_readback", "voice_session"}:
                             assert pg.value("SELECT parameters->'verification'->>'verified' FROM public.workflow_runs") == "true"
                             assert pg.value("SELECT state->'pending_task'->>'lifecycle' FROM public.qa_chat_state") == "COMPLETED"
+                        if journey == "voice_session":
+                            after = http.get(outcome_url, headers=headers)
+                            assert after.status_code == 200, after.text
+                            done_dto = after.json()["businessOutcome"]
+                            assert done_dto["id"] == waiting_dto["id"] == run_id
+                            assert done_dto["status"] == "completed"
+                            assert done_dto["sections"]["verification"]["verified"] is True, done_dto["sections"]["verification"]
+                            try:
+                                app.dependency_overrides[get_environment_context] = lambda: "different-environment"
+                                assert http.get(outcome_url, headers=headers).status_code == 404
+                            finally:
+                                app.dependency_overrides[get_environment_context] = lambda: "synthetic"
                         assert pg.value("SELECT environment FROM public.workflow_runs") == "synthetic"
                         # Consume the event actually emitted by the HTTP-origin
                         # run's terminal transaction, not a separately seeded event.
@@ -457,6 +559,70 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             events._handlers.update(saved_handlers)
                         assert pg.value("SELECT count(*) FROM public.qa_chat_consumer_effect") == "1"
                         assert pg.value("SELECT status FROM public.domain_event_outbox") == "delivered"
+                        if journey == "voice_session":
+                            from app.services.nexus_verified_receipt_evidence import admit_verified_receipt_evidence
+                            from app.services.core_governed_decision_repository import DecisionScope
+
+                            # Front may show this verified write, but the unchanged
+                            # Nexus gate must not treat it as a learned business
+                            # outcome merely because it has the same run/receipt.
+                            pg.psql("""CREATE TABLE public.environments (
+                                id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES public.organizations(id),
+                                name text NOT NULL, is_active boolean NOT NULL DEFAULT true,
+                                UNIQUE(org_id,name)
+                            )""")
+                            env_id = "81c7ae19-ec1b-4a7f-b4d5-857bd2fd1cc4"
+                            pg.psql(f"INSERT INTO public.environments VALUES ('{env_id}','{ORG_A}','synthetic',true)")
+                            for migration_name in (
+                                "20261128150000_run_write_dispatch_commit.sql",
+                                "20261203003051_core_governed_decision_link.sql",
+                                "20261203005517_nexus_durable_core_handoff.sql",
+                                "20261203015033_nexus_verified_receipt_evidence.sql",
+                            ):
+                                pg.psql((MIGRATIONS / migration_name).read_text())
+                            receipt_id = pg.value("SELECT id::text FROM public.write_invoke_idempotency "
+                                                  "WHERE status='completed'")
+                            outcome_id = pg.value("SELECT id::text FROM public.intelligence_outcome_events")
+                            assert receipt_id and outcome_id
+                            assert pg.value("SELECT count(*) FROM public.core_governed_decision_links") == "0"
+                            scope = DecisionScope(ORG_A, "synthetic", "model-selector", "v2",
+                                                  "sales:objective_review", "llm:standard")
+                            with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
+                                with cx.transaction(force_rollback=True):
+                                    cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+
+                                    class AdmissionSql:
+                                        def rpc(self, name, values):
+                                            assert name == "admit_nexus_verified_receipt_evidence"
+                                            return SimpleNamespace(execute=lambda: SimpleNamespace(data=cx.execute(
+                                                "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                                                tuple(values[k] for k in (
+                                                    "p_org_id", "p_environment_id", "p_environment", "p_consumer",
+                                                    "p_policy_version", "p_segment_key", "p_selected_key",
+                                                    "p_receipt_id", "p_measured_id",
+                                                )),
+                                            ).fetchone()[0]))
+
+                                    assert admit_verified_receipt_evidence(
+                                        AdmissionSql(), scope, environment_id=env_id,
+                                        receipt_id=receipt_id, measured_id=outcome_id,
+                                    ) == "rejected"
+                                    assert cx.execute("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence").fetchone()[0] == 0
+                            import os
+                            from pathlib import Path
+
+                            evidence_path = os.environ.get("GRAVITRE_VOICE_FRONT_EVIDENCE")
+                            if evidence_path:
+                                # These are the two authenticated HTTP responses
+                                # from the same completed synthetic Core run, not
+                                # hand-authored examples or a second run.
+                                Path(evidence_path).write_text(json.dumps({
+                                    "sourceSha": os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"],
+                                    "providerMode": "synthetic",
+                                    "nexusAdmission": "rejected_no_governed_measurement",
+                                    "pending": waiting_dto,
+                                    "completed": done_dto,
+                                }) + "\n", encoding="utf-8")
                     responses.append(confirm())
                     if durable:
                         assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
