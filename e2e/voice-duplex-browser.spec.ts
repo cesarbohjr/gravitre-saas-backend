@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises"
 import { test, expect } from "@playwright/test"
 import { createJoinedNetworkPolicy } from "./support/joined-network"
+import { joinedClockFault, type JoinedClockWindow } from "./support/joined-render-clock"
 
 test.describe("Voice duplex browser pipeline", () => {
   test("mic open streams PCM and completes a session turn", async ({ page, context }) => {
@@ -662,7 +663,7 @@ type ApprovalRenderWitness = {
   sampleRate: number
   path: string
   truncated: boolean
-  windows: Array<{ startFrame: number; pcm16: string }>
+  windows: Array<JoinedClockWindow & { pcm16: string }>
 }
 
 // Correlate each post-duck render block against fixture-only marker tones.
@@ -689,13 +690,15 @@ function joinedRenderEvidence(witness: ApprovalRenderWitness) {
   expect(witness.truncated).toBe(false)
   expect(witness.sampleRate).toBeGreaterThanOrEqual(16_000)
   const stages: Array<{ stage: number; blocks: number; firstFrame: number; lastFrame: number }> = []
-  let nextFrame: number | undefined
-  for (const { startFrame, pcm16 } of witness.windows) {
+  let last: JoinedClockWindow | undefined
+  for (const entry of witness.windows) {
+    const { startFrame, pcm16 } = entry
     const bytes = Buffer.from(pcm16, "base64")
     expect(bytes.length).toBe(256)
-    if (nextFrame !== undefined) expect(startFrame).toBe(nextFrame)
+    const fault = joinedClockFault(last, entry, bytes.length / 2, witness.sampleRate)
+    if (fault) throw new Error("Joined render discontinuity: " + JSON.stringify(fault))
     const samples = Int16Array.from({ length: bytes.length / 2 }, (_, i) => bytes.readInt16LE(i * 2))
-    nextFrame = startFrame + samples.length
+    last = entry
     const stage = approvalMarker(samples, witness.sampleRate)
     if (stage === null) continue
     const previous = stages.at(-1)

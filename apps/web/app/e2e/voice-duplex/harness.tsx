@@ -55,6 +55,7 @@ class Capture extends AudioWorkletProcessor {
   constructor(options) {
     super();
     this.inline = options.processorOptions?.inline === true;
+    this.sequence = 0;
   }
   process(inputs, outputs) {
     const output = outputs[0][0]
@@ -66,15 +67,19 @@ class Capture extends AudioWorkletProcessor {
       if (this.inline) output[i] = sample
       pcm[i] = Math.round(Math.max(-1, Math.min(1, sample)) * 32767)
     }
-    this.port.postMessage({ startFrame: currentFrame, pcm }, [pcm.buffer])
+    const clock = this.inline
+      ? { sequence: this.sequence++, renderTime: currentTime, inputFrames: src?.length ?? 0 }
+      : {}
+    this.port.postMessage({ startFrame: currentFrame, pcm, ...clock }, [pcm.buffer])
     return true
   }
 }
 registerProcessor("gravitre-acceptance-witness", Capture)
 `
+type WitnessClock = { sequence: number; renderTime: number; inputFrames: number }
 type RenderWitness = {
   clockId: string; sampleRate: number; triggerFrames: number[]; truncated: boolean
-  windows: Array<{ startFrame: number; pcm16: string }>
+  windows: Array<{ startFrame: number; pcm16: string } & Partial<WitnessClock>>
 }
 
 const EMPTY_METRICS: HarnessMetrics = {
@@ -571,11 +576,13 @@ export function VoiceDuplexHarness() {
           triggerFrames: [], windows: [], truncated: false }
         renderedAudibleBlocksRef.current = 0
         witnessRef.current = { node, bus, data, inlineTap }
-        node.port.onmessage = ({ data: { startFrame, pcm } }: MessageEvent<{startFrame: number; pcm: Int16Array}>) => {
+        node.port.onmessage = ({ data: { startFrame, pcm, ...clock } }: MessageEvent<{ startFrame: number; pcm: Int16Array } & Partial<WitnessClock>>) => {
           if (data.windows.length >= 12000) { data.truncated = true; return }
           if (pcm.some(sample => Math.abs(sample) > 500)) renderedAudibleBlocksRef.current++
           const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
-          data.windows.push({ startFrame, pcm16: btoa(String.fromCharCode(...bytes)) })
+          data.windows.push({ startFrame, pcm16: btoa(String.fromCharCode(...bytes)), ...(inline ? {
+            sequence: clock.sequence, renderTime: clock.renderTime, inputFrames: clock.inputFrames,
+          } : {}) })
         }
         if (inlineTap) {
           // The joined proof uses one capture branch: witness and recorder see
