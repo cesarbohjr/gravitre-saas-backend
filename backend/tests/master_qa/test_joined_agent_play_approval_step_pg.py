@@ -45,7 +45,7 @@ pytestmark = requires_pg
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision,agent_handoff", [
     (decision, False) for decision in (
-        "approve", "approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
+        "approve", "approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "pin_reserved_pcm_play", "reject_reserved_without_policy", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
         "cancel_before_dispatch", "cancel_write_before_dispatch",
         "revoke_before_dispatch", "cancel_during_finalize", "terminal_persistence_failure",
     )
@@ -60,7 +60,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     from app.services.tool_types import NormalizedResult
     from app.services.connector_resource_resolver import ResourceResolution
 
-    reserved = decision in {"approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "reject_reserved_without_policy"}
+    reserved = decision in {"approve_reserved", "approve_reserved_voice", "approve_reserved_pcm_play", "pin_reserved_pcm_play", "reject_reserved_without_policy"}
     workflow_id = "22222222-2222-4222-8222-222222222222"
     # Start from the actual goal-to-canvas compiler, not a hand-written
     # workflow definition. The established approval/runtime and canonical
@@ -89,7 +89,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     definition = compiled.workflow_definition
     revoked_before_dispatch = decision == "revoke_before_dispatch"
     cancel_write_before_dispatch = decision == "cancel_write_before_dispatch"
-    voice_joined = decision == "approve_reserved_pcm_play"
+    voice_joined = decision in {"approve_reserved_pcm_play", "pin_reserved_pcm_play"}
+    voice_lineage = decision == "pin_reserved_pcm_play"
     reviewer_id = "66666666-6666-4666-8666-666666666666" if voice_joined else "44444444-4444-4444-8444-444444444444"
     approve_write = decision == "approve_write" or voice_joined
     governed_write = revoked_before_dispatch or cancel_write_before_dispatch or approve_write
@@ -196,6 +197,13 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
         install_nexus_joined_evidence_schema(pg)
         from tests.master_qa.nexus_recorder_owner_proof import FIXTURE as RECORDER_OWNER_FIXTURE
         pg.psql(RECORDER_OWNER_FIXTURE.read_text())
+    if voice_lineage:
+        from tests.master_qa.core_nexus_receipt_proof import plan_original_decision
+        from tests.master_qa.nexus_joined_evidence_schema import install_nexus_joined_evidence_schema
+
+        voice_choice = await plan_original_decision(pg, monkeypatch, ORG, existing_environment_id=reserved_env)
+        pg.psql((MIGRATIONS / "20261203005517_nexus_durable_core_handoff.sql").read_text())
+        install_nexus_joined_evidence_schema(pg)
     _disable_optional_delivery(monkeypatch)
     pg.psql("ALTER TABLE public.audit_logs ALTER COLUMN id SET DEFAULT gen_random_uuid();"
             "ALTER TABLE public.audit_events ALTER COLUMN id SET DEFAULT gen_random_uuid();")
@@ -518,7 +526,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"
             assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
             assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
-        if decision == "approve_reserved_pcm_play":
+        if voice_joined:
             import jwt
 
             from app.config import Settings
@@ -529,6 +537,19 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             from tests.e2e.pcm_governed_core_socket import (
                 PLAY_READBACK, PlayPcmIntake, exercise_pcm_socket,
             )
+
+            if voice_lineage:
+                from tests.master_qa.core_nexus_receipt_proof import confirm_original_offline_recommendation
+
+                assert voice_choice.environment_id == reserved_env
+                assert count_after_agent("workflow_runs") == "0"
+                assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+                voice_choice = await confirm_original_offline_recommendation(
+                    voice_choice, ORG, monkeypatch, pg, recommendation_id=opportunity_id,
+                )
+                observed_voice_call = voice_choice._observation.model_call_id
+                assert voice_choice._observation.recommendation_id == opportunity_id
+                assert pg.value("SELECT count(*) FROM public.play_runs") == "0"
 
             actor = submission.actor_id
             billing = ScopedBillingClient(pg, actor, ORG)
@@ -564,6 +585,11 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                 scope = OpportunityReadback.from_assessment(assess_current(
                     user=member[0], org_id=ORG, environment_name="synthetic", settings=settings,
                 ), opportunity_id)
+                if voice_lineage:
+                    # The exact reviewed opportunity came from this original
+                    # observed server choice before the signed session began.
+                    assert scope.opportunity_id == voice_choice._observation.recommendation_id
+                    assert pg.value("SELECT count(*) FROM public.play_runs") == "0"
                 return OfflineVoicePlayOffer(
                     settings=settings, session=session, submission=submission,
                     environment_name="synthetic", reviewed_opportunity=scope, readback=PLAY_READBACK,
@@ -582,7 +608,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                 conversation=str(submission.conversation_id), old_state={}, current_state={},
                 approved_revision=None, invoke_core=None, write_count=started_steps,
                 access_token=token, membership_client=billing,
-                browser=os.getenv("GRAVITRE_JOINED_PCM_PLAY_CHROMIUM") == "1",
+                browser=not voice_lineage and os.getenv("GRAVITRE_JOINED_PCM_PLAY_CHROMIUM") == "1",
                 play=PlayPcmIntake(build_offer, member_now, lambda: count("play_runs"),
                                    lambda: count("run_approvals")),
             )
@@ -593,6 +619,56 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             assert pg.value("SELECT status FROM public.workflow_steps") == "pending"
             assert pg.value("SELECT environment_id FROM public.workflow_runs") == reserved_env
             assert pg.value("SELECT count(*) FROM public.play_runs") == "1"
+            if voice_lineage:
+                from app.services.planner_decision_handoff import register_consented_step_decision
+                from tests.master_qa.core_nexus_receipt_proof import seed_exact_consent
+
+                stored_run = repository.get_run_with_steps(client, ORG, run_id, "synthetic")
+                step, = stored_run["steps"]
+                target = dict(run_id=run_id, step_row_id=step["id"], action_key="hubspot.contacts.create")
+                assert register_consented_step_decision(
+                    client, replace(voice_choice, environment_id=str(uuid4())), **target,
+                ) == "unobserved"
+                assert pg.value("SELECT count(*) FROM public.nexus_step_consent_pins") == "0"
+                ledger = "SELECT jsonb_agg(to_jsonb(s) ORDER BY strategy_key)::text FROM public.nexus_scoped_llm_state s"
+                scoped_state = pg.value(ledger)
+                assert scoped_state
+                grant, _ = seed_exact_consent(pg, voice_choice, target)
+                assert register_consented_step_decision(client, voice_choice, **target) == "pinned"
+                reopened = PgRepositoryClient(pg)
+                assert register_consented_step_decision(reopened, voice_choice, **target) == "duplicate"
+                import psycopg
+
+                with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as readback:
+                    row, = readback.execute("""
+                        SELECT h.run_id::text, h.step_row_id::text, h.environment_id::text,
+                               h.decision_id::text, h.observed_model_call_id::text,
+                               h.observed_recommendation_id, p.grant_id::text
+                        FROM public.core_planner_step_handoffs h
+                        JOIN public.nexus_step_consent_pins p USING (step_row_id)
+                    """).fetchall()
+                    assert row == (run_id, str(step["id"]), reserved_env, voice_choice.decision_id,
+                                   observed_voice_call, opportunity_id, grant)
+                assert count_after_agent("domain_event_outbox") == "0"
+                assert pg.value("SELECT count(*) FROM public.run_approvals") == "0"
+                assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "0"
+                assert pg.value("SELECT count(*) FROM public.core_governed_decision_links") == "0"
+                assert pg.value("SELECT status FROM public.workflow_steps") == "pending"
+                assert pg.value(ledger) == scoped_state
+                assert settings.nexus_durable_core_handoff_enabled is settings.domain_adaptive_learning_enabled is False
+                lineage_evidence = os.getenv("GRAVITRE_JOINED_VOICE_LINEAGE_EVIDENCE")
+                if lineage_evidence:
+                    Path(lineage_evidence).write_text(json.dumps({
+                        "schema": "gravitre.voice-preapproval-lineage.v1",
+                        "sourceSha": os.environ["GRAVITRE_JOINED_SOURCE_SHA"],
+                        "entry": "signed_pcm_websocket", "providerMode": "synthetic",
+                        "runId": run_id, "stepId": str(step["id"]), "environmentId": reserved_env,
+                        "decisionId": voice_choice.decision_id, "modelCallId": observed_voice_call,
+                        "originalOfferMatched": True, "preapprovalConsentPinned": True,
+                        "freshClientReplay": "duplicate", "approvalVotes": 0, "writeReceipts": 0,
+                        "plannerStateChanged": False, "productionLearningEnabled": False,
+                    }, sort_keys=True) + "\n", encoding="utf-8")
+                return
             output = os.getenv("GRAVITRE_PLAY_PCM_EVIDENCE")
             from fastapi import FastAPI
             from httpx import ASGITransport, AsyncClient

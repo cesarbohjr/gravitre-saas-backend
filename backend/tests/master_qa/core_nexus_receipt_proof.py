@@ -29,23 +29,25 @@ from tests.db.test_nexus_governed_receipt_planner_pg import ScopedPlannerRead, T
 from tests.master_qa.canonical_pg_repository import PgRepositoryClient
 
 
-async def plan_original_decision(pg, monkeypatch, org):
+async def plan_original_decision(pg, monkeypatch, org, *, existing_environment_id=None):
     """The fixture seeds scoped state; the real selector issues the decision."""
     from tests.db.pg_harness import MIGRATIONS
     from tests.db.test_nexus_exact_scope_state_reader_pg import PgTransport, SANDBOX
 
-    pg.psql("""
-        CREATE TABLE public.environments (
-            id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES public.organizations(id),
-            name text NOT NULL, is_active boolean NOT NULL DEFAULT true, UNIQUE(org_id,name)
-        )
-    """)
+    env_id = existing_environment_id or SANDBOX
+    if existing_environment_id is None:
+        pg.psql("""
+            CREATE TABLE public.environments (
+                id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES public.organizations(id),
+                name text NOT NULL, is_active boolean NOT NULL DEFAULT true, UNIQUE(org_id,name)
+            )
+        """)
+        pg.psql(f"INSERT INTO public.environments VALUES ('{env_id}', '{org}', 'synthetic', true)")
     pg.psql((MIGRATIONS / "20261203003900_nexus_exact_scope_state_reader.sql").read_text())
     pg.psql(f"""
-        INSERT INTO public.environments VALUES ('{SANDBOX}', '{org}', 'synthetic', true);
         INSERT INTO public.nexus_scoped_llm_state VALUES
-          ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:standard',5,0,1,now()+interval '1 hour'),
-          ('{SANDBOX}','model-selector','v2','sales:objective_review','llm:reasoning',5,0,1.05,now()+interval '1 hour');
+          ('{env_id}','model-selector','v2','sales:objective_review','llm:standard',5,0,1,now()+interval '1 hour'),
+          ('{env_id}','model-selector','v2','sales:objective_review','llm:reasoning',5,0,1.05,now()+interval '1 hour');
     """)
     settings = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="", redis_url="",
                         domain_adaptive_learning_enabled=False)
@@ -53,7 +55,7 @@ async def plan_original_decision(pg, monkeypatch, org):
     transport = PgTransport(pg)
     with monkeypatch.context() as patch:
         patch.setattr("app.services.model_selector.get_supabase_client", lambda _: transport)
-        scope = LLMReadScope(SANDBOX, "synthetic", "v2")
+        scope = LLMReadScope(env_id, "synthetic", "v2")
         _, absent = await selector.select_scoped_llm_with_decision(org, TASK, replace(scope, environment="other"))
         assert absent is None
         _, ineligible = await selector.select_scoped_llm_with_decision(org, {**TASK, "risk_level": "high"}, scope)
@@ -66,7 +68,8 @@ async def plan_original_decision(pg, monkeypatch, org):
     return decision
 
 
-async def confirm_original_offline_recommendation(decision, org, monkeypatch, pg, *, attest=True):
+async def confirm_original_offline_recommendation(decision, org, monkeypatch, pg, *, attest=True,
+                                                  recommendation_id="qualify"):
     """Use the real dark deliberation method with a controlled completion transport."""
     from uuid import uuid4
     from app.services.decision_intelligence_service import DecisionIntelligenceService, ScopedRecommendationOption
@@ -74,14 +77,14 @@ async def confirm_original_offline_recommendation(decision, org, monkeypatch, pg
     from app.services.providers.provider_tool_router import resolve_provider_for_model
 
     source = (
-        ScopedRecommendationOption(org, "qualify", "hubspot.contacts.create",
+        ScopedRecommendationOption(org, recommendation_id, "hubspot.contacts.create",
                                    "Loopback CRM: contact is independently eligible for qualification."),
         ScopedRecommendationOption(org, "defer", "hubspot.contacts.get",
                                    "Defer and recheck account context before any write."),
     )
     response = ModelResponse(
         provider=resolve_provider_for_model(decision.requested_model), model=decision.requested_model,
-        content='{"recommendation_id":"qualify"}', parsed={"recommendation_id": "qualify"},
+        content=json.dumps({"recommendation_id": recommendation_id}), parsed={"recommendation_id": recommendation_id},
         input_tokens=20, output_tokens=8, latency_ms=10, cost_usd=0.0, model_call_id=str(uuid4()),
     )
     completion = AsyncMock()
