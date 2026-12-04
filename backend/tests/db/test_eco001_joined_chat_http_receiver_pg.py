@@ -171,7 +171,7 @@ class SqlConversationState:
         return bool(accepted)
 
 
-@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor", "voice_readback"])
+@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor", "voice_readback", "voice_session"])
 def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledger(tmp_path, journey):
     settings = Settings(
         app_env="dev", supabase_url="https://test.supabase.co",
@@ -198,7 +198,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
         "hitl_action_kind": "write",
     }
     readback_revision = None
-    if journey == "voice_readback":
+    if journey in {"voice_readback", "voice_session"}:
         from app.services.approval_action_binding import bind_plan_dict
         old = bind_plan_dict({**approved, "args": {"properties": {"firstname": "Superseded QA"}}})
         approved = bind_plan_dict(approved)
@@ -427,6 +427,53 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             spoken = classify_spoken_write_approval("yes", task_state=state)
                             assert spoken.invoke_allowed
                             responses = [confirm()]
+                    elif journey == "voice_session":
+                        from copy import deepcopy
+                        from app.operators.stream_events import AssistantStreamComplete
+                        from app.services.approval_expectation import expected_approval
+                        from tests.services.pipecat_voice import test_interrupt_intents as voice
+
+                        # The real Voice turn processor produces the revision
+                        # context. Test transport substitutes for speech-to-text;
+                        # the HTTP authority, durable write and readback stay real.
+                        prior_state = deepcopy(state)
+                        prior_state["pending_task"]["params"] = old
+                        current_readback = [prior_state]
+                        responses = []
+
+                        async def invoke_from_turn(**_kwargs):
+                            bound = expected_approval()
+                            assert bound is not None
+                            assert bound.approval_action_id == approved["approval_action_id"]
+                            responses.append(confirm())
+                            yield AssistantStreamComplete(
+                                full_content="Submitted for verification.",
+                                tool_results=[], react_result=None, model="test",
+                            )
+
+                        with patch.multiple(voice, ORG=ORG_A, USER=ACTOR, CONV=CONVERSATION), patch(
+                            "app.services.pipecat_voice.cognitive_llm.load_revision_task_state",
+                            new=AsyncMock(side_effect=lambda *_a, **_kw: current_readback[0]),
+                        ), patch(
+                            "app.services.pipecat_voice.cognitive_llm.confirmation_hold_seconds", return_value=0.0,
+                        ), patch(
+                            "app.services.pipecat_voice.voice_latency_metrics._write",
+                        ):
+                            spoken = voice._Harness(True, conversation_id=CONVERSATION)
+                            spoken._stream = invoke_from_turn
+
+                            async def replay_dialogue():
+                                await spoken.turn("yes")
+                                assert spoken.session.approval_read_back_id == readback_revision
+                                assert not responses and receiver.writes == 0
+                                current_readback[0] = state
+                                await spoken.turn("yes", "yes")
+                                assert spoken.session.approval_read_back_id == approved["approval_action_id"]
+                                assert not responses and receiver.writes == 0
+                                await spoken.turn("yes", "yes", "yes")
+
+                            spoken.run(replay_dialogue)
+                        assert len(responses) == 1
                     else:
                         responses = [confirm()]
                     if journey in {"revoked_before_dispatch", "foreign_actor"}:
@@ -465,7 +512,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.workflow_steps") == "1"
                         assert pg.value("SELECT count(*) FROM public.run_steps") == "1"
                         assert pg.value("SELECT jsonb_array_length(state->'execution_observations') FROM public.qa_chat_state") == "1"
-                        if journey in {"durable", "voice_readback"}:
+                        if journey in {"durable", "voice_readback", "voice_session"}:
                             assert pg.value("SELECT parameters->'verification'->>'verified' FROM public.workflow_runs") == "true"
                             assert pg.value("SELECT state->'pending_task'->>'lifecycle' FROM public.qa_chat_state") == "COMPLETED"
                         assert pg.value("SELECT environment FROM public.workflow_runs") == "synthetic"
