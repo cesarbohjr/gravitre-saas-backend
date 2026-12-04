@@ -722,11 +722,16 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
   if (!baseURL) throw new Error("Joined browser needs a loopback base URL")
   const allowNetwork = createJoinedNetworkPolicy(baseURL, fixture.origin)
   const context = await browser.newContext({ permissions: ["microphone"], bypassCSP: true, serviceWorkers: "block" })
-  let deniedAttempts = 0
+  const deniedKinds = new Set<string>()
+  const noteDenied = (raw: string, kind: string) => {
+    const url = new URL(raw)
+    // Never log path, query, userinfo, or any fixture content.
+    deniedKinds.add(`${kind}:${url.origin}`)
+  }
   try {
     await context.route("**/*", route => {
       if (allowNetwork(route.request().url(), "http")) return route.continue()
-      deniedAttempts++
+      noteDenied(route.request().url(), "http")
       return route.abort("blockedbyclient")
     })
     await context.routeWebSocket("**/*", socket => {
@@ -734,7 +739,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
         socket.connectToServer()
         return
       }
-      deniedAttempts++
+      noteDenied(socket.url(), "socket")
       return socket.close({ code: 1008, reason: "Offline test session" })
     })
     const page = await context.newPage()
@@ -871,7 +876,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     await toggle.click()
     await expect(harness).toHaveAttribute("data-active", "false")
     await context.close()
-    expect(deniedAttempts, "joined browser made a request outside the two loopback origins").toBe(0)
+    expect([...deniedKinds], "joined browser attempted requests outside its loopback origins").toEqual([])
     await writeFile(receiptPath, receipt, { encoding: "utf8", flag: "wx" })
   } finally {
     await context.close()
