@@ -1,3 +1,5 @@
+> **HISTORICAL EVIDENCE ONLY — superseded as a planning authority.** The [Gravitre Master Plan](GRAVITRE_MASTER_PLAN.md) governs all current execution, priorities and certification. Statuses below describe October 2026 observations, not current release truth. Original source: [pinned historical record](https://github.com/cesarbohjr/gravitre-saas-backend/blob/74c23a58203ba0a1772d19fe35bf8d6f492aebb3/docs/delivery/RELEASE_COMPLETION_TRUTH.md).
+
 > Production schema update: all six approved migrations were applied on
 > 2026-10-16 UTC. Exact old/new filename mapping and schema/permission verification:
 > [apply receipt](./supabase-migrations-applied-2026-10-16.json). Older unapplied
@@ -19,8 +21,8 @@ billing evidence and bounded scheduler settlement, default off behind
 `ASSISTANT_BILLING_RECOVERY_ENABLED`. It requires both atomic billing flags and
 the prior atomic migrations. Its required PostgreSQL recovery gate passed on
 `8038f11b` in CI run 38823949550; context/scheduler and full regression acceptance
-remain separate. See `MASTER_PLAN_CLOSEOUT_2026-10-15.md` for the
-remaining engineering queue, rollout order and limitations. No production
+remain separate. The historical engineering queue, rollout order and limitations are preserved in the
+[Gravitre Master Plan](GRAVITRE_MASTER_PLAN.md), historical annex 2; follow its current dependency order. No production
 charge, backfill, migration or flag change has been performed.
 
 **Intelligence follow-on:** existing critical-path audit/latency reporting already
@@ -77,7 +79,7 @@ These remain implementation or external acceptance work. Passing local tests doe
 
 ## Evidence
 
-See `CODEX_IMPLEMENTATION_2026-10-14.md` for executed checks and limitations, and `MASTER_PLAN_COMPLETION_MATRIX.md` for the full scope.
+See `CODEX_IMPLEMENTATION_2026-10-14.md` for executed checks and limitations, and the [Gravitre Master Plan](GRAVITRE_MASTER_PLAN.md), historical annex 3, for the preserved historical scope.
 ## Assistant billing transaction (draft #431, 2026-10-15)
 
 The new `20261015032117_assistant_usage_atomic.sql` is **unapplied**. With

@@ -36,7 +36,11 @@ def _clear_memory_cache():
     cache_module._MEMORY.clear()
     cache_module._MEMORY_STATS.clear()
     cache_module._cache = None
-    with patch("app.services.cache_service.get_redis_client", return_value=None):
+    authority = MagicMock()
+    authority.rpc.return_value.execute.return_value = SimpleNamespace(data="initial-v1")
+    with patch("app.services.cache_service.get_redis_client", return_value=None), patch(
+        "app.services.tier0_cache.get_supabase_client", return_value=authority
+    ):
         yield
     cache_module._MEMORY.clear()
     cache_module._MEMORY_STATS.clear()
@@ -91,6 +95,7 @@ async def test_tier0_cache_hit_returns_under_target_latency():
         3600,
         "org-a",
         normalized,
+        "memory-db-v1:initial-v1",
     )
     started = time.monotonic()
     hit = await get_tier0_answer(settings, org_id="org-a", query="What's our churn rate?")
@@ -253,7 +258,7 @@ async def test_set_tier0_answer_normalizes_query():
             answer="4.2%",
             source_document_ids=[],
         )
-    hit = await cache.get("tier0_answer", "org-a", normalize_query("What's our churn rate?"))
+    hit = await cache.get("tier0_answer", "org-a", normalize_query("What's our churn rate?"), "memory-db-v1:initial-v1")
     assert hit is not None
     assert hit["answer"] == "4.2%"
 
