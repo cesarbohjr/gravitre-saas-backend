@@ -495,6 +495,17 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "0"
                         assert len(verification_work) == 1
                         run_id = pg.value("SELECT id FROM public.workflow_runs")
+                        if journey == "voice_session":
+                            from app.routers import business_outcomes
+
+                            patch_stack.enter_context(patch.object(business_outcomes, "get_supabase_client", return_value=db))
+                            outcome_url = f"/api/business-outcomes/{run_id}"
+                            headers = {"Authorization": f"Bearer {token}"}
+                            before = http.get(outcome_url, headers=headers)
+                            assert before.status_code == 200, before.text
+                            waiting_dto = before.json()["businessOutcome"]
+                            assert waiting_dto["id"] == run_id and waiting_dto["status"] != "completed"
+                            assert (waiting_dto["sections"].get("verification") or {}).get("verified") is not True
                         if journey == "cancel_before_verify":
                             from app.services.execution_outcome import finalize_execution_outcome
                             finalize_execution_outcome(db, org_id=ORG_A, run_id=run_id,
@@ -515,6 +526,18 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         if journey in {"durable", "voice_readback", "voice_session"}:
                             assert pg.value("SELECT parameters->'verification'->>'verified' FROM public.workflow_runs") == "true"
                             assert pg.value("SELECT state->'pending_task'->>'lifecycle' FROM public.qa_chat_state") == "COMPLETED"
+                        if journey == "voice_session":
+                            after = http.get(outcome_url, headers=headers)
+                            assert after.status_code == 200, after.text
+                            done_dto = after.json()["businessOutcome"]
+                            assert done_dto["id"] == waiting_dto["id"] == run_id
+                            assert done_dto["status"] == "completed"
+                            assert done_dto["sections"]["verification"]["verified"] is True, done_dto["sections"]["verification"]
+                            try:
+                                app.dependency_overrides[get_environment_context] = lambda: "different-environment"
+                                assert http.get(outcome_url, headers=headers).status_code == 404
+                            finally:
+                                app.dependency_overrides[get_environment_context] = lambda: "synthetic"
                         assert pg.value("SELECT environment FROM public.workflow_runs") == "synthetic"
                         # Consume the event actually emitted by the HTTP-origin
                         # run's terminal transaction, not a separately seeded event.

@@ -449,3 +449,26 @@ def test_provider_id_without_read_back_is_accepted_not_verified():
     assert section["confidence"] == "accepted_unproven"
     assert section["method"] == "provider_accepted_not_read_back"
     assert section["verified"] is False
+
+def test_finalized_entity_readback_proves_internal_run_projection_without_a_vendor_href():
+    from app.services.business_outcome.projector import _verification
+
+    receipt = {"kind": "entity_get", "verified": True, "follow_up_attempted": True,
+               "read_action": "hubspot.contacts.get", "entity_id": "123"}
+    params = {"provider_record_id": "123", "outcome_effect": "created",
+              "outcome_finalized": True, "verification_status": "verified", "verification": receipt,
+              "entity_get_verify": dict(receipt)}
+    result = {"result_url": "/runs/001", "entity_id": "001", "entity_type": "workflow_run"}
+
+    def projected(status, metadata):
+        return _verification(result, status=status, invoke_action="hubspot.contacts.create", params=metadata)
+
+    assert projected("completed", params).verified is True
+    assert projected("verifying", params).verified is False
+    assert projected("completed", {**params, "outcome_finalized": False}).verified is False
+    assert projected("completed", {**params, "provider_record_id": ""}).verified is True
+    assert projected("completed", {**params, "provider_record_id": "other"}).verified is False
+    assert projected("completed", {**params, "entity_get_verify": {**receipt, "entity_id": "other"}}).verified is False
+    assert projected("completed", {**params, "entity_get_verify": None}).verified is False
+    assert projected("completed", {**params, "verification": {"verified": True}}).verified is False
+    assert projected("completed", {**params, "verification": {**receipt, "read_action": None}}).verified is False

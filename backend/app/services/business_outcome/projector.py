@@ -408,6 +408,26 @@ def _verification(
         )
     proven = has_effect_proof(structured, er)
     mutating = is_mutating_action(action)
+    # The persisted independent read-back can carry the vendor identity
+    # even when the outward result deliberately references an internal run.
+    # Never infer proof from an internal run URL, a provider ID alone, or
+    # an unfinalized result. Require the verified read to match the write.
+    receipt = params.get("verification")
+    follow_up = params.get("entity_get_verify")
+    provider_id = str(params.get("provider_record_id") or "").strip()
+    read_id = str(receipt.get("entity_id") or "").strip() if isinstance(receipt, dict) else ""
+    if (mutating and str(status).lower() == "completed"
+            and params.get("outcome_finalized") is True
+            and params.get("verification_status") == "verified"
+            and isinstance(receipt, dict) and receipt.get("kind") == "entity_get"
+            and receipt.get("verified") is True and receipt.get("follow_up_attempted") is True
+            and receipt.get("read_action")
+            and read_id and (not provider_id or read_id == provider_id)
+            and isinstance(follow_up, dict) and follow_up.get("verified") is True
+            and follow_up.get("follow_up_attempted") is True
+            and str(follow_up.get("entity_id") or "").strip() == read_id
+            and follow_up.get("read_action") == receipt.get("read_action")):
+        proven = True
     if mutating and (effect == "unknown" or not proven):
         # Do not claim module_a_verified_output for unproven creates.
         return VerificationSection(
