@@ -37,6 +37,7 @@ class ReadQuery:
         self.client = client
         self.table = table
         self.filters = []
+        self.orders = []
         self.limit_value = None
 
     def select(self, columns):
@@ -55,6 +56,10 @@ class ReadQuery:
         self.filters.append((column, sql.SQL("<="), value))
         return self
 
+    def order(self, column, *, desc=False):
+        self.orders.append((column, desc))
+        return self
+
     def limit(self, value):
         self.limit_value = value
         return self
@@ -69,6 +74,11 @@ class ReadQuery:
             ),
         )
         params = [value for _, _, value in self.filters]
+        if self.orders:
+            query += sql.SQL(" ORDER BY ") + sql.SQL(", ").join(
+                sql.SQL("{} {}").format(sql.Identifier(column), sql.SQL("DESC" if desc else "ASC"))
+                for column, desc in self.orders
+            )
         if self.limit_value is not None:
             query += sql.SQL(" LIMIT %s")
             params.append(self.limit_value)
@@ -240,3 +250,54 @@ async def test_ranking_rejects_invalid_persisted_strategy_weights(pg, monkeypatc
     assert blocked_profile["selected_key"] == DEFAULT
     assert blocked_profile["reason"] == "default_invalid_strategy_profile"
     assert (await decide({LEARNED: 1.05}))["selected_key"] == LEARNED
+
+
+@pytest.mark.asyncio
+async def test_ranking_caps_to_latest_rows_with_stable_time_ties(pg, monkeypatch):
+    """The real PostgreSQL query keeps the newest capped window, not heap order."""
+    class HeapScanGateway(LocalLearningGateway):
+        def connect(self):
+            conn = super().connect()
+            try:
+                # The predecessor must not pass accidentally via an index plan.
+                conn.execute("SET enable_indexscan TO off")
+                conn.execute("SET enable_indexonlyscan TO off")
+                conn.execute("SET enable_bitmapscan TO off")
+            except BaseException:
+                conn.close()
+                raise
+            return conn
+
+    gateway = HeapScanGateway(pg, [])
+    with gateway.connect() as conn:
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity, created_at) "
+            "SELECT %s, %s, %s, 'win', now() - interval '5 days' FROM generate_series(1, 5000)",
+            (ORG, LEARNED, SEGMENT),
+        )
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(id, org_id, strategy_key, segment_key, outcome_polarity, created_at) VALUES "
+            "('00000000-0000-0000-0000-000000000001', %s, %s, %s, 'win', now() - interval '1 day')",
+            (ORG, LEARNED, SEGMENT),
+        )
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(id, org_id, strategy_key, segment_key, outcome_polarity, created_at) "
+            "SELECT ('00000000-0000-0000-0000-' || lpad(to_hex(n + 1), 12, '0'))::uuid, "
+            "%s, %s, %s, 'loss', now() - interval '1 day' "
+            "FROM generate_series(1, 5000) AS g(n)",
+            (ORG, LEARNED, SEGMENT),
+        )
+        conn.execute(
+            "INSERT INTO public.strategy_performance_records "
+            "(org_id, strategy_key, segment_key, outcome_polarity, created_at) "
+            "VALUES (%s, %s, %s, 'win', now() - interval '1 day')",
+            (ORG, DEFAULT, SEGMENT),
+        )
+    ledger = StrategyPerformanceLedger(SimpleNamespace())
+    monkeypatch.setattr(ledger, "_client", lambda: gateway)
+    ranked = await ledger.rank_strategies(ORG, [LEARNED, DEFAULT], segment_key=SEGMENT)
+    assert [entry["strategy_key"] for entry in ranked] == [DEFAULT, LEARNED]
+    assert (ranked[1]["sample_size"], ranked[1]["wins"], ranked[1]["losses"]) == (5000, 0, 5000)

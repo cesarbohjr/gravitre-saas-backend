@@ -666,6 +666,7 @@ assert not reads and summary.verified == summary.assisted == 0, summary.as_dict(
 
 async def prove_verified_evidence_admission(pg, client, original, receipt, actioned, measured):
     import asyncio
+    from datetime import timedelta
     from app.services.nexus_verified_receipt_evidence import admit_verified_receipt_evidence
     scope = original.scope
     env = original.environment_id
@@ -696,7 +697,19 @@ async def prove_verified_evidence_admission(pg, client, original, receipt, actio
         ("metadata=metadata-'recipe_key'", measured["id"]),
         ("metadata=jsonb_set(metadata,'{pack_id}',to_jsonb('other-pack'::text))", measured["id"]),
         ("metadata=metadata-'pack_id'", measured["id"]),
+        ("metadata=metadata-'claim_key'", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{claim_key}',to_jsonb('different-claim'::text))", measured["id"]),
+        ("metadata=metadata-'decision_key'", measured["id"]),
+        ("metadata=jsonb_set(metadata,'{decision_key}',to_jsonb('different-decision'::text))", measured["id"]),
+        # Dispatch authorization precedes the trusted ACTIONED record and is
+        # not evidence that the source measurement already followed the write.
+        ("measured_at=(SELECT created_at-interval '1 microsecond' FROM public.intelligence_outcome_events AS recorded "
+         "WHERE recorded.id=(intelligence_outcome_events.metadata->>'verified_from_actioned_outcome_id')::uuid)",
+         measured["id"]),
     )
+    actioned_at = datetime.fromisoformat(actioned["created_at"])
+    dispatched_at = datetime.fromisoformat(receipt["dispatch_committed_at"])
+    assert actioned_at - dispatched_at > timedelta(microseconds=1)
     invalid_admissions = []
     for change, row_id in queries:
         with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:

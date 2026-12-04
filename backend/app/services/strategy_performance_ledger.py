@@ -146,7 +146,9 @@ class StrategyPerformanceLedger:
             )
             if segment_key:
                 query = query.eq("segment_key", segment_key)
-            return query.limit(5000).execute().data or []
+            # Limit the newest evidence, not whichever rows PostgreSQL
+            # happens to read first. IDs stabilize tied evidence times.
+            return query.order("created_at", desc=True).order("id", desc=True).limit(5000).execute().data or []
 
         try:
             # Sync Supabase read: off the event loop (it was the most frequent
