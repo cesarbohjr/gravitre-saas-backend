@@ -1,40 +1,53 @@
-name: Joined Chromium PCM Core Front and Nexus
+name: Isolated exact-source Voice duplex baseline
 on:
   push:
     branches: [experiment/voice-chromium-core-joined-20261204]
 permissions:
   contents: read
 env:
-  TESTED_SHA: 39f8b053fb1b5ba7e2c2178f870121c9c5e78674
+  TESTED_SHA: 91e010f6fb50b84dc21913a80d378c46a07e8878
+  TESTED_TREE: b0769fa16c96510d54543f7c2ddce96513fd28f5
   APP_ENV: dev
-  GRAVITRE_REQUIRE_PG: "1"
-  GRAVITRE_PG_LOOPBACK: "1"
-  GRAVITRE_PCM_CORE_CHROMIUM: "1"
   VOICE_MATCHED_LIVE: "0"
   VOICE_BROWSER_LIVE_PROVIDER: "0"
   VOICE_BROWSER_LIVE_FLUX: "0"
   DEEPGRAM_API_KEY: ""
   ELEVENLABS_API_KEY: ""
   VOICE_BROWSER_ACCEPTANCE_KEY: ""
+  SUPABASE_URL: http://127.0.0.1:65531
+  SUPABASE_ANON_KEY: fixture
+  SUPABASE_SERVICE_ROLE_KEY: fixture
+  SUPABASE_JWT_SECRET: synthetic-local-fixture
+  OPENAI_API_KEY: ""
   NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:65531
   NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture
   NEXT_TELEMETRY_DISABLED: "1"
   NO_PROXY: localhost,127.0.0.1
   PLAYWRIGHT_BASE_URL: http://localhost:3021
+  PIPECAT_HARNESS_URL: http://127.0.0.1:8799
+  NEXT_PUBLIC_PLAYWRIGHT_E2E: "1"
+  PLAYWRIGHT_E2E: "1"
 jobs:
-  joined-browser:
+  offline-duplex-baseline:
     runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 2
           persist-credentials: false
-      - name: Verify exact source
+      - name: Verify exact source and create evidence directory
         run: |
-          test "$(git rev-parse HEAD^^)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "17594f7d35c0170ebfc102cc6f827fc95a9363e8"
+          set -euo pipefail
+          test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "$TESTED_TREE"
           git checkout --detach "$TESTED_SHA"
+          evidence="$RUNNER_TEMP/voice-duplex-proof"
+          mkdir -p "$evidence"
+          git rev-parse HEAD > "$evidence/source-sha.txt"
+          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
+          printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$evidence/runner-image.txt"
+          : > "$evidence/stages.txt"
       - uses: pnpm/action-setup@v4
         with:
           version: 10.34.9
@@ -44,54 +57,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Record exact source and runner
+      - name: Validate workflow and fail-closed evidence contracts
         run: |
-          set -euo pipefail
-          evidence="$RUNNER_TEMP/voice-chromium-joined"
-          mkdir -p "$evidence"
-          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
-          printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$evidence/runner-image.txt"
-          : > "$evidence/stages.txt"
-      - name: Resolve disposable PostgreSQL binaries
-        timeout-minutes: 7
-        run: |
-          set -euo pipefail
-          evidence="$RUNNER_TEMP/voice-chromium-joined"
-          pg_bin() {
-            local dir
-            for dir in /usr/lib/postgresql/*/bin; do
-              if [[ -x "$dir/initdb" && -x "$dir/pg_ctl" && -x "$dir/postgres" && -x "$dir/psql" ]]; then
-                printf '%s\n' "$dir"
-              fi
-            done | sort -V | tail -1
-          }
-          pg="$(pg_bin)"
-          if [[ -z "$pg" ]]; then
-            echo postgres-install >> "$evidence/stages.txt"
-            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends postgresql
-            pg="$(pg_bin)"
-          fi
-          test -n "$pg"
-          echo "GRAVITRE_PG_BIN=$pg" >> "$GITHUB_ENV"
-          "$pg/postgres" --version > "$evidence/postgresql-version.txt"
-          echo postgres-ready >> "$evidence/stages.txt"
-      - name: Install the Python and Front test dependencies
-        timeout-minutes: 12
-        run: |
-          set -euo pipefail
-          evidence="$RUNNER_TEMP/voice-chromium-joined"
-          echo python-install >> "$evidence/stages.txt"
           python -m pip install --no-cache-dir -r backend/requirements-dev.txt -r backend/requirements-voice-reference.txt
-          echo node-install >> "$evidence/stages.txt"
+          python scripts/build-canonical-workflows.py --check
+          python -m unittest scripts.tests.test_canonical_workflows scripts.tests.test_voice_duplex_evidence
+      - name: Install locked Front test dependencies
+        run: |
           npm ci --ignore-scripts
           pnpm --dir apps/web install --frozen-lockfile --ignore-scripts
-          echo dependencies-ready >> "$evidence/stages.txt"
       - name: Start the locked Chromium build before testing
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          evidence="$RUNNER_TEMP/voice-duplex-proof"
           echo chromium-install >> "$evidence/stages.txt"
           npx --no-install playwright install chromium
           npx --no-install playwright --version > "$evidence/playwright-version.txt"
@@ -108,35 +87,43 @@ jobs:
             probe > "$evidence/chromium-version.txt"
           fi
           echo chromium-ready >> "$evidence/stages.txt"
-      - name: Chromium microphone through one signed Core action
+      - name: Verify cancellation stays shadow-only
+        id: cancellation
+        working-directory: apps/web
         run: |
-          set -euo pipefail
-          evidence="$RUNNER_TEMP/voice-chromium-joined"
-          mkdir -p "$evidence"
-          export GRAVITRE_VOICE_FRONT_EVIDENCE="$evidence/voice-front-dto.json"
-          export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$TESTED_SHA"
-          export GRAVITRE_VOICE_FRONT_EXPECTED_INGRESS="chromium_pcm"
-          echo journey-started >> "$evidence/stages.txt"
-          (cd backend && python -m pytest -q tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_chromium_session --junitxml="$evidence/core.xml")
-          sha256sum "$GRAVITRE_VOICE_FRONT_EVIDENCE" | cut -d " " -f1 > "$evidence/voice-front-dto.sha256"
-          (cd apps/web && pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit="$evidence/front.xml" __tests__/gravitre/voice-core-business-outcome-proof.test.tsx)
-          python - <<'PY'
-          import os, pathlib, json, xml.etree.ElementTree as ET
-          p = pathlib.Path(os.environ["GRAVITRE_VOICE_FRONT_EVIDENCE"])
-          d = json.loads(p.read_text())
-          assert d["sourceSha"] == os.environ["TESTED_SHA"] and d["voiceIngress"] == "chromium_pcm"
-          assert d["nexusAdmission"] == "rejected_no_governed_measurement"
-          for f, label in (("core.xml","voice_chromium_session"),("front.xml","same actual run")):
-              rows=list(ET.parse(p.with_name(f)).getroot().iter("testcase"))
-              assert len(rows)==1 and label in rows[0].attrib["name"]
-              assert all(rows[0].find(k) is None for k in ("failure","error","skipped"))
-          PY
+          pnpm exec vitest run __tests__/voice-local-cancel-candidate.test.ts __tests__/voice-local-cancel-shadow-probe.test.ts \
+            --reporter=junit --outputFile="$RUNNER_TEMP/voice-duplex-proof/cancellation.xml"
+      - name: Verify PCM queue regressions
+        id: pcm
+        working-directory: apps/web
+        run: |
+          pnpm exec vitest run __tests__/lib/voice-audio-dsp.test.ts \
+            --reporter=junit --outputFile="$RUNNER_TEMP/voice-duplex-proof/pcm.xml"
+      - name: Verify the two Core browser scenarios
+        id: browser
+        env:
+          PIPECAT_HARNESS_PYTHON: python
+        run: |
+          export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$RUNNER_TEMP/voice-duplex-proof/browser.xml"
+          npx --no-install playwright test --config=playwright.voice.config.ts \
+            --grep-invert "live provider:|matched live playback evidence" --reporter=junit,list
+      - name: Enforce exact-source evidence
+        if: always()
+        env:
+          CANCELLATION_RESULT: ${{ steps.cancellation.outcome }}
+          PCM_RESULT: ${{ steps.pcm.outcome }}
+          BROWSER_RESULT: ${{ steps.browser.outcome }}
+        run: |
+          python scripts/verify-voice-duplex-evidence.py "$RUNNER_TEMP/voice-duplex-proof" \
+            --expected-sha "$TESTED_SHA" --checked-sha "$(git rev-parse HEAD)" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --cancellation "$CANCELLATION_RESULT" --pcm "$PCM_RESULT" --browser "$BROWSER_RESULT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: voice-chromium-joined-${{ env.TESTED_SHA }}
+          name: voice-duplex-proof-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/voice-chromium-joined/
+            ${{ runner.temp }}/voice-duplex-proof/
             test-results/**/error-context.md
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
