@@ -20,6 +20,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { continuityViolations } from "./standing-gate.mjs"
 import { analyse } from "./analyse.mjs"
+import { pairedMatrixOptions } from "./jitter-profile.mjs"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.resolve(here, "../..")
@@ -28,6 +29,7 @@ const args = process.argv.slice(2)
 const outPath = args.includes("--out") ? args[args.indexOf("--out") + 1] : null
 const quick = args.includes("--quick")
 const enforce = args.includes("--enforce")
+const { jitterProfile, seeds } = pairedMatrixOptions(args, { quick, enforce })
 const reserveCandidate = args.includes("--reserve-candidate")
 if (reserveCandidate && !enforce) throw new Error("The reserve candidate requires the unchanged standing gate")
 if (args.includes("--compare-policies") || process.env.VOICE_COMPARISON_SEED !== undefined) {
@@ -91,13 +93,12 @@ await page.goto(base)
 await page.waitForFunction(() => window.harnessReady === true)
 
 const matrix = []
-const seeds = quick ? [1] : [1, 2, 3]
 for (const pacing of [2, 1])
   for (const ctxRate of [48000, 44100])
     for (const oddSplit of [false, true])
       for (const seed of seeds)
         for (const impl of enforce ? ["after"] : ["before", "after"])
-          matrix.push({ impl, ctxRate, seed, oddSplit, pacing, startupReserve: reserveCandidate, replyS: 6, flushAtS: 3.2, secondReplyDelayS: 0.4, secondReplyS: 2.5, jitterMaxMs: 300 })
+          matrix.push({ impl, ctxRate, seed, oddSplit, pacing, jitterProfile, startupReserve: reserveCandidate, replyS: 6, flushAtS: 3.2, secondReplyDelayS: 0.4, secondReplyS: 2.5, jitterMaxMs: 300 })
 
 const results = []
 const label = (sc) => `${sc.impl} x${sc.pacing} ${sc.ctxRate} ${sc.oddSplit ? "odd" : "even"} seed=${sc.seed}`
@@ -117,7 +118,7 @@ await browser.close()
 server.close()
 const violations = enforce ? continuityViolations(results, matrix) : []
 if (outPath) await writeFile(outPath, JSON.stringify({
-  synthetic: true, enforced: enforce, reserveCandidate, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null,
+  synthetic: true, enforced: enforce, reserveCandidate, jitterProfile, sourceSha: process.env.VOICE_DUPLEX_SOURCE_SHA ?? null,
   violations, generatedAt: new Date().toISOString(), results,
 }, null, 2))
 if (violations.length) {

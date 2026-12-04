@@ -12,6 +12,8 @@ import { base64ToPcm16, createPcm16StreamDecoder } from "@/lib/pipecat-voice-cli
 import { createPcmJitterState, schedulePcmStart } from "@/lib/voice-pcm-jitter"
 import { createVoicePcmPlayer } from "@/lib/voice-pcm-player"
 
+import { jitterDelay } from "./jitter-profile.mjs"
+
 type Impl = "before" | "after"
 export type Scenario = {
   impl: Impl
@@ -19,6 +21,7 @@ export type Scenario = {
   seed: number
   oddSplit: boolean
   startupReserve?: boolean
+  jitterProfile?: "clean" | "uniform" | "burst"
   replyS: number
   flushAtS: number
   secondReplyDelayS: number
@@ -178,7 +181,7 @@ export async function runScenario(sc: Scenario) {
     let sendMs = startMs
     for (const p of packetize(bytes, sc.oddSplit, rand)) {
       if (sendMs >= stopAtMs) break
-      const arrival = Math.max(lastArrival, sendMs + rand() * sc.jitterMaxMs)
+      const arrival = Math.max(lastArrival, sendMs + jitterDelay(sc.jitterProfile ?? "uniform", sendMs - startMs, rand(), sc.jitterMaxMs))
       lastArrival = arrival
       msgs.push({ at: arrival, b64: toB64(p), reply, byteLength: p.length })
       sendMs += (p.length / 2 / SRC_RATE) * 1000 / sc.pacing
