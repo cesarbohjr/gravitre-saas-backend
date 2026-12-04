@@ -1,12 +1,12 @@
-name: Isolated paired PCM startup and continuity
+name: Isolated adaptive PCM recovery comparison
 on:
   push:
     branches: [experiment/voice-chromium-core-joined-20261204]
 permissions:
   contents: read
 env:
-  TESTED_SHA: e9584b71d18c94faa92d27b6f6288e5dadd0f55f
-  TESTED_TREE: d992ac0ef9f7d6826fd8ff912ab0bd251545f853
+  TESTED_SHA: ff11fdba555bf3e28249a64e2ddbf8ed9cc66b07
+  TESTED_TREE: 5dfb8a5e154d411c59858515b17207913414c0f3
   APP_ENV: dev
   VOICE_MATCHED_LIVE: "0"
   VOICE_BROWSER_LIVE_PROVIDER: "0"
@@ -56,7 +56,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Verify continuity scoring contracts
-        run: node --test apps/web/scripts/voice-playback-continuity/standing-gate.test.mjs apps/web/scripts/voice-playback-continuity/startup-reserve.test.mjs apps/web/scripts/voice-playback-continuity/jitter-profile.test.mjs
+        run: node --test apps/web/scripts/voice-playback-continuity/standing-gate.test.mjs apps/web/scripts/voice-playback-continuity/startup-reserve.test.mjs apps/web/scripts/voice-playback-continuity/jitter-profile.test.mjs apps/web/scripts/voice-playback-continuity/adaptive-recovery.test.mjs
       - name: Install locked Front test dependencies
         run: |
           npm ci --ignore-scripts
@@ -90,11 +90,11 @@ jobs:
           export VOICE_DUPLEX_SOURCE_SHA="$TESTED_SHA"
           export PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/node_modules/@playwright/test"
           unset SCENARIO_FILTER VOICE_COMPARISON_SEED
-          arms=(control reserve)
-          [[ "$TEST_SEED" != 3 ]] || arms=(reserve control)
+          arms=(control adaptive)
+          [[ "$TEST_SEED" != 3 ]] || arms=(adaptive control)
           for arm in "${arms[@]}"; do
             args=()
-            [[ "$arm" != reserve ]] || args=(--reserve-candidate)
+            [[ "$arm" != adaptive ]] || args=(--adaptive-recovery)
             status=0
             timeout 300s node scripts/voice-playback-continuity/run.mjs --quick --enforce --seed "$TEST_SEED" \
               --jitter-profile "$TEST_PROFILE" "${args[@]}" --out "$evidence/$arm.json" 2>&1 | tee "$evidence/$arm.log" || status=$?
@@ -104,7 +104,7 @@ jobs:
         run: |
           set -eu
           cd "$RUNNER_TEMP/voice-continuity-proof"
-          sha256sum control.json reserve.json > paired.sha256
+          sha256sum control.json adaptive.json > paired.sha256
           python - <<'PY'
           import itertools, json, math, os, statistics
           from pathlib import Path
@@ -113,11 +113,11 @@ jobs:
           profile, seed = os.environ["TEST_PROFILE"], int(os.environ["TEST_SEED"])
           payload = {"profile": profile, "seed": seed, "source_sha": os.environ["TESTED_SHA"], "arms": {}}
           packets = {}
-          for arm in ("control", "reserve"):
+          for arm in ("control", "adaptive"):
               data = json.loads(Path(arm + ".json").read_text())
               status = int(Path(arm + ".exit").read_text())
               assert data["sourceSha"] == os.environ["TESTED_SHA"] and data["enforced"] is True and data["synthetic"] is True
-              assert data["reserveCandidate"] is (arm == "reserve") and data["jitterProfile"] == profile
+              assert data["reserveCandidate"] is False and data["adaptiveRecovery"] is (arm == "adaptive") and data["jitterProfile"] == profile
               assert len(data["results"]) == 8 and status == int(bool(data["violations"]))
               cases, arrivals = {}, {}
               for row in data["results"]:
@@ -125,7 +125,7 @@ jobs:
                   key = (s["pacing"], s["ctxRate"], s["oddSplit"])
                   assert key not in cases and row["playerKind"] == "worklet"
                   assert (s["impl"], s["seed"], s["jitterProfile"], s["jitterMaxMs"]) == ("after", seed, profile, 300)
-                  assert s["startupReserve"] is (arm == "reserve")
+                  assert s["startupReserve"] is False and s["adaptiveRecovery"] is (arm == "adaptive")
                   nums = [m["firstStartupMs"], m["secondStartupMs"], m["totals"]["gapMs"], m["residualMs"]]
                   assert all(type(v) in (float,int) and math.isfinite(v) and v >= 0 for v in nums)
                   why = [v["reason"] for v in data["violations"] if v.get("scenario") == s]
@@ -136,16 +136,16 @@ jobs:
               payload["arms"][arm] = {"passed":sum(not v["violations"] for v in cases.values()),
                   "median_first_ms":statistics.median(v["first_ms"] for v in cases.values()),
                   "max_first_ms":max(v["first_ms"] for v in cases.values()),"cases":list(cases.values())}
-          assert packets["control"] == packets["reserve"], "packet fixtures differ between the paired arms"
+          assert packets["control"] == packets["adaptive"], "packet fixtures differ between the paired arms"
           Path("matched-summary.json").write_text(json.dumps(payload, indent=2) + "\n")
           print(json.dumps(payload["arms"], indent=2))
-          if payload["arms"]["reserve"]["passed"] != 8:
+          if payload["arms"]["adaptive"]["passed"] != 8:
               raise SystemExit("Candidate failed the unchanged standing continuity gate")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: voice-paired-${{ matrix.profile }}-${{ matrix.seed }}-${{ github.run_attempt }}
+          name: voice-adaptive-${{ matrix.profile }}-${{ matrix.seed }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/voice-continuity-proof/
           if-no-files-found: error
           retention-days: 14
