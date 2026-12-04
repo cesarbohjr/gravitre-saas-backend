@@ -62,6 +62,7 @@ import {
   type VoicePcmPlayerOptions,
   type AcousticTimingEvent,
 } from "@/lib/voice-pcm-player"
+import { admitVoiceMicrophone, ownVoiceStartupResource } from "@/lib/voice-startup-ownership"
 import { createOverlapDuckState } from "@/lib/voice-overlap-duck"
 import {
   PLAYBACK_PROGRESS_INTERVAL_MS,
@@ -356,6 +357,7 @@ export function useVoiceDuplexSession(options: Options) {
   const orchestrationRef = useRef<"http" | "pipecat">("http")
   // Pipecat reply playback (AudioWorklet player, or the buffer-source fallback).
   const pcmPlayerRef = useRef<VoicePcmPlayer | null>(null)
+  const pendingPcmStartupRef = useRef<ReturnType<typeof ownVoiceStartupResource<VoicePcmPlayer>> | null>(null)
   const pcmBlockedQueueRef = useRef<Array<{ pcm: Int16Array; sampleRate: number; replyId?: number }>>([])
   // One decoder per reply stream, so a sample split across two messages survives.
   const pcmDecoderRef = useRef(createPcm16StreamDecoder())
@@ -1031,7 +1033,7 @@ export function useVoiceDuplexSession(options: Options) {
   }, [emitMicDiagnostics, stopMicTelemetry])
 
   const setupVoiceMicrophone = useCallback(
-    async (ctx: AudioContext) => {
+    async (stillOwnsAttempt: () => boolean) => {
       const flags = phase1FlagsRef.current
       preferPlayAndRecordAudioSession()
       const { stream, effective, tuning, profile } = await acquireVoiceMicrophoneStream({
@@ -1039,7 +1041,9 @@ export function useVoiceDuplexSession(options: Options) {
         deviceId: optsRef.current.micDeviceId,
         profileOverride: optsRef.current.micProfileOverride,
       })
-      streamRef.current = stream
+      const admitted = admitVoiceMicrophone(stream, stillOwnsAttempt)
+      if (!admitted) return null
+      streamRef.current = admitted
       setMicEffective(effective)
       setMicProfile(profile)
       return { stream, tuning, profile, prerollEnabled: flags.prerollV2 }
@@ -1203,6 +1207,8 @@ export function useVoiceDuplexSession(options: Options) {
     processorRef.current = null
     stopPlaybackReportTimer()
     playbackReportsEnabledRef.current = false
+    pendingPcmStartupRef.current?.abandon()
+    pendingPcmStartupRef.current = null
     pcmPlayerRef.current?.dispose()
     pcmPlayerRef.current = null
     try {
@@ -1668,6 +1674,7 @@ export function useVoiceDuplexSession(options: Options) {
       return
     }
 
+    let startupPlayer: ReturnType<typeof ownVoiceStartupResource<VoicePcmPlayer>> | undefined
     try {
       const AC =
         window.AudioContext ||
@@ -1683,9 +1690,9 @@ export function useVoiceDuplexSession(options: Options) {
       audioCtxSharedRef.current = Boolean(sharedOutput && ctx === sharedOutput)
       audioCtxRef.current = ctx
       outputFailureNotifiedRef.current = false
+      const ownsOutput = () => isCurrentStartup() && audioCtxRef.current === ctx
       const onOutputStateChange = () => {
-        if (audioCtxRef.current !== ctx) return
-        if (!sessionWantedRef.current) return
+        if (!ownsOutput()) return
         if (ctx.state === "running") {
           // iOS hands output back after an interruption (mic start, call, route
           // change) without a tap; recover on our own instead of waiting for one.
@@ -1695,7 +1702,7 @@ export function useVoiceDuplexSession(options: Options) {
         // Try to resume before asking for a tap: an "interrupted" context usually
         // resumes by itself, and only a real autoplay gate needs Enable sound.
         void ensureAudioOutputRunning(ctx).then((running) => {
-          if (running || audioCtxRef.current !== ctx || !sessionWantedRef.current) return
+          if (running || !ownsOutput()) return
           playbackBlockedRef.current = true
           setPlaybackBlocked(true)
         })
@@ -1703,7 +1710,7 @@ export function useVoiceDuplexSession(options: Options) {
       outputContextStateHandlerRef.current = onOutputStateChange
       ctx.addEventListener("statechange", onOutputStateChange)
       await ensureAudioOutputRunning(ctx)
-      if (!isCurrentStartup()) return
+      if (!ownsOutput()) return
       pcmDecoderRef.current.reset()
       pcmPlayerRef.current?.dispose()
       pcmPlayerRef.current = null
@@ -1713,26 +1720,31 @@ export function useVoiceDuplexSession(options: Options) {
       // No audio recording, telemetry upload or session behavior is activated
       // unless a test explicitly supplies the factory.
       acousticAcceptancePlayerOptionsRef.current = optsRef.current.acousticAcceptanceFactory?.(ctx) ?? {}
-      const playerReady = createVoicePcmPlayer(ctx, {
+      startupPlayer = ownVoiceStartupResource(createVoicePcmPlayer(ctx, {
         onActiveChange: handlePcmActiveChange,
         ...acousticAcceptancePlayerOptionsRef.current,
-      })
+      }), (player) => player.dispose())
+      pendingPcmStartupRef.current?.abandon()
+      pendingPcmStartupRef.current = startupPlayer
 
-      const { stream, tuning, prerollEnabled } = await setupVoiceMicrophone(ctx)
-      if (!isCurrentStartup()) {
+      const microphone = await setupVoiceMicrophone(ownsOutput)
+      if (!microphone) return
+      const { stream, tuning, prerollEnabled } = microphone
+      if (!ownsOutput()) {
         stream.getTracks().forEach((track) => track.stop())
+        if (streamRef.current === stream) streamRef.current = null
         return
       }
       // Opening the mic is what interrupts output on iOS. Resume after it, and
       // only then decide whether the person has to tap Enable sound.
-      if (!(await ensureAudioOutputRunning(ctx)) && audioCtxRef.current === ctx) {
+      if (!(await ensureAudioOutputRunning(ctx)) && ownsOutput()) {
         playbackBlockedRef.current = true
         setPlaybackBlocked(true)
       }
-      const player = await playerReady
-      if (!isCurrentStartup() || audioCtxRef.current !== ctx) {
+      const player = await startupPlayer.claim(ownsOutput)
+      if (!player || !ownsOutput()) {
         // Torn down while we waited: release what this attempt acquired.
-        player.dispose()
+        player?.dispose()
         // This attempt's mic is ours to stop even if a newer start already
         // replaced streamRef; only clear the ref when it still points here.
         stream.getTracks().forEach((t) => t.stop())
@@ -2195,6 +2207,7 @@ export function useVoiceDuplexSession(options: Options) {
       micProcessorRef.current = mic
       processorRef.current = mic.processor
     } catch (err) {
+      if (!isCurrentStartup()) return
       // A throw here is a local setup failure (mic permission, AudioContext), not a
       // transport fault, so it is reported directly and never retried.
       sessionWantedRef.current = false
@@ -2205,6 +2218,9 @@ export function useVoiceDuplexSession(options: Options) {
       optsRef.current.onError?.(
         err instanceof Error ? err.message : "Microphone permission denied",
       )
+    } finally {
+      startupPlayer?.abandon()
+      if (pendingPcmStartupRef.current === startupPlayer) pendingPcmStartupRef.current = null
     }
   }, [applyMicMuted, armAudioReplyWatchdog, bargeIn, cancelReconnect, clearAudioReplyWatchdog, enqueuePcm, handlePcmActiveChange, handlePipecatSocketFailure, sendPlaybackProgress, setupVoiceMicrophone, startMicTelemetry, stopPcmPlayback, stopPlaybackReportTimer, teardownMic])
 
@@ -2277,16 +2293,20 @@ export function useVoiceDuplexSession(options: Options) {
         await ensureAudioOutputRunning(ctx)
         if (startupEpoch !== startupEpochRef.current || !sessionWantedRef.current) return
 
-        const { stream, tuning, prerollEnabled } = await setupVoiceMicrophone(ctx)
-        if (startupEpoch !== startupEpochRef.current || !sessionWantedRef.current) {
+        const ownsOutput = () => startupEpoch === startupEpochRef.current && sessionWantedRef.current && audioCtxRef.current === ctx
+        const microphone = await setupVoiceMicrophone(ownsOutput)
+        if (!microphone) return
+        const { stream, tuning, prerollEnabled } = microphone
+        if (!ownsOutput()) {
           stream.getTracks().forEach((track) => track.stop())
+          if (streamRef.current === stream) streamRef.current = null
           return
         }
-        if (!(await ensureAudioOutputRunning(ctx)) && audioCtxRef.current === ctx) {
+        if (!(await ensureAudioOutputRunning(ctx)) && ownsOutput()) {
           playbackBlockedRef.current = true
           setPlaybackBlocked(true)
         }
-        if (startupEpoch !== startupEpochRef.current || !sessionWantedRef.current) return
+        if (!ownsOutput()) return
         analyserRef.current = createVoiceAnalyser()
         analyserRef.current.connectStream(stream)
         startRaf()
