@@ -43,6 +43,13 @@ SUITES = {
     ],
 }
 
+# Isolated wrapper: all existing suites are otherwise unchanged.
+SUITES["core"] = [
+    ("joined-web-and-nexus", ["tests/master_qa/test_joined_agent_play_approval_step_pg.py"], "backend", 14),
+    ("outcome-projection", ["tests/services/test_business_outcome.py"], "backend", 25),
+    ("voice-nexus-admission", ["tests/db/test_eco001_joined_chat_http_receiver_pg.py", "-k", "voice_pcm_session"], "backend", 1),
+]
+
 def execute(name, args, cwd, expected):
     xml = OUT / (name + ".xml")
     command = args if expected is None else [sys.executable, "-m", "pytest", "-vv", "-rs", "-p", "no:cacheprovider", *args, "--junitxml=" + str(xml)]
@@ -87,6 +94,10 @@ def main():
     subprocess.run(["redis-server", "--bind", "127.0.0.1", "--port", "56379", "--save", "", "--appendonly", "no", "--daemonize", "yes"], check=True)
     os.environ.update(DEC011_TEST_POSTGRES_DSN="postgresql://postgres@127.0.0.1:55432/dec011", DEC011_TEST_REDIS_URL="redis://127.0.0.1:56379/0")
     tracks = list(SUITES) if args.suite == "integrated" else [args.suite]
+    os.environ.update(GRAVITRE_JOINED_WEB_EVIDENCE="/evidence/joined-web-dto.json",
+                      GRAVITRE_JOINED_SOURCE_SHA=args.source_sha)
+    os.environ.update(GRAVITRE_VOICE_FRONT_EVIDENCE="/evidence/voice-front-dto.json",
+                      GRAVITRE_VOICE_FRONT_SOURCE_SHA=args.source_sha)
     records = [execute(*spec) for track in tracks for spec in SUITES[track]]
     report = {"source_sha": args.source_sha, "suite": args.suite, "scope": "offline synthetic and disposable PostgreSQL/Redis; not live certification", "passed": all(x["passed"] for x in records), "checks": records}
     if args.suite == "integrated":
