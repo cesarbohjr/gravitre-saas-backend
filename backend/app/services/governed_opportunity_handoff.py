@@ -1,0 +1,82 @@
+"""Submit an evidence-backed opportunity through the canonical Play runtime."""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from fastapi import HTTPException
+
+from app.config import Settings
+
+
+class CurrentOpportunityAssessment(Protocol):
+    def __call__(
+        self, *, user: dict[str, Any], org_id: str, environment_name: str, settings: Settings,
+    ) -> dict[str, Any]: ...
+
+
+async def submit_confirmed_opportunity(
+    *,
+    opportunity_id: str,
+    confirmed_submission: bool,
+    agent_job_id: str | None,
+    member: tuple[dict[str, Any], str, str],
+    environment_name: str,
+    settings: Settings,
+    assess_current: CurrentOpportunityAssessment,
+) -> dict[str, Any]:
+    """Submit the current installed Play for approval, never approve it.
+
+    Internal callers must supply an authenticated workspace member and a
+    server-owned assessor which recomputes evidence from current records for
+    that member's organization and selected environment.
+    """
+    from app.routers.plays import RunPlayRequest, run_play, _run_play
+
+    user, org_id, role = member
+    if not confirmed_submission:
+        raise HTTPException(status_code=409, detail="Explicit Play handoff confirmation required")
+    assessment = assess_current(user=user, org_id=org_id, environment_name=environment_name, settings=settings)
+    candidates = [
+        item for item in assessment.get("opportunities", [])
+        if item.get("id") == opportunity_id
+    ]
+    if len(candidates) != 1:
+        raise HTTPException(status_code=404, detail="Opportunity not available")
+    candidate = candidates[0]
+    if candidate["status"] != "REVIEW_REQUIRED" or not (
+        candidate.get("play_key") and candidate.get("installation_id") and candidate.get("workflow_id")
+    ):
+        raise HTTPException(status_code=409, detail="A tenant-installed, workflow-bound Play is required")
+    # This request never supplies approval or writes directly. Existing
+    # run_play enforces all provider, installation, approval and policy checks.
+    # The optional Agent attribution is validated inside the canonical Play
+    # dispatch, immediately before any run is created. Legacy handoffs retain
+    # their original route; neither path can grant workflow approval.
+    dispatch = _run_play if agent_job_id is not None else run_play
+    lineage_args = ({"agent_job_id": agent_job_id,
+                     "expected_workflow_id": candidate["workflow_id"]}
+                    if agent_job_id is not None else {})
+    result = await dispatch(
+        candidate["play_key"],
+        RunPlayRequest(
+            installationId=candidate["installation_id"],
+            opportunityId=opportunity_id,
+            sourceRunIds={
+                "crm": assessment["source_runs"]["crm"],
+                "analytics": assessment["source_runs"]["analytics"],
+            },
+        ),
+        member=(user, org_id, role),
+        environment_name=environment_name,
+        settings=settings,
+        **lineage_args,
+    )
+    return {
+        "opportunityId": opportunity_id,
+        "playKey": candidate["play_key"],
+        "workflowId": candidate["workflow_id"],
+        "canonicalPlayResult": result,
+        "approvalGrantedByIntelligence": False,
+        "businessOutcome": "NOT_MEASURED",
+    }
