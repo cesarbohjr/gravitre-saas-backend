@@ -80,6 +80,7 @@ type WitnessClock = { sequence: number; renderTime: number; inputFrames: number 
 type RenderWitness = {
   clockId: string; sampleRate: number; triggerFrames: number[]; truncated: boolean
   windows: Array<{ startFrame: number; pcm16: string } & Partial<WitnessClock>>
+  recorderWarmup?: { observedBlocks: number; lastWarmupFrame: number }
 }
 
 const EMPTY_METRICS: HarnessMetrics = {
@@ -151,6 +152,8 @@ export function VoiceDuplexHarness() {
     nativeSourceRef.current = source
   }
   const [recording, setRecording] = useState(false)
+  const [captureStarting, setCaptureStarting] = useState(false)
+  const captureStartingRef = useRef(false)
   const [captureError, setCaptureError] = useState("")
   const [captureArtifacts, setCaptureArtifacts] = useState<{ audioUrl: string; manifestUrl: string; audioFilename: string } | null>(null)
   const [config, setConfig] = useState<HarnessConfig | null>(null)
@@ -554,10 +557,15 @@ export function VoiceDuplexHarness() {
   // Capture is only enabled by an explicit click on this gated /e2e page.
   // Keep binary audio local to the browser; links are object URLs, not uploads.
   const startAcousticCapture = async () => {
+    if (captureStartingRef.current || recording) return
+    captureStartingRef.current = true
+    setCaptureStarting(true)
     try {
       if (!acousticCaptureRef.current) throw new Error("Start the Pipecat voice harness first")
       const activeCapture = acousticCaptureRef.current
-      const witnessMode = new URLSearchParams(window.location.search).get("frameWitness")
+      const params = new URLSearchParams(window.location.search)
+      const witnessMode = params.get("frameWitness")
+      const warmRecorder = witnessMode === "joined-inline" && params.get("joinedRecorderWarmup") === "1"
       if (witnessMode === "1" || witnessMode === "joined-inline") {
         const ctx = acceptanceContextRef.current
         const bus = captureBusRef.current
@@ -594,6 +602,22 @@ export function VoiceDuplexHarness() {
           bus.connect(node)
           node.connect(ctx.destination) // silent output keeps legacy probes scheduled
         }
+        if (warmRecorder) {
+          // Delay only recorder startup. The trace retains every worklet
+          // window, including warmup silence and any startup discontinuity.
+          const deadline = performance.now() + 2500
+          while (data.windows.length < 64 && performance.now() < deadline && witnessRef.current?.node === node) {
+            await new Promise<void>(resolve => setTimeout(resolve, 8))
+          }
+          if (witnessRef.current?.node !== node || acceptanceContextRef.current !== ctx
+              || acousticCaptureRef.current !== activeCapture || ctx.state !== "running"
+              || data.windows.length < 64 || data.truncated || renderedAudibleBlocksRef.current !== 0) {
+            throw new Error("Joined recorder warmup did not complete on the same idle audio graph")
+          }
+          data.recorderWarmup = {
+            observedBlocks: data.windows.length, lastWarmupFrame: data.windows.at(-1)!.startFrame,
+          }
+        }
       }
       activeCapture.start()
       setCaptureError("")
@@ -601,6 +625,9 @@ export function VoiceDuplexHarness() {
     } catch (error) {
       detachWitness()
       setCaptureError(error instanceof Error ? error.message : "Capture could not start")
+    } finally {
+      captureStartingRef.current = false
+      setCaptureStarting(false)
     }
   }
 
@@ -751,7 +778,7 @@ export function VoiceDuplexHarness() {
       </p>
       <div className="mt-3 flex gap-2">
         <button type="button" data-testid="acoustic-capture-start"
-          disabled={!harnessReady || recording || !duplex.isActive || !acousticCaptureRef.current}
+          disabled={!harnessReady || captureStarting || recording || !duplex.isActive || !acousticCaptureRef.current}
           onClick={startAcousticCapture} className="rounded-md border px-3 py-2 text-sm">
           Start local audio capture
         </button>

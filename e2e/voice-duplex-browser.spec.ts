@@ -807,6 +807,8 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     }, signedScope)
     const q = new URLSearchParams({ transport: "pipecat", ws: fixture.origin, playback: "pcm",
       speechFixture: "1", frameWitness: "joined-inline" })
+    const recorderWarmup = process.env.GRAVITRE_JOINED_RECORDER_WARMUP === "1"
+    if (recorderWarmup) q.set("joinedRecorderWarmup", "1")
     await page.goto(baseURL + "/e2e/voice-duplex?" + q)
     const harness = page.getByTestId("voice-duplex-harness")
     const toggle = page.getByTestId("voice-duplex-start")
@@ -881,6 +883,14 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       return response.json()
     })
     const stages = joinedRenderEvidence(manifest.renderWitness)
+    const startup = manifest.renderWitness.recorderWarmup
+    if (recorderWarmup) {
+      expect(Number.isSafeInteger(startup?.observedBlocks)).toBe(true)
+      expect(startup.observedBlocks).toBeGreaterThanOrEqual(64)
+      expect(startup.lastWarmupFrame).toBeLessThan(ingressFrames[0])
+    } else {
+      expect(startup).toBeUndefined()
+    }
     expect(clippedInputFrame).toBeDefined()
     expect(ingressFrames[1]).toBeLessThan(clippedInputFrame!)
     expect(clippedInputFrame!).toBeLessThan(ingressFrames[2])
@@ -894,6 +904,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
     const receipt = JSON.stringify({
       sampleRate: manifest.renderWitness.sampleRate,
       clippedInputFrame,
+      ...(recorderWarmup ? { recorderWarmup: startup } : {}),
       stages: stages.map((stage, i) => ({
         ...stage, wireReplyId: replyIds[i], ingressFrame: ingressFrames[i],
       })),

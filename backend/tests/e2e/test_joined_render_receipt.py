@@ -65,3 +65,34 @@ def test_archived_joined_render_receipt_is_one_json_object():
         "clippedUnfinalizedTurns": 1,
         **receipt,
     }
+
+
+def _warmup():
+    receipt = _valid()
+    offset = 64 * 128
+    receipt["clippedInputFrame"] += offset
+    for stage in receipt["stages"]:
+        for field in ("ingressFrame", "firstFrame", "lastFrame"):
+            stage[field] += offset
+    receipt["recorderWarmup"] = {"observedBlocks": 64, "lastWarmupFrame": offset - 128}
+    return receipt
+
+
+def test_joined_warmup_receipt_keeps_original_contract_and_marks_treatment():
+    receipt = _warmup()
+    assert _validate_joined_render_receipt(receipt, recorder_warmup=True) is receipt
+    with pytest.raises(AssertionError):
+        _validate_joined_render_receipt(receipt)
+
+
+@pytest.mark.parametrize("startup", [None, {"observedBlocks": 63, "lastWarmupFrame": 8064},
+    {"observedBlocks": 64, "lastWarmupFrame": 8192}, {"observedBlocks": True, "lastWarmupFrame": 0},
+    {"observedBlocks": 64, "lastWarmupFrame": 8064, "pcm16": "must not export"}])
+def test_joined_warmup_receipt_rejects_untrusted_or_late_startup(startup):
+    receipt = _warmup()
+    if startup is None:
+        receipt.pop("recorderWarmup")
+    else:
+        receipt["recorderWarmup"] = startup
+    with pytest.raises(AssertionError):
+        _validate_joined_render_receipt(receipt, recorder_warmup=True)

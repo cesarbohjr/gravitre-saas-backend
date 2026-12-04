@@ -153,9 +153,12 @@ def _require_one_joined_chromium_pass(report):
     )
 
 
-def _validate_joined_render_receipt(receipt):
+def _validate_joined_render_receipt(receipt, *, recorder_warmup=False):
     """Check the bounded stage summary without exposing raw browser PCM."""
-    assert isinstance(receipt, dict) and set(receipt) == {"sampleRate", "stages", "clippedInputFrame"}
+    expected_fields = {"sampleRate", "stages", "clippedInputFrame"}
+    if recorder_warmup:
+        expected_fields.add("recorderWarmup")
+    assert isinstance(receipt, dict) and set(receipt) == expected_fields
     rate, stages = receipt["sampleRate"], receipt["stages"]
     assert type(rate) is int and 16000 <= rate <= 96000, "invalid render sample rate"
     assert isinstance(stages, list) and len(stages) == 3, "missing render stage"
@@ -180,6 +183,11 @@ def _validate_joined_render_receipt(receipt):
     clipped = receipt["clippedInputFrame"]
     assert type(clipped) is int and ingress_frames[1] < clipped < ingress_frames[2], "invalid clipped input boundary"
     assert total_blocks <= 12000, "render blocks exceed witness capacity"
+    if recorder_warmup:
+        startup = receipt["recorderWarmup"]
+        assert isinstance(startup, dict) and set(startup) == {"observedBlocks", "lastWarmupFrame"}
+        assert type(startup["observedBlocks"]) is int and 64 <= startup["observedBlocks"] <= 12000
+        assert type(startup["lastWarmupFrame"]) is int and 0 <= startup["lastWarmupFrame"] < ingress_frames[0]
     return receipt
 
 
@@ -421,7 +429,10 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
                         assert marker_path.is_file() and marker_path.stat().st_size <= 2048, (
                             "missing or oversized joined render marker receipt"
                         )
-                        render_receipt = _validate_joined_render_receipt(json.loads(marker_path.read_text(encoding="utf-8")))
+                        render_receipt = _validate_joined_render_receipt(
+                            json.loads(marker_path.read_text(encoding="utf-8")),
+                            recorder_warmup=os.getenv("GRAVITRE_JOINED_RECORDER_WARMUP") == "1",
+                        )
                     assert stt.turns == 3 and stt.discarded_unfinalized == 1
                     if play:
                         assert play.pending_count() == 1 and write_count() == 0
