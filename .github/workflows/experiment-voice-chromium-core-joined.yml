@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 1ca95f57761272f9032f150627ae7e8863a2e6a5
+  TESTED_SHA: 78843200b3e025b42bd8d25822fa0bcfce15fb5c
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "b730030cc0a78819b36256bf04c975045f481c01"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "ababb5c9633ebaf44b4472ecd8b27d29fb2a4a8e"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -118,7 +118,7 @@ jobs:
           python - "$evidence/nexus-holdout.xml" <<'PYHOLDOUT'
           import sys, xml.etree.ElementTree as E
           rows = list(E.parse(sys.argv[1]).iter("testcase"))
-          assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == 140
+          assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == 150
           assert all(r.find(k) is None for r in rows for k in ("skipped", "failure", "error"))
           PYHOLDOUT
       - name: Check joined render clock diagnostics without audio
