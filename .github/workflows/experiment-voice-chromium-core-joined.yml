@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 78843200b3e025b42bd8d25822fa0bcfce15fb5c
+  TESTED_SHA: 516358ca1e91939997bc3bd61dad5af70bc84cf5
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "ababb5c9633ebaf44b4472ecd8b27d29fb2a4a8e"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "24a09577c28175466c4ecdb16b8b2bdd0c9e69d1"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -176,6 +176,13 @@ jobs:
             probe > "$evidence/chromium-version.txt"
           fi
           echo chromium-ready >> "$evidence/stages.txt"
+      - name: Compare controlled Chromium render topology arms
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA" GRAVITRE_RENDER_TOPOLOGY_EVIDENCE="$evidence/render-topology.json" node e2e/support/joined-render-topology.mjs
+          (cd "$evidence" && sha256sum render-topology.json >> evidence.sha256)
       - name: Chromium microphone through one signed Core action
         run: |
           set -euo pipefail
