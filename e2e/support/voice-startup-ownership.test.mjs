@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { admitVoiceMicrophone, ownVoiceStartupResource } from "../../apps/web/lib/voice-startup-ownership.ts"
+import { admitVoiceMicrophone, ownVoiceStartupResource, replayVoiceQueue } from "../../apps/web/lib/voice-startup-ownership.ts"
 
 function deferred() {
   let resolve, reject
@@ -67,4 +67,20 @@ test("late microphone permission stops only the obsolete stream before publicati
   assert.equal(admitVoiceMicrophone(newStream, () => true), newStream)
   assert.equal(oldStops, 1)
   assert.equal(newStops, 0)
+})
+
+
+test("a failed playback recovery retries the same chunk before its untouched suffix", () => {
+  const queue = [1, 2, 3, 4]
+  const scheduled = []
+  assert.equal(replayVoiceQueue(queue, chunk => {
+    if (chunk === 2) { queue.push(chunk); return false }
+    scheduled.push(chunk)
+    return true
+  }), false)
+  assert.deepEqual(scheduled, [1])
+  assert.deepEqual(queue, [2, 3, 4])
+  assert.equal(replayVoiceQueue(queue, chunk => { scheduled.push(chunk); return true }), true)
+  assert.deepEqual(scheduled, [1, 2, 3, 4])
+  assert.deepEqual(queue, [])
 })

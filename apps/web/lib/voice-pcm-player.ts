@@ -18,7 +18,7 @@ import {
   int16ArrayToFloat,
 } from "@/public/voice-worklets/voice-dsp.js"
 import { createPcmJitterState, schedulePcmStart } from "@/lib/voice-pcm-jitter"
-import { VOICE_PCM_PLAYER_PROCESSOR, loadVoiceWorklets } from "@/lib/voice-worklets"
+import { PCM_WORKLET_MODULE, VOICE_PCM_PLAYER_PROCESSOR, loadVoiceWorklet } from "@/lib/voice-worklets"
 import { rampDuckGain, resetDuckGainAt } from "@/lib/voice-overlap-duck"
 import { createPlaybackGenerationFence } from "@/lib/voice-generation-fence"
 import { createPcmDiagnostics, type PcmPlaybackDiagnostics } from "@/lib/voice-pcm-diagnostics"
@@ -97,7 +97,7 @@ export async function createVoicePcmPlayer(
   ctx: AudioContext,
   options: VoicePcmPlayerOptions = {},
 ): Promise<VoicePcmPlayer> {
-  if (await loadVoiceWorklets(ctx)) {
+  if (await loadVoiceWorklet(ctx, PCM_WORKLET_MODULE)) {
     try {
       return createWorkletPcmPlayer(ctx, options)
     } catch (err) {
@@ -109,7 +109,7 @@ export async function createVoicePcmPlayer(
   return createBufferSourcePcmPlayer(ctx, options)
 }
 
-/** Requires loadVoiceWorklets(ctx) to have resolved true. */
+/** Requires the playback worklet module to be registered. */
 export function createWorkletPcmPlayer(
   ctx: AudioContext,
   options: VoicePcmPlayerOptions = {},
@@ -134,8 +134,18 @@ export function createWorkletPcmPlayer(
     processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, initialLeadS, maxLeadS, adaptiveStartup: policy === "adaptive" },
   })
   // Overlap ducking sits after the player, so it lowers what is already queued.
-  const duck = createDuckControl(ctx, options.destination ?? ctx.destination, options.acceptanceOutputTap)
-  node.connect(duck.input)
+  let duck: ReturnType<typeof createDuckControl> | undefined
+  try {
+    duck = createDuckControl(ctx, options.destination ?? ctx.destination, options.acceptanceOutputTap)
+    node.connect(duck.input)
+  } catch (error) {
+    try { node.disconnect() } catch { /* graph might not be connected */ }
+    try { node.port.close() } catch { /* graph may already be closed */ }
+    duck?.dispose()
+    throw error
+  }
+  const output = duck
+  let disposed = false
   let active = false
   let origin: number | null = null
   // enqueue sets a provisional start for scheduling. The first worklet
@@ -184,14 +194,17 @@ export function createWorkletPcmPlayer(
       diagnostics.noteQueue(msg.underruns, typeof msg.buffered_frames === "number" ? msg.buffered_frames / ctx.sampleRate * 1000 : undefined)
       diagnostics.noteRebuffer(msg.rebuffer_events, typeof msg.rebuffer_frames === "number" ? msg.rebuffer_frames / ctx.sampleRate * 1000 : undefined)
       noteRecoveredStarvation(msg.rebuffer_events, msg.rebuffer_frames)
-      playedFrames = Math.max(playedFrames, msg.played)
+      // Bind the count at receipt, not just when it is read. An impossible
+      // report cannot become valid later as more audio gets posted.
+      const postedFrames = Math.round(postedSeconds * ctx.sampleRate)
+      playedFrames = Math.max(playedFrames, Math.min(msg.played, postedFrames))
       return
     }
     if (msg?.type === "started") {
-      // A start notification already queued before a barge-in can arrive
-      // after flush. It must not re-establish the old reply as audible.
-      if (msg.epoch !== epoch) return
-      const at = typeof msg.frame === "number" ? msg.frame / ctx.sampleRate : ctx.currentTime
+      // Do not resurrect a cancelled reply or synthesize a start timestamp.
+      if (msg.epoch !== epoch || !postedSeconds || typeof msg.frame !== "number"
+          || !Number.isSafeInteger(msg.frame) || msg.frame < 0) return
+      const at = msg.frame / ctx.sampleRate
       if (!startConfirmed) {
         origin = at
         startConfirmed = true
@@ -199,9 +212,10 @@ export function createWorkletPcmPlayer(
       note("playback_started")
       options.onStarted?.(at)
     } else if (msg?.type === "active") {
-      const next = Boolean(msg.active)
-      if (typeof msg.epoch === "number" && msg.epoch !== epoch) return
-      if (!next && typeof msg.seq === "number" && msg.seq < posted) return
+      if (msg.epoch !== epoch || typeof msg.active !== "boolean"
+          || typeof msg.seq !== "number" || !Number.isSafeInteger(msg.seq)
+          || msg.seq !== posted) return
+      const next = msg.active
       diagnostics.noteQueue(msg.underruns, typeof msg.buffered_frames === "number" ? msg.buffered_frames / ctx.sampleRate * 1000 : undefined)
       diagnostics.noteRebuffer(msg.rebuffer_events, typeof msg.rebuffer_frames === "number" ? msg.rebuffer_frames / ctx.sampleRate * 1000 : undefined)
       noteRecoveredStarvation(msg.rebuffer_events, msg.rebuffer_frames)
@@ -214,25 +228,25 @@ export function createWorkletPcmPlayer(
     kind: "worklet",
     diagnostics: () => diagnostics.snapshot(),
     enqueue(pcm, sampleRate, replyId) {
-      if (pcm.length === 0) return
-      if (!generationFence.accept(replyId)) return
-      note("pcm_enqueue", pcm.length, sampleRate || 16000)
-      // Copy so the caller's buffer survives the transfer.
+      if (disposed || !pcm.length || !generationFence.allows(replyId)) return
+      const rate = normalizeVoicePcmRate(sampleRate)
+      if (rate === null) return
       const copy = new Int16Array(pcm)
+      const seq = posted + 1
+      // A failed transfer must not advance the sequence, generation or budget.
+      node.port.postMessage({ type: "pcm", pcm: copy, sampleRate: rate, seq, epoch, replyId }, [copy.buffer])
+      generationFence.accept(replyId)
+      posted = seq
+      postedSeconds += pcm.length / rate
       if (!active) {
         active = true
-        // Until the worklet reports the real start, assume the initial lead.
         if (origin == null) origin = ctx.currentTime + initialLeadS
         options.onActiveChange?.(true)
       }
-      posted += 1
-      postedSeconds += pcm.length / (sampleRate || 16000)
-      node.port.postMessage(
-        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted, epoch, replyId },
-        [copy.buffer],
-      )
+      note("pcm_enqueue", pcm.length, rate)
     },
     flush() {
+      if (disposed) return
       note("flush")
       diagnostics.flush()
       epoch += 1
@@ -242,13 +256,14 @@ export function createWorkletPcmPlayer(
       node.port.postMessage({ type: "flush", epoch, cancelledThrough })
       origin = null
       startConfirmed = false
-      duck.resetAfterFlush()
+      output.resetAfterFlush()
     },
     setDuck: (ducked) => {
+      if (disposed) return
       if (diagnostics.snapshot().ducked !== ducked) note(ducked ? "duck" : "unduck")
-      diagnostics.setDuck(ducked); duck.set(ducked)
+      diagnostics.setDuck(ducked); output.set(ducked)
     },
-    isActive: () => active,
+    isActive: () => !disposed && active,
     originTime: () => origin,
     playedSeconds() {
       // The server uses this as the heard boundary when it trims a reply on
@@ -257,16 +272,21 @@ export function createWorkletPcmPlayer(
       return Math.min(postedSeconds, playedFrames / ctx.sampleRate)
     },
     dispose() {
-      try {
-        node.port.postMessage({ type: "dispose" })
-        node.port.onmessage = null
-        node.disconnect()
-        duck.dispose()
-      } catch {
-        /* ignore */
-      }
+      if (disposed) return
+      disposed = true
+      node.port.onmessage = null
+      try { node.port.postMessage({ type: "dispose" }) } catch { /* port may be closed */ }
+      try { node.port.close() } catch { /* port may be closed */ }
+      try { node.disconnect() } catch { /* graph may already be disconnected */ }
+      output.dispose()
     },
   }
+}
+
+/** Omitted legacy rate is 16 kHz; never let malformed wire metadata set DSP pacing. */
+export function normalizeVoicePcmRate(rate: unknown): number | null {
+  if (rate === undefined) return 16000
+  return typeof rate === "number" && Number.isSafeInteger(rate) && rate >= 8000 && rate <= 192000 ? rate : null
 }
 
 /** AudioBufferSourceNode fallback for browsers without AudioWorklet. */
@@ -313,8 +333,8 @@ export function createBufferSourcePcmPlayer(
       return diagnostics.snapshot()
     },
     enqueue(pcm, sampleRate, replyId) {
-      if (pcm.length === 0 || !generationFence.accept(replyId)) return
-      const inRate = sampleRate || 16000
+      const inRate = normalizeVoicePcmRate(sampleRate)
+      if (inRate === null || pcm.length === 0 || !generationFence.accept(replyId)) return
       note("pcm_enqueue", pcm.length, inRate)
       if (!resampler || resampler.inRate !== inRate) resampler = new StreamingResampler(inRate, rate)
       const samples = resampler.process(int16ArrayToFloat(pcm))
@@ -435,10 +455,14 @@ export function createBufferSourcePcmPlayer(
 /** The output gain stage both players route through for overlap ducking. */
 function createDuckControl(ctx: AudioContext, destination: AudioNode, acceptanceOutputTap?: AudioNode) {
   const gain = ctx.createGain()
-  gain.connect(destination)
-  // Mirror the final, post-duck signal only when a deliberately supplied
-  // acceptance tap exists. No automatic recording, persistence or upload.
-  if (acceptanceOutputTap) gain.connect(acceptanceOutputTap)
+  try {
+    gain.connect(destination)
+    // Mirror only a deliberately supplied acceptance tap.
+    if (acceptanceOutputTap) gain.connect(acceptanceOutputTap)
+  } catch (error) {
+    try { gain.disconnect() } catch { /* nothing connected */ }
+    throw error
+  }
   let ducked = false
   return {
     input: gain as AudioNode,

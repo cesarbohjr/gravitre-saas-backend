@@ -8,7 +8,7 @@ import {
   resolveMicFieldProfile,
   type MicFieldProfile,
 } from "@/lib/voice-mic-devices"
-import { VOICE_MIC_CAPTURE_PROCESSOR, loadVoiceWorklets } from "@/lib/voice-worklets"
+import { MIC_WORKLET_MODULE, VOICE_MIC_CAPTURE_PROCESSOR, loadVoiceWorklet } from "@/lib/voice-worklets"
 import { StreamingResampler, floatArrayToInt16 } from "@/public/voice-worklets/voice-dsp.js"
 
 export type VoiceMicPhase1Flags = {
@@ -480,7 +480,7 @@ function connectSilentTap(options: VoiceMicProcessorOptions, node: AudioNode): G
 export async function createVoiceMicCapture(
   options: VoiceMicProcessorOptions,
 ): Promise<VoiceMicProcessorHandle> {
-  if (await loadVoiceWorklets(options.ctx)) {
+  if (await loadVoiceWorklet(options.ctx, MIC_WORKLET_MODULE)) {
     try {
       return createWorkletMicProcessor(options)
     } catch (err) {
@@ -492,7 +492,7 @@ export async function createVoiceMicCapture(
   return createVoiceMicProcessor(options)
 }
 
-/** Requires loadVoiceWorklets(ctx) to have resolved true. */
+/** Requires the mic worklet module to be registered. */
 export function createWorkletMicProcessor(options: VoiceMicProcessorOptions): VoiceMicProcessorHandle {
   const source = options.ctx.createMediaStreamSource(options.stream)
   const node = new AudioWorkletNode(options.ctx, VOICE_MIC_CAPTURE_PROCESSOR, {

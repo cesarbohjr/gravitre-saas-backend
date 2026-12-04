@@ -48,3 +48,14 @@ export function admitVoiceMicrophone<T extends { getTracks(): Array<{ stop(): vo
   for (const track of stream.getTracks()) track.stop()
   return null
 }
+
+/** A failed scheduling attempt already retained its item; leave its suffix in FIFO order. */
+export function replayVoiceQueue<T>(queue: T[], schedule: (chunk: T) => boolean): boolean {
+  const pending = queue.splice(0)
+  for (const [index, chunk] of pending.entries()) {
+    if (schedule(chunk)) continue
+    queue.push(...pending.slice(index + 1))
+    return false
+  }
+  return true
+}

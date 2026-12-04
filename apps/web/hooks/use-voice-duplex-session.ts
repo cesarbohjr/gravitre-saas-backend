@@ -58,12 +58,14 @@ import { postVoiceOutputDiagnostics } from "@/lib/voice-output-telemetry-client"
 import {
   createBufferSourcePcmPlayer,
   createVoicePcmPlayer,
+  normalizeVoicePcmRate,
   type VoicePcmPlayer,
   type VoicePcmPlayerOptions,
   type AcousticTimingEvent,
 } from "@/lib/voice-pcm-player"
-import { admitVoiceMicrophone, ownVoiceStartupResource } from "@/lib/voice-startup-ownership"
+import { admitVoiceMicrophone, ownVoiceStartupResource, replayVoiceQueue } from "@/lib/voice-startup-ownership"
 import { createOverlapDuckState } from "@/lib/voice-overlap-duck"
+import { loadVoiceWorklet, MIC_WORKLET_MODULE } from "@/lib/voice-worklets"
 import {
   PLAYBACK_PROGRESS_INTERVAL_MS,
   assistantTextKind,
@@ -497,6 +499,7 @@ export function useVoiceDuplexSession(options: Options) {
           /* best effort: the server falls back to its own estimate */
         }
       }
+      return reports
     },
     [],
   )
@@ -621,6 +624,8 @@ export function useVoiceDuplexSession(options: Options) {
     stopPcmPlayback()
     const el = audioElRef.current
     if (el) {
+      el.onended = null
+      el.onerror = null
       try {
         el.pause()
         el.removeAttribute("src")
@@ -680,6 +685,23 @@ export function useVoiceDuplexSession(options: Options) {
     [emitMicDiagnostics, sendPlaybackProgress],
   )
 
+  const handleConfirmedPcmStart = useCallback((ctx: AudioContext, frameTime: number) => {
+    if (audioCtxRef.current !== ctx || ctx.state !== "running" || browserAudioPlaybackStartedRef.current) return
+    const receivedAt = firstAudioReceivedAtRef.current
+    if (receivedAt === null || !Number.isFinite(frameTime)) return
+    browserAudioPlaybackStartedRef.current = true
+    emitOutputDiagnostic("playback_started")
+    setLatency((prev) => ({ ...prev, browser_audio_playback_started: true }))
+    const ws = wsRef.current
+    if (orchestrationRef.current !== "pipecat" || ws?.readyState !== WebSocket.OPEN) return
+    // Relate the renderer's frame position to this document's monotonic clock.
+    // Cap translation to time since receipt, never add a predicted buffer lead.
+    const noticeAt = performance.now()
+    const renderAt = Math.max(receivedAt, noticeAt - Math.max(0, ctx.currentTime - frameTime) * 1000)
+    const message = encodePipecatPlaybackStarted(renderAt - receivedAt)
+    try { if (message) ws.send(message) } catch { /* best-effort timing metric */ }
+  }, [emitOutputDiagnostic])
+
   const enqueuePcm = useCallback(
     (pcm: Int16Array, sampleRate: number, replyId?: number) => {
       if (strictAudioGenerationRef.current && (generationFaultRef.current || typeof replyId !== "number" || !Number.isSafeInteger(replyId) || replyId < highestAudioReplyRef.current || replyId <= (interruptedReplyIdRef.current ?? -1))) return
@@ -727,32 +749,8 @@ export function useVoiceDuplexSession(options: Options) {
       }
       try {
         player.enqueue(pcm, sampleRate || 16000, replyId)
-        if (!browserAudioPlaybackStartedRef.current) {
-          emitOutputDiagnostic("playback_started")
-          const receivedAt = firstAudioReceivedAtRef.current
-          const ws = wsRef.current
-          if (
-            receivedAt != null &&
-            orchestrationRef.current === "pipecat" &&
-            ws &&
-            ws.readyState === WebSocket.OPEN
-          ) {
-            // The player's scheduled start (worklet: its initial lead until
-            // it reports the real start) on top of the time already queued.
-            const origin = player.originTime()
-            const leadMs = origin != null ? Math.max(0, origin - ctx.currentTime) * 1000 : 0
-            const message = encodePipecatPlaybackStarted(performance.now() - receivedAt + leadMs)
-            try {
-              if (message) ws.send(message)
-            } catch {
-              /* latency evidence only */
-            }
-          }
-          // Once per reply. A state update on every 40 ms chunk re-rendered the
-          // voice UI ~25 times a second on the same thread that plays audio.
-          setLatency((prev) => ({ ...prev, browser_audio_playback_started: true }))
-        }
-        browserAudioPlaybackStartedRef.current = true
+        // The worklet confirms start from its render thread. The scheduled
+        // buffer-source fallback has no render receipt; do not emit one.
       } catch {
         // A WebAudio scheduling failure used to drop this chunk silently even
         // though the server had delivered valid PCM. Hold the chunk and move the
@@ -818,10 +816,7 @@ export function useVoiceDuplexSession(options: Options) {
     const generation = playbackGenerationRef.current
 
     await unlockVoicePlayback()
-    if (generation !== playbackGenerationRef.current) {
-      playingRef.current = false
-      return
-    }
+    if (generation !== playbackGenerationRef.current) return
 
     // A prepared element avoids a decode/startup gap at segment boundaries.
     const standbyMatches = standbyBlobRef.current === next
@@ -836,33 +831,27 @@ export function useVoiceDuplexSession(options: Options) {
       clearStandbyAudio()
     }
 
-    if (!audioElRef.current) {
-      const el = new Audio()
-      el.onended = () => {
-        if (generation !== playbackGenerationRef.current) return
-        playingRef.current = false
-        if (playingUrlRef.current) URL.revokeObjectURL(playingUrlRef.current)
-        playingUrlRef.current = null
-        audioElRef.current = null
-        playbackWiredRef.current = false
-        void playNext()
-      }
-      el.onerror = () => {
-        playingRef.current = false
-        optsRef.current.onError?.("Audio playback failed during voice reply")
-        void playNext()
-      }
-      audioElRef.current = el
-    }
+    if (!audioElRef.current) audioElRef.current = new Audio()
     const el = audioElRef.current
-    // Rebind callbacks on a promoted standby player too.
-    el.onended = () => {
-      if (generation !== playbackGenerationRef.current) return
+    const ownsElement = () => generation === playbackGenerationRef.current && audioElRef.current === el
+    const releaseElement = () => {
+      el.onended = null
+      el.onerror = null
       playingRef.current = false
       if (playingUrlRef.current) URL.revokeObjectURL(playingUrlRef.current)
       playingUrlRef.current = null
       audioElRef.current = null
       playbackWiredRef.current = false
+    }
+    el.onended = () => {
+      if (!ownsElement()) return
+      releaseElement()
+      void playNext()
+    }
+    el.onerror = () => {
+      if (!ownsElement()) return
+      releaseElement()
+      optsRef.current.onError?.("Audio playback failed during voice reply")
       void playNext()
     }
     const url = playingUrlRef.current || URL.createObjectURL(next)
@@ -878,7 +867,7 @@ export function useVoiceDuplexSession(options: Options) {
     if (el.src !== url && !el.src.endsWith(url)) el.src = url
     try {
       await el.play()
-      if (generation !== playbackGenerationRef.current) return
+      if (!ownsElement()) return
       preloadNextAudio()
       if (!browserAudioPlaybackStartedRef.current) {
         emitOutputDiagnostic("playback_started")
@@ -886,9 +875,8 @@ export function useVoiceDuplexSession(options: Options) {
       browserAudioPlaybackStartedRef.current = true
       setLatency((prev) => ({ ...prev, browser_audio_playback_started: true }))
     } catch (err) {
-      playingRef.current = false
-      URL.revokeObjectURL(url)
-      playingUrlRef.current = null
+      if (!ownsElement()) return
+      releaseElement()
       const blocked =
         err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "AbortError")
       if (blocked) {
@@ -917,13 +905,13 @@ export function useVoiceDuplexSession(options: Options) {
       socket: wsRef.current, context: audioCtxRef.current, epoch: startupEpochRef.current,
     }))
     const ctx = audioCtxRef.current
-    const unlocked = await unlockVoicePlayback()
+    await unlockVoicePlayback()
     if (!stillCurrent()) return
     if (ctx && isResumableAudioState(ctx.state)) {
       await ensureAudioOutputRunning(ctx)
       if (!stillCurrent()) return
     }
-    const outputRunning = !ctx || ctx.state === "running" || unlocked?.state === "running"
+    const outputRunning = !ctx || ctx.state === "running"
     if (!outputRunning) {
       setPlaybackBlocked(true)
       return
@@ -932,10 +920,11 @@ export function useVoiceDuplexSession(options: Options) {
     outputFailureNotifiedRef.current = false
     setPlaybackBlocked(false)
     emitOutputDiagnostic("playback_recovered")
-    const queuedPcm = pcmBlockedQueueRef.current.splice(0)
-    for (const chunk of queuedPcm) {
+    const recovered = replayVoiceQueue(pcmBlockedQueueRef.current, chunk => {
       enqueuePcm(chunk.pcm, chunk.sampleRate, chunk.replyId)
-    }
+      return !playbackBlockedRef.current
+    })
+    if (!recovered) return
     void playNext()
   }, [emitOutputDiagnostic, enqueuePcm, playNext])
   const resumeBlockedPlaybackRef = useRef(resumeBlockedPlayback)
@@ -1067,10 +1056,12 @@ export function useVoiceDuplexSession(options: Options) {
         // Do not locally duck while output is audible until a separate
         // echo-discriminating speech signal is available. Server VAD/intent
         // still owns overlap ducking in that situation.
-        const playbackAudible = browserAudioPlaybackStartedRef.current &&
-          presenceRef.current === "speaking"
+        const player = pcmPlayerRef.current
+        const localPlaybackInProgress = player?.kind === "buffer-source" && player.isActive()
+        const playbackAudible = presenceRef.current === "speaking" &&
+          (browserAudioPlaybackStartedRef.current || localPlaybackInProgress)
         const eligible = orchestrationRef.current === "pipecat" &&
-          !micMutedRef.current && pcmPlayerRef.current !== null && !playbackAudible
+          !micMutedRef.current && player !== null && !playbackAudible
         if (eligible && amplitude >= 0.38) {
           localDuckLastLoudRef.current = now
           localDuckSinceRef.current ??= now
@@ -1248,19 +1239,13 @@ export function useVoiceDuplexSession(options: Options) {
 
   const bargeIn = useCallback(async () => {
     const t0 = performance.now()
-    // Capture the heard-audio offset BEFORE stopPlayback clears the PCM origin.
-    // Played-audio reconciliation depends on this boundary; the old order always
-    // sent undefined even when audio had been playing.
-    const ctxBeforeStop = audioCtxRef.current
-    const pcmOriginBeforeStop = pcmPlayerRef.current?.originTime() ?? null
-    const playbackOffsetMs =
-      ctxBeforeStop && pcmOriginBeforeStop != null
-        ? Math.max(0, Math.round((ctxBeforeStop.currentTime - pcmOriginBeforeStop) * 1000))
-        : undefined
+    const player = pcmPlayerRef.current
+    const rendered = player ? Math.max(0, Math.round(player.playedSeconds() * 1000)) : undefined
     setPresence("interrupted")
     agentSpeakingRef.current = false
-    // Report the cut position before the flush resets the player's count.
-    sendPlaybackProgress("barge_in", { interrupted: true })
+    // Use the per-reply confirmation when available, not elapsed context time.
+    const reports = sendPlaybackProgress("barge_in", { interrupted: true })
+    const playbackOffsetMs = reports?.at(-1)?.played_ms ?? rendered
     stopPlayback()
     abortRef.current?.abort()
     abortRef.current = null
@@ -1720,9 +1705,21 @@ export function useVoiceDuplexSession(options: Options) {
       // No audio recording, telemetry upload or session behavior is activated
       // unless a test explicitly supplies the factory.
       acousticAcceptancePlayerOptionsRef.current = optsRef.current.acousticAcceptanceFactory?.(ctx) ?? {}
+      // Start the independent mic module during permission, rather than paying
+      // its load after the socket opens.
+      void loadVoiceWorklet(ctx, MIC_WORKLET_MODULE)
       startupPlayer = ownVoiceStartupResource(createVoicePcmPlayer(ctx, {
-        onActiveChange: handlePcmActiveChange,
         ...acousticAcceptancePlayerOptionsRef.current,
+        onActiveChange: (active) => {
+          if (!ownsOutput()) return
+          handlePcmActiveChange(active)
+          acousticAcceptancePlayerOptionsRef.current.onActiveChange?.(active)
+        },
+        onStarted: (at) => {
+          if (!ownsOutput() || pcmPlayerRef.current?.kind !== "worklet") return
+          handleConfirmedPcmStart(ctx, at)
+          acousticAcceptancePlayerOptionsRef.current.onStarted?.(at)
+        },
       }), (player) => player.dispose())
       pendingPcmStartupRef.current?.abandon()
       pendingPcmStartupRef.current = startupPlayer
@@ -2094,6 +2091,8 @@ export function useVoiceDuplexSession(options: Options) {
           // provider frame must not create overlapping speech.
           if (audioFallbackTriggeredRef.current) return
           if (isInterruptedReplyAudio(msg.reply_id)) return
+          const pcmRate = normalizeVoicePcmRate(msg.sample_rate)
+          if (pcmRate === null) return
           const replyId = typeof msg.reply_id === "number" && Number.isSafeInteger(msg.reply_id) && msg.reply_id >= 0 ? msg.reply_id : undefined
           if (strictAudioGenerationRef.current) {
             if (generationFaultRef.current || replyId === undefined || replyId < highestAudioReplyRef.current) return
@@ -2123,10 +2122,10 @@ export function useVoiceDuplexSession(options: Options) {
             playbackTrackerRef.current.noteReceived(
               msg.reply_id,
               pcm.length,
-              Number(msg.sample_rate) || 16000,
+              pcmRate,
             )
           }
-          enqueuePcm(pcm, Number(msg.sample_rate) || 16000, strictAudioGenerationRef.current ? replyId : undefined)
+          enqueuePcm(pcm, pcmRate, strictAudioGenerationRef.current ? replyId : undefined)
         }
       }
 
@@ -2171,6 +2170,7 @@ export function useVoiceDuplexSession(options: Options) {
         }
       }
 
+      const ownsMicSocket = () => ownsOutput() && wsRef.current === ws
       const mic = await createVoiceMicCapture({
         ctx,
         stream,
@@ -2178,15 +2178,15 @@ export function useVoiceDuplexSession(options: Options) {
         prerollEnabled,
         silentTapV2: phase2FlagsRef.current.silentTapV2,
         onPcm: (pcm) => {
-          if (micMutedRef.current) return
-          if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return
+          if (!ownsMicSocket() || micMutedRef.current || ws.readyState !== WebSocket.OPEN) return
           try {
-            wsRef.current.send(encodePipecatAudioMessage(pcm, 16000, 1))
+            ws.send(encodePipecatAudioMessage(pcm, 16000, 1))
           } catch {
             /* ignore */
           }
         },
         onLevels: (snapshot) => {
+          if (!ownsMicSocket()) return
           setMicLevels(snapshot)
           if (phase2FlagsRef.current.echoTestMode && agentSpeakingRef.current) {
             echoLeakRef.current.observe(snapshot.rms)
@@ -2198,7 +2198,7 @@ export function useVoiceDuplexSession(options: Options) {
         // a genuine interruption. Manual UI bargeIn() remains available.
         agentSpeaking: () => agentSpeakingRef.current,
       })
-      if (!isCurrentStartup() || audioCtxRef.current !== ctx) {
+      if (!ownsMicSocket()) {
         mic.dispose()
         stream.getTracks().forEach((t) => t.stop())
         if (streamRef.current === stream) streamRef.current = null
@@ -2222,7 +2222,7 @@ export function useVoiceDuplexSession(options: Options) {
       startupPlayer?.abandon()
       if (pendingPcmStartupRef.current === startupPlayer) pendingPcmStartupRef.current = null
     }
-  }, [applyMicMuted, armAudioReplyWatchdog, bargeIn, cancelReconnect, clearAudioReplyWatchdog, enqueuePcm, handlePcmActiveChange, handlePipecatSocketFailure, sendPlaybackProgress, setupVoiceMicrophone, startMicTelemetry, stopPcmPlayback, stopPlaybackReportTimer, teardownMic])
+  }, [applyMicMuted, armAudioReplyWatchdog, bargeIn, cancelReconnect, clearAudioReplyWatchdog, enqueuePcm, handleConfirmedPcmStart, handlePcmActiveChange, handlePipecatSocketFailure, sendPlaybackProgress, setupVoiceMicrophone, startMicTelemetry, stopPcmPlayback, stopPlaybackReportTimer, teardownMic])
 
   // Assigned after definition so handlePipecatSocketFailure can re-enter these
   // without a circular useCallback dependency.

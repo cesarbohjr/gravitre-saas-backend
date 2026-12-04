@@ -2,11 +2,15 @@
 export function createPlaybackGenerationFence() {
   let highest = -1
   let cancelled = -1
+  const allows = (replyId?: number) =>
+    replyId === undefined
+      ? highest < 0 && cancelled < 0
+      : Number.isSafeInteger(replyId) && replyId >= 0 && replyId >= highest && replyId > cancelled
   return {
+    allows,
     accept(replyId?: number) {
-      if (replyId === undefined) return highest < 0 && cancelled < 0
-      if (!Number.isSafeInteger(replyId) || replyId < 0 || replyId < highest || replyId <= cancelled) return false
-      highest = replyId
+      if (!allows(replyId)) return false
+      if (replyId !== undefined) highest = replyId
       return true
     },
     flush() {
