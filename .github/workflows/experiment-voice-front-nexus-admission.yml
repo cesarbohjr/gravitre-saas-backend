@@ -1,0 +1,61 @@
+name: Voice Front projection and Nexus eligibility
+on:
+  push:
+    branches: [experiment/voice-front-nexus-admission-20261204]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 08f7b164d51ba41b02a895a0cf90a21d62a0b27b
+jobs:
+  joined-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact source and run locked tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "96a9c516b774b900d40bb47f3da736a04322f2ed"
+          bash scripts/acceptance/run.sh core "$TESTED_SHA" "$RUNNER_TEMP/voice-nexus"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Render original Core DTO and lock evidence
+        run: |
+          set -euo pipefail
+          git checkout --detach "$TESTED_SHA"
+          evidence="$RUNNER_TEMP/voice-nexus"
+          export GRAVITRE_VOICE_FRONT_EVIDENCE="$evidence/voice-front-dto.json"
+          export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$TESTED_SHA"
+          sha256sum "$GRAVITRE_VOICE_FRONT_EVIDENCE" | cut -d ' ' -f1 > "$evidence/voice-front-dto.sha256"
+          cd apps/web
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit="$evidence/front.xml" __tests__/gravitre/voice-core-business-outcome-proof.test.tsx
+          python3 - <<'PY'
+          import os, json, pathlib, xml.etree.ElementTree as ET
+          p = pathlib.Path(os.environ["GRAVITRE_VOICE_FRONT_EVIDENCE"]).parent
+          r = json.loads((p/"report.json").read_text())
+          i = json.loads((p/"voice-front-dto.json").read_text())
+          assert r["source_sha"] == i["sourceSha"] == os.environ["TESTED_SHA"] and r["passed"] is True
+          assert i["nexusAdmission"] == "rejected_no_governed_measurement"
+          for stem, expected in (("joined-web-and-nexus",14),("outcome-projection",25),("voice-nexus-admission",1),("front",1)):
+              cases = list(ET.parse(p/(stem+".xml")).getroot().iter("testcase"))
+              assert len(cases) == len({(c.get("classname"),c.get("name")) for c in cases}) == expected
+              assert all(c.find(k) is None for c in cases for k in ("error","failure","skipped"))
+              if stem == "voice-nexus-admission":
+                  assert cases[0].attrib["name"].endswith("[voice_session]")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-front-nexus-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/voice-nexus/
+          retention-days: 14
+          if-no-files-found: warn
