@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: a70d007d2f0254140966725bb74fb72693179773
+  TESTED_SHA: 93af6de8c58baa00a81a36d48393c4f764f5ff43
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "d88e0f93716b077a653468f6772705f9ecc690fb"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "41f144a49fb22019cc6bf558d916f2e37c81b50d"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -129,6 +129,7 @@ jobs:
           PYRECEIPT
           test -s "$evidence/joined-render-markers.json"
           (cd "$evidence" && sha256sum joined-render-markers.json > joined-render-markers.sha256)
+          (cd backend && env -u GRAVITRE_VOICE_FRONT_EVIDENCE python -m pytest -q -p tests.offline_network tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_pcm_session --junitxml="$evidence/voice-signed-pcm.xml")
           sha256sum "$GRAVITRE_VOICE_FRONT_EVIDENCE" | cut -d " " -f1 > "$evidence/voice-front-dto.sha256"
           (cd apps/web && pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit="$evidence/front.xml" __tests__/gravitre/voice-core-business-outcome-proof.test.tsx)
           python - <<'PY'
@@ -136,10 +137,11 @@ jobs:
           p = pathlib.Path(os.environ["GRAVITRE_VOICE_FRONT_EVIDENCE"])
           d = json.loads(p.read_text())
           assert d["sourceSha"] == os.environ["TESTED_SHA"] and d["voiceIngress"] == "chromium_pcm"
+          assert d["voiceAuth"] == {"route": "pipecat_voice_ws", "acceptedSessions": 1, "deniedBeforePipeline": ["missing_token", "invalid_token", "expired_token", "wrong_org"], "membership": "disposable_postgresql"}
           assert d["nexusAdmission"] == "rejected_no_governed_measurement"
           assert d["nexusAdmissionMigration"] == "20261204104000_nexus_preserve_core_objective_and_retention_order.sql"
           assert d["nexusCoreDecisionLinked"] is False and d["nexusLearningEligible"] is False
-          for f, label in (("core.xml","voice_chromium_session"),("front.xml","same actual run")):
+          for f, label in (("core.xml","voice_chromium_session"),("voice-signed-pcm.xml","voice_pcm_session"),("front.xml","same actual run")):
               rows=list(ET.parse(p.with_name(f)).getroot().iter("testcase"))
               assert len(rows)==1 and label in rows[0].attrib["name"]
               assert all(rows[0].find(k) is None for k in ("failure","error","skipped"))
@@ -156,7 +158,7 @@ jobs:
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_offline_voice_play_boundary.py --junitxml="$evidence/voice-final-boundary.xml")
           (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/front-receipts.xml" __tests__/gravitre/run-approval-receipt.test.ts __tests__/gravitre/run-compensation-context.test.ts __tests__/gravitre/run-governed-actions.test.ts)
           cd "$evidence"
-          sha256sum source-and-tree.txt core.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml play-restart.xml voice-final-boundary.xml > evidence.sha256
+          sha256sum source-and-tree.txt core.xml voice-signed-pcm.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json governed-play-dto.json shared-handoff.xml voice-play-offer.xml play-restart.xml voice-final-boundary.xml > evidence.sha256
           python - <<'PYJOINED'
           import json, os, xml.etree.ElementTree as E
           from pathlib import Path
@@ -171,7 +173,7 @@ jobs:
           }
           assert proof["pending"]["id"] == proof["completed"]["id"]
           assert proof["completed"]["status"] == "completed"
-          for filename, expected in (("nexus.xml",22),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21),("play-restart.xml",14),("voice-final-boundary.xml",13)):
+          for filename, expected in (("nexus.xml",22),("front-receipts.xml",11),("shared-handoff.xml",12),("voice-play-offer.xml",21),("play-restart.xml",14),("voice-final-boundary.xml",19)):
               rows = list(E.parse(filename).iter("testcase"))
               assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == expected
               assert all(r.find(k) is None for r in rows for k in ("skipped","failure","error"))
