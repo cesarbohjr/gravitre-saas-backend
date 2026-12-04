@@ -194,8 +194,13 @@ describe("duplex hook duck handling", () => {
       src.indexOf("if (msg.reconcile_played_audio !== true) return"),
     )
     expect(interrupt).toContain("endOverlapDuck()")
-    const audio = src.slice(src.indexOf('if (kind === "audio" && typeof msg.pcm16_b64 === "string")'))
-    expect(audio.slice(0, 800)).toContain("overlapDuckRef.current.audio(msg.reply_id)")
-    expect(src).toMatch(/interruptedReplyIdRef\.current = null\n\s*overlapDuckRef\.current = createOverlapDuckState\(\)/)
+    const audio = src.slice(
+      src.indexOf('if (kind === "audio" && typeof msg.pcm16_b64 === "string")'),
+      src.indexOf("const pcm = pcmDecoderRef.current.decode"),
+    )
+    expect(audio).toContain("overlapDuckRef.current.audio(msg.reply_id)")
+    const newSession = src.slice(src.indexOf("// Reply ids restart with every server session."), src.indexOf("playbackTrackerRef.current = createPlaybackProgressTracker()"))
+    expect(newSession).toContain("interruptedReplyIdRef.current = null")
+    expect(newSession).toContain("overlapDuckRef.current = createOverlapDuckState()")
   })
 })

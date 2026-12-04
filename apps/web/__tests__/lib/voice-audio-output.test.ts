@@ -28,7 +28,7 @@ describe("voice duplex audible output contract", () => {
 
   it("retries queued PCM after an explicit sound-unlock gesture", () => {
     expect(hook).toMatch(/const queuedPcm = pcmBlockedQueueRef\.current\.splice\(0\)/)
-    expect(hook).toMatch(/enqueuePcm\(chunk\.pcm, chunk\.sampleRate\)/)
+    expect(hook).toMatch(/enqueuePcm\(chunk\.pcm, chunk\.sampleRate, chunk\.replyId\)/)
   })
 
   it("does not close the shared output context when a voice session ends", () => {
@@ -199,31 +199,30 @@ describe("voice live turn completion lifecycle", () => {
   it("schedules streamed PCM through the jitter buffer, not a 10 ms lead", () => {
     // Playback goes through the player (AudioWorklet queue, or the
     // buffer-source fallback), both of which use the jitter lead policy.
-    expect(hook).toMatch(/player\.enqueue\(pcm, sampleRate \|\| 16000\)/)
     expect(player).toMatch(/schedulePcmStart\(/)
     expect(dsp).toMatch(/initialLeadS \?\? 0\.12/)
     // Only streamed PCM uses this jitter policy. Complete decoded MP3 phrases
     // have a separate sample clock and must not trigger the PCM assertion.
     const pcmPath = hook.slice(hook.indexOf("const enqueuePcm ="), hook.indexOf("const clearStandbyAudio ="))
-    expect(pcmPath).toContain("player.enqueue(pcm, sampleRate || 16000)")
+    expect(pcmPath).toContain("player.enqueue(pcm, sampleRate || 16000, replyId)")
     expect(pcmPath).not.toMatch(/Math\.max\(ctx\.currentTime \+ 0\.01/)
   })
 
   it("drops queued reply audio when the server reports a barge-in", () => {
-    const handler = hook.slice(hook.indexOf('kind === "speech.interrupted"'))
-    expect(handler.slice(0, 1200)).toMatch(/stopPcmPlayback\(\)/)
+    const handler = hook.slice(hook.indexOf('if (kind === "speech.interrupted") {'), hook.indexOf('if (kind === "audio"'))
+    expect(handler).toMatch(/stopPcmPlayback\(\)/)
   })
 
   it("never replays or resumes a reply the user interrupted", () => {
-    const handler = hook.slice(hook.indexOf('kind === "speech.interrupted"'))
+    const handler = hook.slice(hook.indexOf('if (kind === "speech.interrupted") {'), hook.indexOf('if (kind === "audio"'))
     // The no-audio fallback would otherwise speak the whole reply again.
-    expect(handler.slice(0, 600)).toMatch(/clearAudioReplyWatchdog\(\)/)
+    expect(handler).toMatch(/clearAudioReplyWatchdog\(\)/)
     // Frames are dropped by the interrupted reply's id; the time window is
     // only a fallback for servers that send no id.
-    expect(handler.slice(0, 1100)).toMatch(/interruptedReplyIdRef\.current = Math\.max\(/)
-    expect(handler.slice(0, 1100)).toMatch(/dropAudioUntilRef\.current = performance\.now\(\) \+ INTERRUPTED_AUDIO_DROP_MS/)
-    const audio = hook.slice(hook.indexOf('kind === "audio"'))
-    expect(audio.slice(0, 400)).toMatch(/if \(isInterruptedReplyAudio\(msg\.reply_id\)\) return/)
+    expect(handler).toMatch(/interruptedReplyIdRef\.current = Math\.max\(/)
+    expect(handler).toMatch(/dropAudioUntilRef\.current = performance\.now\(\) \+ INTERRUPTED_AUDIO_DROP_MS/)
+    const audio = hook.slice(hook.indexOf('if (kind === "audio"'), hook.indexOf("const pcm = pcmDecoderRef.current.decode"))
+    expect(audio).toMatch(/if \(isInterruptedReplyAudio\(msg\.reply_id\)\) return/)
     expect(hook).toMatch(/return cut !== null && replyId <= cut/)
     // A reconnect starts a new server session whose reply ids restart.
     expect(hook).toMatch(/Reply ids restart with every server session\.\n\s+interruptedReplyIdRef\.current = null/)

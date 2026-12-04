@@ -14,6 +14,9 @@ from app.services.learning_strategy_keys import (
     parse_segment_key,
 )
 from app.services.model_router import ModelRouter
+from app.services.nexus_scoped_llm_reader import LLMReadScope, read_scoped_llm_choice
+from app.services.planner_decision_handoff import PlannerDecision, issue_planner_decision
+from app.workflows.repository import get_supabase_client
 from app.services.strategy_performance_ledger import get_strategy_performance_ledger, PROVIDER_STRATEGY_KEYS
 from app.services.domain_routing_policy import apply_model_selection_policy
 
@@ -110,6 +113,45 @@ class ModelSelector:
             fallback_segment_key=fallback_segment_key,
         )
         return apply_model_selection_policy(selection, classification)
+
+    async def select_scoped_llm(
+        self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
+    ) -> dict[str, Any]:
+        """Dark LLM-tier candidate. No deployed router constructs this scope."""
+        selection, _ = await self.select_scoped_llm_with_decision(org_id, classification, scope)
+        return selection
+
+    async def select_scoped_llm_with_decision(
+        self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
+    ) -> tuple[dict[str, Any], PlannerDecision | None]:
+        """Return the actual selection and its internal lineage, when eligible."""
+        task = str(classification.get("intent") or "question_answering")
+        segment = parse_segment_key(classification)
+        selection = self._llm_selection(task, classification)
+        if task != "objective_review" or classification.get("risk_level") != "low":
+            return apply_model_selection_policy(selection, classification), None
+        try:
+            client = get_supabase_client(self.settings)
+        except Exception:
+            return apply_model_selection_policy(selection, classification), None
+        default = f"llm:{selection['llm_tier']}"
+        choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
+                                              segment_key=segment, default_key=default)
+        selection["segment_key"] = segment
+        baseline = apply_model_selection_policy(selection, classification)
+        if choice == default:
+            return baseline, None
+        tier = choice.split(":", 1)[1]
+        candidate = apply_model_selection_policy({**selection, "llm_tier": tier}, classification)
+        if candidate["llm_tier"] != tier:
+            return baseline, None  # Domain policy veto must not mint a learned decision.
+        concrete = self._router.resolve_scoped_llm_tier(tier)
+        if not concrete or concrete == baseline.get("llm_model"):
+            # Changing only the tier label cannot justify attribution or learning.
+            return baseline, None
+        candidate["llm_model"] = concrete
+        candidate["reason"] = "Exact-scope preference changed the concrete model for objective review"
+        return candidate, issue_planner_decision(org_id, scope, segment, choice, concrete)
 
     async def _list_deployed_ml_models(self, org_id: str) -> list[str]:
         # One read of the org's deployed/ready models for the whole catalog; it

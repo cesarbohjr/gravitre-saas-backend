@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from typing import Any
 
@@ -81,25 +82,38 @@ def map_recommendation_to_branch(
     return str(recommendation or (opts[0] if opts else "default"))
 
 
+def _confidence_number(raw: Any, *, max_value: float) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) and 0 <= value <= max_value else None
+
+
+def _source_confidence(source_output: dict[str, Any] | None) -> float | None:
+    if not isinstance(source_output, dict):
+        return None
+    raw = source_output.get("confidence")
+    nested = source_output.get("source_output")
+    if raw is None and isinstance(nested, dict):
+        raw = nested.get("confidence")
+    value = _confidence_number(raw, max_value=100)
+    if value is not None and value > 1:
+        return value / 100
+    return value
+
+
 def should_escalate_to_council(
     source_output: dict[str, Any] | None,
     *,
-    threshold: float,
+    threshold: float | str,
 ) -> bool:
-    if not source_output:
-        return True
-    confidence = source_output.get("confidence")
-    if confidence is None and isinstance(source_output.get("source_output"), dict):
-        confidence = source_output["source_output"].get("confidence")
-    if confidence is None:
-        return True
-    try:
-        value = float(confidence)
-    except (TypeError, ValueError):
-        return True
-    if value > 1.0:
-        value = value / 100.0
-    return value < threshold
+    confidence = _source_confidence(source_output)
+    gate = _confidence_number(threshold, max_value=1)
+    # Missing or malformed confidence is uncertain, never a fast-path pass.
+    return confidence is None or gate is None or confidence < gate
 
 
 def load_council_agents(client: Any, org_id: str, agent_ids: list[str]) -> list[dict[str, Any]]:
@@ -171,7 +185,7 @@ async def execute_council_step(
 
     options = list(merged.get("options") or ["enroll", "nurture"])
     output_paths = merged.get("output_paths") or merged.get("outputPaths") or {}
-    threshold = float(merged.get("confidence_threshold") or merged.get("confidenceThreshold") or DEFAULT_CONFIDENCE_THRESHOLD)
+    threshold = merged.get("confidence_threshold") or merged.get("confidenceThreshold") or DEFAULT_CONFIDENCE_THRESHOLD
     default_branch = str(merged.get("default_branch") or merged.get("defaultBranch") or options[0])
 
     source_output = _source_step_output(merged, step_outputs)
@@ -180,20 +194,15 @@ async def execute_council_step(
     if not escalated:
         branch = default_branch
         if source_output:
-            rec = source_output.get("summary") or (source_output.get("source_output") or {}).get("summary")
+            nested = source_output.get("source_output")
+            rec = source_output.get("summary") or (nested.get("summary") if isinstance(nested, dict) else None)
             if rec and str(rec).lower() in {str(o).lower() for o in options}:
                 branch = map_recommendation_to_branch(str(rec), output_paths, options)
         return {
             "branch": branch,
             "escalated": False,
             "final_recommendation": branch,
-            "final_confidence": float(
-                source_output.get("confidence")
-                or (source_output.get("source_output") or {}).get("confidence")
-                or 1.0
-            )
-            if source_output
-            else 1.0,
+            "final_confidence": _source_confidence(source_output),
             "council_session_id": None,
         }
 

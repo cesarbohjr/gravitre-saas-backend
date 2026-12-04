@@ -98,6 +98,7 @@ async def test_ledger_v3_falls_back_to_v2_when_cluster_under_gated():
             "strategy_key": "llm:standard",
             "decided_samples": MIN_SAMPLES_FOR_PREFERENCE,
             "win_rate": 0.55,
+            "ucb_score": 0.7,
         },
         {
             "strategy_key": "llm:fast",
@@ -169,20 +170,19 @@ async def test_resolve_query_cluster_exact_match():
 async def test_enrich_classification_with_query_cluster():
     from app.services.knowledge_intelligence_service import enrich_classification_with_query_cluster
 
-    classification = {"intent": "question_answering", "department": "sales"}
+    classification = {
+        "intent": "question_answering", "department": "sales",
+        "query_cluster_id": "uuid-9", "query_cluster_label": "Pricing",
+        "cluster_match_method": "embedding", "cluster_match_distance": 0.2,
+    }
     with patch(
         "app.services.knowledge_intelligence_service.resolve_query_cluster_for_bandit",
-        AsyncMock(
-            return_value={
-                "query_cluster_id": "uuid-9",
-                "query_cluster_label": "Pricing",
-            }
-        ),
-    ):
+        AsyncMock(side_effect=AssertionError("unproven history must not be read by routing")),
+    ) as resolve:
         enriched = await enrich_classification_with_query_cluster(
-            classification,
-            "org-1",
-            "What is our pricing?",
+            classification, "org-1", "What is our pricing?",
         )
-    assert enriched["query_cluster_id"] == "uuid-9"
-    assert parse_segment_key(enriched) == "cluster:uuid-9:sales:question_answering"
+    resolve.assert_not_called()
+    assert enriched == {"intent": "question_answering", "department": "sales"}
+    assert parse_segment_key(enriched) == "sales:question_answering"
+    assert classification["query_cluster_id"] == "uuid-9"

@@ -9,6 +9,8 @@ from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.workflows.repository import get_supabase_client
 
+from app.services.nexus_outcome_provenance import MEASURED_EVENTS, verified_business_outcome
+
 logger = get_logger(__name__)
 
 SIGNAL_WEIGHTS: dict[str, float] = {
@@ -36,8 +38,8 @@ OUTCOME_EVENT_SIGNAL_MAP: dict[str, tuple[str, str]] = {
     "workflow_failed": ("workflow_failed", "negative"),
     "business_metric_improved": ("explicit_helpful", "positive"),
     "business_metric_declined": ("explicit_not_helpful", "negative"),
-    "prediction_validated": ("explicit_helpful", "positive"),
-    "prediction_missed": ("explicit_not_helpful", "negative"),
+    "crm_won": ("crm_won", "positive"),
+    "crm_lost": ("crm_lost", "negative"),
 }
 
 
@@ -112,8 +114,29 @@ class LearningSignalAggregator:
         if not mapped:
             return
         signal_type, polarity = mapped
+        if event in MEASURED_EVENTS:
+            try:
+                if not verified_business_outcome(self._client(), str(payload.get('org_id') or ''), payload):
+                    return
+            except Exception:
+                return
         meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         strategy_key = meta.get("strategy_key") or payload.get("strategy_key")
+        if event in MEASURED_EVENTS and strategy_key:
+            from app.services.nexus_outcome_provenance import business_evidence_key
+
+            source_key = business_evidence_key(payload)
+            if not source_key:
+                return
+            # Never fall back to the nontransactional legacy weight updater.
+            try:
+                self._client().rpc("nexus_apply_verified_strategy", {
+                    "p_org": str(payload["org_id"]), "p_segment": str(payload.get("department") or "default"),
+                    "p_strategy": str(strategy_key), "p_source": source_key, "p_polarity": polarity,
+                }).execute()
+            except Exception as exc:
+                logger.warning("nexus_verified_strategy_apply_failed error=%s", type(exc).__name__)
+            return
         await self.ingest(
             org_id=str(payload.get("org_id") or ""),
             signal_type=signal_type,
@@ -124,7 +147,7 @@ class LearningSignalAggregator:
             entity_type=payload.get("entity_type"),
             entity_id=str(payload.get("entity_id") or payload.get("recommendation_id") or ""),
             confidence_delta=None,
-            metadata={"outcome_event": event, **meta},
+            metadata={**meta, "outcome_event": event},
         )
 
     async def ingest_feedback(
@@ -169,12 +192,15 @@ class LearningSignalAggregator:
                 metadata=feedback_data,
             )
         elif feedback_type == "action_outcome":
-            success = feedback_data.get("success") is True
+            success = feedback_data.get("success")
+            if success is not True and success is not False:
+                return
+            # Execution telemetry is distinct from verified business impact.
             await self.ingest(
                 org_id,
                 "workflow_executed" if success else "workflow_failed",
-                "positive" if success else "negative",
-                metadata=feedback_data,
+                "neutral",
+                metadata={**feedback_data, "evidence_kind": "execution_observation"},
             )
 
     async def load_summary(self, org_id: str, *, since_days: int = 30) -> dict[str, Any]:

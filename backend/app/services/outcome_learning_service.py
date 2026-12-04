@@ -11,6 +11,8 @@ from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.workflows.repository import get_supabase_client
 
+from app.services.nexus_outcome_provenance import verified_business_outcome, verified_prediction_outcome
+
 logger = get_logger(__name__)
 
 MIN_OUTCOMES = 5
@@ -427,6 +429,23 @@ class OutcomeLearningService:
             logger.debug("outcome_learning_fetch_skipped org_id=%s error=%s", org_id, exc)
             return []
 
+    def _eligible_business_rows(self, org_id: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        try:
+            client = self._client()
+        except Exception:
+            return []
+        eligible = []
+        seen = set()
+        for row in rows:
+            if not verified_business_outcome(client, org_id, row):
+                continue
+            meta = row['metadata']
+            key = meta.get('verified_result_id') or meta.get('source_play_result_id') or meta.get('crm_outcome_id')
+            if key not in seen:
+                eligible.append(row)
+                seen.add(key)
+        return eligible
+
     async def calculate_outcome_score(
         self,
         org_id: str,
@@ -435,6 +454,7 @@ class OutcomeLearningService:
         since_days: int = 30,
     ) -> dict[str, Any]:
         rows = await self._fetch_events(org_id, entity_type=entity_type, entity_id=entity_id, since_days=since_days)
+        rows = self._eligible_business_rows(org_id, rows)
         if len(rows) < MIN_OUTCOMES:
             return {
                 "status": "insufficient_data",
@@ -455,13 +475,23 @@ class OutcomeLearningService:
 
     async def get_model_outcome_score(self, org_id: str, model_name: str) -> dict[str, Any]:
         rows = await self._fetch_events(org_id)
-        model_rows = [r for r in rows if str(r.get("model_name") or "") == model_name]
+        # Forecast accuracy is a separate population from business outcomes.
+        try:
+            client = self._client()
+        except Exception:
+            client = None
+        unique = {}
+        for row in rows:
+            if str(row.get("model_name") or "") == model_name and verified_prediction_outcome(client, org_id, row):
+                unique.setdefault(row["prediction_id"], row)
+        model_rows = list(unique.values())
         if len(model_rows) < MIN_OUTCOMES:
             return {"status": "insufficient_data", "min_required": MIN_OUTCOMES, "model_name": model_name}
         positive = sum(1 for row in model_rows if row.get("outcome_event") in POSITIVE_EVENTS)
         return {
             "status": "ok",
             "model_name": model_name,
+            "evidence_kind": "execution_forecast_accuracy",
             "score": round(positive / len(model_rows), 4),
             "events_count": len(model_rows),
         }
@@ -499,7 +529,7 @@ class OutcomeLearningService:
 
     async def get_department_outcome_summary(self, org_id: str, department: str) -> dict[str, Any]:
         rows = await self._fetch_events(org_id)
-        dept_rows = [r for r in rows if str(r.get("department") or "").lower() == department.lower()]
+        dept_rows = self._eligible_business_rows(org_id, [r for r in rows if str(r.get("department") or "").lower() == department.lower()])
         if len(dept_rows) < MIN_OUTCOMES:
             return {"status": "insufficient_data", "department": department, "min_required": MIN_OUTCOMES}
         positive = sum(1 for row in dept_rows if row.get("outcome_event") in POSITIVE_EVENTS)
@@ -513,7 +543,7 @@ class OutcomeLearningService:
     async def get_training_signal_candidates(self, org_id: str) -> list[dict[str, Any]]:
         rows = await self._fetch_events(org_id)
         candidates: list[dict[str, Any]] = []
-        for row in rows:
+        for row in self._eligible_business_rows(org_id, rows):
             if not row.get("measured_at"):
                 continue
             before = row.get("before_value")

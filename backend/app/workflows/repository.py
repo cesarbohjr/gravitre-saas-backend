@@ -27,6 +27,7 @@ from app.workflows.constants import (
     AUDIT_ACTION_EXECUTE_STEP_COMPLETED,
     AUDIT_ACTION_EXECUTE_STEP_FAILED,
     RESOURCE_TYPE_WORKFLOW_RUN,
+    RUN_TYPE_EXECUTE,
 )
 from app.workflows.schema import compute_run_hash, validate_definition, validate_parameters
 from app.core.safe_dict import safe_normalize_stored_dict
@@ -38,6 +39,37 @@ def get_supabase_client(settings: Settings) -> Client:
     from app.core.db import shared_service_client
 
     return shared_service_client(settings, create_client)
+
+
+def read_observed_completed_steps(
+    client: Any, org_id: str, *, since: str, limit: int,
+) -> list[dict[str, Any]]:
+    """Bound completed steps to same-tenant canonical executions before sampling."""
+    if not org_id:
+        return []
+    result = (
+        client.table("workflow_steps")
+        .select("org_id, run_id, step_id, step_name, step_type, status, started_at, completed_at, "
+                "run:workflow_runs!inner(id,org_id,run_type)")
+        .eq("org_id", org_id)
+        .eq("run.org_id", org_id)
+        .eq("run.run_type", RUN_TYPE_EXECUTE)
+        .gte("created_at", since)
+        .eq("status", "completed")
+        .limit(limit)
+        .execute()
+    )
+    rows = []
+    for row in result.data or []:
+        parent = row.get("run") if isinstance(row, dict) else None
+        if (
+            isinstance(parent, dict) and row.get("run_id")
+            and parent.get("id") == row["run_id"]
+            and row.get("org_id") == parent.get("org_id") == org_id
+            and parent.get("run_type") == RUN_TYPE_EXECUTE
+        ):
+            rows.append(row)
+    return rows
 
 
 def get_workflow_def(client: Client, org_id: str, workflow_id: str) -> dict | None:
@@ -343,9 +375,11 @@ def persist_run_outcome(
     client: Client, run_id: str, *, org_id: str, status: str,
     parameters: dict[str, Any], completed_at: str, error_message: str | None,
     approval_status: str | None, completion_proven: bool, actor_id: str | None,
+    require_verification_owner: bool = False,
 ) -> dict[str, Any]:
     """Arbitrate proof and terminal state under a tenant-scoped database lock."""
-    data = client.rpc("persist_workflow_run_outcome", {
+    rpc = "persist_owned_write_verification" if require_verification_owner else "persist_workflow_run_outcome"
+    data = client.rpc(rpc, {
         "p_run_id": run_id, "p_org_id": org_id, "p_status": status,
         "p_patch": parameters, "p_completed_at": completed_at,
         "p_error_message": error_message, "p_approval_status": approval_status,
@@ -418,6 +452,7 @@ def create_execute_run(
     trigger_type: str = "manual",
     schedule_id: str | None = None,
     rollback_of_run_id: str | None = None,
+    offline_environment_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required."""
     row: dict[str, Any] = {
@@ -434,6 +469,28 @@ def create_execute_run(
         "environment": environment_name,
         "trigger_type": trigger_type,
     }
+    # New opt-in Play runs pin the environment via the existing run FK.
+    # A deleted environment clears this binding; recovery must not recreate it.
+    if offline_environment_id is not None:
+        from app.services.core_partial_play_outcome import _exact_environment_id
+        from app.services.offline_play_submission import FENCE_KEY
+
+        marker = (parameters or {}).get(FENCE_KEY)
+        if (status != "pending_approval" or approval_status != "pending_approval"
+                or required_approvals < 1 or environment_name != "synthetic"
+                or not isinstance(marker, dict) or marker.get("environment_id") != offline_environment_id
+                or not _exact_environment_id(client, org_id=org_id, name=environment_name,
+                                             pinned_id=offline_environment_id)):
+            raise RuntimeError("offline Play workflow environment is not bound")
+        row["environment_id"] = offline_environment_id
+    elif (parameters or {}).get("play"):
+        from app.services.core_partial_play_outcome import bind_partial_play_run_environment
+
+        environment_id = bind_partial_play_run_environment(
+            client, org_id=org_id, name=environment_name, parameters=parameters,
+        )
+        if environment_id is not None:
+            row["environment_id"] = environment_id
     if schedule_id:
         row["schedule_id"] = schedule_id
     if rollback_of_run_id:

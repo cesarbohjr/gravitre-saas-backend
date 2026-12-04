@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createPcmDiagnostics } from "@/lib/voice-pcm-diagnostics"
-import { createWorkletPcmPlayer } from "@/lib/voice-pcm-player"
+import { PCM_WORKLET_CANDIDATE_LEAD_S, createWorkletPcmPlayer } from "@/lib/voice-pcm-player"
 
 function playerFixture() {
   const port = { onmessage: null as ((e: MessageEvent) => void) | null, postMessage() {} }
@@ -126,12 +126,12 @@ describe("content-free PCM continuity observations", () => {
   it("replaces provisional jitter origin with first measured playback start", () => {
     const { player, emit } = playerFixture()
     player.enqueue(new Int16Array(960), 24000)
-    expect(player.originTime()).toBeCloseTo(0.12)
-    emit({ type: "started", epoch: 0, frame: 7200 })
-    expect(player.originTime()).toBeCloseTo(0.15)
-    // A second start after buffering is not a new reply origin.
+    expect(player.originTime()).toBeCloseTo(PCM_WORKLET_CANDIDATE_LEAD_S)
     emit({ type: "started", epoch: 0, frame: 14400 })
-    expect(player.originTime()).toBeCloseTo(0.15)
+    expect(player.originTime()).toBeCloseTo(0.3)
+    // A second start after buffering is not a new reply origin.
+    emit({ type: "started", epoch: 0, frame: 19200 })
+    expect(player.originTime()).toBeCloseTo(0.3)
     player.flush()
     expect(player.originTime()).toBeNull()
   })

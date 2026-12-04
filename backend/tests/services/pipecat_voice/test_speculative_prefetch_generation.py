@@ -252,3 +252,31 @@ class TestSpeculativeRunCarriesBrainCheckpoints:
 
         assert events == ["ok"]
         assert run.latency_marks == {"intent_gateway": 42}
+
+
+@pytest.mark.asyncio
+async def test_generation_only_never_warms_interims_and_preserves_cancellation():
+    coordinator = SpeculativeGenerationCoordinator()
+    proc = await _processor(min_chars=5, speculative_coordinator=coordinator, interim_cache_warming=False)
+    await proc.process_frame(_interim("what is two plus two"), FrameDirection.DOWNSTREAM)
+    proc._prefetch.assert_not_called()
+    assert proc._task is None
+    with patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=_fake_intelligence(["ok"])):
+        await proc.process_frame(ProposedUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert coordinator.has_pending_run
+        await proc.process_frame(_interim("what is two plus two times three"), FrameDirection.DOWNSTREAM)
+        assert not coordinator.has_pending_run
+    proc._prefetch.assert_not_called()
+    assert proc._task is None
+
+
+@pytest.mark.asyncio
+async def test_generation_only_write_intent_never_warms_or_starts_brain():
+    coordinator = SpeculativeGenerationCoordinator()
+    proc = await _processor(min_chars=5, speculative_coordinator=coordinator, interim_cache_warming=False)
+    with patch("app.operators.agent_intelligence.get_agent_intelligence") as brain:
+        await proc.process_frame(_interim("Send an email to Sarah about the campaign"), FrameDirection.DOWNSTREAM)
+        await proc.process_frame(ProposedUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+    brain.assert_not_called()
+    proc._prefetch.assert_not_called()
+    assert not coordinator.has_pending_run

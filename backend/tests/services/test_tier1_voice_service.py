@@ -156,3 +156,53 @@ def test_conversational_voice_settings_use_natural_baseline():
         "style": 0.0,
         "use_speaker_boost": True,
     }
+
+
+@pytest.mark.parametrize("voice_key,exact_voice_id", [("adam", False), ("EXAVITQu4vr4xnSDxMaL", True)])
+@pytest.mark.parametrize("model", ["eleven_flash_v2_5", "eleven_turbo_v2", "eleven_turbo_v2_5"])
+def test_http_batch_and_stream_request_parity(voice_key, exact_voice_id, model):
+    from app.services import tier1_voice_service as tvs
+
+    settings = _settings(elevenlabs_api_key=" key ")
+    client = MagicMock()
+    client.post.return_value = MagicMock(status_code=200, content=b"ID3audio", headers={"request-id": "fixture"})
+    stream = client.stream.return_value.__enter__.return_value
+    stream.status_code = 200
+    stream.iter_bytes.return_value = [b"ID3", b"", b"audio"]
+    kwargs = dict(text="  " + "x" * 5001 + "  ", voice_key=voice_key, exact_voice_id=exact_voice_id,
+                  model_id=model, expression_tier="deep")
+    with patch.object(tvs, "_get_elevenlabs_http_client", return_value=client):
+        audio, content_type, metadata = tvs.synthesize_speech(settings, **kwargs)
+        chunks = list(tvs.synthesize_speech_stream(settings, output_format="mpeg", **kwargs))
+    batch = client.post.call_args
+    streamed = client.stream.call_args
+    assert streamed.args == ("POST", batch.args[0].replace("?output_format=", "/stream?output_format="))
+    assert batch.kwargs["headers"] == streamed.kwargs["headers"] == {
+        "xi-api-key": "key", "Accept": "audio/mpeg", "Content-Type": "application/json",
+    }
+    assert streamed.kwargs["json"] == {**batch.kwargs["json"], "optimize_streaming_latency": 3}
+    assert batch.kwargs["json"]["text"] == "x" * 5000
+    assert batch.kwargs["json"]["model_id"] == "eleven_flash_v2_5"
+    assert batch.kwargs["json"]["voice_settings"] == tvs.expressive_voice_settings("deep")
+    assert audio == b"ID3audio" and content_type == "audio/mpeg"
+    assert metadata["request_id"] == "fixture" and metadata["model"] == "eleven_flash_v2_5"
+    assert b"".join(chunks) == audio
+    stream.iter_bytes.assert_called_once_with(chunk_size=2048)
+
+
+@pytest.mark.parametrize("settings,kwargs,status", [
+    (_settings(), {"text": "hello"}, 503),
+    (_settings(elevenlabs_api_key="k"), {"text": "  "}, 400),
+    (_settings(elevenlabs_api_key="k"), {"text": "hello", "exact_voice_id": True}, 400),
+])
+def test_http_batch_and_stream_validation_parity(settings, kwargs, status):
+    from app.services import tier1_voice_service as tvs
+
+    with patch.object(tvs, "_get_elevenlabs_http_client") as client:
+        with pytest.raises(VoiceProviderError) as batch:
+            tvs.synthesize_speech(settings, **kwargs)
+        with pytest.raises(VoiceProviderError) as stream:
+            list(tvs.synthesize_speech_stream(settings, **kwargs))
+    assert batch.value.status_code == stream.value.status_code == status
+    assert str(batch.value) == str(stream.value)
+    client.assert_not_called()

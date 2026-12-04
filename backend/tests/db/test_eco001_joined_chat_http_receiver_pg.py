@@ -13,6 +13,7 @@ This is not production, real HubSpot, production CAS/RLS or physical voice proof
 from __future__ import annotations
 
 import json
+import os
 from contextlib import ExitStack
 from dataclasses import replace
 import time
@@ -171,7 +172,9 @@ class SqlConversationState:
         return bool(accepted)
 
 
-@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor"])
+@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor", "voice_readback", "voice_session", "voice_pcm_session", pytest.param(
+    "voice_chromium_session", marks=pytest.mark.skipif(os.getenv("GRAVITRE_PCM_CORE_CHROMIUM") != "1",
+                                                   reason="isolated browser PCM acceptance only"))])
 def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledger(tmp_path, journey):
     settings = Settings(
         app_env="dev", supabase_url="https://test.supabase.co",
@@ -197,6 +200,13 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
         "_approval_queue_id": "eco001-joined-chat-approval",
         "hitl_action_kind": "write",
     }
+    readback_revision = None
+    if journey in {"voice_readback", "voice_session", "voice_pcm_session", "voice_chromium_session"}:
+        from app.services.approval_action_binding import bind_plan_dict
+        old = bind_plan_dict({**approved, "args": {"properties": {"firstname": "Superseded QA"}}})
+        approved = bind_plan_dict(approved)
+        readback_revision = old["approval_action_id"]
+        assert readback_revision != approved["approval_action_id"]
     state = {"pending_task": {
         "type": "connector_action", "status": "awaiting_confirm",
         "params": approved,
@@ -236,6 +246,13 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
             if durable:
                 from tests.master_qa.test_canonical_repository_persistence_pg import _core_effect_tables
                 _core_effect_tables(pg)
+                pg.psql((MIGRATIONS / "20261204093017_owned_write_verification_fence.sql").read_text())
+                # The disposable schema predates production service-role
+                # table grants; the verifier itself runs as service_role.
+                pg.psql("""
+                    GRANT SELECT ON public.workflow_steps, public.workflows, public.workflow_defs TO service_role;
+                    GRANT SELECT, INSERT, UPDATE ON public.runs, public.run_steps TO service_role;
+                """)
                 db = DurableScopedDb(pg)
                 store = SqlConversationState(pg, state)
             keys = []
@@ -386,6 +403,16 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             patch("app.services.notification_preference_service.channel_enabled", return_value=False),
                         ):
                             patch_stack.enter_context(context)
+                    # Middleware imports its own settings/client/membership aliases.
+                    # Route only that client to the disposable SQL fixture; keep
+                    # the real JWT, membership selection, entitlement and cache.
+                    from app.middleware import billing_gate
+                    from tests.e2e.joined_billing_gate import ScopedBillingClient
+                    billing = ScopedBillingClient(pg, ACTOR, ORG_A)
+                    patch_stack.enter_context(patch.object(billing_gate, "get_settings", return_value=settings))
+                    patch_stack.enter_context(patch.object(billing_gate, "get_supabase_client", return_value=billing))
+                    billing_gate.forget_user(ACTOR)
+                    patch_stack.callback(billing_gate.forget_user, ACTOR)
                     http = TestClient(app)
                     def confirm():
                         # Every request must revalidate ownership before provider
@@ -396,7 +423,106 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             json={"confirm": True}, headers={"Authorization": f"Bearer {token}"})
                         assert db.owner_checks >= db.required_owner_checks
                         return response
-                    responses = [confirm()]
+                    if journey in {"voice_pcm_session", "voice_chromium_session"}:
+                        # Prove the stable test client did not merely turn a
+                        # network error into the middleware's permissive path.
+                        billing.set_billing_status("cancelled")
+                        blocked = http.post(f"/api/assistant/conversation/{CONVERSATION}/execute",
+                            json={"confirm": True}, headers={"Authorization": f"Bearer {token}"})
+                        assert blocked.status_code == 402 and blocked.json()["error"] == "plan_required"
+                        assert receiver.writes == 0 and not keys
+                        assert billing.reads == ["organization_members", "org_billing", "organizations"]
+                        billing.set_billing_status("active")
+                        billing_gate.forget_user(ACTOR)
+                        billing.reads.clear()
+                    if journey == "voice_readback":
+                        from app.services.approval_expectation import bind_expected_approval
+                        from app.services.spoken_write_approval import classify_spoken_write_approval
+
+                        # Exercise the production Voice read-back binding at the
+                        # Core boundary, not a browser or acoustic simulation.
+                        for readback in ("", readback_revision):
+                            with bind_expected_approval(readback):
+                                spoken = classify_spoken_write_approval("yes", task_state=state)
+                                assert not spoken.invoke_allowed
+                                refused = confirm()
+                            assert refused.status_code == 200, refused.text
+                            assert refused.json()["success"] is False, refused.json()
+                            assert receiver.writes == 0 and keys == [] and verification_work == []
+                            for table in ("workflow_runs", "runs", "write_invoke_idempotency", "domain_event_outbox"):
+                                assert pg.value(f"SELECT count(*) FROM public.{table}") == "0"
+
+                        with bind_expected_approval(approved["approval_action_id"]):
+                            held = classify_spoken_write_approval("Yes, wait. Hold on.", task_state=state)
+                            assert held.decision == "hold_commit" and not held.invoke_allowed
+                            assert receiver.writes == 0
+                            spoken = classify_spoken_write_approval("yes", task_state=state)
+                            assert spoken.invoke_allowed
+                            responses = [confirm()]
+                    elif journey == "voice_session":
+                        from copy import deepcopy
+                        from app.operators.stream_events import AssistantStreamComplete
+                        from app.services.approval_expectation import expected_approval
+                        from tests.services.pipecat_voice import test_interrupt_intents as voice
+
+                        # The real Voice turn processor produces the revision
+                        # context. Test transport substitutes for speech-to-text;
+                        # the HTTP authority, durable write and readback stay real.
+                        prior_state = deepcopy(state)
+                        prior_state["pending_task"]["params"] = old
+                        current_readback = [prior_state]
+                        responses = []
+
+                        async def invoke_from_turn(**_kwargs):
+                            bound = expected_approval()
+                            assert bound is not None
+                            assert bound.approval_action_id == approved["approval_action_id"]
+                            responses.append(confirm())
+                            yield AssistantStreamComplete(
+                                full_content="Submitted for verification.",
+                                tool_results=[], react_result=None, model="test",
+                            )
+
+                        with patch.multiple(voice, ORG=ORG_A, USER=ACTOR, CONV=CONVERSATION), patch(
+                            "app.services.pipecat_voice.cognitive_llm.load_revision_task_state",
+                            new=AsyncMock(side_effect=lambda *_a, **_kw: current_readback[0]),
+                        ), patch(
+                            "app.services.pipecat_voice.cognitive_llm.confirmation_hold_seconds", return_value=0.0,
+                        ), patch(
+                            "app.services.pipecat_voice.voice_latency_metrics._write",
+                        ):
+                            spoken = voice._Harness(True, conversation_id=CONVERSATION)
+                            spoken._stream = invoke_from_turn
+
+                            async def replay_dialogue():
+                                await spoken.turn("yes")
+                                assert spoken.session.approval_read_back_id == readback_revision
+                                assert not responses and receiver.writes == 0
+                                current_readback[0] = state
+                                await spoken.turn("yes", "yes")
+                                assert spoken.session.approval_read_back_id == approved["approval_action_id"]
+                                assert not responses and receiver.writes == 0
+                                await spoken.turn("yes", "yes", "yes")
+
+                            spoken.run(replay_dialogue)
+                        assert len(responses) == 1
+                    elif journey in {"voice_pcm_session", "voice_chromium_session"}:
+                        from tests.e2e.pcm_governed_core_socket import exercise_pcm_socket
+
+                        prior_state = {"pending_task": {**state["pending_task"], "params": old}}
+                        responses, voice_auth_evidence = exercise_pcm_socket(
+                            settings=settings, org=ORG_A, actor=ACTOR, conversation=CONVERSATION,
+                            old_state=prior_state, current_state=state,
+                            approved_revision=approved["approval_action_id"], invoke_core=confirm,
+                            write_count=lambda: receiver.writes, access_token=token, membership_client=billing,
+                            browser=journey == "voice_chromium_session",
+                        )
+                        # Denied out-of-scope connection and authorized connection
+                        # each read membership before the independent HTTP middleware.
+                        assert billing.reads == ["organization_members", "organization_members",
+                                                  "organization_members", "org_billing", "organizations"]
+                    else:
+                        responses = [confirm()]
                     if journey in {"revoked_before_dispatch", "foreign_actor"}:
                         responses.append(confirm())
                         assert all(response.status_code == 200 for response in responses)
@@ -416,6 +542,17 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "0"
                         assert len(verification_work) == 1
                         run_id = pg.value("SELECT id FROM public.workflow_runs")
+                        if journey in {"voice_session", "voice_pcm_session", "voice_chromium_session"}:
+                            from app.routers import business_outcomes
+
+                            patch_stack.enter_context(patch.object(business_outcomes, "get_supabase_client", return_value=db))
+                            outcome_url = f"/api/business-outcomes/{run_id}"
+                            headers = {"Authorization": f"Bearer {token}"}
+                            before = http.get(outcome_url, headers=headers)
+                            assert before.status_code == 200, before.text
+                            waiting_dto = before.json()["businessOutcome"]
+                            assert waiting_dto["id"] == run_id and waiting_dto["status"] != "completed"
+                            assert (waiting_dto["sections"].get("verification") or {}).get("verified") is not True
                         if journey == "cancel_before_verify":
                             from app.services.execution_outcome import finalize_execution_outcome
                             finalize_execution_outcome(db, org_id=ORG_A, run_id=run_id,
@@ -433,9 +570,21 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.workflow_steps") == "1"
                         assert pg.value("SELECT count(*) FROM public.run_steps") == "1"
                         assert pg.value("SELECT jsonb_array_length(state->'execution_observations') FROM public.qa_chat_state") == "1"
-                        if journey == "durable":
+                        if journey in {"durable", "voice_readback", "voice_session", "voice_pcm_session", "voice_chromium_session"}:
                             assert pg.value("SELECT parameters->'verification'->>'verified' FROM public.workflow_runs") == "true"
                             assert pg.value("SELECT state->'pending_task'->>'lifecycle' FROM public.qa_chat_state") == "COMPLETED"
+                        if journey in {"voice_session", "voice_pcm_session", "voice_chromium_session"}:
+                            after = http.get(outcome_url, headers=headers)
+                            assert after.status_code == 200, after.text
+                            done_dto = after.json()["businessOutcome"]
+                            assert done_dto["id"] == waiting_dto["id"] == run_id
+                            assert done_dto["status"] == "completed"
+                            assert done_dto["sections"]["verification"]["verified"] is True, done_dto["sections"]["verification"]
+                            try:
+                                app.dependency_overrides[get_environment_context] = lambda: "different-environment"
+                                assert http.get(outcome_url, headers=headers).status_code == 404
+                            finally:
+                                app.dependency_overrides[get_environment_context] = lambda: "synthetic"
                         assert pg.value("SELECT environment FROM public.workflow_runs") == "synthetic"
                         # Consume the event actually emitted by the HTTP-origin
                         # run's terminal transaction, not a separately seeded event.
@@ -457,6 +606,50 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             events._handlers.update(saved_handlers)
                         assert pg.value("SELECT count(*) FROM public.qa_chat_consumer_effect") == "1"
                         assert pg.value("SELECT status FROM public.domain_event_outbox") == "delivered"
+                        if journey in {"voice_session", "voice_pcm_session", "voice_chromium_session"}:
+                            from tests.master_qa.nexus_joined_evidence_schema import (
+                                LATEST_NEXUS_JOINED_EVIDENCE_MIGRATION,
+                                install_nexus_joined_evidence_schema,
+                                prove_direct_voice_outcome_cannot_learn,
+                            )
+
+                            pg.psql("""CREATE TABLE public.environments (
+                                id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES public.organizations(id),
+                                name text NOT NULL, is_active boolean NOT NULL DEFAULT true,
+                                UNIQUE(org_id,name)
+                            )""")
+                            env_id = "81c7ae19-ec1b-4a7f-b4d5-857bd2fd1cc4"
+                            pg.psql(f"INSERT INTO public.environments VALUES ('{env_id}','{ORG_A}','synthetic',true)")
+                            for migration_name in (
+                                "20261128150000_run_write_dispatch_commit.sql",
+                                "20261203003051_core_governed_decision_link.sql",
+                                "20261203003900_nexus_exact_scope_state_reader.sql",
+                                "20261203005517_nexus_durable_core_handoff.sql",
+                            ):
+                                pg.psql((MIGRATIONS / migration_name).read_text())
+                            install_nexus_joined_evidence_schema(pg)
+                            prove_direct_voice_outcome_cannot_learn(pg, org_id=ORG_A, environment_id=env_id, run_id=run_id)
+                            from pathlib import Path
+
+                            evidence_path = os.environ.get("GRAVITRE_VOICE_FRONT_EVIDENCE")
+                            if evidence_path:
+                                # These are the two authenticated HTTP responses
+                                # from the same completed synthetic Core run, not
+                                # hand-authored examples or a second run.
+                                Path(evidence_path).write_text(json.dumps({
+                                    "sourceSha": os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"],
+                                    "providerMode": "synthetic",
+                                    "nexusAdmission": "rejected_no_governed_measurement",
+                                    "nexusAdmissionMigration": LATEST_NEXUS_JOINED_EVIDENCE_MIGRATION,
+                                    "nexusCoreDecisionLinked": False,
+                                    "nexusLearningEligible": False,
+                                    "voiceIngress": ({"voice_pcm_session": "pcm_websocket",
+                                                      "voice_chromium_session": "chromium_pcm"}.get(journey, "scripted_text")),
+                                    **({"voiceAuth": voice_auth_evidence}
+                                       if journey in {"voice_pcm_session", "voice_chromium_session"} else {}),
+                                    "pending": waiting_dto,
+                                    "completed": done_dto,
+                                }) + "\n", encoding="utf-8")
                     responses.append(confirm())
                     if durable:
                         assert pg.value("SELECT count(*) FROM public.workflow_runs") == "1"

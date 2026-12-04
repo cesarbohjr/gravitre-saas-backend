@@ -22,7 +22,11 @@ from app.rag.hybrid_rerank import (
     rrf_merge,
 )
 from app.ml.learning_to_rank import get_weight_for_org
-from app.ml.source_reliability import apply_reliability_adjustment, fetch_source_reliability_scores
+from app.ml.source_reliability import (
+    RELIABILITY_WEIGHT,
+    apply_reliability_adjustment,
+    fetch_source_reliability_scores,
+)
 from app.rag.contextual_enrichment import build_document_synopsis
 from app.rag.retrieval import fetch_bm25_corpus, search_chunks
 from app.services.model_router import TaskType, get_model_router
@@ -156,23 +160,32 @@ class RAGService:
             org_id, self.settings
         )
         cached_payload = cache.get_sync("retrieval", *cache_parts)
+        current_weight: float | None = None
         if isinstance(cached_payload, dict) and cached_payload.get("rows") is not None:
-            await cache.record_hit("retrieval")
-            cached_metrics = safe_normalize_stored_dict(cached_payload, key='metrics')
-            cached_metrics["cache_hit"] = True
-            if message_id:
-                asyncio.create_task(
-                    log_pipeline_latency(
-                        self.settings,
-                        org_id=org_id,
-                        stage_name="retrieval",
-                        duration_ms=0,
-                        message_id=message_id,
-                        cache_hit=True,
-                        client=client,
+            cached_metrics = safe_normalize_stored_dict(cached_payload, key="metrics")
+            cached_weight = cached_metrics.get("reliability_weight")
+            if type(cached_weight) in (int, float) and cached_weight != RELIABILITY_WEIGHT:
+                # A cached order is still an inference. Re-check the same
+                # registry, consent and federation gates as a fresh result.
+                current_weight = await get_weight_for_org(org_id, self.settings, client)
+            if cached_weight == RELIABILITY_WEIGHT or (
+                type(cached_weight) in (int, float) and cached_weight == current_weight
+            ):
+                await cache.record_hit("retrieval")
+                cached_metrics["cache_hit"] = True
+                if message_id:
+                    asyncio.create_task(
+                        log_pipeline_latency(
+                            self.settings,
+                            org_id=org_id,
+                            stage_name="retrieval",
+                            duration_ms=0,
+                            message_id=message_id,
+                            cache_hit=True,
+                            client=client,
+                        )
                     )
-                )
-            return list(cached_payload["rows"]), cached_metrics
+                return list(cached_payload["rows"]), cached_metrics
         await cache.record_miss("retrieval")
         department_id = filters.get("department_id")
         resolved_agent_id = filters.get("agent_id")
@@ -298,7 +311,8 @@ class RAGService:
             )
         rerank_ms = int((time.monotonic() - rerank_started) * 1000)
         reliability_scores = await fetch_source_reliability_scores(org_id, client)
-        learned_weight = await get_weight_for_org(org_id, self.settings, client)
+        learned_weight = (await get_weight_for_org(org_id, self.settings, client)
+                          if current_weight is None else current_weight)
         reranked = apply_reliability_adjustment(reranked, reliability_scores, learned_weight)
         retrieval_latency_ms = int((time.monotonic() - retrieval_started) * 1000)
         if message_id:

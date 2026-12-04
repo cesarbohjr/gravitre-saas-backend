@@ -274,3 +274,28 @@ def test_read_5xx_still_retries(tool_ctx: ToolContext) -> None:
 
     result = _invoke_with(tool_ctx, action, flaky)
     assert result.success is True and calls["n"] == 2
+
+
+@pytest.mark.parametrize(("payload", "detail"), [
+    ({"results": [{"id": "42", "email": "team@example.test"},
+                  {"id": "43", "email": "team@example.test"}]}, "matching_records_ambiguous"),
+    ({"results": [{"email": "team@example.test", "owner": {"id": "owner-1"}}]}, "matching_records_ambiguous"),
+    ({"results": [{"id": "42", "properties": {"email": "team@example.test", "hs_object_id": "43"}}]},
+     "matching_records_ambiguous"),
+    ({"results": [{"id": "42", "email": "team@example.test"}], "paging": {"next": {"after": "2"}}},
+     "matching_page_is_partial"),
+    ({"results": [{"id": "42", "email": "team@example.test"}], "total": 2}, "matching_page_is_partial"),
+    ({"results": [], "query": {"id": "query-1", "email": "team@example.test"}}, "empty_lookup_not_authoritative"),
+])
+def test_recovery_lookup_requires_one_concrete_record(monkeypatch, payload, detail):
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".search") else None)
+    monkeypatch.setattr(
+        "app.services.sealed_read_execution.invoke_compiled_read",
+        lambda *a: SimpleNamespace(success=True, data=payload),
+    )
+    result = recon.reconcile_uncertain_write(
+        ctx=_lookup_ctx(), invoke_action="hubspot.contacts.create", args={"email": "team@example.test"},
+    )
+    assert (result.state, result.detail, result.resource_id) == ("unknown", detail, None)
+    assert not result.evidence.get("verified")
+    assert not result.evidence.get("authoritative_absence")

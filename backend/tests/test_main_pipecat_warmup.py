@@ -136,5 +136,6 @@ def test_voice_warmups_cannot_hold_health_readiness() -> None:
 
     source = inspect.getsource(main_module.lifespan)
     assert "asyncio.wait_for(_warm_pipecat_imports(), timeout=15.0)" in source
-    assert "voice_perceive_warmup_task = asyncio.create_task" in source
-    assert "await _warm_voice_perceive_tts()" not in source
+    assert "voice_perceive_warmup_task" not in source
+    assert "warm_perceive_tts_cache" not in source
+    assert "_warm_voice_perceive_tts" not in source

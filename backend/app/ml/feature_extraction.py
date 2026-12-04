@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.config import Settings, get_settings
+from app.workflows.constants import RUN_TYPE_EXECUTE
 from app.workflows.execution_engine import _APPROVAL_NODE_TYPES
 from app.workflows.repository import get_supabase_client
 
@@ -258,17 +259,24 @@ def extract_features_for_run(
 
 
 def _fetch_recent_runs(client: Any, org_id: str, since_days: int) -> list[dict[str, Any]]:
+    if not org_id:
+        return []
     since = datetime.now(timezone.utc) - timedelta(days=since_days)
     result = (
         client.table("workflow_runs")
-        .select("id, org_id, workflow_id, status, created_at, completed_at, duration_ms, definition_snapshot")
+        .select("id, org_id, workflow_id, run_type, status, created_at, completed_at, duration_ms, definition_snapshot")
         .eq("org_id", org_id)
+        .eq("run_type", RUN_TYPE_EXECUTE)
         .gte("created_at", since.isoformat())
         .order("created_at", desc=True)
         .limit(500)
         .execute()
     )
-    return list(result.data or [])
+    return [
+        row for row in (result.data or [])
+        if isinstance(row, dict) and row.get("id")
+        and row.get("org_id") == org_id and row.get("run_type") == RUN_TYPE_EXECUTE
+    ]
 
 
 def _fetch_steps_for_runs(client: Any, org_id: str, run_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
@@ -296,8 +304,9 @@ def collect_workflow_run_features(
     client: Any | None = None,
 ) -> list[dict[str, Any]]:
     """
-    Org-scoped collector returning feature dicts for forecaster, success predictor,
-    and anomaly detector training.
+    Org-scoped feature collector for forecaster, success predictor, and anomaly detector.
+    Only canonical workflow executions qualify, not dry runs or digital twin output.
+    Execution status is an operational label, not a verified business outcome.
 
     Graph-shape features are derived from each run's ``definition_snapshot`` jsonb
     column (stored per run at execution time). When the snapshot lacks a graph,

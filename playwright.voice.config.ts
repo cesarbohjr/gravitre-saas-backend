@@ -19,6 +19,7 @@ const webPort = new URL(baseURL).port || "3021"
 const pipecatHarnessURL = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
 const pipecatHarnessPort = new URL(pipecatHarnessURL).port || "8799"
 const pipecatHarnessPython = process.env.PIPECAT_HARNESS_PYTHON ?? "python"
+const scriptedRenderFlag = process.env.VOICE_SCRIPTED_RENDER_SMOKE === "1" ? " --scripted-render-smoke" : ""
 
 export default defineConfig({
   testDir: "./e2e",
@@ -32,7 +33,8 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   use: {
     baseURL,
-    trace: "retain-on-failure",
+    // Signed acceptance tokens are disposable, but never record their WebSocket URL.
+    trace: process.env.GRAVITRE_PCM_CORE_CHROMIUM === "1" ? "off" : "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
     launchOptions: {
@@ -63,12 +65,15 @@ export default defineConfig({
               PLAYWRIGHT_E2E: "1",
             },
           },
-          {
-            command: `${pipecatHarnessPython} -m tests.e2e.pipecat_voice_harness_server --port ${pipecatHarnessPort}`,
+          ...(process.env.GRAVITRE_PCM_CORE_CHROMIUM === "1" ? [] : [{
+            command: `${pipecatHarnessPython} -m tests.e2e.pipecat_voice_harness_server --port ${pipecatHarnessPort}${scriptedRenderFlag}`,
             cwd: "backend",
             url: `${pipecatHarnessURL}/health`,
             timeout: 120_000,
-            env: { PYTHONPATH: "." },
-          },
+            env: { PYTHONPATH: ".", VOICE_BROWSER_LIVE_PROVIDER: process.env.VOICE_BROWSER_LIVE_PROVIDER ?? "0",
+              VOICE_BROWSER_ACCEPTANCE_KEY: process.env.VOICE_BROWSER_ACCEPTANCE_KEY ?? "",
+              VOICE_BROWSER_CANDIDATE_ID: process.env.VOICE_BROWSER_CANDIDATE_ID ?? "",
+              VOICE_BROWSER_MODEL: process.env.VOICE_BROWSER_MODEL ?? "" },
+          }]),
         ],
 })

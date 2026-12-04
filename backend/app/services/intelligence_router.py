@@ -32,6 +32,7 @@ from app.services.knowledge_graph_service import get_knowledge_graph_service
 from app.services.learning_strategy_keys import build_route_strategy_key, parse_segment_key
 from app.services.model_router import get_model_router
 from app.services.model_selector import get_model_selector
+from app.services.nexus_scoped_llm_reader import LLMReadScope
 from app.services.optimization_suggestion_service import get_optimization_suggestion_service
 from app.services.outcome_tracker import get_outcome_tracker
 from app.services.proactive_guidance_service import get_proactive_guidance_service
@@ -345,13 +346,21 @@ class IntelligenceRouter:
             )
         return result
 
-    async def _select_model_and_overview(self, org_id: str, classification: dict[str, Any]):
+    async def _select_model_and_overview(
+        self, org_id: str, classification: dict[str, Any], *, scoped_llm: LLMReadScope | None = None,
+    ):
         """Two independent scoped reads; neither is execution authority."""
         from app.services.intelligence_overview_policy import load_overview_policy
         from app.core.io_pool import run_io
 
+        if scoped_llm is None:
+            model_selection = measure_route_stage("model_selection", self._model_selector.select(org_id, classification))
+        else:
+            model_selection = measure_route_stage(
+                "model_selection", self._model_selector.select_scoped_llm(org_id, classification, scoped_llm),
+            )
         tasks = [
-            asyncio.create_task(measure_route_stage("model_selection", self._model_selector.select(org_id, classification))),
+            asyncio.create_task(model_selection),
             asyncio.create_task(measure_route_stage("overview_policy", run_io(load_overview_policy, org_id, self.settings))),
         ]
         try:

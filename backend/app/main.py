@@ -513,25 +513,7 @@ async def lifespan(app: FastAPI):
     except TimeoutError:
         logger.warning("pipecat_warmup_timeout continuing_startup=true")
 
-    async def _warm_voice_perceive_tts() -> None:
-        from app.config import get_settings
-        from app.services.voice_session_service import warm_perceive_tts_cache
-
-        settings = get_settings()
-        if not (settings.elevenlabs_api_key or "").strip():
-            return
-        ok = await asyncio.to_thread(warm_perceive_tts_cache, settings)
-        if ok:
-            logger.info("voice_perceive_tts_warmup_ok")
-        else:
-            logger.debug("voice_perceive_tts_warmup_skipped")
-
-    # External TTS warming can be slow or provider-limited. Never await it before
-    # lifespan yields: health/readiness must represent the app, not ElevenLabs.
-    app.state.voice_perceive_warmup_task = asyncio.create_task(
-        _warm_voice_perceive_tts()
-    )
-
+    # Legacy HTTP standing phrases populate their cache only when actually spoken.
     app.state.agent_job_task = start_agent_job_worker()
     app.state.workflow_run_task = start_workflow_run_worker()
     app.state.isolated_workflow_worker_task = start_isolated_workflow_worker()
@@ -583,15 +565,6 @@ async def lifespan(app: FastAPI):
         await stop_memory_scheduler(getattr(app.state, "memory_expiration_task", None))
         await stop_cache_warming_scheduler(getattr(app.state, "cache_warming_task", None))
         await stop_agent_job_worker(getattr(app.state, "agent_job_task", None))
-        voice_warmup_task = getattr(app.state, "voice_perceive_warmup_task", None)
-        if voice_warmup_task is not None and not voice_warmup_task.done():
-            voice_warmup_task.cancel()
-            try:
-                await voice_warmup_task
-            except asyncio.CancelledError:
-                pass
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("voice_perceive_warmup_stop_skipped error=%s", exc)
         await stop_isolated_workflow_worker(
             getattr(app.state, "isolated_workflow_worker_task", None))
         await stop_workflow_run_worker(getattr(app.state, "workflow_run_task", None))

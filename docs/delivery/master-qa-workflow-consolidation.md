@@ -1,3 +1,24 @@
+## Voice workflow reconciliation on the common preview
+
+Inventory source: PR #610 `2620ca770b0636db3f4c12cf9ff23129fd99e0e0`.
+All 32 additional Voice workflows have a proposed canonical owner below.
+Three are registered on this preview. The remainder stay active on Track A
+while their job, artifact, trigger and consumer contracts are reconciled.
+Track A timing or provider outcomes carry only on the source tree that produced them.
+
+| PR #610 source workflow stems | Canonical owner and disposition |
+|---|---|
+| `voice-objective-regression`, `voice-speech-engine-reference`, `voice3-preference-migration` | QA06 registered. Shared objective and governance, offline SDK protocol, and isolated PostgreSQL migration/rollback retain separate job and evidence contracts. |
+| `voice-identity-regression` | QA06 duplex guard already owns the same synthetic Playwright run. Retain the Track A workflow until its Python/Vitest identity and latency checks and exact-source manifest have a verified canonical owner. |
+| `voice-authority-playback`, `voice-concurrent-deadline`, `voice-control-ordering`, `voice-control-path`, `voice-cursor-recovery`, `voice-preauth-holding`, `voice-reliable-initial-media`, `voice-scheduling-diagnostics` | QA06 control path and cancellation diagnostics. Track A retained pending replay and artifact reconciliation. |
+| `voice-browser-capacity`, `voice-encoder-internals`, `voice-encoder-provenance`, `voice-experimental-timescale`, `voice-opus-paired-decoder` | QA06 browser capacity, codec and playback experiments. Track A retained pending distinction between standing regressions and experimental measurements. |
+| `voice-live-epoch`, `voice-live-loss-recovery`, `voice-live-network-recovery`, `voice-native-epoch-codec`, `voice-native-interruption-propagation`, `voice-native-onset-paired`, `voice-native-receiver-paired`, `voice-native-reference`, `voice-native-rtp-identity`, `voice-native-sender-activation`, `voice-native-sender-paired`, `voice-native-transport-matrix` | QA06 native media and recovery. Preserve paired and aggregate evidence, candidate separation and existing threshold enforcement. Track A retained pending hosted parity. |
+| `voice-reference-codec-matrix`, `voice-reference-network-matrix`, `voice-reference-paired` | QA06 reference comparison. Track A retained pending exact-head artifact linkage. The pairing workflow consumes the original workflow-run identity and must be qualified with its producers. |
+
+The candidate retains 12 installed canonical lanes. Static compilation covers
+99 source contracts, 131 jobs and 104 automatic source-event contracts. This
+registration does not authorize workflow retirement or provider activation.
+
 ## Main reconciliation checkpoint — hosted verification pending
 
 PR #611 incorporates main `8fbab752591f3abf7a44de9aa753eab81a9de376`

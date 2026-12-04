@@ -57,6 +57,9 @@ def recover_uncertain_write(
         rows = response.data if isinstance(response.data, list) else []
         if len(rows) != 1 or rows[0].get("status") != "uncertain":
             return RecoveryResult("rejected", "ledger_not_uncertain")
+        bound_run = getattr(ctx, "run_id", None)
+        if bound_run and rows[0].get("authority_run_id") != bound_run:
+            return RecoveryResult("rejected", "recovery_run_identity_mismatch")
         if rows[0].get("invoke_action") != invoke_action:
             return RecoveryResult("rejected", "action_mismatch")
         # A token's mere presence is not recovery authority. A stale worker
@@ -98,10 +101,15 @@ def recover_uncertain_write(
     if status == "completed":
         if not observed.evidence.get("verified"):
             return RecoveryResult("unknown", "provider_evidence_not_verified")
+        from app.services.entity_get_verify import _clean_id
+
+        resource_id = _clean_id(observed.resource_id)
+        if resource_id is None:
+            return RecoveryResult("unknown", "provider_record_identity_missing")
         payload = {
             "success": True,
             "action": invoke_action,
-            "data": {"id": observed.resource_id} if observed.resource_id else {},
+            "data": {"id": resource_id},
             "verification": observed.as_dict(),
         }
     else:

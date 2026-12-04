@@ -30,8 +30,8 @@ class CanonicalContracts(unittest.TestCase):
                                {'.github/workflows/' + filename for filename in self.lanes}])
         # Main's disposable fixture registration replaces two manual token jobs
         # with offline contracts, owner authorization and the signed fixture.
-        self.assertEqual(len(self.records), 96)
-        self.assertEqual(sum(len(r['jobs']) for r in self.records), 125)
+        self.assertEqual(len(self.records), 100)
+        self.assertEqual(sum(len(r['jobs']) for r in self.records), 132)
         for name in ('dec011-event-wakeup-acceptance', 'dec011-real-postgres-wakeup'):
             record = next(r for r in self.records if Path(r['source']).stem == name)
             self.assertEqual(record['lane'], '03-data-recovery')
@@ -90,6 +90,34 @@ class CanonicalContracts(unittest.TestCase):
                 normalized = re.sub(r'\$\{\{.*?\}\}', '<actions-context-expression>', normalized)
                 expected = re.sub(r'\$\{\{.*?\}\}', '<actions-context-expression>', expected)
                 self.assertEqual(normalized, expected, (record['source'], old_id))
+
+    def test_core_backend_retains_mandatory_isolated_voice_sdk_coverage(self):
+        job = self.lanes['qa-01-core.yml']['jobs']['ci__backend']
+        steps = {step['name']: step for step in job['steps'] if 'name' in step}
+        isolated = 'Run offline Voice SDK contracts in an isolated environment'
+        self.assertLess(list(steps).index(isolated), list(steps).index('Run tests'))
+        self.assertNotIn('if', steps[isolated])
+        self.assertNotIn('continue-on-error', steps[isolated])
+        command = steps[isolated]['run']
+        self.assertIn('python -m venv', command)
+        self.assertIn('-m pip check', command)
+        self.assertIn('timeout 180s', command)
+        self.assertIn('-r requirements-voice-reference.txt', command)
+        self.assertIn('-c tests/e2e/native-rtp-constraints.txt', command)
+        sdk_install = next(
+            step['run']
+            for step in self.lanes['qa-06-voice.yml']['jobs']['voice_speech_engine_reference__isolated-contract']['steps']
+            if step.get('name') == 'Check official SDK imports'
+        )
+        sdk_pin = re.search(r'elevenlabs==[\d.]+', sdk_install).group()
+        self.assertIn(sdk_pin, command)
+        selected = set(re.findall(r'tests\.e2e\.test_\w+', command))
+        isolated_ignores = {
+            path.removesuffix('.py').replace('/', '.')
+            for path in re.findall(r'--ignore=(tests/e2e/test_\w+\.py)', steps['Run tests']['run'])
+        }
+        self.assertEqual(selected, {'tests.e2e.test_native_sender_probe', 'tests.e2e.test_speech_engine_sdk_protocol'})
+        self.assertEqual(isolated_ignores, selected)
 
     def test_manual_inputs_keep_types_defaults_choices_and_selected_requiredness(self):
         for record in self.records:

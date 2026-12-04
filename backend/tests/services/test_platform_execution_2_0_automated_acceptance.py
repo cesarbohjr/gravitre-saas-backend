@@ -190,6 +190,7 @@ async def test_k_tool_success_then_business_outcome_biases_plan() -> None:
         assert recorded["ok"] is True
         mock_svc.return_value.record_recommendation_outcome.assert_called()
         assert mock_svc.return_value.record_recommendation_outcome.call_args[0][2] == "workflow_executed"
+        assert mock_svc.return_value.record_recommendation_outcome.call_args.kwargs["strict"] is True
 
     rows = [
         {"outcome_event": "workflow_executed", "entity_id": "alpha", "recommendation_id": rec_id},
@@ -200,14 +201,37 @@ async def test_k_tool_success_then_business_outcome_biases_plan() -> None:
         },
     ]
     client = MagicMock()
-    client.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = SimpleNamespace(
+    client.table.return_value.select.return_value.eq.return_value.neq.return_value.order.return_value.limit.return_value.execute.return_value = SimpleNamespace(
         data=rows
     )
     bias = bias_from_outcomes(client, E2E_ORG_ID, "alpha", SimpleNamespace())
     notes = " ".join(bias["bias_notes"])
     assert "workflow_executed" not in notes
-    assert "business_metric_improved" in notes
-    assert bias["weight_delta"] > 0
+    assert "business_metric_improved" not in notes
+    assert bias["weight_delta"] == 0
+
+
+@pytest.mark.asyncio
+async def test_nexus_closed_loop_does_not_certify_failed_ledger_insert() -> None:
+    from app.services.outcome_learning_service import OutcomeLearningService
+
+    settings = SimpleNamespace()
+    service = OutcomeLearningService(settings)
+    client = MagicMock()
+    client.table.return_value.insert.return_value.execute.side_effect = RuntimeError("ledger unavailable")
+    with patch.object(service, "_client", return_value=client), patch(
+        "app.services.outcome_learning_service.get_outcome_learning_service", return_value=service
+    ), patch.object(service, "_mirror_clickhouse") as mirror:
+        result = await record_closed_loop(
+            org_id=E2E_ORG_ID,
+            recommendation_id=str(uuid4()),
+            outcome_event="recommendation_rejected",
+            settings=settings,
+        )
+    assert result["ok"] is False
+    assert "ledger unavailable" in result["error"]
+    client.table.assert_called_once_with("intelligence_outcome_events")
+    mirror.assert_not_called()
 
 
 def test_l_scorecard_mixed_states_no_customer_badge() -> None:

@@ -11,7 +11,6 @@ import {
   transcriptDisposition,
 } from "@/lib/voice-playback-progress"
 import {
-  PLAYED_EXTRAPOLATION_MAX_S,
   createBufferSourcePcmPlayer,
   createWorkletPcmPlayer,
 } from "@/lib/voice-pcm-player"
@@ -159,16 +158,20 @@ function fakeWorkletEnv() {
 describe("worklet player playedSeconds", () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it("follows progress reports, extrapolates briefly, and caps at what was posted", () => {
+  it("never turns elapsed time or queued PCM into heard audio", () => {
     const { ctx, emit } = fakeWorkletEnv()
     const player = createWorkletPcmPlayer(ctx)
     player.enqueue(new Int16Array(24000), 24000) // 1.0 s posted
     emit({ type: "active", active: true, seq: 1 })
     emit({ type: "progress", epoch: 0, played: 24000, frame: 48000 }) // 0.5 s at t=1.0
     ctx.currentTime = 1.02
-    expect(player.playedSeconds()).toBeCloseTo(0.52, 5)
+    expect(player.playedSeconds()).toBe(0.5)
     ctx.currentTime = 3
-    expect(player.playedSeconds()).toBeCloseTo(0.5 + PLAYED_EXTRAPOLATION_MAX_S, 5)
+    expect(player.playedSeconds()).toBe(0.5)
+    for (const invalid of [NaN, Infinity, -1, 1.5, 1e20]) {
+      emit({ type: "progress", epoch: 0, played: invalid })
+      expect(player.playedSeconds()).toBe(0.5)
+    }
     emit({ type: "progress", epoch: 0, played: 96000, frame: 144000 })
     expect(player.playedSeconds()).toBe(1)
   })
@@ -176,14 +179,18 @@ describe("worklet player playedSeconds", () => {
   it("restarts at a flush and ignores progress from the previous epoch", () => {
     const { ctx, emit, posted } = fakeWorkletEnv()
     const player = createWorkletPcmPlayer(ctx)
-    player.enqueue(new Int16Array(24000), 24000)
+    player.enqueue(new Int16Array(24000), 24000, 7)
     emit({ type: "progress", epoch: 0, played: 24000, frame: 0 })
     player.flush()
-    expect(posted).toContainEqual({ type: "flush", epoch: 1 })
+    expect(posted).toContainEqual({ type: "flush", epoch: 1, cancelledThrough: 7 })
     expect(player.playedSeconds()).toBe(0)
     emit({ type: "progress", epoch: 0, played: 48000, frame: 0 }) // stale
     expect(player.playedSeconds()).toBe(0)
-    player.enqueue(new Int16Array(24000), 24000)
+    const postsAfterFlush = posted.length
+    player.enqueue(new Int16Array(24000), 24000, 7)
+    expect(posted).toHaveLength(postsAfterFlush)
+    player.enqueue(new Int16Array(24000), 24000, 8)
+    expect(posted.at(-1)).toMatchObject({ type: "pcm", epoch: 1, replyId: 8 })
     emit({ type: "progress", epoch: 1, played: 4800, frame: 0 })
     expect(player.playedSeconds()).toBeCloseTo(0.1, 5)
   })

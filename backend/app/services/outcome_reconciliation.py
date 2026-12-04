@@ -99,12 +99,34 @@ def _node_matches(node: dict[str, Any], key: str, value: str) -> bool:
 
 
 def _records(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """The record collection of a lookup response, or None when not list-shaped."""
-    for key in ("results", "contacts", "companies", "deals", "items", "records", "data", "rows", "tickets"):
-        value = payload.get(key)
-        if isinstance(value, list):
-            return [row for row in value if isinstance(row, dict)]
-    return None
+    """Use a recognized collection, not matching metadata or nested owners."""
+    keys = ("results", "contacts", "companies", "deals", "items", "records", "data", "rows", "tickets")
+    candidates = [payload[key] for key in keys if isinstance(payload.get(key), list)]
+    if len(candidates) != 1 or not all(isinstance(row, dict) for row in candidates[0]):
+        return None
+    return candidates[0]
+
+
+def _lookup_record_identity(row: dict[str, Any]) -> str | None:
+    from app.services.entity_get_verify import _clean_id
+
+    props = row.get("properties")
+    candidates = [row.get(k) for k in ("id", "Id", "hs_object_id")]
+    if isinstance(props, dict):
+        candidates.append(props.get("hs_object_id"))
+    ids = {_clean_id(id_) for id_ in candidates if isinstance(id_, (str, int))}
+    ids.discard(None)
+    return ids.pop() if len(ids) == 1 else None
+
+
+def _page_is_partial(payload: dict[str, Any], row_count: int) -> bool:
+    if any(payload.get(key) for key in ("has_more", "hasMore", "next_cursor", "nextPageToken", "next_page")):
+        return True
+    paging = payload.get("paging")
+    if isinstance(paging, dict) and paging.get("next"):
+        return True
+    total = payload.get("total")
+    return type(total) is int and total > row_count
 
 
 def reconcile_uncertain_write(
@@ -175,7 +197,6 @@ def _reconcile_by_lookup(
     resource: str,
     natural: tuple[str, str],
 ) -> ReconciliationResult:
-    from app.services.entity_get_verify import _dict_nodes, extract_entity_id
     from app.services.sealed_read_execution import invoke_compiled_read
 
     key, value = natural
@@ -193,30 +214,28 @@ def _reconcile_by_lookup(
             if not getattr(out, "success", False):
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
-            for node in _dict_nodes(payload):
-                if _node_matches(node, key, value):
-                    resource_id = extract_entity_id(node)
-                    return ReconciliationResult(
-                        "applied",
-                        f"found_by_{key}",
-                        resource_id,
-                        lookup,
-                        {
-                            "verified": True,
-                            "method": "reconcile_lookup",
-                            "read_action": lookup,
-                            "resource_id": resource_id,
-                            "field": key,
-                            "expected": value,
-                            "observed": value,
-                        },
-                    )
             records = _records(payload)
-            if records is not None and not records:
-                # An empty generic response is not authoritative absence.
-                # Keep looking for a positive match with the other supported
-                # lookup parameter variants, but never authorize a resend.
-                empty_observed = True
+            if records is None:
+                continue
+            matching = [row for row in records if _node_matches(row, key, value)]
+            if not matching:
+                if not records:
+                    # An empty search is not authoritative absence.
+                    empty_observed = True
+                continue
+            if _page_is_partial(payload, len(records)):
+                return ReconciliationResult("unknown", "matching_page_is_partial", lookup_action=lookup)
+            identities = {_lookup_record_identity(row) for row in matching}
+            if None in identities or len(identities) != 1:
+                return ReconciliationResult("unknown", "matching_records_ambiguous", lookup_action=lookup)
+            resource_id = identities.pop()
+            return ReconciliationResult(
+                "applied", f"found_by_{key}", resource_id, lookup,
+                {
+                    "verified": True, "method": "reconcile_lookup", "read_action": lookup,
+                    "resource_id": resource_id, "field": key, "expected": value, "observed": value,
+                },
+            )
     return ReconciliationResult(
         "unknown",
         "empty_lookup_not_authoritative" if empty_observed else "lookup_inconclusive",

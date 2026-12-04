@@ -118,7 +118,7 @@ async def test_reads_each_source_for_the_period(stateful: None) -> None:
     runs = by_name["Workflow runs"]
     assert runs.status == "read" and runs.total == 2
     # The failure leads, with its reason and local time.
-    assert runs.items[0] == "By status: 1 completed, 1 failed"
+    assert runs.items[0] == "Execution status: 1 completed, 1 failed"
     assert "Weekly newsletter: failed — HubSpot token expired" in runs.items[1]
     assert runs.items[1].startswith("Mon 10:30 AM")
     activity = by_name["Your connected-app actions"]
@@ -132,6 +132,30 @@ async def test_reads_each_source_for_the_period(stateful: None) -> None:
     assert "Private action" not in block
     assert "do not offer to check them" in block
     assert "Could not be read" not in block
+
+
+@pytest.mark.asyncio
+async def test_workflow_simulations_never_count_as_executions(stateful: None) -> None:
+    db = _seeded_db()
+    db.tables["workflow_runs"].extend([
+        {"org_id": ORG, "workflow_id": "wf1", "status": "completed", "run_type": "digital_twin", "created_at": "2026-10-12T19:00:00+00:00"},
+        {"org_id": ORG, "workflow_id": "wf1", "status": "completed", "run_type": "dry_run", "created_at": "2026-10-12T18:00:00+00:00"},
+        {"org_id": ORG, "workflow_id": "wf1", "status": "completed", "created_at": "2026-10-12T15:30:00+00:00"},
+        {"org_id": "other-org", "workflow_id": "wf1", "status": "failed", "run_type": "digital_twin", "created_at": "2026-10-12T19:00:00+00:00", "error_message": "foreign simulation"},
+    ])
+    changes = await read_workspace_changes(db, ORG, "what changed today", user_id=USER, tz_name=LA, now=NOW)
+    runs = next(source for source in changes.sources if source.name == "Workflow runs")
+    assert runs.total == 5
+    assert runs.items[0] == (
+        "Execution status: 1 completed, 1 failed; Digital twin simulation status: 1 completed; "
+        "Dry run status: 1 completed; Unknown run type status: 1 completed"
+    )
+    block = changes.to_prompt_block()
+    assert "Weekly newsletter (digital twin simulation): completed" in block
+    assert "Weekly newsletter (dry run): completed" in block
+    assert "unknown run type" in block
+    assert "foreign simulation" not in block
+    assert "Simulation and dry run statuses are not live executions or verified business outcomes." in block
 
 
 @pytest.mark.asyncio

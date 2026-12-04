@@ -1,0 +1,12 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {GenerationInbox} from './reference-codec-contract.mjs'
+import {cursorRecoveryClass} from './reference-cursor-recovery.mjs'
+const session='a'.repeat(32),p=(g,seq,s=session)=>({session:s,codec:'opus',generation:g,seq,payload:new Uint8Array([1])}),Recovery=cursorRecoveryClass(GenerationInbox)
+const fixture=(C)=>{const i=new C(session,'opus');i.begin(1);i.cut();i.begin(2);i.next=36;return i}
+test('baseline strands cursor after overflow 44-46 with empty inbox',()=>{const i=fixture(GenerationInbox);for(const s of [44,45,46])assert.equal(i.accept(p(2,s),0),false);assert.equal(i.take(1000),null);assert.equal(i.next,36)})
+test('watermark advances on deadline with empty inbox, never admits outside window',()=>{const i=fixture(Recovery);for(const s of [44,45,46])assert.equal(i.accept(p(2,s),0),false);assert.equal(i.take(79),null);assert.equal(i.take(80).seq,36);assert.equal(i.take(81),null);assert.equal(i.take(160).seq,37);assert(i.accept(p(2,44),161));assert.equal(i.accept(p(2,44),162),false);assert(i.pending.size<=8)})
+test('invalid session, unauthorized generation and excessive sequence do not move watermark',()=>{const i=fixture(Recovery);for(const x of [p(3,44),p(2,44,'b'.repeat(32)),p(2,100000)])assert.equal(i.accept(x,0),false);assert.equal(i.take(1000),null)})
+test('late packet rejected and duplicate cannot extend running gap deadline',()=>{const i=fixture(Recovery);i.accept(p(2,44),0);i.accept(p(2,44),79);assert.equal(i.take(80).seq,36);assert.equal(i.accept(p(2,36),81),false)})
+test('cut and rapid generations reset watermark and deadline',()=>{const i=fixture(Recovery);i.accept(p(2,44),0);i.cut();assert.equal(i.take(100),null);assert(i.begin(3));assert.equal(i.take(200),null);assert.equal(i.accept(p(2,44),201),false);assert.equal(i.take(400),null);assert(i.accept(p(3,0),401));assert.equal(i.take(401).packet.seq,0)})
+test('paired deterministic schedule accounts for all attempts and losses',()=>{function run(C){const i=fixture(C),arrivals=[],missing=[],admitted=[];for(let t=0;t<=1000;t+=20){if(t<600){const seq=44+t/20;arrivals.push({seq,ok:i.accept(p(2,seq),t)})}for(;;){const item=i.take(t);if(!item)break;if(item.kind==='missing')missing.push(item.seq);else admitted.push(item.packet.seq)}}return {arrivals,missing,admitted,next:i.next}}const a=run(GenerationInbox),b=run(Recovery);assert.equal(a.next,36);assert(b.next>36);assert.equal(a.arrivals.length,b.arrivals.length);assert(b.missing.length>0)})

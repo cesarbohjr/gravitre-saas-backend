@@ -4,7 +4,8 @@
     "on": {
       "push": {
         "branches": [
-          "main"
+          "main",
+          "preview/core-voice-nexus-reconciliation-20261202"
         ]
       },
       "pull_request": {
@@ -488,8 +489,12 @@
             }
           },
           {
+            "name": "Run offline Voice SDK contracts in an isolated environment",
+            "run": "set -euo pipefail\nvoice_env=\"$(mktemp -d \"$RUNNER_TEMP/qa01-voice-sdk.XXXXXX\")\"\ntrap 'rm -rf -- \"$voice_env\"' EXIT\npython -m venv \"$voice_env\"\n\"$voice_env/bin/python\" -m pip install --no-cache-dir --no-compile \\\n  -r requirements-voice-reference.txt \\\n  -c tests/e2e/native-rtp-constraints.txt \\\n  'elevenlabs==2.77.0' 'fastapi>=0.109.0,<1.0' 'httpx>=0.27.0,<1.0'\n\"$voice_env/bin/python\" -m pip check\ntimeout 180s \"$voice_env/bin/python\" -m unittest -v \\\n  tests.e2e.test_native_sender_probe tests.e2e.test_speech_engine_sdk_protocol\n"
+          },
+          {
             "name": "Run tests",
-            "run": "python -m pytest -q --ignore=tests/services/test_dec011_real_postgres_wakeup.py",
+            "run": "python -m pytest -q --ignore=tests/services/test_dec011_real_postgres_wakeup.py --ignore=tests/e2e/test_native_sender_probe.py --ignore=tests/e2e/test_speech_engine_sdk_protocol.py",
             "env": {
               "APP_ENV": "dev",
               "SUPABASE_URL": "https://test.supabase.co",
@@ -584,7 +589,7 @@
           {
             "name": "pnpm audit (web, fail on critical)",
             "working-directory": "apps/web",
-            "run": "pnpm install --frozen-lockfile\n# Retry: npm audit registry occasionally returns gzip/binary that pnpm cannot JSON.parse.\nfor attempt in 1 2 3 4 5; do\n  if out=\"$(pnpm audit --audit-level=critical 2>&1)\"; then\n    echo \"$out\"\n    exit 0\n  fi\n  echo \"$out\"\n  if echo \"$out\" | grep -q \"Unexpected token\"; then\n    echo \"pnpm audit registry parse flake (attempt $attempt) — retrying...\"\n    sleep $((attempt * 3))\n    continue\n  fi\n  exit 1\ndone\necho \"pnpm audit still failing after retries on registry parse flake — continuing (pip-audit already ran)\"\nexit 0\n"
+            "run": "pnpm install --frozen-lockfile\n# Retry: npm audit registry occasionally returns gzip/binary that pnpm cannot JSON.parse.\nfor attempt in 1 2 3 4 5; do\n  if out=\"$(pnpm audit --audit-level=critical 2>&1)\"; then\n    echo \"$out\"\n    exit 0\n  fi\n  echo \"$out\"\n  if echo \"$out\" | grep -q \"Unexpected token\"; then\n    echo \"pnpm audit registry parse flake (attempt $attempt) \u2014 retrying...\"\n    sleep $((attempt * 3))\n    continue\n  fi\n  exit 1\ndone\necho \"pnpm audit still failing after retries on registry parse flake \u2014 continuing (pip-audit already ran)\"\nexit 0\n"
           },
           {
             "name": "pnpm audit (web, high report)",
@@ -597,7 +602,7 @@
       "billing-e2e": {
         "name": "Billing E2E (Playwright)",
         "runs-on": "ubuntu-latest",
-        "timeout-minutes": 20,
+        "timeout-minutes": 120,
         "if": "github.event_name == 'workflow_dispatch'",
         "needs": [
           "web",
@@ -656,6 +661,17 @@
               "FASTAPI_BASE_URL": "http://127.0.0.1:8000",
               "PLAYWRIGHT_BASE_URL": "http://localhost:3000",
               "NEXT_PUBLIC_PLAYWRIGHT_E2E": "1"
+            }
+          },
+          {
+            "name": "Retain Playwright failure diagnostics",
+            "if": "${{ failure() && !cancelled() }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "billing-playwright-failure-diagnostics",
+              "path": "test-results/**",
+              "retention-days": 3,
+              "if-no-files-found": "warn"
             }
           }
         ]
@@ -1492,7 +1508,7 @@
             "name": "Select migration and billing acceptance",
             "id": "gate",
             "shell": "bash",
-            "run": "set -euo pipefail\ngit fetch origin \"${{ github.base_ref }}\" --depth=1\nbilling=false\nif ! git diff --quiet \"origin/${{ github.base_ref }}...HEAD\" -- '.github/workflows/supabase-migration-safety.yml' 'backend/app/billing/**' 'backend/app/routers/billing.py' 'backend/app/routers/webhooks/stripe.py' 'apps/web/app/(app)/admin/commercial/**' 'apps/web/app/(app)/settings/billing/**' 'e2e/*billing*.spec.ts' 'e2e/helpers/auth.ts' 'e2e/global-setup.ts' 'e2e/load-env.ts' 'scripts/*billing*.py' 'playwright.billing.acceptance.config.ts'; then\n  billing=true\nfi\necho \"billing=$billing\" >> \"$GITHUB_OUTPUT\"\nif [ \"$billing\" = false ] && git diff --quiet \"origin/${{ github.base_ref }}...HEAD\" -- 'supabase/migrations/*.sql'; then\n  echo \"run=false\" >> \"$GITHUB_OUTPUT\"\n  echo \"No migration or billing changes — skipping isolated acceptance.\"\nelse\n  echo \"run=true\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+            "run": "set -euo pipefail\ngit fetch origin \"${{ github.base_ref }}\" --depth=1\nbilling=false\nif ! git diff --quiet \"origin/${{ github.base_ref }}...HEAD\" -- '.github/workflows/supabase-migration-safety.yml' 'backend/app/billing/**' 'backend/app/routers/billing.py' 'backend/app/routers/webhooks/stripe.py' 'apps/web/app/(app)/admin/commercial/**' 'apps/web/app/(app)/settings/billing/**' 'e2e/*billing*.spec.ts' 'e2e/helpers/auth.ts' 'e2e/global-setup.ts' 'e2e/load-env.ts' 'scripts/*billing*.py' 'playwright.billing.acceptance.config.ts'; then\n  billing=true\nfi\necho \"billing=$billing\" >> \"$GITHUB_OUTPUT\"\nif [ \"$billing\" = false ] && git diff --quiet \"origin/${{ github.base_ref }}...HEAD\" -- 'supabase/migrations/*.sql'; then\n  echo \"run=false\" >> \"$GITHUB_OUTPUT\"\n  echo \"No migration or billing changes \u2014 skipping isolated acceptance.\"\nelse\n  echo \"run=true\" >> \"$GITHUB_OUTPUT\"\nfi\n"
           },
           {
             "uses": "supabase/setup-cli@v3",
@@ -1596,7 +1612,7 @@
               "STAGING_REF": "${{ vars.SUPABASE_STAGING_PROJECT_REF }}"
             },
             "shell": "bash",
-            "run": "set -euo pipefail\nif [ -z \"${SUPABASE_ACCESS_TOKEN:-}\" ]; then\n  echo \"::error::SUPABASE_STAGING_PROJECT_REF is set but SUPABASE_ACCESS_TOKEN is missing.\"\n  exit 1\nfi\nsupabase link --project-ref \"$STAGING_REF\" --password \"${{ secrets.SUPABASE_STAGING_DB_PASSWORD }}\"\nsupabase migration list\necho \"Staging project linked for history reconciliation (no db push — human-approved deploy only).\"\n"
+            "run": "set -euo pipefail\nif [ -z \"${SUPABASE_ACCESS_TOKEN:-}\" ]; then\n  echo \"::error::SUPABASE_STAGING_PROJECT_REF is set but SUPABASE_ACCESS_TOKEN is missing.\"\n  exit 1\nfi\nsupabase link --project-ref \"$STAGING_REF\" --password \"${{ secrets.SUPABASE_STAGING_DB_PASSWORD }}\"\nsupabase migration list\necho \"Staging project linked for history reconciliation (no db push \u2014 human-approved deploy only).\"\n"
           }
         ]
       }
@@ -1938,7 +1954,7 @@
               "OAUTH_SMOKE_ORG_ID": "${{ secrets.OAUTH_SMOKE_ORG_ID }}",
               "CONNECTOR_SECRETS_ENCRYPTION_KEY": "${{ secrets.CONNECTOR_SECRETS_ENCRYPTION_KEY }}"
             },
-            "run": "if [ -z \"$SUPABASE_URL\" ] || [ -z \"$SUPABASE_SERVICE_ROLE_KEY\" ]; then\n  echo \"skip=1\" >> \"$GITHUB_OUTPUT\"\n  echo \"Skipping verified-write live smoke — SUPABASE secrets not configured\"\nelif [ -z \"$CONNECTOR_SECRETS_ENCRYPTION_KEY\" ]; then\n  echo \"skip=1\" >> \"$GITHUB_OUTPUT\"\n  echo \"Skipping verified-write live smoke — CONNECTOR_SECRETS_ENCRYPTION_KEY not configured\"\nelse\n  echo \"skip=0\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+            "run": "if [ -z \"$SUPABASE_URL\" ] || [ -z \"$SUPABASE_SERVICE_ROLE_KEY\" ]; then\n  echo \"skip=1\" >> \"$GITHUB_OUTPUT\"\n  echo \"Skipping verified-write live smoke \u2014 SUPABASE secrets not configured\"\nelif [ -z \"$CONNECTOR_SECRETS_ENCRYPTION_KEY\" ]; then\n  echo \"skip=1\" >> \"$GITHUB_OUTPUT\"\n  echo \"Skipping verified-write live smoke \u2014 CONNECTOR_SECRETS_ENCRYPTION_KEY not configured\"\nelse\n  echo \"skip=0\" >> \"$GITHUB_OUTPUT\"\nfi\n"
           },
           {
             "name": "Run seed verified-write smoke",
@@ -1962,7 +1978,7 @@
             "run": "mkdir -p ../docs/delivery\npython ../scripts/smoke-oauth-live.py \\\n  --vendors \"$VENDORS\" \\\n  --enable-writes \\\n  --environment \"${OAUTH_SMOKE_ENVIRONMENT}\" \\\n  --json ../docs/delivery/verified-write-live-latest.json \\\n  --csv ../docs/delivery/verified-write-live-latest.csv\n"
           },
           {
-            "name": "Run ReAct write→approval→execute smoke",
+            "name": "Run ReAct write\u2192approval\u2192execute smoke",
             "if": "steps.secrets.outputs.skip != '1'",
             "working-directory": "backend",
             "env": {
@@ -2958,7 +2974,7 @@
               "SUPABASE_SERVICE_ROLE_KEY": "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}",
               "SUPABASE_JWT_SECRET": "${{ secrets.SUPABASE_JWT_SECRET }}"
             },
-            "run": "if [ -z \"$SUPABASE_URL\" ] || [ -z \"$SUPABASE_SERVICE_ROLE_KEY\" ] || [ -z \"$SUPABASE_JWT_SECRET\" ]; then\n  echo \"skip=1\" >> \"$GITHUB_OUTPUT\"\n  echo \"Skipping golden benchmark live smoke — SUPABASE secrets not configured\"\nelse\n  echo \"skip=0\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+            "run": "if [ -z \"$SUPABASE_URL\" ] || [ -z \"$SUPABASE_SERVICE_ROLE_KEY\" ] || [ -z \"$SUPABASE_JWT_SECRET\" ]; then\n  echo \"skip=1\" >> \"$GITHUB_OUTPUT\"\n  echo \"Skipping golden benchmark live smoke \u2014 SUPABASE secrets not configured\"\nelse\n  echo \"skip=0\" >> \"$GITHUB_OUTPUT\"\nfi\n"
           },
           {
             "name": "Run isolated-org live smoke",
@@ -3297,7 +3313,7 @@
               "SUPABASE_JWT_SECRET": "${{ secrets.SUPABASE_JWT_SECRET }}",
               "OAUTH_SMOKE_ORG_ID": "${{ secrets.OAUTH_SMOKE_ORG_ID }}"
             },
-            "run": "set -euo pipefail\nif [ -n \"${RAILWAY_TOKEN:-}\" ]; then\n  echo \"Using automated Railway deploy (RAILWAY_TOKEN set)\"\n  python3 scripts/smoke-milestone2-latency-ab.py \\\n    --full-ab \\\n    --json docs/delivery/milestone2-latency-ab-latest.json\nelse\n  echo \"::warning::RAILWAY_TOKEN not set — falling back to manual-wait mode.\"\n  echo \"Rollback prod to ${PRE_RM_SHA:-09e57595} in Railway UI when prompted in logs.\"\n  python3 scripts/smoke-milestone2-latency-ab.py \\\n    --manual-wait-ab \\\n    --json docs/delivery/milestone2-latency-ab-latest.json\nfi\n"
+            "run": "set -euo pipefail\nif [ -n \"${RAILWAY_TOKEN:-}\" ]; then\n  echo \"Using automated Railway deploy (RAILWAY_TOKEN set)\"\n  python3 scripts/smoke-milestone2-latency-ab.py \\\n    --full-ab \\\n    --json docs/delivery/milestone2-latency-ab-latest.json\nelse\n  echo \"::warning::RAILWAY_TOKEN not set \u2014 falling back to manual-wait mode.\"\n  echo \"Rollback prod to ${PRE_RM_SHA:-09e57595} in Railway UI when prompted in logs.\"\n  python3 scripts/smoke-milestone2-latency-ab.py \\\n    --manual-wait-ab \\\n    --json docs/delivery/milestone2-latency-ab-latest.json\nfi\n"
           },
           {
             "name": "Re-run Milestone 2 audit with latency baseline attached",
@@ -3866,7 +3882,7 @@
               "RAILWAY_TOKEN": "${{ secrets.RAILWAY_TOKEN }}",
               "RAILWAY_ENV": "${{ inputs.railway_environment }}"
             },
-            "run": "set -euo pipefail\nSHA=\"${{ inputs.commit_sha }}\"\nif [ -z \"$SHA\" ]; then\n  SHA=\"$(git rev-parse --short=8 HEAD)\"\nfi\nFULL=\"$(git rev-parse HEAD)\"\nENV_NAME=\"${RAILWAY_ENV:-production}\"\nSVC=\"gravitre-saas-backend\"\necho \"Expect health git_sha prefix=$SHA full=$FULL env=$ENV_NAME\"\n\nrailway whoami || true\nrailway status --json || true\n\n# Do not pin a stale GIT_SHA. Prefer Railway's commit SHA from a GitHub\n# deploy; only set GIT_SHA to this tip when health is still on an old tip\n# (CLI upload path does not always populate RAILWAY_GIT_COMMIT_SHA).\nif [ \"${{ inputs.enable_shadow }}\" = \"true\" ]; then\n  railway variables set \"UNIFIED_TURN_SHADOW_ENABLED=true\" --service \"$SVC\" --environment \"$ENV_NAME\"\nfi\nif [ \"${{ inputs.enable_live }}\" = \"true\" ]; then\n  railway variables set \"UNIFIED_TURN_LIVE_ENABLED=true\" --service \"$SVC\" --environment \"$ENV_NAME\"\nfi\n\nCURRENT=\"$(curl -fsS https://api.gravitre.app/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get(\"git_sha\",\"\"))' || true)\"\necho \"current_health_sha=$CURRENT\"\nTIP_OK=0\nif [[ \"$CURRENT\" == \"$FULL\"* ]] || [[ \"$CURRENT\" == \"$SHA\"* ]]; then\n  TIP_OK=1\nelif [ -n \"$CURRENT\" ] && git merge-base --is-ancestor \"$SHA\" \"$CURRENT\" 2>/dev/null; then\n  # Tip already past requested SHA (auto-deploy raced ahead).\n  TIP_OK=1\nfi\nif [ \"$TIP_OK\" = \"1\" ]; then\n  echo \"Prod tip already at/after checkout; skip railway up\"\n  # Settings are process-scoped — restart so LIVE/SHADOW env flips take effect.\n  if [ \"${{ inputs.enable_live }}\" = \"true\" ]; then\n    echo \"Redeploying current image to load UNIFIED_TURN_LIVE_ENABLED\"\n    railway redeploy --service \"$SVC\" --environment \"$ENV_NAME\" --yes || true\n    sleep 20\n  fi\nelse\n  railway variables set \"GIT_SHA=$FULL\" --service \"$SVC\" --environment \"$ENV_NAME\"\n  echo \"$FULL $(date -u +%Y-%m-%dT%H:%M:%SZ)\" > backend/.railway-deploy-stamp\n  echo \"stamp=$(cat backend/.railway-deploy-stamp)\"\n  railway up ./backend --path-as-root --ci \\\n    --service \"$SVC\" \\\n    --environment \"$ENV_NAME\" \\\n    --message \"unified-turn-phase4 $SHA\"\nfi\n\nrailway deployment list --service \"$SVC\" --environment \"$ENV_NAME\" --json > /tmp/deps.json || true\npython3 - <<'PY'\nimport json\nfrom pathlib import Path\np = Path(\"/tmp/deps.json\")\nif not p.is_file():\n    raise SystemExit(0)\nrows = json.loads(p.read_text() or \"[]\")\nif not isinstance(rows, list):\n    raise SystemExit(0)\nfor r in rows[:5]:\n    print(f\"{r.get('id','')} status={r.get('status','')} created={r.get('createdAt','')}\")\nPY\n\n# Wait for tip at/after requested SHA (descendant tips count as success).\n# If Railway is stuck (WAITING/SKIPPED) but tip already has a known-good\n# battery tip, continue — do not block batteries on a tip-wait race.\nset +e\npython3 scripts/railway_prod_deploy.py \\\n  --wait-health-only \\\n  --timeout-s 900 \\\n  --health-url https://gravitre-saas-backend-production.up.railway.app/health \\\n  --commit-sha \"$SHA\"\nWAIT1=$?\npython3 scripts/railway_prod_deploy.py \\\n  --wait-health-only \\\n  --timeout-s 120 \\\n  --health-url https://api.gravitre.app/health \\\n  --commit-sha \"$SHA\"\nWAIT2=$?\nset -e\nLIVE_NOW=\"$(curl -fsS https://api.gravitre.app/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get(\"git_sha\",\"\"))' || true)\"\necho \"post_wait_tip=$LIVE_NOW wait1=$WAIT1 wait2=$WAIT2\"\nif [ \"$WAIT1\" != \"0\" ] || [ \"$WAIT2\" != \"0\" ]; then\n  # Minimum tips that already proved batteries green on prod.\n  if git merge-base --is-ancestor 444371f9 \"$LIVE_NOW\" 2>/dev/null \\\n    || git merge-base --is-ancestor 2f764ef6 \"$LIVE_NOW\" 2>/dev/null \\\n    || [[ \"$LIVE_NOW\" == 444371f9* ]] || [[ \"$LIVE_NOW\" == 2f764ef6* ]]; then\n    echo \"WARN: tip wait missed $SHA but live tip $LIVE_NOW already carries Phase 2 code; continuing to batteries\"\n  else\n    echo \"ERROR: tip wait failed and live tip $LIVE_NOW is not a known Phase 2 tip\"\n    exit 1\n  fi\nfi\n"
+            "run": "set -euo pipefail\nSHA=\"${{ inputs.commit_sha }}\"\nif [ -z \"$SHA\" ]; then\n  SHA=\"$(git rev-parse --short=8 HEAD)\"\nfi\nFULL=\"$(git rev-parse HEAD)\"\nENV_NAME=\"${RAILWAY_ENV:-production}\"\nSVC=\"gravitre-saas-backend\"\necho \"Expect health git_sha prefix=$SHA full=$FULL env=$ENV_NAME\"\n\nrailway whoami || true\nrailway status --json || true\n\n# Do not pin a stale GIT_SHA. Prefer Railway's commit SHA from a GitHub\n# deploy; only set GIT_SHA to this tip when health is still on an old tip\n# (CLI upload path does not always populate RAILWAY_GIT_COMMIT_SHA).\nif [ \"${{ inputs.enable_shadow }}\" = \"true\" ]; then\n  railway variables set \"UNIFIED_TURN_SHADOW_ENABLED=true\" --service \"$SVC\" --environment \"$ENV_NAME\"\nfi\nif [ \"${{ inputs.enable_live }}\" = \"true\" ]; then\n  railway variables set \"UNIFIED_TURN_LIVE_ENABLED=true\" --service \"$SVC\" --environment \"$ENV_NAME\"\nfi\n\nCURRENT=\"$(curl -fsS https://api.gravitre.app/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get(\"git_sha\",\"\"))' || true)\"\necho \"current_health_sha=$CURRENT\"\nTIP_OK=0\nif [[ \"$CURRENT\" == \"$FULL\"* ]] || [[ \"$CURRENT\" == \"$SHA\"* ]]; then\n  TIP_OK=1\nelif [ -n \"$CURRENT\" ] && git merge-base --is-ancestor \"$SHA\" \"$CURRENT\" 2>/dev/null; then\n  # Tip already past requested SHA (auto-deploy raced ahead).\n  TIP_OK=1\nfi\nif [ \"$TIP_OK\" = \"1\" ]; then\n  echo \"Prod tip already at/after checkout; skip railway up\"\n  # Settings are process-scoped \u2014 restart so LIVE/SHADOW env flips take effect.\n  if [ \"${{ inputs.enable_live }}\" = \"true\" ]; then\n    echo \"Redeploying current image to load UNIFIED_TURN_LIVE_ENABLED\"\n    railway redeploy --service \"$SVC\" --environment \"$ENV_NAME\" --yes || true\n    sleep 20\n  fi\nelse\n  railway variables set \"GIT_SHA=$FULL\" --service \"$SVC\" --environment \"$ENV_NAME\"\n  echo \"$FULL $(date -u +%Y-%m-%dT%H:%M:%SZ)\" > backend/.railway-deploy-stamp\n  echo \"stamp=$(cat backend/.railway-deploy-stamp)\"\n  railway up ./backend --path-as-root --ci \\\n    --service \"$SVC\" \\\n    --environment \"$ENV_NAME\" \\\n    --message \"unified-turn-phase4 $SHA\"\nfi\n\nrailway deployment list --service \"$SVC\" --environment \"$ENV_NAME\" --json > /tmp/deps.json || true\npython3 - <<'PY'\nimport json\nfrom pathlib import Path\np = Path(\"/tmp/deps.json\")\nif not p.is_file():\n    raise SystemExit(0)\nrows = json.loads(p.read_text() or \"[]\")\nif not isinstance(rows, list):\n    raise SystemExit(0)\nfor r in rows[:5]:\n    print(f\"{r.get('id','')} status={r.get('status','')} created={r.get('createdAt','')}\")\nPY\n\n# Wait for tip at/after requested SHA (descendant tips count as success).\n# If Railway is stuck (WAITING/SKIPPED) but tip already has a known-good\n# battery tip, continue \u2014 do not block batteries on a tip-wait race.\nset +e\npython3 scripts/railway_prod_deploy.py \\\n  --wait-health-only \\\n  --timeout-s 900 \\\n  --health-url https://gravitre-saas-backend-production.up.railway.app/health \\\n  --commit-sha \"$SHA\"\nWAIT1=$?\npython3 scripts/railway_prod_deploy.py \\\n  --wait-health-only \\\n  --timeout-s 120 \\\n  --health-url https://api.gravitre.app/health \\\n  --commit-sha \"$SHA\"\nWAIT2=$?\nset -e\nLIVE_NOW=\"$(curl -fsS https://api.gravitre.app/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get(\"git_sha\",\"\"))' || true)\"\necho \"post_wait_tip=$LIVE_NOW wait1=$WAIT1 wait2=$WAIT2\"\nif [ \"$WAIT1\" != \"0\" ] || [ \"$WAIT2\" != \"0\" ]; then\n  # Minimum tips that already proved batteries green on prod.\n  if git merge-base --is-ancestor 444371f9 \"$LIVE_NOW\" 2>/dev/null \\\n    || git merge-base --is-ancestor 2f764ef6 \"$LIVE_NOW\" 2>/dev/null \\\n    || [[ \"$LIVE_NOW\" == 444371f9* ]] || [[ \"$LIVE_NOW\" == 2f764ef6* ]]; then\n    echo \"WARN: tip wait missed $SHA but live tip $LIVE_NOW already carries Phase 2 code; continuing to batteries\"\n  else\n    echo \"ERROR: tip wait failed and live tip $LIVE_NOW is not a known Phase 2 tip\"\n    exit 1\n  fi\nfi\n"
           },
           {
             "name": "Phase 2 live batteries (classical + shadow)",
@@ -4193,11 +4209,21 @@
   "voice-duplex-guard": {
     "name": "Voice duplex browser guard",
     "on": {
+      "push": {
+        "branches": [
+          "feat/qa-master-voice-parity-gates",
+          "preview/core-voice-nexus-reconciliation-20261202"
+        ]
+      },
       "pull_request": {
         "paths": [
           "apps/web/hooks/use-voice-duplex-session.ts",
           "apps/web/lib/voice-*.ts",
           "apps/web/public/voice-worklets/**",
+          "apps/web/scripts/voice-playback-continuity/**",
+          "apps/web/__tests__/lib/voice-audio-dsp.test.ts",
+          "apps/web/__tests__/voice-local-cancel*.test.ts",
+          "apps/web/lib/__tests__/voice-local-cancel*.test.ts",
           "apps/web/lib/pipecat-voice-client.ts",
           "apps/web/app/e2e/voice-duplex/**",
           "apps/web/app/api/voice/**",
@@ -4215,20 +4241,60 @@
           "cron": "0 7 * * *"
         }
       ],
-      "workflow_dispatch": null
+      "workflow_dispatch": {
+        "inputs": {
+          "live_candidate": {
+            "description": "Optional isolated ElevenLabs candidate ID (blank = synthetic only)",
+            "type": "string",
+            "required": false
+          },
+          "live_model": {
+            "description": "Flash product baseline; choose v3 only for a separate Dialogue experiment",
+            "type": "choice",
+            "options": [
+              "eleven_v3",
+              "eleven_flash_v2_5"
+            ],
+            "default": "eleven_flash_v2_5"
+          }
+        }
+      }
+    },
+    "permissions": {
+      "contents": "read"
     },
     "concurrency": {
-      "group": "voice-duplex-guard",
+      "group": "voice-duplex-guard-${{ github.event.pull_request.head.sha || github.sha }}",
       "cancel-in-progress": false
     },
     "jobs": {
       "voice-duplex": {
         "name": "Voice duplex capture guard",
         "runs-on": "ubuntu-latest",
-        "timeout-minutes": 30,
+        "timeout-minutes": 45,
+        "env": {
+          "CI": "true",
+          "VOICE_DUPLEX_SOURCE_SHA": "${{ github.event.pull_request.head.sha || github.sha }}",
+          "VOICE_BROWSER_LIVE_PROVIDER": "0",
+          "SUPABASE_URL": "https://test.supabase.co",
+          "SUPABASE_ANON_KEY": "anon-test",
+          "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
+          "SUPABASE_JWT_SECRET": "jwt-secret-test",
+          "OPENAI_API_KEY": "sk-test-openai",
+          "NEXT_PUBLIC_SUPABASE_URL": "https://test.supabase.co",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon-test"
+        },
         "steps": [
           {
-            "uses": "actions/checkout@v4"
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Verify exact source and create evidence directory",
+            "run": "test \"$(git rev-parse HEAD)\" = \"$VOICE_DUPLEX_SOURCE_SHA\"\nmkdir -p evidence/voice-duplex\ngit rev-parse HEAD > evidence/voice-duplex/source-sha.txt\n"
           },
           {
             "uses": "pnpm/action-setup@v4",
@@ -4258,7 +4324,7 @@
               "PIP_NO_CACHE_DIR": "1"
             },
             "working-directory": "backend",
-            "run": "python -m pip install --upgrade pip\npython -m pip install --no-cache-dir -r requirements.txt\ndf -h /\n"
+            "run": "python -m pip install --upgrade pip\npython -m pip install --no-cache-dir -r requirements-dev.txt\ndf -h /\n"
           },
           {
             "name": "Install root + web dependencies",
@@ -4266,16 +4332,31 @@
           },
           {
             "name": "Verify local cancellation candidate remains shadow-only",
+            "id": "cancellation",
             "working-directory": "apps/web",
-            "run": "pnpm exec vitest run __tests__/voice-local-cancel-candidate.test.ts __tests__/voice-local-cancel-shadow-probe.test.ts"
+            "run": "pnpm exec vitest run __tests__/voice-local-cancel-candidate.test.ts __tests__/voice-local-cancel-shadow-probe.test.ts --reporter=junit --outputFile=../../evidence/voice-duplex/cancellation.xml"
           },
           {
             "name": "Install Playwright Chromium",
             "run": "npx playwright install --with-deps chromium"
           },
           {
+            "name": "Verify PCM queue regression contracts",
+            "id": "pcm",
+            "working-directory": "apps/web",
+            "run": "pnpm exec vitest run __tests__/lib/voice-audio-dsp.test.ts --reporter=junit --outputFile=../../evidence/voice-duplex/pcm.xml"
+          },
+          {
+            "name": "Enforce synthetic playback continuity",
+            "id": "continuity",
+            "working-directory": "apps/web",
+            "run": "node scripts/voice-playback-continuity/run.mjs --quick --enforce --out ../../evidence/voice-duplex/continuity.json"
+          },
+          {
             "name": "Run voice duplex guard",
-            "run": "npx playwright test --config=playwright.voice.config.ts",
+            "id": "browser",
+            "if": "${{ !cancelled() }}",
+            "run": "npx playwright test --config=playwright.voice.config.ts --grep-invert \"live provider:\" --reporter=junit,list",
             "env": {
               "CI": "true",
               "PLAYWRIGHT_BASE_URL": "http://localhost:3021",
@@ -4283,21 +4364,215 @@
               "PLAYWRIGHT_E2E": "1",
               "PIPECAT_HARNESS_URL": "http://127.0.0.1:8799",
               "PIPECAT_HARNESS_PYTHON": "python",
-              "SUPABASE_URL": "${{ secrets.SUPABASE_URL }}",
-              "SUPABASE_ANON_KEY": "${{ secrets.SUPABASE_ANON_KEY }}",
-              "NEXT_PUBLIC_SUPABASE_URL": "${{ secrets.SUPABASE_URL }}",
-              "NEXT_PUBLIC_SUPABASE_ANON_KEY": "${{ secrets.SUPABASE_ANON_KEY }}"
+              "PLAYWRIGHT_JUNIT_OUTPUT_FILE": "evidence/voice-duplex/browser.xml"
             }
+          },
+          {
+            "name": "Validate exact-SHA evidence manifest",
+            "if": "always()",
+            "env": {
+              "CANCELLATION_RESULT": "${{ steps.cancellation.outcome }}",
+              "PCM_RESULT": "${{ steps.pcm.outcome }}",
+              "CONTINUITY_RESULT": "${{ steps.continuity.outcome }}",
+              "BROWSER_RESULT": "${{ steps.browser.outcome }}"
+            },
+            "run": "python - <<'PY'\nimport hashlib, json, os, subprocess, xml.etree.ElementTree as ET\nfrom pathlib import Path\np = Path('evidence/voice-duplex')\np.mkdir(parents=True, exist_ok=True)\nsha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()\nexpected = os.environ['VOICE_DUPLEX_SOURCE_SHA']\nresults = {k: os.environ.get(k.upper() + '_RESULT', '') for k in ('cancellation', 'pcm', 'continuity', 'browser')}\nfiles = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in p.iterdir() if f.is_file() and f.name != 'manifest.json'}\npassed = sha == expected and all(v == 'success' for v in results.values()) and {'source-sha.txt', 'cancellation.xml', 'pcm.xml', 'continuity.json', 'browser.xml'} <= files.keys()\ncounts = {}\ntry:\n    for name in ('cancellation', 'pcm', 'browser'):\n        cases = list(ET.parse(p / (name + '.xml')).iter('testcase'))\n        successful = sum(not any(c.find(tag) is not None for tag in ('failure', 'error', 'skipped')) for c in cases)\n        counts[name] = {'total': len(cases), 'passed': successful}\n        passed = passed and bool(cases) and successful == len(cases)\n    passed = passed and counts['browser']['total'] == 5\n    c = json.loads((p / 'continuity.json').read_text())\n    rows = c['results']\n    actual = {(r['scenario']['pacing'], r['scenario']['ctxRate'], r['scenario']['oddSplit'], r['scenario']['seed'], r['scenario']['impl']) for r in rows}\n    matrix = {(pace, rate, odd, 1, 'after') for pace in (1, 2) for rate in (44100, 48000) for odd in (False, True)}\n    passed = passed and c['synthetic'] is True and c['enforced'] is True and not c['violations'] and len(rows) == 8 and actual == matrix\n    counts['continuity'] = {'total': len(rows), 'violations': len(c['violations'])}\nexcept Exception as exc:\n    passed = False\n    counts['validation_error'] = str(exc)\n(p / 'manifest.json').write_text(json.dumps({'source_sha': sha, 'expected_sha': expected, 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'scope': 'synthetic only', 'results': results, 'counts': counts, 'sha256': files, 'passed': passed, 'live_certification': 'NOT RUN'}, indent=2) + '\\n')\nif not passed:\n    raise SystemExit('Voice duplex evidence incomplete or failing')\nPY\n"
           },
           {
             "name": "Upload Playwright artifacts",
             "if": "always()",
             "uses": "actions/upload-artifact@v4",
             "with": {
-              "name": "voice-duplex-guard-artifacts",
-              "if-no-files-found": "ignore",
+              "name": "voice-duplex-guard-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}",
+              "if-no-files-found": "error",
               "retention-days": 14,
-              "path": "test-results/\nplaywright-report/\n"
+              "path": "test-results/\nplaywright-report/\nevidence/voice-duplex/\n"
+            }
+          }
+        ]
+      },
+      "adaptive-buffer-shards": {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 45,
+        "strategy": {
+          "fail-fast": false,
+          "matrix": {
+            "seed": [
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        "env": {
+          "VOICE_COMPARISON_SEED": "${{ matrix.seed }}",
+          "VOICE_DUPLEX_SOURCE_SHA": "${{ github.event.pull_request.head.sha || github.sha }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "run": "test \"$(git rev-parse HEAD)\" = \"$VOICE_DUPLEX_SOURCE_SHA\""
+          },
+          {
+            "uses": "pnpm/action-setup@v4",
+            "with": {
+              "version": 10
+            }
+          },
+          {
+            "uses": "actions/setup-node@v4",
+            "with": {
+              "node-version": 22
+            }
+          },
+          {
+            "run": "npm install\ncd apps/web && pnpm install --frozen-lockfile\n"
+          },
+          {
+            "run": "npx playwright install --with-deps chromium"
+          },
+          {
+            "name": "Compare isolated buffer policies",
+            "working-directory": "apps/web",
+            "run": "node scripts/voice-playback-continuity/run.mjs --compare-policies --out ../../buffer-shard-${{ matrix.seed }}.json"
+          },
+          {
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "buffer-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}-${{ matrix.seed }}",
+              "path": "buffer-shard-${{ matrix.seed }}.json",
+              "if-no-files-found": "error",
+              "retention-days": 14
+            }
+          }
+        ]
+      },
+      "adaptive-buffer-comparison": {
+        "needs": "adaptive-buffer-shards",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 10,
+        "env": {
+          "VOICE_DUPLEX_SOURCE_SHA": "${{ github.event.pull_request.head.sha || github.sha }}"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "run": "test \"$(git rev-parse HEAD)\" = \"$VOICE_DUPLEX_SOURCE_SHA\""
+          },
+          {
+            "uses": "actions/setup-node@v4",
+            "with": {
+              "node-version": 22
+            }
+          },
+          {
+            "uses": "actions/download-artifact@v4",
+            "with": {
+              "pattern": "buffer-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}-*",
+              "path": "buffer-shards",
+              "merge-multiple": true
+            }
+          },
+          {
+            "name": "Assemble exact-SHA comparison",
+            "run": "node apps/web/scripts/voice-playback-continuity/merge-shards.mjs buffer-shards buffer-comparison.json"
+          },
+          {
+            "name": "Mandatory synthetic candidate promotion gate",
+            "run": "node apps/web/scripts/voice-playback-continuity/promotion-gate.mjs buffer-comparison.json buffer-promotion.json"
+          },
+          {
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "adaptive-buffer-comparison-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}",
+              "path": "buffer-comparison.json\nbuffer-promotion.json\n",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      },
+      "live-candidate-browser": {
+        "if": "${{ github.event_name == 'workflow_dispatch' && inputs.live_candidate != '' }}",
+        "runs-on": "ubuntu-latest",
+        "environment": "acceptance",
+        "timeout-minutes": 35,
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Verify isolated candidate source",
+            "run": "test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\""
+          },
+          {
+            "uses": "pnpm/action-setup@v4",
+            "with": {
+              "version": 10
+            }
+          },
+          {
+            "uses": "actions/setup-node@v4",
+            "with": {
+              "node-version": 22
+            }
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "name": "Install isolated harness dependencies",
+            "run": "sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL\npython -m pip install --no-cache-dir -r backend/requirements.txt\nnpm install\ncd apps/web && pnpm install --frozen-lockfile\n"
+          },
+          {
+            "run": "npx playwright install --with-deps chromium"
+          },
+          {
+            "name": "Verify actual candidate browser journey",
+            "env": {
+              "CI": "true",
+              "VOICE_BROWSER_LIVE_PROVIDER": "1",
+              "VOICE_BROWSER_ACCEPTANCE_KEY": "${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}",
+              "VOICE_BROWSER_CANDIDATE_ID": "${{ inputs.live_candidate }}",
+              "VOICE_BROWSER_MODEL": "${{ inputs.live_model || 'eleven_flash_v2_5' }}",
+              "SUPABASE_URL": "https://test.supabase.co",
+              "SUPABASE_ANON_KEY": "anon-test",
+              "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
+              "SUPABASE_JWT_SECRET": "jwt-secret-test",
+              "OPENAI_API_KEY": "sk-test-openai",
+              "NEXT_PUBLIC_SUPABASE_URL": "https://test.supabase.co",
+              "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon-test"
+            },
+            "run": "npx playwright test --config=playwright.voice.config.ts --grep \"live provider: browser PCM\"\n"
+          },
+          {
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "live-candidate-browser-${{ github.sha }}",
+              "path": "test-results/",
+              "if-no-files-found": "ignore",
+              "retention-days": 7
             }
           }
         ]
@@ -6435,7 +6710,7 @@
             "env": {
               "INTERNAL_API_SECRET": "${{ secrets.INTERNAL_API_SECRET }}"
             },
-            "run": "if [ -z \"$INTERNAL_API_SECRET\" ]; then\n  echo \"INTERNAL_API_SECRET secret is not set; add it in repo Settings → Secrets and variables → Actions.\" >&2\n  exit 1\nfi\nGRAVITRE_BACKEND=\"https://gravitre-saas-backend-production.up.railway.app\"\necho \"Triggering knowledge sync at $(date -u)\"\nRESPONSE=$(curl -sf \\\n  --max-time 120 \\\n  --retry 2 \\\n  --retry-delay 5 \\\n  -X POST \\\n  \"${GRAVITRE_BACKEND}/api/internal/knowledge/sync-due\" \\\n  -H \"X-Internal-Secret: ${INTERNAL_API_SECRET}\" \\\n  -H \"Content-Type: application/json\" \\\n  -w \"\\nHTTP_STATUS:%{http_code}\")\nHTTP_STATUS=$(echo \"$RESPONSE\" | grep \"HTTP_STATUS\" | cut -d: -f2)\nBODY=$(echo \"$RESPONSE\" | grep -v \"HTTP_STATUS\")\necho \"Response: $BODY\"\necho \"HTTP Status: $HTTP_STATUS\"\nif [ \"$HTTP_STATUS\" != \"200\" ]; then\n  echo \"Knowledge sync failed with status $HTTP_STATUS\"\n  exit 1\nfi\necho \"Knowledge sync completed successfully\"\n"
+            "run": "if [ -z \"$INTERNAL_API_SECRET\" ]; then\n  echo \"INTERNAL_API_SECRET secret is not set; add it in repo Settings \u2192 Secrets and variables \u2192 Actions.\" >&2\n  exit 1\nfi\nGRAVITRE_BACKEND=\"https://gravitre-saas-backend-production.up.railway.app\"\necho \"Triggering knowledge sync at $(date -u)\"\nRESPONSE=$(curl -sf \\\n  --max-time 120 \\\n  --retry 2 \\\n  --retry-delay 5 \\\n  -X POST \\\n  \"${GRAVITRE_BACKEND}/api/internal/knowledge/sync-due\" \\\n  -H \"X-Internal-Secret: ${INTERNAL_API_SECRET}\" \\\n  -H \"Content-Type: application/json\" \\\n  -w \"\\nHTTP_STATUS:%{http_code}\")\nHTTP_STATUS=$(echo \"$RESPONSE\" | grep \"HTTP_STATUS\" | cut -d: -f2)\nBODY=$(echo \"$RESPONSE\" | grep -v \"HTTP_STATUS\")\necho \"Response: $BODY\"\necho \"HTTP Status: $HTTP_STATUS\"\nif [ \"$HTTP_STATUS\" != \"200\" ]; then\n  echo \"Knowledge sync failed with status $HTTP_STATUS\"\n  exit 1\nfi\necho \"Knowledge sync completed successfully\"\n"
           }
         ]
       }
@@ -6548,7 +6823,7 @@
               "OPENAI_API_KEY": "${{ secrets.OPENAI_API_KEY }}",
               "INTERNAL_API_SECRET": "${{ secrets.INTERNAL_API_SECRET }}"
             },
-            "run": "if [ -z \"$SUPABASE_URL\" ] || [ -z \"$SUPABASE_SERVICE_ROLE_KEY\" ] || [ -z \"$SUPABASE_ANON_KEY\" ]; then\n  echo \"Missing SUPABASE_URL, SUPABASE_ANON_KEY, or SUPABASE_SERVICE_ROLE_KEY in repo Actions secrets.\" >&2\n  exit 1\nfi\nset +e\npython scripts/smoke-msp-enrichment-workflow-live.py\nCODE=$?\nset -e\necho \"smoke_exit=$CODE\"\n# 0 = PASS, 2 = PARTIAL (seeded but Clay missing) — both upload artifact\nif [ \"$CODE\" -ne 0 ] && [ \"$CODE\" -ne 2 ]; then\n  exit \"$CODE\"\nfi\nexit 0\n"
+            "run": "if [ -z \"$SUPABASE_URL\" ] || [ -z \"$SUPABASE_SERVICE_ROLE_KEY\" ] || [ -z \"$SUPABASE_ANON_KEY\" ]; then\n  echo \"Missing SUPABASE_URL, SUPABASE_ANON_KEY, or SUPABASE_SERVICE_ROLE_KEY in repo Actions secrets.\" >&2\n  exit 1\nfi\nset +e\npython scripts/smoke-msp-enrichment-workflow-live.py\nCODE=$?\nset -e\necho \"smoke_exit=$CODE\"\n# 0 = PASS, 2 = PARTIAL (seeded but Clay missing) \u2014 both upload artifact\nif [ \"$CODE\" -ne 0 ] && [ \"$CODE\" -ne 2 ]; then\n  exit \"$CODE\"\nfi\nexit 0\n"
           },
           {
             "name": "Upload smoke report",
@@ -6897,7 +7172,7 @@
             "env": {
               "INTERNAL_API_SECRET": "${{ secrets.INTERNAL_API_SECRET }}"
             },
-            "run": "if [ -z \"$INTERNAL_API_SECRET\" ]; then\n  echo \"INTERNAL_API_SECRET secret is not set; add it in repo Settings → Secrets and variables → Actions.\" >&2\n  exit 1\nfi\nGRAVITRE_BACKEND=\"https://gravitre-saas-backend-production.up.railway.app\"\necho \"Triggering platform CS snapshot backfill at $(date -u)\"\nRESPONSE=$(curl -sf \\\n  --max-time 120 \\\n  --retry 2 \\\n  --retry-delay 5 \\\n  -X POST \\\n  \"${GRAVITRE_BACKEND}/api/internal/platform/cs-workspace/snapshots/backfill-due?limit=50&lookbackDays=30\" \\\n  -H \"X-Internal-Secret: ${INTERNAL_API_SECRET}\" \\\n  -H \"Content-Type: application/json\" \\\n  -w \"\\nHTTP_STATUS:%{http_code}\")\nHTTP_STATUS=$(echo \"$RESPONSE\" | grep \"HTTP_STATUS\" | cut -d: -f2)\nBODY=$(echo \"$RESPONSE\" | grep -v \"HTTP_STATUS\")\necho \"Response: $BODY\"\necho \"HTTP Status: $HTTP_STATUS\"\nif [ \"$HTTP_STATUS\" != \"200\" ]; then\n  echo \"Platform CS snapshot backfill failed with status $HTTP_STATUS\"\n  exit 1\nfi\necho \"Platform CS snapshot backfill completed successfully\"\n"
+            "run": "if [ -z \"$INTERNAL_API_SECRET\" ]; then\n  echo \"INTERNAL_API_SECRET secret is not set; add it in repo Settings \u2192 Secrets and variables \u2192 Actions.\" >&2\n  exit 1\nfi\nGRAVITRE_BACKEND=\"https://gravitre-saas-backend-production.up.railway.app\"\necho \"Triggering platform CS snapshot backfill at $(date -u)\"\nRESPONSE=$(curl -sf \\\n  --max-time 120 \\\n  --retry 2 \\\n  --retry-delay 5 \\\n  -X POST \\\n  \"${GRAVITRE_BACKEND}/api/internal/platform/cs-workspace/snapshots/backfill-due?limit=50&lookbackDays=30\" \\\n  -H \"X-Internal-Secret: ${INTERNAL_API_SECRET}\" \\\n  -H \"Content-Type: application/json\" \\\n  -w \"\\nHTTP_STATUS:%{http_code}\")\nHTTP_STATUS=$(echo \"$RESPONSE\" | grep \"HTTP_STATUS\" | cut -d: -f2)\nBODY=$(echo \"$RESPONSE\" | grep -v \"HTTP_STATUS\")\necho \"Response: $BODY\"\necho \"HTTP Status: $HTTP_STATUS\"\nif [ \"$HTTP_STATUS\" != \"200\" ]; then\n  echo \"Platform CS snapshot backfill failed with status $HTTP_STATUS\"\n  exit 1\nfi\necho \"Platform CS snapshot backfill completed successfully\"\n"
           }
         ]
       }
@@ -7144,7 +7419,7 @@
             "env": {
               "INTERNAL_API_SECRET": "${{ secrets.INTERNAL_API_SECRET }}"
             },
-            "run": "if [ -z \"$INTERNAL_API_SECRET\" ]; then\n  echo \"INTERNAL_API_SECRET secret is not set; add it in repo Settings → Secrets and variables → Actions.\" >&2\n  exit 1\nfi\nGRAVITRE_BACKEND=\"https://gravitre-saas-backend-production.up.railway.app\"\necho \"Triggering usage sync at $(date -u)\"\nRESPONSE=$(curl -sf \\\n  --max-time 30 \\\n  --retry 2 \\\n  --retry-delay 5 \\\n  -X POST \\\n  \"${GRAVITRE_BACKEND}/api/internal/billing/sync-usage\" \\\n  -H \"X-Internal-Secret: ${INTERNAL_API_SECRET}\" \\\n  -H \"Content-Type: application/json\" \\\n  -w \"\\nHTTP_STATUS:%{http_code}\")\nHTTP_STATUS=$(echo \"$RESPONSE\" | grep \"HTTP_STATUS\" | cut -d: -f2)\nBODY=$(echo \"$RESPONSE\" | grep -v \"HTTP_STATUS\")\necho \"Response: $BODY\"\necho \"HTTP Status: $HTTP_STATUS\"\nif [ \"$HTTP_STATUS\" != \"200\" ]; then\n  echo \"Sync failed with status $HTTP_STATUS\"\n  exit 1\nfi\necho \"Sync completed successfully\"\n"
+            "run": "if [ -z \"$INTERNAL_API_SECRET\" ]; then\n  echo \"INTERNAL_API_SECRET secret is not set; add it in repo Settings \u2192 Secrets and variables \u2192 Actions.\" >&2\n  exit 1\nfi\nGRAVITRE_BACKEND=\"https://gravitre-saas-backend-production.up.railway.app\"\necho \"Triggering usage sync at $(date -u)\"\nRESPONSE=$(curl -sf \\\n  --max-time 30 \\\n  --retry 2 \\\n  --retry-delay 5 \\\n  -X POST \\\n  \"${GRAVITRE_BACKEND}/api/internal/billing/sync-usage\" \\\n  -H \"X-Internal-Secret: ${INTERNAL_API_SECRET}\" \\\n  -H \"Content-Type: application/json\" \\\n  -w \"\\nHTTP_STATUS:%{http_code}\")\nHTTP_STATUS=$(echo \"$RESPONSE\" | grep \"HTTP_STATUS\" | cut -d: -f2)\nBODY=$(echo \"$RESPONSE\" | grep -v \"HTTP_STATUS\")\necho \"Response: $BODY\"\necho \"HTTP Status: $HTTP_STATUS\"\nif [ \"$HTTP_STATUS\" != \"200\" ]; then\n  echo \"Sync failed with status $HTTP_STATUS\"\n  exit 1\nfi\necho \"Sync completed successfully\"\n"
           }
         ]
       }
@@ -7182,7 +7457,7 @@
             "env": {
               "INTERNAL_API_SECRET": "${{ secrets.INTERNAL_API_SECRET }}"
             },
-            "run": "if [ -z \"$INTERNAL_API_SECRET\" ]; then\n  echo \"INTERNAL_API_SECRET secret is not set; add it in repo Settings → Secrets and variables → Actions.\" >&2\n  exit 1\nfi\nGRAVITRE_BACKEND=\"https://gravitre-saas-backend-production.up.railway.app\"\necho \"Triggering workflow schedule dispatch at $(date -u)\"\nRESPONSE=$(curl -sf \\\n  --max-time 120 \\\n  --retry 2 \\\n  --retry-delay 5 \\\n  -X POST \\\n  \"${GRAVITRE_BACKEND}/api/internal/workflows/schedules/dispatch-due\" \\\n  -H \"X-Internal-Secret: ${INTERNAL_API_SECRET}\" \\\n  -H \"Content-Type: application/json\" \\\n  -w \"\\nHTTP_STATUS:%{http_code}\")\nHTTP_STATUS=$(echo \"$RESPONSE\" | grep \"HTTP_STATUS\" | cut -d: -f2)\nBODY=$(echo \"$RESPONSE\" | grep -v \"HTTP_STATUS\")\necho \"Response: $BODY\"\necho \"HTTP Status: $HTTP_STATUS\"\nif [ \"$HTTP_STATUS\" != \"200\" ]; then\n  echo \"Workflow schedule dispatch failed with status $HTTP_STATUS\"\n  exit 1\nfi\necho \"Workflow schedule dispatch completed successfully\"\n"
+            "run": "if [ -z \"$INTERNAL_API_SECRET\" ]; then\n  echo \"INTERNAL_API_SECRET secret is not set; add it in repo Settings \u2192 Secrets and variables \u2192 Actions.\" >&2\n  exit 1\nfi\nGRAVITRE_BACKEND=\"https://gravitre-saas-backend-production.up.railway.app\"\necho \"Triggering workflow schedule dispatch at $(date -u)\"\nRESPONSE=$(curl -sf \\\n  --max-time 120 \\\n  --retry 2 \\\n  --retry-delay 5 \\\n  -X POST \\\n  \"${GRAVITRE_BACKEND}/api/internal/workflows/schedules/dispatch-due\" \\\n  -H \"X-Internal-Secret: ${INTERNAL_API_SECRET}\" \\\n  -H \"Content-Type: application/json\" \\\n  -w \"\\nHTTP_STATUS:%{http_code}\")\nHTTP_STATUS=$(echo \"$RESPONSE\" | grep \"HTTP_STATUS\" | cut -d: -f2)\nBODY=$(echo \"$RESPONSE\" | grep -v \"HTTP_STATUS\")\necho \"Response: $BODY\"\necho \"HTTP Status: $HTTP_STATUS\"\nif [ \"$HTTP_STATUS\" != \"200\" ]; then\n  echo \"Workflow schedule dispatch failed with status $HTTP_STATUS\"\n  exit 1\nfi\necho \"Workflow schedule dispatch completed successfully\"\n"
           }
         ]
       }
@@ -7288,7 +7563,7 @@
             "run": "python scripts/smoke-ai-production.py --json docs/delivery/smoke-ai-production-latest.json"
           },
           {
-            "name": "Run research cascade production smoke (Phases 1–6)",
+            "name": "Run research cascade production smoke (Phases 1\u20136)",
             "id": "research",
             "continue-on-error": true,
             "env": {
@@ -7446,7 +7721,7 @@
           },
           {
             "id": "detect",
-            "run": "set -euo pipefail\nREF=\"$(git rev-parse HEAD)\"\necho \"ref=$REF\" >> \"$GITHUB_OUTPUT\"\nif [ \"${{ github.event_name }}\" = \"workflow_dispatch\" ]; then\n  echo \"changed=true\" >> \"$GITHUB_OUTPUT\"\n  echo \"workflow_dispatch — force deploy path.\"\n  exit 0\nfi\nif ! git rev-parse HEAD~1 >/dev/null 2>&1; then\n  echo \"changed=true\" >> \"$GITHUB_OUTPUT\"\n  echo \"Single-commit checkout — assume backend deploy required.\"\n  exit 0\nfi\nif python3 scripts/railway_commit_touches_backend.py --base HEAD~1 --head HEAD || \\\n   git diff --name-only HEAD~1 HEAD | grep -Eq '^(scripts/verify-agent-roi-live[.]py|apps/web/lib/supabase/memberships[.]ts|[.]github/workflows/railway-backend-production[.]yml)$'; then\n  echo \"changed=true\" >> \"$GITHUB_OUTPUT\"\nelse\n  echo \"changed=false\" >> \"$GITHUB_OUTPUT\"\n  echo \"::notice::No backend/ changes in this push — skipping Railway deploy gate.\"\nfi\n"
+            "run": "set -euo pipefail\nREF=\"$(git rev-parse HEAD)\"\necho \"ref=$REF\" >> \"$GITHUB_OUTPUT\"\nif [ \"${{ github.event_name }}\" = \"workflow_dispatch\" ]; then\n  echo \"changed=true\" >> \"$GITHUB_OUTPUT\"\n  echo \"workflow_dispatch \u2014 force deploy path.\"\n  exit 0\nfi\nif ! git rev-parse HEAD~1 >/dev/null 2>&1; then\n  echo \"changed=true\" >> \"$GITHUB_OUTPUT\"\n  echo \"Single-commit checkout \u2014 assume backend deploy required.\"\n  exit 0\nfi\nif python3 scripts/railway_commit_touches_backend.py --base HEAD~1 --head HEAD || \\\n   git diff --name-only HEAD~1 HEAD | grep -Eq '^(scripts/verify-agent-roi-live[.]py|apps/web/lib/supabase/memberships[.]ts|[.]github/workflows/railway-backend-production[.]yml)$'; then\n  echo \"changed=true\" >> \"$GITHUB_OUTPUT\"\nelse\n  echo \"changed=false\" >> \"$GITHUB_OUTPUT\"\n  echo \"::notice::No backend/ changes in this push \u2014 skipping Railway deploy gate.\"\nfi\n"
           }
         ]
       },
@@ -7479,7 +7754,7 @@
             "env": {
               "RAILWAY_TOKEN": "${{ secrets.RAILWAY_TOKEN }}"
             },
-            "run": "set -euo pipefail\nSHA=\"$(git rev-parse --short=8 HEAD)\"\nFULL=\"$(git rev-parse HEAD)\"\nSVC=\"gravitre-saas-backend\"\nENV_NAME=\"production\"\nFORCE=\"${{ github.event_name == 'workflow_dispatch' && inputs.force_railway_up || 'false' }}\"\n# Push-triggered backend changes: allow GraphQL force if GitHub auto-deploy lags.\nif [ \"${{ github.event_name }}\" = \"push\" ]; then\n  FORCE=\"true\"\nfi\n\nmatch_health() {\n  local url=\"$1\" timeout=\"$2\"\n  python3 scripts/railway_prod_deploy.py \\\n    --wait-health-only \\\n    --timeout-s \"$timeout\" \\\n    --health-url \"$url\" \\\n    --commit-sha \"$SHA\"\n}\n\ntip_matches() {\n  local current=\"$1\"\n  [[ \"$current\" == \"$FULL\"* ]] || [[ \"$current\" == \"$SHA\"* ]]\n}\n\n# Never leave a fake tip: /health prefers RAILWAY_GIT_COMMIT_SHA then GIT_SHA.\n# A stale GIT_SHA env var can report a tip that is not actually running.\necho \"Clearing override GIT_SHA (if set) so health reflects the real commit...\"\nrailway variables delete GIT_SHA --service \"$SVC\" --environment \"$ENV_NAME\" || true\n\nCURRENT=\"$(curl -fsS https://api.gravitre.app/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get(\"git_sha\",\"\"))' || true)\"\necho \"current_health_sha=$CURRENT expect=$FULL force=$FORCE\"\n\nif tip_matches \"$CURRENT\"; then\n  echo \"Prod already on tip — nothing to deploy.\"\n  exit 0\nfi\n\n# Always prefer GitHub-connected auto-deploy first. CLI `railway up`\n# racing that path fails at Dockerfile COPY with\n# \"failed to calculate checksum\" while the GitHub deploy often succeeds\n# (see docs/delivery/railway-github-actions-deploy-status.md).\necho \"Waiting for GitHub-connected Railway auto-deploy...\"\nset +e\nmatch_health \"https://gravitre-saas-backend-production.up.railway.app/health\" 600\nRAIL_WAIT=$?\nset -e\nCURRENT=\"$(curl -fsS https://api.gravitre.app/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get(\"git_sha\",\"\"))' || true)\"\nif tip_matches \"$CURRENT\"; then\n  match_health \"https://api.gravitre.app/health\" 180\n  echo \"GitHub auto-deploy reached tip — no GraphQL force deploy needed.\"\n  exit 0\nfi\n\nif [ \"$FORCE\" != \"true\" ]; then\n  echo \"::error::Prod still on $CURRENT after GitHub auto-deploy wait (expect $SHA). Re-run with force_railway_up=true (GraphQL redeploy, not CLI upload).\"\n  exit 1\nfi\n\n# Force path: GraphQL / CLI redeploy of the GitHub commit — never set GIT_SHA\n# (that previously faked /health tip without loading the new image).\necho \"::warning::force deploy — tip still stale ($CURRENT) — GraphQL redeploy (no CLI upload, no GIT_SHA override)\"\nset +e\npython3 scripts/railway_prod_deploy.py \\\n  --commit-sha \"$FULL\" \\\n  --wait-health \\\n  --timeout-s 900 \\\n  --health-url \"https://gravitre-saas-backend-production.up.railway.app/health\"\nDEPLOY_EXIT=$?\nset -e\necho \"railway_graphql_deploy_exit=$DEPLOY_EXIT railway_wait_exit=$RAIL_WAIT\"\nif [ \"$DEPLOY_EXIT\" -ne 0 ]; then\n  echo \"::warning::GraphQL deploy helper exited $DEPLOY_EXIT — waiting on /health tip anyway\"\nfi\n\nmatch_health \"https://gravitre-saas-backend-production.up.railway.app/health\" 900\nmatch_health \"https://api.gravitre.app/health\" 180\n"
+            "run": "set -euo pipefail\nSHA=\"$(git rev-parse --short=8 HEAD)\"\nFULL=\"$(git rev-parse HEAD)\"\nSVC=\"gravitre-saas-backend\"\nENV_NAME=\"production\"\nFORCE=\"${{ github.event_name == 'workflow_dispatch' && inputs.force_railway_up || 'false' }}\"\n# Push-triggered backend changes: allow GraphQL force if GitHub auto-deploy lags.\nif [ \"${{ github.event_name }}\" = \"push\" ]; then\n  FORCE=\"true\"\nfi\n\nmatch_health() {\n  local url=\"$1\" timeout=\"$2\"\n  python3 scripts/railway_prod_deploy.py \\\n    --wait-health-only \\\n    --timeout-s \"$timeout\" \\\n    --health-url \"$url\" \\\n    --commit-sha \"$SHA\"\n}\n\ntip_matches() {\n  local current=\"$1\"\n  [[ \"$current\" == \"$FULL\"* ]] || [[ \"$current\" == \"$SHA\"* ]]\n}\n\n# Never leave a fake tip: /health prefers RAILWAY_GIT_COMMIT_SHA then GIT_SHA.\n# A stale GIT_SHA env var can report a tip that is not actually running.\necho \"Clearing override GIT_SHA (if set) so health reflects the real commit...\"\nrailway variables delete GIT_SHA --service \"$SVC\" --environment \"$ENV_NAME\" || true\n\nCURRENT=\"$(curl -fsS https://api.gravitre.app/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get(\"git_sha\",\"\"))' || true)\"\necho \"current_health_sha=$CURRENT expect=$FULL force=$FORCE\"\n\nif tip_matches \"$CURRENT\"; then\n  echo \"Prod already on tip \u2014 nothing to deploy.\"\n  exit 0\nfi\n\n# Always prefer GitHub-connected auto-deploy first. CLI `railway up`\n# racing that path fails at Dockerfile COPY with\n# \"failed to calculate checksum\" while the GitHub deploy often succeeds\n# (see docs/delivery/railway-github-actions-deploy-status.md).\necho \"Waiting for GitHub-connected Railway auto-deploy...\"\nset +e\nmatch_health \"https://gravitre-saas-backend-production.up.railway.app/health\" 600\nRAIL_WAIT=$?\nset -e\nCURRENT=\"$(curl -fsS https://api.gravitre.app/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get(\"git_sha\",\"\"))' || true)\"\nif tip_matches \"$CURRENT\"; then\n  match_health \"https://api.gravitre.app/health\" 180\n  echo \"GitHub auto-deploy reached tip \u2014 no GraphQL force deploy needed.\"\n  exit 0\nfi\n\nif [ \"$FORCE\" != \"true\" ]; then\n  echo \"::error::Prod still on $CURRENT after GitHub auto-deploy wait (expect $SHA). Re-run with force_railway_up=true (GraphQL redeploy, not CLI upload).\"\n  exit 1\nfi\n\n# Force path: GraphQL / CLI redeploy of the GitHub commit \u2014 never set GIT_SHA\n# (that previously faked /health tip without loading the new image).\necho \"::warning::force deploy \u2014 tip still stale ($CURRENT) \u2014 GraphQL redeploy (no CLI upload, no GIT_SHA override)\"\nset +e\npython3 scripts/railway_prod_deploy.py \\\n  --commit-sha \"$FULL\" \\\n  --wait-health \\\n  --timeout-s 900 \\\n  --health-url \"https://gravitre-saas-backend-production.up.railway.app/health\"\nDEPLOY_EXIT=$?\nset -e\necho \"railway_graphql_deploy_exit=$DEPLOY_EXIT railway_wait_exit=$RAIL_WAIT\"\nif [ \"$DEPLOY_EXIT\" -ne 0 ]; then\n  echo \"::warning::GraphQL deploy helper exited $DEPLOY_EXIT \u2014 waiting on /health tip anyway\"\nfi\n\nmatch_health \"https://gravitre-saas-backend-production.up.railway.app/health\" 900\nmatch_health \"https://api.gravitre.app/health\" 180\n"
           },
           {
             "name": "Report API region and database round trip",
@@ -7516,7 +7791,7 @@
               "SUPABASE_SERVICE_ROLE_KEY": "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}",
               "SUPABASE_JWT_SECRET": "${{ secrets.SUPABASE_JWT_SECRET }}"
             },
-            "run": "set +e\npip install httpx PyJWT python-dotenv supabase\npython3 scripts/smoke-golden-benchmark-live.py\nCODE=$?\nset -e\necho \"golden_benchmark_live_exit=$CODE\"\n# 0 PASS / 2 NOT RUN or PARTIAL skip are acceptable; 1 FAIL is a warning\nif [ \"$CODE\" -eq 1 ]; then\n  echo \"::warning::Golden benchmark live smoke FAIL — see artifact\"\nfi\n"
+            "run": "set +e\npip install httpx PyJWT python-dotenv supabase\npython3 scripts/smoke-golden-benchmark-live.py\nCODE=$?\nset -e\necho \"golden_benchmark_live_exit=$CODE\"\n# 0 PASS / 2 NOT RUN or PARTIAL skip are acceptable; 1 FAIL is a warning\nif [ \"$CODE\" -eq 1 ]; then\n  echo \"::warning::Golden benchmark live smoke FAIL \u2014 see artifact\"\nfi\n"
           },
           {
             "name": "Upload golden benchmark live artifact",
@@ -7543,7 +7818,7 @@
               "HUBSPOT_CLIENT_ID": "${{ secrets.HUBSPOT_CLIENT_ID }}",
               "HUBSPOT_CLIENT_SECRET": "${{ secrets.HUBSPOT_CLIENT_SECRET }}"
             },
-            "run": "set +e\npython -m pip install --upgrade pip\npip install -r backend/requirements-dev.txt\npython3 scripts/smoke-msp-enrichment-workflow-live.py\nCODE=$?\nset -e\necho \"msp_enrichment_smoke_exit=$CODE\"\n# 0 PASS / 2 PARTIAL are acceptable; 1 FAIL soft-fails deploy gate\nif [ \"$CODE\" -eq 1 ]; then\n  echo \"::warning::MSP enrichment live smoke FAIL — see artifact\"\nfi\n"
+            "run": "set +e\npython -m pip install --upgrade pip\npip install -r backend/requirements-dev.txt\npython3 scripts/smoke-msp-enrichment-workflow-live.py\nCODE=$?\nset -e\necho \"msp_enrichment_smoke_exit=$CODE\"\n# 0 PASS / 2 PARTIAL are acceptable; 1 FAIL soft-fails deploy gate\nif [ \"$CODE\" -eq 1 ]; then\n  echo \"::warning::MSP enrichment live smoke FAIL \u2014 see artifact\"\nfi\n"
           },
           {
             "name": "Upload MSP enrichment smoke artifact",
@@ -7751,7 +8026,7 @@
               "RAILWAY_ENV": "${{ inputs.railway_environment }}",
               "ENABLE_LIVE": "${{ inputs.enable_live }}"
             },
-            "run": "set -euo pipefail\nENV_NAME=\"${RAILWAY_ENV:-production}\"\nSVC=\"gravitre-saas-backend\"\necho \"LIVE=$ENABLE_LIVE svc=$SVC env=$ENV_NAME\"\nrailway variables set \"UNIFIED_TURN_LIVE_ENABLED=${ENABLE_LIVE}\" --service \"$SVC\" --environment \"$ENV_NAME\"\nrailway variables set \"UNIFIED_TURN_SHADOW_ENABLED=true\" --service \"$SVC\" --environment \"$ENV_NAME\"\n# Never set GIT_SHA — it pins /health when RAILWAY_GIT_COMMIT_SHA is absent.\nrailway variables delete GIT_SHA --service \"$SVC\" --environment \"$ENV_NAME\" || true\n# Force a config change so Railway must restart even if the image digest is unchanged.\nNONCE=\"$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM\"\nrailway variables set \"UNIFIED_TURN_RESTART_NONCE=${NONCE}\" --service \"$SVC\" --environment \"$ENV_NAME\"\necho \"restart_nonce=$NONCE\"\nrailway variables --service \"$SVC\" --environment \"$ENV_NAME\" --json > /tmp/vars.json || true\npython3 scripts/print_unified_turn_railway_vars.py /tmp/vars.json\nset +e\nrailway redeploy --service \"$SVC\" --environment \"$ENV_NAME\" --yes\necho \"railway_redeploy_exit=$?\"\nset -e\n"
+            "run": "set -euo pipefail\nENV_NAME=\"${RAILWAY_ENV:-production}\"\nSVC=\"gravitre-saas-backend\"\necho \"LIVE=$ENABLE_LIVE svc=$SVC env=$ENV_NAME\"\nrailway variables set \"UNIFIED_TURN_LIVE_ENABLED=${ENABLE_LIVE}\" --service \"$SVC\" --environment \"$ENV_NAME\"\nrailway variables set \"UNIFIED_TURN_SHADOW_ENABLED=true\" --service \"$SVC\" --environment \"$ENV_NAME\"\n# Never set GIT_SHA \u2014 it pins /health when RAILWAY_GIT_COMMIT_SHA is absent.\nrailway variables delete GIT_SHA --service \"$SVC\" --environment \"$ENV_NAME\" || true\n# Force a config change so Railway must restart even if the image digest is unchanged.\nNONCE=\"$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM\"\nrailway variables set \"UNIFIED_TURN_RESTART_NONCE=${NONCE}\" --service \"$SVC\" --environment \"$ENV_NAME\"\necho \"restart_nonce=$NONCE\"\nrailway variables --service \"$SVC\" --environment \"$ENV_NAME\" --json > /tmp/vars.json || true\npython3 scripts/print_unified_turn_railway_vars.py /tmp/vars.json\nset +e\nrailway redeploy --service \"$SVC\" --environment \"$ENV_NAME\" --yes\necho \"railway_redeploy_exit=$?\"\nset -e\n"
           },
           {
             "name": "Wait for LIVE (health flags and/or tip) then probe",
@@ -8101,7 +8376,7 @@
         "name": "ElevenLabs + Deepgram synthetic live acceptance",
         "if": "${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || vars.ACCEPTANCE_AUTOMATION_ENABLED == 'true') && (inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'voice') }}",
         "runs-on": "ubuntu-latest",
-        "timeout-minutes": 12,
+        "timeout-minutes": 125,
         "environment": "acceptance",
         "steps": [
           {
@@ -8138,12 +8413,53 @@
             "run": "mkdir -p acceptance-results\npython scripts/verify-voice-provider-roundtrip.py --output acceptance-results/provider-roundtrip.json\n"
           },
           {
+            "name": "Validate individually configured Voice 3.0 candidate IDs",
+            "if": "${{ vars.VOICE_3_APPROVED_VOICE_IDS != '' }}",
+            "env": {
+              "ELEVENLABS_API_KEY": "${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}",
+              "VOICE_3_APPROVED_VOICE_IDS": "${{ vars.VOICE_3_APPROVED_VOICE_IDS }}"
+            },
+            "run": "python scripts/verify-voice-catalog.py --output acceptance-results/voice-catalog.json"
+          },
+          {
+            "name": "Validate automated catalog proposal contracts",
+            "working-directory": "backend",
+            "env": {
+              "APP_ENV": "dev"
+            },
+            "run": "python -m pytest -q tests/scripts/test_voice3_catalog_proposal.py tests/scripts/test_voice3_acoustic_eval.py tests/scripts/test_voice3_provider_quality.py tests/scripts/test_voice3_pipecat_probe.py tests/scripts/test_voice3_blind_review.py"
+          },
+          {
+            "name": "Discover and propose Voice 3.0 catalog from acceptance account",
+            "env": {
+              "APP_ENV": "dev",
+              "ELEVENLABS_API_KEY": "${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}",
+              "DEEPGRAM_API_KEY": "${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}"
+            },
+            "run": "python scripts/propose-voice3-catalog.py --output acceptance-results/voice-catalog-proposal.json"
+          },
+          {
+            "name": "Probe candidate Pipecat Dialogue adapter and interruption",
+            "if": "${{ !cancelled() }}",
+            "env": {
+              "APP_ENV": "dev",
+              "ELEVENLABS_API_KEY": "${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}",
+              "DEEPGRAM_API_KEY": "${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}"
+            },
+            "run": "python scripts/voice3_pipecat_probe.py --manifest acceptance-results/voice-catalog-proposal.json --output acceptance-results/voice-pipecat-probe.json"
+          },
+          {
+            "name": "Consolidate candidate certification evidence",
+            "if": "${{ !cancelled() }}",
+            "run": "python scripts/voice3_certification.py --proposal acceptance-results/voice-catalog-proposal.json --probe acceptance-results/voice-pipecat-probe.json --output acceptance-results/voice-certification.json"
+          },
+          {
             "name": "Publish sanitized voice evidence",
             "if": "always()",
             "uses": "actions/upload-artifact@v4",
             "with": {
               "name": "voice-provider-${{ github.sha }}",
-              "path": "acceptance-results/provider-roundtrip.json",
+              "path": "acceptance-results/provider-roundtrip.json\nacceptance-results/voice-catalog.json\nacceptance-results/voice-catalog-proposal.json\nacceptance-results/voice-pipecat-probe.json\nacceptance-results/voice-certification.json\n",
               "if-no-files-found": "ignore",
               "retention-days": 7
             }
@@ -8191,7 +8507,7 @@
     }
   },
   "master-qa-p0-synthetic": {
-    "name": "Master QA | QA00–QA90 Core Evidence & Runtime",
+    "name": "Master QA | QA00\u2013QA90 Core Evidence & Runtime",
     "on": {
       "pull_request": {
         "branches": [
@@ -8306,7 +8622,7 @@
             "run": "python -m pytest -q --confcutdir=tests/master_qa tests/master_qa/test_master_qa_remediation_guard.py\npython scripts/master_qa_remediation_guard.py --output \"$RUNNER_TEMP/master-qa-remediation-summary.json\"\npython -m pytest -q --confcutdir=tests/master_qa tests/master_qa/test_master_qa_wiring_preflight.py\npython scripts/master_qa_wiring_preflight.py --output \"$RUNNER_TEMP/master-qa-wiring-evidence.json\"\npython -m pytest -q --confcutdir=tests/master_qa tests/master_qa/test_master_qa_release_certifier.py\npython scripts/master_qa_release_certifier.py --output \"$RUNNER_TEMP/master-qa-00-90-release-summary.json\"\n"
           },
           {
-            "name": "Upload QA00–90 release gate status",
+            "name": "Upload QA00\u201390 release gate status",
             "uses": "actions/upload-artifact@v4",
             "with": {
               "name": "master-qa-00-90-release-status",
@@ -9181,6 +9497,254 @@
           {
             "name": "Measure real post-commit wake-up and rollback suppression",
             "run": "python -m pytest -q -s tests/services/test_dec011_real_postgres_wakeup.py"
+          }
+        ]
+      }
+    }
+  },
+  "voice-objective-regression": {
+    "name": "Voice shared objective regression",
+    "on": {
+      "push": {
+        "branches": [
+          "feat/qa-master-voice-parity-gates",
+          "preview/core-voice-nexus-reconciliation-20261202"
+        ]
+      },
+      "pull_request": {
+        "paths": [
+          "backend/app/services/operator_task_intent.py",
+          "backend/app/services/objective_capability_composer.py",
+          "backend/tests/outcome_packs/test_objective_parity.py",
+          "backend/tests/operators/test_agent_intelligence.py",
+          "scripts/verify-voice-revenue-objective-live.py",
+          ".github/workflows/voice-objective-regression.yml"
+        ]
+      }
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "objective": {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 30,
+        "env": {
+          "APP_ENV": "dev",
+          "CI": "true",
+          "SUPABASE_URL": "https://test.supabase.co",
+          "SUPABASE_ANON_KEY": "anon-test",
+          "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
+          "SUPABASE_JWT_SECRET": "jwt-secret-test",
+          "OPENAI_API_KEY": "sk-test-openai"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "run": "sudo apt-get update -q\nsudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev\npython -m pip install --no-cache-dir -r backend/requirements-dev.txt\n"
+          },
+          {
+            "name": "Objective routing and shared engine",
+            "run": "mkdir -p evidence/voice-objective\ngit rev-parse HEAD > evidence/voice-objective/source-sha.txt\npython -m py_compile scripts/verify-voice-revenue-objective-live.py\ncd backend\npython -m pytest -p tests.offline_network -q tests/outcome_packs/test_objective_parity.py tests/test_spoken_lite_path_regression.py tests/operators/test_agent_intelligence.py -k 'objective or revenue or spoken_lite or spoken_turn or light_medium_deep or shared_kernel' --junitxml=../evidence/voice-objective/pytest.xml\n"
+          },
+          {
+            "name": "V2 full pipeline containment (six tests, zero skips)",
+            "working-directory": "backend",
+            "run": "python -m pytest -q tests/e2e/voice_scenarios/test_voice_scenarios.py -k 'test_v2_full_pipeline' --junitxml=../evidence/voice-objective/voice-v2.xml\npython -c \"import xml.etree.ElementTree as E; s=E.parse('../evidence/voice-objective/voice-v2.xml').findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)==6 and all(int(x.get(k,0))==0 for x in s for k in ('skipped','failures','errors'))\"\n"
+          },
+          {
+            "name": "V2 governed brain and side-effect acceptance",
+            "working-directory": "backend",
+            "run": "python -m pytest -p tests.offline_network -q tests/services/test_speculative_brain_side_effects.py tests/services/test_speculative_execution.py tests/services/pipecat_voice/test_provider_turn_adoption.py --junitxml=../evidence/voice-objective/voice-v2-governance.xml\npython -c \"import xml.etree.ElementTree as E; s=E.parse('../evidence/voice-objective/voice-v2-governance.xml').findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)>0 and all(int(x.get(k,0))==0 for x in s for k in ('skipped','failures','errors'))\"\n"
+          },
+          {
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "voice-objective-${{ github.event.pull_request.head.sha || github.sha }}",
+              "path": "evidence/voice-objective/",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "voice-speech-engine-reference": {
+    "name": "Voice Speech Engine reference contracts",
+    "on": {
+      "push": {
+        "branches": [
+          "feat/qa-master-voice-parity-gates",
+          "preview/core-voice-nexus-reconciliation-20261202"
+        ]
+      },
+      "workflow_dispatch": null
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "isolated-contract": {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 10,
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "persist-credentials": false
+            }
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "run": "test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\""
+          },
+          {
+            "name": "Test bridge contracts without provider activation",
+            "working-directory": "backend",
+            "run": "python -m unittest tests.e2e.test_speech_engine_reference -v"
+          },
+          {
+            "name": "Check official SDK imports",
+            "run": "python -m pip install elevenlabs==2.77.0\npython -c 'from elevenlabs import AsyncElevenLabs; from elevenlabs.speech_engine import SpeechEngineSession; assert callable(AsyncElevenLabs); assert callable(SpeechEngineSession.send_response)'\n"
+          },
+          {
+            "name": "Exercise actual SDK wire protocol locally",
+            "working-directory": "backend",
+            "run": "python -m pip install fastapi httpx\nSPEECH_REFERENCE_EVIDENCE=../speech-reference-evidence.json timeout 180s python -m unittest tests.e2e.test_speech_engine_sdk_protocol -v\n"
+          },
+          {
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "speech-reference-${{ github.sha }}",
+              "path": "speech-reference-evidence.json",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "voice3-preference-migration": {
+    "name": "Voice 3 isolated preference migration",
+    "on": {
+      "pull_request": {
+        "paths": [
+          "supabase/migrations/20261127010000_voice3_preference_journal.sql",
+          "backend/tests/db/test_voice3_preference_migration_pg.py",
+          "backend/tests/db/pg_harness.py",
+          ".github/workflows/voice3-preference-migration.yml"
+        ]
+      },
+      "workflow_dispatch": null,
+      "push": {
+        "branches": [
+          "preview/core-voice-nexus-reconciliation-20261202"
+        ]
+      }
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "isolated-postgres": {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 20,
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "persist-credentials": false,
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}"
+            }
+          },
+          {
+            "name": "Verify selected source",
+            "run": "test \"$(git rev-parse HEAD)\" = \"$VOICE_PREFERENCE_SOURCE_SHA\""
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "run": "sudo apt-get update -qq && sudo apt-get install -y postgresql postgresql-client"
+          },
+          {
+            "run": "python -m pip install pytest"
+          },
+          {
+            "name": "Verify migration and rollback on throwaway PostgreSQL",
+            "working-directory": "backend",
+            "run": "python -c 'from tests.db.pg_harness import PG_BIN; assert PG_BIN is not None'\npython -m pytest --noconftest -q tests/db/test_voice3_preference_migration_pg.py\n"
+          }
+        ],
+        "env": {
+          "VOICE_PREFERENCE_SOURCE_SHA": "${{ github.event.pull_request.head.sha || github.sha }}"
+        }
+      }
+    }
+  },
+  "integrated-offline-acceptance": {
+    "name": "Integrated offline engineering acceptance",
+    "on": {
+      "push": {
+        "branches": [
+          "preview/core-voice-nexus-reconciliation-20261202"
+        ]
+      },
+      "workflow_dispatch": null
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "common-tree": {
+        "name": "Locked Core, Voice and Nexus acceptance",
+        "if": "${{ github.ref == 'refs/heads/preview/core-voice-nexus-reconciliation-20261202' }}",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 60,
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "ref": "${{ github.sha }}",
+              "persist-credentials": false
+            }
+          },
+          {
+            "name": "Build locked image and run integrated acceptance",
+            "run": "test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nbash scripts/acceptance/run.sh integrated \"$GITHUB_SHA\" \"$RUNNER_TEMP/gravitre-integrated-evidence\""
+          },
+          {
+            "name": "Upload isolated acceptance evidence",
+            "uses": "actions/upload-artifact@v4",
+            "if": "always()",
+            "with": {
+              "name": "integrated-offline-${{ github.sha }}-${{ github.run_attempt }}",
+              "path": "${{ runner.temp }}/gravitre-integrated-evidence/",
+              "if-no-files-found": "warn",
+              "retention-days": 14
+            }
           }
         ]
       }

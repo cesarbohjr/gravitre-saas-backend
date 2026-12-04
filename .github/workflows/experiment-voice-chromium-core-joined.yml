@@ -1,0 +1,90 @@
+name: Joined Chromium PCM Core Front and Nexus
+on:
+  push:
+    branches: [experiment/voice-chromium-core-joined-20261204]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 05f9809343aecdae9f9a0dba2846d1b6f7cfd3c7
+  APP_ENV: dev
+  GRAVITRE_REQUIRE_PG: "1"
+  GRAVITRE_PG_LOOPBACK: "1"
+  GRAVITRE_PCM_CORE_CHROMIUM: "1"
+  VOICE_MATCHED_LIVE: "0"
+  VOICE_BROWSER_LIVE_PROVIDER: "0"
+  VOICE_BROWSER_LIVE_FLUX: "0"
+  DEEPGRAM_API_KEY: ""
+  ELEVENLABS_API_KEY: ""
+  VOICE_BROWSER_ACCEPTANCE_KEY: ""
+  NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:65531
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture
+  NEXT_TELEMETRY_DISABLED: "1"
+  NO_PROXY: localhost,127.0.0.1
+  PLAYWRIGHT_BASE_URL: http://127.0.0.1:3021
+jobs:
+  joined-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD^)" = "$TESTED_SHA"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "ab700809e8287c56b05af96239443796006f96ca"
+          git checkout --detach "$TESTED_SHA"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install isolated browser and database dependencies
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql ffmpeg redis-server
+          python -m pip install --no-cache-dir -r backend/requirements-dev.txt -r backend/requirements-voice-reference.txt
+          npm ci --ignore-scripts
+          pnpm --dir apps/web install --frozen-lockfile --ignore-scripts
+          npx --no-install playwright install --with-deps chromium
+      - name: Chromium microphone through one signed Core action
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          mkdir -p "$evidence"
+          export GRAVITRE_PG_BIN="$(pg_config --bindir)"
+          export GRAVITRE_VOICE_FRONT_EVIDENCE="$evidence/voice-front-dto.json"
+          export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$TESTED_SHA"
+          export GRAVITRE_VOICE_FRONT_EXPECTED_INGRESS="chromium_pcm"
+          git rev-parse HEAD HEAD^{tree} > "$evidence/source-and-tree.txt"
+          npx --no-install playwright --version > "$evidence/playwright-version.txt"
+          (cd backend && python -m pytest -q tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_chromium_session --junitxml="$evidence/core.xml")
+          sha256sum "$GRAVITRE_VOICE_FRONT_EVIDENCE" | cut -d " " -f1 > "$evidence/voice-front-dto.sha256"
+          (cd apps/web && pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit="$evidence/front.xml" __tests__/gravitre/voice-core-business-outcome-proof.test.tsx)
+          python - <<'PY'
+          import os, pathlib, json, xml.etree.ElementTree as ET
+          p = pathlib.Path(os.environ["GRAVITRE_VOICE_FRONT_EVIDENCE"])
+          d = json.loads(p.read_text())
+          assert d["sourceSha"] == os.environ["TESTED_SHA"] and d["voiceIngress"] == "chromium_pcm"
+          assert d["nexusAdmission"] == "rejected_no_governed_measurement"
+          for f, label in (("core.xml","voice_chromium_session"),("front.xml","same actual run")):
+              rows=list(ET.parse(p.with_name(f)).getroot().iter("testcase"))
+              assert len(rows)==1 and label in rows[0].attrib["name"]
+              assert all(rows[0].find(k) is None for k in ("failure","error","skipped"))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-chromium-joined-${{ env.TESTED_SHA }}
+          path: |
+            ${{ runner.temp }}/voice-chromium-joined/
+            test-results/**/error-context.md
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,4 +1,3 @@
-# Canonical development-branch lane; production release requires separate certification.
 name: QA 06-voice
 'on':
   workflow_dispatch:
@@ -18,7 +17,21 @@ name: QA 06-voice
         - voice-slo-gates
         - voice-stt-control-latency
         - release1-chat-voice-revocation-e2e
+        - voice-speech-engine-reference
+        - voice3-preference-migration
         default: master-qa-qa30-acoustic-qualification
+      voice_duplex_guard__live_candidate:
+        description: 'voice-duplex-guard: Optional isolated ElevenLabs candidate ID (blank = synthetic only)'
+        type: string
+        required: false
+      voice_duplex_guard__live_model:
+        description: 'voice-duplex-guard: Flash product baseline; choose v3 only for a separate Dialogue experiment'
+        type: choice
+        options:
+        - eleven_v3
+        - eleven_flash_v2_5
+        default: eleven_flash_v2_5
+        required: false
       voice_gates_2_3__run_paid_voice_acceptance:
         description: 'voice-gates-2-3: Explicitly authorize paid voice-provider acceptance (never enabled on PR pushes)'
         type: boolean
@@ -31,7 +44,9 @@ name: QA 06-voice
         default: false
   push:
     branches:
+    - feat/qa-master-voice-parity-gates
     - main
+    - preview/core-voice-nexus-reconciliation-20261202
   pull_request:
     types:
     - opened
@@ -41,8 +56,8 @@ name: QA 06-voice
   - cron: 0 7 * * *
   - cron: 15 6 * * *
 concurrency:
-  group: ${{ format('candidate-{0}', (inputs.source == 'voice-duplex-guard' && ('voice-duplex-guard')) || (inputs.source ==
-    'voice-slo-gates' && ('voice-slo-gates')) || github.run_id) }}
+  group: ${{ format('candidate-{0}', (inputs.source == 'voice-duplex-guard' && (format('voice-duplex-guard-{0}', github.event.pull_request.head.sha
+    || github.sha))) || (inputs.source == 'voice-slo-gates' && ('voice-slo-gates')) || github.run_id) }}
   cancel-in-progress: ${{ (inputs.source == 'voice-duplex-guard' && (false)) || (inputs.source == 'voice-slo-gates' && (false))
     || false }}
 jobs:
@@ -88,14 +103,18 @@ jobs:
       shell: python
       env:
         SOURCE_SCHEMAS: '{"master-qa-qa30-acoustic-qualification": {}, "master-qa-qa30-offline-cancellation": {}, "master-qa-qa30-voice-confirmed-turns":
-          {}, "run-acceptance-voice": {}, "voice-duplex-guard": {}, "voice-gates-2-3": {"run_paid_voice_acceptance": {"description":
+          {}, "run-acceptance-voice": {}, "voice-duplex-guard": {"live_candidate": {"description": "Optional isolated ElevenLabs
+          candidate ID (blank = synthetic only)", "type": "string", "required": false}, "live_model": {"description": "Flash
+          product baseline; choose v3 only for a separate Dialogue experiment", "type": "choice", "options": ["eleven_v3",
+          "eleven_flash_v2_5"], "default": "eleven_flash_v2_5"}}, "voice-gates-2-3": {"run_paid_voice_acceptance": {"description":
           "Explicitly authorize paid voice-provider acceptance (never enabled on PR pushes)", "type": "boolean", "required":
           true, "default": false}}, "voice-livekit-candidate": {}, "voice-slo-gates": {}, "voice-stt-control-latency": {"run_paid_provider_tests":
           {"description": "Explicit authorization for billable provider calls (default OFF)", "required": true, "type": "boolean",
-          "default": false}}, "release1-chat-voice-revocation-e2e": {}}'
+          "default": false}}, "release1-chat-voice-revocation-e2e": {}, "voice-objective-regression": {}, "voice-speech-engine-reference":
+          {}, "voice3-preference-migration": {}}'
         MANUAL_SOURCES: '["master-qa-qa30-acoustic-qualification", "master-qa-qa30-offline-cancellation", "master-qa-qa30-voice-confirmed-turns",
           "run-acceptance-voice", "voice-duplex-guard", "voice-gates-2-3", "voice-livekit-candidate", "voice-slo-gates", "voice-stt-control-latency",
-          "release1-chat-voice-revocation-e2e"]'
+          "release1-chat-voice-revocation-e2e", "voice-speech-engine-reference", "voice3-preference-migration"]'
         DISPATCH_VALUES: ${{ toJSON(inputs) }}
         EVENT_NAME: ${{ github.event_name }}
         CANONICAL_LANE: 06-voice
@@ -259,9 +278,31 @@ jobs:
   voice_duplex_guard__voice-duplex:
     name: Voice duplex capture guard
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      CI: 'true'
+      VOICE_DUPLEX_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      VOICE_BROWSER_LIVE_PROVIDER: '0'
+      SUPABASE_URL: https://test.supabase.co
+      SUPABASE_ANON_KEY: anon-test
+      SUPABASE_SERVICE_ROLE_KEY: service-role-test
+      SUPABASE_JWT_SECRET: jwt-secret-test
+      OPENAI_API_KEY: sk-test-openai
+      NEXT_PUBLIC_SUPABASE_URL: https://test.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: anon-test
     steps:
     - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
+    - name: Verify exact source and create evidence directory
+      run: 'test "$(git rev-parse HEAD)" = "$VOICE_DUPLEX_SOURCE_SHA"
+
+        mkdir -p evidence/voice-duplex
+
+        git rev-parse HEAD > evidence/voice-duplex/source-sha.txt
+
+        '
     - uses: pnpm/action-setup@v4
       with:
         version: 10
@@ -285,7 +326,7 @@ jobs:
       working-directory: backend
       run: 'python -m pip install --upgrade pip
 
-        python -m pip install --no-cache-dir -r requirements.txt
+        python -m pip install --no-cache-dir -r requirements-dev.txt
 
         df -h /
 
@@ -297,12 +338,24 @@ jobs:
 
         '
     - name: Verify local cancellation candidate remains shadow-only
+      id: cancellation
       working-directory: apps/web
       run: pnpm exec vitest run __tests__/voice-local-cancel-candidate.test.ts __tests__/voice-local-cancel-shadow-probe.test.ts
+        --reporter=junit --outputFile=../../evidence/voice-duplex/cancellation.xml
     - name: Install Playwright Chromium
       run: npx playwright install --with-deps chromium
+    - name: Verify PCM queue regression contracts
+      id: pcm
+      working-directory: apps/web
+      run: pnpm exec vitest run __tests__/lib/voice-audio-dsp.test.ts --reporter=junit --outputFile=../../evidence/voice-duplex/pcm.xml
+    - name: Enforce synthetic playback continuity
+      id: continuity
+      working-directory: apps/web
+      run: node scripts/voice-playback-continuity/run.mjs --quick --enforce --out ../../evidence/voice-duplex/continuity.json
     - name: Run voice duplex guard
-      run: npx playwright test --config=playwright.voice.config.ts
+      id: browser
+      if: ${{ !cancelled() }}
+      run: npx playwright test --config=playwright.voice.config.ts --grep-invert "live provider:" --reporter=junit,list
       env:
         CI: 'true'
         PLAYWRIGHT_BASE_URL: http://localhost:3021
@@ -310,29 +363,223 @@ jobs:
         PLAYWRIGHT_E2E: '1'
         PIPECAT_HARNESS_URL: http://127.0.0.1:8799
         PIPECAT_HARNESS_PYTHON: python
-        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-        SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        PLAYWRIGHT_JUNIT_OUTPUT_FILE: evidence/voice-duplex/browser.xml
+    - name: Validate exact-SHA evidence manifest
+      if: always()
+      env:
+        CANCELLATION_RESULT: ${{ steps.cancellation.outcome }}
+        PCM_RESULT: ${{ steps.pcm.outcome }}
+        CONTINUITY_RESULT: ${{ steps.continuity.outcome }}
+        BROWSER_RESULT: ${{ steps.browser.outcome }}
+      run: "python - <<'PY'\nimport hashlib, json, os, subprocess, xml.etree.ElementTree as ET\nfrom pathlib import Path\n\
+        p = Path('evidence/voice-duplex')\np.mkdir(parents=True, exist_ok=True)\nsha = subprocess.check_output(['git', 'rev-parse',\
+        \ 'HEAD'], text=True).strip()\nexpected = os.environ['VOICE_DUPLEX_SOURCE_SHA']\nresults = {k: os.environ.get(k.upper()\
+        \ + '_RESULT', '') for k in ('cancellation', 'pcm', 'continuity', 'browser')}\nfiles = {f.name: hashlib.sha256(f.read_bytes()).hexdigest()\
+        \ for f in p.iterdir() if f.is_file() and f.name != 'manifest.json'}\npassed = sha == expected and all(v == 'success'\
+        \ for v in results.values()) and {'source-sha.txt', 'cancellation.xml', 'pcm.xml', 'continuity.json', 'browser.xml'}\
+        \ <= files.keys()\ncounts = {}\ntry:\n    for name in ('cancellation', 'pcm', 'browser'):\n        cases = list(ET.parse(p\
+        \ / (name + '.xml')).iter('testcase'))\n        successful = sum(not any(c.find(tag) is not None for tag in ('failure',\
+        \ 'error', 'skipped')) for c in cases)\n        counts[name] = {'total': len(cases), 'passed': successful}\n     \
+        \   passed = passed and bool(cases) and successful == len(cases)\n    passed = passed and counts['browser']['total']\
+        \ == 5\n    c = json.loads((p / 'continuity.json').read_text())\n    rows = c['results']\n    actual = {(r['scenario']['pacing'],\
+        \ r['scenario']['ctxRate'], r['scenario']['oddSplit'], r['scenario']['seed'], r['scenario']['impl']) for r in rows}\n\
+        \    matrix = {(pace, rate, odd, 1, 'after') for pace in (1, 2) for rate in (44100, 48000) for odd in (False, True)}\n\
+        \    passed = passed and c['synthetic'] is True and c['enforced'] is True and not c['violations'] and len(rows) ==\
+        \ 8 and actual == matrix\n    counts['continuity'] = {'total': len(rows), 'violations': len(c['violations'])}\nexcept\
+        \ Exception as exc:\n    passed = False\n    counts['validation_error'] = str(exc)\n(p / 'manifest.json').write_text(json.dumps({'source_sha':\
+        \ sha, 'expected_sha': expected, 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],\
+        \ 'scope': 'synthetic only', 'results': results, 'counts': counts, 'sha256': files, 'passed': passed, 'live_certification':\
+        \ 'NOT RUN'}, indent=2) + '\\n')\nif not passed:\n    raise SystemExit('Voice duplex evidence incomplete or failing')\n\
+        PY\n"
     - name: Upload Playwright artifacts
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: voice-duplex-guard-artifacts
-        if-no-files-found: ignore
+        name: voice-duplex-guard-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+        if-no-files-found: error
         retention-days: 14
         path: 'test-results/
 
           playwright-report/
+
+          evidence/voice-duplex/
 
           '
     needs:
     - dispatch_contract
     if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
       'voice-duplex-guard') && ((!cancelled() && (true))) }}
+    permissions:
+      contents: read
     concurrency:
-      group: ${{ format('candidate-{0}-{1}-{2}', 'voice-duplex-guard', 'voice_duplex_guard__voice-duplex', toJSON(matrix))
-        }}
+      group: ${{ format('candidate-{0}-{1}-{2}', format('voice-duplex-guard-{0}', github.event.pull_request.head.sha || github.sha),
+        'voice_duplex_guard__voice-duplex', toJSON(matrix)) }}
+      cancel-in-progress: ${{ false }}
+  voice_duplex_guard__adaptive-buffer-shards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        seed:
+        - 1
+        - 2
+        - 3
+    env:
+      VOICE_COMPARISON_SEED: ${{ matrix.seed }}
+      VOICE_DUPLEX_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
+    - run: test "$(git rev-parse HEAD)" = "$VOICE_DUPLEX_SOURCE_SHA"
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 10
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - run: 'npm install
+
+        cd apps/web && pnpm install --frozen-lockfile
+
+        '
+    - run: npx playwright install --with-deps chromium
+    - name: Compare isolated buffer policies
+      working-directory: apps/web
+      run: node scripts/voice-playback-continuity/run.mjs --compare-policies --out ../../buffer-shard-${{ matrix.seed }}.json
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: buffer-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}-${{ matrix.seed
+          }}
+        path: buffer-shard-${{ matrix.seed }}.json
+        if-no-files-found: error
+        retention-days: 14
+    name: adaptive-buffer-shards
+    needs:
+    - dispatch_contract
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice-duplex-guard') && ((!cancelled() && (true))) }}
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ format('candidate-{0}-{1}-{2}', format('voice-duplex-guard-{0}', github.event.pull_request.head.sha || github.sha),
+        'voice_duplex_guard__adaptive-buffer-shards', toJSON(matrix)) }}
+      cancel-in-progress: ${{ false }}
+  voice_duplex_guard__adaptive-buffer-comparison:
+    needs:
+    - dispatch_contract
+    - voice_duplex_guard__adaptive-buffer-shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VOICE_DUPLEX_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
+    - run: test "$(git rev-parse HEAD)" = "$VOICE_DUPLEX_SOURCE_SHA"
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: buffer-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}-*
+        path: buffer-shards
+        merge-multiple: true
+    - name: Assemble exact-SHA comparison
+      run: node apps/web/scripts/voice-playback-continuity/merge-shards.mjs buffer-shards buffer-comparison.json
+    - name: Mandatory synthetic candidate promotion gate
+      run: node apps/web/scripts/voice-playback-continuity/promotion-gate.mjs buffer-comparison.json buffer-promotion.json
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: adaptive-buffer-comparison-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+        path: 'buffer-comparison.json
+
+          buffer-promotion.json
+
+          '
+        if-no-files-found: error
+    name: adaptive-buffer-comparison
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice-duplex-guard') && ((!cancelled() && (needs.voice_duplex_guard__adaptive-buffer-shards.result == 'success')))
+      }}
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ format('candidate-{0}-{1}-{2}', format('voice-duplex-guard-{0}', github.event.pull_request.head.sha || github.sha),
+        'voice_duplex_guard__adaptive-buffer-comparison', toJSON(matrix)) }}
+      cancel-in-progress: ${{ false }}
+  voice_duplex_guard__live-candidate-browser:
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice-duplex-guard') && (!cancelled() && (true) && (github.event_name == 'workflow_dispatch' && inputs.voice_duplex_guard__live_candidate
+      != '')) }}
+    runs-on: ubuntu-latest
+    environment: acceptance
+    timeout-minutes: 35
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - name: Verify isolated candidate source
+      run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 10
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install isolated harness dependencies
+      run: 'sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+
+        python -m pip install --no-cache-dir -r backend/requirements.txt
+
+        npm install
+
+        cd apps/web && pnpm install --frozen-lockfile
+
+        '
+    - run: npx playwright install --with-deps chromium
+    - name: Verify actual candidate browser journey
+      env:
+        CI: 'true'
+        VOICE_BROWSER_LIVE_PROVIDER: '1'
+        VOICE_BROWSER_ACCEPTANCE_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
+        VOICE_BROWSER_CANDIDATE_ID: ${{ inputs.voice_duplex_guard__live_candidate }}
+        VOICE_BROWSER_MODEL: ${{ inputs.voice_duplex_guard__live_model || 'eleven_flash_v2_5' }}
+        SUPABASE_URL: https://test.supabase.co
+        SUPABASE_ANON_KEY: anon-test
+        SUPABASE_SERVICE_ROLE_KEY: service-role-test
+        SUPABASE_JWT_SECRET: jwt-secret-test
+        OPENAI_API_KEY: sk-test-openai
+        NEXT_PUBLIC_SUPABASE_URL: https://test.supabase.co
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: anon-test
+      run: 'npx playwright test --config=playwright.voice.config.ts --grep "live provider: browser PCM"
+
+        '
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: live-candidate-browser-${{ github.sha }}
+        path: test-results/
+        if-no-files-found: ignore
+        retention-days: 7
+    name: live-candidate-browser
+    needs:
+    - dispatch_contract
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ format('candidate-{0}-{1}-{2}', format('voice-duplex-guard-{0}', github.event.pull_request.head.sha || github.sha),
+        'voice_duplex_guard__live-candidate-browser', toJSON(matrix)) }}
       cancel-in-progress: ${{ false }}
   voice_gates_2_3__standing-batteries:
     if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
@@ -896,6 +1143,149 @@ jobs:
       'release1-chat-voice-revocation-e2e') && ((!cancelled() && (true))) }}
     permissions:
       contents: read
+  voice_objective_regression__objective:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_ENV: dev
+      CI: 'true'
+      SUPABASE_URL: https://test.supabase.co
+      SUPABASE_ANON_KEY: anon-test
+      SUPABASE_SERVICE_ROLE_KEY: service-role-test
+      SUPABASE_JWT_SECRET: jwt-secret-test
+      OPENAI_API_KEY: sk-test-openai
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: 'sudo apt-get update -q
+
+        sudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev
+
+        python -m pip install --no-cache-dir -r backend/requirements-dev.txt
+
+        '
+    - name: Objective routing and shared engine
+      run: 'mkdir -p evidence/voice-objective
+
+        git rev-parse HEAD > evidence/voice-objective/source-sha.txt
+
+        python -m py_compile scripts/verify-voice-revenue-objective-live.py
+
+        cd backend
+
+        python -m pytest -p tests.offline_network -q tests/outcome_packs/test_objective_parity.py tests/test_spoken_lite_path_regression.py
+        tests/operators/test_agent_intelligence.py -k ''objective or revenue or spoken_lite or spoken_turn or light_medium_deep
+        or shared_kernel'' --junitxml=../evidence/voice-objective/pytest.xml
+
+        '
+    - name: V2 full pipeline containment (six tests, zero skips)
+      working-directory: backend
+      run: 'python -m pytest -q tests/e2e/voice_scenarios/test_voice_scenarios.py -k ''test_v2_full_pipeline'' --junitxml=../evidence/voice-objective/voice-v2.xml
+
+        python -c "import xml.etree.ElementTree as E; s=E.parse(''../evidence/voice-objective/voice-v2.xml'').findall(''.//testsuite'');
+        assert sum(int(x.get(''tests'',0)) for x in s)==6 and all(int(x.get(k,0))==0 for x in s for k in (''skipped'',''failures'',''errors''))"
+
+        '
+    - name: V2 governed brain and side-effect acceptance
+      working-directory: backend
+      run: 'python -m pytest -p tests.offline_network -q tests/services/test_speculative_brain_side_effects.py tests/services/test_speculative_execution.py
+        tests/services/pipecat_voice/test_provider_turn_adoption.py --junitxml=../evidence/voice-objective/voice-v2-governance.xml
+
+        python -c "import xml.etree.ElementTree as E; s=E.parse(''../evidence/voice-objective/voice-v2-governance.xml'').findall(''.//testsuite'');
+        assert sum(int(x.get(''tests'',0)) for x in s)>0 and all(int(x.get(k,0))==0 for x in s for k in (''skipped'',''failures'',''errors''))"
+
+        '
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: voice-objective-${{ github.event.pull_request.head.sha || github.sha }}
+        path: evidence/voice-objective/
+        if-no-files-found: error
+    name: objective
+    needs:
+    - dispatch_contract
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice-objective-regression') && ((!cancelled() && (true))) }}
+    permissions:
+      contents: read
+  voice_speech_engine_reference__isolated-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+    - name: Test bridge contracts without provider activation
+      working-directory: backend
+      run: python -m unittest tests.e2e.test_speech_engine_reference -v
+    - name: Check official SDK imports
+      run: 'python -m pip install elevenlabs==2.77.0
+
+        python -c ''from elevenlabs import AsyncElevenLabs; from elevenlabs.speech_engine import SpeechEngineSession; assert
+        callable(AsyncElevenLabs); assert callable(SpeechEngineSession.send_response)''
+
+        '
+    - name: Exercise actual SDK wire protocol locally
+      working-directory: backend
+      run: 'python -m pip install fastapi httpx
+
+        SPEECH_REFERENCE_EVIDENCE=../speech-reference-evidence.json timeout 180s python -m unittest tests.e2e.test_speech_engine_sdk_protocol
+        -v
+
+        '
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: speech-reference-${{ github.sha }}
+        path: speech-reference-evidence.json
+        if-no-files-found: error
+    name: isolated-contract
+    needs:
+    - dispatch_contract
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice-speech-engine-reference') && ((!cancelled() && (true))) }}
+    permissions:
+      contents: read
+  voice3_preference_migration__isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+    - name: Verify selected source
+      run: test "$(git rev-parse HEAD)" = "$VOICE_PREFERENCE_SOURCE_SHA"
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: sudo apt-get update -qq && sudo apt-get install -y postgresql postgresql-client
+    - run: python -m pip install pytest
+    - name: Verify migration and rollback on throwaway PostgreSQL
+      working-directory: backend
+      run: 'python -c ''from tests.db.pg_harness import PG_BIN; assert PG_BIN is not None''
+
+        python -m pytest --noconftest -q tests/db/test_voice3_preference_migration_pg.py
+
+        '
+    env:
+      VOICE_PREFERENCE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    name: isolated-postgres
+    needs:
+    - dispatch_contract
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'voice3-preference-migration') && ((!cancelled() && (true))) }}
+    permissions:
+      contents: read
   source_outcomes:
     name: Record independent source workflow outcomes
     if: ${{ always() && needs.dispatch_contract.result == 'success' }}
@@ -910,6 +1300,9 @@ jobs:
     - master_qa_qa30_voice_confirmed_turns__replay
     - run_acceptance_voice__voice
     - voice_duplex_guard__voice-duplex
+    - voice_duplex_guard__adaptive-buffer-shards
+    - voice_duplex_guard__adaptive-buffer-comparison
+    - voice_duplex_guard__live-candidate-browser
     - voice_gates_2_3__standing-batteries
     - voice_gates_2_3__paired-runtime-readiness
     - voice_gates_2_3__live-provider
@@ -919,6 +1312,9 @@ jobs:
     - voice_slo_gates__voice-slo
     - voice_stt_control_latency__control-latency
     - release1_chat_voice_revocation_e2e__revocation-e2e
+    - voice_objective_regression__objective
+    - voice_speech_engine_reference__isolated-contract
+    - voice3_preference_migration__isolated-postgres
     steps:
     - name: Bind source outcomes to this run
       shell: python
@@ -936,27 +1332,37 @@ jobs:
           "master-qa-qa30-voice-confirmed-turns": {"display_name": "Master QA | QA30 Voice Confirmed-Turn Replay", "jobs":
           ["master_qa_qa30_voice_confirmed_turns__replay"]}, "run-acceptance-voice": {"display_name": "Run live ElevenLabs
           and Deepgram acceptance", "jobs": ["run_acceptance_voice__voice"]}, "voice-duplex-guard": {"display_name": "Voice
-          duplex browser guard", "jobs": ["voice_duplex_guard__voice-duplex"]}, "voice-gates-2-3": {"display_name": "Master
-          QA | QA30 Voice Safety and Acceptance", "jobs": ["voice_gates_2_3__standing-batteries", "voice_gates_2_3__paired-runtime-readiness",
-          "voice_gates_2_3__live-provider", "voice_gates_2_3__governed-actions"]}, "voice-livekit-candidate": {"display_name":
-          "Isolated LiveKit candidate contracts", "jobs": ["voice_livekit_candidate__sdk-contracts", "voice_livekit_candidate__connected-rtc"]},
-          "voice-slo-gates": {"display_name": "Voice SLO two-metric gates", "jobs": ["voice_slo_gates__voice-slo"]}, "voice-stt-control-latency":
-          {"display_name": "Voice provider control latency diagnosis", "jobs": ["voice_stt_control_latency__control-latency"]},
-          "release1-chat-voice-revocation-e2e": {"display_name": "Release 1 chat and voice revocation end to end", "jobs":
-          ["release1_chat_voice_revocation_e2e__revocation-e2e"]}}'
+          duplex browser guard", "jobs": ["voice_duplex_guard__voice-duplex", "voice_duplex_guard__adaptive-buffer-shards",
+          "voice_duplex_guard__adaptive-buffer-comparison", "voice_duplex_guard__live-candidate-browser"]}, "voice-gates-2-3":
+          {"display_name": "Master QA | QA30 Voice Safety and Acceptance", "jobs": ["voice_gates_2_3__standing-batteries",
+          "voice_gates_2_3__paired-runtime-readiness", "voice_gates_2_3__live-provider", "voice_gates_2_3__governed-actions"]},
+          "voice-livekit-candidate": {"display_name": "Isolated LiveKit candidate contracts", "jobs": ["voice_livekit_candidate__sdk-contracts",
+          "voice_livekit_candidate__connected-rtc"]}, "voice-slo-gates": {"display_name": "Voice SLO two-metric gates", "jobs":
+          ["voice_slo_gates__voice-slo"]}, "voice-stt-control-latency": {"display_name": "Voice provider control latency diagnosis",
+          "jobs": ["voice_stt_control_latency__control-latency"]}, "release1-chat-voice-revocation-e2e": {"display_name":
+          "Release 1 chat and voice revocation end to end", "jobs": ["release1_chat_voice_revocation_e2e__revocation-e2e"]},
+          "voice-objective-regression": {"display_name": "Voice shared objective regression", "jobs": ["voice_objective_regression__objective"]},
+          "voice-speech-engine-reference": {"display_name": "Voice Speech Engine reference contracts", "jobs": ["voice_speech_engine_reference__isolated-contract"]},
+          "voice3-preference-migration": {"display_name": "Voice 3 isolated preference migration", "jobs": ["voice3_preference_migration__isolated-postgres"]}}'
         JOB_RESULTS: '{"master_qa_qa30_acoustic_qualification__kws-qualification": {"result": "${{ needs.master_qa_qa30_acoustic_qualification__kws-qualification.result
           }}"}, "master_qa_qa30_offline_cancellation__inspect-without-paid-providers": {"result": "${{ needs.master_qa_qa30_offline_cancellation__inspect-without-paid-providers.result
           }}"}, "master_qa_qa30_voice_confirmed_turns__replay": {"result": "${{ needs.master_qa_qa30_voice_confirmed_turns__replay.result
           }}"}, "run_acceptance_voice__voice": {"result": "${{ needs.run_acceptance_voice__voice.result }}"}, "voice_duplex_guard__voice-duplex":
-          {"result": "${{ needs.voice_duplex_guard__voice-duplex.result }}"}, "voice_gates_2_3__standing-batteries": {"result":
-          "${{ needs.voice_gates_2_3__standing-batteries.result }}"}, "voice_gates_2_3__paired-runtime-readiness": {"result":
-          "${{ needs.voice_gates_2_3__paired-runtime-readiness.result }}"}, "voice_gates_2_3__live-provider": {"result": "${{
-          needs.voice_gates_2_3__live-provider.result }}"}, "voice_gates_2_3__governed-actions": {"result": "${{ needs.voice_gates_2_3__governed-actions.result
+          {"result": "${{ needs.voice_duplex_guard__voice-duplex.result }}"}, "voice_duplex_guard__adaptive-buffer-shards":
+          {"result": "${{ needs.voice_duplex_guard__adaptive-buffer-shards.result }}"}, "voice_duplex_guard__adaptive-buffer-comparison":
+          {"result": "${{ needs.voice_duplex_guard__adaptive-buffer-comparison.result }}"}, "voice_duplex_guard__live-candidate-browser":
+          {"result": "${{ needs.voice_duplex_guard__live-candidate-browser.result }}"}, "voice_gates_2_3__standing-batteries":
+          {"result": "${{ needs.voice_gates_2_3__standing-batteries.result }}"}, "voice_gates_2_3__paired-runtime-readiness":
+          {"result": "${{ needs.voice_gates_2_3__paired-runtime-readiness.result }}"}, "voice_gates_2_3__live-provider": {"result":
+          "${{ needs.voice_gates_2_3__live-provider.result }}"}, "voice_gates_2_3__governed-actions": {"result": "${{ needs.voice_gates_2_3__governed-actions.result
           }}"}, "voice_livekit_candidate__sdk-contracts": {"result": "${{ needs.voice_livekit_candidate__sdk-contracts.result
           }}"}, "voice_livekit_candidate__connected-rtc": {"result": "${{ needs.voice_livekit_candidate__connected-rtc.result
           }}"}, "voice_slo_gates__voice-slo": {"result": "${{ needs.voice_slo_gates__voice-slo.result }}"}, "voice_stt_control_latency__control-latency":
           {"result": "${{ needs.voice_stt_control_latency__control-latency.result }}"}, "release1_chat_voice_revocation_e2e__revocation-e2e":
-          {"result": "${{ needs.release1_chat_voice_revocation_e2e__revocation-e2e.result }}"}}'
+          {"result": "${{ needs.release1_chat_voice_revocation_e2e__revocation-e2e.result }}"}, "voice_objective_regression__objective":
+          {"result": "${{ needs.voice_objective_regression__objective.result }}"}, "voice_speech_engine_reference__isolated-contract":
+          {"result": "${{ needs.voice_speech_engine_reference__isolated-contract.result }}"}, "voice3_preference_migration__isolated-postgres":
+          {"result": "${{ needs.voice3_preference_migration__isolated-postgres.result }}"}}'
         SELECTED: ${{ needs.dispatch_contract.outputs.selected }}
     - uses: actions/upload-artifact@v4
       with:

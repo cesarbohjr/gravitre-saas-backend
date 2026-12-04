@@ -6,6 +6,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.entity_relationship_service import has_unscoped_cluster_endpoint, without_unscoped_cluster_edges
 
 logger = get_logger(__name__)
 
@@ -105,19 +106,19 @@ async def merge(
             return []
         try:
             # Columns match org_entity_relationships migration (no metadata column).
-            edges = (
+            edge_query = (
                 client.table("org_entity_relationships")
                 .select(
                     "id,org_id,source_entity_type,source_entity_id,"
                     "target_entity_type,target_entity_id,relationship_type,confidence"
                 )
                 .eq("org_id", org_id)
-                .limit(40)
-                .execute()
-                .data
-                or []
             )
-            return [e for e in edges if str(e.get("org_id") or "") == org_id]
+            edges = without_unscoped_cluster_edges(edge_query).limit(40).execute().data or []
+            return [
+                edge for edge in edges
+                if str(edge.get("org_id") or "") == org_id and not has_unscoped_cluster_endpoint(edge)
+            ]
         except Exception as exc:  # noqa: BLE001
             logger.debug("cognitive_knowledge_edges_skipped error=%s", exc)
             return []

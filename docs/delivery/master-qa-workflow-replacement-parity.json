@@ -1,11 +1,11 @@
 {
-  "source_count": 96,
+  "source_count": 100,
   "candidate_count": 12,
-  "source_job_count": 125,
+  "source_job_count": 132,
   "static_contract_parity": "PASS",
   "runtime_parity": "REQUIRES_INDEPENDENT_RUN_EVIDENCE",
   "automatic_trigger_parity": "STATIC_REPLAY_PASS_RUNTIME_PENDING",
-  "automatic_source_event_contract_count": 99,
+  "automatic_source_event_contract_count": 106,
   "required_checks": "VERIFIED_ADMIN_UI",
   "retirement_authorized": false,
   "required_contexts": [
@@ -41,7 +41,8 @@
       "automatic_trigger_contract": {
         "push": {
           "branches": [
-            "main"
+            "main",
+            "preview/core-voice-nexus-reconciliation-20261202"
           ]
         },
         "pull_request": {
@@ -1242,14 +1243,27 @@
       "display_name": "Voice duplex browser guard",
       "lane": "06-voice",
       "jobs": {
-        "voice-duplex": "voice_duplex_guard__voice-duplex"
+        "voice-duplex": "voice_duplex_guard__voice-duplex",
+        "adaptive-buffer-shards": "voice_duplex_guard__adaptive-buffer-shards",
+        "adaptive-buffer-comparison": "voice_duplex_guard__adaptive-buffer-comparison",
+        "live-candidate-browser": "voice_duplex_guard__live-candidate-browser"
       },
       "automatic_trigger_contract": {
+        "push": {
+          "branches": [
+            "feat/qa-master-voice-parity-gates",
+            "preview/core-voice-nexus-reconciliation-20261202"
+          ]
+        },
         "pull_request": {
           "paths": [
             "apps/web/hooks/use-voice-duplex-session.ts",
             "apps/web/lib/voice-*.ts",
             "apps/web/public/voice-worklets/**",
+            "apps/web/scripts/voice-playback-continuity/**",
+            "apps/web/__tests__/lib/voice-audio-dsp.test.ts",
+            "apps/web/__tests__/voice-local-cancel*.test.ts",
+            "apps/web/lib/__tests__/voice-local-cancel*.test.ts",
             "apps/web/lib/pipecat-voice-client.ts",
             "apps/web/app/e2e/voice-duplex/**",
             "apps/web/app/api/voice/**",
@@ -1267,7 +1281,24 @@
             "cron": "0 7 * * *"
           }
         ],
-        "workflow_dispatch": null
+        "workflow_dispatch": {
+          "inputs": {
+            "live_candidate": {
+              "description": "Optional isolated ElevenLabs candidate ID (blank = synthetic only)",
+              "type": "string",
+              "required": false
+            },
+            "live_model": {
+              "description": "Flash product baseline; choose v3 only for a separate Dialogue experiment",
+              "type": "choice",
+              "options": [
+                "eleven_v3",
+                "eleven_flash_v2_5"
+              ],
+              "default": "eleven_flash_v2_5"
+            }
+          }
+        }
       },
       "manual_dispatch_supported": true
     },
@@ -1429,6 +1460,76 @@
           ]
         },
         "workflow_dispatch": null
+      },
+      "manual_dispatch_supported": true
+    },
+    {
+      "source": ".github/workflows/voice-objective-regression.yml",
+      "display_name": "Voice shared objective regression",
+      "lane": "06-voice",
+      "jobs": {
+        "objective": "voice_objective_regression__objective"
+      },
+      "automatic_trigger_contract": {
+        "push": {
+          "branches": [
+            "feat/qa-master-voice-parity-gates",
+            "preview/core-voice-nexus-reconciliation-20261202"
+          ]
+        },
+        "pull_request": {
+          "paths": [
+            "backend/app/services/operator_task_intent.py",
+            "backend/app/services/objective_capability_composer.py",
+            "backend/tests/outcome_packs/test_objective_parity.py",
+            "backend/tests/operators/test_agent_intelligence.py",
+            "scripts/verify-voice-revenue-objective-live.py",
+            ".github/workflows/voice-objective-regression.yml"
+          ]
+        }
+      },
+      "manual_dispatch_supported": false
+    },
+    {
+      "source": ".github/workflows/voice-speech-engine-reference.yml",
+      "display_name": "Voice Speech Engine reference contracts",
+      "lane": "06-voice",
+      "jobs": {
+        "isolated-contract": "voice_speech_engine_reference__isolated-contract"
+      },
+      "automatic_trigger_contract": {
+        "push": {
+          "branches": [
+            "feat/qa-master-voice-parity-gates",
+            "preview/core-voice-nexus-reconciliation-20261202"
+          ]
+        },
+        "workflow_dispatch": null
+      },
+      "manual_dispatch_supported": true
+    },
+    {
+      "source": ".github/workflows/voice3-preference-migration.yml",
+      "display_name": "Voice 3 isolated preference migration",
+      "lane": "06-voice",
+      "jobs": {
+        "isolated-postgres": "voice3_preference_migration__isolated-postgres"
+      },
+      "automatic_trigger_contract": {
+        "pull_request": {
+          "paths": [
+            "supabase/migrations/20261127010000_voice3_preference_journal.sql",
+            "backend/tests/db/test_voice3_preference_migration_pg.py",
+            "backend/tests/db/pg_harness.py",
+            ".github/workflows/voice3-preference-migration.yml"
+          ]
+        },
+        "workflow_dispatch": null,
+        "push": {
+          "branches": [
+            "preview/core-voice-nexus-reconciliation-20261202"
+          ]
+        }
       },
       "manual_dispatch_supported": true
     },
@@ -2340,8 +2441,25 @@
       "manual_dispatch_supported": true
     },
     {
+      "source": ".github/workflows/integrated-offline-acceptance.yml",
+      "display_name": "Integrated offline engineering acceptance",
+      "lane": "12-independent-acceptance",
+      "jobs": {
+        "common-tree": "integrated_offline_acceptance__common-tree"
+      },
+      "automatic_trigger_contract": {
+        "push": {
+          "branches": [
+            "preview/core-voice-nexus-reconciliation-20261202"
+          ]
+        },
+        "workflow_dispatch": null
+      },
+      "manual_dispatch_supported": true
+    },
+    {
       "source": ".github/workflows/master-qa-p0-synthetic.yml",
-      "display_name": "Master QA | QA00–QA90 Core Evidence & Runtime",
+      "display_name": "Master QA | QA00\u2013QA90 Core Evidence & Runtime",
       "lane": "12-independent-acceptance",
       "jobs": {
         "synthetic-fixtures": "master_qa_p0_synthetic__synthetic-fixtures",

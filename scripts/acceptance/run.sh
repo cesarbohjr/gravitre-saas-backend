@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Run from a trusted checkout of the runner; target is a committed tree only.
-if [[ $# != 3 ]]; then echo "Usage: bash scripts/acceptance/run.sh core|voice|nexus FULL_SHA EVIDENCE_DIR" >&2; exit 2; fi
+if [[ $# != 3 ]]; then echo "Usage: bash scripts/acceptance/run.sh core|voice|nexus|integrated FULL_SHA EVIDENCE_DIR" >&2; exit 2; fi
 suite="$1"; sha="$2"; out="$3"
-case "$suite" in core|voice|nexus) ;; *) exit 2;; esac
+case "$suite" in core|voice|nexus|integrated) ;; *) exit 2;; esac
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 2
 command -v docker >/dev/null || { echo "Docker is required"; exit 2; }
 root="$(git rev-parse --show-toplevel)"

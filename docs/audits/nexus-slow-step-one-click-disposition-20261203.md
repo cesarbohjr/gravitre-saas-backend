@@ -1,0 +1,9 @@
+# Nexus: slow-step one-click advice is not a supported runtime change
+
+Master Plan authority `5fb76af23e17aacc0c977765798195e9a0f9bc0e`. Audit base `82905b98337b99b122e39508381e0bb06c24fb86`. No certification, retirement approval, or production change.
+
+- Both admin endpoints exist in backend code, but no web/desktop call to these apply-preview endpoints was found in tracked app source. Deployed usage has not been verified.
+- The active migrations do provide `workflow_nodes.name` and `config` via `20260314000006_phase15_spec_alignment.sql`. This is not a missing-column exception. The old selector picked the first label match from an organization-wide list and did not bind it to the original executed workflow or environment.
+- `cache_ttl_seconds` has no consumer in the checked workflow runtime. Repository matches outside tests include only the legacy writer and an unrelated organization-context cache parameter. The former could write a node config and record approval without evidence that workflow behavior would change.
+- The isolated candidate keeps the existing read, review, dismissal and manual status paths. It declines unsupported one-click preview and apply, including still-valid prior tokens, before a workflow write or outcome event. Existing records and genuine manually applied changes are untouched. Two regression cases reproduce the old path and require no write or learning signal; seven adjacent cases preserve rejection of ineligible inputs.
+- For restoration: bind exact execution, workflow version, stable node and tenant/environment to a supported action through Core's governed write path; independently verify the resulting effect. Owner review and exact integrated evidence are required before either rollout of this restriction or reintroduction of one-click mutation.

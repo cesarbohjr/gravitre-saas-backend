@@ -14,12 +14,13 @@ from app.workflows.repository import get_supabase_client
 logger = get_logger(__name__)
 
 TABLE = "domain_optimization_recommendations"
+_UNVERIFIED_LEGACY_GAP_TYPE = "add_missing_source"
 ALLOWED_STATUSES = frozenset({"pending_review", "applied", "dismissed"})
 
 RECOMMENDATION_TYPES = frozenset(
     {
         "refresh_stale_knowledge_source",
-        "add_missing_source",
+        _UNVERIFIED_LEGACY_GAP_TYPE,
         "promote_memory",
         "retire_memory",
         "adjust_assignment_confidence_weight",
@@ -54,7 +55,6 @@ class DomainOptimizationEngine:
             return []
         created: list[dict[str, Any]] = []
         created.extend(await self._recommendations_from_freshness(org_id))
-        created.extend(await self._recommendations_from_knowledge_gaps(org_id))
         created.extend(await self._recommendations_from_learning_segments(org_id))
         created.extend(await self._recommendations_from_training_signals(org_id))
         created.extend(await self._recommendations_from_outcomes(org_id))
@@ -71,6 +71,7 @@ class DomainOptimizationEngine:
                 .table(TABLE)
                 .select("*")
                 .eq("org_id", org_id)
+                .neq("recommendation_type", _UNVERIFIED_LEGACY_GAP_TYPE)
                 .order("created_at", desc=True)
                 .limit(200)
                 .execute()
@@ -80,6 +81,9 @@ class DomainOptimizationEngine:
         except Exception:  # noqa: BLE001
             rows = []
 
+        # Keep historical rows stored, but not in the active recommendation
+        # summary or its counts. No other registered recommendation uses this type.
+        rows = [row for row in rows if row.get("recommendation_type") != _UNVERIFIED_LEGACY_GAP_TYPE]
         pending = [row for row in rows if row.get("status") == "pending_review"]
         by_type: dict[str, int] = {}
         insufficient_warnings: list[str] = []
@@ -139,37 +143,6 @@ class DomainOptimizationEngine:
                     "stale_reason": source.get("stale_reason"),
                     "agent_id": source.get("agent_id"),
                 },
-            )
-            if row:
-                created.append(row)
-        return created
-
-    async def _recommendations_from_knowledge_gaps(self, org_id: str) -> list[dict[str, Any]]:
-        try:
-            gaps = (
-                self._client()
-                .table("org_knowledge_gaps")
-                .select("*")
-                .eq("org_id", org_id)
-                .eq("status", "open")
-                .limit(20)
-                .execute()
-                .data
-                or []
-            )
-        except Exception:  # noqa: BLE001
-            gaps = []
-        created: list[dict[str, Any]] = []
-        for gap in gaps:
-            dept = str(gap.get("department") or "default").lower()
-            segment_key = f"default:{dept}:general:general"
-            row = await self._insert_recommendation(
-                org_id,
-                segment_key=segment_key,
-                recommendation_type="add_missing_source",
-                title=f"Add missing knowledge source for {dept}",
-                description=str(gap.get("description") or "Open knowledge gap detected from failed searches."),
-                evidence={"gap_id": gap.get("id"), "query_pattern": gap.get("query_pattern")},
             )
             if row:
                 created.append(row)
@@ -337,7 +310,7 @@ class DomainOptimizationEngine:
         description: str | None = None,
         evidence: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
-        if recommendation_type not in RECOMMENDATION_TYPES:
+        if recommendation_type == _UNVERIFIED_LEGACY_GAP_TYPE or recommendation_type not in RECOMMENDATION_TYPES:
             return None
         if await self._duplicate_pending(org_id, segment_key, recommendation_type, title):
             return None

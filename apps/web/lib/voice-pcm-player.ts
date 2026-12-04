@@ -20,10 +20,19 @@ import {
 import { createPcmJitterState, schedulePcmStart } from "@/lib/voice-pcm-jitter"
 import { VOICE_PCM_PLAYER_PROCESSOR, loadVoiceWorklets } from "@/lib/voice-worklets"
 import { rampDuckGain, resetDuckGainAt } from "@/lib/voice-overlap-duck"
+import { createPlaybackGenerationFence } from "@/lib/voice-generation-fence"
 import { createPcmDiagnostics, type PcmPlaybackDiagnostics } from "@/lib/voice-pcm-diagnostics"
 
 /** Fade applied when playback is cut (barge-in, stop), instead of a hard stop. */
 export const PCM_FLUSH_FADE_S = 0.012
+
+/**
+ * Voice 3.0 branch candidate: the 120 ms baseline starved on 300 ms jitter
+ * at real-time pacing in hosted Chromium. This bounded reserve is provisional
+ * until paired live first-audio and listening gates pass; no production rollout.
+ */
+export const PCM_WORKLET_CANDIDATE_LEAD_S = 0.26
+export const PCM_WORKLET_CANDIDATE_MAX_LEAD_S = 0.40
 
 export type VoicePcmPlayerKind = "worklet" | "buffer-source"
 
@@ -43,6 +52,8 @@ export type AcousticTimingEvent = {
 export type VoicePcmPlayerOptions = {
   /** Where audio goes; defaults to ctx.destination. */
   destination?: AudioNode
+  /** Explicit isolated comparison only; default remains fixed control. */
+  acceptanceBufferPolicy?: "baseline" | "fixed" | "adaptive"
   /**
    * Explicit acceptance-test output tap, AFTER overlap ducking. Must be an
    * AudioNode in the same AudioContext (e.g. a MediaStreamDestination).
@@ -62,7 +73,7 @@ export type VoicePcmPlayer = {
   /** Content-free lifetime counters; optional for older/test players. */
   diagnostics?: () => PcmPlaybackDiagnostics
   /** Queue PCM16 mono. Throws if the browser refuses to schedule it. */
-  enqueue: (pcm: Int16Array, sampleRate: number) => void
+  enqueue: (pcm: Int16Array, sampleRate: number, replyId?: number) => void
   /** Fade out and drop everything queued (barge-in). Also ends any duck. */
   flush: () => void
   /**
@@ -81,9 +92,6 @@ export type VoicePcmPlayer = {
   playedSeconds: () => number
   dispose: () => void
 }
-
-/** Most a worklet player extrapolates past its last progress report (s). */
-export const PLAYED_EXTRAPOLATION_MAX_S = 0.1
 
 export async function createVoicePcmPlayer(
   ctx: AudioContext,
@@ -116,11 +124,14 @@ export function createWorkletPcmPlayer(
       })
     } catch { /* diagnostic hooks may never interrupt audio */ }
   }
+  const policy = options.acceptanceBufferPolicy ?? "fixed"
+  const initialLeadS = policy === "fixed" ? PCM_WORKLET_CANDIDATE_LEAD_S : 0.12
+  const maxLeadS = policy === "baseline" ? 0.32 : policy === "adaptive" ? 0.48 : PCM_WORKLET_CANDIDATE_MAX_LEAD_S
   const node = new AudioWorkletNode(ctx, VOICE_PCM_PLAYER_PROCESSOR, {
     numberOfInputs: 0,
     numberOfOutputs: 1,
     outputChannelCount: [1],
-    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S },
+    processorOptions: { flushFadeS: PCM_FLUSH_FADE_S, initialLeadS, maxLeadS, adaptiveStartup: policy === "adaptive" },
   })
   // Overlap ducking sits after the player, so it lowers what is already queued.
   const duck = createDuckControl(ctx, options.destination ?? ctx.destination, options.acceptanceOutputTap)
@@ -137,8 +148,8 @@ export function createWorkletPcmPlayer(
   // Played-audio accounting, per flush epoch (the worklet restarts its count
   // at each flush and tags reports with the epoch it belongs to).
   let epoch = 0
+  const generationFence = createPlaybackGenerationFence()
   let playedFrames = 0
-  let progressAt: number | null = null
   let postedSeconds = 0
   let lastReportedRebuffer = 0
   const noteRecoveredStarvation = (count: unknown, frames: unknown) => {
@@ -168,12 +179,12 @@ export function createWorkletPcmPlayer(
       rebuffer_frames?: number
     }
     if (msg?.type === "progress") {
-      if (msg.epoch !== epoch || typeof msg.played !== "number") return
+      if (msg.epoch !== epoch || typeof msg.played !== "number"
+          || !Number.isSafeInteger(msg.played) || msg.played < 0) return
       diagnostics.noteQueue(msg.underruns, typeof msg.buffered_frames === "number" ? msg.buffered_frames / ctx.sampleRate * 1000 : undefined)
       diagnostics.noteRebuffer(msg.rebuffer_events, typeof msg.rebuffer_frames === "number" ? msg.rebuffer_frames / ctx.sampleRate * 1000 : undefined)
       noteRecoveredStarvation(msg.rebuffer_events, msg.rebuffer_frames)
       playedFrames = Math.max(playedFrames, msg.played)
-      progressAt = typeof msg.frame === "number" ? msg.frame / ctx.sampleRate : ctx.currentTime
       return
     }
     if (msg?.type === "started") {
@@ -202,21 +213,22 @@ export function createWorkletPcmPlayer(
   return {
     kind: "worklet",
     diagnostics: () => diagnostics.snapshot(),
-    enqueue(pcm, sampleRate) {
+    enqueue(pcm, sampleRate, replyId) {
       if (pcm.length === 0) return
+      if (!generationFence.accept(replyId)) return
       note("pcm_enqueue", pcm.length, sampleRate || 16000)
       // Copy so the caller's buffer survives the transfer.
       const copy = new Int16Array(pcm)
       if (!active) {
         active = true
         // Until the worklet reports the real start, assume the initial lead.
-        if (origin == null) origin = ctx.currentTime + 0.12
+        if (origin == null) origin = ctx.currentTime + initialLeadS
         options.onActiveChange?.(true)
       }
       posted += 1
       postedSeconds += pcm.length / (sampleRate || 16000)
       node.port.postMessage(
-        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted },
+        { type: "pcm", pcm: copy, sampleRate: sampleRate || 16000, seq: posted, epoch, replyId },
         [copy.buffer],
       )
     },
@@ -224,10 +236,10 @@ export function createWorkletPcmPlayer(
       note("flush")
       diagnostics.flush()
       epoch += 1
+      const cancelledThrough = generationFence.flush()
       playedFrames = 0
-      progressAt = null
       postedSeconds = 0
-      node.port.postMessage({ type: "flush", epoch })
+      node.port.postMessage({ type: "flush", epoch, cancelledThrough })
       origin = null
       startConfirmed = false
       duck.resetAfterFlush()
@@ -239,12 +251,10 @@ export function createWorkletPcmPlayer(
     isActive: () => active,
     originTime: () => origin,
     playedSeconds() {
-      let seconds = playedFrames / ctx.sampleRate
-      if (active && progressAt != null) {
-        // Between reports (~50 ms apart) assume playback kept going, briefly.
-        seconds += Math.min(PLAYED_EXTRAPOLATION_MAX_S, Math.max(0, ctx.currentTime - progressAt))
-      }
-      return Math.max(0, Math.min(postedSeconds, seconds))
+      // The server uses this as the heard boundary when it trims a reply on
+      // interruption. Context time can advance while the queue is empty or
+      // re-priming; only count frames confirmed by the current worklet epoch.
+      return Math.min(postedSeconds, playedFrames / ctx.sampleRate)
     },
     dispose() {
       try {
@@ -274,6 +284,7 @@ export function createBufferSourcePcmPlayer(
       })
     } catch { /* diagnostic hooks may never interrupt audio */ }
   }
+  const generationFence = createPlaybackGenerationFence()
   let lifetimeUnderruns = 0
   const duck = createDuckControl(ctx, options.destination ?? ctx.destination, options.acceptanceOutputTap)
   const destination = duck.input
@@ -301,8 +312,8 @@ export function createBufferSourcePcmPlayer(
       diagnostics.noteQueue(lifetimeUnderruns, Math.max(0, nextFrame / rate - ctx.currentTime) * 1000)
       return diagnostics.snapshot()
     },
-    enqueue(pcm, sampleRate) {
-      if (pcm.length === 0) return
+    enqueue(pcm, sampleRate, replyId) {
+      if (pcm.length === 0 || !generationFence.accept(replyId)) return
       const inRate = sampleRate || 16000
       note("pcm_enqueue", pcm.length, inRate)
       if (!resampler || resampler.inRate !== inRate) resampler = new StreamingResampler(inRate, rate)
@@ -341,6 +352,7 @@ export function createBufferSourcePcmPlayer(
     flush() {
       note("flush")
       diagnostics.flush()
+      generationFence.flush()
       const old = out
       const oldSources = sources
       const now = ctx.currentTime

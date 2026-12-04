@@ -6,6 +6,7 @@ functions remain unpatched. This is an offline test harness, never a provider.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from uuid import UUID
@@ -112,14 +113,15 @@ class Response:
 
 
 class PgTable:
-    def __init__(self, pg, name):
+    def __init__(self, pg, name, *, connection=None):
         assert name in {
             "workflow_runs", "workflow_steps", "run_approvals", "play_runs",
             "workflows", "workflow_defs", "runs", "run_steps",
             "play_installations", "agent_action_outcomes", "audit_logs", "audit_events",
-            "notifications", "intelligence_outcome_events", "agent_execution_interrupts", "agent_jobs",
+            "notifications", "intelligence_outcome_events", "write_invoke_idempotency", "agent_execution_interrupts", "agent_jobs", "environments", "org_metric_definitions", "model_calls",
         }, name
         self.pg = pg
+        self.connection = connection
         self.name = name
         self.verb = "select"
         self.columns = "*"
@@ -198,8 +200,15 @@ class PgTable:
         else:
             raise AssertionError(self.verb)
         if self.filters:
+            def filter_column(key):
+                if key == "parameters->play->>run_id":
+                    return sql.SQL("parameters -> 'play' ->> 'run_id'")
+                if key.startswith("metadata->>"):
+                    _, field = key.split("->>", 1)
+                    return sql.SQL("{} ->> {}").format(sql.Identifier("metadata"), sql.Literal(field))
+                return sql.Identifier(key)
             stmt += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(
-                sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder())
+                sql.SQL("{} = {}").format(filter_column(k), sql.Placeholder())
                 for k, _ in self.filters)
             args.extend(_bind(v) for _, v in self.filters)
         if self.order_col and self.verb == "select":
@@ -211,11 +220,12 @@ class PgTable:
             args.append(self.limit_n)
         if self.verb == "update":
             stmt += sql.SQL(" RETURNING *")
-        with psycopg.connect(
+        transaction = nullcontext(self.connection) if self.connection is not None else psycopg.connect(
             host=self.pg.host, port=self.pg.port, dbname="postgres", user="postgres",
             row_factory=dict_row,
-        ) as conn:
-            with conn.cursor() as cur:
+        )
+        with transaction as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(stmt, args)
                 result = [_serializable(row) for row in cur.fetchall()]
         return Response(result)
@@ -231,12 +241,61 @@ class PgRepositoryClient:
     def rpc(self, name, params):
         # Only recovery SQL functions used by offline acceptance are exposed.
         commands = {
+            "append_core_partial_play_outcome": (
+                "SELECT public.append_core_partial_play_outcome(%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_run_id", "p_step_id", "p_outcome_id",
+                 "p_action", "p_entity_type", "p_entity_id"), False),
+            "record_nexus_trusted_play_action": (
+                "SELECT public.record_nexus_trusted_play_action(%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_receipt_id",
+                 "p_action", "p_candidates"), False),
+            "admit_nexus_verified_receipt_evidence": (
+                "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_consumer", "p_policy_version",
+                 "p_segment_key", "p_selected_key", "p_receipt_id", "p_measured_id"), False),
+            "attest_nexus_moderated_model_call": (
+                "SELECT public.attest_nexus_moderated_model_call(%s,%s,%s,%s,%s,%s)",
+                ("p_model_call_id", "p_org_id", "p_environment_id", "p_decision_id", "p_model", "p_provider"), False),
+            "register_nexus_observed_handoff": (
+                "SELECT public.register_nexus_observed_handoff(" + ",".join(["%s"] * 15) + ")",
+                ("p_org_id", "p_environment_id", "p_environment", "p_run_id", "p_step_row_id",
+                 "p_action_key", "p_decision_id", "p_consumer", "p_policy_version", "p_segment_key",
+                 "p_selected_key", "p_model_call_id", "p_model", "p_provider", "p_recommendation_id"), False),
+            "register_nexus_consented_handoff": (
+                "SELECT public.register_nexus_consented_handoff(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_run_id", "p_step_row_id",
+                 "p_action_key", "p_decision_id", "p_consumer", "p_policy_version", "p_segment_key",
+                 "p_selected_key"), False),
+            "register_core_planner_handoff": (
+                "SELECT public.register_core_planner_handoff(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_run_id", "p_step_row_id",
+                 "p_action_key", "p_decision_id", "p_consumer", "p_policy_version", "p_segment_key",
+                 "p_selected_key"), False),
+            "stage_durable_core_handoff": (
+                "SELECT public.stage_durable_core_handoff(%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment", "p_run_id", "p_step_key", "p_action_key", "p_write_key"), False),
+            "read_core_governed_decision_exact": (
+                "SELECT public.read_core_governed_decision_exact(%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment_id", "p_environment", "p_consumer", "p_policy_version",
+                 "p_segment_key", "p_selected_key", "p_receipt_id"), False),
+            "stage_core_governed_decision": (
+                "SELECT public.stage_core_governed_decision(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment", "p_run_id", "p_step_row_id", "p_write_key", "p_action_key",
+                 "p_decision_id", "p_consumer", "p_policy_version", "p_segment_key", "p_selected_key"), False),
+            "read_core_governed_decision": (
+                "SELECT public.read_core_governed_decision(%s,%s,%s,%s,%s,%s,%s)",
+                ("p_org_id", "p_environment", "p_consumer", "p_policy_version", "p_segment_key",
+                 "p_selected_key", "p_receipt_id"), False),
             "create_assignment_tracking_job": (
                 "SELECT public.create_assignment_tracking_job(%s)", ("p_job",), False),
             "refresh_workflow_run_projection": (
                 "SELECT public.refresh_workflow_run_projection(%s)", ("p_run_id",), False),
             "persist_workflow_run_outcome": (
                 "SELECT public.persist_workflow_run_outcome(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_run_id", "p_org_id", "p_status", "p_patch", "p_completed_at",
+                 "p_error_message", "p_approval_status", "p_completion_proven", "p_actor_id"), False),
+            "persist_owned_write_verification": (
+                "SELECT public.persist_owned_write_verification(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 ("p_run_id", "p_org_id", "p_status", "p_patch", "p_completed_at",
                  "p_error_message", "p_approval_status", "p_completion_proven", "p_actor_id"), False),
             "checkpoint_workflow_run_outcome": (
@@ -272,10 +331,18 @@ class PgRepositoryClient:
                     user="postgres", row_factory=dict_row,
                 ) as conn:
                     with conn.cursor() as cur:
+                        if name in {"append_core_partial_play_outcome", "stage_core_governed_decision", "read_core_governed_decision",
+                                    "register_core_planner_handoff", "stage_durable_core_handoff",
+                                    "read_core_governed_decision_exact", "admit_nexus_verified_receipt_evidence",
+                                    "record_nexus_trusted_play_action", "register_nexus_consented_handoff",
+                                    "attest_nexus_moderated_model_call", "register_nexus_observed_handoff",
+                                    "persist_owned_write_verification"}:
+                            cur.execute("SET LOCAL ROLE service_role")
+                            cur.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
                         cur.execute(query, tuple(_bind(params[k]) for k in keys))
                         record = cur.fetchone()
                 value = next(iter(record.values()))
-                return Response(value if is_collection else value)
+                return Response(_serializable(value))
 
         return Call()
 

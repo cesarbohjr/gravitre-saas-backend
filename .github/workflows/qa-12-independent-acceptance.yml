@@ -1,4 +1,3 @@
-# STAGED: not installed in .github/workflows; automatic trigger cutover pending.
 name: QA 12-independent-acceptance
 'on':
   workflow_dispatch:
@@ -10,6 +9,7 @@ name: QA 12-independent-acceptance
         options:
         - eco-001-deployed-ingress
         - isolated-acceptance
+        - integrated-offline-acceptance
         - master-qa-p0-synthetic
         - master-qa-p27-sandbox-readback
         - milestone1-live-reverify
@@ -72,6 +72,7 @@ name: QA 12-independent-acceptance
   push:
     branches:
     - main
+    - preview/core-voice-nexus-reconciliation-20261202
   pull_request:
     types:
     - labeled
@@ -140,19 +141,19 @@ jobs:
         SOURCE_SCHEMAS: '{"eco-001-deployed-ingress": {"confirm_disposable_fixture": {"description": "Create and clean up
           one isolated acceptance user and conversation", "type": "boolean", "required": true, "default": false}}, "isolated-acceptance":
           {"suite": {"description": "Choose isolated acceptance suite", "required": true, "type": "choice", "options": ["all",
-          "billing", "voice"], "default": "all"}}, "master-qa-p0-synthetic": {}, "master-qa-p27-sandbox-readback": {"approval":
-          {"description": "Type APPROVE_LIVE_TEST_CONTACT for one disposable record in the existing Gravitre HubSpot portal",
-          "required": true, "type": "string"}}, "milestone1-live-reverify": {"min_sha": {"description": "Minimum deployed
-          git sha prefix (Research Manager)", "required": false, "default": "4eb6adbe"}, "skip_wave67_write": {"description":
+          "billing", "voice"], "default": "all"}}, "integrated-offline-acceptance": {}, "master-qa-p0-synthetic": {}, "master-qa-p27-sandbox-readback":
+          {"approval": {"description": "Type APPROVE_LIVE_TEST_CONTACT for one disposable record in the existing Gravitre
+          HubSpot portal", "required": true, "type": "string"}}, "milestone1-live-reverify": {"min_sha": {"description": "Minimum
+          deployed git sha prefix (Research Manager)", "required": false, "default": "4eb6adbe"}, "skip_wave67_write": {"description":
           "Skip Wave67 write/approve turns (read-only spotcheck)", "required": false, "type": "boolean", "default": false}},
           "plays-datasets-live-proof": {"dataset_query": {"description": "Public dataset metadata search query", "required":
           false, "default": "customer support"}, "backend_url": {"description": "Backend base URL", "required": false, "default":
           "https://gravitre-saas-backend-production.up.railway.app"}}, "plays-production-acceptance": {"backend_url": {"description":
           "Backend base URL", "required": false, "default": "https://gravitre-saas-backend-production.up.railway.app"}}, "release1-live-memory-liveness":
           {}, "release1-live-public-mcp": {}}'
-        MANUAL_SOURCES: '["eco-001-deployed-ingress", "isolated-acceptance", "master-qa-p0-synthetic", "master-qa-p27-sandbox-readback",
-          "milestone1-live-reverify", "plays-datasets-live-proof", "plays-production-acceptance", "release1-live-memory-liveness",
-          "release1-live-public-mcp"]'
+        MANUAL_SOURCES: '["eco-001-deployed-ingress", "isolated-acceptance", "integrated-offline-acceptance", "master-qa-p0-synthetic",
+          "master-qa-p27-sandbox-readback", "milestone1-live-reverify", "plays-datasets-live-proof", "plays-production-acceptance",
+          "release1-live-memory-liveness", "release1-live-public-mcp"]'
         DISPATCH_VALUES: ${{ toJSON(inputs) }}
         EVENT_NAME: ${{ github.event_name }}
         CANONICAL_LANE: 12-independent-acceptance
@@ -439,7 +440,7 @@ jobs:
       == '' || (inputs.isolated_acceptance__suite || inputs.suite) == 'all' || (inputs.isolated_acceptance__suite || inputs.suite)
       == 'voice'))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 125
     environment: acceptance
     steps:
     - uses: actions/checkout@v4
@@ -466,12 +467,51 @@ jobs:
         python scripts/verify-voice-provider-roundtrip.py --output acceptance-results/provider-roundtrip.json
 
         '
+    - name: Validate individually configured Voice 3.0 candidate IDs
+      if: ${{ vars.VOICE_3_APPROVED_VOICE_IDS != '' }}
+      env:
+        ELEVENLABS_API_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
+        VOICE_3_APPROVED_VOICE_IDS: ${{ vars.VOICE_3_APPROVED_VOICE_IDS }}
+      run: python scripts/verify-voice-catalog.py --output acceptance-results/voice-catalog.json
+    - name: Validate automated catalog proposal contracts
+      working-directory: backend
+      env:
+        APP_ENV: dev
+      run: python -m pytest -q tests/scripts/test_voice3_catalog_proposal.py tests/scripts/test_voice3_acoustic_eval.py tests/scripts/test_voice3_provider_quality.py
+        tests/scripts/test_voice3_pipecat_probe.py tests/scripts/test_voice3_blind_review.py
+    - name: Discover and propose Voice 3.0 catalog from acceptance account
+      env:
+        APP_ENV: dev
+        ELEVENLABS_API_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
+        DEEPGRAM_API_KEY: ${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}
+      run: python scripts/propose-voice3-catalog.py --output acceptance-results/voice-catalog-proposal.json
+    - name: Probe candidate Pipecat Dialogue adapter and interruption
+      if: ${{ !cancelled() }}
+      env:
+        APP_ENV: dev
+        ELEVENLABS_API_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
+        DEEPGRAM_API_KEY: ${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}
+      run: python scripts/voice3_pipecat_probe.py --manifest acceptance-results/voice-catalog-proposal.json --output acceptance-results/voice-pipecat-probe.json
+    - name: Consolidate candidate certification evidence
+      if: ${{ !cancelled() }}
+      run: python scripts/voice3_certification.py --proposal acceptance-results/voice-catalog-proposal.json --probe acceptance-results/voice-pipecat-probe.json
+        --output acceptance-results/voice-certification.json
     - name: Publish sanitized voice evidence
       if: always()
       uses: actions/upload-artifact@v4
       with:
         name: voice-provider-${{ github.sha }}
-        path: acceptance-results/provider-roundtrip.json
+        path: 'acceptance-results/provider-roundtrip.json
+
+          acceptance-results/voice-catalog.json
+
+          acceptance-results/voice-catalog-proposal.json
+
+          acceptance-results/voice-pipecat-probe.json
+
+          acceptance-results/voice-certification.json
+
+          '
         if-no-files-found: ignore
         retention-days: 7
     needs:
@@ -516,6 +556,34 @@ jobs:
       group: ${{ format('candidate-{0}-{1}-{2}', format('external-acceptance-{0}', github.event.pull_request.number || github.ref),
         'isolated_acceptance__physical-voice-readiness', toJSON(matrix)) }}
       cancel-in-progress: ${{ true }}
+  integrated_offline_acceptance__common-tree:
+    name: Locked Core, Voice and Nexus acceptance
+    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
+      'integrated-offline-acceptance') && (!cancelled() && (true) && (github.ref == 'refs/heads/preview/core-voice-nexus-reconciliation-20261202'))
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - name: Build locked image and run integrated acceptance
+      run: 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+        bash scripts/acceptance/run.sh integrated "$GITHUB_SHA" "$RUNNER_TEMP/gravitre-integrated-evidence"'
+    - name: Upload isolated acceptance evidence
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: integrated-offline-${{ github.sha }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/gravitre-integrated-evidence/
+        if-no-files-found: warn
+        retention-days: 14
+    needs:
+    - dispatch_contract
+    permissions:
+      contents: read
   master_qa_p0_synthetic__synthetic-fixtures:
     name: Master QA synthetic fixture contracts
     runs-on: ubuntu-latest
@@ -687,20 +755,15 @@ jobs:
 
         '
     - name: Joined Agent Play PostgreSQL acceptance (14 named cases, zero skips)
-      run: |-
-        set -euo pipefail
-        python -m pytest -vv -rs tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml=joined-agent-play.xml
-        python - <<'PY'
-        import xml.etree.ElementTree as ET
-        root=ET.parse("joined-agent-play.xml").getroot()
-        cases=list(root.iter("testcase"))
-        expected={f"test_agent_play_approval_real_step_to_durable_consumer[{decision}-{flag}]" for flag, decisions in (
-            ("False", ("approve","approve_write","reject","forbidden_approver","foreign_tenant","cancel_before_dispatch","cancel_write_before_dispatch","revoke_before_dispatch","cancel_during_finalize","terminal_persistence_failure")),
-            ("True", ("approve_write","cancel_write_before_dispatch","revoke_before_dispatch","foreign_tenant"))) for decision in decisions}
-        assert len(cases)==14 and {c.get("name") for c in cases}==expected
-        assert not any(c.find(k) is not None for c in cases for k in ("failure","error","skipped"))
-        print("Joined Agent Play: 14 named cases passed; zero failures, errors or skips")
-        PY
+      run: "set -euo pipefail\npython -m pytest -vv -rs tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml=joined-agent-play.xml\n\
+        python - <<'PY'\nimport xml.etree.ElementTree as ET\nroot=ET.parse(\"joined-agent-play.xml\").getroot()\ncases=list(root.iter(\"\
+        testcase\"))\nexpected={f\"test_agent_play_approval_real_step_to_durable_consumer[{decision}-{flag}]\" for flag, decisions\
+        \ in (\n    (\"False\", (\"approve\",\"approve_write\",\"reject\",\"forbidden_approver\",\"foreign_tenant\",\"cancel_before_dispatch\"\
+        ,\"cancel_write_before_dispatch\",\"revoke_before_dispatch\",\"cancel_during_finalize\",\"terminal_persistence_failure\"\
+        )),\n    (\"True\", (\"approve_write\",\"cancel_write_before_dispatch\",\"revoke_before_dispatch\",\"foreign_tenant\"\
+        ))) for decision in decisions}\nassert len(cases)==14 and {c.get(\"name\") for c in cases}==expected\nassert not any(c.find(k)\
+        \ is not None for c in cases for k in (\"failure\",\"error\",\"skipped\"))\nprint(\"Joined Agent Play: 14 named cases\
+        \ passed; zero failures, errors or skips\")\nPY"
     - name: Certify disposable PostgreSQL trigger, relay and idempotency
       run: "python - <<'PY'\nfrom tests.db.pg_harness import PG_BIN\nif PG_BIN is None:\n    raise SystemExit(\"PostgreSQL\
         \ unavailable: not certifying skipped tests\")\nPY\npython -m pytest -q -rs tests/db/test_domain_event_outbox_pg.py\
@@ -1187,6 +1250,7 @@ jobs:
     - isolated_acceptance__billing-e2e
     - isolated_acceptance__live-provider-voice
     - isolated_acceptance__physical-voice-readiness
+    - integrated_offline_acceptance__common-tree
     - master_qa_p0_synthetic__synthetic-fixtures
     - master_qa_p0_synthetic__actual-runtime-and-postgres
     - master_qa_p27_sandbox_readback__label-preflight
@@ -1211,12 +1275,13 @@ jobs:
         SOURCE_JOBS: '{"eco-001-deployed-ingress": {"display_name": "Signed isolated QA ingress preflight", "jobs": ["eco_001_deployed_ingress__fixture-contracts",
           "eco_001_deployed_ingress__authorize", "eco_001_deployed_ingress__signed-qa-ingress-preflight"]}, "isolated-acceptance":
           {"display_name": "Isolated billing and live voice acceptance", "jobs": ["isolated_acceptance__billing-e2e", "isolated_acceptance__live-provider-voice",
-          "isolated_acceptance__physical-voice-readiness"]}, "master-qa-p0-synthetic": {"display_name": "Master QA | QA00\u2013QA90
-          Core Evidence & Runtime", "jobs": ["master_qa_p0_synthetic__synthetic-fixtures", "master_qa_p0_synthetic__actual-runtime-and-postgres"]},
-          "master-qa-p27-sandbox-readback": {"display_name": "Master QA | QA50 Authorized HubSpot Provider Readback", "jobs":
-          ["master_qa_p27_sandbox_readback__label-preflight", "master_qa_p27_sandbox_readback__provider-readback"]}, "milestone1-live-reverify":
-          {"display_name": "Milestone 1 Live Reverify", "jobs": ["milestone1_live_reverify__live-reverify"]}, "plays-datasets-live-proof":
-          {"display_name": "Plays + datasets authenticated live proof", "jobs": ["plays_datasets_live_proof__live-read-proof"]},
+          "isolated_acceptance__physical-voice-readiness"]}, "integrated-offline-acceptance": {"display_name": "Integrated
+          offline engineering acceptance", "jobs": ["integrated_offline_acceptance__common-tree"]}, "master-qa-p0-synthetic":
+          {"display_name": "Master QA | QA00\u2013QA90 Core Evidence & Runtime", "jobs": ["master_qa_p0_synthetic__synthetic-fixtures",
+          "master_qa_p0_synthetic__actual-runtime-and-postgres"]}, "master-qa-p27-sandbox-readback": {"display_name": "Master
+          QA | QA50 Authorized HubSpot Provider Readback", "jobs": ["master_qa_p27_sandbox_readback__label-preflight", "master_qa_p27_sandbox_readback__provider-readback"]},
+          "milestone1-live-reverify": {"display_name": "Milestone 1 Live Reverify", "jobs": ["milestone1_live_reverify__live-reverify"]},
+          "plays-datasets-live-proof": {"display_name": "Plays + datasets authenticated live proof", "jobs": ["plays_datasets_live_proof__live-read-proof"]},
           "plays-production-acceptance": {"display_name": "Plays production acceptance", "jobs": ["plays_production_acceptance__deterministic-contract",
           "plays_production_acceptance__authenticated-production-read"]}, "release1-live-memory-liveness": {"display_name":
           "Release 1 live memory source revocation", "jobs": ["release1_live_memory_liveness__memory-liveness"]}, "release1-live-public-mcp":
@@ -1226,7 +1291,8 @@ jobs:
           "eco_001_deployed_ingress__signed-qa-ingress-preflight": {"result": "${{ needs.eco_001_deployed_ingress__signed-qa-ingress-preflight.result
           }}"}, "isolated_acceptance__billing-e2e": {"result": "${{ needs.isolated_acceptance__billing-e2e.result }}"}, "isolated_acceptance__live-provider-voice":
           {"result": "${{ needs.isolated_acceptance__live-provider-voice.result }}"}, "isolated_acceptance__physical-voice-readiness":
-          {"result": "${{ needs.isolated_acceptance__physical-voice-readiness.result }}"}, "master_qa_p0_synthetic__synthetic-fixtures":
+          {"result": "${{ needs.isolated_acceptance__physical-voice-readiness.result }}"}, "integrated_offline_acceptance__common-tree":
+          {"result": "${{ needs.integrated_offline_acceptance__common-tree.result }}"}, "master_qa_p0_synthetic__synthetic-fixtures":
           {"result": "${{ needs.master_qa_p0_synthetic__synthetic-fixtures.result }}"}, "master_qa_p0_synthetic__actual-runtime-and-postgres":
           {"result": "${{ needs.master_qa_p0_synthetic__actual-runtime-and-postgres.result }}"}, "master_qa_p27_sandbox_readback__label-preflight":
           {"result": "${{ needs.master_qa_p27_sandbox_readback__label-preflight.result }}"}, "master_qa_p27_sandbox_readback__provider-readback":
