@@ -76,6 +76,9 @@ RECOVERY_REPLY = "The recovery response is ready. Thank you for waiting."
 LIVE_REPLY = ASSISTANT_REPLY + " We can review the current account priorities and discuss the next steps." * 5
 LIVE_MODE = os.getenv("VOICE_BROWSER_LIVE_PROVIDER") == "1"
 LIVE_FLUX = os.getenv("VOICE_BROWSER_LIVE_FLUX") == "1"
+MATCHED_OFFLINE = os.getenv("VOICE_MATCHED_OFFLINE") == "1"
+if MATCHED_OFFLINE and (LIVE_MODE or LIVE_FLUX):
+    raise RuntimeError("Offline matched harness cannot use live providers")
 # 16 kHz mono int16: 32000 bytes per second of captured audio.
 START_AFTER_BYTES = 8_000
 FINAL_AFTER_BYTES = 24_000
@@ -304,7 +307,7 @@ async def open_native_playback(socket, reference=None):
     import time
     from fractions import Fraction
     from av import AudioFrame
-    from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+    from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
     class PlaybackTrack(MediaStreamTrack):
         kind = "audio"
@@ -335,7 +338,7 @@ async def open_native_playback(socket, reference=None):
             self.pts += 480
             return frame
 
-    pc = RTCPeerConnection()
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     track = PlaybackTrack()
     pc.addTrack(track)
     try:
@@ -343,7 +346,17 @@ async def open_native_playback(socket, reference=None):
         if msg.get("type") != "native.offer" or not isinstance(msg.get("sdp"), str):
             raise ValueError("native playback offer required")
         await pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="offer"))
-        await pc.setLocalDescription(await pc.createAnswer())
+        answer = await pc.createAnswer()
+        # Test-only Chromium receiver: initiate DTLS at the browser. Apply
+        # before setting the local description so wire and transport agree.
+        setup = "a=setup:active\r\n"
+        if (answer.sdp.count(setup) != 1
+                or msg["sdp"].count("a=setup:actpass\r\n") != 1):
+            raise RuntimeError("Expected a single active answer to the Chromium audio offer")
+        answer = RTCSessionDescription(
+            sdp=answer.sdp.replace(setup, "a=setup:passive\r\n", 1), type=answer.type,
+        )
+        await pc.setLocalDescription(answer)
         await socket.send_json({"type": "native.answer", "sdp": pc.localDescription.sdp})
         return pc, NativePlaybackSocket(socket, track, reference)
     except BaseException:
@@ -364,7 +377,8 @@ def build_app() -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"ok": "true", "mode": "live" if LIVE_MODE else "synthetic",
-                "stt": "live_flux" if LIVE_FLUX else "scripted_flux"}
+                "stt": "live_flux" if LIVE_FLUX else "scripted_flux",
+                "matchedOffline": "1" if MATCHED_OFFLINE else "0"}
 
     @app.get("/harness/reply-reference/{capture_id}")
     async def reply_reference(capture_id: str):
@@ -399,7 +413,7 @@ def build_app() -> FastAPI:
 
         await websocket.accept()
         playback = websocket.query_params.get("playback", "pcm")
-        if playback not in {"pcm", "native"} or (playback == "native" and not LIVE_FLUX):
+        if playback not in {"pcm", "native"} or (playback == "native" and not (LIVE_FLUX or MATCHED_OFFLINE)):
             await websocket.close(code=1008, reason="unsupported playback arm")
             return
         recovery_fault = not LIVE_MODE and websocket.query_params.get("recovery_fault") == "1"

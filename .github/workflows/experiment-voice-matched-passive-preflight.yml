@@ -1,0 +1,76 @@
+name: Voice matched playback offline preflight
+on:
+  push:
+    branches: [experiment/voice-matched-passive-preflight-20261204]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VOICE_MATCHED_OFFLINE: "1"
+      VOICE_BROWSER_LIVE_PROVIDER: "0"
+      VOICE_BROWSER_LIVE_FLUX: "0"
+      VOICE_MATCHED_LIVE: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Lock source and prove paid job is manual-only
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD HEAD^{tree} > evidence/source-and-tree.txt
+          python -m pip install PyYAML==6.0.3
+          python - <<'PY'
+          import yaml
+          with open('.github/workflows/voice-duplex-guard.yml') as f:
+              job = yaml.load(f, Loader=yaml.BaseLoader)['jobs']['live-candidate-browser']
+          assert job['environment'] == 'acceptance'
+          assert job['if'] == "${{ github.event_name == 'workflow_dispatch' && (inputs.matched_live || inputs.live_candidate != '') }}"
+          assert all('github.event_name' not in str(step) for step in job['steps'])
+          print('PASS: push cannot enter live-candidate-browser', flush=True)
+          PY
+      - name: Install pinned isolated browser dependencies
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          python -m pip install --no-cache-dir -r backend/requirements.txt -r backend/requirements-voice-reference.txt -c backend/tests/e2e/native-rtp-constraints.txt
+          python -c 'import aiortc, av; print(aiortc.__version__, av.__version__)' > evidence/media-versions.txt
+          npm install
+          (cd apps/web && pnpm install --frozen-lockfile)
+          npx playwright install --with-deps chromium
+      - name: Exercise the same browser and Pipecat harness on both render routes
+        run: |
+          set -euo pipefail
+          npx playwright test --config=playwright.voice.config.ts --grep "offline matched playback startup" --reporter=line
+          python - <<'PY'
+          import json, os, pathlib
+          paths = list(pathlib.Path('test-results').rglob('offline-matched-startup.json'))
+          assert len(paths) == 1, paths
+          p = json.loads(paths[0].read_text())
+          assert p['sourceSha'] == os.environ['GITHUB_SHA']
+          assert p['promotionEligible'] is False and p['providerMode'] == 'synthetic'
+          assert [r['arm'] for r in p['rows']] == ['native', 'pcm']
+          assert all(r['audibleBlocks'] >= 12 and 'error' not in r for r in p['rows'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-offline-matched-startup-${{ github.sha }}
+          path: |
+            evidence/
+            test-results/**/offline-matched-startup.json
+          if-no-files-found: error
+          retention-days: 7

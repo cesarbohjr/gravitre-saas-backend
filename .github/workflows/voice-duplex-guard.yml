@@ -273,7 +273,7 @@ jobs:
           if-no-files-found: error
 
   live-candidate-browser:
-    if: ${{ (github.event_name == 'workflow_dispatch' && (inputs.matched_live || inputs.live_candidate != '')) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[voice-matched-live]')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.matched_live || inputs.live_candidate != '') }}
     runs-on: ubuntu-latest
     environment: acceptance
     timeout-minutes: 35
@@ -294,7 +294,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check isolated matched provider configuration
-        if: ${{ (inputs.matched_live || github.event_name == 'push') }}
+        if: ${{ inputs.matched_live }}
         env:
           ACCEPTANCE_DG: ${{ secrets.ACCEPTANCE_DEEPGRAM_API_KEY }}
           ACCEPTANCE_EL: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
@@ -304,7 +304,7 @@ jobs:
           test -n "$ACCEPTANCE_DG" || { echo "::error::ACCEPTANCE_DEEPGRAM_API_KEY is not configured in acceptance"; exit 1; }
           test -n "$ACCEPTANCE_EL" || { echo "::error::ACCEPTANCE_ELEVENLABS_API_KEY is not configured in acceptance"; exit 1; }
       - name: Install spoken fixture generator
-        if: ${{ inputs.matched_live || github.event_name == 'push' }}
+        if: ${{ inputs.matched_live }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
@@ -318,7 +318,7 @@ jobs:
           npm install
           cd apps/web && pnpm install --frozen-lockfile
       - name: Verify matched native reference dependencies
-        if: ${{ inputs.matched_live || github.event_name == 'push' }}
+        if: ${{ inputs.matched_live }}
         run: |
           python -m pip install --no-cache-dir -r backend/requirements-voice-reference.txt
           python -c 'import aiortc, av'
@@ -327,9 +327,9 @@ jobs:
         env:
           CI: "true"
           VOICE_BROWSER_LIVE_PROVIDER: "1"
-          VOICE_MATCHED_LIVE: ${{ (inputs.matched_live || github.event_name == 'push') && '1' || '0' }}
-          VOICE_BROWSER_LIVE_FLUX: ${{ (inputs.matched_live || github.event_name == 'push') && '1' || '0' }}
-          DEEPGRAM_API_KEY: ${{ (inputs.matched_live || github.event_name == 'push') && secrets.ACCEPTANCE_DEEPGRAM_API_KEY || '' }}
+          VOICE_MATCHED_LIVE: ${{ inputs.matched_live && '1' || '0' }}
+          VOICE_BROWSER_LIVE_FLUX: ${{ inputs.matched_live && '1' || '0' }}
+          DEEPGRAM_API_KEY: ${{ inputs.matched_live && secrets.ACCEPTANCE_DEEPGRAM_API_KEY || '' }}
           VOICE_BROWSER_ACCEPTANCE_KEY: ${{ secrets.ACCEPTANCE_ELEVENLABS_API_KEY }}
           VOICE_BROWSER_CANDIDATE_ID: ${{ inputs.live_candidate || vars.ACCEPTANCE_ELEVENLABS_VOICE_ID }}
           VOICE_BROWSER_MODEL: ${{ inputs.live_model || 'eleven_v3' }}

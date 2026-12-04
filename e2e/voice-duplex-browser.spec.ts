@@ -471,6 +471,54 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
 })
 
 
+test("offline matched playback startup", async ({ browser, request, baseURL }, info) => {
+  test.skip(process.env.VOICE_MATCHED_OFFLINE !== "1", "Dedicated offline preflight")
+  test.setTimeout(120_000)
+  const { writeFile } = await import("node:fs/promises")
+  const ws = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+  expect(await (await request.get(ws + "/health")).json()).toMatchObject({
+    mode: "synthetic", stt: "scripted_flux", matchedOffline: "1",
+  })
+  const rows: Array<Record<string, unknown>> = []
+  for (const arm of ["native", "pcm"]) {
+    const context = await browser.newContext({ permissions: ["microphone"], bypassCSP: true })
+    const page = await context.newPage()
+    const row: Record<string, unknown> = { arm }
+    rows.push(row)
+    try {
+      const q = new URLSearchParams({ transport: "pipecat", ws, playback: arm })
+      if (arm === "native") q.set("nativeActivation", "muted-element")
+      await page.goto(baseURL + "/e2e/voice-duplex?" + q)
+      const harness = page.getByTestId("voice-duplex-harness")
+      await expect(harness).toHaveAttribute("data-ready", "true")
+      const start = page.getByTestId("voice-duplex-start")
+      await start.click()
+      await expect(harness).toHaveAttribute("data-session-ready", "true", { timeout: 20_000 })
+      await page.getByTestId("acoustic-capture-start").click()
+      await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+      if (arm === "native") {
+        await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("muted", true)
+        await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("paused", false)
+      }
+      await expect.poll(async () => {
+        row.audibleBlocks = await page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0)
+        return row.audibleBlocks
+      }, { timeout: 15_000 }).toBeGreaterThanOrEqual(12)
+      await start.click()
+      await expect(harness).toHaveAttribute("data-active", "false")
+    } catch (error) {
+      row.error = String(error)
+    } finally {
+      await context.close()
+      await writeFile(info.outputPath("offline-matched-startup.json"), JSON.stringify({
+        sourceSha: process.env.GITHUB_SHA, browser: browser.version(),
+        promotionEligible: false, providerMode: "synthetic", rows,
+      }, null, 2))
+    }
+  }
+  expect(rows.map(row => row.error ?? null)).toEqual([null, null])
+})
+
 test("matched live playback evidence", async ({ browser, request, baseURL }, info) => {
   test.skip(process.env.VOICE_MATCHED_LIVE !== "1", "Isolated live opt-in only")
   test.setTimeout(45 * 60 * 1000)

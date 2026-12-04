@@ -68,6 +68,7 @@ export default defineConfig({
             url: `${pipecatHarnessURL}/health`,
             timeout: 120_000,
             env: { PYTHONPATH: ".", VOICE_BROWSER_LIVE_PROVIDER: process.env.VOICE_BROWSER_LIVE_PROVIDER ?? "0",
+              VOICE_MATCHED_OFFLINE: process.env.VOICE_MATCHED_OFFLINE ?? "0",
               VOICE_BROWSER_ACCEPTANCE_KEY: process.env.VOICE_BROWSER_ACCEPTANCE_KEY ?? "",
               VOICE_BROWSER_CANDIDATE_ID: process.env.VOICE_BROWSER_CANDIDATE_ID ?? "",
               VOICE_BROWSER_MODEL: process.env.VOICE_BROWSER_MODEL ?? "" },
