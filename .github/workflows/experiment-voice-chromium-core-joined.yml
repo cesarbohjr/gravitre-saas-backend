@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 284c9bd3feab0869b1f141da1dc71974bc3c81bc
+  TESTED_SHA: 02a8d5871be23d7f665b283ce4dceab54a0b1a42
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "852af49e1bba5452c6c4ef88bef5b498364377fb"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "5dc84db87b607f9948071c12c28af87a23e5ac55"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -117,7 +117,7 @@ jobs:
           export GRAVITRE_VOICE_FRONT_SOURCE_SHA="$TESTED_SHA"
           export GRAVITRE_VOICE_FRONT_EXPECTED_INGRESS="chromium_pcm"
           echo journey-started >> "$evidence/stages.txt"
-          (cd backend && python -m pytest -q tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_chromium_session --junitxml="$evidence/core.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_eco001_joined_chat_http_receiver_pg.py -k voice_chromium_session --junitxml="$evidence/core.xml")
           python - "$evidence/joined-render-markers.json" <<'PYRECEIPT'
           import json, os, sys
           from pathlib import Path
@@ -142,6 +142,21 @@ jobs:
               assert len(rows)==1 and label in rows[0].attrib["name"]
               assert all(rows[0].find(k) is None for k in ("failure","error","skipped"))
           PY
+      - name: Check exact Nexus lineage and Front receipts
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_nexus_verified_learning_decision_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml="$evidence/nexus.xml")
+          (cd apps/web && pnpm exec vitest run --reporter=junit --outputFile.junit="$evidence/front-receipts.xml" __tests__/gravitre/run-approval-receipt.test.ts __tests__/gravitre/run-compensation-context.test.ts)
+          cd "$evidence"
+          sha256sum source-and-tree.txt core.xml front.xml nexus.xml front-receipts.xml joined-render-markers.json voice-front-dto.json > evidence.sha256
+          python - <<'PYJOINED'
+          import xml.etree.ElementTree as E
+          for filename, expected in (("nexus.xml",19),("front-receipts.xml",7)):
+              rows = list(E.parse(filename).iter("testcase"))
+              assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == expected
+              assert all(r.find(k) is None for r in rows for k in ("skipped","failure","error"))
+          PYJOINED
       - uses: actions/upload-artifact@v4
         if: always()
         with:
