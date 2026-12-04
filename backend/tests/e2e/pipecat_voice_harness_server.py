@@ -340,6 +340,15 @@ async def open_native_playback(socket, reference=None):
             self.pending = bytearray()
             self.start = None
             self.pts = 0
+            self.source_frames_read = 0
+            self.trace = [] if MATCHED_OFFLINE and reference is not None else None
+            if self.trace is not None:
+                reference["nativeSenderTrace"] = {
+                    "sampleRate": 24000,
+                    "columns": ["pts", "sourceStart", "sourceFrames", "wakeLatenessMs"],
+                    "rows": self.trace,
+                    "truncated": False,
+                }
 
         def enqueue(self, pcm):
             if len(self.pending) + len(pcm) > 24000 * 2 * 2:
@@ -353,6 +362,14 @@ async def open_native_playback(socket, reference=None):
             size = 960  # 20 ms of mono 24 kHz PCM16
             pcm = bytes(self.pending[:size])
             del self.pending[:size]
+            if self.trace is not None:
+                count = len(pcm) // 2
+                if len(self.trace) < 2000:
+                    lateness = max(0, time.monotonic() - self.start - self.pts / 24000)
+                    self.trace.append([self.pts, self.source_frames_read, count, round(1000 * lateness, 2)])
+                else:
+                    reference["nativeSenderTrace"]["truncated"] = True
+                self.source_frames_read += count
             frame = AudioFrame(format="s16", layout="mono", samples=480)
             frame.planes[0].update(pcm.ljust(size, b"\0"))
             frame.sample_rate = 24000
