@@ -176,7 +176,7 @@ export class StreamingResampler {
  */
 export class PcmPlayoutQueue {
   /**
-   * @param {{ sampleRate: number, initialLeadS?: number, maxLeadS?: number, leadStepS?: number, sameReplyGapS?: number, fadeS?: number, flushFadeS?: number }} options
+   * @param {{ sampleRate: number, initialLeadS?: number, maxLeadS?: number, leadStepS?: number, sameReplyGapS?: number, acceptanceStartupReserve?: boolean, fadeS?: number, flushFadeS?: number }} options
    */
   constructor(options) {
     const rate = options.sampleRate
@@ -188,6 +188,11 @@ export class PcmPlayoutQueue {
     this.fadeFrames = Math.max(1, Math.round((options.fadeS ?? 0.004) * rate))
     this.flushFadeFrames = Math.max(1, Math.round((options.flushFadeS ?? 0.012) * rate))
     this.lead = this.initialLead
+    // Opt-in from the synthetic harness only. A short reply must never
+    // wait indefinitely for a reserve it cannot fill.
+    this.startupReserve = options.acceptanceStartupReserve === true ? Math.round(.18 * rate) : 0
+    this.startupDeadline = Math.round(.3 * rate)
+    this.awaitingFirstStart = true
     /** @type {Float32Array[]} */
     this.chunks = []
     this.readOffset = 0
@@ -253,6 +258,7 @@ export class PcmPlayoutQueue {
     this.readOffset = 0
     this.buffered = 0
     this.state = "idle"
+    this.awaitingFirstStart = true
     this.lead = this.initialLead
     this.lastPushFrame = -Infinity
     this.starvedAtFrame = null
@@ -316,7 +322,10 @@ export class PcmPlayoutQueue {
           this.fadingOffset = 0
         }
       }
-      if (this.state === "priming" && nowFrame + i - this.primeStart >= this.lead) {
+      const primeAge = nowFrame + i - this.primeStart
+      if (this.state === "priming" && primeAge >= this.lead &&
+          (!this.awaitingFirstStart || this.buffered >= this.startupReserve || primeAge >= this.startupDeadline)) {
+        this.awaitingFirstStart = false
         this.state = "playing"
         started = true
       }
