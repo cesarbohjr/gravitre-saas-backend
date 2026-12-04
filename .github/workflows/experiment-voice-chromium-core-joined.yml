@@ -1,12 +1,12 @@
-name: Isolated eight-scenario PCM continuity
+name: Isolated Voice startup reserve candidate
 on:
   push:
     branches: [experiment/voice-chromium-core-joined-20261204]
 permissions:
   contents: read
 env:
-  TESTED_SHA: c1571d952515ce741a1fd6666a1c8beed689caf3
-  TESTED_TREE: 7a4c371745ad6d6b890c8c2657beaa6805146f40
+  TESTED_SHA: a66baa2a16d36c17f449abc124ad5012c240ddf7
+  TESTED_TREE: cdd0a3d865b6cd6a5d2e8a1166a4bd4d9c27e0f1
   APP_ENV: dev
   VOICE_MATCHED_LIVE: "0"
   VOICE_BROWSER_LIVE_PROVIDER: "0"
@@ -46,7 +46,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Verify continuity scoring contracts
-        run: node --test apps/web/scripts/voice-playback-continuity/standing-gate.test.mjs
+        run: node --test apps/web/scripts/voice-playback-continuity/standing-gate.test.mjs apps/web/scripts/voice-playback-continuity/startup-reserve.test.mjs
       - name: Install locked Front test dependencies
         run: |
           npm ci --ignore-scripts
@@ -80,7 +80,7 @@ jobs:
           export VOICE_DUPLEX_SOURCE_SHA="$TESTED_SHA"
           export PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/node_modules/@playwright/test"
           unset SCENARIO_FILTER VOICE_COMPARISON_SEED
-          timeout 300s node scripts/voice-playback-continuity/run.mjs --quick --enforce --out "$evidence/continuity.json" 2>&1 | tee "$evidence/playback.log"
+          timeout 300s node scripts/voice-playback-continuity/run.mjs --quick --enforce --reserve-candidate --out "$evidence/continuity.json" 2>&1 | tee "$evidence/playback.log"
       - name: Record and independently validate all eight evidence rows
         if: always()
         run: |
@@ -97,13 +97,13 @@ jobs:
           assert Path("source-and-tree.txt").read_text().splitlines() == [os.environ["TESTED_SHA"], os.environ["TESTED_TREE"]]
           assert data["sourceSha"] == os.environ["TESTED_SHA"] and data["synthetic"] is True and data["enforced"] is True
           rows = data["results"]
-          assert len(rows) == 8
+          assert len(rows) == 8 and data["reserveCandidate"] is True
           expected = set(itertools.product((1, 2), (44100, 48000), (False, True)))
           actual = {(x["scenario"]["pacing"], x["scenario"]["ctxRate"], x["scenario"]["oddSplit"]) for x in rows}
           assert actual == expected
           for x in rows:
               s, m = x["scenario"], x["metrics"]
-              assert s["impl"] == "after" and s["seed"] == 1 and s["jitterMaxMs"] == 300
+              assert s["startupReserve"] is True and s["impl"] == "after" and s["seed"] == 1 and s["jitterMaxMs"] == 300
               assert x["playerKind"] == "worklet"
               print(s["pacing"], s["ctxRate"], s["oddSplit"], m["totals"]["gapMs"], m["residualMs"], m["secondReplySpanMs"])
           if data["violations"]:
@@ -112,7 +112,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: voice-eight-playback-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
+          name: voice-reserve-playback-${{ env.TESTED_SHA }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/voice-continuity-proof/
           if-no-files-found: error
           retention-days: 14
