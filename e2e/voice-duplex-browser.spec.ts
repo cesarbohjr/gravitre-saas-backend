@@ -690,13 +690,15 @@ function joinedRenderEvidence(witness: ApprovalRenderWitness) {
   expect(witness.truncated).toBe(false)
   expect(witness.sampleRate).toBeGreaterThanOrEqual(16_000)
   const stages: Array<{ stage: number; blocks: number; firstFrame: number; lastFrame: number }> = []
-  let last: JoinedClockWindow | undefined
+  let last: (JoinedClockWindow & { pcm16: string }) | undefined
   for (const entry of witness.windows) {
     const { startFrame, pcm16 } = entry
     const bytes = Buffer.from(pcm16, "base64")
     expect(bytes.length).toBe(256)
     const fault = joinedClockFault(last, entry, bytes.length / 2, witness.sampleRate)
-    if (fault) throw new Error("Joined render discontinuity: " + JSON.stringify(fault))
+    if (fault) throw new Error("Joined render discontinuity: " + JSON.stringify({
+      ...fault, adjacentSamplesIdentical: last ? last.pcm16 === pcm16 : null,
+    }))
     const samples = Int16Array.from({ length: bytes.length / 2 }, (_, i) => bytes.readInt16LE(i * 2))
     last = entry
     const stage = approvalMarker(samples, witness.sampleRate)
