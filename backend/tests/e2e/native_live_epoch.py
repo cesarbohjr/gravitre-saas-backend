@@ -14,7 +14,7 @@ from dataclasses import dataclass, asdict
 import hashlib
 import secrets
 import json
-from aiortc import RTCPeerConnection, RTCSessionDescription, MediaStreamTrack
+from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, MediaStreamTrack
 from aiortc.rtp import RtpPacket
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
@@ -110,7 +110,9 @@ async def offer(body: dict):
         if "logHandler" in old:
             logging.getLogger("aiortc.rtcrtpsender").removeHandler(old["logHandler"])
     sessions.clear()
-    pc = RTCPeerConnection()
+    # Both peers are on this runner. External discovery is not part of this
+    # provider-free fixture and can negotiate an unusable candidate.
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     state = dict(pc=pc, generation=1, ledger=Ledger(), source=[], encoded=[], packets=[], cuts=[], errors=[], states=[], lifecycle=[], negotiation=[], mode=body.get('mode','full'), sdkLogs=[], hookSignatures={})
     token = body["session"]
     if not isinstance(token,str) or len(token)!=32 or any(c not in '0123456789abcdef' for c in token):

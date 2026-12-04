@@ -29,6 +29,14 @@ try{
      await pc.setLocalDescription(await pc.createOffer());for(let i=0;i<200&&pc.iceGatheringState!=='complete';i++)await wait(20);if(pc.iceGatheringState!=='complete')throw Error('ICE gathering');
      const offer=await api('/offer',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session,proofMode,mode:'full',sdp:pc.localDescription.sdp,type:pc.localDescription.type})});
      capability=offer.capability;receiver.begin(1);await pc.setRemoteDescription({sdp:offer.sdp,type:offer.type});
+     // Do not report proof-channel or audio failure if DTLS never completed.
+     const transportDeadline=performance.now()+8000;
+     while(pc.connectionState!=='connected'){
+      if(['failed','closed'].includes(pc.connectionState)||performance.now()>=transportDeadline)
+       throw Error('media transport not connected: '+pc.connectionState+'/'+pc.iceConnectionState);
+      await wait(20)
+     }
+     control.push({type:'transport-connected',at:performance.now()});
      if(proofMode==='poll'){poller=poll();const ready=await api('/ready/'+session,{method:'POST'});if(!ready.ready||ready.session!==session)throw Error('invalid poll readiness');readyAck=true}else{for(let i=0;i<400&&channel.readyState!=='open';i++)await wait(20);if(channel.readyState!=='open')throw Error('proof channel not open');channel.send(JSON.stringify(['ready',session,capability]));for(let i=0;i<400&&!readyAck;i++)await wait(20);if(!readyAck)throw Error('readiness ack timeout')}control.push({type:'ready',at:performance.now()});clock=setInterval(()=>receiver.tick(),5);
      for(let i=0;i<300&&!windows.some(w=>w.oldEnergy>.025);i++)await wait(20);
      if(!windows.some(w=>w.oldEnergy>.025))throw Error('initial audio unavailable');
