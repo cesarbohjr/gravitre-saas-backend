@@ -23,6 +23,20 @@ class CanonicalContracts(unittest.TestCase):
         cls.lanes, cls.records = canonical.build(ROOT)
         cls.contracts = json.loads((ROOT / 'docs/delivery/master-qa-workflow-source-contracts.json').read_text())
 
+    def test_desktop_candidate_has_no_release_authority(self):
+        jobs = self.lanes['qa-07-browser-product.yml']['jobs']
+        desktop = {key: job for key, job in jobs.items() if key.startswith('desktop_tauri__')}
+        self.assertEqual(set(desktop), {'desktop_tauri__build'})
+        job = desktop['desktop_tauri__build']
+        self.assertEqual(job['permissions'], {'contents': 'read'})
+        self.assertNotIn('environment', job)
+        rendered = json.dumps(job)
+        for forbidden in ('GITHUB_TOKEN', 'secrets.', 'gh release', 'releaseId', 'tauri-action', 'make_latest'):
+            self.assertNotIn(forbidden, rendered)
+        self.assertIn('actions/upload-artifact@v4', rendered)
+        self.assertIn('desktop-candidate-evidence.py', rendered)
+        self.assertEqual(len(job['strategy']['matrix']['include']), 4)
+
     def test_all_sources_and_jobs_have_exactly_one_destination(self):
         self.assertEqual(len(self.lanes), 12)
         actual = {str(p.relative_to(ROOT)) for p in (ROOT / '.github/workflows').glob('*.y*ml')}
@@ -31,7 +45,7 @@ class CanonicalContracts(unittest.TestCase):
         # Main's disposable fixture registration replaces two manual token jobs
         # with offline contracts, owner authorization and the signed fixture.
         self.assertEqual(len(self.records), 100)
-        self.assertEqual(sum(len(r['jobs']) for r in self.records), 132)
+        self.assertEqual(sum(len(r['jobs']) for r in self.records), 130)
         for name in ('dec011-event-wakeup-acceptance', 'dec011-real-postgres-wakeup'):
             record = next(r for r in self.records if Path(r['source']).stem == name)
             self.assertEqual(record['lane'], '03-data-recovery')

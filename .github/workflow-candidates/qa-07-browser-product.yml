@@ -294,58 +294,23 @@ jobs:
       group: ${{ format('candidate-{0}-{1}-{2}', format('conversational-product-acceptance-{0}', github.ref), 'conversational_product_acceptance__acceptance',
         toJSON(matrix)) }}
       cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-  desktop_tauri__plan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.plan.outputs.version }}
-      publish: ${{ steps.plan.outputs.publish }}
-      release_id: ${{ steps.plan.outputs.release_id }}
-    steps:
-    - uses: actions/checkout@v4
-    - name: Decide whether to publish, and prepare the draft release
-      id: plan
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        EVENT: ${{ github.event_name }}
-      run: "set -euo pipefail\nVERSION=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)\nTAG=\"desktop-v${VERSION}\"\
-        \necho \"version=${VERSION}\" >> \"$GITHUB_OUTPUT\"\n# Newest release carrying this tag (an old stale draft may share\
-        \ it).\nRELEASE=$(gh api \"repos/${GITHUB_REPOSITORY}/releases?per_page=100\" \\\n  --jq \"[.[] | select(.tag_name\
-        \ == \\\"${TAG}\\\")] | sort_by(.draft) | .[0] // empty\")\nif [ -n \"$RELEASE\" ] && [ \"$(jq -r .draft <<<\"$RELEASE\"\
-        )\" = \"false\" ] && [ \"$EVENT\" != \"workflow_dispatch\" ]; then\n  echo \"${TAG} is already published; building\
-        \ without publishing.\"\n  echo \"publish=false\" >> \"$GITHUB_OUTPUT\"\n  exit 0\nfi\nif [ -n \"$RELEASE\" ]; then\n\
-        \  RELEASE_ID=$(jq -r .id <<<\"$RELEASE\")\nelse\n  RELEASE_ID=$(gh api \"repos/${GITHUB_REPOSITORY}/releases\" -X\
-        \ POST \\\n    -f tag_name=\"${TAG}\" -f target_commitish=\"${GITHUB_SHA}\" \\\n    -f name=\"Gravitre Desktop v${VERSION}\"\
-        \ \\\n    -f body=\"Gravitre Desktop v${VERSION}. Early unsigned builds: see https://gravitre.app/download for install\
-        \ steps.\" \\\n    -F draft=true -F prerelease=false --jq .id)\nfi\necho \"publish=true\" >> \"$GITHUB_OUTPUT\"\n\
-        echo \"release_id=${RELEASE_ID}\" >> \"$GITHUB_OUTPUT\"\n"
-    name: plan
-    needs:
-    - dispatch_contract
-    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
-      'desktop-tauri') && ((!cancelled() && (true))) }}
-    permissions:
-      contents: write
-    concurrency:
-      group: ${{ format('candidate-{0}-{1}-{2}', format('desktop-tauri-{0}', github.ref), 'desktop_tauri__plan', toJSON(matrix))
-        }}
-      cancel-in-progress: ${{ false }}
   desktop_tauri__build:
-    needs:
-    - dispatch_contract
-    - desktop_tauri__plan
     strategy:
       fail-fast: false
       matrix:
         include:
         - platform: macos-latest
-          args: --target aarch64-apple-darwin
+          target: aarch64-apple-darwin
+          bundles: dmg
         - platform: macos-latest
-          args: --target x86_64-apple-darwin
+          target: x86_64-apple-darwin
+          bundles: dmg
         - platform: ubuntu-22.04
-          args: ''
+          target: x86_64-unknown-linux-gnu
+          bundles: appimage,deb
         - platform: windows-latest
-          args: ''
+          target: x86_64-pc-windows-msvc
+          bundles: msi,nsis
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
     defaults:
@@ -353,6 +318,9 @@ jobs:
         working-directory: apps/desktop
     steps:
     - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
     - name: Install Linux dependencies
       if: runner.os == 'Linux'
       run: 'sudo apt-get update
@@ -362,59 +330,60 @@ jobs:
         '
     - uses: pnpm/action-setup@v4
       with:
-        version: 10
+        version: 10.34.9
     - uses: actions/setup-node@v4
       with:
-        node-version: 20
+        node-version: 22
         cache: pnpm
         cache-dependency-path: apps/desktop/pnpm-lock.yaml
     - name: Install frontend deps
-      run: pnpm install
+      run: pnpm install --frozen-lockfile --ignore-scripts
     - uses: dtolnay/rust-toolchain@stable
       with:
-        targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+        targets: ${{ matrix.target }}
     - uses: swatinem/rust-cache@v2
       with:
         workspaces: apps/desktop/src-tauri -> target
-    - uses: tauri-apps/tauri-action@v0
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    - uses: actions/setup-python@v5
       with:
-        projectPath: apps/desktop
-        releaseId: ${{ needs.desktop_tauri__plan.outputs.publish == 'true' && needs.desktop_tauri__plan.outputs.release_id
-          || '' }}
-        args: ${{ matrix.args }}
-    name: build
-    if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
-      'desktop-tauri') && ((!cancelled() && (needs.desktop_tauri__plan.result == 'success'))) }}
+        python-version: '3.12'
+    - name: Verify scoped approval before constructing the installer
+      run: node --experimental-strip-types --test tests/approval-window.test.mjs
+    - name: Build a private installer candidate
+      shell: bash
+      env:
+        DESKTOP_TARGET: ${{ matrix.target }}
+        DESKTOP_BUNDLES: ${{ matrix.bundles }}
+      run: 'set -euo pipefail
+
+        pnpm tauri:build --target "$DESKTOP_TARGET" --bundles "$DESKTOP_BUNDLES" -- --locked
+
+        '
+    - name: Record the exact checkout and installer hashes
+      shell: bash
+      env:
+        DESKTOP_TARGET: ${{ matrix.target }}
+      run: 'set -euo pipefail
+
+        python ../../scripts/desktop-candidate-evidence.py --target "$DESKTOP_TARGET" --output "$RUNNER_TEMP/gravitre-desktop-candidate"
+        --source-sha "$GITHUB_SHA"
+
+        '
+    - uses: actions/upload-artifact@v4
+      with:
+        name: gravitre-desktop-candidate-${{ github.sha }}-${{ matrix.target }}
+        path: ${{ runner.temp }}/gravitre-desktop-candidate
+        if-no-files-found: error
+        retention-days: 14
     permissions:
-      contents: write
-    concurrency:
-      group: ${{ format('candidate-{0}-{1}-{2}', format('desktop-tauri-{0}', github.ref), 'desktop_tauri__build', toJSON(matrix))
-        }}
-      cancel-in-progress: ${{ false }}
-  desktop_tauri__publish:
+      contents: read
+    name: build
     needs:
     - dispatch_contract
-    - desktop_tauri__plan
-    - desktop_tauri__build
     if: ${{ always() && needs.dispatch_contract.result == 'success' && contains(fromJSON(needs.dispatch_contract.outputs.selected),
-      'desktop-tauri') && (!cancelled() && (needs.desktop_tauri__build.result == 'success' && needs.desktop_tauri__plan.result
-      == 'success') && (needs.desktop_tauri__plan.outputs.publish == 'true')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-    - name: Publish the release (all platforms built)
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        RELEASE_ID: ${{ needs.desktop_tauri__plan.outputs.release_id }}
-      run: "gh api \"repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}\" -X PATCH \\\n  -F draft=false -f make_latest=true\
-        \ --jq '.html_url' \n"
-    name: publish
-    permissions:
-      contents: write
+      'desktop-tauri') && ((!cancelled() && (true))) }}
     concurrency:
-      group: ${{ format('candidate-{0}-{1}-{2}', format('desktop-tauri-{0}', github.ref), 'desktop_tauri__publish', toJSON(matrix))
+      group: ${{ format('candidate-{0}-{1}-{2}', format('desktop-tauri-{0}', github.ref), 'desktop_tauri__build', toJSON(matrix))
         }}
       cancel-in-progress: ${{ false }}
   extension_release__release:
@@ -767,9 +736,7 @@ jobs:
     - authenticated_click_audit__deep-surface-click-audit
     - browser_fallback_recovery_certification__independent-recovery-acceptance
     - conversational_product_acceptance__acceptance
-    - desktop_tauri__plan
     - desktop_tauri__build
-    - desktop_tauri__publish
     - extension_release__release
     - navigation_e2e__navigation-click-through
     - pr605_route_inventory__registered-routes
@@ -790,23 +757,21 @@ jobs:
         SOURCE_JOBS: '{"authenticated-click-audit": {"display_name": "Authenticated Click Audit", "jobs": ["authenticated_click_audit__deep-surface-click-audit"]},
           "browser-fallback-recovery-certification": {"display_name": "Browser fallback recovery certification", "jobs": ["browser_fallback_recovery_certification__independent-recovery-acceptance"]},
           "conversational-product-acceptance": {"display_name": "Conversational product acceptance", "jobs": ["conversational_product_acceptance__acceptance"]},
-          "desktop-tauri": {"display_name": "Desktop Tauri", "jobs": ["desktop_tauri__plan", "desktop_tauri__build", "desktop_tauri__publish"]},
-          "extension-release": {"display_name": "Extension release", "jobs": ["extension_release__release"]}, "navigation-e2e":
-          {"display_name": "Navigation E2E", "jobs": ["navigation_e2e__navigation-click-through"]}, "pr605-route-inventory":
-          {"display_name": "Master QA | QA00 Routing Inventory Certification", "jobs": ["pr605_route_inventory__registered-routes"]},
-          "release1-authenticated-network-audit": {"display_name": "Release 1 authenticated production network credential
-          audit", "jobs": ["release1_authenticated_network_audit__network-credential-audit"]}, "release1-authenticated-smoke":
-          {"display_name": "Release 1 authenticated production smoke", "jobs": ["release1_authenticated_smoke__authenticated"]},
+          "desktop-tauri": {"display_name": "Desktop Tauri", "jobs": ["desktop_tauri__build"]}, "extension-release": {"display_name":
+          "Extension release", "jobs": ["extension_release__release"]}, "navigation-e2e": {"display_name": "Navigation E2E",
+          "jobs": ["navigation_e2e__navigation-click-through"]}, "pr605-route-inventory": {"display_name": "Master QA | QA00
+          Routing Inventory Certification", "jobs": ["pr605_route_inventory__registered-routes"]}, "release1-authenticated-network-audit":
+          {"display_name": "Release 1 authenticated production network credential audit", "jobs": ["release1_authenticated_network_audit__network-credential-audit"]},
+          "release1-authenticated-smoke": {"display_name": "Release 1 authenticated production smoke", "jobs": ["release1_authenticated_smoke__authenticated"]},
           "release1-deployed-browser-credentials": {"display_name": "Release 1 deployed browser credential verification",
           "jobs": ["release1_deployed_browser_credentials__browser-runtime"]}}'
         JOB_RESULTS: '{"authenticated_click_audit__deep-surface-click-audit": {"result": "${{ needs.authenticated_click_audit__deep-surface-click-audit.result
           }}"}, "browser_fallback_recovery_certification__independent-recovery-acceptance": {"result": "${{ needs.browser_fallback_recovery_certification__independent-recovery-acceptance.result
           }}"}, "conversational_product_acceptance__acceptance": {"result": "${{ needs.conversational_product_acceptance__acceptance.result
-          }}"}, "desktop_tauri__plan": {"result": "${{ needs.desktop_tauri__plan.result }}"}, "desktop_tauri__build": {"result":
-          "${{ needs.desktop_tauri__build.result }}"}, "desktop_tauri__publish": {"result": "${{ needs.desktop_tauri__publish.result
-          }}"}, "extension_release__release": {"result": "${{ needs.extension_release__release.result }}"}, "navigation_e2e__navigation-click-through":
-          {"result": "${{ needs.navigation_e2e__navigation-click-through.result }}"}, "pr605_route_inventory__registered-routes":
-          {"result": "${{ needs.pr605_route_inventory__registered-routes.result }}"}, "release1_authenticated_network_audit__network-credential-audit":
+          }}"}, "desktop_tauri__build": {"result": "${{ needs.desktop_tauri__build.result }}"}, "extension_release__release":
+          {"result": "${{ needs.extension_release__release.result }}"}, "navigation_e2e__navigation-click-through": {"result":
+          "${{ needs.navigation_e2e__navigation-click-through.result }}"}, "pr605_route_inventory__registered-routes": {"result":
+          "${{ needs.pr605_route_inventory__registered-routes.result }}"}, "release1_authenticated_network_audit__network-credential-audit":
           {"result": "${{ needs.release1_authenticated_network_audit__network-credential-audit.result }}"}, "release1_authenticated_smoke__authenticated":
           {"result": "${{ needs.release1_authenticated_smoke__authenticated.result }}"}, "release1_deployed_browser_credentials__browser-runtime":
           {"result": "${{ needs.release1_deployed_browser_credentials__browser-runtime.result }}"}}'
