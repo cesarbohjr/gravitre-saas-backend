@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 3458fd4613f67f5d6226f6acab38f0274229545d
+  TESTED_SHA: 9da79c428ab55dc7cf22ed6d50c0a7ffae32021f
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "b93e1069d90ca0a6f8ab6dc8b34eeba23e06b13f"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "f187f95e3d7184c016aededca20846e795649449"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -113,12 +113,12 @@ jobs:
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/voice-chromium-joined"
-          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_nexus_sales_reconciliation.py tests/master_qa/test_nexus_sales_benchmark.py tests/master_qa/test_nexus_sales_transport.py tests/master_qa/test_nexus_sales_evidence.py tests/master_qa/test_nexus_sales_billing_evidence.py --junitxml="$evidence/nexus-holdout.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_nexus_sales_reconciliation.py tests/master_qa/test_nexus_sales_benchmark.py tests/master_qa/test_nexus_sales_transport.py tests/master_qa/test_nexus_sales_evidence.py tests/master_qa/test_nexus_sales_billing_evidence.py tests/master_qa/test_nexus_sales_custody.py --junitxml="$evidence/nexus-holdout.xml")
           (cd "$evidence" && sha256sum nexus-holdout.xml >> evidence.sha256)
           python - "$evidence/nexus-holdout.xml" <<'PYHOLDOUT'
           import sys, xml.etree.ElementTree as E
           rows = list(E.parse(sys.argv[1]).iter("testcase"))
-          assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == 150
+          assert len(rows) == len({(x.get("classname"), x.get("name")) for x in rows}) == 165
           assert all(r.find(k) is None for r in rows for k in ("skipped", "failure", "error"))
           PYHOLDOUT
       - name: Check joined render clock diagnostics without audio
