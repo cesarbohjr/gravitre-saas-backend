@@ -129,25 +129,30 @@ def _require_one_joined_chromium_pass(report):
 
 def _validate_joined_render_receipt(receipt):
     """Check the bounded stage summary without exposing raw browser PCM."""
-    assert isinstance(receipt, dict) and set(receipt) == {"sampleRate", "stages"}
+    assert isinstance(receipt, dict) and set(receipt) == {"sampleRate", "stages", "clippedInputFrame"}
     rate, stages = receipt["sampleRate"], receipt["stages"]
     assert type(rate) is int and 16000 <= rate <= 96000, "invalid render sample rate"
     assert isinstance(stages, list) and len(stages) == 3, "missing render stage"
     previous_reply, previous_frame = -1, -1
+    ingress_frames = []
     total_blocks = 0
     for i, row in enumerate(stages):
         assert isinstance(row, dict) and set(row) == {
-            "stage", "wireReplyId", "blocks", "firstFrame", "lastFrame",
+            "stage", "wireReplyId", "blocks", "firstFrame", "lastFrame", "ingressFrame",
         }, "unexpected receipt fields"
         assert all(type(value) is int for value in row.values()), "noninteger render field"
         assert row["stage"] == i
         reply, blocks, first, last = (row[k] for k in ("wireReplyId", "blocks", "firstFrame", "lastFrame"))
         assert previous_reply < reply <= 2**53 - 1, "stale or unsafe wire reply identity"
-        assert previous_frame < first <= last <= 100 * rate, "unordered render window"
+        ingress = row["ingressFrame"]
+        assert previous_frame < ingress <= first <= last <= 100 * rate, "render not bounded by input"
+        ingress_frames.append(ingress)
         assert 3 <= blocks <= 12000 and last - first >= (blocks - 1) * 128, "insufficient render blocks"
         assert (last - first) % 128 == 0, "misaligned render frames"
         total_blocks += blocks
         previous_reply, previous_frame = reply, last
+    clipped = receipt["clippedInputFrame"]
+    assert type(clipped) is int and ingress_frames[1] < clipped < ingress_frames[2], "invalid clipped input boundary"
     assert total_blocks <= 12000, "render blocks exceed witness capacity"
     return receipt
 
@@ -155,7 +160,7 @@ def _validate_joined_render_receipt(receipt):
 def _joined_render_receipt_bytes(receipt, source_sha, clipped_unfinalized):
     """Archive a single JSON value with a real terminal LF, never escaped text."""
     return (json.dumps({
-        "schema": "gravitre.joined-pcm-render.v1",
+        "schema": "gravitre.joined-pcm-render.v2",
         "sourceSha": source_sha,
         "clippedUnfinalizedTurns": clipped_unfinalized,
         **receipt,

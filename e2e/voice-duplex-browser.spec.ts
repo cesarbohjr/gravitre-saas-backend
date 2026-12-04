@@ -774,13 +774,23 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       const raw = await harness.getAttribute("data-latest-audio-reply")
       return raw === null ? Number.NaN : Number(raw)
     }
+    const burstAtRenderFrame = (seconds?: number) => page.evaluate(async length => {
+      const frame = window.__voiceDuplexHarness?.renderClockFrame?.()
+      if (frame == null || !Number.isSafeInteger(frame) || frame < 0) {
+        throw new Error("Joined render clock unavailable for microphone input")
+      }
+      await (window as any).__joinedPcmBurst(length)
+      return frame
+    }, seconds)
     const replyIds: number[] = []
+    const ingressFrames: number[] = []
+    let clippedInputFrame: number | undefined
     for (const [i, label] of ["Superseded QA", "Joined QA", "Received for independent verification"].entries()) {
       const before = await audible()
       const beforeReply = await latestReply()
       expect(Number.isSafeInteger(beforeReply)).toBe(true)
       await page.evaluate(() => { (window as any).__joinedWire.text = "" })
-      await page.evaluate(() => (window as any).__joinedPcmBurst())
+      ingressFrames.push(await burstAtRenderFrame())
       await expect.poll(() => page.evaluate(() => (window as any).__joinedWire.text as string), { timeout: 15_000 }).toContain(label)
       await expect.poll(latestReply).toBeGreaterThan(beforeReply)
       await expect(harness).toHaveAttribute("data-stale-audio-frames", "0")
@@ -800,7 +810,7 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
         // A counter at the server's speech-stop boundary proves this was not
         // silence, an omitted command or a disconnected microphone.
         await page.evaluate(() => { (window as any).__joinedWire.text = "" })
-        await page.evaluate(() => (window as any).__joinedPcmBurst(0.09))
+        clippedInputFrame = await burstAtRenderFrame(0.09)
         await expect.poll(status, { timeout: 12_000 }).toEqual({
           sessions: 1, turns: 2, handoffs: 0, writes: 0, discardedUnfinalized: 1,
         })
@@ -818,10 +828,22 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       return response.json()
     })
     const stages = joinedRenderEvidence(manifest.renderWitness)
+    expect(clippedInputFrame).toBeDefined()
+    expect(ingressFrames[1]).toBeLessThan(clippedInputFrame!)
+    expect(clippedInputFrame!).toBeLessThan(ingressFrames[2])
+    for (const [i, stage] of stages.entries()) {
+      expect(stage.firstFrame).toBeGreaterThanOrEqual(ingressFrames[i])
+      if (i + 1 < ingressFrames.length) {
+        expect(stage.lastFrame).toBeLessThan(ingressFrames[i + 1])
+      }
+    }
     // Attach bounded numeric evidence only, never PCM or conversation data.
     const receipt = JSON.stringify({
       sampleRate: manifest.renderWitness.sampleRate,
-      stages: stages.map((stage, i) => ({ ...stage, wireReplyId: replyIds[i] })),
+      clippedInputFrame,
+      stages: stages.map((stage, i) => ({
+        ...stage, wireReplyId: replyIds[i], ingressFrame: ingressFrames[i],
+      })),
     })
     await test.info().attach("joined-post-duck-approval-markers", {
       body: receipt,

@@ -42,6 +42,7 @@ declare global {
       resumeOutput?: () => Promise<void>
       outputState?: () => string
       renderedAudibleBlocks?: () => number
+      renderClockFrame?: () => number | null
       matchedPlaybackDiagnostics?: () => Promise<Record<string, number | boolean | string>>
     }
     __GRAVITRE_VOICE_DUPLEX_HARNESS?: boolean
@@ -639,6 +640,11 @@ export function VoiceDuplexHarness() {
       },
       outputState: () => acceptanceContextRef.current?.state ?? "absent",
       renderedAudibleBlocks: () => renderedAudibleBlocksRef.current,
+      renderClockFrame: () => {
+        const ctx = acceptanceContextRef.current
+        if (!ctx || !witnessRef.current || ctx.state !== "running") return null
+        return Math.round(ctx.currentTime * ctx.sampleRate)
+      },
       matchedPlaybackDiagnostics: async () => {
         const peer = diagnosticPeerRef.current
         const track = nativeStreamRef.current?.getAudioTracks()[0]
