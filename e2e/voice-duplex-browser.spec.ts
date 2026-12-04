@@ -655,6 +655,60 @@ test.describe("provider-free matched render startup", () => {
   }
 })
 
+
+type ApprovalRenderWitness = {
+  sampleRate: number
+  path: string
+  truncated: boolean
+  windows: Array<{ startFrame: number; pcm16: string }>
+}
+
+// Correlate each post-duck render block against fixture-only marker tones.
+// Squared projection is phase-independent. Ignore silence and uncertain
+// transitions; every accepted marker must win against the other candidates.
+function approvalMarker(samples: Int16Array, sampleRate: number): number | null {
+  const energy = samples.reduce((sum, x) => sum + x * x, 0)
+  if (energy < samples.length * 500 ** 2) return null
+  const scores = [700, 1400, 2400].map((hz, index) => {
+    let sin = 0, cos = 0
+    for (const [n, sample] of samples.entries()) {
+      const phase = 2 * Math.PI * hz * n / sampleRate
+      sin += sample * Math.sin(phase)
+      cos += sample * Math.cos(phase)
+    }
+    return { index, score: 2 * (sin ** 2 + cos ** 2) / (samples.length * energy) }
+  }).sort((a, b) => b.score - a.score)
+  return scores[0].score >= 0.72 && scores[0].score - scores[1].score >= 0.30
+    ? scores[0].index : null
+}
+
+function joinedRenderEvidence(witness: ApprovalRenderWitness) {
+  expect(witness.path).toBe("pcm")
+  expect(witness.truncated).toBe(false)
+  expect(witness.sampleRate).toBeGreaterThanOrEqual(16_000)
+  const stages: Array<{ stage: number; blocks: number; firstFrame: number; lastFrame: number }> = []
+  let nextFrame: number | undefined
+  for (const { startFrame, pcm16 } of witness.windows) {
+    const bytes = Buffer.from(pcm16, "base64")
+    expect(bytes.length).toBe(256)
+    if (nextFrame !== undefined) expect(startFrame).toBe(nextFrame)
+    const samples = Int16Array.from({ length: bytes.length / 2 }, (_, i) => bytes.readInt16LE(i * 2))
+    nextFrame = startFrame + samples.length
+    const stage = approvalMarker(samples, witness.sampleRate)
+    if (stage === null) continue
+    const previous = stages.at(-1)
+    if (previous?.stage === stage) {
+      previous.blocks++
+      previous.lastFrame = startFrame
+    } else {
+      stages.push({ stage, blocks: 1, firstFrame: startFrame, lastFrame: startFrame })
+    }
+  }
+  expect(stages.map(row => row.stage)).toEqual([0, 1, 2])
+  for (const row of stages) expect(row.blocks).toBeGreaterThanOrEqual(3)
+  return stages
+}
+
 test("joined Chromium PCM approval keeps one scoped Core write", async ({ browser, request, baseURL }) => {
   test.skip(process.env.GRAVITRE_PCM_CORE_CHROMIUM !== "1", "Dedicated loopback integration")
   test.setTimeout(100_000)
@@ -734,6 +788,19 @@ test("joined Chromium PCM approval keeps one scoped Core write", async ({ browse
       expect(await status()).toEqual({ sessions: 1, turns: i + 1, handoffs: commits, writes: commits })
     }
     await page.getByTestId("acoustic-capture-stop").click()
+    const manifestLink = page.getByRole("link", { name: "Save timing manifest" })
+    await expect(manifestLink).toBeVisible()
+    const manifest = await manifestLink.evaluate(async element => {
+      const response = await fetch((element as HTMLAnchorElement).href)
+      if (!response.ok) throw new Error("Missing local render witness")
+      return response.json()
+    })
+    const stages = joinedRenderEvidence(manifest.renderWitness)
+    // Attach bounded numeric evidence only, never PCM or conversation data.
+    await test.info().attach("joined-post-duck-approval-markers", {
+      body: JSON.stringify({ sampleRate: manifest.renderWitness.sampleRate, stages }),
+      contentType: "application/json",
+    })
     await toggle.click()
     await expect(harness).toHaveAttribute("data-active", "false")
   } finally {

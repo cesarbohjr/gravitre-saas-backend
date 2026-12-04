@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncGenerator
 import base64
 import json
 import math
@@ -25,6 +26,7 @@ from pipecat.frames.frames import (
     ProposedUserStartedSpeakingFrame,
     ProposedUserStoppedSpeakingFrame,
     TranscriptionFrame,
+    TTSAudioRawFrame,
 )
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -66,6 +68,34 @@ class PcmApprovalSTT(FrameProcessor):
                 self.turns += 1
                 await self.push_frame(TranscriptionFrame("yes", self.user_id, time_now_iso8601(), finalized=True))
             await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+
+
+# Fixture-only fingerprints; neither spoken words nor live TTS quality are inferred.
+_APPROVAL_TONES = (("Superseded QA", 700), ("Joined QA", 1400), ("Received for independent verification", 2400))
+
+
+class JoinedApprovalToneTTS(ToneTTS):
+    def __init__(self, *, stt: PcmApprovalSTT):
+        super().__init__(sample_rate=24000)
+        self._approval_stt = stt
+
+    async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
+        turn = self._approval_stt.turns
+        assert 1 <= turn <= len(_APPROVAL_TONES), "unexpected approval synthesis turn"
+        match = [(index, hz) for index, (label, hz) in enumerate(_APPROVAL_TONES, 1) if label in text]
+        if not match:
+            async for frame in super().run_tts(text, context_id):
+                yield frame
+            return
+        assert len(match) == 1 and match[0][0] == turn, "crossed approval synthesis stages"
+        hz = match[0][1]
+        rate = self.sample_rate or 24000
+        pcm = b"".join(
+            struct.pack("<h", round(6000 * math.sin(2 * math.pi * hz * i / rate)))
+            for i in range(rate // 5)
+        )
+        await self.stop_ttfb_metrics()
+        yield TTSAudioRawFrame(pcm, rate, 1, context_id=context_id)
 
 
 def _require_one_joined_chromium_pass(report):
@@ -149,7 +179,7 @@ def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, curren
             websocket=ws, settings=settings, org_id=org, user_id=actor,
             conversation_id=conversation, stt_service=stt,
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "offline_pcm"},
-            tts_service=ToneTTS(sample_rate=24000),
+            tts_service=JoinedApprovalToneTTS(stt=stt) if browser else ToneTTS(sample_rate=24000),
             strict_injected_tts_generation=True,
         )
         try:
