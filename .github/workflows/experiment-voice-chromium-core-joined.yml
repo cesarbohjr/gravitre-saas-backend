@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 51202ef6183c33bff3c9e146d4f40e6e27cff738
+  TESTED_SHA: f1ab4c5fec83262c95abe9fb0757a96de3760313
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "f5d8b6d02e73fe79a4676e8c53107a5a33da6846"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "24959aec011bbceda59d99445cdecc9da474c47e"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
@@ -127,6 +127,20 @@ jobs:
           evidence="$RUNNER_TEMP/voice-chromium-joined"
           node --experimental-strip-types --test --test-reporter=junit e2e/support/joined-render-clock.test.mjs > "$evidence/joined-render-clock.xml"
           (cd "$evidence" && sha256sum joined-render-clock.xml >> evidence.sha256)
+      - name: Prove consented Voice decision persistence before Core approval
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/voice-chromium-joined"
+          export GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA"
+          export GRAVITRE_JOINED_VOICE_LINEAGE_EVIDENCE="$evidence/voice-preapproval-lineage.json"
+          (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_joined_agent_play_approval_step_pg.py -k pin_reserved_pcm_play --junitxml="$evidence/voice-preapproval-lineage.xml")
+          (cd "$evidence" && sha256sum voice-preapproval-lineage.xml voice-preapproval-lineage.json >> evidence.sha256)
+          python - "$evidence/voice-preapproval-lineage.xml" <<'PYLINEAGE'
+          import sys, xml.etree.ElementTree as E
+          row, = E.parse(sys.argv[1]).iter("testcase")
+          assert "pin_reserved_pcm_play-False" in row.get("name", "")
+          assert all(row.find(k) is None for k in ("skipped", "failure", "error"))
+          PYLINEAGE
       - name: Start the locked Chromium build before testing
         timeout-minutes: 10
         run: |
@@ -192,7 +206,7 @@ jobs:
           evidence="$RUNNER_TEMP/voice-chromium-joined"
           export GRAVITRE_JOINED_PCM_PLAY_CHROMIUM=1 GRAVITRE_PLAY_PCM_EVIDENCE="$evidence/voice-play-pending.json" GRAVITRE_VOICE_PLAY_FINAL_EVIDENCE="$evidence/voice-play-final.json"
           export GRAVITRE_JOINED_WEB_EVIDENCE="$evidence/governed-play-dto.json" GRAVITRE_JOINED_SOURCE_SHA="$TESTED_SHA"
-          (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_nexus_verified_learning_decision_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml="$evidence/nexus.xml")
+          (cd backend && python -m pytest -q -p tests.offline_network tests/db/test_nexus_verified_learning_decision_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py -k 'not pin_reserved_pcm_play' --junitxml="$evidence/nexus.xml")
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_cross_source_opportunities.py --junitxml="$evidence/shared-handoff.xml")
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_voice_governed_play_offer.py --junitxml="$evidence/voice-play-offer.xml")
           (cd backend && python -m pytest -q -p tests.offline_network tests/master_qa/test_voice_play_submission_recovery_pg.py --junitxml="$evidence/play-restart.xml")
