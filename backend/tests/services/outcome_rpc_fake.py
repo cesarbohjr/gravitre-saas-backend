@@ -5,8 +5,14 @@ from types import SimpleNamespace
 
 def outcome_rpc(row, name, args):
     def execute():
-        if name == "persist_workflow_run_outcome":
+        if name in {"persist_workflow_run_outcome", "persist_owned_write_verification"}:
             status = args["p_status"]
+            if name == "persist_owned_write_verification" and (
+                row["parameters"].get("verification_owns_terminal") is not True
+                or (row["status"] not in {"running", "verifying"}
+                    and not (row["status"] == status and row["parameters"].get("terminal_outcome_version") == 2))
+            ):
+                return SimpleNamespace(data={"accepted": False, "status": row["status"]})
             if row["status"] in {"completed", "failed", "cancelled", "partial_success"} and row["status"] != status:
                 return SimpleNamespace(data={"accepted": False, "status": row["status"]})
             if row["status"] != status or row["parameters"].get("terminal_outcome_version") != 2:

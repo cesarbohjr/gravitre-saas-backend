@@ -19,7 +19,9 @@ def install_generation_binding(tts, session):
         reply = getattr(frame, "gravitre_reply_id", None)
         if type(reply) is not int or not 0 <= reply <= session.reply_id:
             raise RuntimeError("TTS response missing authoritative reply ID")
-        if not session.client_connected or session.reply_audio_suppressed(reply):
+        # Older bound PCM retains its identity, but an old queued opening
+        # must not create a new provider context after a newer reply begins.
+        if reply != session.reply_id or not session.client_connected or session.reply_audio_suppressed(reply):
             return
         recovery = getattr(frame, "gravitre_pcm_recovery", False)
         if recovery and not session.recovery_dispatch_allowed(reply):

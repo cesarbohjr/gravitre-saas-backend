@@ -57,15 +57,16 @@ export function refreshRunEvidence(
   return Promise.allSettled([refreshRun(), refreshOutcome()])
 }
 
+/** Only navigate to a distinct, canonical workflow run, never an absolute or malformed target. */
+export function recoveryRunHref(originalRunId: string, value: unknown): string | null {
+  const candidate = typeof value === "string" ? value.trim().toLowerCase() : ""
+  const isRunId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(candidate)
+  return isRunId && candidate !== originalRunId.toLowerCase() ? `/runs/${candidate}` : null
+}
+
 /** A successful HTTP response acknowledges the request, not a verified reversal. */
 export function rollbackRunReceipt(originalRunId: string, response: { run_id?: unknown } | null | undefined) {
-  const candidate = typeof response?.run_id === "string" ? response.run_id.trim() : ""
-  const distinctRun = candidate.toLowerCase() !== originalRunId.toLowerCase()
-  const isRunId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(candidate)
-  return {
-    originalRunId,
-    href: distinctRun && isRunId ? `/runs/${candidate}` : null,
-  }
+  return { originalRunId, href: recoveryRunHref(originalRunId, response?.run_id) }
 }
 
 /** A recorded decision is not necessarily final approval or a completed execution. */
@@ -102,6 +103,74 @@ export function compensationForContext<T>(
   environment: string,
 ): T | null {
   return receipt?.runId === runId && receipt.environment === environment ? receipt.summary : null
+}
+
+/** A missing or stale batch lookup must not fall through to single-item approval. */
+export function graphApprovalMode(
+  runId: string,
+  data: { batch: { runId: string } | null } | undefined,
+  hasError: boolean,
+) {
+  if (hasError) return "unavailable"
+  if (data?.batch === null) return "single"
+  if (data?.batch) {
+    const batchRunId = data.batch.runId
+    return typeof batchRunId === "string" && batchRunId.toLowerCase() === runId.toLowerCase()
+      ? "batch"
+      : "unavailable"
+  }
+  return "checking"
+}
+
+/** Core requests a cancel before retrying an active run in these states. */
+export function runRetryPresentation(status: string): string {
+  return ["running", "paused", "pending", "pending_approval", "approved"].includes(status)
+    ? "Request cancel and retry"
+    : "Retry"
+}
+
+export function runRecoveryReceipt(action: string, response?: { success?: boolean; status?: string }) {
+  const status = response?.status?.trim().toLowerCase()
+  if (response?.success === false) return { failed: true, message: `${action} was not accepted.` }
+  switch (status) {
+    case "failed":
+    case "cancelled":
+    case "rejected":
+      return { failed: true, message: `${action} returned run status: ${status}.` }
+    case "verification_inconclusive":
+      return { failed: false, message: `${action} returned an inconclusive verification.` }
+    case "paused":
+      return { failed: false, message: `${action} returned a paused run.` }
+    case "running":
+      return { failed: false, message: `${action} requested. The run is executing.` }
+    case "verifying":
+      return { failed: false, message: `${action} requested. Outcome verification is in progress.` }
+    default:
+      return { failed: false, message: `${action} requested. Check the run outcome.` }
+  }
+}
+
+export function runProgressPresentation(status: string): {
+  label: string
+  tone: "failed" | "warning" | "active" | "neutral"
+} {
+  switch (status) {
+    case "failed": return { label: "Stopped after failure", tone: "failed" }
+    case "cancelled": return { label: "Cancelled", tone: "neutral" }
+    case "rejected": return { label: "Rejected", tone: "neutral" }
+    case "running": return { label: "Step progress", tone: "active" }
+    case "verifying": return { label: "Verifying source-of-record proof", tone: "active" }
+    case "completed": return { label: "Execution steps finished", tone: "neutral" }
+    case "partial_success": return { label: "Partial success", tone: "warning" }
+    case "flagged_for_review": return { label: "Flagged for review", tone: "warning" }
+    case "verification_inconclusive": return { label: "Verification inconclusive", tone: "warning" }
+    case "paused": return { label: "Paused", tone: "warning" }
+    case "awaiting_approval":
+    case "pending_approval":
+    case "needs_approval": return { label: "Waiting for approval", tone: "warning" }
+    case "queued": return { label: "Queued", tone: "neutral" }
+    default: return { label: "Step progress", tone: "neutral" }
+  }
 }
 
 function trimText(value: unknown): string | null {

@@ -246,6 +246,13 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
             if durable:
                 from tests.master_qa.test_canonical_repository_persistence_pg import _core_effect_tables
                 _core_effect_tables(pg)
+                pg.psql((MIGRATIONS / "20261204093017_owned_write_verification_fence.sql").read_text())
+                # The disposable schema predates production service-role
+                # table grants; the verifier itself runs as service_role.
+                pg.psql("""
+                    GRANT SELECT ON public.workflow_steps, public.workflows, public.workflow_defs TO service_role;
+                    GRANT SELECT, INSERT, UPDATE ON public.runs, public.run_steps TO service_role;
+                """)
                 db = DurableScopedDb(pg)
                 store = SqlConversationState(pg, state)
             keys = []
@@ -396,6 +403,16 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             patch("app.services.notification_preference_service.channel_enabled", return_value=False),
                         ):
                             patch_stack.enter_context(context)
+                    # Middleware imports its own settings/client/membership aliases.
+                    # Route only that client to the disposable SQL fixture; keep
+                    # the real JWT, membership selection, entitlement and cache.
+                    from app.middleware import billing_gate
+                    from tests.e2e.joined_billing_gate import ScopedBillingClient
+                    billing = ScopedBillingClient(pg, ACTOR, ORG_A)
+                    patch_stack.enter_context(patch.object(billing_gate, "get_settings", return_value=settings))
+                    patch_stack.enter_context(patch.object(billing_gate, "get_supabase_client", return_value=billing))
+                    billing_gate.forget_user(ACTOR)
+                    patch_stack.callback(billing_gate.forget_user, ACTOR)
                     http = TestClient(app)
                     def confirm():
                         # Every request must revalidate ownership before provider
@@ -406,6 +423,18 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             json={"confirm": True}, headers={"Authorization": f"Bearer {token}"})
                         assert db.owner_checks >= db.required_owner_checks
                         return response
+                    if journey in {"voice_pcm_session", "voice_chromium_session"}:
+                        # Prove the stable test client did not merely turn a
+                        # network error into the middleware's permissive path.
+                        billing.set_billing_status("cancelled")
+                        blocked = http.post(f"/api/assistant/conversation/{CONVERSATION}/execute",
+                            json={"confirm": True}, headers={"Authorization": f"Bearer {token}"})
+                        assert blocked.status_code == 402 and blocked.json()["error"] == "plan_required"
+                        assert receiver.writes == 0 and not keys
+                        assert billing.reads == ["organization_members", "org_billing", "organizations"]
+                        billing.set_billing_status("active")
+                        billing_gate.forget_user(ACTOR)
+                        billing.reads.clear()
                     if journey == "voice_readback":
                         from app.services.approval_expectation import bind_expected_approval
                         from app.services.spoken_write_approval import classify_spoken_write_approval
@@ -487,6 +516,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             approved_revision=approved["approval_action_id"], invoke_core=confirm,
                             write_count=lambda: receiver.writes, browser=journey == "voice_chromium_session",
                         )
+                        assert billing.reads == ["organization_members", "org_billing", "organizations"]
                     else:
                         responses = [confirm()]
                     if journey in {"revoked_before_dispatch", "foreign_actor"}:
@@ -573,12 +603,12 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.qa_chat_consumer_effect") == "1"
                         assert pg.value("SELECT status FROM public.domain_event_outbox") == "delivered"
                         if journey in {"voice_session", "voice_pcm_session", "voice_chromium_session"}:
-                            from app.services.nexus_verified_receipt_evidence import admit_verified_receipt_evidence
-                            from app.services.core_governed_decision_repository import DecisionScope
+                            from tests.master_qa.nexus_joined_evidence_schema import (
+                                LATEST_NEXUS_JOINED_EVIDENCE_MIGRATION,
+                                install_nexus_joined_evidence_schema,
+                                prove_direct_voice_outcome_cannot_learn,
+                            )
 
-                            # Front may show this verified write, but the unchanged
-                            # Nexus gate must not treat it as a learned business
-                            # outcome merely because it has the same run/receipt.
                             pg.psql("""CREATE TABLE public.environments (
                                 id uuid PRIMARY KEY, org_id uuid NOT NULL REFERENCES public.organizations(id),
                                 name text NOT NULL, is_active boolean NOT NULL DEFAULT true,
@@ -589,38 +619,12 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             for migration_name in (
                                 "20261128150000_run_write_dispatch_commit.sql",
                                 "20261203003051_core_governed_decision_link.sql",
+                                "20261203003900_nexus_exact_scope_state_reader.sql",
                                 "20261203005517_nexus_durable_core_handoff.sql",
-                                "20261203015033_nexus_verified_receipt_evidence.sql",
                             ):
                                 pg.psql((MIGRATIONS / migration_name).read_text())
-                            receipt_id = pg.value("SELECT id::text FROM public.write_invoke_idempotency "
-                                                  "WHERE status='completed'")
-                            outcome_id = pg.value("SELECT id::text FROM public.intelligence_outcome_events")
-                            assert receipt_id and outcome_id
-                            assert pg.value("SELECT count(*) FROM public.core_governed_decision_links") == "0"
-                            scope = DecisionScope(ORG_A, "synthetic", "model-selector", "v2",
-                                                  "sales:objective_review", "llm:standard")
-                            with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
-                                with cx.transaction(force_rollback=True):
-                                    cx.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
-
-                                    class AdmissionSql:
-                                        def rpc(self, name, values):
-                                            assert name == "admit_nexus_verified_receipt_evidence"
-                                            return SimpleNamespace(execute=lambda: SimpleNamespace(data=cx.execute(
-                                                "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                                                tuple(values[k] for k in (
-                                                    "p_org_id", "p_environment_id", "p_environment", "p_consumer",
-                                                    "p_policy_version", "p_segment_key", "p_selected_key",
-                                                    "p_receipt_id", "p_measured_id",
-                                                )),
-                                            ).fetchone()[0]))
-
-                                    assert admit_verified_receipt_evidence(
-                                        AdmissionSql(), scope, environment_id=env_id,
-                                        receipt_id=receipt_id, measured_id=outcome_id,
-                                    ) == "rejected"
-                                    assert cx.execute("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence").fetchone()[0] == 0
+                            install_nexus_joined_evidence_schema(pg)
+                            prove_direct_voice_outcome_cannot_learn(pg, org_id=ORG_A, environment_id=env_id, run_id=run_id)
                             from pathlib import Path
 
                             evidence_path = os.environ.get("GRAVITRE_VOICE_FRONT_EVIDENCE")
@@ -632,6 +636,9 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                                     "sourceSha": os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"],
                                     "providerMode": "synthetic",
                                     "nexusAdmission": "rejected_no_governed_measurement",
+                                    "nexusAdmissionMigration": LATEST_NEXUS_JOINED_EVIDENCE_MIGRATION,
+                                    "nexusCoreDecisionLinked": False,
+                                    "nexusLearningEligible": False,
                                     "voiceIngress": ({"voice_pcm_session": "pcm_websocket",
                                                       "voice_chromium_session": "chromium_pcm"}.get(journey, "scripted_text")),
                                     "pending": waiting_dto,

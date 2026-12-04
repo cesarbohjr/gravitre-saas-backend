@@ -375,9 +375,11 @@ def persist_run_outcome(
     client: Client, run_id: str, *, org_id: str, status: str,
     parameters: dict[str, Any], completed_at: str, error_message: str | None,
     approval_status: str | None, completion_proven: bool, actor_id: str | None,
+    require_verification_owner: bool = False,
 ) -> dict[str, Any]:
     """Arbitrate proof and terminal state under a tenant-scoped database lock."""
-    data = client.rpc("persist_workflow_run_outcome", {
+    rpc = "persist_owned_write_verification" if require_verification_owner else "persist_workflow_run_outcome"
+    data = client.rpc(rpc, {
         "p_run_id": run_id, "p_org_id": org_id, "p_status": status,
         "p_patch": parameters, "p_completed_at": completed_at,
         "p_error_message": error_message, "p_approval_status": approval_status,

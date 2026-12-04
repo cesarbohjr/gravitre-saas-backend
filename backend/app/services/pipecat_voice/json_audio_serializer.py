@@ -23,6 +23,7 @@ id, and the stamp processor drops it before it is queued at all.
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 from typing import Any
 from dataclasses import dataclass
@@ -132,7 +133,7 @@ class ReplyAudioStampProcessor(FrameProcessor):
             return
         if isinstance(frame, LLMFullResponseEndFrame):
             rid = getattr(frame, REPLY_ID_ATTR, None)
-            if self._strict_generation and rid == self._session.reply_id:
+            if self._strict_generation and type(rid) is int and rid == self._session.reply_id:
                 self._session.recovery_settled = True
         if isinstance(frame, (TTSStartedFrame, TTSTextFrame)):
             # Bind the context as early as the TTS names it.
@@ -277,8 +278,17 @@ class GravitreJsonAudioSerializer(FrameSerializer):
                 return ReplyRecoveryRequestFrame(reply_id=rid, connection_token=token)
             return None
         if kind == "audio":
-            raw = base64.b64decode(str(msg.get("pcm16_b64") or ""))
-            if not raw:
+            encoded = msg.get("pcm16_b64")
+            sample_rate = msg.get("sample_rate", 16000)
+            channels = msg.get("num_channels", 1)
+            if (not isinstance(encoded, str) or type(sample_rate) is not int or sample_rate <= 0
+                    or type(channels) is not int or channels <= 0):
+                return None
+            try:
+                raw = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError):
+                return None
+            if not raw or len(raw) % (2 * channels):
                 return None
             from app.services.pipecat_voice.voice_audio_origin import normalize_origin
 
@@ -294,8 +304,8 @@ class GravitreJsonAudioSerializer(FrameSerializer):
                 self._voice_session.set_origin(origin)
             frame = InputAudioRawFrame(
                 audio=raw,
-                sample_rate=int(msg.get("sample_rate") or 16000),
-                num_channels=int(msg.get("num_channels") or 1),
+                sample_rate=sample_rate,
+                num_channels=channels,
             )
             setattr(frame, "gravitre_audio_origin", origin)
             return frame

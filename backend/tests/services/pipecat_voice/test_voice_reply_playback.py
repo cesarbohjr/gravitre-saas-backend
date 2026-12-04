@@ -373,3 +373,14 @@ def test_premature_positive_playback_report_does_not_claim_first_audio() -> None
     assert reply.apply_client_report({"played_ms": 0, "received_ms": 0, "interrupted": True})
     assert reply.client_played_ms == 0
     assert reply.client_interrupted
+
+
+def test_non_boolean_interrupt_marker_cannot_settle_cut_history():
+    reply = ReplyPlayback(reply_id=1)
+    reply.note_audio(24000, 24000)
+    assert reply.apply_client_report({"played_ms": 10, "interrupted": "false"})
+    assert reply.client_played_ms == 10
+    assert not reply.client_interrupted
+    assert not reply.apply_client_report({"played_ms": True})
+    assert reply.apply_client_report({"played_ms": 20, "interrupted": True})
+    assert reply.client_interrupted

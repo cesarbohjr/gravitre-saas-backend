@@ -55,6 +55,11 @@ import {
   rollbackRunReceipt,
   runApprovalReceipt,
   compensationForContext,
+  graphApprovalMode,
+  recoveryRunHref,
+  runRetryPresentation,
+  runRecoveryReceipt,
+  runProgressPresentation,
   runDetailRefreshInterval,
   refreshRunEvidence,
   runOutcomeProjectionKey,
@@ -296,12 +301,17 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const canResolveGraphApproval = run.status === "awaiting_approval" && isAdmin
   const canResolveExecuteApproval = run.status === "pending_approval" && isAdmin
 
-  const { data: approvalBatchData, mutate: mutateApprovalBatch } = useSWR<{ batch: ApprovalBatchView | null }>(
+  const { data: approvalBatchData, error: approvalBatchError, mutate: mutateApprovalBatch } = useSWR<{ batch: ApprovalBatchView | null }>(
     canResolveGraphApproval ? `/api/workflows/runs/${id}/approval-batch` : null,
     () => workflowsApi.getApprovalBatch(id),
     { refreshInterval: canResolveGraphApproval ? 2000 : 0 },
   )
-  const approvalBatch = approvalBatchData?.batch ?? null
+  const approvalMode = graphApprovalMode(id, approvalBatchData, Boolean(approvalBatchError))
+  const approvalBatch = approvalMode === "batch" ? approvalBatchData?.batch : null
+  const retry = runRetryPresentation(run.status)
+  const canRetry = Boolean(data && !error && isAdmin && !authLoading && run.workflowId)
+  const canRetryStep = Boolean(data && !error && isAdmin && !authLoading)
+  const progress = runProgressPresentation(run.status)
 
   const {
     data: businessOutcomePayload,
@@ -374,21 +384,21 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleRetry = async () => {
-    if (mutationLock.current) return
+    if (!canRetry || mutationLock.current) return
     mutationLock.current = true
     setIsRetryingStep(true)
     try {
       const result = await runsApi.retry(id)
-      const newRunId = typeof result?.run_id === "string" ? result.run_id : null
-      if (!newRunId) throw new Error("No new run ID was returned. Check run history before retrying.")
-      toast.success("Execution retry requested", {
-        description: `Returned run ${newRunId.slice(0, 8)}…`,
-      })
-      if (newRunId && newRunId !== id) {
-        window.location.assign(`/runs/${newRunId}`)
+      const href = recoveryRunHref(id, result?.run_id)
+      if (!href) {
+        toast.error("Retry run not identified", {
+          description: "Check Activity before requesting another retry.",
+        })
+        await refreshRunEvidence(mutate, mutateBusinessOutcome)
         return
       }
-      await Promise.allSettled([mutate()])
+      toast.success("Execution retry requested")
+      window.location.assign(href)
     } catch (err) {
       toast.error("Retry failed", {
         description: err instanceof Error ? err.message : "Please try again.",
@@ -400,13 +410,15 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleRetryStep = async (stepId: string) => {
-    if (mutationLock.current) return
+    if (!canRetryStep || mutationLock.current) return
     mutationLock.current = true
     setIsRetryingStep(true)
     try {
-      await runsApi.retryStep(id, stepId)
-      toast.success("Step retry started", { description: "Re-running from the failed step." })
-      await Promise.allSettled([mutate()])
+      const result = await runsApi.retryStep(id, stepId)
+      const receipt = runRecoveryReceipt("Step retry", result)
+      if (receipt.failed) toast.error(receipt.message)
+      else toast.message(receipt.message)
+      await refreshRunEvidence(mutate, mutateBusinessOutcome)
     } catch (err) {
       toast.error("Step retry failed", {
         description: err instanceof Error ? err.message : "Please try again.",
@@ -418,17 +430,15 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleResumePaused = async () => {
-    if (!isAdmin) {
-      toast.error("Admin access required to resume this run")
-      return
-    }
-    if (mutationLock.current) return
+    if (!canResumePaused || !isAdmin || authLoading || error || mutationLock.current) return
     mutationLock.current = true
     setIsResuming(true)
     try {
-      await runsApi.resumePaused(id)
-      toast.success("Run resumed", { description: "Continuing from the pause checkpoint." })
-      await Promise.allSettled([mutate()])
+      const result = await runsApi.resumePaused(id)
+      const receipt = runRecoveryReceipt("Resume", result)
+      if (receipt.failed) toast.error(receipt.message)
+      else toast.message(receipt.message)
+      await refreshRunEvidence(mutate, mutateBusinessOutcome)
     } catch (err) {
       toast.error("Resume failed", {
         description: err instanceof Error ? err.message : "Please try again.",
@@ -489,10 +499,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleGraphApproval = async (decision: "approved" | "rejected") => {
-    if (!isAdmin) {
-      toast.error("Admin access required to resume this run")
-      return
-    }
+    if (!canResolveGraphApproval || authLoading || approvalMode !== "single") return
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
@@ -513,10 +520,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const handleBatchApproval = async (
     decisions: Array<{ itemKey: string; decision: "approved" | "rejected"; comment?: string }>,
   ) => {
-    if (!isAdmin) {
-      toast.error("Admin access required to resume this run")
-      return
-    }
+    if (!canResolveGraphApproval || authLoading || approvalMode !== "batch") return
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
@@ -632,14 +636,16 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
           Cancel
         </Button>
       )}
-      <Button size="sm" className="h-8 gap-2" onClick={handleRetry} disabled={isRetryingStep}>
-        {isRetryingStep ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <RefreshCw className="h-3.5 w-3.5" />
-        )}
-        {run.status === "running" || run.status === "paused" ? "Cancel & retry" : "Retry"}
-      </Button>
+      {canRetry && (
+        <Button size="sm" className="h-8 gap-2" onClick={handleRetry} disabled={isRetryingStep}>
+          {isRetryingStep ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5" />
+          )}
+          {retry}
+        </Button>
+      )}
     </div>
   )
 
@@ -789,37 +795,28 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
             <GravitreSurface className="p-4" padded={false}>
               <div className="mb-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span>
-                  {run.status === "running"
-                    ? "Progress"
-                    : run.status === "verifying"
-                      ? "Verifying source-of-record proof"
-                      : run.status === "completed"
-                        ? "Finished"
-                        : run.status === "verification_inconclusive"
-                          ? "Verification inconclusive"
-                          : run.status === "failed"
-                            ? "Stopped after failure"
-                            : run.status === "cancelled"
-                              ? "Cancelled"
-                              : "Progress"}
+                  {progress.label}
                 </span>
                 <span className="font-mono text-foreground">
                   {run.stepsCompleted}/{run.stepsTotal} steps
                 </span>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-[color:var(--g-surface-2)]">
+              <div
+                className="h-2 overflow-hidden rounded-full bg-[color:var(--g-surface-2)]"
+                role="progressbar"
+                aria-label="Execution step progress, not outcome verification"
+                aria-valuemin={0}
+                aria-valuemax={run.stepsTotal}
+                aria-valuenow={Math.min(run.stepsCompleted, run.stepsTotal)}
+              >
                 <div
-                  className={
-                    run.status === "failed"
-                      ? "h-full rounded-full bg-[color:var(--status-failed)] transition-all motion-reduce:transition-none"
-                      : run.status === "cancelled"
-                        ? "h-full rounded-full bg-muted-foreground transition-all motion-reduce:transition-none"
-                        : run.status === "running" || run.status === "verifying"
-                          ? "h-full rounded-full bg-[color:var(--status-running)] transition-all motion-reduce:transition-none"
-                          : run.status === "verification_inconclusive"
-                            ? "h-full rounded-full bg-warning transition-all motion-reduce:transition-none"
-                            : "h-full rounded-full bg-[color:var(--status-verified)] transition-all motion-reduce:transition-none"
-                  }
+                  className={cn(
+                    "h-full rounded-full transition-all motion-reduce:transition-none",
+                    progress.tone === "failed" && "bg-[color:var(--status-failed)]",
+                    progress.tone === "warning" && "bg-warning",
+                    progress.tone === "active" && "bg-[color:var(--status-running)]",
+                    progress.tone === "neutral" && "bg-muted-foreground",
+                  )}
                   style={{
                     width: `${Math.min(
                       100,
@@ -1020,7 +1017,9 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
                 {canResolveGraphApproval
                   ? approvalBatch
                     ? "Review each deliverable below. Approved items continue; rejected items can re-enter upstream agents."
-                    : "This run paused at an approval node in the workflow graph. Approve to continue execution or reject to stop."
+                    : approvalMode === "single"
+                      ? "This run paused at an approval node in the workflow graph. Approve to continue execution or reject to stop."
+                      : "Checking how this run must be approved."
                   : "This run is waiting for admin approval before it can execute."}
               </p>
               {approvalBatch ? (
@@ -1031,39 +1030,49 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
                   onSubmit={handleBatchApproval}
                 />
               ) : null}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  className="h-8 gap-2"
-                  disabled={!isAdmin || authLoading || isResolvingApproval}
-                  onClick={() =>
-                    canResolveGraphApproval
-                      ? handleGraphApproval("approved")
-                      : handleExecuteApproval("approved")
-                  }
-                >
-                  {isResolvingApproval ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <CheckCircle className="h-3.5 w-3.5" />
-                  )}
-                  Approve
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-2"
-                  disabled={!isAdmin || authLoading || isResolvingApproval}
-                  onClick={() =>
-                    canResolveGraphApproval
-                      ? handleGraphApproval("rejected")
-                      : handleExecuteApproval("rejected")
-                  }
-                >
-                  <XCircle className="h-3.5 w-3.5" />
-                  Reject
-                </Button>
-              </div>
+              {canResolveGraphApproval && approvalMode === "unavailable" && (
+                <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
+                  Approval actions are unavailable until the details load.
+                  <Button size="sm" variant="ghost" onClick={() => void mutateApprovalBatch().catch(() => undefined)}>
+                    Retry approval details
+                  </Button>
+                </div>
+              )}
+              {(canResolveExecuteApproval || approvalMode === "single") && (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    className="h-8 gap-2"
+                    disabled={!isAdmin || authLoading || isResolvingApproval}
+                    onClick={() =>
+                      canResolveGraphApproval
+                        ? handleGraphApproval("approved")
+                        : handleExecuteApproval("approved")
+                    }
+                  >
+                    {isResolvingApproval ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle className="h-3.5 w-3.5" />
+                    )}
+                    Approve
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-2"
+                    disabled={!isAdmin || authLoading || isResolvingApproval}
+                    onClick={() =>
+                      canResolveGraphApproval
+                        ? handleGraphApproval("rejected")
+                        : handleExecuteApproval("rejected")
+                    }
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    Reject
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1153,7 +1162,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
             </div>
             <ExecutionTimeline
               steps={steps}
-              onRetryStep={handleRetryStep}
+              onRetryStep={canRetryStep ? handleRetryStep : undefined}
               isRetrying={isRetryingStep}
             />
           </GravitreSurface>

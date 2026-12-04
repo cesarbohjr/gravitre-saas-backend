@@ -292,6 +292,10 @@ class PgRepositoryClient:
                 "SELECT public.persist_workflow_run_outcome(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 ("p_run_id", "p_org_id", "p_status", "p_patch", "p_completed_at",
                  "p_error_message", "p_approval_status", "p_completion_proven", "p_actor_id"), False),
+            "persist_owned_write_verification": (
+                "SELECT public.persist_owned_write_verification(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("p_run_id", "p_org_id", "p_status", "p_patch", "p_completed_at",
+                 "p_error_message", "p_approval_status", "p_completion_proven", "p_actor_id"), False),
             "checkpoint_workflow_run_outcome": (
                 "SELECT public.checkpoint_workflow_run_outcome(%s,%s,%s,%s,%s,%s)",
                 ("p_run_id", "p_org_id", "p_status", "p_receipt", "p_finalize", "p_actor_required"), False),
@@ -329,7 +333,8 @@ class PgRepositoryClient:
                                     "register_core_planner_handoff", "stage_durable_core_handoff",
                                     "read_core_governed_decision_exact", "admit_nexus_verified_receipt_evidence",
                                     "record_nexus_trusted_play_action", "register_nexus_consented_handoff",
-                                    "attest_nexus_moderated_model_call", "register_nexus_observed_handoff"}:
+                                    "attest_nexus_moderated_model_call", "register_nexus_observed_handoff",
+                                    "persist_owned_write_verification"}:
                             cur.execute("SET LOCAL ROLE service_role")
                             cur.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
                         cur.execute(query, tuple(_bind(params[k]) for k in keys))

@@ -241,3 +241,105 @@ def test_same_status_duplicate_uses_only_the_winning_terminal_proof(committed_ki
         )
     else:
         update.assert_not_called()
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_terminal_callback_redelivery_recovers_projection_only_from_committed_readback(published):
+    from app.services import write_success_verification as wsv
+
+    proof = {
+        "verified": True, "kind": "entity_get", "entity_id": "original",
+        "async": published, "status": "verified",
+    }
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value
+    query.execute.return_value.data = [{
+        "status": "completed",
+        "parameters": {
+            "terminal_outcome_version": 2, "verification_owns_terminal": True,
+            "conversation_id": "original-conversation", "invoke_action": "hubspot.contacts.create",
+            "verification": proof,
+        },
+    }]
+    with (
+        patch("app.services.execution_outcome.finalize_execution_outcome") as finalize,
+        patch.object(wsv, "_update_conversation_after_verification") as update,
+    ):
+        wsv._finalize_verified_write_run(
+            client=client, org_id="org-1", run_id="run-1", invoke_action="hubspot.contacts.create",
+            verification_kind="entity_get", verification={"verified": True, "entity_id": "retry"},
+        )
+    finalize.assert_not_called()
+    if published:
+        update.assert_called_once_with(
+            client=client, org_id="org-1", conversation_id="original-conversation",
+            invoke_action="hubspot.contacts.create", provider_record="original",
+            terminal="completed", verification=proof,
+        )
+    else:
+        update.assert_not_called()
+
+
+@pytest.mark.parametrize("malformed", ["false", "true", 1, {"verified": True}])
+def test_truthy_non_boolean_readback_cannot_mark_owned_result_verified(malformed):
+    from app.services import write_success_verification as wsv
+
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value
+    query.execute.return_value.data = [{
+        "status": "verifying",
+        "parameters": {"verification_owns_terminal": True},
+    }]
+    with patch("app.services.execution_outcome.finalize_execution_outcome") as finalize:
+        wsv._finalize_verified_write_run(
+            client=client, org_id="org-1", run_id="run-1", invoke_action="hubspot.contacts.create",
+            verification_kind="entity_get",
+            verification={"verified": malformed, "effect": "created", "entity_id": "101"},
+        )
+    finalize.assert_called_once()
+    outcome = finalize.call_args.kwargs
+    assert outcome["status"] == "verification_inconclusive"
+    proof = outcome["metadata"]["verification"]
+    assert proof["verified"] is False and proof["status"] == "inconclusive"
+
+
+def test_owned_outcome_persistence_uses_fenced_rpc_without_weak_fallback():
+    from app.workflows import repository
+
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value.data = {"accepted": False, "status": "paused"}
+    result = repository.persist_run_outcome(
+        client, "r1", org_id="o1", status="completed", parameters={},
+        completed_at="2026-12-04T00:00:00Z", error_message=None, approval_status=None,
+        completion_proven=True, actor_id=None, require_verification_owner=True,
+    )
+    assert result == {"accepted": False, "status": "paused"}
+    client.rpc.assert_called_once()
+    assert client.rpc.call_args.args[0] == "persist_owned_write_verification"
+
+
+def test_background_verification_stamps_matching_observation_not_unrelated_latest_read():
+    state = _verifying_state()
+    recent = {"success": True, "capability_id": "hubspot.contacts.get", "structured": {"id": "101"}}
+    state["execution_observations"].append(recent)
+
+    update = background_verification_patch(
+        state, invoke_action="hubspot.contacts.create", provider_record="101", terminal="completed",
+        verification={"verified": True, "kind": "entity_get"},
+    )
+
+    assert update is not None and update["action_lifecycle"] == "COMPLETED"
+    assert update["execution_observations"][0]["verification_status"] == "verified"
+    assert update["execution_observations"][1] == recent
+    assert "verification_status" not in state["execution_observations"][0]
+
+
+def test_background_verification_does_not_stamp_same_action_with_different_record():
+    state = _verifying_state()
+    state["execution_observations"][0]["structured"]["id"] = "unrelated"
+    update = background_verification_patch(
+        state, invoke_action="hubspot.contacts.create", provider_record="101", terminal="completed",
+        verification={"verified": True, "kind": "entity_get"},
+    )
+    assert update is not None and update["action_lifecycle"] == "COMPLETED"
+    assert "execution_observations" not in update

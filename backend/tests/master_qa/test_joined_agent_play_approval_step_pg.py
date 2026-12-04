@@ -175,27 +175,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     )
     _core_effect_tables(pg)
     if original_decision is not None:
-        log_sql = (MIGRATIONS / "20260429013000_ai_services_layer.sql").read_text()
-        pg.psql(log_sql.split("CREATE TABLE IF NOT EXISTS decisions", 1)[0])
-        pg.psql("ALTER TABLE public.model_calls ADD COLUMN agent_id uuid, ADD COLUMN trained_model_id uuid, "
-                "ADD COLUMN trained_model_version integer, ADD COLUMN used_fallback boolean DEFAULT false; "
-                "GRANT SELECT, INSERT, UPDATE ON public.model_calls TO service_role;")
-        for migration in (
-            "20261203015033_nexus_verified_receipt_evidence.sql",
-            "20261203015800_nexus_trusted_outcome_consent.sql",
-            "20261203022600_nexus_pin_exact_consent.sql",
-            "20261203081607_nexus_verify_observed_model_call.sql",
-            "20261203083826_nexus_order_provider_retention_lock.sql",
-            "20261204100000_nexus_admission_observed_time.sql",
-            "20261204100500_nexus_require_recorder_owned_admission.sql",
-            "20261204101000_nexus_preserve_recorder_replay_provenance.sql",
-            "20261204101500_nexus_snapshot_pinned_consent_window.sql",
-            "20261204102500_nexus_admit_only_accounted_recipe_outcomes.sql",
-            "20261204103000_nexus_require_exact_causal_measurement.sql",
-            "20261204103500_nexus_retained_receipt_replay_claims.sql",
-            "20261204104000_nexus_preserve_core_objective_and_retention_order.sql",
-        ):
-            pg.psql((MIGRATIONS / migration).read_text())
+        from tests.master_qa.nexus_joined_evidence_schema import install_nexus_joined_evidence_schema
+        install_nexus_joined_evidence_schema(pg)
         from tests.master_qa.nexus_recorder_owner_proof import FIXTURE as RECORDER_OWNER_FIXTURE
         pg.psql(RECORDER_OWNER_FIXTURE.read_text())
     _disable_optional_delivery(monkeypatch)

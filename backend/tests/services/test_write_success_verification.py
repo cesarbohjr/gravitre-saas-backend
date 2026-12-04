@@ -231,11 +231,12 @@ def test_owned_recipe_evidence_is_written_only_with_the_terminal_outcome(
     writes = []
 
     def capture_atomic_patch(client, *, org_id, run_id, status, source, actor_id,
-                             persist_run, error_summary, verified_output, notification_body,
-                             metadata):
+                             persist_run, require_verification_owner, error_summary, verified_output,
+                             notification_body, metadata):
         event = execution_outcome.ExecutionOutcomeEvent(
             org_id=org_id, run_id=run_id, status=status, source=source, actor_id=actor_id,
-            persist_run=persist_run, error_summary=error_summary, verified_output=verified_output,
+            persist_run=persist_run, require_verification_owner=require_verification_owner,
+            error_summary=error_summary, verified_output=verified_output,
             notification_body=notification_body, metadata=metadata,
         )
         execution_outcome._persist_run(client, event, status, "2026-12-04T00:00:00Z")

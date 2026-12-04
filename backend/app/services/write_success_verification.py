@@ -459,6 +459,28 @@ def _finalize_verified_write_run(
     data = (row.data or [{}])[0] or {}
     current_status = str(data.get("status") or "").strip().lower()
     if is_terminal_run_status(current_status):
+        params = data.get("parameters")
+        proof = params.get("verification") if isinstance(params, dict) else None
+        expected_proof_status = {
+            "completed": "verified",
+            "failed": "failed",
+            "verification_inconclusive": "inconclusive",
+        }.get(current_status)
+        if (
+            isinstance(params, dict)
+            and params.get("verification_owns_terminal") is True
+            and params.get("terminal_outcome_version") == 2
+            and expected_proof_status is not None
+            and isinstance(proof, dict)
+            and proof.get("async") is True
+            and proof.get("status") == expected_proof_status
+        ):
+            # The previous run commit can outlive a failed conversation save.
+            # Any redelivered callback can repair that projection without
+            # retrying terminal persistence or using new provider observations.
+            _publish_committed_verification(
+                client=client, org_id=org_id, terminal=current_status, committed=data,
+            )
         logger.info(
             "write_verify_terminal_skip run_id=%s action=%s current_status=%s",
             run_id,
@@ -508,7 +530,7 @@ def _finalize_verified_write_run(
             current_status,
         )
         return
-    verified = bool(verification.get("verified"))
+    verified = verification.get("verified") is True
     detail = str(verification.get("detail") or "")
     effect = str(verification.get("effect") or "")
     terminal = _verification_terminal_status(
@@ -518,6 +540,7 @@ def _finalize_verified_write_run(
     )
     verification_payload = {
         **verification,
+        "verified": verified,
         "kind": verification_kind,
         "async": True,
         "status": "verified" if verified else (
@@ -573,6 +596,7 @@ def _finalize_verified_write_run(
         actor_id=str(data.get("triggered_by") or "").strip() or None,
         run_id=run_id,
         persist_run=True,
+        require_verification_owner=True,
         error_summary=error_summary,
         verified_output=VerifiedOutputRef(
             summary=body,
@@ -618,6 +642,14 @@ def _finalize_verified_write_run(
         )
         return
     committed = (committed_rows or [{}])[0] or {}
+    _publish_committed_verification(
+        client=client, org_id=org_id, terminal=terminal, committed=committed,
+    )
+
+
+def _publish_committed_verification(
+    *, client: Any, org_id: str, terminal: str, committed: dict[str, Any],
+) -> None:
     if committed.get("status") != terminal:
         return
     stored = committed.get("parameters")
@@ -632,8 +664,7 @@ def _finalize_verified_write_run(
     if not committed_action:
         return
 
-    # Same-status retries may acknowledge a previous writer's terminal record.
-    # Publish its committed scope and proof, never this callback's candidate.
+    # Publish committed scope and proof, never a callback's candidate.
     _update_conversation_after_verification(
         client=client,
         org_id=org_id,

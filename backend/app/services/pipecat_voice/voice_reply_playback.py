@@ -309,7 +309,7 @@ class ReplyPlayback:
             # Reports can arrive late or out of order: played only grows.
             self.client_played_ms = max(self.client_played_ms or 0.0, played)
         self.client_reports += 1
-        if bool(report.get("interrupted")):
+        if report.get("interrupted") is True:
             self.client_interrupted = True
             if self._report_event is not None:
                 self._report_event.set()
@@ -371,6 +371,8 @@ def _round(value: float | None) -> int | None:
 
 
 def _ms_or_none(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         ms = float(value)
     except (TypeError, ValueError):
