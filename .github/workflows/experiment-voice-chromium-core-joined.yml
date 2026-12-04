@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED_SHA: 516358ca1e91939997bc3bd61dad5af70bc84cf5
+  TESTED_SHA: 3458fd4613f67f5d6226f6acab38f0274229545d
   APP_ENV: dev
   GRAVITRE_REQUIRE_PG: "1"
   GRAVITRE_PG_LOOPBACK: "1"
@@ -33,7 +33,7 @@ jobs:
       - name: Verify exact source
         run: |
           test "$(git rev-parse HEAD^2)" = "$TESTED_SHA"
-          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "24a09577c28175466c4ecdb16b8b2bdd0c9e69d1"
+          test "$(git rev-parse "$TESTED_SHA^{tree}")" = "b93e1069d90ca0a6f8ab6dc8b34eeba23e06b13f"
           git checkout --detach "$TESTED_SHA"
       - uses: pnpm/action-setup@v4
         with:
