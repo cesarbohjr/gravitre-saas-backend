@@ -6,6 +6,7 @@ No adapter here collects live data or invokes a provider.
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from fractions import Fraction
 from hashlib import sha256
 from hmac import digest
 import json
@@ -236,3 +237,53 @@ def compare_frozen_run(plan: FrozenCohort, run: BlindRun, labels: tuple[Label, .
     _verify_frozen_scoring(plan, run, labels, approved_manifest_digest=approved_manifest_digest,
                            prelabel_run_digest=prelabel_run_digest)
     return compare_blind(run, labels, independent_verifiers=frozenset(plan.independent_verifiers))
+
+
+@dataclass(frozen=True, slots=True)
+class PairedUncertainty:
+    counts: PairedScore
+    accuracy_delta: Fraction
+    exact_p: Fraction
+    holm_adjusted_p: Fraction
+
+
+def _discordant_p(left_only: int, right_only: int) -> Fraction:
+    """Two-sided exact McNemar under the equal paired-error null."""
+    total = left_only + right_only
+    tail = min(left_only, right_only)
+    if 2 * tail >= total - 1:
+        return Fraction(1)
+    # Accumulate exact binomial terms without repeatedly calling comb.
+    term, cumulative = 1, 1
+    for k in range(1, tail + 1):
+        term = term * (total - k + 1) // k
+        cumulative += term
+    return Fraction(2 * cumulative, 1 << total)
+
+
+def quantify_frozen_run(
+    plan: FrozenCohort, run: BlindRun, labels: tuple[Label, ...], *,
+    approved_manifest_digest: str, prelabel_run_digest: str,
+) -> dict[tuple[str, str], PairedUncertainty]:
+    """Report all three predeclared opaque pairs; not an acceptance or rollout gate.
+
+    Exact paired tests assume independent cases and do not establish causal
+    business impact. Adjust the entire blinded family before revealing the arms.
+    Abstentions remain non-successes as in the canonical paired scorer.
+    """
+    pairs = compare_frozen_run(
+        plan, run, labels, approved_manifest_digest=approved_manifest_digest,
+        prelabel_run_digest=prelabel_run_digest,
+    )
+    raw = {pair: _discordant_p(counts.left_only, counts.right_only) for pair, counts in pairs.items()}
+    adjusted = {}
+    previous = Fraction(0)
+    for rank, pair in enumerate(sorted(raw, key=lambda pair: (raw[pair], pair))):
+        previous = max(previous, min(Fraction(1), (len(raw) - rank) * raw[pair]))
+        adjusted[pair] = previous
+    return {
+        pair: PairedUncertainty(
+            counts, Fraction(counts.left_only - counts.right_only, len(run.cases)), raw[pair], adjusted[pair],
+        )
+        for pair, counts in pairs.items()
+    }

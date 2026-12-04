@@ -1,4 +1,5 @@
 from dataclasses import asdict, replace
+from fractions import Fraction
 
 import pytest
 
@@ -6,7 +7,8 @@ from tests.master_qa.nexus_sales_benchmark import ARMS, PairedScore, Usage
 from tests.master_qa.nexus_sales_evidence import EvaluationScope
 from tests.master_qa.nexus_sales_reconciliation import (
     FrozenCohort, Invocation, LatencySummary, MeterEntry, Trace, assemble_blind_run, canonical_digest,
-    cases_digest, committed_blind_digest, compare_frozen_run, labels_digest, score_frozen_run,
+    cases_digest, committed_blind_digest, compare_frozen_run, labels_digest, quantify_frozen_run, score_frozen_run,
+    _discordant_p,
     summarize_frozen_latency,
 )
 from tests.master_qa.test_nexus_sales_benchmark import CASE, CUTOFF, LABELS, LATER, VERIFIERS
@@ -208,3 +210,54 @@ def test_latency_cannot_report_an_unmatched_or_unverified_cohort(defect):
         entries = entries[:-1]
     with pytest.raises(ValueError):
         _timing(traces=traces, meter_entries=entries)
+
+
+@pytest.mark.parametrize(("left", "right", "expected"), [
+    (0, 0, 1), (0, 1, 1), (1, 2, 1), (1, 3, Fraction(5, 8)),
+    (5, 0, Fraction(1, 16)), (0, 5, Fraction(1, 16)),
+    (0, 1000, Fraction(1, 1 << 999)),
+])
+def test_exact_discordant_test_handles_ties_tiny_cohorts_and_tail_precision(left, right, expected):
+    assert _discordant_p(left, right) == expected
+
+
+def test_blind_uncertainty_is_paired_and_two_cases_cannot_support_a_win_claim():
+    run, reveal = _assemble()
+    report = quantify_frozen_run(PLAN, run, LABELS, approved_manifest_digest=APPROVED,
+                                 prelabel_run_digest=committed_blind_digest(run))
+    assert len(report) == 3
+    for pair, measure in report.items():
+        names = [reveal[key] for key in pair]
+        expected = 0 if "current-nexus" not in names else Fraction(-1 if names[0] == "current-nexus" else 1, 2)
+        assert measure.accuracy_delta == expected
+        assert measure.exact_p == measure.holm_adjusted_p == 1
+
+
+def test_uncertainty_report_requires_the_prelabel_answer_commitment():
+    run, _ = _assemble()
+    with pytest.raises(ValueError, match="pre-label commitment"):
+        quantify_frozen_run(PLAN, run, LABELS, approved_manifest_digest=APPROVED, prelabel_run_digest="0" * 64)
+
+
+def test_family_correction_includes_equal_wins_against_both_blinded_baselines():
+    cases = tuple(replace(CASE, case_id=f"case-{i}", entity_key=f"entity-{i}",
+                          facts=(replace(CASE.facts[0], source_ref=f"fact-{i}"),))
+                  for i in range(6))
+    labels = tuple(replace(LABELS[0], case_id=c.case_id, source_ref=f"outcome-{i}",
+                           correct_options=("qualify",)) for i, c in enumerate(cases))
+    plan = replace(PLAN, inputs_sha256=cases_digest(cases), labels_sha256=labels_digest(labels))
+    invocations = tuple(Invocation(plan.run_id, plan.scope, c.case_id, arm) for c in cases for arm in sorted(ARMS))
+    traces = tuple(Trace(k, PINS[k.arm], (), True) for k in invocations)
+    answers = {k: ("qualify", 0.9) if k.arm == "decision-genome" else (None, 0.0) for k in invocations}
+    manifest = canonical_digest(asdict(plan))
+    run, reveal = _assemble(plan=plan, cases=cases, approved_manifest_digest=manifest,
+                            traces=traces, meter_entries=(), answers=answers)
+    result = quantify_frozen_run(plan, run, labels, approved_manifest_digest=manifest,
+                                 prelabel_run_digest=committed_blind_digest(run))
+    for pair, measure in result.items():
+        if any(reveal[arm] == "decision-genome" for arm in pair):
+            assert abs(measure.accuracy_delta) == 1
+            assert measure.exact_p == Fraction(1, 32)
+            assert measure.holm_adjusted_p == Fraction(3, 32)
+        else:
+            assert measure.accuracy_delta == 0 and measure.exact_p == measure.holm_adjusted_p == 1
