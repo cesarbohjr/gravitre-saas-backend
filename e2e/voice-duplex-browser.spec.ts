@@ -497,9 +497,13 @@ for (const mode of matchedModes) {
       measurement:"same-clock-interrupt-to-last-old-rendered-sample",providerMode:offline?"scripted-provider-free":"live-deepgram-elevenlabs"}
     const harness=process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
     expect(await (await request.get(harness+"/health")).json()).toMatchObject({mode:offline?"matched_offline":"live",stt:offline?"scripted_flux":"live_flux"})
+    const pcmDevelopmentOnly = process.env.VOICE_PCM_DEVELOPMENT_ONLY === "1"
+    if (pcmDevelopmentOnly && (!offline || process.env.VOICE_MATCHED_LIVE === "1" ||
+        process.env.VOICE_BROWSER_LIVE_PROVIDER === "1" || process.env.VOICE_BROWSER_LIVE_FLUX === "1"))
+      throw Error("PCM development gate is provider-free only")
     const results:Record<string,unknown[]>={native:[],pcm:[]}
     for(let repeat=1;repeat<=(offline?6:20);repeat++){
-      for(const arm of repeat%2?["native","pcm"]:["pcm","native"]){
+      for(const arm of pcmDevelopmentOnly?["pcm"]:repeat%2?["native","pcm"]:["pcm","native"]){
         const context=await browser.newContext({ permissions:["microphone"], bypassCSP:true })
         const page=await context.newPage()
         const captureId=randomBytes(16).toString("hex")
@@ -616,7 +620,7 @@ for (const mode of matchedModes) {
         finally {
           await context.close()
           await writeFile(info.outputPath(arm+`-matched-${mode}.json`),JSON.stringify({...pins,
-            path:arm==="native"?"native-webrtc":"gravitre-pcm",trials:results[arm]},null,2))
+            path:arm==="native"?"native-webrtc":"gravitre-pcm",pcmDevelopmentOnly,trials:results[arm]},null,2))
         }
       }
       // Capture every offline pair, but stop spending on the first live failure.
@@ -624,7 +628,7 @@ for (const mode of matchedModes) {
     }
     const measurements=Object.values(results).flat() as Array<{interruptResidualMs?:number;error?:string}>
     expect(measurements.filter(row=>row.error)).toEqual([])
-    expect(measurements).toHaveLength(offline?12:40)
+    expect(measurements).toHaveLength(pcmDevelopmentOnly?6:offline?12:40)
     expect(measurements.filter(row=>!(row.interruptResidualMs!<=300))).toEqual([])
   })
 }
