@@ -43,6 +43,7 @@ declare global {
       resumeOutput?: () => Promise<void>
       outputState?: () => string
       renderedAudibleBlocks?: () => number
+      armRenderedCut?: () => void
     }
     __GRAVITRE_VOICE_DUPLEX_HARNESS?: boolean
   }
@@ -56,7 +57,9 @@ class Capture extends AudioWorkletProcessor {
     const pcm = new Int16Array(length)
     for (let i = 0; src && i < length; i++)
       pcm[i] = Math.round(Math.max(-1, Math.min(1, src[i])) * 32767)
-    this.port.postMessage({ startFrame: currentFrame, pcm }, [pcm.buffer])
+    this.samplePosition ??= currentFrame
+    this.port.postMessage({ startFrame: this.samplePosition, observedFrame: currentFrame, pcm }, [pcm.buffer])
+    this.samplePosition += length
     return true
   }
 }
@@ -64,7 +67,7 @@ registerProcessor("gravitre-acceptance-witness", Capture)
 `
 type RenderWitness = {
   clockId: string; sampleRate: number; triggerFrames: number[]; truncated: boolean
-  windows: Array<{ startFrame: number; pcm16: string }>
+  windows: Array<{ startFrame: number; observedFrame: number; pcm16: string }>
 }
 
 const EMPTY_METRICS: HarnessMetrics = {
@@ -97,12 +100,15 @@ export function VoiceDuplexHarness() {
   const restoreAcceptanceResumeRef = useRef<(() => void) | null>(null)
   const acousticCaptureRef = useRef<ReturnType<typeof createAcousticAcceptanceCapture> | null>(null)
   const renderedAudibleBlocksRef = useRef(0)
+  const renderedCutArmedRef = useRef(false)
+  const cutButtonRef = useRef<HTMLButtonElement | null>(null)
   const captureBusRef = useRef<GainNode | null>(null)
   const witnessRef = useRef<{ node: AudioWorkletNode; bus: GainNode; data: RenderWitness } | null>(null)
   const detachWitness = () => {
     const w = witnessRef.current
     if (!w) return
     witnessRef.current = null
+    renderedCutArmedRef.current = false
     w.node.port.onmessage = null
     w.bus.disconnect(w.node)
     w.node.disconnect()
@@ -553,11 +559,17 @@ export function VoiceDuplexHarness() {
           triggerFrames: [], windows: [], truncated: false }
         renderedAudibleBlocksRef.current = 0
         witnessRef.current = { node, bus, data }
-        node.port.onmessage = ({ data: { startFrame, pcm } }: MessageEvent<{startFrame: number; pcm: Int16Array}>) => {
+        node.port.onmessage = ({ data: { startFrame, observedFrame, pcm } }: MessageEvent<{startFrame: number; observedFrame: number; pcm: Int16Array}>) => {
           if (data.windows.length >= 12000) { data.truncated = true; return }
           if (pcm.some(sample => Math.abs(sample) > 500)) renderedAudibleBlocksRef.current++
           const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
-          data.windows.push({ startFrame, pcm16: btoa(String.fromCharCode(...bytes)) })
+          data.windows.push({ startFrame, observedFrame, pcm16: btoa(String.fromCharCode(...bytes)) })
+          // Exercise the same button handler without a cross-process poll and
+          // Playwright actionability delay between the audible onset and cut.
+          if (renderedCutArmedRef.current && renderedAudibleBlocksRef.current >= 40) {
+            renderedCutArmedRef.current = false
+            cutButtonRef.current?.click()
+          }
         }
         bus.connect(node)
         node.connect(ctx.destination) // silent output keeps the probe scheduled
@@ -638,6 +650,12 @@ export function VoiceDuplexHarness() {
       },
       outputState: () => acceptanceContextRef.current?.state ?? "absent",
       renderedAudibleBlocks: () => renderedAudibleBlocksRef.current,
+      armRenderedCut: () => {
+        if (!witnessRef.current || renderedAudibleBlocksRef.current ||
+            new URLSearchParams(window.location.search).get("offlineTrigger") !== "1")
+          throw Error("Cannot arm an offline cut after audio onset or without a render witness")
+        renderedCutArmedRef.current = true
+      },
       submitFinal: (text: string) => {
         void duplex.submitFinalTranscript(text)
       },
@@ -693,7 +711,7 @@ export function VoiceDuplexHarness() {
           <a href={captureArtifacts.manifestUrl} download="gravitre-acoustic-timeline.json">Save timing manifest</a>
         </div>
       )}
-      <button type="button" data-testid="voice-duplex-interrupt" disabled={!duplex.isActive}
+      <button type="button" ref={cutButtonRef} data-testid="voice-duplex-interrupt" disabled={!duplex.isActive}
         onClick={() => {
           const witness = witnessRef.current?.data
           const ctx = acceptanceContextRef.current

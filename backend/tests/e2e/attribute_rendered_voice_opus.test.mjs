@@ -55,3 +55,40 @@ test("Opus-decoded identical replies do not create attribution evidence", () => 
   const rendered=opus(Buffer.concat([old,Buffer.alloc(7680*2),old,Buffer.alloc(7680*2)]))
   assert.throws(()=>attributeRenderedVoice(...fixture(old,old,rendered)), /ambiguous audible reply/)
 })
+
+test("isolated duplicate clock stamps use a conservative allowance, never conceal missing quanta", () => {
+  const old=source(430,7680), next=source(1120,11520)
+  const rendered=opus(Buffer.concat([old,Buffer.alloc(7680*2),next,Buffer.alloc(7680*2)]))
+  const [witness,reference]=fixture(old,next,rendered)
+  const strict=attributeRenderedVoice(witness,reference)
+  witness.windows=[]
+  for(let i=0;i<rendered.length/2;i+=128)
+    witness.windows.push({startFrame:i,observedFrame:i,pcm16:rendered.subarray(i*2,(i+128)*2).toString("base64")})
+  witness.windows[21].observedFrame=witness.windows[20].observedFrame
+  const corrected=attributeRenderedVoice(witness,reference)
+  assert.equal(corrected.clockAllowanceMs,128*1000/48000)
+  assert.equal(corrected.interruptResidualMs,strict.interruptResidualMs+corrected.clockAllowanceMs)
+  const withoutBlock={...witness,windows:witness.windows.filter((_,i)=>i!==43)}
+  assert.throws(()=>attributeRenderedVoice(withoutBlock,reference),/browser render gap/)
+  witness.windows[22].observedFrame=witness.windows[21].observedFrame
+  assert.throws(()=>attributeRenderedVoice(witness,reference),/unreconciled browser clock stamp/)
+})
+
+test("fixture-only slice matching recovers an unaligned fading PCM boundary", () => {
+  const tone=hz=>{
+    const b=Buffer.alloc(48000)
+    for(let i=0;i<24000;i++)b.writeInt16LE(Math.trunc(6000*Math.sin(2*Math.PI*hz*i/24000)*Math.min(1,i/2000,(23999-i)/2000)),i*2)
+    return b
+  }
+  const old=tone(330), next=tone(770)
+  const rendered=ffmpeg(["-f","s16le","-ar","24000","-ac","1","-i","pipe:0","-f","s16le","-ar","44100","pipe:1"],
+    Buffer.concat([Buffer.alloc(3840*2),old.subarray(0,7200*2),Buffer.alloc(3000*2),next,Buffer.alloc(5000*2)]))
+  const [witness,reference]=fixture(old,next,rendered,44100)
+  witness.triggerFrames=[Math.round((3840+6000)*44100/24000)]
+  assert.throws(()=>attributeRenderedVoice(witness,reference),/ambiguous audible reply/)
+  const result=attributeRenderedVoice(witness,reference,{fixtureEdgeSplits:true})
+  assert.equal(result.oldAfterNew,false)
+  assert.ok(result.interruptResidualMs>=50 && result.interruptResidualMs<=66)
+  const identical={...reference,chunks:[reference.chunks[0],{...reference.chunks[1],pcm16:old.toString("base64")}]}
+  assert.throws(()=>attributeRenderedVoice(witness,identical,{fixtureEdgeSplits:true}),/ambiguous audible reply/)
+})

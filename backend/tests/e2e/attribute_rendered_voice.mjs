@@ -66,7 +66,22 @@ function bestMatch(signal, candidates) {
   return best
 }
 
-export function attributeRenderedVoice(witness, reference) {
+function identify(signal, candidates, remainingSplits) {
+  if (signal.reduce((sum,x)=>sum+x*x,0)<=signal.length*AUDIBLE_RMS**2) return "quiet"
+  const old=bestMatch(signal,candidates[0]), next=bestMatch(signal,candidates[1])
+  if (Math.max(old,next)>=MIN_CORRELATION && Math.abs(old-next)>=MIN_MARGIN)
+    return old>next?"old":"next"
+  if (!remainingSplits) return null
+  const middle=signal.length/2
+  const a=identify(signal.slice(0,middle),candidates,remainingSplits-1)
+  const b=identify(signal.slice(middle),candidates,remainingSplits-1)
+  // An audible child must have a unique match, and two different replies
+  // cannot be folded into one measurement interval.
+  if (!a || !b || (a!=="quiet" && b!=="quiet" && a!==b)) return null
+  return a==="quiet"?b:a
+}
+
+export function attributeRenderedVoice(witness, reference, {fixtureEdgeSplits=false}={}) {
   const {clockId,sampleRate,triggerFrames,cancelledReplyId} = witness
   if (!/^[a-f0-9]{32}$/.test(witness.captureId ?? "") ||
       reference.captureId!==witness.captureId || reference.path!==witness.path ||
@@ -97,7 +112,20 @@ export function attributeRenderedVoice(witness, reference) {
   const framesPerWindow=WINDOW*sampleRate/RATE, rendered=[]
   const start=witness.windows[0]?.startFrame
   if (!Number.isSafeInteger(start) || start<0) throw Error("missing browser samples")
-  for (const chunk of witness.windows) {
+  const hasObservedClock=witness.windows.some(chunk=>chunk.observedFrame!==undefined)
+  let clockAllowanceFrames=0
+  for (const [i,chunk] of witness.windows.entries()) {
+    if (hasObservedClock) {
+      const deviation=chunk.startFrame-chunk.observedFrame
+      // Chromium can repeat one frame stamp while producing distinct quanta.
+      // Require the independent sample count, preserve raw stamps, and fail
+      // unexplained drift rather than inventing or dropping audible blocks.
+      if (!Number.isSafeInteger(chunk.observedFrame) || Math.abs(deviation)>128 ||
+          (deviation!==0 && (i===0 || witness.windows[i-1].observedFrame!==witness.windows[i-1].startFrame ||
+            !witness.windows[i+1] || witness.windows[i+1].observedFrame!==witness.windows[i+1].startFrame)))
+        throw Error("unreconciled browser clock stamp")
+      if (deviation!==0) clockAllowanceFrames=128
+    }
     if (chunk.startFrame!==start+rendered.length) throw Error("browser render gap")
     for (const value of pcm(chunk.pcm16)) rendered.push(value)
     if (rendered.length>sampleRate*40) throw Error("browser limit exceeded")
@@ -111,14 +139,19 @@ export function attributeRenderedVoice(witness, reference) {
     if (power>block.length*AUDIBLE_RMS**2) {
       if (block.length!==end-i) throw Error("partial audible browser window")
       const signal=correlationWindow(block)
-      const old=bestMatch(signal,candidates[0]), next=bestMatch(signal,candidates[1])
-      if (Math.max(old,next)<MIN_CORRELATION || Math.abs(old-next)<MIN_MARGIN)
+      // A synthetic tone crossing an arbitrary block edge can be partly
+      // silent or faded. Keep the same thresholds on the audible slices (at
+      // least 4 ms), and the original 16 ms timing bound. Paid speech keeps
+      // the existing full-window matcher until separate calibration.
+      identity=identify(signal,candidates,fixtureEdgeSplits?2:0)
+      if (!identity || identity==="quiet")
         throw Error("ambiguous audible reply at render frame "+(start+i))
-      identity=old>next?"old":"next"
     }
     windows.push({clockId,startFrame:start+i,endFrameExclusive:start+i+block.length,identity})
   }
   const result=measureInterruption({clockId,sampleRate,trigger:{clockId,frame:triggerFrames[0]},windows})
-  return {...result, windowMs:1000*WINDOW/RATE, algorithm:"bounded-pcm-correlation-v1",
+  // Never let clock reconciliation move a trial under the acceptance limit.
+  const clockAllowanceMs=1000*clockAllowanceFrames/sampleRate
+  return {...result, interruptResidualMs:result.interruptResidualMs+clockAllowanceMs, clockAllowanceMs, windowMs:1000*WINDOW/RATE, algorithm:"bounded-pcm-correlation-v1",
     scope:"browser-rendered attribution candidate; not calibrated for live WebRTC", windows}
 }

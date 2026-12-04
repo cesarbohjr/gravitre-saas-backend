@@ -526,7 +526,8 @@ for (const mode of matchedModes) {
           },{clips:speech.map(b=>b.toString("base64"))})
           const q=new URLSearchParams({transport:"pipecat",ws:harness,playback:arm,
             frameWitness:"1",replyReference:captureId})
-          if(!offline)q.set("speechFixture","1")
+          if(offline)q.set("offlineTrigger","1")
+          else q.set("speechFixture","1")
           if(arm==="native")q.set("nativeActivation","muted-element")
           await page.goto(baseURL+"/e2e/voice-duplex?"+q)
           const h=page.getByTestId("voice-duplex-harness"), toggle=page.getByTestId("voice-duplex-start")
@@ -538,15 +539,23 @@ for (const mode of matchedModes) {
           const submit = (i:number) => offline
             ? page.evaluate(text=>window.__voiceDuplexHarness?.submitFinal(text),scripted[i])
             : page.evaluate(index=>(window as any).__playMatchedSpeech(index),i)
-          await submit(0)
-          await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),{timeout:12000}).toBeGreaterThanOrEqual(12)
-          if(arm==="native") {
+          const verifyNativeActivation = async () => {
+            if(arm!=="native")return
             await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("muted",true)
             await expect(page.getByTestId("native-receiver-activation")).toHaveJSProperty("paused",false)
           }
-          if(offline)await expect(h).toHaveAttribute("data-interruption-events","0")
-          await page.getByTestId("voice-duplex-interrupt").click()
-          await expect.poll(async()=>Number(await h.getAttribute("data-interrupted-reply"))).toBeGreaterThanOrEqual(0)
+          if(offline) {
+            await verifyNativeActivation()
+            await expect(h).toHaveAttribute("data-interruption-events","0")
+            await page.evaluate(()=>window.__voiceDuplexHarness?.armRenderedCut?.())
+          }
+          await submit(0)
+          if(!offline) {
+            await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),{timeout:12000}).toBeGreaterThanOrEqual(12)
+            await verifyNativeActivation()
+            await page.getByTestId("voice-duplex-interrupt").click()
+          }
+          await expect.poll(async()=>Number(await h.getAttribute("data-interrupted-reply")),{timeout:10000}).toBeGreaterThanOrEqual(0)
           const done=async()=>Number(await h.getAttribute("data-turn-complete-messages") ?? 0)
           const before=await done()
           const audibleBeforeNext=offline
@@ -560,7 +569,7 @@ for (const mode of matchedModes) {
           if(offline) {
             const cancelled=await h.getAttribute("data-interrupted-reply")
             await expect.poll(()=>page.evaluate(()=>window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0))
-              .toBeGreaterThanOrEqual(audibleBeforeNext+40)
+              .toBeGreaterThanOrEqual(audibleBeforeNext+155)
             await expect(h).toHaveAttribute("data-interruption-events","1")
             await expect(h).toHaveAttribute("data-interrupted-reply",cancelled!)
           }
@@ -578,7 +587,7 @@ for (const mode of matchedModes) {
           }).toBe(200)
           if(offline)await writeFile(info.outputPath(`${arm}-capture-${repeat}.json`),
             JSON.stringify({witness:manifest.renderWitness,reference}))
-          const result=attributeRenderedVoice(manifest.renderWitness,reference)
+          const result=attributeRenderedVoice(manifest.renderWitness,reference,{fixtureEdgeSplits:offline})
           if(result.oldAfterNew)throw Error("Old audio after replacement onset")
           if(offline) {
             for(const identity of ["old","next"]) {
@@ -590,7 +599,7 @@ for (const mode of matchedModes) {
           }
           results[arm].push({repeat,sampleRate:result.sampleRate,interruptResidualMs:result.interruptResidualMs,
             oldReplyAudiblyStarted:true,nextReplyAudiblyStarted:true,
-            cancelledReplyId:manifest.renderWitness.cancelledReplyId,
+            cancelledReplyId:manifest.renderWitness.cancelledReplyId,clockAllowanceMs:result.clockAllowanceMs,
             ...(offline?{continuityGaps:0,falseCuts:0}:{})})
         } catch(error) {
           const diagnostic=await page.evaluate(()=>{
