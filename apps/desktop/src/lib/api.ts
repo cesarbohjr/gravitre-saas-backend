@@ -13,6 +13,10 @@ export class ApiError extends Error {
 /** Thrown when the session can't be renewed; the app returns to sign-in. */
 export class SignedOutError extends ApiError {}
 
+export class DesktopSessionChangedError extends Error {
+  constructor() { super("Your desktop session changed. Review the action again.") }
+}
+
 type SessionStore = {
   get: () => DesktopSession | null
   set: (session: DesktopSession | null) => void
@@ -194,20 +198,26 @@ async function readChatStream(res: Response, events: ChatEvents): Promise<ChatRe
 }
 
 export function createApi(store: SessionStore) {
-  let refreshing: Promise<DesktopSession> | null = null
+  let refreshing: { source: DesktopSession; pending: Promise<DesktopSession> } | null = null
+  const assertSession = (source: DesktopSession) => {
+    if (store.get() !== source) throw new DesktopSessionChangedError()
+  }
 
   const refresh = (session: DesktopSession): Promise<DesktopSession> => {
+    if (store.get() !== session) return Promise.reject(new DesktopSessionChangedError())
     if (!session.refreshToken) {
       store.set(null)
       return Promise.reject(new SignedOutError("Your desktop session ended. Sign in again.", 401))
     }
-    refreshing ??= (async () => {
+    if (refreshing?.source === session) return refreshing.pending
+    const pending = (async () => {
       try {
         const res = await fetch(`${session.apiBase}/api/auth/companion-refresh`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ refresh_token: session.refreshToken }),
         })
+        assertSession(session)
         if (res.status === 401) {
           store.set(null)
           throw new SignedOutError("Your desktop session ended. Sign in again.", 401)
@@ -220,13 +230,15 @@ export function createApi(store: SessionStore) {
           refreshToken: body.refresh_token,
           expiresAt: typeof body.expires_at === "number" ? body.expires_at : null,
         }
+        assertSession(session)
         store.set(next)
         return next
       } finally {
-        refreshing = null
+        if (refreshing?.source === session) refreshing = null
       }
     })()
-    return refreshing
+    refreshing = { source: session, pending }
+    return pending
   }
 
   const current = async (): Promise<DesktopSession> => {
@@ -247,13 +259,22 @@ export function createApi(store: SessionStore) {
     return fetch(`${session.apiBase}${path}`, { ...init, headers })
   }
 
-  const request = async (path: string, init: RequestInit = {}): Promise<Response> => {
+  const request = async (path: string, init: RequestInit = {}, stillCurrent?: () => boolean): Promise<Response> => {
+    const assertAllowed = () => {
+      if (stillCurrent && !stillCurrent()) throw new DesktopSessionChangedError()
+    }
+    assertAllowed()
     let session = await current()
+    assertAllowed()
     let res = await send(session, path, init)
+    assertAllowed()
     if (res.status === 401) {
       session = await refresh(session)
+      assertAllowed()
       res = await send(session, path, init)
+      assertAllowed()
       if (res.status === 401) {
+        assertSession(session)
         store.set(null)
         throw new SignedOutError("Your desktop session ended. Sign in again.", 401)
       }
@@ -261,8 +282,8 @@ export function createApi(store: SessionStore) {
     return res
   }
 
-  const json = async <T>(path: string, init: RequestInit = {}, fallback = "Request failed"): Promise<T> => {
-    const res = await request(path, init)
+  const json = async <T>(path: string, init: RequestInit = {}, fallback = "Request failed", stillCurrent?: () => boolean): Promise<T> => {
+    const res = await request(path, init, stillCurrent)
     if (!res.ok) throw new ApiError(await detailOf(res, `${fallback} (${res.status})`), res.status)
     return (await res.json()) as T
   }
@@ -385,8 +406,8 @@ export function createApi(store: SessionStore) {
       return normalizeApprovals(await json<unknown>("/api/approvals?status=history", {}, "Couldn't load past decisions"))
     },
 
-    async approve(id: string): Promise<Record<string, unknown>> {
-      return post(`/api/approvals/${encodeURIComponent(id)}/approve`, {}, "Couldn't approve")
+    async approve(id: string, stillCurrent: () => boolean): Promise<Record<string, unknown>> {
+      return json(`/api/approvals/${encodeURIComponent(id)}/approve`, { method: "POST", body: "{}" }, "Couldn't approve", stillCurrent)
     },
 
     async reject(id: string, comment: string): Promise<void> {

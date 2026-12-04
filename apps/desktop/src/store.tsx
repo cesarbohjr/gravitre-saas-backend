@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
+import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
 
 export type View = "home" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
 export type Overlay = null | "ws" | "user" | "cmd" | "quick"
@@ -101,20 +102,38 @@ export function StoreProvider({
   children: ReactNode
 }) {
   const sessionRef = useRef(session)
-  sessionRef.current = session
+  const lastSessionProp = useRef(session)
+  const scopeGeneration = useRef(0)
+  const signedOut = useRef(false)
+  const mounted = useRef(true)
+  const [approvalWindow] = useState(createApprovalWindow)
+  if (lastSessionProp.current !== session) {
+    lastSessionProp.current = session
+    if (sessionRef.current !== session) {
+      // A replacement sign-in was not a refresh initiated by this store.
+      scopeGeneration.current++
+      sessionRef.current = session
+    }
+    signedOut.current = false
+  }
   const api = useMemo(
     () =>
       createApi({
-        get: () => sessionRef.current,
+        get: () => signedOut.current || !mounted.current ? null : sessionRef.current,
         set: (next) => {
           if (next) {
             saveSession(next)
             sessionRef.current = next
-          } else clearSession()
+          } else {
+            signedOut.current = true
+            scopeGeneration.current++
+            approvalWindow.cancelAll()
+            clearSession()
+          }
           onSession(next)
         },
       }),
-    [onSession],
+    [approvalWindow, onSession],
   )
 
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs)
@@ -149,6 +168,14 @@ export function StoreProvider({
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200)
   }, [])
   const [holding, setHolding] = useState<Set<string>>(() => new Set())
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      scopeGeneration.current++
+      approvalWindow.cancelAll()
+    }
+  }, [approvalWindow])
   const [notices, setNotices] = useState<Notice[]>([])
   const dismissNotice = useCallback((id: number) => setNotices((n) => n.filter((x) => x.id !== id)), [])
   /** Native notification when Gravitre is in the background; an in-app card (with its buttons) when it is in front. */
@@ -173,6 +200,16 @@ export function StoreProvider({
   )
   const [agents, setAgents] = useState<Agent[]>([])
 
+  const generation = scopeGeneration.current
+  useLayoutEffect(() => {
+    setHolding(new Set())
+    setToasts([])
+    setNotices([])
+    setApprovals(empty([]))
+    setHistory(empty([]))
+    return () => approvalWindow.cancelAll()
+  }, [approvalWindow, generation])
+
   // Notifications compare each poll with the previous one; the first load only sets the baseline.
   const seenApprovals = useRef<Set<string> | null>(null)
   const seenJobs = useRef<Map<string, string> | null>(null)
@@ -188,8 +225,11 @@ export function StoreProvider({
   )
 
   const loadApprovals = useCallback(async () => {
+    const generation = scopeGeneration.current
+    const activeScope = () => mounted.current && !signedOut.current && generation === scopeGeneration.current
     try {
       const rows = await api.approvals()
+      if (!activeScope()) return
       setApprovals({ data: rows, at: Date.now(), error: null })
       const ids = new Set(rows.map((a) => a.id))
       const seen = seenApprovals.current
@@ -203,12 +243,13 @@ export function StoreProvider({
       }
       seenApprovals.current = ids
     } catch (err) {
-      if (!handleError(err)) setApprovals((f) => ({ ...f, error: message(err, "Couldn't load approvals") }))
+      if (activeScope() && !handleError(err)) setApprovals((f) => ({ ...f, error: message(err, "Couldn't load approvals") }))
     }
+    if (!activeScope()) return
     api
       .approvalHistory()
-      .then((rows) => setHistory({ data: rows, at: Date.now(), error: null }))
-      .catch((err) => !handleError(err) && setHistory((f) => ({ ...f, error: message(err, "Couldn't load past decisions") })))
+      .then((rows) => { if (activeScope()) setHistory({ data: rows, at: Date.now(), error: null }) })
+      .catch((err) => activeScope() && !handleError(err) && setHistory((f) => ({ ...f, error: message(err, "Couldn't load past decisions") })))
   }, [api, handleError, notify])
 
   const loadAssignments = useCallback(async () => {
@@ -309,7 +350,7 @@ export function StoreProvider({
       window.removeEventListener("focus", onFocus)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, session.orgId])
+  }, [api, generation])
 
   const web = useCallback((path = "/") => void openWeb(sessionRef.current.appBase, path), [])
 
@@ -330,37 +371,43 @@ export function StoreProvider({
   const approveWithUndo = useCallback(
     (a: Approval) => {
       const id = Date.now() + Math.random()
-      let cancelled = false
-      setHolding((h) => new Set(h).add(a.id))
-      const release = () =>
-        setHolding((h) => {
-          const next = new Set(h)
-          next.delete(a.id)
-          return next
-        })
-      const cancel = () => {
-        cancelled = true
-        window.clearTimeout(timer)
-        release()
-        setToasts((t) => t.filter((x) => x.id !== id))
-      }
-      setToasts((t) => [...t.slice(-2), { id, text: `Approved: ${a.title}`, tone: "ok", undo: { until: Date.now() + 4000, cancel } }])
-      const timer = window.setTimeout(async () => {
-        setToasts((t) => t.filter((x) => x.id !== id))
-        if (cancelled) return
+      const generation = scopeGeneration.current
+      const activeScope = () => mounted.current && !signedOut.current && generation === scopeGeneration.current
+      if (!activeScope()) return
+      const release = () => setHolding((h) => {
+        const next = new Set(h)
+        next.delete(a.id)
+        return next
+      })
+      const hideToast = () => setToasts((t) => t.filter((x) => x.id !== id))
+      const cancelTimer = approvalWindow.schedule(a.id, async () => {
+        if (!activeScope()) return
+        hideToast()
         try {
-          const result = await api.approve(a.id)
-          if (result && result.success === false) toast(String(result.message ?? "Approved, but the action didn't run."), "error")
-          else if (String(result?.status ?? "") === "pending_approval") toast("Recorded. Another approver is still needed.")
+          const result = await api.approve(a.id, activeScope)
+          if (!activeScope()) return
+          if (result?.success === false) toast(String(result.message ?? "Approval did not complete."), "error")
+          else if (result?.status === "pending_approval") toast("Approval recorded. Another approver is still needed.")
+          else toast("Approval request acknowledged. Check the queue for the outcome.")
         } catch (err) {
-          if (!(err instanceof SignedOutError)) toast(message(err, "That approval didn't go through"), "error")
+          if (activeScope() && !(err instanceof SignedOutError)) toast(message(err, "That approval didn't go through"), "error")
         } finally {
-          await loadApprovals()
-          release()
+          if (activeScope()) {
+            await loadApprovals()
+            if (activeScope()) release()
+          }
         }
-      }, 4000)
+      })
+      if (!cancelTimer) return
+      setHolding((h) => new Set(h).add(a.id))
+      const cancel = () => {
+        if (!cancelTimer() || !activeScope()) return
+        release()
+        hideToast()
+      }
+      setToasts((t) => [...t.slice(-2), { id, text: `Approval scheduled: ${a.title}`, tone: "ok", undo: { until: Date.now() + APPROVAL_UNDO_MS, cancel } }])
     },
-    [api, loadApprovals, toast],
+    [api, approvalWindow, loadApprovals, toast],
   )
 
   // Keep the tray menu's live rows in step with the app.
@@ -381,19 +428,26 @@ export function StoreProvider({
 
   const switchWorkspace = useCallback(
     (orgId: string) => {
+      if (signedOut.current || sessionRef.current.orgId === orgId) return
       const next = { ...sessionRef.current, orgId }
+      scopeGeneration.current++
+      approvalWindow.cancelAll()
+      sessionRef.current = next
       saveSession(next)
       onSession(next)
       setNav({ view: "home" })
       setOverlay(null)
     },
-    [onSession],
+    [approvalWindow, onSession],
   )
 
   const signOut = useCallback(() => {
+    signedOut.current = true
+    scopeGeneration.current++
+    approvalWindow.cancelAll()
     clearSession()
     onSession(null)
-  }, [onSession])
+  }, [approvalWindow, onSession])
 
   const value: Store = {
     api,
