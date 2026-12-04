@@ -639,15 +639,18 @@ test("matched live playback evidence", async ({ browser, request, baseURL }, inf
         const link=page.getByRole("link",{name:"Save timing manifest"})
         await expect(link).toBeVisible()
         const manifest=await link.evaluate(async el=>(await fetch((el as HTMLAnchorElement).href)).json())
+        const witness=manifest.renderWitness
+        if (witness?.captureId!==captureId || witness.truncated ||
+            !Number.isSafeInteger(witness.cancelledReplyId) || witness.cancelledReplyId<0)
+          throw Error("Missing exact cancellation witness")
+        const seal=new URL(harness+"/harness/reply-reference/"+captureId+"/seal")
+        seal.searchParams.set("cancelled_reply_id",String(witness.cancelledReplyId))
+        const res=await request.post(seal.toString())
+        if(!res.ok())throw Error("Could not seal active reply reference (HTTP "+res.status()+")")
+        const reference=await res.json()
         await toggle.click()
         await expect(h).toHaveAttribute("data-active","false")
-        let reference:any
-        await expect.poll(async()=>{
-          const res=await request.get(harness+"/harness/reply-reference/"+captureId)
-          if(res.ok())reference=await res.json()
-          return res.status()
-        }).toBe(200)
-        const result=attributeRenderedVoice(manifest.renderWitness,reference)
+        const result=attributeRenderedVoice(witness,reference)
         if(result.oldAfterNew)throw Error("Old audio after replacement onset")
         results[arm].push({repeat,sampleRate:result.sampleRate,interruptResidualMs:result.interruptResidualMs,oldReplyAudiblyStarted:true})
       } catch(error) { results[arm].push({repeat,error:String(error)}) }

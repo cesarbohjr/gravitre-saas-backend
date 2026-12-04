@@ -56,6 +56,18 @@ jobs:
           npm install
           (cd apps/web && pnpm install --frozen-lockfile)
           npx playwright install --with-deps chromium
+      - name: Verify one-shot governed reply-reference handoff
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          python -m pip install pytest==9.2.0
+          python -m pytest -q tests/e2e/test_matched_voice_reference_seal.py --junitxml=../evidence/reply-reference.junit.xml
+          python - <<'PYTEST'
+          import xml.etree.ElementTree as ET
+          suite = ET.parse('../evidence/reply-reference.junit.xml').getroot().find('testsuite')
+          assert int(suite.get('tests')) == 10
+          assert all(int(suite.get(k, '0')) == 0 for k in ('failures','errors','skipped'))
+          PYTEST
       - name: Exercise the same browser and Pipecat harness on both render routes
         run: |
           set -euo pipefail
