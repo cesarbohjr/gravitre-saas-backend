@@ -171,7 +171,7 @@ class SqlConversationState:
         return bool(accepted)
 
 
-@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor", "voice_readback", "voice_session"])
+@pytest.mark.parametrize("journey", ["ledger", "durable", "cancel_before_verify", "revoked_before_dispatch", "foreign_actor", "voice_readback", "voice_session", "voice_pcm_session"])
 def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledger(tmp_path, journey):
     settings = Settings(
         app_env="dev", supabase_url="https://test.supabase.co",
@@ -198,7 +198,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
         "hitl_action_kind": "write",
     }
     readback_revision = None
-    if journey in {"voice_readback", "voice_session"}:
+    if journey in {"voice_readback", "voice_session", "voice_pcm_session"}:
         from app.services.approval_action_binding import bind_plan_dict
         old = bind_plan_dict({**approved, "args": {"properties": {"firstname": "Superseded QA"}}})
         approved = bind_plan_dict(approved)
@@ -474,6 +474,16 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
 
                             spoken.run(replay_dialogue)
                         assert len(responses) == 1
+                    elif journey == "voice_pcm_session":
+                        from tests.e2e.pcm_governed_core_socket import exercise_pcm_socket
+
+                        prior_state = {"pending_task": {**state["pending_task"], "params": old}}
+                        responses = exercise_pcm_socket(
+                            settings=settings, org=ORG_A, actor=ACTOR, conversation=CONVERSATION,
+                            old_state=prior_state, current_state=state,
+                            approved_revision=approved["approval_action_id"], invoke_core=confirm,
+                            write_count=lambda: receiver.writes,
+                        )
                     else:
                         responses = [confirm()]
                     if journey in {"revoked_before_dispatch", "foreign_actor"}:
@@ -495,7 +505,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.domain_event_outbox") == "0"
                         assert len(verification_work) == 1
                         run_id = pg.value("SELECT id FROM public.workflow_runs")
-                        if journey == "voice_session":
+                        if journey in {"voice_session", "voice_pcm_session"}:
                             from app.routers import business_outcomes
 
                             patch_stack.enter_context(patch.object(business_outcomes, "get_supabase_client", return_value=db))
@@ -523,10 +533,10 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                         assert pg.value("SELECT count(*) FROM public.workflow_steps") == "1"
                         assert pg.value("SELECT count(*) FROM public.run_steps") == "1"
                         assert pg.value("SELECT jsonb_array_length(state->'execution_observations') FROM public.qa_chat_state") == "1"
-                        if journey in {"durable", "voice_readback", "voice_session"}:
+                        if journey in {"durable", "voice_readback", "voice_session", "voice_pcm_session"}:
                             assert pg.value("SELECT parameters->'verification'->>'verified' FROM public.workflow_runs") == "true"
                             assert pg.value("SELECT state->'pending_task'->>'lifecycle' FROM public.qa_chat_state") == "COMPLETED"
-                        if journey == "voice_session":
+                        if journey in {"voice_session", "voice_pcm_session"}:
                             after = http.get(outcome_url, headers=headers)
                             assert after.status_code == 200, after.text
                             done_dto = after.json()["businessOutcome"]
@@ -559,7 +569,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                             events._handlers.update(saved_handlers)
                         assert pg.value("SELECT count(*) FROM public.qa_chat_consumer_effect") == "1"
                         assert pg.value("SELECT status FROM public.domain_event_outbox") == "delivered"
-                        if journey == "voice_session":
+                        if journey in {"voice_session", "voice_pcm_session"}:
                             from app.services.nexus_verified_receipt_evidence import admit_verified_receipt_evidence
                             from app.services.core_governed_decision_repository import DecisionScope
 
@@ -620,6 +630,7 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
                                     "sourceSha": os.environ["GRAVITRE_VOICE_FRONT_SOURCE_SHA"],
                                     "providerMode": "synthetic",
                                     "nexusAdmission": "rejected_no_governed_measurement",
+                                    "voiceIngress": "pcm_websocket" if journey == "voice_pcm_session" else "scripted_text",
                                     "pending": waiting_dto,
                                     "completed": done_dto,
                                 }) + "\n", encoding="utf-8")

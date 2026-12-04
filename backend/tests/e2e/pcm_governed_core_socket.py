@@ -1,0 +1,189 @@
+"""Offline, one-session test transport for PCM approval and a real Core callback."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import math
+import socket
+import struct
+import threading
+import urllib.parse
+from contextlib import ExitStack
+from unittest.mock import AsyncMock, patch
+
+import uvicorn
+import websockets
+from fastapi import FastAPI, WebSocket
+from pipecat.frames.frames import (
+    Frame,
+    InputAudioRawFrame,
+    ProposedUserStartedSpeakingFrame,
+    ProposedUserStoppedSpeakingFrame,
+    TranscriptionFrame,
+)
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.utils.time import time_now_iso8601
+
+from app.operators.stream_events import AssistantStreamComplete, AssistantStreamEvent
+from app.services.pipecat_voice.cognitive_llm import GravitreCognitiveLLMService
+from app.services.pipecat_voice.pipeline import build_pipecat_voice_task
+from app.services.pipecat_voice.stt_factory import STT_FLUX
+from tests.e2e.pipecat_voice_harness_server import ToneTTS
+
+
+class PcmApprovalSTT(FrameProcessor):
+    """Script the word yes only after real PCM energy and a silence boundary."""
+
+    def __init__(self, user_id):
+        super().__init__()
+        self.user_id = user_id
+        self.turns = self.active = self.quiet = 0
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+        if not isinstance(frame, InputAudioRawFrame) or not frame.audio:
+            return
+        samples = tuple(v for (v,) in struct.iter_unpack("<h", frame.audio))
+        if sum(x*x for x in samples) > len(samples) * 200**2:
+            if not self.active:
+                await self.broadcast_frame(ProposedUserStartedSpeakingFrame)
+            self.active += len(samples)
+            self.quiet = 0
+        elif self.active:
+            self.quiet += len(samples)
+            if self.quiet < frame.sample_rate // 8:
+                return
+            enough = self.active >= frame.sample_rate // 5
+            self.active = self.quiet = 0
+            if enough:
+                self.turns += 1
+                await self.push_frame(TranscriptionFrame("yes", self.user_id, time_now_iso8601(), finalized=True))
+            await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+
+
+def exercise_pcm_socket(*, settings, org, actor, conversation, old_state, current_state,
+                        approved_revision, invoke_core, write_count):
+    """Keep one production Pipecat session; never inject an approval ContextVar."""
+    from app.services.approval_expectation import expected_approval
+    from app.services.speculative_execution import is_speculative
+
+    assert not (settings.deepgram_api_key or settings.elevenlabs_api_key)
+    stt = PcmApprovalSTT(actor)
+    voice_app = FastAPI()
+    responses = []
+    pcm_frames = []
+    voice_errors = []
+
+    async def revision(_settings, *, org_id, conversation_id):
+        assert (org_id, conversation_id) == (org, conversation)
+        return old_state if stt.turns < 2 else current_state
+
+    class ScriptedIntelligence:
+        async def execute_task_streaming(self, **kwargs):
+            assert not is_speculative(), "speculative work must not dispatch a write"
+            bound = expected_approval()
+            assert bound is not None and bound.approval_action_id == approved_revision
+            assert str(kwargs.get("conversation_id")) == conversation
+            assert stt.turns == 3 and not responses
+            responses.append(await asyncio.to_thread(invoke_core))
+            reply = "Received for independent verification."
+            yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": reply})
+            yield AssistantStreamComplete(full_content=reply, tool_results=[], react_result=None, model="test")
+
+    @voice_app.websocket("/pcm")
+    async def pcm(ws: WebSocket):
+        await ws.accept()
+        task, _ = build_pipecat_voice_task(
+            websocket=ws, settings=settings, org_id=org, user_id=actor,
+            conversation_id=conversation, stt_service=stt,
+            stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "offline_pcm"},
+            tts_service=ToneTTS(sample_rate=24000),
+            strict_injected_tts_generation=True,
+        )
+        try:
+            await PipelineRunner(handle_sigint=False).run(task)
+        except Exception as exc:
+            voice_errors.append(type(exc).__name__)
+            raise
+
+    async def call(port):
+        uri = f"ws://127.0.0.1:{port}/pcm?" + urllib.parse.urlencode({"audio_origin": "user_mic"})
+        async with websockets.connect(uri, proxy=None) as ws:
+            async def ready():
+                while json.loads(await ws.recv()).get("type") != "session.ready":
+                    pass
+            await asyncio.wait_for(ready(), timeout=12)
+            replies = []
+            async def collect():
+                async for payload in ws:
+                    body = json.loads(payload)
+                    if body.get("type") == "assistant_text":
+                        replies.append(str(body.get("delta", "")))
+                    elif body.get("type") == "audio" and body.get("pcm16_b64"):
+                        pcm_frames.append(1)
+            collect_task = asyncio.create_task(collect())
+            tone = b"".join(struct.pack("<h", round(5000*math.sin(2*math.pi*440*i/16000))) for i in range(320))
+            try:
+                for i, expected in enumerate(("Superseded QA", "Joined QA", "Received for independent verification")):
+                    previous_text, previous_pcm = len("".join(replies)), len(pcm_frames)
+                    for sample in range(42):
+                        await ws.send(json.dumps({
+                            "type": "audio", "sample_rate": 16000, "num_channels": 1,
+                            "pcm16_b64": base64.b64encode(tone if sample < 30 else bytes(640)).decode(),
+                        }))
+                        await asyncio.sleep(.02)
+                    async def wait_reply():
+                        while expected.lower() not in "".join(replies)[previous_text:].lower() or len(pcm_frames) <= previous_pcm:
+                            if voice_errors:
+                                raise AssertionError(voice_errors)
+                            await asyncio.sleep(.025)
+                    await asyncio.wait_for(wait_reply(), timeout=12)
+                    assert stt.turns == i + 1
+                    assert write_count() == int(i == 2) and len(responses) == int(i == 2)
+            finally:
+                collect_task.cancel()
+                await asyncio.gather(collect_task, return_exceptions=True)
+
+    async def noop(*args, **kwargs):
+        return None
+
+    with ExitStack() as stack:
+        target = "app.services.pipecat_voice.cognitive_llm"
+        for guard in (
+            patch("app.operators.agent_intelligence.get_agent_intelligence", return_value=ScriptedIntelligence()),
+            patch("app.services.shared_turn_preparation.guard_spoken_turn", new=AsyncMock(return_value=None)),
+            patch("app.services.shared_turn_preparation.build_turn_system_prompt", return_value="Offline fixture"),
+            patch("app.services.shared_turn_preparation.persist_completed_turn", return_value=(conversation, "qa-turn")),
+            patch("app.services.pipecat_voice.voice_latency_metrics._write"),
+            patch(f"{target}.load_revision_task_state", side_effect=revision),
+            patch(f"{target}.confirmation_hold_seconds", return_value=0.0),
+            patch.object(GravitreCognitiveLLMService, "_ensure_durable_context", new=noop),
+            patch.object(GravitreCognitiveLLMService, "_prepare_conversation", new=noop),
+            patch.object(GravitreCognitiveLLMService, "_refresh_durable_tail", new=noop),
+        ):
+            stack.enter_context(guard)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            server = uvicorn.Server(uvicorn.Config(voice_app, log_level="warning", timeout_graceful_shutdown=3))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+            thread.start()
+            try:
+                import time
+
+                deadline = time.monotonic() + 10
+                while not server.started and thread.is_alive() and time.monotonic() < deadline:
+                    time.sleep(.025)
+                assert server.started
+                asyncio.run(call(port))
+            finally:
+                server.should_exit = True
+                thread.join(timeout=8)
+                assert not thread.is_alive(), "test Voice transport did not shut down"
+    assert not voice_errors, voice_errors
+    assert len(responses) == 1
+    return responses
