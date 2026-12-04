@@ -8,8 +8,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from fractions import Fraction
 from hashlib import sha256
-from hmac import digest
+from hmac import compare_digest, digest
 import json
+from math import isfinite
 import re
 
 from tests.master_qa.nexus_sales_benchmark import (
@@ -52,6 +53,8 @@ class Trace:
     complete: bool
     # Whole recommendation elapsed time from the independent monotonic observer.
     elapsed_ns: int | None = None
+    # Sealed by the execution observer before exporting the adapter answer.
+    answer_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +76,27 @@ def canonical_digest(value) -> str:
     encoded = json.dumps(value, default=serialize, sort_keys=True, ensure_ascii=False,
                          allow_nan=False, separators=(",", ":")).encode("utf-8")
     return sha256(encoded).hexdigest()
+
+
+def observed_answer_digest(
+    invocation: Invocation, arm_pin: str, answer: tuple[str | None, float],
+) -> str:
+    """Bind the terminal answer to the exact run, case, scope and arm configuration."""
+    if type(answer) is not tuple or len(answer) != 2:
+        raise ValueError("invalid observed recommendation")
+    option, confidence = answer
+    if (option is not None and (type(option) is not str or not option or option.strip() != option)
+            or type(confidence) not in (int, float) or not 0 <= confidence <= 1
+            or not isfinite(confidence) or (option is None and confidence != 0)):
+        raise ValueError("invalid observed recommendation")
+    return canonical_digest({
+        "schema": "gravitre.nexus-observed-answer.v1",
+        "invocation": asdict(invocation),
+        "arm_pin": arm_pin,
+        "option": option,
+        # Canonicalize numeric representation, including negative zero.
+        "confidence": float(confidence) if confidence else 0.0,
+    })
 
 
 def cases_digest(cases: tuple[Case, ...]) -> str:
@@ -197,6 +221,13 @@ def assemble_blind_run(
     totals = reconcile_meter(plan, cases, pins, traces, meter_entries)
     if set(answers) != set(totals):
         raise ValueError("answers must cover the exact metered cohort")
+
+    for trace in traces:
+        observed = trace.answer_sha256
+        expected = observed_answer_digest(trace.invocation, trace.arm_pin, answers[trace.invocation])
+        if (type(observed) is not str or re.fullmatch(r"[0-9a-f]{64}", observed) is None
+                or not compare_digest(observed, expected)):
+            raise ValueError("recommendation differs from the observed terminal answer")
 
     def arm_adapter(arm):
         def read_answer(case, _budget):

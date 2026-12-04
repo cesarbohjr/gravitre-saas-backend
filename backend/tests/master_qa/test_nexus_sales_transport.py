@@ -19,7 +19,7 @@ from app.services.providers.base import ProviderInvalidResponseError
 from tests.master_qa.nexus_sales_benchmark import ARMS, Usage
 from tests.master_qa.nexus_sales_reconciliation import (
     Invocation, MeterEntry, assemble_blind_run, canonical_digest, cases_digest, committed_blind_digest,
-    labels_digest, score_frozen_run,
+    labels_digest, score_frozen_run, summarize_frozen_latency,
 )
 from tests.master_qa.nexus_sales_transport import OfflineTransportObserver
 from tests.master_qa.test_nexus_sales_benchmark import CASE, LABELS
@@ -100,25 +100,33 @@ async def _rehearse(monkeypatch, fault, excess_budget=None):
                             for o in options], ensure_ascii=True)
     matched_answers = {}
 
+    async def produce(arm):
+        if arm == "model-only":
+            result = await router.complete(model_router.TaskType.DECISION_REASONING, shortlist,
+                                           system_prompt="Choose one listed recommendation_id without taking action.",
+                                           response_format=decisions._ScopedRecommendationAnswer, org_id=scope.org_id,
+                                           model_override=MODEL, max_tokens=96, use_cache=False)
+            return result.parsed["recommendation_id"], 0.75
+        if arm == "current-nexus":
+            result = await advice.recommend_next_action(scope.org_id, shortlist)
+            assert result["advisory_only"]
+            option, = result["recommendations"]
+            return option["id"], 0.5
+        decision = issue_planner_decision(scope.org_id, LLMReadScope(scope.environment_id, scope.environment, "v2"),
+                                          "sales:objective_review", "llm:reasoning", MODEL)
+        result = await advice.review_scoped_recommendation(scope.org_id, decision, options)
+        assert result is not None and result._observation is not None
+        return result._observation.recommendation_id, 0.75
+
     async def evaluate(arm):
-        key = KEYS[arm]
-        with observer.observe(key):
-            if arm == "model-only":
-                result = await router.complete(model_router.TaskType.DECISION_REASONING, shortlist,
-                                               system_prompt="Choose one listed recommendation_id without taking action.",
-                                               response_format=decisions._ScopedRecommendationAnswer, org_id=scope.org_id,
-                                               model_override=MODEL, max_tokens=96, use_cache=False)
-                return result.parsed["recommendation_id"], 0.75
-            if arm == "current-nexus":
-                result = await advice.recommend_next_action(scope.org_id, shortlist)
-                assert result["advisory_only"]
-                option, = result["recommendations"]
-                return option["id"], 0.5
-            decision = issue_planner_decision(scope.org_id, LLMReadScope(scope.environment_id, scope.environment, "v2"),
-                                              "sales:objective_review", "llm:reasoning", MODEL)
-            result = await advice.review_scoped_recommendation(scope.org_id, decision, options)
-            assert result is not None and result._observation is not None
-            return result._observation.recommendation_id, 0.75
+        async def terminal_answer():
+            try:
+                return await produce(arm)
+            except ProviderInvalidResponseError:
+                if fault != "rejected" or arm != "model-only":
+                    raise
+                return None, 0.0
+        return await observer.observe_answer(KEYS[arm], PINS[arm], terminal_answer)
 
     async with httpx.AsyncClient(transport=observer.client_transport(), trust_env=False) as http:
         async with AsyncOpenAI(api_key="offline-fixture", base_url="https://benchmark.invalid/v1",
@@ -135,10 +143,6 @@ async def _rehearse(monkeypatch, fault, excess_budget=None):
                     pending.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await pending
-                matched_answers[KEYS["model-only"]] = (None, 0.0)
-            elif fault == "rejected":
-                with pytest.raises(ProviderInvalidResponseError):
-                    await evaluate("model-only")
                 matched_answers[KEYS["model-only"]] = (None, 0.0)
             else:
                 matched_answers[KEYS["model-only"]] = await evaluate("model-only")
@@ -209,3 +213,35 @@ async def test_unscoped_and_late_background_http_cannot_enter_benchmark_trace():
         await task
     never.assert_not_awaited()
     assert observer.trace(KEYS["model-only"], PINS["model-only"]).observed_attempt_ids == ()
+
+
+async def test_bound_terminal_outputs_include_zero_call_arm_and_observed_latency(monkeypatch):
+    _, payload = await _rehearse(monkeypatch, "retry")
+    assert all(t.answer_sha256 and t.elapsed_ns > 0 for t in payload["traces"])
+    timing = summarize_frozen_latency(**{key: value for key, value in payload.items() if key != "answers"})
+    assert len(timing) == 3 and all(t.count == 1 and t.p50_ns == t.p95_ns == t.p99_ns > 0
+                                    for t in timing.values())
+
+
+async def test_answer_export_cannot_be_replaced_even_if_metering_is_intact(monkeypatch):
+    _, payload = await _rehearse(monkeypatch, "retry")
+    payload["answers"][KEYS["model-only"]] = ("qualify", 0.75)
+    with pytest.raises(ValueError, match="observed terminal answer"):
+        assemble_blind_run(**payload)
+
+
+async def test_cancellation_cannot_seal_a_terminal_answer(monkeypatch):
+    observer, _ = await _rehearse(monkeypatch, "cancel")
+    trace = observer.trace(KEYS["model-only"], PINS["model-only"])
+    assert trace.answer_sha256 is trace.elapsed_ns is None
+
+
+async def test_observer_cannot_relabel_or_reseal_a_completed_invocation(monkeypatch):
+    observer, _ = await _rehearse(monkeypatch, "retry")
+    key = KEYS["model-only"]
+    with pytest.raises(ValueError, match="another arm configuration"):
+        observer.trace(key, "9" * 64)
+    never = AsyncMock(return_value=("qualify", 1.0))
+    with pytest.raises(ValueError, match="already open or recorded"):
+        await observer.observe_answer(key, PINS["model-only"], never)
+    never.assert_not_awaited()
