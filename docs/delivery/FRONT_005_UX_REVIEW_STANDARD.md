@@ -18,3 +18,6 @@ The initial `front-005-ux-policy.yml` workflow is **manual-only**, provider-free
 
 ## Release criterion
 Do not mark FRONT-005 certified until complete integrated journeys, independent design review, accessibility, regression and representative user evidence satisfy the applicable Master Plan contracts. Preserve all existing security, release and founder approval boundaries.
+
+## Cross-surface acceptance: FRONT-004 / FRONT-005 / FRONT-006
+The same expert-grounded rubric covers (1) the authenticated Next.js web app in supported browser engines and responsive viewports and (2) the actual packaged Windows and macOS desktop app. Test each independently and also test cross-surface continuity of sessions, roles, approvals, agent/Voice state, evidence and recovery. For desktop, inspect native window scaling, keyboard/screen reader behavior, deep links, tray, OS permissions, audio device routing, installation, update and failure recovery. Maintain an explicit surface-by-journey coverage matrix with exact web build/desktop binary SHA, OS/browser, tenant/role and result. Shared component screenshots or browser-only green checks cannot certify native desktop. Preserve platform-appropriate UX without imposing identical layouts. Linux remains per its existing scope; native mobile is postlaunch under FRONT-007.
