@@ -4494,6 +4494,7 @@ async def get_run(
         "status": run.get("status"),
         "approvalStatus": run.get("approval_status") or "not_required",
         "environment": run.get("environment") or environment_name,
+        "environmentId": run.get("environment_id"),
         "startedAt": run.get("started_at") or run.get("created_at"),
         "completedAt": run.get("completed_at"),
         "durationMs": run.get("duration_ms"),
