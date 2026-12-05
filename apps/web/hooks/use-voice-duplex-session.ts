@@ -1713,12 +1713,10 @@ export function useVoiceDuplexSession(options: Options) {
         onActiveChange: (active) => {
           if (!ownsOutput()) return
           handlePcmActiveChange(active)
-          acousticAcceptancePlayerOptionsRef.current.onActiveChange?.(active)
         },
         onStarted: (at) => {
           if (!ownsOutput() || pcmPlayerRef.current?.kind !== "worklet") return
           handleConfirmedPcmStart(ctx, at)
-          acousticAcceptancePlayerOptionsRef.current.onStarted?.(at)
         },
       }), (player) => player.dispose())
       pendingPcmStartupRef.current?.abandon()

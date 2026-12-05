@@ -551,6 +551,25 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
     return list(q.order("created_at", desc=False).limit(max(1, min(int(limit), 1000))).execute().data or [])
 
 
+def _requires_scoped_reader(row: dict[str, Any]) -> bool:
+    metadata = row.get("metadata")
+    return isinstance(metadata, dict) and any(key in metadata for key in (
+        "nexus_core_receipt_id", "nexus_environment_id", "core_run_environment_id",
+    ))
+
+
+def _defer_unbound_scope(total: MeasurementSummary, row: dict[str, Any]) -> None:
+    # The generic reader is explicitly production-scoped. A persisted receipt
+    # or environment pin cannot be downgraded to that legacy context during
+    # retries, including when a received scope claim is malformed.
+    total.pending += 1
+    total.exceptions.append({
+        "outcomeId": str(row.get("id") or ""),
+        "kind": "scoped_reader_required",
+        "message": "No independently scoped source reader is available.",
+    })
+
+
 def measure_record_now(
     client: Any,
     org_id: str,
@@ -568,12 +587,19 @@ def measure_record_now(
 
         now = now or _now()
         types = [record_type] if record_type else sorted({r.record_type for _, r in verification_recipes() if r.source_system == system})
-        reader = reader or tool_reader(client, org_id, settings)
+        legacy_reader = None
         total = MeasurementSummary()
         for rtype in types:
             key = record_key(system, rtype, record_id)
             for row in _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=50, record=key):
-                total.merge(measure_actioned_row(client, org_id, row, reader=reader, now=now, only_record=key))
+                if reader is None and _requires_scoped_reader(row):
+                    _defer_unbound_scope(total, row)
+                    continue
+                if reader is None and legacy_reader is None:
+                    legacy_reader = tool_reader(client, org_id, settings)
+                row_reader = reader if reader is not None else legacy_reader
+                assert row_reader is not None
+                total.merge(measure_actioned_row(client, org_id, row, reader=row_reader, now=now, only_record=key))
         return total.verified
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measure_record_now_failed org_id=%s system=%s err=%s", org_id, system, exc)
@@ -604,8 +630,13 @@ def measure_pending_play_results(
             continue
         if reader is not None:
             row_reader = reader
+        elif _requires_scoped_reader(row):
+            _defer_unbound_scope(total, row)
+            continue
         else:
-            row_reader = readers.setdefault(row_org, tool_reader(client, row_org, settings))
+            if row_org not in readers:
+                readers[row_org] = tool_reader(client, row_org, settings)
+            row_reader = readers[row_org]
         try:
             total.merge(measure_actioned_row(client, row_org, row, reader=row_reader, now=now))
         except Exception as exc:  # noqa: BLE001
