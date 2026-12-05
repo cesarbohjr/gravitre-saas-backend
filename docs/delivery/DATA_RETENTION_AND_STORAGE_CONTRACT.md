@@ -1,0 +1,26 @@
+# DATA-RETENTION-001 — Data storage, minimization and deletion contract
+**Status:** Founder-approved requirement; implementation and actual storage inventory NOT YET VERIFIED. This is a policy and engineering acceptance contract, not a claim of current behavior.
+
+## Founding privacy principle
+Gravitre is an orchestration and intelligence layer, **not a repository for customer proprietary source material**. By default do not persist customer or enterprise PDFs, attachments, documents, raw file bytes, email bodies, full third-party records, sensitive business payloads, raw prompts containing such content, or broad connector sync copies in Gravitre-controlled databases, object storage, logs, queues, traces, analytics, vector stores or model-training corpora. Do not quietly make exceptions through Voice, Nexus, search, indexing, caching or observability.
+
+When authorized processing requires source content, prefer scoped retrieval from the customer's system of record, minimal in-memory processing, and no durable source copy. Document ephemeral cache/temp-file behavior, TTL, crash recovery and provider subprocessors; no claim of 'zero storage' unless verified across all layers. Use metadata, pointers, scoped record IDs, policy-safe aggregates and redacted evidence wherever sufficient. Metadata and derived intelligence may themselves be confidential and are subject to the same minimization and authorization controls.
+
+## Required actual-data-flow inventory (audit before implementation claims)
+For each category record whether it is collected, transmitted, processed transiently, persisted or forwarded to a model/provider; exact fields; source and destination; storage technology and geographic region; encryption and key ownership; tenant/workspace/environment scope; TTL/retention; deletion pathway; backups and replicas; logging/telemetry; external subprocessors and their retention/training terms. Inspect actual code, deployed configuration, schema, object buckets, worker queues, vector/embedding stores, browser/desktop caches and hosted logs. Mark unknown explicitly.
+
+Minimum categories: customer documents/PDFs and attachments; connector response bodies and credentials; customer records; prompts and agent/tool traces; Nexus historical intelligence, embeddings, summaries, learning artifacts and evidence; Voice audio, transcripts and session context; Core approval/run/outcome receipts; Front/browser/desktop local caches; audit/security logs; billing/identity records; backups, exports and crash diagnostics.
+
+## Storage and retention design
+- **Source documents:** default no durable Gravitre copy; customer systems remain authoritative. If a specific capability requires storage, it is disabled until separately approved, purpose-scoped, encrypted, access-controlled, time-bounded and disclosed.
+- **Operational metadata and proof:** retain only minimum necessary durable receipts, hashes/pointers, timestamps, approvals and independently verifiable outcomes. Never embed source documents or unrestricted proprietary payloads in receipts. Specify retention by category, tenant contract, legal duty and purpose; no arbitrary universal period.
+- **Voice:** separately govern audio, transcript and conversation context; default no retained raw audio absent documented requirement and permission. Define provider-side retention independently.
+- **Nexus:** enforce source eligibility, tenant/environment boundaries and deletion lineage through embeddings, indexes, caches, summaries and learning artifacts. Derived artifacts are not automatically anonymous.
+- **Security/audit records:** retain minimum tamper-evident metadata needed for security, accountability and lawful retention; redact sensitive content. Legal holds must be explicit, scoped, access-controlled and expiring/reviewable.
+- **Backups:** bounded lifecycle, restore-time deletion replay/quarantine, and evidence that expired/deleted records are not reintroduced.
+
+## Enforcement and acceptance
+Implement policy enforcement at ingestion, connector adapters, model/tool calls, event publication, persistence, logging, Nexus learning and backup/restore boundaries; deny unexpected raw payload persistence. Provide authorized export/deletion requests, automated expiry with retry/monitoring, tombstones and deletion evidence. Test PDF/attachment and proprietary-record canaries across DB, storage, queues, caches, vector indexes, traces and logs; test cross-tenant access, retries, worker restarts, revocation and backup restoration. Test third-party retention settings and data-processing agreements separately. Verify hosted configuration with synthetic fixtures and independent review before any public statement such as 'we don't store customer documents.'
+
+## Scope and commercial claims
+Map to applicable privacy laws and contractual requirements; avoid claims of SOC 2, PCI DSS, HIPAA or ISO certification absent assessment. Data retention may be legally required for some operational records. No production migration, deletion, live provider invocation, customer-data access or provider setting changes are authorized by this document. Reconcile with existing Master Plan controls and report verified implementation, gaps and next engineering change.
