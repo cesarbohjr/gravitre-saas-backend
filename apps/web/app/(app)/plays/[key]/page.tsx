@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useRef, useState } from "react"
 import { useParams } from "next/navigation"
 import useSWR from "swr"
 import { AppShell } from "@/components/gravitre/app-shell"
@@ -10,6 +11,8 @@ import { Illustration } from "@/components/gravitre/illustration"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { fetcher } from "@/lib/fetcher"
+import { useActiveWorkspaceScope, useApprovalWorkspace, type ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
+import { playDetailEndpoint, readScopedPlayInstallation, type PlayInstallationResponse } from "@/lib/play-run-handoff"
 import { cn } from "@/lib/utils"
 import { ArrowLeft, ArrowRight, CircleAlert, PlayCircle, Workflow } from "lucide-react"
 import { PlaySetup } from "@/components/plays/play-setup"
@@ -122,13 +125,35 @@ function formatImpact(outcomes: PlayOutcomesResponse["outcomes"]): string {
 export default function PlayDetailPage() {
   const params = useParams<{ key: string }>()
   const key = params.key
-  const { data, error, isLoading, mutate } = useSWR<Payload>(key ? `/api/plays/${key}/readiness` : null, fetcher)
-  const { data: installationData } = useSWR<{ installation: { id: string; operatingMode: string; status: string } | null }>(key ? `/api/plays/${key}/installation` : null, fetcher)
-  // Same key as PlayResults, so SWR shares one request between the header stats and the list.
-  const { data: outcomesData } = useSWR<PlayOutcomesResponse>(key ? `/api/plays/${key}/outcomes` : null, fetcher, { refreshInterval: 30_000 })
+  const { identity, loading } = useApprovalWorkspace()
+  if (!identity) {
+    return <AppShell title="Play"><p className="p-5 text-sm text-muted-foreground">{loading ? "Loading your workspace…" : "Select a workspace and sign in to view this Play."}</p></AppShell>
+  }
+  return <ScopedPlayDetail key={JSON.stringify([key, identity.key])} playKey={key} identity={identity} />
+}
 
-  const playMissing = Boolean(data) && (!data?.play || !data?.readiness)
-  const outcomes = outcomesData?.outcomes ?? []
+function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identity: ApprovalWorkspaceIdentity }) {
+  const { scope } = useActiveWorkspaceScope(identity)
+  const setupBusy = useRef(false)
+  const [savingSetup, setSavingSetup] = useState(false)
+  const onSavingChange = (saving: boolean) => {
+    setupBusy.current = saving
+    setSavingSetup(saving)
+  }
+  const read = <T,>([url]: readonly [string, string]) => fetcher<T>(url, { workspaceScope: scope })
+  const scoped = (part: "readiness" | "installation" | "outcomes") => [playDetailEndpoint(key, part), identity.key] as const
+  const { data, error, isLoading, mutate } = useSWR<Payload>(scoped("readiness"), read<Payload>, { keepPreviousData: false })
+  const installation = useSWR<PlayInstallationResponse>(scope ? scoped("installation") : null,
+    async ([url]: readonly [string, string]) => {
+      if (!scope) throw new Error("Select a workspace to load Play setup.")
+      return readScopedPlayInstallation(await fetcher(url, { workspaceScope: scope }), key, scope)
+    },
+    { keepPreviousData: false })
+  const { data: outcomesData, error: outcomesError } = useSWR<PlayOutcomesResponse>(scoped("outcomes"), read<PlayOutcomesResponse>, { refreshInterval: 30_000, keepPreviousData: false })
+
+  const playMissing = Boolean(data) && (data?.play?.key !== key || !data?.readiness)
+  const currentInstallation = installation.error ? null : installation.data?.installation ?? null
+  const outcomes = outcomesError ? [] : outcomesData?.outcomes ?? []
 
   return (
     <AppShell title={data?.play?.name ?? "Play"}>
@@ -181,8 +206,8 @@ export default function PlayDetailPage() {
                     </p>
                   </div>
                   <div className="grid grid-cols-3 gap-4 sm:gap-8 lg:min-w-[420px]">
-                    <Stat label="Verified impact" value={formatImpact(outcomes)} tone="brand" />
-                    <Stat label="Results tracked" value={outcomesData ? outcomes.length.toLocaleString() : "—"} />
+                    <Stat label="Verified impact" value={outcomesError ? "Unavailable" : outcomesData ? formatImpact(outcomes) : "—"} tone="brand" />
+                    <Stat label="Results tracked" value={outcomesData && !outcomesError ? outcomes.length.toLocaleString() : "—"} />
                     <Stat label="Linked workflows" value={data.workflowBindingCount.toLocaleString()} />
                   </div>
                 </div>
@@ -213,16 +238,26 @@ export default function PlayDetailPage() {
 
               <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
                 <div className="min-w-0 space-y-5">
-                  {data.play.key === "qualified-prospecting" ? <><ProspectingReadiness workflowCount={data.workflowBindingCount} /><ProspectingReviewQueue /></> : null}
-                  <PlayRunControl playKey={data.play.key} installation={installationData?.installation ?? null} readiness={data.readiness} />
-                  <PlayResults playKey={data.play.key} />
+                  {data.play.key === "qualified-prospecting" ? <><ProspectingReadiness workflowCount={data.workflowBindingCount} /><ProspectingReviewQueue scope={scope} workspaceKey={identity.key} /></> : null}
+                  {scope && installation.data && !installation.error
+                    ? <PlayRunControl playKey={data.play.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} />
+                    : null}
+                  <PlayResults playKey={data.play.key} rows={outcomes} unavailable={Boolean(outcomesError)} loading={!outcomesData && !outcomesError} />
                 </div>
 
                 <aside className="min-w-0 space-y-5" aria-label="Play controls">
                   <div className="rounded-[12px] border border-divide bg-[color:var(--g-surface-1)] p-4">
                     <AuthorityLadder readiness={data.readiness} />
                   </div>
-                  <PlaySetup playKey={data.play.key} playVersion={data.play.version} readiness={data.readiness} />
+                  {installation.error
+                    ? <WorkSectionErrorCard title="Could not load Play setup" message="Setup and Run are unavailable until the current workspace installation loads." onRetry={() => void installation.mutate()} />
+                    : scope && installation.data
+                      ? <PlaySetup playKey={data.play.key} playVersion={data.play.version} readiness={data.readiness}
+                          installation={currentInstallation} scope={scope} workspaceKey={identity.key}
+                          onSavingChange={onSavingChange}
+                          onSaved={async (saved) => { await installation.mutate(saved, { revalidate: false }) }} />
+                      : <Skeleton className="h-52 rounded-[10px]" />}
+
                   <div className="rounded-[12px] border border-divide bg-[color:var(--g-surface-1)] p-4">
                     <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                       <Workflow className="size-4 text-[color:var(--g-emerald)]" aria-hidden />

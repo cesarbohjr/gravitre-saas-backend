@@ -39,8 +39,8 @@ export function useApprovalWorkspace() {
   return { identity, loading, signedIn: Boolean(userId) }
 }
 
-/** Both approval views share the same scoped reads and invalidate the same cache entries. */
-export function useApprovalWorkspaceQueue(identity: ApprovalWorkspaceIdentity | null) {
+/** Capture one authenticated workspace until the owning view unmounts or switches. */
+export function useActiveWorkspaceScope(identity: ApprovalWorkspaceIdentity | null) {
   const currentIdentity = useRef<string | null>(null)
   useLayoutEffect(() => {
     currentIdentity.current = identity?.key ?? null
@@ -53,6 +53,12 @@ export function useApprovalWorkspaceQueue(identity: ApprovalWorkspaceIdentity | 
     const [orgId, environment] = JSON.parse(identity.workspace) as [string, string]
     return { orgId, environment, isCurrent }
   }, [identity, isCurrent])
+  return { isCurrent, scope }
+}
+
+/** Both approval views share the same scoped reads and invalidate the same cache entries. */
+export function useApprovalWorkspaceQueue(identity: ApprovalWorkspaceIdentity | null) {
+  const { isCurrent, scope } = useActiveWorkspaceScope(identity)
   const read = useCallback((key: readonly [string, string, string]) =>
     fetcher<unknown>(key[0], { workspaceScope: scope }), [scope])
   const pending = useSWR(identity ? ["/api/approvals", identity.userId, identity.workspace] as const : null, read, {

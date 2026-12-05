@@ -40,7 +40,7 @@ def test_unscoped_webhook_read_cannot_follow_a_trusted_receipt(monkeypatch):
     process.assert_not_called()
 
 
-def test_injected_disposable_reader_still_works_and_legacy_reader_is_reused(monkeypatch):
+def test_generic_injected_reader_is_not_a_scope_bypass_and_legacy_reader_is_reused(monkeypatch):
     protected = {"id": "guarded", "org_id": "fixture-org", "metadata": {"nexus_core_receipt_id": "receipt"}}
     legacy = {"id": "legacy", "org_id": "fixture-org", "metadata": {}}
     legacy_reader, fixture_reader = Mock(), Mock()
@@ -56,6 +56,6 @@ def test_injected_disposable_reader_still_works_and_legacy_reader_is_reused(monk
     assert [c.kwargs["reader"] for c in process.call_args_list] == [legacy_reader, legacy_reader]
     build.reset_mock()
     process.reset_mock()
-    assert measurement.measure_pending_play_results(fixture, reader=fixture_reader)["verified"] == 3
-    assert [c.kwargs["reader"] for c in process.call_args_list] == [fixture_reader, fixture_reader, fixture_reader]
+    assert measurement.measure_pending_play_results(fixture, reader=fixture_reader)["verified"] == 2
+    assert [c.kwargs["reader"] for c in process.call_args_list] == [fixture_reader, fixture_reader]
     build.assert_not_called()

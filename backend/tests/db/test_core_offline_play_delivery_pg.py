@@ -99,7 +99,7 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
 
     from app.services import core_trusted_play_delivery as delivery
     from app.services import domain_events
-    from app.services.play_outcome_measurement import measure_actioned_row
+    from app.services import play_outcome_measurement as measurement
     from tests.master_qa.canonical_pg_repository import PgRepositoryClient, PgTable, Response
     from tests.services.test_core_trusted_play_delivery import ORG, RECEIPT, RUN, TEST_ENV, event, settings
 
@@ -119,7 +119,21 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
         current_recorder.split("CREATE OR REPLACE FUNCTION public.admit_nexus_verified_receipt_evidence(", 1)[0],
         (MIGRATIONS / "20261205005200_core_scoped_durable_outcome_read.sql").read_text(),
         (MIGRATIONS / "20261205015600_core_offline_play_receipt_delivery.sql").read_text(),
+        (MIGRATIONS / "20261118030000_write_recovery_context.sql").read_text().split("CREATE OR REPLACE FUNCTION", 1)[0],
+        """CREATE TABLE public.connectors (
+          id uuid PRIMARY KEY, org_id uuid NOT NULL, environment text NOT NULL, type text NOT NULL,
+          status text NOT NULL, deleted_at timestamptz, updated_at timestamptz
+        );""",
+        (MIGRATIONS / "20261205022500_core_offline_measurement_source.sql").read_text(),
     ) as pg:
+        connector_id = "00000000-0000-0000-0000-000000000030"
+        pg.psql(f"""
+          INSERT INTO public.connectors VALUES
+            ('{connector_id}','{ORG}','synthetic','hubspot','active',NULL,now()-interval '2 minutes'),
+            ('00000000-0000-0000-0000-000000000031','{ORG}','production','hubspot','active',NULL,now()-interval '2 minutes');
+          UPDATE public.write_invoke_idempotency SET connector_id='{connector_id}',
+            recovery_context_bound_at=dispatch_committed_at-interval '1 second';
+        """)
         pg.psql("""
           UPDATE public.write_invoke_idempotency SET result='{"success":true,"data":{"id":"synthetic-contact"}}';
           UPDATE public.workflow_steps SET output_snapshot=output_snapshot ||
@@ -136,6 +150,9 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                     "read_core_durable_outcome": (
                         "SELECT public.read_core_durable_outcome(%s,%s,%s,%s)",
                         ("p_org_id", "p_environment_id", "p_environment", "p_run_id")),
+                    "read_core_offline_measurement_source": (
+                        "SELECT public.read_core_offline_measurement_source(%s,%s,%s,%s,%s,%s)",
+                        ("p_org","p_actioned","p_pack","p_recipe","p_read","p_record")),
                 }
                 if name not in commands:
                     return super().rpc(name, params)
@@ -176,16 +193,27 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
         """)
         reads = []
 
-        def reader(recipe, record_id, _windows):
-            assert recipe.read_action == "hubspot.contacts.get"
-            assert record_id == "synthetic-contact"
-            reads.append(record_id)
-            return {"current": {"evidence": {"lifecyclestage": "salesqualifiedlead"}}}
+        changed = False
+        wrong_record = False
+
+        def transport(scope, args):
+            assert (scope.org_id, scope.environment_id, scope.run_id, scope.receipt_id) == (ORG, TEST_ENV, RUN, RECEIPT)
+            assert scope.connector_id == connector_id and scope.read_action == "hubspot.contacts.get"
+            assert scope.record_id == "synthetic-contact" and args["contact_id"] == scope.record_id
+            reads.append(scope.record_id)
+            if changed:
+                pg.psql(f"UPDATE public.connectors SET status='revoked' WHERE id='{connector_id}'")
+            return {"id": "wrong-record" if wrong_record else scope.record_id,
+                    "data": {"evidence": {"lifecyclestage": "salesqualifiedlead"}}}
 
         query = "SELECT public.read_core_durable_outcome(%s,%s,'synthetic',%s)"
         connect = dict(host=pg.host, port=pg.port, user="postgres", dbname="postgres")
         with psycopg.connect(**connect, autocommit=True) as conn:
             conn.execute("SET request.jwt.claim.role = 'service_role'")
+            assert not conn.execute(
+                "SELECT has_function_privilege('authenticated',"
+                "'public.read_core_offline_measurement_source(uuid,uuid,text,text,text,text)','EXECUTE')"
+            ).fetchone()[0]
 
             class BoundClient(LocalClient):
                 def table(self, name):
@@ -193,13 +221,50 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
 
             worker = BoundClient(pg)
             actioned, = worker.table("intelligence_outcome_events").select("*").eq("id", action_id).execute().data
+            # The native fixture supplies its persisted single row; the
+            # existing scheduled measurement entry point owns due/retry logic.
+            def scan(db, *, org_id, **_):
+                assert org_id == ORG
+                return db.table("intelligence_outcome_events").select("*").eq("id", action_id).execute().data
+
+            monkeypatch.setattr(measurement, "_actioned_rows", scan)
+
+            def run(clock):
+                return measurement.measure_pending_play_results(
+                    worker, settings=local, org_id=ORG, now=clock, scoped_fixture_transport=transport,
+                )
+
             early_clock = datetime.fromisoformat(actioned["created_at"]) + timedelta(hours=23)
-            early = measure_actioned_row(worker, ORG, actioned, reader=reader, now=early_clock)
-            assert early.pending == 2 and not reads
+            early = run(early_clock)
+            assert early["pending"] == 2 and not reads
             assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == []
-            measured = measure_actioned_row(worker, ORG, actioned, reader=reader, now=datetime.now(timezone.utc))
-            assert measured.verified == 2 and measured.errors == 0, str(measured.exceptions)
-            assert reads == ["synthetic-contact"]
+
+            pg.psql(f"UPDATE public.environments SET is_active=false WHERE id='{TEST_ENV}';"
+                    f"INSERT INTO public.environments VALUES(gen_random_uuid(),'{ORG}','synthetic',true);")
+            assert run(datetime.now(timezone.utc))["errors"] == 1 and not reads
+            pg.psql(f"DELETE FROM public.environments WHERE org_id='{ORG}' AND id<>'{TEST_ENV}' AND name='synthetic';"
+                    f"UPDATE public.environments SET is_active=true WHERE id='{TEST_ENV}';")
+            pg.psql(f"UPDATE public.workflow_runs SET approval_status='revoked' WHERE id='{RUN}'")
+            assert run(datetime.now(timezone.utc))["errors"] == 1 and not reads
+            pg.psql(f"UPDATE public.workflow_runs SET approval_status='approved' WHERE id='{RUN}'")
+            pg.psql(f"UPDATE public.connectors SET environment='production' WHERE id='{connector_id}'")
+            assert run(datetime.now(timezone.utc))["errors"] == 1 and not reads
+            pg.psql(f"UPDATE public.connectors SET environment='synthetic', updated_at=now() WHERE id='{connector_id}'")
+            assert run(datetime.now(timezone.utc))["errors"] == 1 and not reads
+            pg.psql(f"UPDATE public.connectors SET updated_at=now()-interval '2 minutes' WHERE id='{connector_id}'")
+
+            wrong_record = True
+            assert run(datetime.now(timezone.utc))["errors"] == 1 and len(reads) == 1
+            wrong_record = False
+            changed = True
+            assert run(datetime.now(timezone.utc))["errors"] == 1 and len(reads) == 2
+            assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == []
+            changed = False
+            pg.psql(f"UPDATE public.connectors SET status='active' WHERE id='{connector_id}'")
+            measured = run(datetime.now(timezone.utc))
+            assert measured["verified"] == 2 and measured["errors"] == 0, measured["exceptions"]
+            assert reads == ["synthetic-contact"] * 3
+            assert run(datetime.now(timezone.utc))["verified"] == 0 and len(reads) == 3
         # Reopen via another service connection: the same authoritative evidence
         # is available without replaying the provider mutation or measuring early.
         with psycopg.connect(**connect) as conn:

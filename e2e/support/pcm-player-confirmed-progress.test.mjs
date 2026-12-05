@@ -15,7 +15,7 @@ const hook = registerHooks({
     return nextResolve(specifier, context)
   },
 })
-const { createWorkletPcmPlayer } = await import("../../apps/web/lib/voice-pcm-player.ts")
+const { createWorkletPcmPlayer, createBufferSourcePcmPlayer } = await import("../../apps/web/lib/voice-pcm-player.ts")
 const { loadVoiceWorklet, PCM_WORKLET_MODULE, MIC_WORKLET_MODULE, voiceWorkletUrl } = await import("../../apps/web/lib/voice-worklets.ts")
 hook.deregister()
 
@@ -177,4 +177,36 @@ test("a partial graph setup disconnects the failed worklet before fallback", () 
   const ctx = { destination: {}, createGain() { return { connect() {}, disconnect() { gainDisconnected++ } } } }
   assert.throws(() => createWorkletPcmPlayer(ctx), /wrong graph/)
   assert.deepEqual([closed, disconnected, gainDisconnected], [1, 1, 1])
+})
+
+test("fallback cut never lets previously queued speech start during its fade", () => {
+  const sources = []
+  const gain = { value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} }
+  const ctx = {
+    currentTime: 0, sampleRate: 48000, destination: {},
+    createGain: () => ({ gain, connect() {}, disconnect() {} }),
+    createBuffer: () => ({ copyToChannel() {} }),
+    createBufferSource() {
+      const source = { connect() {}, disconnect() { this.disconnected = true },
+        start(at) { this.startAt = at }, stop(at) { this.stopAt = at } }
+      sources.push(source)
+      return source
+    },
+  }
+  const player = createBufferSourcePcmPlayer(ctx)
+  player.enqueue(new Int16Array(480), 48000, 1)
+  player.enqueue(new Int16Array(480), 48000, 1)
+  ctx.currentTime = (sources[0].startAt + sources[1].startAt) / 2
+  const cut = ctx.currentTime
+  player.flush()
+  assert.ok(sources[0].stopAt > cut, "already-started speech retains its short fade")
+  assert.ok(sources[1].startAt > cut)
+  assert.equal(sources[1].stopAt, cut, "generation cut must supersede any future start")
+  assert.equal(sources[1].disconnected, true)
+  assert.equal(player.playedSeconds(), 0)
+  player.enqueue(new Int16Array(480), 48000, 1)
+  assert.equal(sources.length, 2, "cancelled generation remains fenced")
+  player.enqueue(new Int16Array(480), 48000, 2)
+  assert.equal(sources.length, 3, "fresh reply remains playable")
+  player.dispose()
 })

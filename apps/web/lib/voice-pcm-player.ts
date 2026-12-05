@@ -311,7 +311,7 @@ export function createBufferSourcePcmPlayer(
   const rate = ctx.sampleRate
   let out = ctx.createGain()
   out.connect(destination)
-  let sources: AudioBufferSourceNode[] = []
+  let sources = new Map<AudioBufferSourceNode, number>()
   let resampler: StreamingResampler | null = null
   let jitter = createPcmJitterState()
   /** Next start position in output frames; integer so chunks abut exactly. */
@@ -359,14 +359,13 @@ export function createBufferSourcePcmPlayer(
       scheduled.push({ start: startFrame / rate, dur: samples.length / rate })
       if (origin == null) origin = startFrame / rate
       nextFrame = startFrame + samples.length
-      if (sources.length === 0) setActive(true)
-      sources.push(src)
+      const wasInactive = sources.size === 0
+      sources.set(src, startFrame / rate)
+      if (wasInactive) setActive(true)
       note("playback_started")
       options.onStarted?.(startFrame / rate)
       src.onended = () => {
-        const before = sources.length
-        sources = sources.filter((s) => s !== src)
-        if (before > 0 && sources.length === 0) setActive(false)
+        if (sources.delete(src) && sources.size === 0) setActive(false)
       }
     },
     flush() {
@@ -382,12 +381,18 @@ export function createBufferSourcePcmPlayer(
       } catch {
         /* ignore */
       }
-      for (const src of oldSources) {
+      for (const [src, startAt] of oldSources) {
         src.onended = null
+        // Fade only a source that was already playing. A future source
+        // starting during the fade would introduce cancelled-generation audio.
+        const alreadyStarted = startAt < now
         try {
-          src.stop(now + PCM_FLUSH_FADE_S + 0.005)
+          src.stop(alreadyStarted ? now + PCM_FLUSH_FADE_S + 0.005 : now)
         } catch {
           /* ignore */
+        }
+        if (!alreadyStarted) {
+          try { src.disconnect() } catch { /* may already be detached */ }
         }
       }
       setTimeout(() => {
@@ -399,8 +404,8 @@ export function createBufferSourcePcmPlayer(
       }, (PCM_FLUSH_FADE_S + 0.05) * 1000)
       out = ctx.createGain()
       out.connect(destination)
-      const wasActive = oldSources.length > 0
-      sources = []
+      const wasActive = oldSources.size > 0
+      sources = new Map()
       resampler?.reset()
       jitter = createPcmJitterState()
       nextFrame = 0
@@ -415,7 +420,7 @@ export function createBufferSourcePcmPlayer(
       if (diagnostics.snapshot().ducked !== ducked) note(ducked ? "duck" : "unduck")
       diagnostics.setDuck(ducked); duck.set(ducked)
     },
-    isActive: () => sources.length > 0,
+    isActive: () => sources.size > 0,
     originTime: () => origin,
     playedSeconds() {
       const now = ctx.currentTime
@@ -433,7 +438,7 @@ export function createBufferSourcePcmPlayer(
       return playedDoneS + partial
     },
     dispose() {
-      for (const src of sources) {
+      for (const src of sources.keys()) {
         src.onended = null
         try {
           src.stop()
@@ -441,7 +446,7 @@ export function createBufferSourcePcmPlayer(
           /* ignore */
         }
       }
-      sources = []
+      sources.clear()
       try {
         out.disconnect()
       } catch {

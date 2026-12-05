@@ -20,6 +20,7 @@ vi.mock("@/lib/billing-plan-required", () => ({ emitPlanRequired: vi.fn() }))
 vi.mock("@/lib/supabaseClient", () => ({ supabaseClient: { auth: {} } }))
 
 import { apiFetch } from "@/lib/fetcher"
+import { savePlaySetup, startPlayWithApproval } from "@/lib/play-run-handoff"
 import { runsApi } from "@/lib/api"
 
 describe("approval requests bound to the active workspace", () => {
@@ -61,6 +62,21 @@ describe("approval requests bound to the active workspace", () => {
     vi.stubGlobal("fetch", send)
     const request = call({ orgId: "workspace-a", environment: "staging" })
     f.selection.environment = "production"
+    finish("fixture")
+    await expect(request).rejects.toThrow("Your workspace or environment changed")
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    (scope: RecoveryScope) => savePlaySetup("revenue-recovery", { playVersion: "1", operatingMode: "OBSERVE", goalId: null }, scope),
+    (scope: RecoveryScope) => startPlayWithApproval("revenue-recovery", "synthetic-install", scope),
+  ])("never dispatches Play setup or start after its workspace changes during auth", async (call) => {
+    let finish: (token: string) => void = () => {}
+    f.token.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const send = vi.fn()
+    vi.stubGlobal("fetch", send)
+    const request = call({ orgId: "workspace-a", environment: "staging" })
+    f.selection.orgId = "workspace-b"
     finish("fixture")
     await expect(request).rejects.toThrow("Your workspace or environment changed")
     expect(send).not.toHaveBeenCalled()
