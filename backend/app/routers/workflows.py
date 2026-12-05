@@ -1787,12 +1787,17 @@ async def _execute_workflow(
                 "execution_authority": "canonical_workflow_runtime",
             },
         }
+    from app.services import core_trusted_play_delivery
+
+    parameters.pop(core_trusted_play_delivery.MODE_KEY, None)
     parameters.pop(offline_submit.FENCE_KEY, None)
     parameters.pop(offline_submit.READY_KEY, None)
     if offline_submission is not None:
         if play_binding is None or parameters["play"].get("run_id") != str(offline_submission.play_run_id):
             raise offline_submit.blocked()
         parameters[offline_submit.FENCE_KEY] = offline_submission.marker()
+        if core_trusted_play_delivery.eligible(settings):
+            parameters[core_trusted_play_delivery.MODE_KEY] = core_trusted_play_delivery.MODE
         from app.services.workflow_approval_scope import seal_approval_scope
 
         parameters["approval_scope"] = seal_approval_scope(definition)

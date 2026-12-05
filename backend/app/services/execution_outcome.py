@@ -698,6 +698,26 @@ def _record_play_actioned_result(
         return False
 
     try:
+        row = (
+            client.table("workflow_runs")
+            .select("parameters")
+            .eq("id", event.run_id)
+            .eq("org_id", event.org_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        params = row[0].get("parameters") if row and isinstance(row[0].get("parameters"), dict) else {}
+        from app.services.core_trusted_play_delivery import MODE, MODE_KEY
+
+        from app.services.offline_play_submission import FENCE_KEY, READY_KEY
+
+        if (params.get(MODE_KEY) == MODE and isinstance(params.get(FENCE_KEY), dict)
+                and params.get(READY_KEY) is True):
+            # The first run insert selected the outbox recorder. A retry, flag
+            # change or failed delivery must not fall through to another writer.
+            return False
         if status == "partial_success" and event.persist_run and event._partial_play_recording_mode:
             from app.services.core_partial_play_outcome import (
                 may_resume_partial_recording, record_partial_step_outcomes,
@@ -710,17 +730,6 @@ def _record_play_actioned_result(
                 return per_step
         if protected_replay_only:
             return False
-        row = (
-            client.table("workflow_runs")
-            .select("parameters")
-            .eq("id", event.run_id)
-            .eq("org_id", event.org_id)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        params = row[0].get("parameters") if row and isinstance(row[0].get("parameters"), dict) else {}
         play = params.get("play") if isinstance(params.get("play"), dict) else {}
         play_key = str(play.get("key") or "").strip()
         if not play_key:

@@ -115,6 +115,7 @@ class Settings(BaseSettings):
     # Development-only durable planner receipt lineage. Independent of
     # adaptive learning; no ingress creates a durable decision by default.
     nexus_durable_core_handoff_enabled: bool = False
+    core_trusted_play_delivery_enabled: bool = False
     domain_adaptive_learning_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices(
