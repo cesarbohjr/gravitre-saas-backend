@@ -1,10 +1,11 @@
 "use client"
 
-import { use, useEffect, useMemo, useRef, useState } from "react"
+import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { reportedCount } from "@/lib/workflow-evidence"
 import useSWR from "swr"
 import Link from "next/link"
 import { toast } from "@/components/agents/overlays/toast"
+import { approvalDecisionReceipt } from "@/components/approvals/decision-queue/decision-receipt"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { StatusBadge } from "@/components/gravitre/status-badge"
 import { PulseDot } from "@/components/gravitre/visual"
@@ -33,8 +34,13 @@ import {
   Loader2,
 } from "lucide-react"
 import { fetcher } from "@/lib/fetcher"
-import { approvalsApi, businessOutcomesApi, runsApi, workflowsApi } from "@/lib/api"
+import { approvalsApi, runsApi, workflowsApi } from "@/lib/api"
 import { interruptRequestedDescription, interruptRequestedMessage } from "@/lib/agent-interrupts"
+import { getSelectedOrgFromStorage } from "@/lib/org-context"
+import { getSelectedEnvironmentFromStorage } from "@/lib/environment-context"
+import { sameRequestWorkspace, type RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+import { useApprovalWorkspace, type ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
+import { followRunOutcomeTransition, formatRunOutcomeProjection, outcomeMatchesRun, presentRunOutcomeProjection, runMatchesWorkspace, scopedDurableEffects } from "@/lib/runs/scoped-run-outcome"
 import { useAuth } from "@/lib/auth-context"
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { APP_ROUTES } from "@/lib/app-routes"
@@ -51,18 +57,16 @@ import {
   collectRunActions,
   collectRunSystems,
   lastCompletedStepSummary,
+  runDetailRefreshInterval,
   runOutcomeHeadline,
   rollbackRunReceipt,
-  runApprovalReceipt,
   compensationForContext,
   graphApprovalMode,
   recoveryRunHref,
   runRetryPresentation,
   runRecoveryReceipt,
   runProgressPresentation,
-  runDetailRefreshInterval,
   refreshRunEvidence,
-  runOutcomeProjectionKey,
 } from "@/lib/runs/run-outcome-display"
 import { TYPE } from "@/lib/design-system"
 import { EvidenceChip, grammarToneForStepStatus } from "@/components/gravitre/creative-grammar"
@@ -222,7 +226,37 @@ const statusVariants: Record<string, "success" | "error" | "warning" | "info"> =
 
 export default function RunDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const { user, loading: authLoading } = useAuth()
+  const { identity, loading } = useApprovalWorkspace()
+  if (!identity) {
+    return (
+      <AppShell title="Run detail">
+        <div className="px-[var(--np-page-pad)] py-8">
+          {loading ? <Spinner size="lg" /> : <p>Select a workspace and sign in to view this run.</p>}
+        </div>
+      </AppShell>
+    )
+  }
+
+  return <ScopedRunDetail key={JSON.stringify([id, identity.key])} id={id} identity={identity} />
+}
+
+function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorkspaceIdentity }) {
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const scope = useMemo<RequestWorkspaceScope>(() => {
+    const [orgId, environment] = JSON.parse(identity.workspace) as [string, string]
+    const selected = { orgId, environment }
+    return {
+      ...selected,
+      isCurrent: () => mounted.current && sameRequestWorkspace(
+        selected, getSelectedOrgFromStorage()?.id ?? null, getSelectedEnvironmentFromStorage(),
+      ),
+    }
+  }, [identity.workspace])
+  const { loading: authLoading } = useAuth()
   const { isAdmin } = useOrgAdmin()
   const [traceOpen, setTraceOpen] = useState(false)
 
@@ -248,13 +282,20 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [isResolvingApproval, setIsResolvingApproval] = useState(false)
   const [isResuming, setIsResuming] = useState(false)
 
-  const { data, error, isLoading, mutate, isValidating } = useSWR<RunDetailResponse>(
-    `/api/runs/${id}`,
-    fetcher,
+  const { data: runData, error, isLoading, mutate, isValidating } = useSWR<RunDetailResponse>(
+    [`/api/runs/${id}`, identity.key] as const,
+    async ([url]: readonly [string, string]) => {
+      const payload = await fetcher<RunDetailResponse>(url, { workspaceScope: scope })
+      if (!runMatchesWorkspace(payload?.run, id, scope)) throw new Error("Run scope does not match")
+      return payload
+    },
     {
+      keepPreviousData: false,
       refreshInterval: (latest) => runDetailRefreshInterval(latest?.run?.status),
     },
   )
+
+  const data = error ? undefined : runData
 
   const { run, steps } = useMemo(() => {
     if (!data) {
@@ -302,9 +343,9 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const canResolveExecuteApproval = run.status === "pending_approval" && isAdmin
 
   const { data: approvalBatchData, error: approvalBatchError, mutate: mutateApprovalBatch } = useSWR<{ batch: ApprovalBatchView | null }>(
-    canResolveGraphApproval ? `/api/workflows/runs/${id}/approval-batch` : null,
-    () => workflowsApi.getApprovalBatch(id),
-    { refreshInterval: canResolveGraphApproval ? 2000 : 0 },
+    data && canResolveGraphApproval ? [`/api/workflows/runs/${id}/approval-batch`, identity.key] as const : null,
+    ([url]: readonly [string, string]) => fetcher(url, { workspaceScope: scope }),
+    { refreshInterval: canResolveGraphApproval ? 2000 : 0, keepPreviousData: false },
   )
   const approvalMode = graphApprovalMode(id, approvalBatchData, Boolean(approvalBatchError))
   const approvalBatch = approvalMode === "batch" ? approvalBatchData?.batch : null
@@ -313,17 +354,33 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const canRetryStep = Boolean(data && !error && isAdmin && !authLoading)
   const progress = runProgressPresentation(run.status)
 
-  const {
-    data: businessOutcomePayload,
-    error: businessOutcomeError,
-    isValidating: isValidatingBusinessOutcome,
-    mutate: mutateBusinessOutcome,
-  } = useSWR(
-    runOutcomeProjectionKey(id, data?.run?.status),
-    () => businessOutcomesApi.get(id),
-    { revalidateOnFocus: false },
-  )
-  const businessOutcome = (businessOutcomePayload?.businessOutcome || null) as BusinessOutcomeDto | null
+  const { data: businessOutcomePayload, error: businessOutcomeError, isLoading: outcomeLoading, isValidating: isValidatingBusinessOutcome, mutate: refreshOutcome } =
+    useSWR<{ businessOutcome?: BusinessOutcomeDto; durableEvidence?: unknown }>(
+      data ? [`/api/business-outcomes/${id}`, identity.key] as const : null,
+      ([url]: readonly [string, string]) => fetcher(url, { workspaceScope: scope, cache: "no-store" }),
+      { keepPreviousData: false },
+    )
+  const previousOutcomeRunStatus = useRef<string | undefined>(undefined)
+  const outcomeRunStatus = data?.run?.status?.toLowerCase()
+  useEffect(() => {
+    const previous = previousOutcomeRunStatus.current
+    // A transient run read error cancels scheduled reads but does not erase an
+    // already observed transition source when the run is fetched again.
+    if (outcomeRunStatus) previousOutcomeRunStatus.current = outcomeRunStatus
+    return followRunOutcomeTransition(previous, outcomeRunStatus,
+      () => scope.isCurrent?.() === true,
+      () => { void refreshOutcome().catch(() => undefined) },
+    )
+  }, [outcomeRunStatus, refreshOutcome, scope])
+  const projected = businessOutcomePayload?.businessOutcome
+  const businessOutcome = data && !businessOutcomeError && outcomeMatchesRun(projected, id, scope)
+    ? projected
+    : undefined
+  const displayedOutcome = businessOutcome ? presentRunOutcomeProjection(businessOutcome) : undefined
+  const projectionExport = businessOutcome ? formatRunOutcomeProjection(businessOutcome) : null
+  const durableEffects = businessOutcome && !businessOutcomeError && scope.isCurrent?.()
+    ? scopedDurableEffects(businessOutcomePayload?.durableEvidence, data?.run, id, scope)
+    : []
   const outcomeHeadline = runOutcomeHeadline({
     businessTitle: businessOutcome?.title,
     goal: run.goal,
@@ -335,7 +392,12 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
 
   const mutationLock = useRef(false)
 
+  // Reject delayed UI actions before dispatch. Core remains the execution
+  // authority and the existing POST transport retains the captured scope.
+  const canActInCurrentScope = () => Boolean(data && !authLoading && scope.isCurrent?.())
+
   async function handlePause() {
+    if (!canActInCurrentScope()) return
     if (!isAdmin) {
       toast.error("Admin access required to pause runs")
       return
@@ -344,12 +406,14 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     mutationLock.current = true
     setIsPausing(true)
     try {
-      const result = await runsApi.pause(id)
+      const result = await runsApi.pause(id, scope)
+      if (!canActInCurrentScope()) return
       toast.success(interruptRequestedMessage("pause", { appliedEagerly: result.appliedEagerly }), {
         description: interruptRequestedDescription({ appliedEagerly: result.appliedEagerly }),
       })
       await Promise.allSettled([mutate()])
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Pause failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -360,6 +424,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   async function handleCancel() {
+    if (!canActInCurrentScope()) return
     if (!isAdmin) {
       toast.error("Admin access required to cancel runs")
       return
@@ -368,12 +433,14 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     mutationLock.current = true
     setIsCancelling(true)
     try {
-      const result = await runsApi.cancel(id)
+      const result = await runsApi.cancel(id, scope)
+      if (!canActInCurrentScope()) return
       toast.success(interruptRequestedMessage("cancel", { appliedEagerly: result.appliedEagerly }), {
         description: interruptRequestedDescription({ appliedEagerly: result.appliedEagerly }),
       })
       await Promise.allSettled([mutate()])
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Cancel failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -384,22 +451,24 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleRetry = async () => {
-    if (!canRetry || mutationLock.current) return
+    if (!canActInCurrentScope() || !canRetry || mutationLock.current) return
     mutationLock.current = true
     setIsRetryingStep(true)
     try {
-      const result = await runsApi.retry(id)
+      const result = await runsApi.retry(id, scope)
+      if (!canActInCurrentScope()) return
       const href = recoveryRunHref(id, result?.run_id)
       if (!href) {
         toast.error("Retry run not identified", {
           description: "Check Activity before requesting another retry.",
         })
-        await refreshRunEvidence(mutate, mutateBusinessOutcome)
+        await refreshRunEvidence(mutate, refreshOutcome)
         return
       }
       toast.success("Execution retry requested")
       window.location.assign(href)
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Retry failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -410,16 +479,18 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleRetryStep = async (stepId: string) => {
-    if (!canRetryStep || mutationLock.current) return
+    if (!canActInCurrentScope() || !canRetryStep || mutationLock.current) return
     mutationLock.current = true
     setIsRetryingStep(true)
     try {
-      const result = await runsApi.retryStep(id, stepId)
+      const result = await runsApi.retryStep(id, stepId, scope)
+      if (!canActInCurrentScope()) return
       const receipt = runRecoveryReceipt("Step retry", result)
       if (receipt.failed) toast.error(receipt.message)
       else toast.message(receipt.message)
-      await refreshRunEvidence(mutate, mutateBusinessOutcome)
+      await refreshRunEvidence(mutate, refreshOutcome)
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Step retry failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -430,16 +501,18 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleResumePaused = async () => {
-    if (!canResumePaused || !isAdmin || authLoading || error || mutationLock.current) return
+    if (!canActInCurrentScope() || !canResumePaused || !isAdmin || authLoading || error || mutationLock.current) return
     mutationLock.current = true
     setIsResuming(true)
     try {
-      const result = await runsApi.resumePaused(id)
+      const result = await runsApi.resumePaused(id, scope)
+      if (!canActInCurrentScope()) return
       const receipt = runRecoveryReceipt("Resume", result)
       if (receipt.failed) toast.error(receipt.message)
       else toast.message(receipt.message)
-      await refreshRunEvidence(mutate, mutateBusinessOutcome)
+      await refreshRunEvidence(mutate, refreshOutcome)
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Resume failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -450,21 +523,23 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleRequestRollback = () => {
-    if (!isAdmin || authLoading || rollbackReceipt) return
+    if (!canActInCurrentScope() || !isAdmin || authLoading || rollbackReceipt) return
     setShowRollbackConfirm(true)
     setRollbackError(null)
   }
 
   const handleConfirmRollback = async () => {
-    if (!isAdmin || authLoading || rollbackReceipt || mutationLock.current) return
+    if (!canActInCurrentScope() || !isAdmin || authLoading || rollbackReceipt || mutationLock.current) return
     mutationLock.current = true
     setIsRollingBack(true)
     setRollbackError(null)
     try {
-      const result = await runsApi.rollback(id)
+      if (!canActInCurrentScope()) return
+      const result = await runsApi.rollback(id, scope)
       setSubmittedRollback(rollbackRunReceipt(id, result))
       setShowRollbackConfirm(false)
     } catch (err) {
+      if (!canActInCurrentScope()) return
       setRollbackError(err instanceof Error ? err.message : "Failed to initiate rollback. Please try again.")
     } finally {
       mutationLock.current = false
@@ -473,6 +548,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleCompensate = async () => {
+    if (!canActInCurrentScope()) return
     if (!isAdmin || authLoading) {
       toast.error("Admin access required to run compensations")
       return
@@ -482,13 +558,15 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     setIsCompensating(true)
     setCompensationReceipt(null)
     try {
-      const summary = await runsApi.compensate(id)
+      const summary = await runsApi.compensate(id, scope)
+      if (!canActInCurrentScope()) return
       setCompensationReceipt({ runId: id, environment: run.environment, summary })
       toast.success("Compensation run finished", {
         description: `${summary.compensated} compensated · ${summary.failed} failed · ${summary.skipped} skipped`,
       })
-      await refreshRunEvidence(mutate, mutateBusinessOutcome)
+      await refreshRunEvidence(mutate, refreshOutcome)
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Compensation failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -498,16 +576,23 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     }
   }
 
+  const showApprovalReceipt = (result: unknown) => {
+    const receipt = approvalDecisionReceipt(result)
+    toast[receipt.tone](receipt.title, { description: receipt.description })
+  }
+
   const handleGraphApproval = async (decision: "approved" | "rejected") => {
-    if (!canResolveGraphApproval || authLoading || approvalMode !== "single") return
+    if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "single") return
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
     try {
-      const result = await workflowsApi.resumeRun(id, { decision })
-      toast.success(runApprovalReceipt(decision, result.status))
+      const result = await workflowsApi.resumeRun(id, { decision }, scope)
+      if (!canActInCurrentScope()) return
+      showApprovalReceipt(result)
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Could not resolve approval", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -520,7 +605,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const handleBatchApproval = async (
     decisions: Array<{ itemKey: string; decision: "approved" | "rejected"; comment?: string }>,
   ) => {
-    if (!canResolveGraphApproval || authLoading || approvalMode !== "batch") return
+    if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "batch") return
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
@@ -532,10 +617,12 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
           comment: entry.comment,
         })),
         resume: true,
-      })
-      toast.success(runApprovalReceipt("batch", result.status))
+      }, scope)
+      if (!canActInCurrentScope()) return
+      showApprovalReceipt(result)
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Could not submit batch approval", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -546,6 +633,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   const handleExecuteApproval = async (decision: "approved" | "rejected") => {
+    if (!canActInCurrentScope() || !canResolveExecuteApproval) return
     if (!isAdmin) {
       toast.error("Admin access required to approve execute runs")
       return
@@ -554,10 +642,14 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     mutationLock.current = true
     setIsResolvingApproval(true)
     try {
-      const result = decision === "approved" ? await approvalsApi.approve(id) : await approvalsApi.reject(id)
-      toast.success(runApprovalReceipt(decision, result.status))
+      const result = decision === "approved"
+        ? await approvalsApi.approve(id, undefined, scope)
+        : await approvalsApi.reject(id, undefined, scope)
+      if (!canActInCurrentScope()) return
+      showApprovalReceipt(result)
       await Promise.allSettled([mutate()])
     } catch (err) {
+      if (!canActInCurrentScope()) return
       toast.error("Approval action failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -587,14 +679,14 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
       <DataFreshness
         updatedAt={data ? Date.now() : null}
         isRefreshing={isValidating || isValidatingBusinessOutcome}
-        onRefresh={() => void refreshRunEvidence(mutate, mutateBusinessOutcome)}
+        onRefresh={() => void refreshRunEvidence(mutate, refreshOutcome)}
       />
       {canResumePaused && (
         <Button
           size="sm"
           className="h-8 gap-2"
           onClick={handleResumePaused}
-          disabled={!isAdmin || authLoading || isResuming}
+          disabled={!isAdmin || isResuming}
         >
           {isResuming ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -610,7 +702,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
           size="sm"
           className="h-8 gap-2"
           onClick={handlePause}
-          disabled={!isAdmin || authLoading || isPausing}
+          disabled={!isAdmin || isPausing}
         >
           {isPausing ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -626,7 +718,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
           size="sm"
           className="h-8 gap-2"
           onClick={handleCancel}
-          disabled={!isAdmin || authLoading || isCancelling}
+          disabled={!isAdmin || isCancelling}
         >
           {isCancelling ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -649,7 +741,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     </div>
   )
 
-  if (isLoading && !data) {
+  if (!data) {
     return (
       <AppShell title={`Run ${id}`}>
         <div className="flex h-full min-h-0 w-full flex-col bg-[color:var(--g-canvas)]" data-composition="operate">
@@ -657,10 +749,12 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
             eyebrow="Execution"
             title="Run detail"
             icon={<NucleoWorkflow className="h-5 w-5" />}
-            description="Loading run…"
+            description={isLoading ? "Loading run…" : "Run details are unavailable in this workspace."}
           />
           <div className="flex flex-1 items-center justify-center px-[var(--np-page-pad)] py-8">
-            <Spinner size="lg" />
+            {isLoading ? <Spinner size="lg" /> : (
+              <Button variant="outline" onClick={() => void mutate()}>Retry</Button>
+            )}
           </div>
         </div>
       </AppShell>
@@ -673,8 +767,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
         <GravitrePageHeader
           className="shrink-0"
           eyebrow="Outcome"
-          title={outcomeHeadline ?? "No measured outcome recorded"}
-          description="Result first. TRACE is a drill-down — timings appear only from this run’s steps."
+          title={outcomeHeadline ?? headerTitle}
+          description="Workflow execution and business outcome verification are reported separately."
           icon={<NucleoWorkflow className="h-5 w-5" />}
           actions={runActions}
         >
@@ -697,18 +791,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
         </GravitrePageHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-[var(--np-kpi-gap)] overflow-auto px-[var(--np-page-pad-sm)] py-3 sm:px-[var(--np-page-pad)] sm:py-3.5">
-          {error && (
-            <div className="flex items-center gap-3 rounded-[var(--np-radius-lg)] border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-              <Illustration name="moment-error" width={96} className="hidden shrink-0 sm:block" />
-              <AlertCircle className="h-4 w-4 shrink-0 sm:hidden" />
-              Failed to load run details.
-              <Button variant="ghost" size="sm" className="ml-auto h-7" onClick={() => mutate()}>
-                Retry
-              </Button>
-            </div>
-          )}
-
-          {canInterrupt && !authLoading && !isAdmin && (
+          {canInterrupt && !isAdmin && (
             <div className="flex items-center gap-2 rounded-[var(--np-radius-lg)] border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               Pause and cancel require admin access.
@@ -721,7 +804,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
             <dl className="mt-3 grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
               {(
                 [
-                  ["Terminal", run.status.replace(/_/g, " ")],
+                  ["Run status", run.status.replace(/_/g, " ")],
                   ["Systems", recordedSystems.length ? recordedSystems.join(", ") : null],
                   ["Actions", recordedActions.length ? recordedActions.join(" → ") : null],
                   ["Output", recordedOutput ?? null],
@@ -750,46 +833,69 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
 
           {businessOutcomeError && (
             <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
-              <span>
-                {businessOutcome
-                  ? "Could not refresh outcome evidence. Showing the last loaded evidence."
-                  : "Could not load outcome evidence. Verification status is unavailable."}
-              </span>
+              <span>Could not refresh outcome evidence. Verification status is unavailable.</span>
               <Button
                 variant="ghost"
                 size="sm"
                 className="h-7"
                 disabled={isValidatingBusinessOutcome}
-                onClick={() => void mutateBusinessOutcome().catch(() => undefined)}
+                onClick={() => void refreshOutcome().catch(() => undefined)}
               >
                 Retry outcome evidence
               </Button>
             </div>
           )}
 
-          {businessOutcome ? (
-            <div className="space-y-2">
-              <BusinessOutcomeView outcome={businessOutcome} density="timeline" />
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8"
-                onClick={async () => {
-                  try {
-                    const md = await businessOutcomesApi.exportMarkdown(id)
-                    await navigator.clipboard.writeText(md)
-                    toast.success("BusinessOutcome export copied (same DTO as chat/timeline)")
-                  } catch (err) {
-                    toast.error("Export failed", {
-                      description: err instanceof Error ? err.message : "Please try again.",
-                    })
-                  }
-                }}
-              >
-                Copy export (same DTO)
-              </Button>
-            </div>
-          ) : null}
+          {durableEffects.length > 0 && (
+            <section aria-label="Independently verified business effects" className="space-y-2">
+              <p className={TYPE.eyebrow}>Independently verified business effects</p>
+              <p className={TYPE.meta}>These are measured effects, not a verdict on the whole workflow.</p>
+              <ul className="space-y-1">
+                {durableEffects.map((effect) => (
+                  <li key={effect.outcomeId} className={TYPE.meta}>
+                    {effect.result === "success" ? "Measured target met" : "Measured target not met"}
+                    {" · "}<time dateTime={effect.verifiedAt}>{new Date(effect.verifiedAt).toLocaleString()}</time>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {displayedOutcome ? (
+            <section aria-label="Core outcome projection" className="space-y-2">
+              <p className={TYPE.eyebrow}>Core outcome projection</p>
+              <p className={TYPE.meta}>This summary reflects the workflow run. It is not independent verification of the outcome.</p>
+              <BusinessOutcomeView outcome={displayedOutcome} density="timeline" />
+              {projectionExport === null ? (
+                <p className={TYPE.meta}>Export unavailable: the source summary reports verification without an independent record.</p>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  onClick={async () => {
+                    try {
+                      if (!scope.isCurrent?.()) return
+                      await navigator.clipboard.writeText(projectionExport)
+                      if (!scope.isCurrent?.()) return
+                      toast.success("Core outcome projection copied")
+                    } catch (err) {
+                      if (!scope.isCurrent?.()) return
+                      toast.error("Export failed", {
+                        description: err instanceof Error ? err.message : "Please try again.",
+                      })
+                    }
+                  }}
+                >
+                  Copy projection export
+                </Button>
+              )}
+            </section>
+          ) : (
+            <p className={TYPE.meta}>
+              {outcomeLoading ? "Loading Core outcome projection…" : "No Core outcome projection available for this run."}
+            </p>
+          )}
 
           {run.stepsTotal > 0 ? (
             <GravitreSurface className="p-4" padded={false}>
@@ -990,7 +1096,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
               <Button
                 size="sm"
                 className="h-8 gap-2"
-                disabled={!isAdmin || authLoading || isResuming}
+                disabled={!isAdmin || isResuming}
                 onClick={handleResumePaused}
               >
                 {isResuming ? (
@@ -1186,7 +1292,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
                   size="sm"
                   className="h-8 gap-2"
                   onClick={handleCompensate}
-                  disabled={!isAdmin || authLoading || isCompensating}
+                  disabled={!isAdmin || isCompensating}
                 >
                   {isCompensating ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1258,7 +1364,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
                   size="sm"
                   className="h-8 gap-2"
                   onClick={handleRequestRollback}
-                  disabled={!isAdmin || authLoading}
+                  disabled={!isAdmin}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   {isAdmin ? "Request rollback" : "Rollback (Admin only)"}

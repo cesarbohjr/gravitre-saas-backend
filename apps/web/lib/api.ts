@@ -1,3 +1,4 @@
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 /**
  * Typed API client for FastAPI backend
  * All methods include auth headers automatically via fetcher
@@ -233,11 +234,12 @@ function unwrapAgent(payload: unknown): Agent {
   return payload as Agent
 }
 
-async function postJson<T>(url: string, data: unknown): Promise<T> {
+async function postJson<T>(url: string, data: unknown, workspaceScope?: RequestWorkspaceScope): Promise<T> {
   const response = await apiFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
+    workspaceScope,
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
@@ -940,17 +942,19 @@ export const workflowsApi = {
     ),
   digitalTwin: (data: { workflow_id?: string; definition?: unknown; parameters?: unknown }) =>
     postJson<WorkflowDigitalTwinResponse>(apiUrl("/api/workflows/digital-twin"), data),
-  resumeRun: (runId: string, data: ResumeGraphRunRequest) =>
+  resumeRun: (runId: string, data: ResumeGraphRunRequest, scope?: RequestWorkspaceScope) =>
     postJson<{ run_id: string; status: string; steps?: Record<string, unknown>[] }>(
       apiUrl(`/api/workflows/runs/${runId}/resume`),
       data,
+      scope,
     ),
   getApprovalBatch: (runId: string) =>
     fetcher<{ batch: ApprovalBatchView | null }>(apiUrl(`/api/workflows/runs/${runId}/approval-batch`)),
-  decideApprovalBatch: (runId: string, data: ApprovalBatchDecideRequest) =>
+  decideApprovalBatch: (runId: string, data: ApprovalBatchDecideRequest, scope?: RequestWorkspaceScope) =>
     postJson<{ batch: ApprovalBatchView; status?: string; run_id?: string }>(
       apiUrl(`/api/workflows/runs/${runId}/approval-batch/decide`),
       data,
+      scope,
     ),
 }
 
@@ -1054,31 +1058,31 @@ export const runsApi = {
   getWithSteps: (id: string) => fetcher<RunDetailResponse>(apiUrl(`/api/runs/${id}`)),
   getObservability: (id: string) =>
     fetcher<Record<string, unknown>>(apiUrl(`/api/runs/${id}/observability`)),
-  cancel: async (id: string) => {
-    const interrupt = await requestAgentInterrupt("workflow_run", id, "cancel")
+  cancel: async (id: string, scope?: RequestWorkspaceScope) => {
+    const interrupt = await requestAgentInterrupt("workflow_run", id, "cancel", scope)
     return {
       success: true,
       interrupt: "cancel" as const,
       appliedEagerly: Boolean(interrupt.appliedEagerly),
     }
   },
-  pause: async (id: string) => {
-    const interrupt = await requestAgentInterrupt("workflow_run", id, "pause")
+  pause: async (id: string, scope?: RequestWorkspaceScope) => {
+    const interrupt = await requestAgentInterrupt("workflow_run", id, "pause", scope)
     return {
       success: true,
       interrupt: "pause" as const,
       appliedEagerly: Boolean(interrupt.appliedEagerly),
     }
   },
-  retry: (id: string) =>
-    postJson<{ run_id?: string; status?: string; success?: boolean }>(apiUrl(`/api/runs/${id}/retry`), {}),
-  retryStep: (runId: string, stepId: string) =>
-    postJson<{ success?: boolean; status?: string }>(apiUrl(`/api/runs/${runId}/steps/${stepId}/retry`), {}),
-  resumePaused: (id: string) =>
-    postJson<{ success?: boolean; status?: string }>(apiUrl(`/api/runs/${id}/resume-paused`), {}),
-  rollback: (id: string) =>
-    postJson<{ run_id?: string; status?: string }>(apiUrl(`/api/runs/${id}/rollback`), {}),
-  compensate: (id: string) => postJson<RunCompensationSummary>(apiUrl(`/api/runs/${id}/compensate`), {}),
+  retry: (id: string, scope?: RequestWorkspaceScope) =>
+    postJson<{ run_id?: string; status?: string; success?: boolean }>(apiUrl(`/api/runs/${id}/retry`), {}, scope),
+  retryStep: (runId: string, stepId: string, scope?: RequestWorkspaceScope) =>
+    postJson<{ success?: boolean; status?: string }>(apiUrl(`/api/runs/${runId}/steps/${stepId}/retry`), {}, scope),
+  resumePaused: (id: string, scope?: RequestWorkspaceScope) =>
+    postJson<{ success?: boolean; status?: string }>(apiUrl(`/api/runs/${id}/resume-paused`), {}, scope),
+  rollback: (id: string, scope?: RequestWorkspaceScope) =>
+    postJson<{ run_id?: string; status?: string }>(apiUrl(`/api/runs/${id}/rollback`), {}, scope),
+  compensate: (id: string, scope?: RequestWorkspaceScope) => postJson<RunCompensationSummary>(apiUrl(`/api/runs/${id}/compensate`), {}, scope),
   interrupt: (id: string, signal: AgentInterruptRequest["signal"]) =>
     requestAgentInterrupt("workflow_run", id, signal).then((interrupt) => ({ interrupt })),
 }
@@ -1939,21 +1943,21 @@ export const portableCapabilitiesApi = {
 // ============ Approvals ============
 export const approvalsApi = {
   list: () => fetcher<{ approvals: Run[] }>(apiUrl("/api/approvals")),
-  approve: (runId: string, data?: ApproveRejectRequest) =>
-    postJson<Run>(apiUrl(`/api/approvals/${runId}/approve`), data || {}),
-  reject: (runId: string, data?: ApproveRejectRequest) =>
-    postJson<Run>(apiUrl(`/api/approvals/${runId}/reject`), data || {}),
+  approve: (runId: string, data?: ApproveRejectRequest, scope?: RequestWorkspaceScope) =>
+    postJson<Run>(apiUrl(`/api/approvals/${runId}/approve`), data || {}, scope),
+  reject: (runId: string, data?: ApproveRejectRequest, scope?: RequestWorkspaceScope) =>
+    postJson<Run>(apiUrl(`/api/approvals/${runId}/reject`), data || {}, scope),
   /** Rewrites a pending request's arguments; approving afterwards runs the edited version. */
-  edit: (id: string, parameters: Record<string, unknown>) =>
-    postJson<{ approval_id: string; edited_at: string }>(apiUrl(`/api/approvals/${id}/edit`), { parameters }),
+  edit: (id: string, parameters: Record<string, unknown>, scope?: RequestWorkspaceScope) =>
+    postJson<{ approval_id: string; edited_at: string }>(apiUrl(`/api/approvals/${id}/edit`), { parameters }, scope),
   /** Hides a pending request until `until` (ISO time); null brings it back now. */
-  snooze: (id: string, until: string | null) =>
-    postJson<{ approval_id: string; snoozed_until: string | null }>(apiUrl(`/api/approvals/${id}/snooze`), { until }),
-  delegate: (id: string, userId: string, note?: string) =>
+  snooze: (id: string, until: string | null, scope?: RequestWorkspaceScope) =>
+    postJson<{ approval_id: string; snoozed_until: string | null }>(apiUrl(`/api/approvals/${id}/snooze`), { until }, scope),
+  delegate: (id: string, userId: string, note?: string, scope?: RequestWorkspaceScope) =>
     postJson<{ approval_id: string; delegated_to: string }>(apiUrl(`/api/approvals/${id}/delegate`), {
       userId,
       note: note || null,
-    }),
+    }, scope),
   delegates: () =>
     fetcher<{ delegates: { id: string; name: string; role: string | null }[] }>(apiUrl("/api/approvals/delegates")),
 }

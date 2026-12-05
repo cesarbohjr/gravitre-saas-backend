@@ -432,6 +432,7 @@ export interface Run {
   created_at?: string
   created_by?: string
   environment?: string
+  environmentId?: string | null
   steps?: RunStep[]
   approvalStatus?: string
   approvalRequired?: boolean

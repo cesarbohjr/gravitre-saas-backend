@@ -1,3 +1,5 @@
+import { mayRecoverWorkspaceRequest, sameRequestWorkspace, type RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+import { getSelectedEnvironmentFromStorage } from "@/lib/environment-context"
 import { extractApiErrorMessage } from "@/lib/api-error-message"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { getEnvironmentHeader } from "@/lib/environment-context"
@@ -14,19 +16,17 @@ const ORG_MEMBERSHIP_DENIED_RE = /not a member of the requested organization/i
 
 type ApiFetchInit = RequestInit & {
   timeoutMs?: number
+  workspaceScope?: RequestWorkspaceScope
   /** Internal: already attempted stale-org recovery for this call. */
   __orgMembershipRecovered?: boolean
 }
 
-function withSelectedOrg(url: string): string {
+function withSelectedOrg(url: string, orgId: string | null, pinned = false): string {
   if (typeof window === "undefined" || !url.startsWith("/api/")) return url
-  const selected = getSelectedOrgFromStorage()
-  if (!selected?.id) {
-    return url
-  }
+  if (!orgId) return url
   const requestUrl = new URL(url, window.location.origin)
-  if (!requestUrl.searchParams.get("org_id")) {
-    requestUrl.searchParams.set("org_id", selected.id)
+  if (pinned || !requestUrl.searchParams.get("org_id")) {
+    requestUrl.searchParams.set("org_id", orgId)
   }
   return `${requestUrl.pathname}${requestUrl.search}`
 }
@@ -52,7 +52,7 @@ async function maybeRecoverStaleOrgAndRetry(
 ): Promise<Response | null> {
   if (typeof window === "undefined") return null
   if (response.status !== 403) return null
-  if (init?.__orgMembershipRecovered) return null
+  if (init?.__orgMembershipRecovered || !mayRecoverWorkspaceRequest(init?.method, Boolean(init?.workspaceScope))) return null
 
   let detail = ""
   try {
@@ -97,13 +97,25 @@ export async function apiFetch(
     headers.set("accept", "application/json")
   }
 
+  const scope = init?.workspaceScope
+  const requireCurrentScope = () => {
+    if (scope && (scope.isCurrent?.() === false || !sameRequestWorkspace(
+      scope, getSelectedOrgFromStorage()?.id ?? null, getSelectedEnvironmentFromStorage(),
+    ))) throw new Error("Your workspace or environment changed. Review the request again.")
+  }
   let token: string | null = null
   if (typeof window !== "undefined") {
+    requireCurrentScope()
     token = await getAccessToken()
+    requireCurrentScope()
     if (token && !headers.has("Authorization")) {
       headers.set("Authorization", `Bearer ${token}`)
     }
     const selectedOrg = getSelectedOrgFromStorage()
+    if (scope) {
+      headers.set("x-org-id", scope.orgId)
+      headers.set("x-environment", scope.environment)
+    }
     if (selectedOrg?.id && !headers.has("x-org-id")) {
       headers.set("x-org-id", selectedOrg.id)
     }
@@ -117,7 +129,7 @@ export async function apiFetch(
   }
 
   const timeoutMs = init?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS
-  const { timeoutMs: _timeoutMs, __orgMembershipRecovered: _recovered, ...fetchInit } = init ?? {}
+  const { timeoutMs: _timeoutMs, __orgMembershipRecovered: _recovered, workspaceScope: _scope, ...fetchInit } = init ?? {}
   const timeoutController = new AbortController()
   const timeoutId = setTimeout(() => {
     timeoutController.abort(new DOMException("Request timed out", "TimeoutError"))
@@ -125,7 +137,7 @@ export async function apiFetch(
 
   let response: Response
   try {
-    response = await fetch(withSelectedOrg(url), {
+    response = await fetch(withSelectedOrg(url, headers.get("x-org-id"), Boolean(scope)), {
       ...fetchInit,
       headers,
       cache: fetchInit.cache ?? "no-store",
@@ -142,6 +154,8 @@ export async function apiFetch(
   } finally {
     clearTimeout(timeoutId)
   }
+
+  if (typeof window !== "undefined") requireCurrentScope()
 
   if (response.ok && typeof window !== "undefined") {
     window.sessionStorage.removeItem("gravitre_auth_login_redirect")
@@ -279,8 +293,8 @@ function formatErrorPayload(payload: unknown): string | null {
   return extractApiErrorMessage(payload)
 }
 
-export async function fetcher<T>(url: string): Promise<T> {
-  const response = await apiFetch(url)
+export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
+  const response = await apiFetch(url, init)
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`

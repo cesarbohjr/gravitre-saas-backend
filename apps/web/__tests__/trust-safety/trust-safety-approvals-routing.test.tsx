@@ -5,27 +5,35 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   swr: {} as Record<string, { data?: unknown; error?: Error }>,
+  queueKeys: [] as string[],
   admin: { isAdmin: true, loading: false },
   mutate: vi.fn(),
   apiFetch: vi.fn(),
   updateApprovalRules: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastWarning: vi.fn(),
+  toastDismiss: vi.fn(),
+  approve: vi.fn(),
 }))
 
 vi.mock("swr", () => ({
-  default: (key: string | readonly unknown[] | null) => ({
-    ...(typeof key === "string" ? mocks.swr[key] ?? {} : {}),
-    mutate: mocks.mutate,
-  }),
+  default: (key: string | readonly unknown[] | null) => {
+    if (Array.isArray(key)) {
+      const scopedKey = String(key[0]) + ":" + String(key[2])
+      mocks.queueKeys.push(scopedKey)
+      return { ...(mocks.swr[scopedKey] ?? mocks.swr[String(key[0])] ?? {}), mutate: mocks.mutate }
+    }
+    return { ...(typeof key === "string" ? mocks.swr[key] ?? {} : {}), mutate: mocks.mutate }
+  },
   useSWRConfig: () => ({ mutate: vi.fn() }),
 }))
-vi.mock("sonner", () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }))
+vi.mock("sonner", () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: mocks.toastWarning, dismiss: mocks.toastDismiss } }))
 vi.mock("@/lib/fetcher", () => ({ apiFetch: mocks.apiFetch, fetcher: vi.fn() }))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "u1" } }) }))
 vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => mocks.admin }))
 vi.mock("@/lib/api", () => ({
-  approvalsApi: { approve: vi.fn(), reject: vi.fn() },
+  approvalsApi: { approve: mocks.approve, reject: vi.fn() },
   settingsApi: { updateApprovalRules: mocks.updateApprovalRules },
 }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -33,6 +41,7 @@ vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children:
 
 import { TrustSafetyApprovals, approverChoice } from "@/components/trust-safety/trust-safety-approvals"
 import { usePolicyState } from "@/components/trust-safety/trust-safety-policies"
+import { setSelectedEnvironmentInStorage } from "@/lib/environment-context"
 import type { RolePermissionsResponse } from "@/lib/settings-api/roles"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -62,6 +71,9 @@ function Approvals() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.queueKeys.length = 0
+  localStorage.removeItem("gravitre:selectedEnvironment")
+  localStorage.setItem("gravitre:selectedOrg", JSON.stringify({ id: "workspace-a", name: "Workspace A" }))
   mocks.mutate.mockResolvedValue(undefined)
   mocks.admin = { isAdmin: true, loading: false }
   container = document.createElement("div")
@@ -72,6 +84,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  localStorage.removeItem("gravitre:selectedOrg")
+  localStorage.removeItem("gravitre:selectedEnvironment")
 })
 
 describe("Approvals routing", () => {
@@ -124,4 +138,40 @@ describe("Approvals routing", () => {
     expect(container.querySelector<HTMLButtonElement>('[aria-label="Skip approval for read only actions"]')!.disabled).toBe(true)
     expect(container.textContent).toContain("Only owners and admins can change routing.")
   })
+})
+
+it("renders only the active environment's approval rows on the Trust & Safety route", () => {
+  const production = '/api/approvals:["workspace-a","production"]'
+  const staging = '/api/approvals:["workspace-a","staging"]'
+  mocks.swr = {
+    [production]: { data: { approvals: [{ id: "p", title: "Production review", status: "pending" }] } },
+    [staging]: { data: { approvals: [{ id: "s", title: "Staging review", status: "pending" }] } },
+  }
+  act(() => root.render(<Approvals />))
+  expect(container.textContent).toContain("Production review")
+  expect(container.textContent).not.toContain("Staging review")
+
+  act(() => setSelectedEnvironmentInStorage("staging"))
+
+  expect(container.textContent).not.toContain("Production review")
+  expect(container.textContent).toContain("Staging review")
+  expect(mocks.queueKeys).toEqual(expect.arrayContaining([production, staging]))
+})
+
+it("shows the scoped Core revocation, not approval success, after a resolved approve call", async () => {
+  mocks.swr = {
+    "/api/approvals": { data: { approvals: [{ id: "p", title: "Review request", status: "pending" }] } },
+  }
+  mocks.approve.mockResolvedValue({ approval_status: "revoked", status: "cancelled" })
+  act(() => root.render(<Approvals />))
+
+  const approve = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Approve")
+  expect(approve).toBeDefined()
+  await act(async () => approve?.click())
+
+  expect(mocks.approve).toHaveBeenCalledTimes(1)
+  expect(mocks.approve).toHaveBeenCalledWith("p", undefined, expect.any(Object))
+  expect(mocks.mutate).toHaveBeenCalled()
+  expect(mocks.toastWarning).toHaveBeenCalledWith("Approval revoked", expect.anything())
+  expect(mocks.toastSuccess).not.toHaveBeenCalled()
 })

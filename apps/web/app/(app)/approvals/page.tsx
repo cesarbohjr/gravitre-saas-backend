@@ -2,7 +2,7 @@
 
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import useSWR, { useSWRConfig } from "swr"
+import { useSWRConfig } from "swr"
 import { useRouter, useSearchParams } from "next/navigation"
 import { toast } from "@/components/agents/overlays/toast"
 import { AlertTriangle, Check, Clock, Lock, MoreHorizontal, PenLine, RefreshCw, Search, ShieldCheck, UserRoundPlus } from "lucide-react"
@@ -11,8 +11,7 @@ import { WsPage } from "@/components/workspace/ws-page"
 import { WsArt } from "@/components/workspace/ws-art"
 import { AskGravitreSummonButton } from "@/components/intelligence/ask-gravitre-summon-button"
 import { usePublishGravitreAISelection } from "@/components/gravitre/ai-workspace-provider"
-import { fetcher as apiFetcher } from "@/lib/fetcher"
-import { useAuth } from "@/lib/auth-context"
+import { useApprovalWorkspace, useApprovalWorkspaceQueue, type ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { useMyCapability } from "@/lib/use-my-capability"
 import { approvalsApi } from "@/lib/api"
@@ -37,6 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { approvalDecisionReceipt } from "@/components/approvals/decision-queue/decision-receipt"
 import { DelegateDialog, EditApproveDialog } from "@/components/approvals/decision-queue/queue-actions"
 import {
   decidedByLine,
@@ -107,10 +107,19 @@ export default function ApprovalsPage() {
 export { DecisionQueue }
 
 function DecisionQueue() {
+  const { identity, loading, signedIn } = useApprovalWorkspace()
+  if (!identity) {
+    return <p role="status">{loading ? "Restoring your approval queue…" : signedIn ? "Select a workspace to view approvals." : "Sign in to view approvals."}</p>
+  }
+  return <ScopedDecisionQueue key={identity.key} identity={identity} />
+}
+
+function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity }) {
+  const { userId } = identity
+  const { pending: pendingQueue, history: historyQueue, scope, isCurrent } = useApprovalWorkspaceQueue(identity)
   const searchParams = useSearchParams()
   const router = useRouter()
   const { mutate: mutateCache } = useSWRConfig()
-  const { user } = useAuth()
   const { isAdmin, loading: adminLoading } = useOrgAdmin()
   const canApproveWrites = useMyCapability("approve_writes")
   const [tab, setTab] = useState<QueueTab>("pending")
@@ -130,24 +139,8 @@ function DecisionQueue() {
   const detailRef = useRef<HTMLDivElement | null>(null)
   const itemRefs = useRef(new Map<string, HTMLButtonElement>())
 
-  const {
-    data: pendingData,
-    error: pendingError,
-    isValidating: pendingValidating,
-    mutate: mutatePending,
-  } = useSWR(user ? "/api/approvals" : null, apiFetcher, {
-    revalidateOnFocus: true,
-    refreshInterval: 30_000,
-  })
-  const {
-    data: historyData,
-    error: historyError,
-    isValidating: historyValidating,
-    mutate: mutateHistory,
-  } = useSWR(user ? "/api/approvals?status=history" : null, apiFetcher, {
-    revalidateOnFocus: false,
-    refreshInterval: 120_000,
-  })
+  const { data: pendingData, error: pendingError, isValidating: pendingValidating, mutate: mutatePending } = pendingQueue
+  const { data: historyData, error: historyError, isValidating: historyValidating, mutate: mutateHistory } = historyQueue
   const refreshing = Boolean(pendingValidating || historyValidating)
   const refresh = useCallback(async () => {
     // A decision can resume or cancel a run; invalidate other mounted views
@@ -254,7 +247,7 @@ function DecisionQueue() {
   }
 
   const canDecide = (a: Approval) =>
-    adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && Boolean(user?.id) && a.requestedById === user?.id)
+    adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId)
 
   const nextAfter = (id: string) => {
     const idx = visible.findIndex((a) => a.id === id)
@@ -262,35 +255,29 @@ function DecisionQueue() {
   }
 
   const approve = async (a: Approval) => {
-    if (busyId || a.status !== "pending") return
+    if (!isCurrent() || busyId || a.status !== "pending") return
     const following = nextAfter(a.id)
     setBusyId(a.id)
     try {
-      const result = (await approvalsApi.approve(a.id)) as unknown as Record<string, unknown> | null
-      if (result && result.success === false) {
-        toast.error(String(result.message ?? "The approved action did not run."))
-        await refresh()
-        return
-      }
+      const result = await approvalsApi.approve(a.id, undefined, scope)
+      if (!isCurrent()) return
       await refresh()
-      setSelectedId(following)
-      const runStatus = String(result?.status ?? "")
+      if (!isCurrent()) return
+      const receipt = approvalDecisionReceipt(result)
+      if (!receipt.keepSelected) setSelectedId(following)
       const runId = a.context.runId
-      toast.success("Approved", {
-        description:
-          runStatus === "pending_approval"
-            ? "Recorded. Another approver is still needed."
-            : typeof result?.message === "string" && result.message
-              ? result.message
-              : "The paused work is continuing.",
+      toast[receipt.tone](receipt.title, {
+        description: receipt.description,
         action: runId
-          ? { label: "View run", onClick: () => router.push(`/runs/${runId}`) }
+          ? { label: "View run", onClick: () => { if (isCurrent()) router.push(`/runs/${runId}`) } }
           : undefined,
       })
     } catch (err) {
+      if (!isCurrent()) return
       const message = err instanceof Error ? err.message : "Could not approve"
       if (ALREADY_DONE.test(message)) {
         await refresh()
+        if (!isCurrent()) return
         setSelectedId(following)
         toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
         return
@@ -302,11 +289,13 @@ function DecisionQueue() {
   }
 
   const editThenApprove = async (a: Approval, parameters: Record<string, unknown>) => {
-    if (busyId || a.status !== "pending") return
+    if (!isCurrent() || busyId || a.status !== "pending") return
     setBusyId(a.id)
     try {
-      await approvalsApi.edit(a.id, parameters)
+      await approvalsApi.edit(a.id, parameters, scope)
+      if (!isCurrent()) return
     } catch (err) {
+      if (!isCurrent()) return
       toast.error(err instanceof Error ? err.message : "Could not save the edit")
       setBusyId(null)
       return
@@ -317,21 +306,24 @@ function DecisionQueue() {
   }
 
   const snooze = async (a: Approval, until: string | null) => {
-    if (busyId || a.status !== "pending") return
+    if (!isCurrent() || busyId || a.status !== "pending") return
     setBusyId(a.id)
     try {
-      await approvalsApi.snooze(a.id, until)
+      await approvalsApi.snooze(a.id, until, scope)
+      if (!isCurrent()) return
       await refresh()
+      if (!isCurrent()) return
       if (until) {
         if (!showSnoozed) setSelectedId(nextAfter(a.id))
         toast.success("Snoozed", {
           description: `It comes back ${formatDate(until, Date.now())}.`,
-          action: { label: "Undo", onClick: () => void approvalsApi.snooze(a.id, null).then(() => refresh()) },
+          action: { label: "Undo", onClick: () => { if (isCurrent()) void approvalsApi.snooze(a.id, null, scope).then(() => { if (isCurrent()) return refresh() }).catch((err) => { if (isCurrent()) toast.error(err instanceof Error ? err.message : "Could not undo snooze") }) } },
         })
       } else {
         toast.success("Back in the queue")
       }
     } catch (err) {
+      if (!isCurrent()) return
       toast.error(err instanceof Error ? err.message : "Could not snooze")
     } finally {
       setBusyId(null)
@@ -339,14 +331,17 @@ function DecisionQueue() {
   }
 
   const delegate = async (a: Approval, userId: string, note: string) => {
-    if (busyId || a.status !== "pending") return
+    if (!isCurrent() || busyId || a.status !== "pending") return
     setBusyId(a.id)
     try {
-      await approvalsApi.delegate(a.id, userId, note)
+      await approvalsApi.delegate(a.id, userId, note, scope)
+      if (!isCurrent()) return
       await refresh()
+      if (!isCurrent()) return
       setDelegateTarget(null)
       toast.success("Handed off", { description: "They got a notification with a link to this request." })
     } catch (err) {
+      if (!isCurrent()) return
       toast.error(err instanceof Error ? err.message : "Could not hand it off")
     } finally {
       setBusyId(null)
@@ -354,7 +349,7 @@ function DecisionQueue() {
   }
 
   const openReject = (a: Approval) => {
-    if (busyId || a.status !== "pending") return
+    if (!isCurrent() || busyId || a.status !== "pending") return
     setRejectReason("")
     setRejectTarget(a)
   }
@@ -362,7 +357,7 @@ function DecisionQueue() {
   const reject = async () => {
     const a = rejectTarget
     const reason = rejectReason.trim()
-    if (!a) return
+    if (!a || busyId || !isCurrent()) return
     if (!reason) {
       toast.error("Add a reason so the requester knows what to change")
       return
@@ -370,15 +365,19 @@ function DecisionQueue() {
     const following = nextAfter(a.id)
     setBusyId(a.id)
     try {
-      await approvalsApi.reject(a.id, { comment: reason })
+      await approvalsApi.reject(a.id, { comment: reason }, scope)
+      if (!isCurrent()) return
       await refresh()
+      if (!isCurrent()) return
       setRejectTarget(null)
       setSelectedId(following)
       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
     } catch (err) {
+      if (!isCurrent()) return
       const message = err instanceof Error ? err.message : "Could not reject"
       if (ALREADY_DONE.test(message)) {
         await refresh()
+        if (!isCurrent()) return
         setRejectTarget(null)
         setSelectedId(following)
         toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
@@ -633,7 +632,7 @@ function DecisionQueue() {
               onEditApprove={() => setEditTarget(selected)}
               onSnooze={(until) => void snooze(selected, until)}
               onDelegate={() => setDelegateTarget(selected)}
-              meId={user?.id ?? null}
+              meId={userId}
               onBack={() => listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
               approvedCount={counts.approved}
               onHistory={() => pickTab("approved")}
