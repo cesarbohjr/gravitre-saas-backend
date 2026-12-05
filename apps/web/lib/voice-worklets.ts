@@ -4,10 +4,11 @@
  * Plain files under public/ (not bundled) because the AudioWorkletGlobalScope
  * fetches them by URL; voice-dsp.js is shared with the main-thread fallbacks
  * through a normal import. Bump VOICE_WORKLET_VERSION when those files change
- * so a cached copy is never paired with newer page code.
+ * so a cached copy is never paired with newer page code. Version the DSP
+ * import inside the processor too when its worklet-facing contract changes.
  */
 
-export const VOICE_WORKLET_VERSION = "8"
+export const VOICE_WORKLET_VERSION = "9"
 export const VOICE_PCM_PLAYER_PROCESSOR = "gravitre-pcm-player"
 export const VOICE_MIC_CAPTURE_PROCESSOR = "gravitre-mic-capture"
 

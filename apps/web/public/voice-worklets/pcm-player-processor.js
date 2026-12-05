@@ -8,7 +8,7 @@
  * thread from a queue with fades on underrun and flush.
  *
  * Messages in:  { type: "pcm", pcm: Int16Array, sampleRate, seq, epoch } | { type: "flush", epoch } | { type: "dispose" }
- * Messages out: { type: "started", frame } | { type: "active", active, underruns, seq }
+ * Messages out: { type: "started", frame, epoch } | { type: "active", active, underruns, seq }
  *               | { type: "progress", epoch, played, frame }
  *
  * `seq` echoes the last pcm message processed, so the main thread can ignore an
@@ -19,7 +19,7 @@
  * 25 ms while playing and once at each flush. The main thread turns it into the
  * played milliseconds it reports per reply to the server.
  */
-import { PcmPlayoutQueue, StreamingResampler, int16ArrayToFloat } from "./voice-dsp.js"
+import { PcmPlayoutQueue, StreamingResampler, int16ArrayToFloat } from "./voice-dsp.js?v=9"
 
 class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -115,13 +115,15 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
     // The queue already fades a true underrun and re-primes on recovery.
     // Retain the sub-millisecond FIR lookahead until the next PCM message;
     // an explicit barge-in flush still resets the resampler below.
-    const { started } = this.queue.process(out, frame)
+    const { started, startedFrame } = this.queue.process(out, frame)
     if (!this.renderQuantum || this.renderQuantum.length !== out.length) this.renderQuantum = new Float32Array(out.length)
     this.renderQuantum.set(out)
     this.renderFrame = frame
     this.renderEpoch = this.epoch
     for (let c = 1; c < outputs[0].length; c++) outputs[0][c].set(out)
-    if (started) this.port.postMessage({ type: "started", frame, epoch: this.epoch })
+    // Startup can occur inside a quantum. Use its first played frame, not
+    // the time of earlier silence (or the previous reply's flush fade).
+    if (startedFrame != null) this.port.postMessage({ type: "started", frame: startedFrame, epoch: this.epoch })
     const played = this.queue.playedFrames - this.epochBase
     if (played > this.lastProgress && (started || played - this.lastProgress >= this.progressFrames || !this.queue.isActive())) {
       this.reportProgress()

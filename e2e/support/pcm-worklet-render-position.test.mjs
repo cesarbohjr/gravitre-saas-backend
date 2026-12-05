@@ -111,3 +111,21 @@ test("worklet confirms the initial block and then reports rendered progress at b
   assert.ok(progress.length >= 2)
   assert.ok(progress[1].played - progress[0].played <= Math.round(sampleRate * 0.025) + quantum)
 })
+
+test("startup receipt identifies the first played sample inside a render quantum", () => {
+  globalThis.currentFrame = 0
+  const leadFrames = 75
+  const proc = new Processor({ processorOptions: { initialLeadS: leadFrames / sampleRate, fadeS: 0 } })
+  send(proc, 0, 1, 1)
+  const { data } = render(proc, 0)
+  assert.equal(data.findIndex(value => value !== 0), leadFrames)
+  const starts = () => proc.port.messages.filter(message => message.type === "started")
+  assert.deepEqual(starts(), [{ type: "started", frame: leadFrames, epoch: 0 }])
+  render(proc, 0)
+  assert.equal(starts().length, 1)
+  proc.onMessage({ type: "flush", epoch: 1, cancelledThrough: 1 })
+  globalThis.currentFrame = quantum
+  send(proc, 1, 2, 2)
+  render(proc, quantum)
+  assert.deepEqual(starts().at(-1), { type: "started", frame: quantum + leadFrames, epoch: 1 })
+})

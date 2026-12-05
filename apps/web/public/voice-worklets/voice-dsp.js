@@ -345,11 +345,11 @@ export class PcmPlayoutQueue {
    * @param {Float32Array} out
    * @param {number} nowFrame frame index of out[0]
    * @param {() => void} [beforeUnderrun]
-   * @returns {{ started: boolean, underrun: boolean }}
+   * @returns {{ started: boolean, startedFrame: number | null, underrun: boolean }}
    */
   process(out, nowFrame, beforeUnderrun) {
     const n = out.length
-    let started = false
+    let startedFrame = null
     let underrun = false
     if (this.state === "playing" && this.buffered < n && beforeUnderrun) beforeUnderrun()
     const fade = this.fadeFrames
@@ -373,7 +373,7 @@ export class PcmPlayoutQueue {
           ((this.buffered >= this.lead && (this.recovering || waited >= this.initialLead)) ||
            waited >= this.maxLead)) {
         this.state = "playing"
-        started = true
+        startedFrame = nowFrame + i
       }
       if (this.state === "playing") {
         if (this.buffered > 0) {
@@ -390,6 +390,6 @@ export class PcmPlayoutQueue {
       }
       out[i] = sample
     }
-    return { started, underrun }
+    return { started: startedFrame !== null, startedFrame, underrun }
   }
 }

@@ -130,15 +130,23 @@ class ModelSelector:
         selection = self._llm_selection(task, classification)
         if task != "objective_review" or classification.get("risk_level") != "low":
             return apply_model_selection_policy(selection, classification), None
+        selection["segment_key"] = segment
+        baseline = apply_model_selection_policy(selection, classification)
+        # Compare with the policy-authorized choice, not the raw tier. In the
+        # scoped lane, resolve a policy tier change to its concrete model as
+        # well, so a policy-only escalation cannot masquerade as learning.
+        if baseline["llm_tier"] != selection["llm_tier"]:
+            baseline_model = self._router.resolve_scoped_llm_tier(baseline["llm_tier"])
+            if not baseline_model:
+                return baseline, None
+            baseline = {**baseline, "llm_model": baseline_model}
         try:
             client = get_supabase_client(self.settings)
         except Exception:
-            return apply_model_selection_policy(selection, classification), None
-        default = f"llm:{selection['llm_tier']}"
+            return baseline, None
+        default = f"llm:{baseline['llm_tier']}"
         choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
                                               segment_key=segment, default_key=default)
-        selection["segment_key"] = segment
-        baseline = apply_model_selection_policy(selection, classification)
         if choice == default:
             return baseline, None
         tier = choice.split(":", 1)[1]
