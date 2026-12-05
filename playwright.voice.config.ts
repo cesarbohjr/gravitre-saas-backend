@@ -53,7 +53,11 @@ export default defineConfig({
       ? undefined
       : [
           {
-            command: `pnpm dev --port ${webPort}`,
+            // The joined shortcut is deliberately private to the loopback
+            // fixture. Do not enumerate or bind other host interfaces.
+            command: process.env.GRAVITRE_PCM_CORE_CHROMIUM === "1"
+              ? `pnpm dev --hostname 127.0.0.1 --port ${webPort}`
+              : `pnpm dev --port ${webPort}`,
             cwd: "apps/web",
             url: `${baseURL}/e2e/voice-duplex`,
             timeout: 300_000,
