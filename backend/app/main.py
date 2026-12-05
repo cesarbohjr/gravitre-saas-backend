@@ -10,9 +10,11 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
 
 from app.config import SettingsNotConfiguredError
 from app.core.errors import (
+    governed_run_environment_conflict,
     http_exception_handler,
     ingestion_held_handler,
     settings_not_configured_handler,
@@ -622,6 +624,14 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             "details": {},
         },
     )
+
+
+@app.exception_handler(APIError)
+async def postgrest_exception_handler(request: Request, exc: APIError) -> JSONResponse:
+    conflict = governed_run_environment_conflict(exc)
+    if conflict is not None:
+        return await http_exception_handler(request, conflict)
+    return await global_exception_handler(request, exc)
 
 
 # Dev-safe CORS: single-origin proxy preferred (see docs). Bearer token model: credentials=false.

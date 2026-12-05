@@ -10,12 +10,12 @@ BEGIN
     WHERE e.org_id=NEW.org_id AND e.name COLLATE "C"=NEW.environment COLLATE "C"
       AND e.is_active IS TRUE FOR SHARE;
   IF NEW.environment_id IS NOT NULL AND NEW.environment_id<>v_id THEN
-    RAISE EXCEPTION 'governed run environment mismatch' USING ERRCODE='23514';
+    RAISE EXCEPTION 'governed run environment mismatch' USING ERRCODE='23514', DETAIL='GRAVITRE_GOVERNED_RUN_ENVIRONMENT_UNAVAILABLE';
   END IF;
   NEW.environment_id := v_id;
   RETURN NEW;
 EXCEPTION WHEN no_data_found OR too_many_rows THEN
-  RAISE EXCEPTION 'governed run requires one active environment' USING ERRCODE='23514';
+  RAISE EXCEPTION 'governed run requires one active environment' USING ERRCODE='23514', DETAIL='GRAVITRE_GOVERNED_RUN_ENVIRONMENT_UNAVAILABLE';
 END
 $$;
 

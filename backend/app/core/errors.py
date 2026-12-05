@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
 from starlette.requests import Request
 
 from app.config import SettingsNotConfiguredError
@@ -25,6 +26,23 @@ def error_detail(message: str, code: str, details: dict | None = None) -> dict:
         "code": code,
         "details": details or {},
     }
+
+
+def governed_run_environment_conflict(exc: Exception) -> HTTPException | None:
+    """Map only the named Core insert fence; never expose raw database details."""
+    if not isinstance(exc, APIError):
+        return None
+    if exc.code != "23514" or exc.details != "GRAVITRE_GOVERNED_RUN_ENVIRONMENT_UNAVAILABLE":
+        return None
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=error_detail(
+            "This run could not start in the selected environment. "
+            "Refresh the environment selection or ask a workspace administrator to verify that it is active.",
+            "GOVERNED_RUN_ENVIRONMENT_UNAVAILABLE",
+            {"reason": "GOVERNED_RUN_ENVIRONMENT_UNAVAILABLE"},
+        ),
+    )
 
 
 def _normalize_detail(detail: Any) -> tuple[str, str, dict]:

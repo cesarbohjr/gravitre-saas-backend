@@ -51,6 +51,7 @@ DECLARE
   run constant uuid := '00000000-0000-0000-0000-000000000004';
   proof constant uuid := '00000000-0000-0000-0000-000000000024';
   ids jsonb;
+  details text;
 BEGIN
   PERFORM set_config('request.jwt.claim.role','service_role',true);
   IF public.read_core_durable_outcome(org,env,'qa',run) <> '[]'::jsonb THEN
@@ -125,7 +126,10 @@ BEGIN
     SELECT gen_random_uuid(),org_id,environment,workflow_id,workflow_version_id,'missing','pending_approval','execute',1
       FROM public.workflow_runs WHERE id=run;
     RAISE EXCEPTION 'unregistered environment accepted';
-  EXCEPTION WHEN check_violation THEN NULL;
+  EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS details = PG_EXCEPTION_DETAIL;
+    IF details IS DISTINCT FROM 'GRAVITRE_GOVERNED_RUN_ENVIRONMENT_UNAVAILABLE'
+      THEN RAISE EXCEPTION 'missing compatibility error detail'; END IF;
   END;
   INSERT INTO public.environments VALUES (gen_random_uuid(),org,'qa',true);
   IF public.read_core_durable_outcome(org,env,'qa',run)<>'[]'::jsonb THEN
