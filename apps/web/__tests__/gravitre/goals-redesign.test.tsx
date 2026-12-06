@@ -224,7 +224,7 @@ describe("Goals page", () => {
 })
 
 describe("New goal flow", () => {
-  it("saves measure fields and owner, then approves the plan and starts the goal", async () => {
+  it("saves measure fields and owner, then approves the plan without claiming it ran", async () => {
     state.entries["goals/create/connectors"] = { data: { connectors: [] } }
     state.fetch
       .mockResolvedValueOnce(response({ goal: { id: "goal-new" } }))
@@ -258,11 +258,15 @@ describe("New goal flow", () => {
     })
     expect(host.textContent).toContain("Find MSP companies")
     expect(host.textContent).toContain("Approval gate")
-    await click("Approve plan and start")
+    await click("Approve plan")
     expect(state.fetch.mock.calls[2][0]).toBe("/api/goals/goal-new")
     expect(JSON.parse(state.fetch.mock.calls[2][1].body)).toEqual({ status: "active" })
-    expect(host.textContent).toContain("Plan approved. Your goal is in motion.")
-    expect(host.querySelector('a[href="/approvals"]')).not.toBeNull()
+    // Approval only activates the goal; nothing has executed, so the UI must not say it has.
+    expect(state.fetch).toHaveBeenCalledTimes(3)
+    expect(host.textContent).toContain("Plan approved. Nothing has run yet.")
+    expect(host.textContent).not.toMatch(/in motion/i)
+    expect(host.querySelector('a[href="/goals/goal-new"]')).not.toBeNull()
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Open workflow builder")).toBe(true)
   })
   it("continues setup on a saved goal with PATCH and keeps its contract", async () => {
     state.fetch.mockResolvedValueOnce(response({ goal: { id: "g1" } }))
