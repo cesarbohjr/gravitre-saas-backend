@@ -3,6 +3,7 @@ import {
   collectRunActions,
   collectRunSystems,
   lastCompletedStepSummary,
+  runHeadlineFallback,
   runOutcomeHeadline,
 } from "@/lib/runs/run-outcome-display"
 
@@ -30,5 +31,13 @@ describe("run-outcome-display", () => {
     expect(collectRunSystems(steps)).toEqual(["hubspot"])
     expect(collectRunActions(steps)).toEqual(["hubspot.contacts.update", "Notify"])
     expect(lastCompletedStepSummary(steps)).toBe("owner set")
+  })
+
+  it("falls back to the run state and never reads as success when nothing was recorded", () => {
+    expect(runHeadlineFallback("failed")).toBe("Run failed before a result was recorded")
+    expect(runHeadlineFallback("verifying")).toBe("Checking results with your systems")
+    expect(runHeadlineFallback("completed")).toBe("Finished, no result recorded")
+    expect(runHeadlineFallback("Not reported")).toBe("No result recorded for this run")
+    expect(runHeadlineFallback(undefined)).toBe("No result recorded for this run")
   })
 })

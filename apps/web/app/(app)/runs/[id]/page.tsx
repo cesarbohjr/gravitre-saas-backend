@@ -52,6 +52,7 @@ import {
   collectRunSystems,
   lastCompletedStepSummary,
   runOutcomeHeadline,
+  runHeadlineFallback,
 } from "@/lib/runs/run-outcome-display"
 import { TYPE } from "@/lib/design-system"
 import { EvidenceChip, grammarToneForStepStatus } from "@/components/gravitre/creative-grammar"
@@ -656,8 +657,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
         <GravitrePageHeader
           className="shrink-0"
           eyebrow="Outcome"
-          title={outcomeHeadline ?? "No measured outcome recorded"}
-          description="Result first. TRACE is a drill-down — timings appear only from this run’s steps."
+          title={outcomeHeadline ?? runHeadlineFallback(run.status)}
+          description="What this run wrote to your systems, step by step. Timings come only from this run’s own steps."
           icon={<NucleoWorkflow className="h-5 w-5" />}
           actions={runActions}
         >
@@ -721,7 +722,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
                   <dd
                     className={cn(
                       "min-w-0 text-pretty first-letter:uppercase",
-                      value ? "text-foreground" : "text-muted-foreground/70",
+                      value ? "text-foreground" : "text-muted-foreground",
                     )}
                   >
                     {value ?? "None recorded"}
@@ -830,11 +831,10 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
           <GravitreSurface className="p-4" padded={false}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-foreground">Completed work</h2>
+                <h2 className="text-sm font-semibold text-foreground">Step results</h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  What landed in connected tools (Apollo, HubSpot, Outlook, Ads, Analytics, etc.) —
-                  not just whether the run finished. Open each item in the source system when a link
-                  is available.
+                  What each step wrote to connected tools, including steps that failed or were
+                  skipped. Open an item in its source system when a link is available.
                 </p>
               </div>
               {run.conversationId ? (
