@@ -148,11 +148,16 @@ export function GravitreAIHelper() {
   // Someone who minimised from fullscreen used to come back to a small window.
   const handleOpen = restoreFromHelper
 
-  // "Open AI Chat" is the required accessible name. The presence label stays on the
-  // end so a screen reader also hears whether voice is live — the status dot conveys
-  // that visually only.
-  const accessibleName = `Open AI Chat — ${copy.label}`
   const onBuilder = isWorkflowBuilderPath(pageContext.pathname)
+  // WCAG 2.5.3 Label in Name: the name starts with the card's visible text, in
+  // order, so voice-control users can say "Ask Gravitre" and screen readers hear
+  // the pending approvals and status the card shows. "Open AI Chat" (the required
+  // name) and the presence label (the status dot is visual only) follow it.
+  const visibleTitle = onBuilder ? "Gravitre AI" : "Ask Gravitre"
+  const visibleChip = pendingApprovals > 0 ? `${pendingApprovals} to approve` : routeLabel && !onBuilder ? routeLabel : null
+  const accessibleName = [visibleTitle, visibleChip, helperStatus, `Open AI Chat — ${copy.label}`]
+    .filter(Boolean)
+    .join(", ")
 
   return (
     <Tooltip>
@@ -218,24 +223,18 @@ export function GravitreAIHelper() {
           >
             <span className="flex min-w-0 items-center justify-between gap-2">
               <span className="truncate text-[13px] font-semibold leading-tight text-foreground">
-                {onBuilder ? "Gravitre AI" : "Ask Gravitre"}
-              </span>
+                {visibleTitle}
+              </span>{" "}
               {pendingApprovals > 0 ? (
-                <span
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-approval)]/15 px-1.5 text-[10.5px] font-medium tabular-nums leading-4 text-[color:var(--g-approval)]"
-                  aria-hidden
-                >
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-approval)]/15 px-1.5 text-[10.5px] font-medium tabular-nums leading-4 text-[color:var(--g-approval)]">
                   {pendingApprovals} to approve
                 </span>
               ) : routeLabel && !onBuilder ? (
-                <span
-                  className="shrink-0 truncate rounded-[4px] border border-[color:var(--g-frame-rule)] px-1.5 font-mono text-[10px] leading-4 text-muted-foreground"
-                  aria-hidden
-                >
+                <span className="shrink-0 truncate rounded-[4px] border border-[color:var(--g-frame-rule)] px-1.5 font-mono text-[10px] leading-4 text-muted-foreground">
                   {routeLabel}
                 </span>
               ) : null}
-            </span>
+            </span>{" "}
             <span className={cn("truncate text-[11px] font-medium leading-tight", copy.tone)}>
               {helperStatus}
             </span>
