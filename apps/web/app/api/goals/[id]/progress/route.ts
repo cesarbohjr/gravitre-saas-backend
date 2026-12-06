@@ -39,11 +39,15 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const goalCompleted = String(goal.status) === "completed"
     const completionPercentage = goalCompleted ? 100 : null
 
-    const milestoneStatus = proposedSteps.map((step: unknown, index: number) => ({
-      id: (step as { id?: string }).id ?? `milestone-${index + 1}`,
-      title: (step as { title?: string }).title ?? `Milestone ${index + 1}`,
-      status: goalCompleted ? "completed" : "planned",
-    }))
+    // Wizard plans store { id, title }; objective plans store Play steps as { playKey, name }.
+    const milestoneStatus = proposedSteps.map((step: unknown, index: number) => {
+      const s = step as { id?: string; title?: string; playKey?: string; name?: string }
+      return {
+        id: s.id ?? s.playKey ?? `milestone-${index + 1}`,
+        title: s.title ?? s.name ?? `Milestone ${index + 1}`,
+        status: goalCompleted ? "completed" : "planned",
+      }
+    })
 
     return NextResponse.json({
       goal: snakeToCamel<Record<string, unknown>>(goal),

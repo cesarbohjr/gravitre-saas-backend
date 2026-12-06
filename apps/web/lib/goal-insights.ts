@@ -123,7 +123,10 @@ export function goalMetrics(goal: GoalRecord): GoalMetrics {
   return {
     metric: text(sm.metric) ?? text(sm.primary) ?? text(contract.metricLabel) ?? text(contract.metricKey)?.replace(/_/g, " ") ?? null,
     start: finite(sm.start),
-    target: finite(sm.target) ?? finite(contract.target),
+    // Objective contracts store target as { value, requested, relative, period }.
+    // Only `value` is an absolute count; a relative request ("+15%") without a
+    // verified baseline has value null and must stay unset, not become 15.
+    target: finite(sm.target) ?? finite(record(contract.target).value) ?? finite(contract.target),
     dueDate: text(sm.dueDate) ?? text(sm.due_date),
     isObjective,
     ownerName: text(owner.name),
