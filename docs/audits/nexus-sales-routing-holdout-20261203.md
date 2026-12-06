@@ -278,3 +278,39 @@ must still be timed. Missing, invalid or cross-scope time evidence cannot
 improve a percentile by dropping cases. Fixture elapsed times do not set or
 satisfy latency limits. Real measurement must cover the full recommendation
 path including waits and retries, with a preregistered sample minimum.
+
+## Actual-record outcome-value rehearsal (offline only)
+
+The new shadow-only choice uses earlier, independently measured outcomes and
+known logged allocation probabilities in one exact objective/action stratum.
+It receives no later labels. The cutoff, source inventory, receipt identities,
+minimum weighted evidence and lift margin are frozen before training. Sparse or
+non-overlapping evidence keeps the incumbent. The proposal cannot cross tenant,
+environment, entity, objective or allowed-option boundaries.
+
+A separate three-arm comparison scores the blinded choices against a business
+metric using only the actions that were actually executed. Core's existing
+receipt/consent guard verifies each measurement. A separate join verifies that
+the executed action matches the recorded allocation. A match contributes
+inverse-probability weight; no outcome is assigned to any unchosen action.
+Unknown allocation, poor overlap, abstention with no defined payoff, shared
+training evidence, or incomplete receipts block this estimate rather than
+silently removing cases. These point estimates are not promotion statistics.
+
+The controlled synthetic test runs the shadow choice learned from six earlier
+records on six different held-out records; the synthetic metric improves for
+the supported learned policy, while reversing the training outcomes preserves
+the incumbent. The prior four-case tier-routing comparison remains tied at 2/4.
+The new example demonstrates a complete inference *mechanism*, not customer
+uplift. With no independently approved randomized logging records, the factual
+value comparison is **not run on customer data**; use the existing blinded
+rubric lane rather than inventing probabilities from deterministic histories.
+A prospective allocation experiment, access to source records, managed changes
+and live provider calls are not authorized by this development proof.
+
+The joined native PostgreSQL test also exercises the new factual reward query
+against the actual Core receipt created by the disposable governed sales run.
+It accepts the independently re-read synthetic metric, rejects an alternate
+action against the same receipt, and preserves the older four-case tie. The
+fixture is local and provider-free; it does not supply a randomized customer
+cohort or attest anything about production model quality.

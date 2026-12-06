@@ -152,6 +152,30 @@ def prove_joined_benchmark_evidence(pg, original, receipt, actioned, measured):
             outcome = read_verified_outcome(cx, scope, **args)
             assert outcome is not None and outcome.metric == "qualified_leads"
             assert outcome.entity_key == "hubspot:contact:" + receipt["result"]["data"]["id"]
+            # Execute the factual value adapter's action/dispatch join against
+            # the same separately measured Core receipt. These are not labels
+            # for any alternative/unexecuted action.
+            from tests.master_qa.nexus_sales_outcome_value import (
+                LoggedAllocation, OutcomeValueProtocol, _verified_reward,
+            )
+            import pytest
+
+            dispatch_at, = cx.execute(
+                "SELECT dispatch_committed_at FROM public.write_invoke_idempotency WHERE id=%s",
+                (receipt["id"],),
+            ).fetchone()
+            cutoff = dispatch_at - timedelta(microseconds=1)
+            action_key = receipt["invoke_action"]
+            case = Case("joined-factual-reward", outcome.entity_key, cutoff, "joined sales objective", (action_key,), ())
+            allocation = LoggedAllocation(
+                scope, case.case_id, case.entity_key, original.decision_id, action_key, cutoff, cutoff,
+                ((action_key, 10000),), receipt["id"], measured["id"],
+            )
+            protocol = OutcomeValueProtocol("0" * 64, "qualified_leads", 1_000_000, 1000, 2)
+            assert _verified_reward(cx, scope, case, allocation, protocol, now) == 1
+            with pytest.raises(ValueError, match="logged action"):
+                _verified_reward(cx, scope, case, replace(allocation, action_key="another.action"), protocol, now)
+            print("NEXUS_FACTUAL_REWARD=verified_core_action_bound")
             meters = dict(model_call_id=original._observation.model_call_id, decision_id=original.decision_id)
             assert read_logged_usage(cx, scope, **meters) == Usage(1, 28, 0)
             for wrong in (replace(scope, org_id=str(uuid4())), replace(scope, environment_id=str(uuid4())),
