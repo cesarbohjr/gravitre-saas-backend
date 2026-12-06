@@ -190,11 +190,14 @@ describe("Goals page", () => {
     state.entries["assignments-list"] = { data: [assignment({})] }
     render(<GoalsPage />)
     const tabs = host.querySelectorAll('nav[aria-label="Goal status"] button')
-    expect([...tabs].map((t) => t.textContent)).toEqual(["1In motion", "1Draft", "0Paused", "0Completed", "0Cancelled"])
-    // In motion is the default tab when something is active.
+    expect([...tabs].map((t) => t.textContent)).toEqual(["1Active", "1Draft", "0Paused", "0Completed", "0Cancelled"])
+    // Active is the default tab when something is active.
     expect(host.textContent).toContain("Reduce overdue invoices")
     expect(host.textContent).not.toContain("Get 100 MSP leads into HubSpot")
     expect(host.textContent).toContain("Due Dec 31, 2026")
+    // Active means approved, not proven: no claim that runs move the number.
+    expect(host.textContent).not.toContain("In motion")
+    expect(host.textContent).not.toContain("Every run moves the number")
     await act(async () => (tabs[1] as HTMLButtonElement).click())
     expect(host.textContent).toContain("Get 100 MSP leads into HubSpot")
     expect(host.textContent).toContain("Owned by Ada · Runs once")

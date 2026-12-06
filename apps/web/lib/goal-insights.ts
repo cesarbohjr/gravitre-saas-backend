@@ -26,7 +26,7 @@ export const GOAL_STATUS_TABS: Array<{
   heading: string
   hint: string
 }> = [
-  { id: "active", label: "In motion", heading: "In motion", hint: "Every run moves the number, with evidence" },
+  { id: "active", label: "Active", heading: "Active", hint: "Plan approved. Progress counts only results your systems confirm" },
   { id: "draft", label: "Draft", heading: "Drafts", hint: "A draft becomes active once you approve its plan" },
   { id: "paused", label: "Paused", heading: "Paused", hint: "Paused goals keep their plan until you resume them" },
   { id: "completed", label: "Completed", heading: "Completed", hint: "Finished goals and their results" },

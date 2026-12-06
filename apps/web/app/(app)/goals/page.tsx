@@ -50,7 +50,7 @@ const HOW_IT_RUNS = [
   { t: "Define the outcome", d: "One sentence, one number, one date." },
   { t: "Gravitre drafts a plan", d: "Agents, workflows and data it will use." },
   { t: "You approve the gates", d: "Writes to CRM or email always pause first." },
-  { t: "Progress reports itself", d: "Every run moves the number, with evidence." },
+  { t: "Confirmed results count", d: "Only results your systems confirm move the number." },
 ]
 
 function dueTime(goal: GoalRecord): number {
@@ -432,7 +432,7 @@ export default function GoalsPage() {
                     <div className="gv-card gv-goals-ph">
                       <span className="gv-sdot" data-status="active" aria-hidden />
                       <div>
-                        <strong style={{ fontWeight: 600 }}>In motion</strong>
+                        <strong style={{ fontWeight: 600 }}>Active</strong>
                         <div>Approve a plan to start your first goal</div>
                       </div>
                     </div>
