@@ -104,3 +104,26 @@ def test_ingest_message_slots_resolves_ordinal_follow_up():
     )
     ledger = ingest_message_slots("what does the second one say about Q3?", ledger=get_ledger(state))
     assert ledger.get("file_id") == "2"
+
+
+def test_connected_file_content_uses_current_bytes_and_metadata_for_repeated_reads():
+    from app.services.connected_files_tools import _content_payload
+
+    def read(data, title):
+        return _content_payload(
+            vendor="google_drive", file_id="same-file-id", filename="document.txt",
+            mime_type="text/plain", data=data, metadata={"name": title},
+        )
+
+    first = read(b"Old authorized revision", "Old title")
+    second = read(b"Current authorized revision", "Current title")
+    assert first["text"] == "Old authorized revision"
+    assert second["text"] == "Current authorized revision"
+    assert second["metadata"]["name"] == "Current title"
+
+
+def test_connected_file_metadata_bypasses_permission_insensitive_cache():
+    from app.services.connected_files_service import is_permission_sensitive_file_action
+
+    assert is_permission_sensitive_file_action("google_drive.get_file_metadata")
+    assert is_permission_sensitive_file_action("microsoft365.get_file_metadata")

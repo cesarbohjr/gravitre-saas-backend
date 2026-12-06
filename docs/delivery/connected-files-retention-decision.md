@@ -10,7 +10,7 @@ Fetched connected-file content is **not** persisted in Gravitre storage (`rag_do
 | Layer | Retention | Rationale |
 |-------|-----------|-----------|
 | Vendor fetch (`get_file_content`) | Live API call every invocation | Permissions enforced at query time; revoked access cannot leak via cache |
-| In-process transient cache | **60 seconds**, keyed by org + vendor + file_id | Performance only within a single response/turn; not shared across users as permission truth |
+| In-process file content | **Current response only**, not cached | A new read cannot reuse content extracted under different credentials or an earlier revision |
 | Read-action result cache (90s) | **Disabled** for `search_files`, `get_file_content`, and related actions | Same permission requirement as above |
 | RAG index (`rag_chunks` / embeddings) | **Not used** for connected-file query-time reads | Avoids new permanent storage category; distinct from admin upload / Notion-Confluence sync pipelines |
 | Module B parameter ledger | Stores **metadata only** (file_id, name, vendor, web_link, ordered refs JSON) | Enables follow-up turns without storing file bytes |
@@ -29,6 +29,6 @@ If product later requires durable indexing of connected files, that requires an 
 
 ## Implementation references
 
-- `backend/app/services/connected_files_service.py` — transient cache + extract/chunk via existing `file_extract` / `chunk_document_text`
+- `backend/app/services/connected_files_service.py` — response-local extract/chunk via existing `file_extract` / `chunk_document_text`
 - `backend/app/services/read_action_result_cache.py` — permission-sensitive action bypass
 - `backend/app/services/parameter_ledger.py` — `ingest_connected_file_hits`, ordinal resolution

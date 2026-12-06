@@ -28,12 +28,10 @@ from app.services.connected_files_service import (
     confluence_search_hits,
     extract_connected_file_text,
     fetch_google_drive_content,
-    get_transient_file_content,
     google_drive_search_hits,
     microsoft_graph_search_hits,
     normalize_file_metadata,
     notion_search_hits,
-    set_transient_file_content,
     slack_search_hits,
 )
 from app.services.tool_types import (
@@ -127,7 +125,6 @@ def _confluence_session(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, 
 
 def _content_payload(
     *,
-    org_id: str,
     vendor: str,
     file_id: str,
     filename: str,
@@ -135,12 +132,9 @@ def _content_payload(
     data: bytes,
     metadata: dict[str, Any],
 ) -> dict[str, Any]:
-    cached = get_transient_file_content(org_id, vendor, file_id)
-    if cached is not None:
-        return cached
     text, extract_meta = extract_connected_file_text(data, filename=filename, mime_type=mime_type)
     chunks = chunk_connected_file_text(text, metadata={**metadata, **extract_meta})
-    payload = {
+    return {
         "file_id": file_id,
         "vendor": vendor,
         "metadata": metadata,
@@ -152,8 +146,6 @@ def _content_payload(
         "storage": "transient_in_memory",
         "truncated": bool(extract_meta.get("truncated")),
     }
-    set_transient_file_content(org_id, vendor, file_id, payload)
-    return payload
 
 
 def _exec_google_drive_search_files(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
@@ -227,7 +219,6 @@ def _exec_google_drive_get_file_content(ctx: ToolContext, params: dict[str, Any]
     except (GoogleDriveAPIError, ConnectedFileError) as exc:
         raise _handle_vendor_error(exc) from exc
     payload = _content_payload(
-        org_id=ctx.org_id,
         vendor="google_drive",
         file_id=str(file_id),
         filename=filename,
@@ -326,7 +317,6 @@ def _exec_m365_get_file_content(ctx: ToolContext, params: dict[str, Any]) -> Nor
         extra={"drive_id": parent.get("driveId") or drive_id},
     )
     payload = _content_payload(
-        org_id=ctx.org_id,
         vendor="microsoft365",
         file_id=str(file_id),
         filename=str(metadata["name"]),
@@ -413,7 +403,6 @@ def _exec_slack_get_file_content(ctx: ToolContext, params: dict[str, Any]) -> No
         size=int(row["size"]) if row.get("size") is not None else None,
     )
     payload = _content_payload(
-        org_id=ctx.org_id,
         vendor="slack",
         file_id=str(file_id),
         filename=str(metadata["name"]),
