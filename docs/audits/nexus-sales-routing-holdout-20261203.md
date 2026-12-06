@@ -314,3 +314,24 @@ It accepts the independently re-read synthetic metric, rejects an alternate
 action against the same receipt, and preserves the older four-case tie. The
 fixture is local and provider-free; it does not supply a randomized customer
 cohort or attest anything about production model quality.
+
+### Attribute the blinded arm to the learned policy
+
+The deterministic factual overlay now has an explicit label-free assembly
+path. The approved candidate arm pin commits both the runner configuration
+and the full training recipe. The existing frozen cohort, usage and answer
+checks run first. Core replays the training evidence with the original scope
+and cutoff; every observed candidate choice must then reproduce the overlay
+on that case's observed current-Nexus choice. An incumbent abstention or a
+different incumbent choice cannot be overridden by the learned rule. The
+assembler rejects a mismatched choice rather than correcting it after the
+fact. It does not attribute model confidence or general reranking to this
+overlay.
+
+Replace arbitrary fixture answers with this assembly before the independent
+execution custodian commits a real factual arm. Attest the actual source,
+runner, training and isolation before signing. Legacy scoring alone does
+not attest that an arm executed this recipe, even if its answer hashes and
+recorded outcome comparison are valid. The candidate is still offline only;
+this is attribution of test behavior, not a result on a real consent-cleared
+cohort, permission to run one, or a production learning activation.

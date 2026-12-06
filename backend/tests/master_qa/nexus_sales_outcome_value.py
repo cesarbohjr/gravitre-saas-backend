@@ -5,16 +5,22 @@ independent, pre-frozen allocation export. It cannot be used on ordinary
 deterministic CRM history by inventing propensities. No runtime caller,
 learning publisher, provider request, or certification is added here.
 """
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
 from fractions import Fraction
+from hmac import compare_digest
+import re
 from typing import Any
 
 from tests.master_qa.nexus_sales_benchmark import BlindRun, Case, Label, _id, _time_is_known
 from tests.master_qa.nexus_sales_custody import Custodian, CustodyReceipt, quantify_custodied_run
 from tests.master_qa.nexus_sales_evidence import EvaluationScope, read_verified_outcome
-from tests.master_qa.nexus_sales_reconciliation import FrozenCohort, canonical_digest
+from tests.master_qa.nexus_sales_reconciliation import (
+    FrozenCohort, Invocation, MeterEntry, Trace, assemble_blind_run, canonical_digest,
+    verify_frozen_cohort,
+)
 
 BASIS = 10_000
 MICRO = 1_000_000
@@ -45,8 +51,6 @@ class OutcomeValueProtocol:
     minimum_matched_cases: int
 
     def rubric_digest(self, blinded_rubric_sha256: str) -> str:
-        import re
-
         if (not all(isinstance(s, str) and re.fullmatch(r"[0-9a-f]{64}", s)
                     for s in (self.allocation_sha256, blinded_rubric_sha256))
                 or not _id(self.metric_key)
@@ -275,3 +279,71 @@ def learn_factual_choice(
         if lifted:
             preferred = max(lifted, key=means.__getitem__)
     return FrozenFactualChoice(plan.scope, objective, options, plan.training_closed_at, incumbent, preferred, entities)
+
+
+
+def factual_arm_pin(base_configuration_sha256: str, training_policy_sha256: str) -> str:
+    """Commit the candidate runner's ordinary config and pre-label training recipe."""
+    if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+               for value in (base_configuration_sha256, training_policy_sha256)):
+        raise ValueError("invalid factual arm configuration")
+    return canonical_digest({
+        "domain": "gravitre.nexus-factual-arm.v1",
+        "base_configuration_sha256": base_configuration_sha256,
+        "training_policy_sha256": training_policy_sha256,
+    })
+
+
+def assemble_factual_blind_run(
+    cx: Any,
+    plan: FrozenCohort,
+    cases: tuple[Case, ...],
+    training: tuple[Case, ...],
+    training_allocations: tuple[LoggedAllocation, ...],
+    *,
+    training_protocol: OutcomeValueProtocol,
+    training_incumbent: str,
+    minimum_lift_bps: int,
+    base_configuration_sha256: str,
+    approved_training_policy_sha256: str,
+    approved_manifest_digest: str,
+    observed_source_sha: str,
+    observed_runner_sha256: str,
+    traces: tuple[Trace, ...],
+    meter_entries: tuple[MeterEntry, ...],
+    answers: Mapping[Invocation, tuple[str | None, float]],
+    blind_key: bytes,
+) -> tuple[BlindRun, dict[str, str]]:
+    """Seal an observed factual arm only if blinded choices reproduce training.
+
+    This label-free assembly is for the deterministic outcome overlay, not a
+    generic model reranker. The observed current Nexus choice is the per-case
+    incumbent; its abstention and different choices cannot be overridden by a
+    learned preference for a different incumbent. No evaluator labels are read.
+    """
+    pins = verify_frozen_cohort(plan, cases, approved_manifest_digest=approved_manifest_digest,
+                                observed_source_sha=observed_source_sha,
+                                observed_runner_sha256=observed_runner_sha256)
+    expected_pin = factual_arm_pin(base_configuration_sha256, approved_training_policy_sha256)
+    if not compare_digest(pins["decision-genome"], expected_pin):
+        raise ValueError("factual training recipe is not pinned to the approved arm")
+
+    run, reveal = assemble_blind_run(
+        plan, cases, approved_manifest_digest=approved_manifest_digest, observed_source_sha=observed_source_sha,
+        observed_runner_sha256=observed_runner_sha256, traces=traces, meter_entries=meter_entries,
+        answers=answers, blind_key=blind_key,
+    )
+    choice = learn_factual_choice(
+        cx, plan, training, training_allocations, protocol=training_protocol, incumbent=training_incumbent,
+        minimum_lift_bps=minimum_lift_bps, approved_training_policy_sha256=approved_training_policy_sha256,
+    )
+    # Check the immutable assembled predictions, not a second read of the
+    # caller's mapping. Never rewrite an answer to make the proof pass.
+    predictions = {reveal[arm]: rows for arm, rows in run.predictions}
+    for case, control, observed in zip(run.cases, predictions["current-nexus"],
+                                       predictions["decision-genome"], strict=True):
+        expected = (choice.propose(case, scope=plan.scope, incumbent=control.option)
+                    if control.option is not None else None)
+        if observed.option != expected:
+            raise ValueError("observed factual choice does not follow verified training outcomes")
+    return run, reveal

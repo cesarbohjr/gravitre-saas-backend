@@ -20,7 +20,8 @@ from tests.master_qa.test_nexus_sales_benchmark import CASE, CUTOFF
 from tests.master_qa.test_nexus_sales_reconciliation import PLAN
 
 
-def fixture(*, change=None, abstain=False, sparse=False, history=None, choice=None, entity_prefix="unseen"):
+def fixture(*, change=None, abstain=False, sparse=False, history=None, choice=None,
+            entity_prefix="unseen", factual=None, control_abstains=False):
     cases = tuple(replace(CASE, case_id=f"later-{i}", entity_key=f"crm:contact:{entity_prefix}-{i}", facts=(
         replace(CASE.facts[0], source_ref=f"fact-later-{i}"),
     )) for i in range(6))
@@ -42,6 +43,12 @@ def fixture(*, change=None, abstain=False, sparse=False, history=None, choice=No
                    labels_sha256=labels_digest(labels))
     if history:
         plan = replace(plan, training_entities=history.training_entities, training_source_refs=history.training_source_refs)
+    if factual:
+        plan = replace(plan, arm_pins=tuple(
+            (arm, module.factual_arm_pin(factual["base_configuration_sha256"],
+                                        factual["approved_training_policy_sha256"]) if arm == "decision-genome" else pin)
+            for arm, pin in plan.arm_pins
+        ))
     manifest = canonical_digest(asdict(plan))
     traces, answers = [], {}
     for arm in sorted(ARMS):
@@ -53,16 +60,20 @@ def fixture(*, change=None, abstain=False, sparse=False, history=None, choice=No
                 option = "defer" if i % 2 == 0 else "qualify"
             if abstain and arm == "decision-genome" and not i:
                 option = None
+            if control_abstains and i == 0 and arm == "current-nexus":
+                option = None
             invocation = Invocation(plan.run_id, plan.scope, case.case_id, arm)
             answer = (option, 1.0 if option else 0.0)
             answers[invocation] = answer
             pin = dict(plan.arm_pins)[arm]
             traces.append(Trace(invocation, pin, (), True, answer_sha256=observed_answer_digest(invocation, pin, answer)))
-    run, reveal = assemble_blind_run(
-        plan, cases, approved_manifest_digest=manifest, observed_source_sha=plan.source_sha,
-        observed_runner_sha256=plan.runner_sha256, traces=tuple(traces), meter_entries=(),
-        answers=answers, blind_key=b"factual-outcome-fixture-only",
-    )
+    seal_args = dict(approved_manifest_digest=manifest, observed_source_sha=plan.source_sha,
+                     observed_runner_sha256=plan.runner_sha256, traces=tuple(traces), meter_entries=(),
+                     answers=answers, blind_key=b"factual-outcome-fixture-only")
+    if factual:
+        run, reveal = module.assemble_factual_blind_run(plan=plan, cases=cases, **seal_args, **factual)
+    else:
+        run, reveal = assemble_blind_run(plan, cases, **seal_args)
     keys = [Ed25519PrivateKey.generate() for _ in range(3)]
     custodians = tuple(Custodian(f"role-{i}", key.public_key().public_bytes_raw()) for i, key in enumerate(keys))
     def sign(i, purpose, subject, predecessor=None, started=None):
@@ -196,8 +207,21 @@ def test_verified_records_teach_a_later_choice_without_holdout_labels():
     assert reversed_result.propose(later, scope=plan.scope, incumbent="defer") == "defer"
 
     # Train before constructing the separate held-out evidence/labels.
-    held, reveal = fixture(history=plan, entity_prefix="holdout",
+    factual = dict(cx=recorder(observed), training=training, training_allocations=earlier,
+                   training_protocol=protocol, training_incumbent="defer", minimum_lift_bps=1000,
+                   base_configuration_sha256="2" * 64, approved_training_policy_sha256=digest)
+    held, reveal = fixture(history=plan, entity_prefix="holdout", factual=factual,
                            choice=lambda case: learner.propose(case, scope=plan.scope, incumbent="defer"))
+    # Even a fresh observed answer/meter digest can't make an unrelated choice count as learned.
+    with pytest.raises(ValueError, match="does not follow verified training outcomes"):
+        fixture(history=plan, entity_prefix="holdout", factual=factual, choice=lambda _case: "defer")
+    with pytest.raises(ValueError, match="does not follow verified training outcomes"):
+        fixture(history=plan, entity_prefix="holdout", factual=factual, control_abstains=True)
+    with pytest.raises(ValueError, match="unconfirmed factual training"):
+        fixture(history=plan, entity_prefix="holdout", factual=factual | {"minimum_lift_bps": 501})
+    with pytest.raises(ValueError, match="does not follow verified training outcomes"):
+        fixture(history=plan, entity_prefix="holdout",
+                factual=factual | {"cx": recorder(observed, positive_action="defer")})
     report = module.evaluate_factual_outcome_value(recorder(held), **held)
     estimates = {reveal[blind]: value.probability_of_improvement for blind, value in report.items()}
     assert estimates == {"decision-genome": 1, "current-nexus": 0, "model-only": 0}
