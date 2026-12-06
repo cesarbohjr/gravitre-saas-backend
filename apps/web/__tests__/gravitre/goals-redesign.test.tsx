@@ -204,6 +204,15 @@ describe("Goals page", () => {
     expect(host.textContent).not.toContain("Link it to this goal")
     expect(host.querySelector('a[href="/marketplace/assets"]')?.textContent).toContain("See all in Explore")
   })
+  it("links active objective goals to verified progress only once progress loads", () => {
+    const objectiveGoal = { ...active, successMetrics: { ...active.successMetrics, contract: { target: { value: 10 } } } } as GoalRecord
+    state.entries["goals-list"] = { data: [objectiveGoal] }
+    render(<GoalsPage />)
+    expect(host.querySelector('a[href="/objectives/g2"]')).toBeNull()
+    state.entries[JSON.stringify(["goal-objective-progress", "g2"])] = { data: { current: 4, target: 10, plan: [] } }
+    render(<GoalsPage />)
+    expect(host.querySelector('a[href="/objectives/g2"]')?.textContent).toContain("Verified progress")
+  })
   it("hides the related work callout when nothing real matches", () => {
     state.entries["goals-list"] = { data: [draft] }
     state.entries["assignments-list"] = { data: [assignment({ title: "Close the books", brief: "Month end" })] }

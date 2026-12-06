@@ -38,14 +38,20 @@ function formatNumber(value: number): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: 2 })
 }
 
-/** Verified current value for goals that carry an objective contract. */
-function useObjectiveCurrent(goal: GoalRecord): number | null {
+/** Verified progress for goals that carry an objective contract; null until the backend confirms it is an objective. */
+function useObjectiveProgress(goal: GoalRecord) {
   const isObjective = goalMetrics(goal).isObjective
   const { data } = useSWR(
     isObjective ? ["goal-objective-progress", goal.id] : null,
     () => objectivesApi.progress(goal.id),
     { revalidateOnFocus: false },
   )
+  return data ?? null
+}
+
+/** Verified current value for goals that carry an objective contract. */
+function useObjectiveCurrent(goal: GoalRecord): number | null {
+  const data = useObjectiveProgress(goal)
   return typeof data?.current === "number" && Number.isFinite(data.current) ? data.current : null
 }
 
@@ -65,6 +71,7 @@ export function GoalCard({
   const [actionError, setActionError] = useState<string | null>(null)
   const status = goalStatusOf(goal)
   const reported = useObjectiveCurrent(goal)
+  const objective = useObjectiveProgress(goal)
   const measure = goalMeasure(goal, reported)
   const checklist = goalSetupChecklist(goal)
   const doneCount = checklist.filter((c) => c.done).length
@@ -230,6 +237,11 @@ export function GoalCard({
             <Link className="gv-btn primary" href={`/goals/${goal.id}`}>
               Open goal
             </Link>
+            {objective ? (
+              <Link className="gv-btn ghost" href={`/objectives/${goal.id}`}>
+                Verified progress
+              </Link>
+            ) : null}
             {status !== "cancelled" ? (
               <button type="button" className="gv-btn ghost" onClick={() => onContinue(goal)}>
                 Edit goal
