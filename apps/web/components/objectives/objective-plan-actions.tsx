@@ -16,8 +16,21 @@ import {
 } from "@/components/ui/alert-dialog"
 import { TYPE } from "@/lib/design-system"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
-import { objectivesApi, type ObjectiveExecution } from "@/lib/api"
+import { ApiRequestError, objectivesApi, type ObjectiveExecution } from "@/lib/api"
 import { executionStepView, workspaceChanged } from "@/lib/objectives/objective-brief"
+
+/** A random id for one start attempt. */
+function newAttemptKey(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+}
+
+/** Core never answered, or failed before it could say: the runs may or may not have started. */
+function outcomeUnknown(err: unknown): boolean {
+  if (!(err instanceof ApiRequestError)) return true
+  return err.status >= 500 || err.status === 408
+}
 
 const TONE = {
   ok: "text-foreground",
@@ -44,7 +57,12 @@ export function ObjectivePlanActions({ objectiveId, orgId, hasReadyStep, onChang
   const [error, setError] = useState<string | null>(null)
   const [execution, setExecution] = useState<ObjectiveExecution | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  // True after a start attempt whose outcome Core never confirmed (network loss, timeout, 5xx).
+  const [unknownOutcome, setUnknownOutcome] = useState(false)
   const lock = useRef(false)
+  // One key per start attempt. It is reused only to retry an attempt with an unknown outcome,
+  // so Core can answer with the first result instead of starting the runs again (CR-7).
+  const attemptKey = useRef<string | null>(null)
 
   function refuseIfWorkspaceChanged(): boolean {
     const current = getSelectedOrgFromStorage()
@@ -79,10 +97,35 @@ export function ObjectivePlanActions({ objectiveId, orgId, hasReadyStep, onChang
 
   async function execute() {
     setConfirmOpen(false)
-    const result = await run("execute", () => objectivesApi.execute(objectiveId, orgId))
-    if (!result) return
-    setExecution(result)
-    onChanged()
+    if (lock.current || refuseIfWorkspaceChanged()) return
+    attemptKey.current ??= newAttemptKey()
+    lock.current = true
+    setBusy("execute")
+    setError(null)
+    setMessage(null)
+    try {
+      const result = await objectivesApi.execute(objectiveId, orgId, attemptKey.current)
+      attemptKey.current = null
+      setUnknownOutcome(false)
+      setExecution(result)
+    } catch (err) {
+      if (outcomeUnknown(err)) {
+        // Keep the key: a retry is the same attempt, not a new one.
+        setUnknownOutcome(true)
+        setError(
+          "Gravitre couldn't confirm whether the steps started. Some may already be running: check your runs before starting again.",
+        )
+      } else {
+        // Core answered and refused: nothing started, so a later attempt is a new one.
+        attemptKey.current = null
+        setUnknownOutcome(false)
+        setError(err instanceof Error && err.message ? err.message : "The steps were not started.")
+      }
+    } finally {
+      lock.current = false
+      setBusy(null)
+      onChanged()
+    }
   }
 
   const started = execution?.steps.filter((s) => s.state === "started").length ?? 0
@@ -100,14 +143,16 @@ export function ObjectivePlanActions({ objectiveId, orgId, hasReadyStep, onChang
         <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
           <AlertDialogTrigger asChild>
             <Button type="button" disabled={busy !== null || !hasReadyStep || execution !== null}>
-              {busy === "execute" ? "Starting…" : "Start ready steps"}
+              {busy === "execute" ? "Starting…" : unknownOutcome ? "Try starting again" : "Start ready steps"}
             </Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Start the ready steps?</AlertDialogTitle>
               <AlertDialogDescription>
-                Gravitre will start a Play run for each ready step in this plan. Any step that writes to your systems pauses for approval first. Blocked steps are skipped.
+                {unknownOutcome
+                  ? "The last attempt may already have started some steps. Check your runs first, so the same steps don't start twice."
+                  : "Gravitre will start a Play run for each ready step in this plan. Any step that writes to your systems pauses for approval first. Blocked steps are skipped."}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -126,6 +171,11 @@ export function ObjectivePlanActions({ objectiveId, orgId, hasReadyStep, onChang
         {error ? (
           <p role="alert" className="text-sm font-medium text-danger-text">
             {error}
+          </p>
+        ) : null}
+        {unknownOutcome ? (
+          <p className="text-sm">
+            <Link href="/runs" className="underline underline-offset-2">Open your runs</Link> to see what started.
           </p>
         ) : null}
         {message ? <p className="text-sm">{message}</p> : null}

@@ -61,3 +61,15 @@ describe("objective brief presentation", () => {
     expect(workspaceChanged(null, "org-b")).toBe(false)
   })
 })
+
+import { objectiveHandoffHref, objectivePrefill } from "@/lib/objectives/objective-brief"
+
+describe("goal wizard → objective handoff", () => {
+  it("round-trips what the person typed and drops anything malformed", () => {
+    const href = objectiveHandoffHref({ statement: "  Book 40 meetings ", target: 40 })
+    expect(href).toBe("/objectives/new?statement=Book+40+meetings&target=40")
+    expect(objectivePrefill(href.split("?")[1])).toEqual({ statement: "Book 40 meetings", target: "40", period: null })
+    expect(objectivePrefill("statement=x&target=lots&period=decade")).toEqual({ statement: "x", target: "", period: null })
+    expect(objectivePrefill("period=quarter").period).toBe("quarter")
+  })
+})

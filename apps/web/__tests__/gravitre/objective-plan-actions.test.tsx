@@ -5,7 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const api = vi.hoisted(() => ({ execute: vi.fn(), replan: vi.fn() }))
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }))
-vi.mock("@/lib/api", () => ({ objectivesApi: { execute: api.execute, replan: api.replan } }))
+vi.mock("@/lib/api", () => {
+  class ApiRequestError extends Error {
+    constructor(message: string, public status: number, public payload: unknown = null) {
+      super(message)
+    }
+  }
+  return { ApiRequestError, objectivesApi: { execute: api.execute, replan: api.replan } }
+})
+import { ApiRequestError } from "@/lib/api"
 import { ObjectivePlanActions } from "@/components/objectives/objective-plan-actions"
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -50,7 +58,7 @@ describe("objective plan actions", () => {
     expect(all()).toContain("Start the ready steps?")
     await act(async () => button(/^Start steps$/)!.click())
     expect(api.execute).toHaveBeenCalledTimes(1)
-    expect(api.execute).toHaveBeenCalledWith("obj-1", "org-a")
+    expect(api.execute).toHaveBeenCalledWith("obj-1", "org-a", expect.stringMatching(/\S{8,}/))
     expect(all()).toContain("1 run started")
     expect(all()).toContain("Started, waiting for your approval")
     expect(all()).toContain("Not started: the Play is not installed")
@@ -72,7 +80,7 @@ describe("objective plan actions", () => {
   })
 
   it("shows Core's error and claims no change when starting fails", async () => {
-    api.execute.mockRejectedValue(new Error("Not a member of the requested organization"))
+    api.execute.mockRejectedValue(new ApiRequestError("Not a member of the requested organization", 403))
     render()
     await act(async () => button(/Start ready steps/)!.click())
     await act(async () => button(/^Start steps$/)!.click())
@@ -93,5 +101,42 @@ describe("objective plan actions", () => {
     render({ hasReadyStep: false })
     expect(button(/Start ready steps/)!.disabled).toBe(true)
     expect(all()).toContain("No step is ready to run")
+  })
+  it("an attempt with an unknown outcome is retried with the same key and never reported as started", async () => {
+    api.execute.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    render()
+    await act(async () => button(/Start ready steps/)!.click())
+    await act(async () => button(/^Start steps$/)!.click())
+    expect(all()).toContain("couldn't confirm whether the steps started")
+    expect(all()).not.toMatch(/runs? started/)
+    expect(document.querySelector('a[href="/runs"]')).not.toBeNull()
+    const firstKey = api.execute.mock.calls[0][2]
+
+    api.execute.mockResolvedValueOnce({ objectiveId: "obj-1", started: [], steps: [] })
+    await act(async () => button(/Try starting again/)!.click())
+    expect(all()).toContain("may already have started some steps")
+    await act(async () => button(/^Start steps$/)!.click())
+    expect(api.execute.mock.calls[1][2]).toBe(firstKey)
+  })
+
+  it("a refusal from Core ends the attempt: the next start uses a new key", async () => {
+    api.execute.mockRejectedValueOnce(new ApiRequestError("Objective has no runnable steps", 409))
+    render()
+    await act(async () => button(/Start ready steps/)!.click())
+    await act(async () => button(/^Start steps$/)!.click())
+    expect(all()).toContain("Objective has no runnable steps")
+    expect(button(/Try starting again/)).toBeUndefined()
+    api.execute.mockResolvedValueOnce({ objectiveId: "obj-1", started: [], steps: [] })
+    await act(async () => button(/Start ready steps/)!.click())
+    await act(async () => button(/^Start steps$/)!.click())
+    expect(api.execute.mock.calls[1][2]).not.toBe(api.execute.mock.calls[0][2])
+  })
+
+  it("a server error is an unknown outcome, not a refusal", async () => {
+    api.execute.mockRejectedValueOnce(new ApiRequestError("Bad gateway", 502))
+    render()
+    await act(async () => button(/Start ready steps/)!.click())
+    await act(async () => button(/^Start steps$/)!.click())
+    expect(button(/Try starting again/)).toBeDefined()
   })
 })

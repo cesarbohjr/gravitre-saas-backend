@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Target } from "lucide-react"
@@ -19,6 +19,7 @@ import {
   STEP_READINESS,
   verdictPresentation,
   workspaceChanged,
+  objectivePrefill,
 } from "@/lib/objectives/objective-brief"
 
 type Period = NonNullable<ObjectiveRequest["period"]>
@@ -54,6 +55,13 @@ export default function NewObjectivePage() {
   const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState<"preview" | "save" | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // A handoff from the goal wizard fills the form; the person still checks and saves here.
+  useEffect(() => {
+    const prefill = objectivePrefill(window.location.search)
+    if (prefill.statement) setStatement((cur) => cur || prefill.statement)
+    if (prefill.target) setTarget((cur) => cur || prefill.target)
+    if (prefill.period) setPeriod(prefill.period)
+  }, [])
   // Only the latest preview may render; an earlier one that resolves late is dropped.
   const requestSeq = useRef(0)
   const saving = useRef(false)

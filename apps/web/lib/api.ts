@@ -2944,8 +2944,8 @@ export type ObjectiveExecution = { objectiveId: string; started: string[]; steps
  * POST bound to one workspace. The objective was previewed (or loaded) in `orgId`;
  * a write must land there, never in whatever workspace is selected when it is sent.
  */
-async function postInWorkspace<T>(path: string, data: unknown, orgId: string | null): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" }
+async function postInWorkspace<T>(path: string, data: unknown, orgId: string | null, extra: Record<string, string> = {}): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...extra }
   if (orgId) headers["x-org-id"] = orgId
   const response = await apiFetch(apiUrl(path), { method: "POST", headers, body: JSON.stringify(data) })
   if (!response.ok) {
@@ -2975,8 +2975,18 @@ export const objectivesApi = {
       orgId,
     ),
   /** Starts every runnable step through the Play runtime. Approval gates still apply. */
-  execute: (objectiveId: string, orgId: string | null) =>
-    postInWorkspace<ObjectiveExecution>(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/execute`, {}, orgId),
+  /**
+   * `idempotencyKey` names one start attempt. Send the same key when retrying an attempt whose
+   * outcome is unknown, so Core can return the first result instead of starting runs twice
+   * (CR-7: Core must honour the `Idempotency-Key` header for this to be retry-safe).
+   */
+  execute: (objectiveId: string, orgId: string | null, idempotencyKey?: string) =>
+    postInWorkspace<ObjectiveExecution>(
+      `/api/goals/objectives/${encodeURIComponent(objectiveId)}/execute`,
+      {},
+      orgId,
+      idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {},
+    ),
 }
 
 // ============ Business metrics (verified outcomes from source systems) ============

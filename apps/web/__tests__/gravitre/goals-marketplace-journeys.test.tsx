@@ -667,3 +667,13 @@ it("internal publication requires confirmation and keeps a server-refused decisi
   expect(host.textContent).toContain("did not confirm publication")
   expect(host.textContent).toContain("Keep current state")
 })
+it("a new goal can go straight to the canonical objective flow without saving a legacy goal", async () => {
+  state.entries["goals/create/connectors"] = { data: { connectors: [] } }
+  const onOpenChange = vi.fn()
+  render(<GoalWorkflowWizard open onOpenChange={onOpenChange} />)
+  change("textarea", "Book 40 qualified meetings")
+  await click("Plan as an objective")
+  expect(push).toHaveBeenLastCalledWith("/objectives/new?statement=Book+40+qualified+meetings")
+  expect(state.fetch).not.toHaveBeenCalled()
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+})

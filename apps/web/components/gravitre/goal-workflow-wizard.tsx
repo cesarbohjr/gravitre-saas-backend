@@ -7,6 +7,7 @@ import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
 import { ArrowLeft, ArrowRight, Loader2, Lock, RefreshCw, Sparkles, X } from "lucide-react"
 import { apiFetch } from "@/lib/fetcher"
+import { objectiveHandoffHref } from "@/lib/objectives/objective-brief"
 import { agentsApi, connectorsApi, workflowsApi } from "@/lib/api"
 import { CONNECTOR_CATALOG } from "@/lib/connectors"
 import { useAuth } from "@/lib/auth-context"
@@ -999,6 +1000,24 @@ export function GoalWorkflowWizard({
                   Step {step} of 3 · {goalId ? "Saved as a draft" : "Save a draft any time"}
                 </span>
                 <span className="grow" />
+                {step === 1 && !initialGoal ? (
+                  // New goals go through the canonical objective flow: it checks your data,
+                  // says what is feasible and tracks progress from verified results. Nothing is saved here.
+                  <button
+                    type="button"
+                    className="gv-btn ghost"
+                    disabled={busy !== null || !objective.trim()}
+                    title="Check it against your data, see what's feasible, then save it as an objective"
+                    onClick={() => {
+                      const value = parseNumber(target)
+                      const href = objectiveHandoffHref({ statement: objective, target: typeof value === "number" ? value : null })
+                      close(false)
+                      router.push(href)
+                    }}
+                  >
+                    Plan as an objective
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="gv-btn ghost"
