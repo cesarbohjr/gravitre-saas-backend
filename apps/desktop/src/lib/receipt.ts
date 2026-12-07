@@ -1,4 +1,4 @@
-import { ApiError } from "./api"
+import { ApiError, SignedOutError } from "./api"
 
 /** Core's wording when someone else got there first (409 and older 400 bodies). */
 export const ALREADY_DECIDED = /already started|already resolved|already being decided|not pending approval|already approved|no longer pending/i
@@ -21,11 +21,36 @@ export function approvalReceipt(title: string, result: Record<string, unknown> |
   return { tone: "ok", text: `Approved: ${title}` }
 }
 
+/** fetch rejects with a TypeError when no HTTP answer came back at all (offline, DNS, TLS, dropped connection). */
+export function isNetworkError(err: unknown): boolean {
+  return err instanceof TypeError
+}
+
+/** Shown instead of the engine's "Failed to fetch" / "Load failed". The app polls and reloads when the connection returns. */
+export const CANT_REACH = "Can't reach Gravitre right now. Check your connection. Gravitre tries again on its own."
+
+/**
+ * The request may have reached Core and been applied, but no answer came back: a dropped connection,
+ * a timeout or a server error. Neither "approved" nor "not approved" is true yet.
+ */
+export function approvalOutcomeUnknown(err: unknown): boolean {
+  return isNetworkError(err) || (err instanceof ApiError && !(err instanceof SignedOutError) && (err.status >= 500 || err.status === 408))
+}
+
+export const APPROVAL_UNCONFIRMED = "Gravitre couldn't confirm this decision. Check Approvals before deciding again."
+
 /** An approval call that threw. A decision someone else already made is not shown as a failure of yours, nor as a success. */
-export function approvalFailure(err: unknown): Receipt {
+export function approvalFailure(err: unknown, fallback = "That approval didn't go through"): Receipt {
   const text = err instanceof Error ? err.message : ""
   if (err instanceof ApiError && (err.status === 409 || ALREADY_DECIDED.test(text))) {
     return { tone: "ok", text: "Someone already decided this. Your decision was not applied." }
   }
-  return { tone: "error", text: text || "That approval didn't go through" }
+  if (approvalOutcomeUnknown(err)) return { tone: "error", text: APPROVAL_UNCONFIRMED }
+  return { tone: "error", text: text || fallback }
+}
+
+/** Plain-language text for a failed load or action: never the engine's raw "Failed to fetch". */
+export function errorText(err: unknown, fallback: string): string {
+  if (isNetworkError(err)) return CANT_REACH
+  return err instanceof Error && err.message ? err.message : fallback
 }

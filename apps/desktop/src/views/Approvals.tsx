@@ -5,6 +5,7 @@ import { useStore } from "../store"
 import { AgentAvatar, Empty, ErrorLine, Logo } from "../ui"
 import { age } from "../lib/model"
 import { identityOf } from "../lib/identity"
+import { approvalFailure } from "../lib/receipt"
 
 type Priority = "all" | "high" | "medium" | "low"
 
@@ -82,7 +83,8 @@ export function Approvals() {
         move(1)
         await refresh("approvals")
       } catch (err) {
-        toast(err instanceof Error ? err.message : "That didn't go through", "error")
+        const receipt = approvalFailure(err, "That rejection didn't go through")
+        toast(receipt.text, receipt.tone)
         await refresh("approvals")
       } finally {
         setBusy(false)

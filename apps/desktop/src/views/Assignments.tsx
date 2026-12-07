@@ -4,6 +4,7 @@ import { useStore } from "../store"
 import { AgentAvatar, Empty, ErrorLine, Icon, Logo, StatusPill, StepDot } from "../ui"
 import { clock, dayLabel, progressLine, type Assignment, type Status } from "../lib/model"
 import { identityOf } from "../lib/identity"
+import { errorText } from "../lib/receipt"
 
 type Filter = "all" | "running" | "waiting" | "done" | "failed"
 
@@ -61,7 +62,7 @@ export function Assignments() {
       setReason("")
       await refresh("assignments")
     } catch (err) {
-      toast(err instanceof Error ? err.message : "That didn't work", "error")
+      toast(errorText(err, "That didn't work"), "error")
     } finally {
       setBusy(false)
     }

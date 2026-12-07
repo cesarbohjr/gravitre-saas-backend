@@ -9,6 +9,7 @@ import { identityOf } from "./lib/identity"
 import { Logo } from "./ui"
 import type { ContextSourcesSummary } from "@web/lib/context-sources"
 import { useAgentName } from "./views/Voice"
+import { errorText } from "./lib/receipt"
 
 function Backdrop({ onClose }: { onClose: () => void }) {
   return <div style={{ position: "absolute", inset: 0, zIndex: 45 }} onClick={onClose} />
@@ -311,7 +312,7 @@ export function QuickAsk() {
       )
       patch({ a: res.text || "Done.", sources: res.sources })
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === "AbortError")) setError(err instanceof Error ? err.message : "The answer didn't come through.")
+      if (!(err instanceof DOMException && err.name === "AbortError")) setError(errorText(err, "The answer didn't come through."))
     } finally {
       abort.current = null
       setBusy(false)
