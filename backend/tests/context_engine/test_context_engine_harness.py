@@ -30,7 +30,7 @@ def results() -> dict[str, dict[str, dict]]:
 # --- flags off: production behaviour is unchanged ---------------------------
 
 
-def test_flags_off_output_is_byte_identical_to_main() -> None:
+def test_flags_off_output_matches_audited_baseline() -> None:
     golden = json.loads(GOLDEN_PATH.read_text())
     assert snapshot() == golden
     # Explicitly false is the same as absent.

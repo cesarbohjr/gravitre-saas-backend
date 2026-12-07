@@ -2,8 +2,14 @@
 
 ``golden_flags_off.json`` was generated from origin/main (bbd331631, and again,
 unchanged, at 44751167e), before the 3.0 Plus inputs, liveness and freshness
-flags existed, with ``python -m tests.context_engine.golden write``. The test compares today's output
-with every new flag at its default against it.
+flags existed, with ``python -m tests.context_engine.golden write``. Its only
+intentional update records fd4f2f0363dbe2ba2a6410c792306b04a9bde026:
+ranked Knowledge Fabric excerpts explicitly say they are platform reference,
+not evidence about a customer. The two rendered SLA prompts change by one
+line; the four SLA ranking profiles account for the extra bytes and tokens.
+The public integration anchor reproduces the original fixture byte for byte.
+The test still compares the entire output, with every new flag at its default
+and each explicitly disabled.
 """
 from __future__ import annotations
 
