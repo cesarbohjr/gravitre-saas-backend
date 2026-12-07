@@ -561,3 +561,35 @@ No repair is needed, and none was duplicated.
 | apps/web/components/goals/goal-card.tsx | 59a8f81555a6fc3f |
 | apps/web/app/(app)/goals/page.tsx | 6fa91e248284e79b |
 | apps/web/components/goals/goals.css | 2cc3b187130f6162 |
+
+## Addendum K — My plays master-detail; joined-source check for promotion and CR-3
+
+- Commit: `2ca48f265` on `claude/pensive-edison-wq49yx` (not merged). It builds on `9a0633762` (Goals overview) and `a9f73b3af` (Goal detail).
+- **Joined-source check (2026-12-07).** Candidate `625b1d0d` is **not reachable** from this session: it is not on any of the repository's remote branches after a full fetch. Front searched `main` and the 40 most recent branches for Core goal promotion (`promote`, `expected_revision`, `Idempotency-Key` in `routers/goals.py`, `goal_records.py` and `objective_capability_composer.py`) and found no promotion route, revision guard or receipt-backed progress block. The canonical Master Plan (newest copy on `docs/front-005-expert-ux-acceptance-20261205`) has no promotion contract.
+  - **Ask (Algo/Codex):** push the joined candidate, or give the branch and route names for promotion and receipt-backed progress.
+  - Front will integrate those exact endpoints; the CR-1 proposal is only a fallback shape. No route was invented, and no promotion UI ships until then.
+- **My plays changes:**
+  - The detail panel is sticky at 1024px and wider. It leads with the next grant or "Finish setup" plus Preview a run, then shows the authority ladder (Passed / Current / Can be granted / Locked), facts, connectors, and the latest 3 Core results from `GET /api/plays/{key}/outcomes?limit=20`. Only verified rows carry a value.
+  - "How authority works" is one disclosure, replacing three cards that repeated the tab counts.
+  - Below 1024px a play opens `/plays/{key}`. Phones default to cards and hide the hero illustration; the stats and filters are unchanged.
+  - Department moves to the detail between 1024 and 1439px.
+- **Fixes:**
+  - A table row opened twice when its name button was activated.
+  - Table header and description contrast (3.2–3.4:1, now token `--ov-muted`).
+  - A result with a currency but no `unit` printed as a bare number.
+  - Compact currency printed "$184.0K".
+- **Core dependencies:** none new. The outcomes limit ordering is still open (see addendum J).
+- **Tests:** web 341 files, 2165 tests pass. New: `__tests__/gravitre/plays-my-plays.test.tsx` (6). tsc and ESLint are clean.
+- **Browser** (`/e2e/shots/plays?tab=mine`): axe 0 at 1440, 1440 dark, 1280, 390 and 390 dark. Console shows only the dev-only Vercel analytics CSP block and the pre-existing next-themes script warning.
+- **NOT RUN (AGENTS.md Automate release):**
+  - Plays production acceptance workflow (no `workflow_dispatch` or production secrets);
+  - authenticated gravitre.app Plays UI by role;
+  - Vercel hero asset check and Railway `/health` SHA (nothing merged).
+
+| File | sha256 (first 16) |
+|---|---|
+| apps/web/app/(app)/plays/page.tsx | 85f653e7fb90b475 |
+| apps/web/components/plays/my-plays.css | a30837a3a4332d89 |
+| apps/web/lib/goals/outcome-ledger.ts | d3e18ca892a47b09 |
+| apps/web/lib/dashboard/business-kpis.ts | bb32741aaf710f96 |
+| apps/web/components/dashboard/dashboard.css | 169a0f470691848e |
