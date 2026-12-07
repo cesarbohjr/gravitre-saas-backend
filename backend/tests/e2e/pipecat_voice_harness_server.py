@@ -79,6 +79,8 @@ LIVE_FLUX = os.getenv("VOICE_BROWSER_LIVE_FLUX") == "1"
 # 16 kHz mono int16: 32000 bytes per second of captured audio.
 START_AFTER_BYTES = 8_000
 FINAL_AFTER_BYTES = 24_000
+# Short, in-memory grace for collecting an already-captured witness, never for appending to it.
+CLOSED_REFERENCE_GRACE_SECONDS = 10
 
 DB = FakeSupabase()
 STATE: dict[str, Any] = {"pcm_bytes_in": 0, "llm_queries": [], "durable_history_seen": []}
@@ -286,7 +288,7 @@ class NativePlaybackSocket:
         pcm = base64.b64decode(message["pcm16_b64"], validate=True)
         if not pcm or len(pcm) % 2:
             raise RuntimeError("invalid native playback PCM")
-        if self.reference is not None and not self.reference["complete"]:
+        if self.reference is not None and not self.reference["complete"] and not self.reference["closed"]:
             frames = len(pcm) // 2
             if self.reference["frames"] + frames > 24000 * 40 or len(self.reference["chunks"]) >= 5000:
                 raise RuntimeError("reply reference capture exceeded its limit")
@@ -366,6 +368,17 @@ def build_app(*, allow_scripted_reference: bool = False, scripted_render_smoke: 
     _install_fakes()
     app = FastAPI()
     references: dict[str, dict[str, Any]] = {}
+    reference_expiries: dict[str, asyncio.TimerHandle] = {}
+
+    def discard_reference(capture_id: str) -> None:
+        timer = reference_expiries.pop(capture_id, None)
+        if timer is not None:
+            timer.cancel()
+        references.pop(capture_id, None)
+
+    def ordered_two_replies(reference: dict[str, Any]) -> tuple[int, ...]:
+        ids = tuple(dict.fromkeys(chunk["replyId"] for chunk in reference["chunks"]))
+        return ids if reference["frames"] > 0 and len(ids) == 2 and ids[0] < ids[1] else ()
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
     @app.get("/health")
@@ -379,15 +392,15 @@ def build_app(*, allow_scripted_reference: bool = False, scripted_render_smoke: 
         reference = references.get(capture_id)
         if reference is None:
             raise HTTPException(404, "No active reply reference")
-        ids = tuple(dict.fromkeys(chunk["replyId"] for chunk in reference["chunks"]))
-        if (reference["complete"] or reference["frames"] <= 0 or len(ids) != 2
-                or ids[0] != cancelled_reply_id or ids[1] <= ids[0]):
+        ids = ordered_two_replies(reference)
+        if reference["complete"] or not ids or ids[0] != cancelled_reply_id:
             raise HTTPException(409, "Reply reference does not contain the exact two replies")
         # The browser has already stopped recording. Any source frames heard
         # by then were appended before being sent. Seal and consume at once;
         # no dependence on a slow or cancelled provider/socket shutdown.
         reference["complete"] = True
-        return references.pop(capture_id)
+        discard_reference(capture_id)
+        return {key: value for key, value in reference.items() if key != "closed"}
 
     @app.get("/harness/state")
     async def state() -> dict[str, Any]:
@@ -447,7 +460,7 @@ def build_app(*, allow_scripted_reference: bool = False, scripted_render_smoke: 
                 await websocket.close(code=1008, reason="invalid reply reference request")
                 return
             reference = {"captureId": capture_id, "path": playback, "sampleRate": 24000,
-                         "frames": 0, "chunks": [], "complete": False}
+                         "frames": 0, "chunks": [], "complete": False, "closed": False}
             references[capture_id] = reference
         native_peer = None
         pipeline_socket = websocket
@@ -497,11 +510,19 @@ def build_app(*, allow_scripted_reference: bool = False, scripted_render_smoke: 
                     probe.cancel()
                     await asyncio.gather(probe, return_exceptions=True)
         finally:
+            if reference is not None and references.get(capture_id) is reference:
+                # The HTTP witness request can race socket teardown. Freeze
+                # the frames already captured; never admit later source audio.
+                # Incomplete/ambiguous captures cannot be acceptance evidence.
+                reference["closed"] = True
+                if ordered_two_replies(reference):
+                    reference_expiries[capture_id] = asyncio.get_running_loop().call_later(
+                        CLOSED_REFERENCE_GRACE_SECONDS, discard_reference, capture_id,
+                    )
+                else:
+                    discard_reference(capture_id)
             if native_peer is not None:
                 await native_peer.close()
-            # A closed session cannot retroactively supply a render reference.
-            if reference is not None and references.get(capture_id) is reference:
-                references.pop(capture_id)
 
     return app
 
