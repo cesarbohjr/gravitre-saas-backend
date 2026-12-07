@@ -92,6 +92,24 @@ describe("desktop session refresh", () => {
   })
 })
 
+describe("intentional 403 from Core", () => {
+  it("is a refusal, not an expired session: no refresh, no sign-out, Core's reason kept", async () => {
+    const store = memoryStore({ ...base })
+    const denied = "Your role doesn't allow this (approve actions). Ask an admin to change it in Trust & Safety > Role permissions."
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json({ detail: denied }, 403))
+    vi.stubGlobal("fetch", fetchMock)
+    const err = await createApi(store).approve("apr_1").catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).not.toBeInstanceOf(SignedOutError)
+    expect(err.status).toBe(403)
+    expect(err.message).toBe(denied)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(store.get()).not.toBeNull()
+    expect(approvalFailure(err)).toEqual({ tone: "error", text: denied })
+    vi.unstubAllGlobals()
+  })
+})
+
 describe("approval pinned to its workspace", () => {
   it("sends the workspace the decision was made in, not the current one", async () => {
     const store = memoryStore({ ...base, orgId: "org_b" })

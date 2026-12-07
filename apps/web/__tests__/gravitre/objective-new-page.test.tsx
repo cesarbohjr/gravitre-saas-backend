@@ -180,4 +180,29 @@ describe("new objective page", () => {
     expect(text()).toContain("Check again before saving")
     expect(button(/Save as draft/).disabled).toBe(true)
   })
+  it("a role 403 on preview shows Core's reason and no brief", async () => {
+    const denied = "Your role doesn't allow this (plan objectives). Ask an admin to change it in Trust & Safety > Role permissions."
+    api.preview.mockRejectedValue(new Error(denied))
+    render()
+    type(container.querySelector("textarea")!, "Book more meetings")
+    await submitPreview()
+    expect(text()).toContain(denied)
+    expect(text()).not.toContain("Read as")
+    expect(button(/Save/)).toBeUndefined()
+  })
+
+  it("a role 403 on save keeps the preview, saves nothing and does not navigate", async () => {
+    const denied = "Admin role required"
+    api.preview.mockResolvedValue(brief())
+    api.create.mockRejectedValue(new Error(denied))
+    render()
+    type(container.querySelector("textarea")!, "Book more meetings")
+    await submitPreview()
+    await act(async () => button(/Save as draft/).click())
+    expect(text()).toContain(denied)
+    expect(api.push).not.toHaveBeenCalled()
+    expect(text()).toContain("Read as Meetings booked")
+    // The person can try again once their role changes; the button is not stuck.
+    expect(button(/Save as draft/).disabled).toBe(false)
+  })
 })

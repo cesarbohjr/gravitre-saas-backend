@@ -127,3 +127,18 @@ it("does not present someone else's earlier decision as this user's success", as
     expect(state.mutate).toHaveBeenCalled()
   } finally { act(() => root.unmount()); host.remove() }
 })
+
+it("a role 403 from Core is shown as Core wrote it, never as a decision", async () => {
+  const denied = "Your role doesn't allow this (approve actions). Ask an admin to change it in Trust & Safety > Role permissions."
+  state.approve.mockImplementationOnce(async () => {
+    throw new Error(denied)
+  })
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<ApprovalsPage />))
+    await act(async () => press("a"))
+    expect(toastSpy.success).not.toHaveBeenCalled()
+    expect(toastSpy.message).not.toHaveBeenCalled()
+    expect(toastSpy.error).toHaveBeenCalledWith(denied)
+  } finally { act(() => root.unmount()); host.remove() }
+})
