@@ -485,3 +485,29 @@ async def test_new_generation_without_a_queued_mark_cannot_adopt_stale_audio() -
     session.begin_reply()
     queued = OutputAudioRawFrame(audio=b"\x00\x01" * 160, sample_rate=16000, num_channels=1)
     assert await serializer.serialize(queued) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strict", [False, True])
+async def test_provider_late_audio_cannot_reopen_an_older_output_generation(strict) -> None:
+    session = VoicePipelineSession()
+    stamper, out = await _stamper(session)
+    stamper._strict_generation = strict
+    serializer = GravitreJsonAudioSerializer(session=session)
+    serializer._strict_generation = strict
+    old = session.begin_reply()
+    session.bind_audio_context("old", old)
+    await stamper.process_frame(_start(old), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("old"), FrameDirection.DOWNSTREAM)
+    new = session.begin_reply()
+    session.bind_audio_context("new", new)
+    await stamper.process_frame(_start(new), FrameDirection.DOWNSTREAM)
+    # Opening a future reply or seeing its empty PCM must not truncate
+    # the previous tail before the new reply's first real audio.
+    await stamper.process_frame(TTSAudioRawFrame(b"", 16000, 1, context_id="new"), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("old"), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("new"), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("old"), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("new"), FrameDirection.DOWNSTREAM)
+    assert await _transport(serializer, out) == [old, old, new, new]
+    assert stamper.dropped_frames == 1

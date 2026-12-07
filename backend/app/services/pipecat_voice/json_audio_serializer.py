@@ -87,6 +87,9 @@ class ReplyAudioStampProcessor(FrameProcessor):
         self._generation_reply_id: int | None = None
         # Reply id of the last mark queued to the transport (None: re-mark).
         self._marked_reply_id: int | None = None
+        # A queued generation cannot go backwards even if the older provider
+        # context was not explicitly cancelled (e.g. a late normal reply tail).
+        self._highest_output_reply_id = -1
         self.dropped_frames = 0
 
     def _current_generation(self) -> int:
@@ -144,16 +147,20 @@ class ReplyAudioStampProcessor(FrameProcessor):
             return
         if isinstance(frame, OutputAudioRawFrame):
             reply_id = self._reply_for(frame)
-            if reply_id is None or self._suppressed(reply_id):
+            if not frame.audio:
+                return
+            if (reply_id is None or reply_id < self._highest_output_reply_id
+                    or self._suppressed(reply_id)):
                 self.dropped_frames += 1
                 if self.dropped_frames == 1 or self.dropped_frames % 50 == 0:
                     logger.info(
-                        "pipecat_cancelled_reply_audio_dropped reply_id=%s dropped=%s",
+                        "pipecat_stale_reply_audio_dropped reply_id=%s dropped=%s",
                         reply_id,
                         self.dropped_frames,
                     )
                 return
-            if self._strict_generation and reply_id == self._session.reply_id and frame.audio:
+            self._highest_output_reply_id = reply_id
+            if self._strict_generation and reply_id == self._session.reply_id:
                 self._session.recovery_pcm_seen = True
             setattr(frame, REPLY_ID_ATTR, reply_id)
             if reply_id != self._marked_reply_id:
