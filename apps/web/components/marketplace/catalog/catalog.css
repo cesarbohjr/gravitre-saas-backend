@@ -16,7 +16,7 @@
   color: var(--mp-ink);
 }
 .dark .mp {
-  --mp-green: #0b8a5c;
+  --mp-green: #087a51; /* fills under white text: 5.37:1 */
   --mp-card: #171917;
   --mp-border: #2a2c29;
   --mp-rule: #232522;
@@ -102,6 +102,9 @@
 .mp-chip.kind { background: #141513; color: #ffffff; }
 .dark .mp-chip.kind { background: #ededE8; color: #141513; }
 .mp-chip.dept { background: var(--mp-card); border: 1px solid var(--mp-border); }
+.mp-chip.dept { color: var(--mp-dept, var(--mp-ink)); }
+/* Department hues are light-mode inks; on dark cards keep the hue, lift the lightness (WCAG 1.4.3). */
+.dark .mp .mp-chip.dept { color: color-mix(in srgb, var(--mp-dept, var(--mp-ink)) 45%, #ffffff); }
 .mp-chip.meta { font-weight: 400; background: var(--mp-chip); color: var(--mp-muted); }
 
 .mp-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; background: var(--mp-foot); border-top: 1px solid var(--mp-rule); position: relative; z-index: 1; }
