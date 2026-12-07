@@ -402,3 +402,34 @@ export function librarySuggestions(plays: PlayListItem[], recommended: TopRecomm
   }
   return out
 }
+
+/**
+ * The set-up state every row in a group shares, said once in the group's header so rows only
+ * show what differs. Null when the rows differ or a Play is outside the catalog.
+ */
+export function sharedSetup(items: TopRecommendation[]): string | null {
+  if (items.length < 2 || items.some((r) => !r.inCatalog)) return null
+  const key = (r: TopRecommendation) => `${CONNECTED_LABEL(r.connected)}|${r.installed}|${r.canAct}`
+  const first = key(items[0])
+  if (items.some((r) => key(r) !== first)) return null
+  const r = items[0]
+  const parts = [CONNECTED_LABEL(r.connected), r.installed === "yes" ? (r.canAct === "yes" ? "all can act" : `all installed, ${CAN_ACT_LABEL[r.canAct].toLowerCase()}`) : r.installed === "paused" ? "set-up paused" : "none installed"]
+  return parts.join(" · ").replace(/^Connected/, "All connected")
+}
+
+/** How this Play relates to a goal, as a short tag: the goal's words stay in its group header. */
+export function relevanceOf(r: TopRecommendation): { goalId: string; statement: string; label: string } | null {
+  const goals = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
+  const home = goals.find((g) => g.movesPrimary) ?? goals[0]
+  if (!home) return null
+  return { goalId: home.goalId, statement: home.statement.trim().replace(/[.!?。]+$/u, ""), label: home.movesPrimary ? "Moves the main number" : "Supports" }
+}
+
+/** The strongest evidence behind a Nexus recommendation, as the row shows it. */
+export function strengthLabel(r: TopRecommendation): { strength: EvidenceStrength; label: string } | null {
+  const ev = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "evidence" }> => x.kind === "evidence")
+  if (!ev.length) return null
+  const best = ev.find((e) => e.strength === "confirmed") ?? ev.find((e) => e.strength === "candidate") ?? ev[0]
+  const strength = best.strength ?? "unknown"
+  return { strength, label: strength === "confirmed" ? "Confirmed match" : strength === "candidate" ? "Possible match" : "Strength not reported" }
+}

@@ -82,6 +82,19 @@ describe("Plays → Top recommendations", () => {
     expect(group.querySelectorAll(".tr-row")).toHaveLength(6)
   })
 
+  it("says a set-up state every row shares once, and the featured card doesn't repeat itself", async () => {
+    const copy = (key: string, name: string): PlayListItem => ({ ...sla, play: { ...sla.play, key, name }, readiness: { ...sla.readiness, play_key: key } })
+    const plan = ["sla-rescue", "a", "b", "c"].map((k) => ({ playKey: k, name: k, why: "", status: "ready", movesPrimary: true }))
+    swr.data = { goals: [{ goalId: "g1", statement: "Grow", plan }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
+    await render([sla, copy("a", "A"), copy("b", "B"), copy("c", "C")])
+    const group = host.querySelector('.tr-group[data-kind="goal"]')!
+    expect(group.querySelector(".tr-shared")?.textContent).toBe("All connected · none installed")
+    expect(group.querySelectorAll(".tr-ready")).toHaveLength(0)
+    const feature = host.querySelector(".tr-feature")!
+    expect(feature.querySelectorAll(".tr-track").length).toBeLessThanOrEqual(1)
+    expect(feature.querySelector("details")).toBeNull()
+  })
+
   it("labels library picks as general, never as Nexus intelligence", async () => {
     swr.data = { goals: [{ goalId: "g1", statement: "Grow", plan: [{ playKey: "other", name: "Other", why: "", status: "ready", movesPrimary: true }] }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
     await render([sla])

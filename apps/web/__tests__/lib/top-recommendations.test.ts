@@ -14,6 +14,10 @@ import {
   roleLine,
   nextStepOf,
   reasonLine,
+  relevanceOf,
+  sharedSetup,
+  strengthLabel,
+  type TopRecommendation,
 } from "@/lib/plays/top-recommendations"
 
 function play(key: string, opts: { groups?: Array<{ status: string; vendors: string[] }>; mode?: string; status?: string; deps?: string } = {}): PlayListItem {
@@ -194,5 +198,42 @@ describe("names", () => {
     const { readableName } = await import("@/lib/plays/top-recommendations")
     expect(readableName("renewal-save")).toBe("Renewal save")
     expect(readableName("SLA Rescue")).toBe("SLA Rescue")
+  })
+})
+
+describe("group headers, relevance and evidence strength", () => {
+  const rec = (over: Partial<TopRecommendation> = {}): TopRecommendation => ({
+    playKey: "p",
+    name: "P",
+    summary: null,
+    reasons: [],
+    basis: "goal",
+    inCatalog: true,
+    connected: { state: "yes" },
+    installed: "no",
+    canAct: "no",
+    next: { label: "Install", href: "/plays" },
+    ...over,
+  })
+  it("says a shared set-up state once, and only when every row shares it", () => {
+    expect(sharedSetup([rec(), rec({ playKey: "q" })])).toMatch(/^All connected · none installed$/)
+    expect(sharedSetup([rec(), rec({ installed: "yes", canAct: "yes" })])).toBeNull()
+    expect(sharedSetup([rec()])).toBeNull()
+    expect(sharedSetup([rec(), rec({ inCatalog: false })])).toBeNull()
+  })
+  it("keeps goal relevance apart from evidence strength", () => {
+    const r = rec({
+      reasons: [
+        { kind: "goal", goalId: "g1", statement: "Cut SLA breaches.", movesPrimary: false, why: null },
+        { kind: "goal", goalId: "g2", statement: "Grow meetings", movesPrimary: true, why: null },
+        { kind: "evidence", id: "e1", title: "t", description: "d", verified: false, strength: "candidate" },
+        { kind: "evidence", id: "e2", title: "t", description: "d", verified: true, strength: "confirmed" },
+      ],
+    })
+    expect(relevanceOf(r)).toEqual({ goalId: "g2", statement: "Grow meetings", label: "Moves the main number" })
+    expect(strengthLabel(r)).toEqual({ strength: "confirmed", label: "Confirmed match" })
+    expect(relevanceOf(rec())).toBeNull()
+    expect(strengthLabel(rec())).toBeNull()
+    expect(strengthLabel(rec({ reasons: [{ kind: "evidence", id: "e", title: "t", description: "d", verified: false }] }))?.label).toBe("Strength not reported")
   })
 })
