@@ -21,6 +21,8 @@
 
 export const PLAYBACK_PROGRESS_INTERVAL_MS = 500
 const MAX_TRACKED_REPLIES = 4
+// Normally a reply uses one span. Bound malformed or heavily interleaved legacy streams.
+const MAX_PENDING_SPANS_PER_REPLY = 128
 
 export type PlaybackProgressReason = "periodic" | "drained" | "interrupted" | "barge_in"
 
@@ -39,13 +41,19 @@ export type PlaybackProgressReport = {
  * audio ends it, but the reply keeps playing (and being reported) until its
  * queued audio has played out or it is interrupted; only then is it `final`.
  */
-type ReplyEntry = { startS: number; receivedS: number; receiving: boolean; final: boolean }
+type ReplyEntry = {
+  pending: Array<{ startS: number; endS: number }>
+  receivedS: number
+  playedConfirmedS: number
+  receiving: boolean
+  final: boolean
+}
 
 // Played time within this of received time counts as played out (frame rounding).
 const PLAYED_OUT_SLACK_S = 0.005
 
 export type PlaybackProgressTracker = {
-  /** PCM of `replyId` was queued to the player. Ignores frames with no reply id. */
+  /** Queue time includes unlabelled legacy PCM, but it cannot prove any reply played. */
   noteReceived: (replyId: unknown, samples: number, sampleRate: number) => void
   /**
    * Reports for every reply not yet finalised, given the player's played
@@ -62,17 +70,18 @@ export type PlaybackProgressTracker = {
 }
 
 function isReplyId(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 }
 
 export function createPlaybackProgressTracker(): PlaybackProgressTracker {
   let entries = new Map<number, ReplyEntry>()
   let timelineS = 0
+  let playedThroughS = 0
 
   const entryFor = (replyId: number): ReplyEntry => {
     let entry = entries.get(replyId)
     if (!entry) {
-      entry = { startS: timelineS, receivedS: 0, receiving: true, final: false }
+      entry = { pending: [], receivedS: 0, playedConfirmedS: 0, receiving: true, final: false }
       entries.set(replyId, entry)
       if (entries.size > MAX_TRACKED_REPLIES) {
         // Drop the oldest reply whose reporting is complete; an open one only
@@ -86,24 +95,46 @@ export function createPlaybackProgressTracker(): PlaybackProgressTracker {
 
   return {
     noteReceived(replyId, samples, sampleRate) {
-      if (!isReplyId(replyId) || samples <= 0) return
-      const seconds = samples / (sampleRate > 0 ? sampleRate : 16000)
+      if (!Number.isSafeInteger(samples) || samples <= 0) return
+      const seconds = samples / (Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 16000)
+      if (!Number.isFinite(seconds)) return
+      const startS = timelineS
+      timelineS += seconds
+      if (!isReplyId(replyId)) return
       if (!entries.has(replyId)) {
         // A newer reply's audio means older replies get no more audio. They
         // may still be playing, so they stay open until played out.
         for (const [otherId, other] of entries) if (otherId < replyId) other.receiving = false
       }
       const entry = entryFor(replyId)
+      if (entry.final) return
       entry.receivedS += seconds
-      timelineS += seconds
+      const last = entry.pending.at(-1)
+      if (last?.endS === startS) last.endS = timelineS
+      else if (entry.pending.length < MAX_PENDING_SPANS_PER_REPLY) {
+        entry.pending.push({ startS, endS: timelineS })
+      }
+      // At the bound, keep the PCM's place on the global timeline but
+      // deliberately leave its ownership unproved rather than filling a gap.
     },
     reports(playedSeconds, { reason, interrupted = false, ensureReplyId }) {
       if (isReplyId(ensureReplyId)) entryFor(ensureReplyId)
-      const played = Number.isFinite(playedSeconds) ? Math.max(0, playedSeconds) : 0
+      if (Number.isFinite(playedSeconds)) {
+        playedThroughS = Math.max(playedThroughS, Math.min(timelineS, playedSeconds))
+      }
       const out: PlaybackProgressReport[] = []
       for (const [replyId, entry] of [...entries.entries()].sort((a, b) => a[0] - b[0])) {
         if (entry.final) continue
-        const replyPlayed = Math.min(entry.receivedS, Math.max(0, played - entry.startS))
+        let done = 0
+        for (const span of entry.pending) {
+          if (playedThroughS < span.endS) break
+          entry.playedConfirmedS += span.endS - span.startS
+          done += 1
+        }
+        if (done) entry.pending.splice(0, done)
+        const next = entry.pending[0]
+        const partial = next ? Math.max(0, playedThroughS - next.startS) : 0
+        const replyPlayed = Math.min(entry.receivedS, entry.playedConfirmedS + partial)
         // Final: cut off, or no more audio coming and all of it played. This
         // report is then the reply's last, cumulative one.
         if (interrupted || (!entry.receiving && replyPlayed >= entry.receivedS - PLAYED_OUT_SLACK_S)) {
@@ -127,6 +158,7 @@ export function createPlaybackProgressTracker(): PlaybackProgressTracker {
       for (const [replyId, entry] of entries) if (entry.final) kept.set(replyId, entry)
       entries = kept
       timelineS = 0
+      playedThroughS = 0
     },
     hasOpenReplies() {
       for (const entry of entries.values()) if (!entry.final) return true

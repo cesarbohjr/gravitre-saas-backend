@@ -105,6 +105,54 @@ describe("playback progress tracker", () => {
     expect(t.reports(0.2, { reason: "periodic" }).map((r) => [r.reply_id, r.played_ms])).toEqual([[6, 200]])
   })
 
+  it("does not credit unlabelled legacy preroll to a later tagged reply", () => {
+    const t = createPlaybackProgressTracker()
+    t.noteReceived(undefined, 8000, 16000) // untagged 500 ms before the reply
+    t.noteReceived(5, 16000, 16000)
+    expect(t.reports(0.4, { reason: "periodic" })[0]).toMatchObject({
+      reply_id: 5, received_ms: 1000, played_ms: 0,
+    })
+    expect(t.reports(0.65, { reason: "barge_in", interrupted: true })[0]).toMatchObject({
+      reply_id: 5, received_ms: 1000, played_ms: 150, final: true,
+    })
+  })
+
+  it("credits delayed legacy audio only at its position in the rendered stream", () => {
+    const t = createPlaybackProgressTracker()
+    t.noteReceived(1, 8000, 16000)
+    t.noteReceived(2, 16000, 16000)
+    t.noteReceived(1, 8000, 16000) // delayed continuation follows reply 2's buffer
+    const reports = t.reports(1, { reason: "periodic" })
+    expect(reports.map((r) => [r.reply_id, r.played_ms, r.final])).toEqual([
+      [1, 500, false], [2, 500, false],
+    ])
+    const cut = t.reports(1.75, { reason: "barge_in", interrupted: true })
+    expect(cut.map((r) => [r.reply_id, r.played_ms, r.final])).toEqual([
+      [1, 750, true], [2, 1000, true],
+    ])
+  })
+
+  it("does not carry an out-of-budget render observation into later audio", () => {
+    const t = createPlaybackProgressTracker()
+    t.noteReceived(1, 8000, 16000)
+    expect(t.reports(4, { reason: "periodic" })[0].played_ms).toBe(500)
+    t.noteReceived(1, 8000, 16000)
+    expect(t.reports(0.5, { reason: "periodic" })[0].played_ms).toBe(500)
+  })
+
+  it("keeps accounting conservative when an interleaved legacy stream exceeds its span budget", () => {
+    const t = createPlaybackProgressTracker()
+    for (let i = 0; i < 160; i++) {
+      t.noteReceived(1, 160, 16000)
+      t.noteReceived(undefined, 160, 16000)
+    }
+    t.noteReceived(2, 1600, 16000)
+    const cut = t.reports(3.25, { reason: "barge_in", interrupted: true })
+    expect(cut.map((r) => [r.reply_id, r.received_ms, r.played_ms])).toEqual([
+      [1, 1600, 1280], [2, 100, 50],
+    ])
+  })
+
   it("encodes as the JSON message the server routes", () => {
     const t = createPlaybackProgressTracker()
     t.noteReceived(1, 1600, 16000)
