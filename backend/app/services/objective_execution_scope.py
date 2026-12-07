@@ -114,6 +114,79 @@ def objective_linked_records(
     return {"status": "available", "runs": result, "truncated": len(rows) > _LIMIT}
 
 
+def objective_verified_attribution(client: Any, *, org_id: str, links: dict[str, Any]) -> dict[str, Any]:
+    """Project numeric contributions only for receipt-attested runs and outcomes."""
+    from math import isfinite
+
+    empty = {"attributedToObjective": {}, "actionsAwaitingVerification": 0,
+             "attributionStatus": "unavailable"}
+    if links.get("status") != "available":
+        return empty
+    runs = links.get("runs") or []
+    awaiting: set[str] = set()
+    accepted: dict[str, str] = {}
+    proof_ids: set[str] = set()
+    ambiguous: set[str] = set()
+    incomplete = bool(links.get("truncated")) or not runs
+    for run in runs:
+        run_id = _id(run.get("runId"))
+        if not run_id:
+            incomplete = True
+            continue
+        if run.get("status") == "verifying":
+            awaiting.add(run_id)
+        proof = run.get("verifiedOutcomes")
+        if not isinstance(proof, list) or not proof:
+            incomplete = True
+            continue
+        for outcome in proof:
+            outcome_id = _id(outcome.get("outcomeId"))
+            result = outcome.get("result")
+            if not outcome_id or result not in {"success", "failure"}:
+                incomplete = True
+                continue
+            proof_ids.add(outcome_id)
+            if result == "success":
+                if outcome_id in accepted and accepted[outcome_id] != run_id:
+                    ambiguous.add(outcome_id)
+                accepted[outcome_id] = run_id
+    for outcome_id in ambiguous:
+        accepted.pop(outcome_id, None)
+    incomplete |= bool(ambiguous)
+    totals: dict[str, float] = {}
+    matched: set[str] = set()
+    ids = sorted(accepted)
+    try:
+        for index in range(0, len(ids), _LIMIT):
+            batch = ids[index:index + _LIMIT]
+            rows = _rows(client.table("intelligence_outcome_events")
+                         .select("id,org_id,workflow_run_id,metric_key:metadata->>metric_key,delta:metadata->delta_value")
+                         .eq("org_id", org_id).eq("core_measurement_attested", True)
+                         .in_("id", batch).limit(_LIMIT))
+            for row in rows:
+                outcome_id = _id(row.get("id"))
+                if (outcome_id not in batch or outcome_id in matched or row.get("org_id") != org_id
+                        or _id(row.get("workflow_run_id")) != accepted.get(outcome_id)):
+                    continue
+                value = row.get("delta")
+                metric = row.get("metric_key")
+                if not isinstance(value, (int, float)) or isinstance(value, bool) or not isinstance(metric, str) or not metric:
+                    continue
+                amount = float(value)
+                total = totals.get(metric, 0.0) + amount
+                if not isfinite(total):
+                    continue
+                matched.add(outcome_id)
+                totals[metric] = total
+    except Exception:
+        # A failed event fetch is not a measured zero or a partial sum.
+        return {**empty, "actionsAwaitingVerification": len(awaiting)}
+    incomplete |= len(matched) != len(accepted)
+    status = "unavailable" if not proof_ids else "partial" if incomplete else "available"
+    return {"attributedToObjective": totals, "actionsAwaitingVerification": len(awaiting),
+            "attributionStatus": status}
+
+
 class ObjectiveClaimConflict(ValueError):
     """An existing or unavailable claim cannot grant dispatch permission."""
 

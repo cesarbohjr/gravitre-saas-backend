@@ -1232,8 +1232,6 @@ def objective_progress(
     client: Any, org_id: str, objective_id: str, *, goal: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Verified progress on the objective's canonical metrics, plus what this objective's Plays verified."""
-    from app.plays.impact import counts_in_total
-    from app.plays.outcomes import list_play_business_results
     from app.services.business_metrics_service import compute_business_metrics
 
     goal = goal if goal is not None else load_objective(client, org_id, objective_id)
@@ -1243,18 +1241,6 @@ def objective_progress(
     period = (contract.get("target") or {}).get("period") or "month"
     keys = list(contract.get("successMetrics") or [contract.get("metricKey")])
     metrics = compute_business_metrics(client, org_id, range_key=PERIOD_RANGE.get(period, "30d"), metric_keys=keys)["metrics"]
-    attributed: dict[str, float] = {}
-    pending = 0
-    for row in list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000):
-        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-        if str(meta.get("objective_id") or "") != objective_id:
-            continue
-        state = str(meta.get("verification_state") or "")
-        if state == "ACTIONED":
-            pending += 1
-        elif state == "VERIFIED SUCCESS" and counts_in_total(meta) and isinstance(meta.get("delta_value"), (int, float)):
-            key = str(meta.get("metric_key") or "")
-            attributed[key] = attributed.get(key, 0.0) + float(meta["delta_value"])
     primary = next((m for m in metrics if m["metricKey"] == contract.get("metricKey")), None) or {}
     target = (contract.get("target") or {}).get("value")
     value = primary.get("value")
@@ -1271,8 +1257,6 @@ def objective_progress(
         if isinstance(target, (int, float)) and isinstance(value, (int, float))
         else None,
         "metrics": metrics,
-        "attributedToObjective": attributed,
-        "actionsAwaitingVerification": pending,
         "plan": (goal.get("plan") or {}).get("proposed_steps") or [],
         "planHistory": goal.get("planHistory") or [],
         "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero.",

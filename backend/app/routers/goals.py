@@ -645,7 +645,9 @@ def get_objective_progress(
     environment_name: Annotated[str, Depends(get_environment_context)],
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import load_objective, objective_progress
-    from app.services.objective_execution_scope import active_environment_id, objective_environment_id, objective_linked_records
+    from app.services.objective_execution_scope import (
+        active_environment_id, objective_environment_id, objective_linked_records, objective_verified_attribution,
+    )
 
     client = shared_service_client(settings, create_client)
     org = _objective_org(org_id)
@@ -664,9 +666,10 @@ def get_objective_progress(
         # An unavailable evidence reader must not make existing progress
         # unavailable or convert missing proof into a negative outcome.
         linked = {"status": "unavailable", "runs": [], "truncated": False}
+    attribution = objective_verified_attribution(client, org_id=org, links=linked)
     if active_environment_id(client, org, environment_name) != environment_id:
         raise HTTPException(status_code=404, detail="Objective not found")
-    return {**progress, "linkedRecords": linked}
+    return {**progress, **attribution, "linkedRecords": linked}
 
 
 @router.post("/objectives/{objective_id}/replan")
