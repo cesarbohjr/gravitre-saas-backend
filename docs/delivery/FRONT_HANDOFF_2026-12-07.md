@@ -392,3 +392,68 @@ No repair is needed, and none was duplicated.
 | `apps/web/lib/e2e-shot-fixtures.ts` | c60ec9e12636c19d | e9af8d3bccdf |
 | `apps/web/components/gravitre/top-bar.tsx` | 27dd305991eb5a37 | 58ae6e457a1d |
 
+
+---
+
+## Addendum G: objective-to-solution journey, CR-3 single contract, Next 16.4.5 integrated (head `6d7bc4acd`)
+
+**Commits on `claude/pensive-edison-wq49yx`, all pushed:**
+- `82c2e2ae4`: **Next.js 16.4.5**, a `cherry-pick -x` of Algo's `dc9ba2f77`.
+  - It is the same dependency change, not a second one: `next`, `@next/bundle-analyzer` and `eslint-config-next` at 16.4.5, with the web and both root lockfiles.
+  - Installed with `pnpm install --frozen-lockfile`; the lockfile was not regenerated.
+- `4d55bdafe`: **objective-to-solution journey.** On `/objectives/new`:
+  - **Clarify** (`needs_metric`): the person picks the number from Core's own metric catalog. Nothing is guessed, and nothing is saved.
+  - **What Gravitre will measure**: watched metrics, evidence so far, the source system, and a note that web research never counts.
+  - **How Gravitre would do it**: Core's Plays, ranked, each with what it does, the metrics it moves, connections, provider choices (including alternatives that are not connected), approvals, the measurement window, and install state with a set-up link.
+  - **Before anything runs**: mirrors Core's `execution_requests` rule: a step starts only if it is installed and in an acting mode. Each step is grouped as would start, needs setting up, observing only, or blocked.
+  - **Truth fix:** Core's step status `ready` now reads "Connections ready", not "Ready to run". It only means capabilities are connected; install state is shown separately.
+  - **Metric wording:** canonical labels and abbreviations (SLA, MTTA); snake_case keys inside Core's reasons are rendered as words.
+- `6d7bc4acd`: **CR-3 single contract**, and the **CR-7 replay display**.
+  - Front reads the `activity` block of `GET /objectives/{id}/progress` and no longer calls the three routes Core never served.
+  - A missing or partial block falls back to the Activity and Approvals links. It is never shown as empty.
+  - `replayed: true` on execute reads "Your earlier attempt already started these steps. Nothing new was started."
+
+**For Codex, via Algo:** `docs/delivery/contracts/CR3_OBJECTIVE_ACTIVITY.md` has the proposed CR-3, CR-7 and CR-1 shapes.
+- The Core change CR-3 needs: `run_play` must write `objective_id` into play run metadata, and `objective_progress` must return `activity`.
+- CR-1: a preview endpoint and an idempotent promote endpoint, per `goal_id`.
+- No Core, authorization, Nexus or Voice code was touched.
+
+**MSP Service Desk browser journey** (the unfamiliar objective):
+- The fixtures were generated from Core's real `plan_objective` (MemoryStore, Freshservice connected; `apps/web/lib/e2e-shot-msp-service-desk.json`).
+- Driven in Chromium at 1440 and 390 px:
+  1. A vague statement, then clarify, choosing SLA compliance, then the plan.
+  2. The MSP statement with target 95%: 8 Plays. 6 have connections ready and are not installed; 2 are blocked on Okta. The preview says "Nothing in this plan can start yet".
+  3. The top Play opened with the keyboard.
+  4. Save, landing on `/objectives/obj_msp_sla`. The page shows "Not yet verified", with the reason "Needs verified tickets resolved within SLA and tickets resolved", Remaining Unknown, and the activity fallback.
+- axe: 0 violations at every stage at both widths. Console errors: none from the app.
+- The Next dev "1 Issue" badge is the existing theme `<script>` warning, which affects the whole app in dev. Vercel's debug scripts are blocked by CSP in dev.
+
+**Checks at `6d7bc4acd`:**
+- `tsc` passes.
+- Vitest: 336 files, 2104 tests pass.
+- ESLint passes on the changed files.
+- `next build` on 16.4.5 passes (427 pages).
+- `pnpm audit --prod`: Next advisories 0. Other advisories: 19, none in `next`: browserslist, follow-redirects, js-yaml, nanoid, postcss, sharp, source-map-js, zod, @babel/core, @ai-sdk/provider-utils and baseline-browser-mapping. That is more than the 12 counted at `818419efc`, probably because the advisory database has been updated since. No dependency was changed for them; that needs separate triage by Algo.
+- **Deployment implication:** unchanged from F. The web lockfile changed, so the deploy needs a Vercel rebuild. No Preview or production deploy has been triggered.
+
+**NOT RUN:** hosted gravitre.app acceptance, Plays production acceptance, signed desktop packaging, the updater, and device installs.
+
+| File | sha256 | blob |
+| --- | --- | --- |
+| `apps/web/lib/objectives/objective-solution.ts` | e02f573b24620fdc | 9139497b6830 |
+| `apps/web/components/objectives/objective-solution.tsx` | f93c0a232bab574b | 0e0b372d5653 |
+| `apps/web/components/objectives/objective-clarify.tsx` | a7030d09bcb4d1c0 | d3f1bd086c24 |
+| `apps/web/lib/objectives/objective-activity.ts` | 7f212e29057f2371 | 2d9b33a1c530 |
+| `apps/web/components/objectives/objective-activity-section.tsx` | 75a90be4f4d3830d | 2549d0997175 |
+| `apps/web/components/objectives/objective-plan-actions.tsx` | f6e90cf557bec2c9 | 61df2f5d184a |
+| `apps/web/lib/dashboard/business-kpis.ts` | 49abcf95dd6b3526 | d2584a4f690f |
+| `apps/web/lib/api.ts` | 7b3c11a6643cbac6 | 1072be9d9ef0 |
+| `apps/web/app/(app)/objectives/new/page.tsx` | 4d5bfc18a8d8cd4b | 6795a4415596 |
+| `apps/web/app/(app)/objectives/[objectiveId]/page.tsx` | 68d0342b95996da5 | c3779c876d72 |
+| `apps/web/app/e2e/shots/layout.tsx` | 1d63b43e8f29e4a9 | cfdac2c6ab0e |
+| `apps/web/lib/e2e-shot-fixtures.ts` | bbdfc2f6aa16e0f3 | 656889abbd30 |
+| `apps/web/lib/e2e-shot-msp-service-desk.json` | a02c208e9a873b92 | 6df916fa16bd |
+| `docs/delivery/contracts/CR3_OBJECTIVE_ACTIVITY.md` | 84213640349a9c06 | caaf511511a9 |
+| `apps/web/pnpm-lock.yaml` | 12fcf3bb87e1381c | 0ffd525a47b6 |
+| `pnpm-lock.yaml` | 9455be86e33945df | 391dba941004 |
+
