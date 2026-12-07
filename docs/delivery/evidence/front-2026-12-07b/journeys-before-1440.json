@@ -1,0 +1,167 @@
+{
+  "connector-detail/con_hubspot": {
+    "file": "../shots/journeys2/connector-detail_con_hubspot-1440.png",
+    "h1": [
+      "HubSpot"
+    ],
+    "errors": [
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "count": 1,
+        "sample": [
+          ".green ::   Element has insufficient color contrast of 4.37 (foreground color: #ffffff, background color: #0b8a5c, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+        ]
+      }
+    ]
+  },
+  "billing-states": {
+    "file": "../shots/journeys2/billing-states-1440.png",
+    "h1": [
+      "Billing and plan"
+    ],
+    "errors": [
+      "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).",
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": []
+  },
+  "settings": {
+    "file": "../shots/journeys2/settings-1440.png",
+    "h1": [
+      "General"
+    ],
+    "errors": [
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": [
+      {
+        "id": "label",
+        "impact": "critical",
+        "help": "Form elements must have labels",
+        "count": 1,
+        "sample": [
+          "#organization-logo-file ::   Element does not have an implicit (wrapped) <label>"
+        ]
+      }
+    ]
+  },
+  "settings-roles": {
+    "file": "../shots/journeys2/settings-roles-1440.png",
+    "h1": [
+      "Role permissions"
+    ],
+    "errors": [
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": []
+  },
+  "settings-security": {
+    "file": "../shots/journeys2/settings-security-1440.png",
+    "h1": [
+      "Security"
+    ],
+    "errors": [
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": []
+  },
+  "settings-environments": {
+    "file": "../shots/journeys2/settings-environments-1440.png",
+    "h1": [
+      "Environments"
+    ],
+    "errors": [
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": []
+  },
+  "settings-audit": {
+    "file": "../shots/journeys2/settings-audit-1440.png",
+    "h1": [
+      "Audit trail"
+    ],
+    "errors": [
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "help": "Elements must have their visible text as part of their accessible name",
+        "count": 6,
+        "sample": [
+          ".ts-row.ts-click[aria-label=\"Show details for Approve\"]:nth-child(2) ::   Text inside the element is not included in the accessible name",
+          "div[aria-label=\"Show details for Execute\"] ::   Text inside the element is not included in the accessible name",
+          "div[aria-label=\"Show details for Reject\"] ::   Text inside the element is not included in the accessible name"
+        ]
+      }
+    ]
+  },
+  "marketplace": {
+    "file": "../shots/journeys2/marketplace-1440.png",
+    "h1": [
+      "Marketplace"
+    ],
+    "errors": [
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "count": 2,
+        "sample": [
+          ".mp-tab[role=\"tab\"][type=\"button\"]:nth-child(1) ::   Element has insufficient color contrast of 4.37 (foreground color: #ffffff, background color: #0b8a5c, font size: 11.3pt (15px), font weight: normal). Expected contrast ratio of 4.5:1",
+          ".mp-featured-body > .primary.mp-btn ::   Element has insufficient color contrast of 4.37 (foreground color: #ffffff, background color: #0b8a5c, font size: 10.5pt (14px), font weight: normal). Expected contrast ratio of 4.5:1"
+        ]
+      }
+    ]
+  },
+  "voice-states": {
+    "file": "../shots/journeys2/voice-states-1440.png",
+    "h1": [
+      "Voice UI — design review"
+    ],
+    "errors": [
+      "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).",
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "count": 1,
+        "sample": [
+          ".text-\\[\\#16a374\\] ::   Element has insufficient color contrast of 3.21 (foreground color: #16a374, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+        ]
+      }
+    ]
+  },
+  "notifications": {
+    "file": "../shots/journeys2/notifications-1440.png",
+    "h1": [
+      "Notifications"
+    ],
+    "errors": [
+      "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https://www.google-ana",
+      "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://cdn.plaid.com https://www.googletagmanager.com https:/"
+    ],
+    "axe": []
+  }
+}

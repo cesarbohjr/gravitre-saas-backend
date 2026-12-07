@@ -301,6 +301,8 @@ export function OrganizationSettings({
                   ref={fileInput}
                   id="organization-logo-file"
                   type="file"
+                  aria-label="Upload workspace logo"
+                  tabIndex={-1}
                   accept="image/png,image/svg+xml,image/*"
                   className="sr-only"
                   disabled={disabled}
