@@ -457,3 +457,57 @@ No repair is needed, and none was duplicated.
 | `apps/web/pnpm-lock.yaml` | 12fcf3bb87e1381c | 0ffd525a47b6 |
 | `pnpm-lock.yaml` | 9455be86e33945df | 391dba941004 |
 
+
+## Addendum H: Goals own objectives, Top recommendations, dark green integrated, desktop links (head `c260481a9`)
+
+**Commits on `claude/pensive-edison-wq49yx`, oldest first:**
+
+| SHA | What |
+| --- | --- |
+| `01a262623` | Goals own objectives: `/goals/new` creates them, `/goals/[id]` shows objective progress when `category == "objective"`, and `/objectives/*` redirect there. Plays gets tabs: Top recommendations, My plays, and Explore the library. |
+| `e02ea2eac` | Top recommendations show their basis: goal plan, Nexus evidence, both, or library. One featured Play, then groups per goal; evidence strength, impact and measurement lines; details behind a disclosure. |
+| `5dbee640b` | The approved dark-mode green correction, integrated from `front/dark-green-aa` (`2468d7c43`): kit fill and text roles. No new colour values; light mode unchanged. |
+| `c260481a9` | Desktop: `gravitre://open` links, a switch confirmation for links to other workspaces, OS notification targets, workspace-tagged notices, and the missing-approval safety state. |
+
+**Core and Nexus dependencies (asks, no new routes used):**
+- **Top recommendations** reads only existing contracts:
+  - objective progress (`plan[]`, `metricKey`, `target`, `period`, `current`);
+  - `GET /api/intelligence/overview/evidence-recommendations` (`finding.evidence_strength`, `finding.record_count`, `sources`, `business_impact`, `causal_claim`, `approval_required`);
+  - `/api/plays` readiness and installation.
+- **Ask, Nexus:** add a vendor label to each `sources[]` entry. `connector_id` is a connection id, so the Front shows only "in N connected systems".
+- **Ask, Nexus:** a confidence or evidence-strength field on plan steps would let goal-plan rows show certainty. Today only evidence rows can.
+- **CR-1:** goal promotion is still waiting for Codex's agreed contract. The Front does not create or promote goals beyond the existing objective create call.
+- **CR-3 and CR-7:** unchanged since G.
+
+**Rendered checks** (local dev against fixtures; Chromium; axe WCAG 2.2 AA):
+- **Plays, Top recommendations:** 0 violations at 1440 light, 390 light and 1440 dark.
+- **Dark sweep after the green integration:** 0 violations on home, goals, plays, marketplace, connectors, agents, approvals and assignments.
+- **MSP journey** (Goal, then clarify, plan and save): 0 violations at all 4 stages at 1440 and 390. Save navigates to `/goals/obj_msp_sla`; the harness then redirects to login because it has no Supabase session, which is expected.
+- **Console:** only the existing dev-only Vercel script CSP blocks.
+
+**Automated checks at `c260481a9`:**
+- Web: `tsc` passes. Vitest: 339 files, 2131 tests pass. ESLint passes on the changed files. `next build` passes (428 pages, at `01a262623`).
+- Desktop: `tsc -b` and `vite build` pass. Vitest: 6 files, 26 tests pass.
+- No dependency changes in this addendum.
+
+**NOT RUN:**
+- Plays production acceptance (no `workflow_dispatch` or production secrets).
+- Authenticated gravitre.app UI.
+- Vercel and Railway deploy checks (nothing is merged).
+- Signed desktop packaging, the updater and device installs.
+- Native notification click on real macOS or Windows. The target is opened on window focus within 2 minutes; this needs a device check.
+
+| File | sha256 (first 16) |
+| --- | --- |
+| `apps/web/lib/plays/top-recommendations.ts` | 466dc43efbf7f3f8 |
+| `apps/web/components/plays/top-recommendations.tsx` | 0cd24e2ed195a626 |
+| `apps/web/components/plays/top-recommendations.css` | 2c772b49ecb74d8a |
+| `apps/web/lib/intelligence-evidence-api.ts` | 0e6b6fc443418cf1 |
+| `apps/web/components/workspace/workspace.css` | cf89aaa5dd5a8e4b |
+| `apps/web/components/home/v3/home-v3.css` | dfcd90c7b19156b8 |
+| `apps/desktop/src/lib/links.ts` | df4308e994a81c22 |
+| `apps/desktop/src/store.tsx` | 0998b08b96200af0 |
+| `apps/desktop/src/views/Approvals.tsx` | 50604fd01def3851 |
+| `apps/desktop/src/Overlays.tsx` | 777580efc6b99fe9 |
+
+**Design review:** https://claude.ai/artifact/Wakix1wjUL1diRZeXD7QM6 opens on a scored comparison of A and B. The recommendation is A, Outcome ledger, with B's master-detail for My plays and Explore at 1280px and wider. The major visual redesign waits for the founder's decision.
