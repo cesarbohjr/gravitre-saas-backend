@@ -103,3 +103,38 @@ def test_authority_changes_during_read_withhold_binding(scenario, cut):
     with pytest.raises(binding.CapabilityBindingRequired):
         binding.bind_freshservice_ticket_input(scenario.client, object(), scope=SCOPE, selected=INPUT)
     assert len(scenario.readers) == 1
+
+
+@pytest.mark.parametrize("case", ["verified", "missing", "stale", "wrong_workspace", "viewer"])
+def test_objective_input_preview_has_no_dispatch_or_persistence(monkeypatch, scenario, case):
+    from fastapi import HTTPException
+    from app.routers import goals
+    from app.services import objective_capability_composer
+
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: scenario.client)
+    monkeypatch.setattr(objective_capability_composer, "load_objective", lambda *_: scenario.goal)
+    if case == "wrong_workspace":
+        scenario.goal["success_metrics"]["contract"]["environmentId"] = OTHER
+    role = "viewer" if case == "viewer" else "admin"
+    body = goals.ObjectiveInputPreviewRequest(
+        revisionId=OTHER if case == "stale" else REV, playKey=SCOPE.play_key,
+        action="freshservice.tickets.update_status", connectorId=CONN, ticketId=22,
+        targetStatus=None if case == "missing" else 4,
+    )
+    if case in {"viewer", "wrong_workspace"}:
+        with pytest.raises(HTTPException) as refused:
+            goals.preview_objective_inputs(GOAL, body, ({"user_id": ACTOR}, ORG, role), "stage", object())
+        assert refused.value.status_code == (403 if case == "viewer" else 404)
+    else:
+        result = goals.preview_objective_inputs(GOAL, body, ({"user_id": ACTOR}, ORG, role), "stage", object())
+        assert result["dispatchable"] is False
+        assert result["status"] == ("ready_for_review" if case == "verified" else "clarification_required")
+        if case == "verified":
+            assert result["review"] == {
+                "action": "freshservice.tickets.update_status", "connectorId": CONN, "ticketId": 22,
+                "observedStatus": 2, "targetStatus": 4,
+            }
+            assert "private canary" not in repr(result)
+        elif case == "missing":
+            assert result["missingInputs"] == ["targetStatus"]
+    assert len(scenario.readers) == int(case == "verified")

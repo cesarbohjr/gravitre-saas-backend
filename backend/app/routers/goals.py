@@ -636,6 +636,75 @@ def promote_goal_objective(
     return {"objectiveId": goal_id, "status": result}
 
 
+class ObjectiveInputPreviewRequest(BaseModel):
+    revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
+    play_key: str | None = Field(default=None, alias="playKey", max_length=120)
+    action: Literal["freshservice.tickets.update_status"] | None = None
+    connector_id: str | None = Field(default=None, alias="connectorId", max_length=36)
+    ticket_id: int | None = Field(default=None, alias="ticketId", strict=True, gt=0, le=2**63 - 1)
+    target_status: int | None = Field(default=None, alias="targetStatus", strict=True)
+
+
+@router.post("/objectives/{objective_id}/inputs/preview")
+def preview_objective_inputs(
+    objective_id: str,
+    body: ObjectiveInputPreviewRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """Preview provider-verified inputs; does not mutate a plan or claim a run."""
+    from uuid import UUID
+
+    from app.services.objective_capability_binding import (
+        BindingScope, CapabilityBindingRequired, FreshserviceTicketInput, bind_freshservice_ticket_input,
+    )
+    from app.services.objective_capability_composer import load_objective
+    from app.services.objective_execution_scope import objective_environment_id
+
+    user, org, role = member
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    try:
+        objective_id = str(UUID(objective_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Objective not found") from exc
+    client = shared_service_client(settings, create_client)
+    objective = load_objective(client, org, objective_id)
+    environment_id = objective_environment_id(client, org, environment_name, objective) if objective else None
+    if not environment_id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+
+    missing = [name for name, value in (
+        ("revisionId", body.revision_id), ("playKey", body.play_key), ("action", body.action),
+        ("connectorId", body.connector_id), ("ticketId", body.ticket_id), ("targetStatus", body.target_status),
+    ) if value is None or value == ""]
+    response = {"objectiveId": objective_id, "status": "clarification_required", "dispatchable": False}
+    if missing:
+        return {**response, "missingInputs": missing}
+    assert body.revision_id and body.play_key and body.connector_id
+    assert body.ticket_id is not None and body.target_status is not None
+    if objective["plan"]["id"] != body.revision_id:
+        return {**response, "reason": "Refresh the selected plan revision"}
+    scope = BindingScope(org, environment_name, environment_id, user["user_id"],
+                         objective_id, body.revision_id, body.play_key)
+    try:
+        candidate = bind_freshservice_ticket_input(
+            client, settings, scope=scope,
+            selected=FreshserviceTicketInput(body.connector_id, body.ticket_id, body.target_status),
+        )
+    except CapabilityBindingRequired as exc:
+        return {**response, "reason": str(exc)}
+    return {
+        **response, "status": "ready_for_review", "revisionId": body.revision_id,
+        "review": {
+            "action": candidate.action, "connectorId": candidate.connector_id,
+            "ticketId": candidate.record_id, "observedStatus": candidate.observed_status,
+            "targetStatus": candidate.target_status,
+        },
+    }
+
+
 @router.get("/objectives/{objective_id}/progress")
 def get_objective_progress(
     objective_id: str,
