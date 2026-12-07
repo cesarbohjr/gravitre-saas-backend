@@ -180,3 +180,27 @@ def bind_freshservice_ticket_input(
         raise CapabilityBindingRequired("Connector authority changed during verification")
     return CapabilityInputBinding(scope, "freshservice.tickets.update_status", connector_id, pin.revision,
                                   pin.workspace_id, pin.client_id, ticket_id, observed, selected.target_status)
+
+def persist_confirmed_binding(
+    client: Any, *, scope: BindingScope, selected: FreshserviceTicketInput,
+    binding: CapabilityInputBinding | None,
+) -> dict[str, str] | None:
+    """Commit through the existing Objective store, or read an exact replay."""
+    if binding is not None and (binding.scope != scope or binding.connector_id != selected.connector_id
+                                or binding.record_id != selected.ticket_id
+                                or binding.target_status != selected.target_status):
+        raise CapabilityBindingRequired("Verified input does not match the confirmation")
+    selection = digest_plan_args({"version": 1, "scope": asdict(scope), "selected": asdict(selected)})
+    result = client.rpc("confirm_objective_capability_binding", {
+        "p_org": scope.org_id, "p_actor": scope.actor_id, "p_env": scope.environment_id,
+        "p_env_name": scope.environment_name, "p_objective": scope.objective_id, "p_expected": scope.revision_id,
+        "p_connector": selected.connector_id, "p_selection": selection,
+        "p_binding": binding.seal() if binding is not None else None,
+    }).execute().data
+    if not isinstance(result, dict) or result.get("status") not in {"prepared", "replayed"}:
+        return None
+    try:
+        revision_id = _uuid(result.get("revisionId"))
+    except CapabilityBindingRequired:
+        return None
+    return {"status": result["status"], "revisionId": revision_id}

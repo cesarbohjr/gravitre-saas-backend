@@ -705,6 +705,70 @@ def preview_objective_inputs(
     }
 
 
+class ObjectiveInputConfirmRequest(ObjectiveInputPreviewRequest):
+    confirmed: Literal[True]
+
+
+@router.post("/objectives/{objective_id}/inputs/confirm")
+def confirm_objective_inputs(
+    objective_id: str,
+    body: ObjectiveInputConfirmRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """Append a non-dispatchable revision after resolving the source again."""
+    from uuid import UUID
+
+    from app.services.objective_capability_binding import (
+        BindingScope, CapabilityBindingRequired, FreshserviceTicketInput, bind_freshservice_ticket_input,
+        persist_confirmed_binding,
+    )
+    from app.services.objective_capability_composer import load_objective
+    from app.services.objective_execution_scope import objective_environment_id
+
+    user, org, role = member
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    try:
+        objective_id = str(UUID(objective_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Objective not found") from exc
+    client = shared_service_client(settings, create_client)
+    objective = load_objective(client, org, objective_id)
+    environment_id = objective_environment_id(client, org, environment_name, objective) if objective else None
+    if not environment_id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    fields = {"revisionId": body.revision_id, "playKey": body.play_key, "action": body.action,
+              "connectorId": body.connector_id, "ticketId": body.ticket_id, "targetStatus": body.target_status}
+    missing = [key for key, value in fields.items() if value is None or value == ""]
+    response = {"objectiveId": objective_id, "status": "clarification_required", "dispatchable": False}
+    if missing:
+        return {**response, "missingInputs": missing}
+    try:
+        assert body.revision_id and body.play_key and body.connector_id
+        assert body.ticket_id is not None and body.target_status is not None
+        for value in (body.revision_id, body.connector_id):
+            if str(UUID(value)) != value:
+                raise ValueError
+    except ValueError:
+        return {**response, "reason": "Select valid revision and connector identifiers"}
+
+    scope = BindingScope(org, environment_name, environment_id, user["user_id"],
+                         objective_id, body.revision_id, body.play_key)
+    selected = FreshserviceTicketInput(body.connector_id, body.ticket_id, body.target_status)
+    binding = None
+    if objective["plan"]["id"] == body.revision_id:
+        try:
+            binding = bind_freshservice_ticket_input(client, settings, scope=scope, selected=selected)
+        except CapabilityBindingRequired as exc:
+            return {**response, "reason": str(exc)}
+    result = persist_confirmed_binding(client, scope=scope, selected=selected, binding=binding)
+    if result is None:
+        return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
+    return {**response, **result}
+
+
 @router.get("/objectives/{objective_id}/progress")
 def get_objective_progress(
     objective_id: str,
@@ -786,6 +850,14 @@ async def execute_objective(
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective has no binding to the selected active workspace")
     plan = goal.get("plan") or {}
+    impact = plan.get("estimated_impact") or {}
+    if impact.get("bindingDispatchable") is False:
+        return {"objectiveId": objective_id, "started": [], "steps": [{
+            "state": "clarification_required", "reason": {
+                "code": "binding_awaits_approval_integration",
+                "message": "The confirmed inputs have not been attached to an executable approval snapshot.",
+            },
+        }]}
     steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
     requests = execution_requests(steps, installs, objective_id)
