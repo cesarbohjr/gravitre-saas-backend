@@ -265,3 +265,25 @@ No repair is needed, and none was duplicated.
   - This change applies cleanly on top of `f27b06bf8`: it touches `session.ts`, `App.tsx`, `Settings.tsx` and the Rust side, none of which the candidate changed.
 - **Recommended, not done** (release infrastructure): add `pnpm test` to `.github/workflows/desktop-tauri.yml` before `tauri-action`.
 - **Still NOT RUN:** signed macOS/Windows builds, notarization, the updater (`createUpdaterArtifacts: false`), and installs on real devices. These need signing credentials and real devices.
+
+---
+
+## Addendum D: objective journey (CR-1 and CR-7, Front side) and the brand proposal (head `1b4c5575e`)
+
+- `41c3c2b1a`:
+  - **CR-1, Front side:** a new goal in the wizard can be sent to `/objectives/new`, prefilled with the statement and target. Nothing is saved until the person previews and saves there. Existing legacy goals keep the wizard: turning them into objectives still needs Core's promote endpoint (**CR-1 Core part, open**).
+  - **CR-7, Front side:** every start attempt sends an `Idempotency-Key`. If the outcome is unknown (network failure, timeout or 5xx), the page says it couldn't confirm, links to the runs list, and a retry reuses the same key. A 4xx response ends the attempt. Duplicate protection depends on Core honouring the header (**CR-7 Core part, open**). The page claims nothing about duplicates.
+  - **CR-3:** still blocked on Core (`GET /objectives/{id}/runs|approvals|outcomes`). The page does not invent runs or outcomes.
+- `4efba2ffb` and `1b4c5575e`: the brand green AA proposal, `docs/delivery/proposals/BRAND_GREEN_AA_PROPOSAL.md`. **Not applied.**
+- **Checks at `41c3c2b1a`:** `tsc` passes; Vitest 330 files and 2057 tests pass; axe shows 0 violations on `/objectives/new` (prefilled) and the objective page at 1440 and 390 px.
+
+| File | sha256 | blob |
+| --- | --- | --- |
+| `apps/web/__tests__/gravitre/goals-marketplace-journeys.test.tsx` | 1658f8d3db154a2e | e3957ff7827b |
+| `apps/web/__tests__/gravitre/objective-plan-actions.test.tsx` | 5b182444a0ba8b53 | f818fae752eb |
+| `apps/web/__tests__/lib/objective-brief.test.ts` | 3f54266516189f5f | 60accb2f40bf |
+| `apps/web/app/(app)/objectives/new/page.tsx` | 9e01af6c29abcce9 | 73d225fefed4 |
+| `apps/web/components/gravitre/goal-workflow-wizard.tsx` | 6e62b67ebbff0d3d | c3d11aea05f7 |
+| `apps/web/components/objectives/objective-plan-actions.tsx` | d2f22597138fbf8d | 5b6182df5348 |
+| `apps/web/lib/api.ts` | d12a490b237ddcab | 52f99fbf2ba6 |
+| `apps/web/lib/objectives/objective-brief.ts` | cf8ccfa5df4b4631 | c91c0e6e5220 |
