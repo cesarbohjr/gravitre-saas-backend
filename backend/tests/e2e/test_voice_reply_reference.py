@@ -2,16 +2,28 @@
 
 import base64
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.e2e import pipecat_voice_harness_server as harness
-
-
 @pytest.fixture
 def offline_harness(monkeypatch):
+    # The CLI harness sets fixture defaults on import. Defer that import
+    # until the fixture runs and keep those defaults out of other suites.
+    for key, value in {
+        "APP_ENV": "dev",
+        "SUPABASE_URL": "http://127.0.0.1:1",
+        "SUPABASE_ANON_KEY": "fixture",
+        "SUPABASE_SERVICE_ROLE_KEY": "fixture",
+        "SUPABASE_JWT_SECRET": "fixture",
+        "OPENAI_API_KEY": "sk-test-openai",
+        "VOICE_DEEP_ACK_SECONDS": "0",
+    }.items():
+        monkeypatch.setenv(key, os.environ.get(key) or value)
+
+    from tests.e2e import pipecat_voice_harness_server as harness
     from app.services.pipecat_voice import pipeline
     from pipecat.pipeline import runner
 
@@ -77,6 +89,8 @@ def test_closed_capture_with_incomplete_or_ambiguous_source_is_not_retained(offl
 
 
 def test_closed_reference_expires_without_retrieval(offline_harness, monkeypatch):
+    from tests.e2e import pipecat_voice_harness_server as harness
+
     monkeypatch.setattr(harness, "CLOSED_REFERENCE_GRACE_SECONDS", 0)
     key = "d" * 32
     open_capture(offline_harness, key)
