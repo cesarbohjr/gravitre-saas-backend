@@ -410,12 +410,13 @@ class OutcomeLearningService:
         since_days: int = 30,
     ) -> list[dict[str, Any]]:
         try:
-            since = datetime.now(timezone.utc).replace(microsecond=0)
+            since = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=since_days)
             q = (
                 self._client()
                 .table(self.TABLE)
                 .select("*")
                 .eq("org_id", org_id)
+                .gte("created_at", since.isoformat())
                 .order("created_at", desc=True)
                 .limit(500)
             )

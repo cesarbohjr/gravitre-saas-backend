@@ -1,4 +1,5 @@
 """Nexus measured-outcome provenance and tenant isolation."""
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -24,6 +25,7 @@ class Query:
         self.rows = rows
         self.filters = {}
         self.exclusions = {}
+        self.lower_bounds = {}
         self.max_rows = None
         self.ordering = None
         self.pending = None
@@ -37,6 +39,10 @@ class Query:
 
     def neq(self, key, value):
         self.exclusions[key] = value
+        return self
+
+    def gte(self, key, value):
+        self.lower_bounds[key] = datetime.fromisoformat(value)
         return self
 
     def order(self, key, *, desc=False):
@@ -59,6 +65,8 @@ class Query:
             row for row in self.rows
             if all(row.get(key) == value for key, value in self.filters.items())
             and all(row.get(key) != value for key, value in self.exclusions.items())
+            and all(row.get(key) and datetime.fromisoformat(row[key].replace("Z", "+00:00")) >= value
+                    for key, value in self.lower_bounds.items())
         ]
         if self.ordering:
             key, desc = self.ordering
@@ -179,9 +187,11 @@ async def test_advisory_creation_stays_visible_without_evicting_verified_plan_ev
         patch.object(outcomes, "_client", return_value=ledger),
         patch.object(outcomes, "_mirror_clickhouse") as mirror,
         patch.object(outcomes, "_now_iso", return_value="2026-12-03T00:00:00Z"),
+        patch("app.services.outcome_learning_service.datetime", wraps=datetime) as clock,
         patch("app.services.learning_signal_aggregator.get_learning_signal_aggregator", return_value=aggregator),
         patch.object(aggregator, "_client") as learning_client,
     ):
+        clock.now.return_value = datetime(2026, 12, 3, tzinfo=timezone.utc)
         for i in range(30):
             await outcomes.record_recommendation_outcome(
                 "org-a", f"advisory-{i}", "recommendation_created",
