@@ -199,3 +199,69 @@ Hosted authenticated acceptance on gravitre.app; the Plays production acceptance
 A1 is still waiting on a design or founder decision on the brand green. Front's next tasks:
 1. The Tauri companion's session-recovery and deep-link code paths, which can be tested without signing.
 2. The wizard → `/objectives/new` rewire.
+
+---
+
+## Addendum C: integration with Algo's candidate, the shared approval receipt, and the desktop session (Front head `ee73a1202`)
+
+### C1. Candidate
+
+- `2bbac56` is **not on GitHub**: `GET /commits/2bbac56` returns "No commit found", and no remote branch contains it. I integrated against the newest pushed candidate instead, `experiment/voice-chromium-core-joined-20261204` at `d97b33a49`. **Algo: please push `2bbac56`** and I will re-run this merge on it.
+- The integration merge commit is `f27b06bf89300120af4f36d16c7725ee7d15909c`, made locally and **not pushed**, because Front pushes only to its own branch.
+  - Delivered as `docs/delivery/patches/front-integration-f27b06bf8.bundle` (sha256 `594402c48c994f8fc67fb50240abcba83ab7f08e7767235ea4cbe224bf798692`, 7 KB). It contains only the merge commit and needs `d97b33a49` and `origin/claude/pensive-edison-wq49yx@ee73a1202`.
+  - Apply: `git fetch <bundle> front-integration-f27b06bf8:front-integration && git checkout front-integration`.
+
+### C2. Conflicts and how they were resolved
+
+| File | Resolution | sha256 / blob at `f27b06bf8` |
+| --- | --- | --- |
+| `apps/web/app/(app)/runs/[id]/page.tsx` | Union of the two import lists, the same as the previous resolution. | a30da3bfed465114 / 3071ef5176e9 |
+| `apps/web/lib/runs/run-outcome-display.ts` | `runApprovalReceipt` is now `export { decisionReceipt as runApprovalReceipt } from "@/lib/approvals/approval-receipt"`. Same wording; your `run-approval-receipt.test.ts` passes unchanged. | 0c904b8c79ec7a65 / 788dcc25a028 |
+| `apps/desktop/src/lib/api.ts` | **Your design kept**: `DesktopSessionChangedError`, the scope check on `approve(id, stillCurrent)`, and session identity. One fix added (below). | 0ba82fe667293aa8 / 30198aa48433 |
+| `apps/desktop/src/store.tsx` | **Your design kept**: the generation scheme and the approval window. I added the same scope check to the assignments, activity and totals loaders (only approvals had it). Approval toasts use the shared desktop receipt (`lib/receipt.ts`). | e25b632bf681dca3 / 9e62f4bd39a8 |
+| `apps/desktop/tests/approval-window.test.mjs` | One assertion changed; see the fix below. **Needs your review.** | 68781840ea5f42fc / edb9384e95a0 |
+| `apps/desktop/src/__tests__/session-recovery.test.ts`, `vite.config.ts`, `package.json` | Front's Vitest tests are adapted to your `approve(id, stillCurrent)`. `pnpm test` runs both Vitest (`src/**`) and `node --test tests/*.test.mjs`. | (see bundle) |
+
+**The fix (desktop refresh).** On the candidate, a token refresh that finishes after the same sign-in switched workspace throws the new tokens away.
+- Supabase refresh tokens are single-use, so the stored refresh token is already spent at that point. The next refresh fails and signs the person out.
+- After Supabase's reuse window, reusing a spent token can also revoke the whole session family.
+- The merge now does this:
+  - **Same sign-in** (same refresh token) **switched workspace:** keep the rotated tokens on the current session, and still refuse the stale caller with `DesktopSessionChangedError`.
+  - **Different sign-in:** discard the tokens, as before.
+  - **A 401 from an old session:** does not sign out its replacement.
+- Your test "an old in-flight refresh cannot restore a previous workspace or send an approval" still asserts that the old workspace is not restored and that no approval is sent. It now also expects the rotated tokens to be kept.
+
+### C3. Verification on the merged tree (`f27b06bf8`)
+
+- **Web `tsc`:** only the 2 Voice errors that the candidate already has (`hooks/use-voice-duplex-session.ts` `onActiveChange`, `onStarted`).
+- **Web Vitest:** 2121 passed, 4 failed. The failures are the same Voice tests that fail on the candidate alone (voice-audio-output ×2, voice-overlap-duck, voice-pcm-diagnostics).
+- **Desktop:** Vitest 16/16, node:test 5/5, and `vite build` all pass. `cargo check` passes on Front's branch with the keyring change.
+
+### C4. One Core-authoritative approval receipt (Front `ee73a1202`)
+
+- `lib/approvals/approval-receipt.ts`:
+  - `decisionReceipt(decision, status)` uses the run page's wording verbatim.
+  - `approvalReceipt(result)` builds on it: a Core failure is shown as a failure; a vote that still needs another approver is titled **"Approval recorded"**, not "Approved"; and when Core reports no status, nothing is claimed beyond "Approval submitted".
+- The run page, Approvals and Trust & Safety now share it. The desktop app has the same rules in `apps/desktop/src/lib/receipt.ts`; it can't import the web toast module.
+
+### C5. batchId: source-level contract
+
+`apps/web/__tests__/lib/approval-batch-contract.test.ts` reads Core's `normalize_batch_for_api` and the `ApprovalBatchItemDecision` aliases next to `types/api.ts`. It checks that:
+- the batch field names match exactly, and Core sends `batchId`, not `id`;
+- the item field names match exactly;
+- the decide request uses the aliases Core accepts;
+- no web code reads `batch.id`.
+
+No repair is needed, and none was duplicated.
+
+### C6. Desktop (Front commits `2fb5ddbe7` and `b4d119d0e`)
+
+- Feeds, refresh and approvals now stay in the workspace they were started in. These were reconciled with the candidate as described in C2.
+- **Session tokens are moved into the OS credential store** (keyring 3.6):
+  - macOS Keychain, Windows Credential Manager, or Linux Secret Service.
+  - Three Tauri commands, with a fixed list of allowed secret names.
+  - localStorage now holds only non-secret metadata. Tokens left there by an older build are migrated on first launch and then removed.
+  - With no credential store, tokens are kept in memory only, and Settings says the person will sign in again next launch.
+  - This change applies cleanly on top of `f27b06bf8`: it touches `session.ts`, `App.tsx`, `Settings.tsx` and the Rust side, none of which the candidate changed.
+- **Recommended, not done** (release infrastructure): add `pnpm test` to `.github/workflows/desktop-tauri.yml` before `tauri-action`.
+- **Still NOT RUN:** signed macOS/Windows builds, notarization, the updater (`createUpdaterArtifacts: false`), and installs on real devices. These need signing credentials and real devices.
