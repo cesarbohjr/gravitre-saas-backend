@@ -19,7 +19,7 @@
  * 25 ms while playing and once at each flush. The main thread turns it into the
  * played milliseconds it reports per reply to the server.
  */
-import { PcmPlayoutQueue, StreamingResampler, int16ArrayToFloat } from "./voice-dsp.js?v=9"
+import { PcmPlayoutQueue, StreamingResampler, int16ArrayToFloat, normalizeVoicePcmRate } from "./voice-dsp.js?v=10"
 
 class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -44,15 +44,17 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
 
   onMessage(msg) {
     if (this.disposed || !msg || typeof msg !== "object") return
-    if (msg.type === "pcm" && msg.pcm) {
+    if (msg.type === "pcm") {
       // Reject stale, future, malformed and duplicate packets before touching DSP.
       if (msg.epoch !== this.epoch || !Number.isSafeInteger(msg.seq) || msg.seq <= this.seq) return
+      if (!(msg.pcm instanceof Int16Array) || msg.pcm.length === 0) return
+      const inRate = normalizeVoicePcmRate(msg.sampleRate)
+      if (inRate === null) return
       if (msg.replyId !== undefined) {
         if (!Number.isSafeInteger(msg.replyId) || msg.replyId < this.highestReply || msg.replyId <= this.cancelledThrough) return
         this.highestReply = msg.replyId
       } else if (this.highestReply >= 0) return
       this.seq = msg.seq
-      const inRate = Number(msg.sampleRate) || 16000
       if (!this.resampler || this.resampler.inRate !== inRate) {
         this.resampler = new StreamingResampler(inRate, sampleRate)
       }

@@ -16,6 +16,7 @@
 import {
   StreamingResampler,
   int16ArrayToFloat,
+  normalizeVoicePcmRate,
 } from "@/public/voice-worklets/voice-dsp.js"
 import { createPcmJitterState, schedulePcmStart } from "@/lib/voice-pcm-jitter"
 import { PCM_WORKLET_MODULE, VOICE_PCM_PLAYER_PROCESSOR, loadVoiceWorklet } from "@/lib/voice-worklets"
@@ -298,11 +299,7 @@ export function createWorkletPcmPlayer(
   }
 }
 
-/** Omitted legacy rate is 16 kHz; never let malformed wire metadata set DSP pacing. */
-export function normalizeVoicePcmRate(rate: unknown): number | null {
-  if (rate === undefined) return 16000
-  return typeof rate === "number" && Number.isSafeInteger(rate) && rate >= 8000 && rate <= 192000 ? rate : null
-}
+export { normalizeVoicePcmRate } from "@/public/voice-worklets/voice-dsp.js"
 
 /** AudioBufferSourceNode fallback for browsers without AudioWorklet. */
 export function createBufferSourcePcmPlayer(

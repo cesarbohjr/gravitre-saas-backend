@@ -8,7 +8,7 @@
  * import inside the processor too when its worklet-facing contract changes.
  */
 
-export const VOICE_WORKLET_VERSION = "10"
+export const VOICE_WORKLET_VERSION = "11"
 export const VOICE_PCM_PLAYER_PROCESSOR = "gravitre-pcm-player"
 export const VOICE_MIC_CAPTURE_PROCESSOR = "gravitre-mic-capture"
 

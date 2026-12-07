@@ -5,6 +5,17 @@
  * browser loads it as-is into the AudioWorkletGlobalScope.
  */
 
+/**
+ * Normalize the transport PCM rate before committing reply or DSP state.
+ * Only an omitted legacy rate defaults to 16 kHz.
+ * @param {unknown} rate
+ * @returns {number | null}
+ */
+export function normalizeVoicePcmRate(rate) {
+  if (rate === undefined) return 16000
+  return typeof rate === "number" && Number.isSafeInteger(rate) && rate >= 8000 && rate <= 192000 ? rate : null
+}
+
 /** Float sample in [-1, 1] to a clamped, rounded int16. Never wraps. */
 export function floatToInt16(sample) {
   const s = sample > 1 ? 1 : sample < -1 ? -1 : sample || 0

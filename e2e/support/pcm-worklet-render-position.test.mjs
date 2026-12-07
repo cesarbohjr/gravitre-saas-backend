@@ -94,10 +94,16 @@ test("same-frame callback during rebuffer does not create another underrun or ac
 test("dispose stops the callback even when the render position repeats", () => {
   const proc = make()
   render(proc, 0)
-  const played = proc.queue.playedFrames
+  const oldQueue = proc.queue
+  const played = oldQueue.playedFrames
+  const messages = proc.port.messages.length
   proc.onMessage({ type: "dispose" })
   assert.equal(render(proc, 0).keep, false)
-  assert.equal(proc.queue.playedFrames, played)
+  assert.equal(proc.queue, null)
+  assert.equal(proc.resampler, null)
+  assert.equal(proc.renderQuantum, null)
+  assert.equal(oldQueue.playedFrames, played)
+  assert.equal(proc.port.messages.length, messages)
 })
 
 test("worklet confirms the initial block and then reports rendered progress at bounded cadence", () => {
@@ -128,4 +134,35 @@ test("startup receipt identifies the first played sample inside a render quantum
   send(proc, 1, 2, 2)
   render(proc, quantum)
   assert.deepEqual(starts().at(-1), { type: "started", frame: quantum + leadFrames, epoch: 1 })
+})
+
+test("empty or invalid PCM does not advance sequence or retire a still-audible reply", () => {
+  const proc = make()
+  render(proc, 0)
+  const before = { seq: proc.seq, highest: proc.highestReply, buffered: proc.queue.buffered }
+  for (const [pcm, rate] of [
+    [new Int16Array(), 24000],
+    [new Float32Array(240), 24000],
+    [new Int16Array(240), -1],
+    [new Int16Array(240), "24000"],
+    [new Int16Array(240), Infinity],
+  ]) {
+    proc.onMessage({ type: "pcm", pcm, sampleRate: rate, epoch: 0, seq: 2, replyId: 20 })
+    assert.deepEqual({ seq: proc.seq, highest: proc.highestReply, buffered: proc.queue.buffered }, before)
+  }
+  send(proc, 0, 2, 1)
+  assert.equal(proc.seq, 2)
+  assert.equal(proc.highestReply, 1)
+  assert.ok(proc.queue.buffered > before.buffered)
+})
+
+test("omitted legacy sample rate remains supported without admitting malformed explicit rates", () => {
+  globalThis.currentFrame = 0
+  const proc = new Processor({ processorOptions: { initialLeadS: 0, fadeS: 0 } })
+  const pcm = new Int16Array(960).fill(2000)
+  proc.onMessage({ type: "pcm", pcm, sampleRate: null, epoch: 0, seq: 1 })
+  assert.equal(proc.resampler, null)
+  proc.onMessage({ type: "pcm", pcm, epoch: 0, seq: 1 })
+  assert.equal(proc.resampler.inRate, 16000)
+  assert.ok(render(proc, 0).data.some(value => value > 0))
 })
