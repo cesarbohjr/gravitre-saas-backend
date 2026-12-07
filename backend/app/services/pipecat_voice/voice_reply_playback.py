@@ -326,6 +326,10 @@ class ReplyPlayback:
         played = max(0.0, float(played_ms))
         slack_ms = 5.0  # frame rounding
         if self.word_marks:
+            # Timing tolerance can reconcile two positive audio clocks. It
+            # cannot turn an explicit zero-played boundary into heard speech.
+            if played == 0.0:
+                return 0, "word_timings"
             heard = 0
             marks = self.word_marks
             marks_audio_ms = self.generated_audio_ms if self._gen_words else self.sent_audio_ms
