@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
+from pydantic import AwareDatetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
@@ -556,6 +557,83 @@ def resolve_goal_objective(
     brief = _objective_brief(preview, client, org, environment_name, settings)
     return {"status": "preview" if brief.get("plan") else "clarification_required",
             "objectiveId": None, "legacyGoalId": goal_id, "brief": public_brief(brief)}
+
+
+class LegacyObjectivePromotionRequest(BaseModel):
+    expected_updated_at: AwareDatetime = Field(alias="expectedUpdatedAt")
+    metric_key: str = Field(alias="metricKey", min_length=1, max_length=120)
+    target: float = Field(allow_inf_nan=False)
+    period: Literal["week", "month", "quarter", "year"]
+    confirmed: Literal[True]
+
+
+@router.post("/objectives/promote/{goal_id}")
+def promote_goal_objective(
+    goal_id: str,
+    body: LegacyObjectivePromotionRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, str]:
+    """Explicitly promote a reviewed legacy draft, never start an execution."""
+    from datetime import timezone
+    from uuid import UUID
+
+    from app.outcome_packs.registry import metric_definition
+    from app.services.approval_action_binding import digest_plan_args
+    from app.services.goal_records import get_goal
+    from app.services.objective_capability_composer import GOAL_CATEGORY, objective_plan_fields
+    from app.services.objective_execution_scope import active_environment_id
+
+    user, org, role = member
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    try:
+        goal_id = str(UUID(goal_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Goal not found") from exc
+    client = shared_service_client(settings, create_client)
+    environment_id = active_environment_id(client, org, environment_name)
+    goal = get_goal(client, org, goal_id) if environment_id else None
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    expected = body.expected_updated_at.astimezone(timezone.utc).isoformat()
+    fingerprint = digest_plan_args({
+        "version": 1, "goalId": goal_id, "environmentId": environment_id,
+        "expectedUpdatedAt": expected, "metricKey": body.metric_key,
+        "target": body.target, "period": body.period,
+    })
+    contract = plan = None
+    if goal.get("category") != GOAL_CATEGORY:
+        statement = (goal.get("objective") or "").strip()
+        if not 3 <= len(statement) <= 800 or goal.get("status") != "draft":
+            raise HTTPException(status_code=409, detail="A valid legacy draft is required")
+        if not metric_definition(body.metric_key):
+            raise HTTPException(status_code=422, detail="Confirm a supported canonical metric")
+        brief = _objective_brief(ObjectiveRequest(
+            statement=statement, metricKey=body.metric_key, target=body.target,
+            period=body.period, definitionConfirmed=True,
+        ), client, org, environment_name, settings)
+        contract = brief.get("contract") or {}
+        if not brief.get("plan") or contract.get("metricKey") != body.metric_key:
+            raise HTTPException(status_code=422, detail="Confirm a supported canonical metric")
+        target = contract.get("target") or {}
+        if target.get("relative") or target.get("value") != body.target or target.get("period") != body.period:
+            raise HTTPException(status_code=422, detail="Confirm an absolute canonical target and period")
+        contract["environmentId"] = environment_id
+        plan = objective_plan_fields(brief, revision=1, reason="legacy_promotion")
+    result = client.rpc("promote_legacy_goal_in_place", {
+        "p_org": org, "p_actor": user["user_id"], "p_environment": environment_id,
+        "p_environment_name": environment_name, "p_goal": goal_id, "p_expected": expected,
+        "p_fingerprint": fingerprint, "p_contract": contract, "p_plan": plan,
+    }).execute().data
+    if result == "forbidden":
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    if result == "missing":
+        raise HTTPException(status_code=404, detail="Goal not found")
+    if result not in ("promoted", "resolved"):
+        raise HTTPException(status_code=409, detail="Goal changed or promotion does not match")
+    return {"objectiveId": goal_id, "status": result}
 
 
 @router.get("/objectives/{objective_id}/progress")

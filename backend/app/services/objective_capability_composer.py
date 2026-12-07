@@ -1174,27 +1174,31 @@ def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: s
     return {"objectiveId": goal_id, **public_brief(brief)}
 
 
-def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *, revision: int, reason: str) -> None:
+def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) -> dict[str, Any]:
     plan = brief.get("plan") or {}
     connectors = sorted({v for s in plan.get("steps") or [] for v in s["capabilityVendors"].values() if v and v != "gravitre"})
-    client.table("goal_plans").insert(
-        {
-            "org_id": org_id,
-            "goal_id": goal_id,
-            "proposed_steps": plan.get("steps") or [],
-            "required_connectors": connectors,
-            "approval_gates": [a for s in plan.get("steps") or [] for a in s["approvals"]],
-            "estimated_impact": {
-                "feasibility": brief.get("feasibility"),
-                "unlocks": plan.get("unlocks") or [],
-                "revision": revision,
-                **({"environmentId": brief["contract"]["environmentId"]}
-                   if (brief.get("contract") or {}).get("environmentId") else {}),
-                "reason": reason,
-                "planned_at": _now().isoformat(),
-            },
-        }
-    ).execute()
+    return {
+        "proposed_steps": plan.get("steps") or [],
+        "required_connectors": connectors,
+        "approval_gates": [a for s in plan.get("steps") or [] for a in s["approvals"]],
+        "estimated_impact": {
+            "feasibility": brief.get("feasibility"),
+            "unlocks": plan.get("unlocks") or [],
+            "revision": revision,
+            **({"environmentId": brief["contract"]["environmentId"]}
+               if (brief.get("contract") or {}).get("environmentId") else {}),
+            "reason": reason,
+            "planned_at": _now().isoformat(),
+        },
+    }
+
+
+def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
+               revision: int, reason: str, promotion_root_id: str | None = None) -> None:
+    fields = objective_plan_fields(brief, revision=revision, reason=reason)
+    if promotion_root_id:
+        fields["estimated_impact"]["promotionRootId"] = promotion_root_id
+    client.table("goal_plans").insert({"org_id": org_id, "goal_id": goal_id, **fields}).execute()
 
 
 def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
@@ -1205,10 +1209,16 @@ def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any
     if not rows:
         return None
     goal = dict(rows[0])
-    plans = (
-        client.table("goal_plans").select("*").eq("org_id", org_id).eq("goal_id", objective_id).order("created_at", desc=True).limit(20).execute().data
-        or []
-    )
+    query = client.table("goal_plans").select("*").eq("org_id", org_id).eq("goal_id", objective_id)
+    metrics = goal.get("success_metrics") or {}
+    if isinstance(metrics.get("promotion"), dict):
+        # Preserve legacy plans without admitting them to the canonical lineage.
+        root = metrics["promotion"].get("revisionId")
+        environment = (metrics.get("contract") or {}).get("environmentId")
+        if not root or not environment:
+            return None
+        query = query.eq("estimated_impact->>promotionRootId", root).eq("estimated_impact->>environmentId", environment)
+    plans = query.order("created_at", desc=True).limit(20).execute().data or []
     plans.sort(key=lambda p: int(((p.get("estimated_impact") or {}).get("revision") or 0)), reverse=True)
     goal["plan"] = plans[0] if plans else None
     goal["planHistory"] = [
@@ -1328,7 +1338,9 @@ def replan_objective(
         elif before[key] != after[key]:
             changes.append({"playKey": key, "change": "providers", "before": before[key], "after": after[key]})
     if changes or force:
-        _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason)
+        promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
+        _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
+                   promotion_root_id=promotion.get("revisionId"))
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes, "revision": revision + (1 if changes or force else 0), **public_brief(brief)}
 
 
