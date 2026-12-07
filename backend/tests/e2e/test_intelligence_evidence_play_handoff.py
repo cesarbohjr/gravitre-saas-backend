@@ -200,8 +200,25 @@ def test_partial_reference_and_invalid_identity_do_not_become_strong_evidence():
 def test_connector_breadth_breaks_ties_only_within_evidence_tier():
     rows, matches = fixtures()
     third = {"org_id": "org-a", "connector_id": "billing", "object_type": "customer", "external_id": "b1"}
-    full = {**matches[0], "identity_hash": "b" * 64,
-            "record_references": [*matches[0]["record_references"], third]}
+    other = [{**row, "external_id": f'{row["external_id"]}-2'} for row in rows]
+    full = {**matches[0], "identity_hash": "b" * 64, "record_references": [*other, third]}
     few = matches[0]
-    ranked = build_evidence_recommendations([*rows, third], [few, full], org_id="org-a")
+    ranked = build_evidence_recommendations([*rows, *other, third], [few, full], org_id="org-a")
     assert [row["finding"]["record_count"] for row in ranked] == [3, 2]
+
+def test_disagreeing_exact_keys_cannot_recommend_the_same_record():
+    rows, matches = fixtures()
+    original = matches[0]
+    other = [{**row, "external_id": f'{row["external_id"]}-2'} for row in rows]
+    disputed = {**original, "identity_hash": "b" * 64,
+                "record_references": [rows[0], other[1]]}
+    independent = {**original, "identity_hash": "c" * 64,
+                   "record_references": [{**row, "external_id": f'{row["external_id"]}-3'} for row in other]}
+    observed = [*rows, *other, *independent["record_references"]]
+    expected = build_evidence_recommendations(observed, [independent], org_id="org-a")
+    assert len(expected) == 1
+    assert build_evidence_recommendations(observed, [original, disputed, independent], org_id="org-a") == expected
+    assert build_evidence_recommendations(observed, [independent, disputed, original], org_id="org-a") == expected
+    assert len(build_evidence_recommendations(
+        observed, [original, {**disputed, "org_id": "org-b"}], org_id="org-a",
+    )) == 1

@@ -36,6 +36,7 @@ def build_evidence_recommendations(
     # Repeated copies of the same observation are harmless; disagreeing records
     # for one digest must not be fused into a stronger recommendation.
     evidence_by_digest: dict[str, set[tuple[str, str, tuple[tuple[str, str, str], ...]] | None]] = {}
+    exact_keys_by_record: dict[tuple[str, str, str], set[str]] = {}
     for match in matches:
         if not isinstance(match, dict) or match.get("org_id") != org_id:
             continue
@@ -58,7 +59,14 @@ def build_evidence_recommendations(
             observations.add(None)
             continue
         observations.add((kind, status, sources))
+        if kind == "email" and status == "verified_key":
+            for source in sources:
+                exact_keys_by_record.setdefault(source, set()).add(digest)
 
+    # The history adapter emits one normalized email per current record.
+    # A record in two exact groups has contradictory evidence; neither group
+    # should receive an exact-key recommendation from the unresolved snapshot.
+    ambiguous_records = {source for source, keys in exact_keys_by_record.items() if len(keys) > 1}
     ranked = []
     for digest, observations in evidence_by_digest.items():
         if len(observations) != 1 or None in observations:
@@ -68,6 +76,8 @@ def build_evidence_recommendations(
             continue
         kind, status, sources = observation
         verified = status == "verified_key"
+        if verified and not ambiguous_records.isdisjoint(sources):
+            continue
         recommendation_id = "identity-review:" + hashlib.sha256((org_id + ":" + digest).encode()).hexdigest()[:24]
         row = {
             "id": recommendation_id,
