@@ -24,6 +24,7 @@ from typing import Any
 
 from app.config import Settings
 from app.core.logging import get_logger
+from app.services.context_prioritization_engine import FABRIC_REFERENCE_SCOPE, is_fabric_evidence
 
 logger = get_logger(__name__)
 
@@ -353,7 +354,10 @@ async def _retrieve_knowledge_packs(
             {
                 "kind": SOURCE_KNOWLEDGE_PACK,
                 "content": hit.get("content") or "",
-                "score": hit.get("semantic_score") or 0.7,
+                "score": hit.get("score") if hit.get("score") is not None else hit.get("semantic_score", 0.7),
+                "source_id": hit.get("source_id"),
+                "chunk_id": hit.get("id"),
+                "reference_only": True,
                 "citation": hit.get("citation"),
                 "source": hit.get("citation") or hit.get("source_id"),
                 "authority_score": hit.get("authority_score"),
@@ -373,7 +377,7 @@ async def _retrieve_knowledge_packs(
         cite = hit.get("citation") or hit.get("source_id") or "knowledge pack"
         lines.append(f"- [{cite}]\n{hit.get('content') or ''}")
     section = (
-        "PLATFORM KNOWLEDGE PACK EXCERPTS (authoritative; cite when used):\n"
+        f"PLATFORM KNOWLEDGE PACK EXCERPTS (cite when used):\n{FABRIC_REFERENCE_SCOPE}\n"
         + "\n\n".join(lines)
     )
     return section, meta, rows
@@ -675,7 +679,8 @@ def _render_refined_evidence(rows: list[dict[str, Any]]) -> str:
                 bits.append(f"{date_key}={row.get(date_key)}")
                 break
         suffix = f" ({'; '.join(bits)})" if bits else ""
-        lines.append(f"[{index}] {label}{suffix}\n{content}")
+        scope_note = f"{FABRIC_REFERENCE_SCOPE}\n" if is_fabric_evidence(row.get("kind")) else ""
+        lines.append(f"[{index}] {label}{suffix}\n{scope_note}{content}")
     if not lines:
         return ""
     return (

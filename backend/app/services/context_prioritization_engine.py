@@ -40,6 +40,13 @@ _FRESHNESS_HALF_LIFE_DAYS = 180.0
 _NEAR_DUPLICATE_MIN_CHARS = 40
 _SOURCE_RENDER_OVERHEAD_TOKENS = 16
 _TRUNCATION_MARKER = "\n[TRUNCATED TO CONTEXT BUDGET]"
+FABRIC_REFERENCE_SCOPE = "Platform reference only; not proof of customer state, permission, or a verified outcome."
+_FABRIC_EVIDENCE_KINDS = frozenset({"knowledge_pack", "knowledge_fabric"})
+
+
+def is_fabric_evidence(kind: Any) -> bool:
+    return isinstance(kind, str) and kind.strip().lower() in _FABRIC_EVIDENCE_KINDS
+
 
 
 @dataclass(frozen=True)
@@ -58,6 +65,7 @@ class ContextSource:
             + len(self.source_type)
             + (2 * len(self.label))
             + 100
+            + (len(FABRIC_REFERENCE_SCOPE) if self.source_type == "knowledge_fabric" else 0)
         )
         return max(_SOURCE_RENDER_OVERHEAD_TOKENS, wrapper_chars // 4)
 
@@ -442,6 +450,9 @@ def evidence_rows_to_context_sources(
             or ""
         ).strip()
         stable_material = f"{identity}\n{content}" if identity else content
+        chunk_id = row.get("chunk_id")
+        if source_type == "knowledge_fabric" and isinstance(chunk_id, str) and chunk_id:
+            stable_material = f"{chunk_id}\n{stable_material}"
         digest = hashlib.sha256(stable_material.encode("utf-8")).hexdigest()[:16]
         overlap = _term_overlap(query_terms, _terms(content))
         metadata = dict(row)
@@ -489,6 +500,7 @@ def render_context_sources(sources: list[ContextSource]) -> str:
     parts: list[str] = []
     for source in sources:
         heading = labels.get(source.source_type, "CONTEXT SOURCE")
+        scope_note = f"{FABRIC_REFERENCE_SCOPE}\n" if source.source_type == "knowledge_fabric" else ""
         safe_id = html.escape(source.source_id, quote=True)
         safe_type = html.escape(source.source_type, quote=True)
         safe_label = html.escape(source.label, quote=True)
@@ -504,6 +516,7 @@ def render_context_sources(sources: list[ContextSource]) -> str:
             f"{heading}:\n"
             f'<context_source id="{safe_id}" type="{safe_type}" label="{safe_label}"{as_of_attr}>\n'
             f"Source: {safe_label}\n"
+            f"{scope_note}"
             f"{safe_content.strip()}\n"
             "</context_source>"
         )

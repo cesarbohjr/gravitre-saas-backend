@@ -33,6 +33,7 @@ from typing import Any
 
 from app.config import Settings
 from app.core.logging import get_logger
+from app.services.context_prioritization_engine import FABRIC_REFERENCE_SCOPE, is_fabric_evidence
 from app.services.confidence_honesty import (
     CONFIDENCE_SOURCE_HEURISTIC,
     label_confidence,
@@ -403,6 +404,8 @@ def _evidence_digest(rows: list[dict[str, Any]]) -> str:
         if row.get("authority_score") is not None:
             meta_bits.append(f"authority={row.get('authority_score')}")
         meta_bits.extend(_freshness_signals(row))
+        if is_fabric_evidence(row.get("kind")):
+            meta_bits.append(FABRIC_REFERENCE_SCOPE)
         suffix = f" ({'; '.join(meta_bits)})" if meta_bits else ""
         lines.append(f"[{index}] {label}{suffix}\n{body}")
     return "\n\n".join(lines)
