@@ -511,3 +511,19 @@ No repair is needed, and none was duplicated.
 | `apps/desktop/src/Overlays.tsx` | 777580efc6b99fe9 |
 
 **Design review:** https://claude.ai/artifact/Wakix1wjUL1diRZeXD7QM6 opens on a scored comparison of A and B. The recommendation is A, Outcome ledger, with B's master-detail for My plays and Explore at 1280px and wider. The major visual redesign waits for the founder's decision.
+
+## Addendum I — Top recommendations: evidence strength vs goal fit
+
+- Commit: `8f386c9dd` on `claude/pensive-edison-wq49yx` (not merged).
+- Change: rows tag Nexus evidence as "Confirmed match" / "Possible match" (from `finding.evidence_strength`), separate from goal relevance; a set-up state every row in a group shares is said once in the group header; the featured card no longer repeats its summary, home goal, evidence line or set-up track inside its disclosure.
+- Core/Nexus dependencies: none new. Existing contracts only (`/api/plays`, objective progress, `/api/intelligence/overview/evidence-recommendations`). Open asks unchanged: vendor labels on evidence `sources`; a confidence field on plan steps.
+- Tests: web 339 files / 2134 tests pass; tsc and ESLint clean on changed files.
+- Browser: `/e2e/shots/plays` axe 0 violations at 1440 light, 390, 1440 dark. Console: only the dev-only Vercel analytics CSP block (pre-existing).
+- NOT RUN: Plays production acceptance, authenticated gravitre.app UI, deploy checks (no merge, no deploy).
+- Portable: `lib/plays/top-recommendations.ts` helpers `sharedSetup`, `relevanceOf`, `strengthLabel` are pure and UI-agnostic.
+
+| File | sha256 (first 16) |
+|---|---|
+| apps/web/lib/plays/top-recommendations.ts | af4dd68954c19b4e |
+| apps/web/components/plays/top-recommendations.tsx | 6a34fc76b36a5fb9 |
+| apps/web/components/plays/top-recommendations.css | a66645b823e11b29 |
