@@ -211,10 +211,35 @@ describe("Goals page", () => {
   it("opens measurable goals in Goals, never in a separate Objectives destination", () => {
     const objectiveGoal = { ...active, successMetrics: { ...active.successMetrics, contract: { target: { value: 10 } } } } as GoalRecord
     state.entries["goals-list"] = { data: [objectiveGoal] }
-    state.entries[JSON.stringify(["goal-objective-progress", "g2"])] = { data: { current: 4, target: 10, plan: [] } }
+    state.entries["goals-progress:default:g2"] = {
+      data: { g2: { state: "loaded", progress: { metricKey: "qualified_leads", current: 4, target: 10, remaining: 6, metrics: [], attributedToObjective: {}, actionsAwaitingVerification: 2, plan: [] } } },
+    }
     render(<GoalsPage />)
     expect(host.querySelector('a[href^="/objectives"]')).toBeNull()
     expect([...host.querySelectorAll('a[href="/goals/g2"]')].some((a) => a.textContent?.includes("Open goal"))).toBe(true)
+    const row = host.querySelector(".go-row")!
+    expect(row.textContent).toContain("4of 10")
+    expect(row.textContent).toContain("2 awaiting confirmation, not counted")
+    expect(row.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("40")
+  })
+
+  it("counts like with like, asks unmeasured goals for a number, and lists decisions waiting", () => {
+    const measured = { ...active, id: "g3", category: "objective", successMetrics: { contract: { metricKey: "meetings_booked", target: { value: 34 } } } } as GoalRecord
+    state.entries["goals-list"] = { data: [measured, active] }
+    state.entries["goals-progress:default:g3"] = {
+      data: { g3: { state: "loaded", progress: { metricKey: "meetings_booked", current: 19, target: 34, remaining: 15, metrics: [], attributedToObjective: { meetings_booked: 3 }, actionsAwaitingVerification: 4, plan: [] } } },
+    }
+    state.entries["/api/approvals"] = { data: { approvals: [{ id: "a1", title: "Send 6 follow-ups", requestedBy: "Follow up on warm replies", status: "pending" }] } }
+    render(<GoalsPage />)
+    const stats = [...host.querySelectorAll(".go-stats > div")].map((d) => d.querySelector("dt")?.textContent + "=" + d.querySelector("dd")?.firstChild?.textContent)
+    expect(stats).toEqual(["Measured goals=1", "Moved by verified results=1", "Awaiting confirmation=4", "Need a number=1"])
+    const unmeasured = [...host.querySelectorAll(".go-row")].find((r) => r.querySelector(`a[href="/goals/${active.id}"]`))!
+    expect(unmeasured.textContent).toContain("Needs a number")
+    expect(unmeasured.querySelector(".go-next-a")?.textContent).toBe("Add a measure")
+    const wait = host.querySelector(".go-wait")!
+    expect(wait.textContent).toContain("1 decision")
+    expect(wait.textContent).toContain("Send 6 follow-ups")
+    expect(wait.querySelector('a[href="/approvals"]')).not.toBeNull()
   })
   it("hides the related work callout when nothing real matches", () => {
     state.entries["goals-list"] = { data: [draft] }
