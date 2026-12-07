@@ -468,8 +468,9 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
           {/* User Avatar */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="group relative h-11 w-11 rounded-full p-0 hover:bg-accent sm:h-8 sm:w-8" aria-label="Account menu" data-testid="account-identity">
-                {/* Initials are decorative here; the button's name is "Account menu" (WCAG 2.5.3). */}
+              <Button variant="ghost" size="icon" className="group relative h-11 w-11 rounded-full p-0 hover:bg-accent sm:h-8 sm:w-8" data-testid="account-identity">
+                {/* Named by text, not aria-label: the initials are decorative (WCAG 2.5.3, 4.1.2). */}
+                <span className="sr-only">Account menu</span>
                 <span aria-hidden className="contents">
                   <UserAccountAvatar
                     useCurrentUser
