@@ -398,6 +398,9 @@ export function useVoiceDuplexSession(options: Options) {
   const strictAudioGenerationRef = useRef(false)
   const audioGenerationNegotiationRef = useRef(createAudioGenerationNegotiation())
   const highestAudioReplyRef = useRef(-1)
+  // A PCM-only cut does not cancel the independent HTTP TTS pipeline, but
+  // must revoke any pending sound unlock for the previous PCM queue.
+  const pcmRecoveryEpochRef = useRef(0)
   const generationFaultRef = useRef(false)
   // voice_overlap_duck_v1: the reply is ducked while the server classifies a
   // user turn that overlaps it (speech.duck / speech.unduck).
@@ -575,6 +578,7 @@ export function useVoiceDuplexSession(options: Options) {
   }, [clearAudioReplyWatchdog, emitOutputDiagnostic])
 
   const stopPcmPlayback = useCallback(() => {
+    pcmRecoveryEpochRef.current += 1
     // Short fade-out in the player rather than a hard stop: cutting a waveform
     // mid-cycle is itself a click.
     pcmPlayerRef.current?.flush()
@@ -905,7 +909,9 @@ export function useVoiceDuplexSession(options: Options) {
       socket: wsRef.current, context: audioCtxRef.current, epoch: startupEpochRef.current,
     }))
     const generation = playbackGenerationRef.current
+    const pcmRecoveryEpoch = pcmRecoveryEpochRef.current
     const ownsRecovery = () => stillCurrent() && generation === playbackGenerationRef.current
+      && pcmRecoveryEpoch === pcmRecoveryEpochRef.current
     const ctx = audioCtxRef.current
     await unlockVoicePlayback()
     if (!ownsRecovery()) return

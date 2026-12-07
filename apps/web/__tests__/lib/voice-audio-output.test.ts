@@ -34,6 +34,16 @@ describe("voice duplex audible output contract", () => {
     expect(hook).toMatch(/stillCurrent\(\) && generation === playbackGenerationRef\.current/)
   })
 
+  it("invalidates a pending audio unlock on a PCM-only cut, including server interruption", () => {
+    const flush = hook.slice(hook.indexOf("const stopPcmPlayback"), hook.indexOf("const stopPlayback = "))
+    expect(flush).toContain("pcmRecoveryEpochRef.current += 1")
+    const resume = hook.slice(hook.indexOf("const resumeBlockedPlayback = "), hook.indexOf("const resumeBlockedPlaybackRef"))
+    expect(resume).toContain("const pcmRecoveryEpoch = pcmRecoveryEpochRef.current")
+    expect(resume).toContain("pcmRecoveryEpoch === pcmRecoveryEpochRef.current")
+    expect(resume).toMatch(/await unlockVoicePlayback\(\)\s+if \(!ownsRecovery\(\)\) return/)
+    expect(resume).toMatch(/await ensureAudioOutputRunning\(ctx\)\s+if \(!ownsRecovery\(\)\) return/)
+  })
+
   it("does not close the shared output context when a voice session ends", () => {
     expect(hook).toMatch(/if \(!audioCtxSharedRef\.current\) \{/)
     expect(hook).toMatch(/outputCtx\?\.close\(\)/)
