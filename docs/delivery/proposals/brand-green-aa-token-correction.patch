@@ -1,0 +1,127 @@
+diff --git a/apps/web/app/globals.css b/apps/web/app/globals.css
+index c597f3e16..004cdca8c 100644
+--- a/apps/web/app/globals.css
++++ b/apps/web/app/globals.css
+@@ -23,7 +23,7 @@
+   --color-gray-500: #9a9d98;
+   --color-gray-600: #59665f;
+   /* Nodus --color-brand was #f17463; Gravitre action green (= --signal-600) */
+-  --color-brand: #0b8a5c;
++  --color-brand: #087a51;
+   --color-brand-soft: #ddf3e8;
+   --shadow-aceternity:
+     0px 2px 3px -1px rgba(0, 0, 0, 0.1), 0px 1px 0px 0px rgba(25, 28, 33, 0.02),
+@@ -374,7 +374,7 @@
+   --ink-950: var(--g-carbon);
+   /* v4 green scale: bright signal, mid action, deep text. */
+   --signal-500: #19c37d;
+-  --signal-600: #0b8a5c;
++  --signal-600: #087a51;
+   --signal-300: #63d6b3;
+   --signal-wash: #f3fbf7;
+   --ion-500: #2b59e0;
+@@ -439,17 +439,17 @@
+   --status-estimate: var(--attention-500);
+   --status-idle: #8b9097;
+ 
+-  --brand: #0b8a5c;
++  --brand: #087a51;
+   --brand-soft: #ddf3e8;
+-  --g-brand: #0b8a5c;
+-  --g-brand-hover: #0a7a51;
+-  --g-brand-active: #0a6b47;
++  --g-brand: #087a51;
++  --g-brand-hover: #0a6b47;
++  --g-brand-active: #085a3c;
+   --g-brand-soft: #ddf3e8;
+   --g-brand-muted: #19c37d;
+   --g-brand-surface: #f3fbf7;
+   --g-brand-border: #cdebdc;
+   --g-brand-glow: 0 0 #0000;
+-  --g-emerald: #0b8a5c;
++  --g-emerald: #087a51;
+   --g-emerald-deep: #0a6b47;
+   --g-emerald-mint: #ddf3e8;
+   --g-emerald-pale: #f3fbf7;
+@@ -584,6 +584,8 @@
+ }
+ 
+ .dark {
++  /* Dark mode keeps the current green: the darker light-mode value would lose contrast on dark surfaces. */
++  --signal-600: #0b8a5c;
+   --background: #101214;
+   --foreground: #f0f2f4;
+   --card: #181b1f;
+diff --git a/apps/web/components/home/v3/home-v3.css b/apps/web/components/home/v3/home-v3.css
+index 9b2336639..12e2162de 100644
+--- a/apps/web/components/home/v3/home-v3.css
++++ b/apps/web/components/home/v3/home-v3.css
+@@ -9,7 +9,7 @@
+   --gv-subtle: #efefea;
+   --gv-hover: #f7f7f4;
+   --gv-ghost-hover: #e2e2dc;
+-  --gv-brand: #0b8a5c;
++  --gv-brand: #087a51;
+   --gv-brand-strong: #0a6b47;
+   --gv-accent: #19c37d;
+   --gv-mint: #ddf3e8;
+@@ -33,6 +33,7 @@
+   min-height: 100%;
+ }
+ .dark .gv-home {
++  --gv-brand: #0b8a5c;
+   --gv-canvas: #0f100f;
+   --gv-card: #171917;
+   --gv-border: #2a2c29;
+diff --git a/apps/web/components/marketplace/catalog/catalog.css b/apps/web/components/marketplace/catalog/catalog.css
+index 813f08629..9a1178e66 100644
+--- a/apps/web/components/marketplace/catalog/catalog.css
++++ b/apps/web/components/marketplace/catalog/catalog.css
+@@ -11,11 +11,12 @@
+   --mp-chip: #f7f7f4;
+   --mp-ghost: #efefea;
+   --mp-ghost-hover: #e2e2dc;
+-  --mp-green: #0b8a5c;
++  --mp-green: #087a51;
+   --mp-green-hover: #0a6b47;
+   color: var(--mp-ink);
+ }
+ .dark .mp {
++  --mp-green: #0b8a5c;
+   --mp-card: #171917;
+   --mp-border: #2a2c29;
+   --mp-rule: #232522;
+diff --git a/apps/web/components/settings/settings-kit.css b/apps/web/components/settings/settings-kit.css
+index c79c24c2f..c6925e8bf 100644
+--- a/apps/web/components/settings/settings-kit.css
++++ b/apps/web/components/settings/settings-kit.css
+@@ -28,7 +28,7 @@
+   --gs-dark: #141513;
+   --gs-dark-hover: #2a2c2a;
+   --gs-on-dark: #ffffff;
+-  --gs-green: #0b8a5c;
++  --gs-green: #087a51;
+   --gs-green-strong: #0a6b47;
+   --gs-green-bright: #19c37d;
+   --gs-green-bg: #eaf7f0;
+diff --git a/apps/web/components/workspace/workspace.css b/apps/web/components/workspace/workspace.css
+index e593126b7..dfe19a998 100644
+--- a/apps/web/components/workspace/workspace.css
++++ b/apps/web/components/workspace/workspace.css
+@@ -19,7 +19,7 @@
+   --gv-soft: #f7f7f4;
+   --gv-head: #fbfbf9;
+   --gv-ghost-hover: #e2e2dc;
+-  --gv-brand: #0b8a5c;
++  --gv-brand: #087a51;
+   --gv-brand-strong: #0a6b47;
+   --gv-accent: #19c37d;
+   --gv-ring: rgba(25, 195, 125, 0.14);
+@@ -53,6 +53,7 @@
+   min-height: 100%;
+ }
+ .dark .gv-ws {
++  --gv-brand: #0b8a5c;
+   --gv-canvas: #0f100f;
+   --gv-card: #171917;
+   --gv-border: #2a2c29;
