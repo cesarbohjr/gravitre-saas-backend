@@ -1,0 +1,60 @@
+/* My plays (Gen 2): one authority explainer instead of three filter cards that repeated the tabs,
+   and a list + detail layout where the detail stays in view and leads with its action. */
+
+.gv-ws .pl-howauth { margin: 0 0 16px; border: 1px solid var(--ov-line); border-radius: 14px; background: var(--ov-card); }
+.gv-ws .pl-howauth summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 18px; cursor: pointer; list-style: none; border-radius: 14px; }
+.gv-ws .pl-howauth summary::-webkit-details-marker { display: none; }
+.gv-ws .pl-howauth summary::before { content: "▸"; color: var(--ov-muted); font-size: 12px; transition: transform 0.15s ease; }
+.gv-ws .pl-howauth[open] summary::before { transform: rotate(90deg); }
+.gv-ws .pl-howauth summary:focus-visible { outline: 2px solid var(--ov-focus, #0f7b55); outline-offset: 2px; }
+.gv-ws .pl-howauth summary .t { font-size: 14px; font-weight: 600; color: var(--ov-head); }
+.gv-ws .pl-howauth summary .d { font-size: 13.5px; color: var(--ov-muted); }
+.gv-ws .pl-howauth ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--ov-line); }
+.gv-ws .pl-howauth li { display: flex; gap: 10px; padding: 14px 18px; border-left: 1px solid var(--ov-line); font-size: 13.5px; line-height: 1.5; color: var(--ov-muted); }
+.gv-ws .pl-howauth li:first-child { border-left: 0; }
+.gv-ws .pl-howauth li b { display: block; color: var(--ov-head); font-weight: 600; }
+@media (max-width: 760px) {
+  .gv-ws .pl-howauth ol { grid-template-columns: 1fr; }
+  .gv-ws .pl-howauth li { border-left: 0; border-top: 1px solid var(--ov-line); }
+  .gv-ws .pl-howauth li:first-child { border-top: 0; }
+}
+
+/* Detail: below 1024px a play opens its own page, so the stacked panel isn't shown. */
+@media (max-width: 1023px) {
+  .gv-ws .pl-mine .pl-side { display: none; }
+}
+@media (min-width: 1024px) {
+  .gv-ws .pl-mine .au-split { flex-wrap: nowrap; align-items: flex-start; }
+  .gv-ws .pl-mine .au-main { flex: 1 1 auto; min-width: 0; }
+  .gv-ws .pl-mine .pl-side { position: sticky; top: 12px; align-self: flex-start; flex: 0 0 340px; max-width: 340px; max-height: calc(100vh - 120px); overflow-y: auto; border-left: 1px solid var(--ov-line); }
+}
+.gv-ws .pl-side h3 a { color: inherit; text-decoration: none; }
+.gv-ws .pl-side h3 a:hover { text-decoration: underline; }
+.gv-ws .pl-side-act { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.gv-ws .pl-latest { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--ov-line); }
+.gv-ws .pl-latest-head { display: flex; align-items: baseline; justify-content: space-between; padding-top: 10px; }
+.gv-ws .pl-latest-head a { font-size: 13px; color: var(--ov-head); text-decoration: underline; text-underline-offset: 2px; }
+.gv-ws .pl-latest-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ov-muted); }
+.gv-ws .pl-latest ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.gv-ws .pl-latest li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--ov-line); border-radius: 10px; background: var(--ov-card); }
+.gv-ws .pl-latest-badge { justify-self: start; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--ov-chip); color: var(--ov-ink-2); }
+.gv-ws .pl-latest li[data-kind="verified"] .pl-latest-badge { background: #e3f3ea; color: #0b5a3c; }
+.gv-ws .pl-latest li[data-kind="failed"] .pl-latest-badge,
+.gv-ws .pl-latest li[data-kind="inconclusive"] .pl-latest-badge { background: #fbeee0; color: #7a4510; }
+.gv-ws .pl-latest-title { font-size: 14px; font-weight: 500; color: var(--ov-head); }
+.gv-ws .pl-latest-meta { font-size: 12.5px; color: var(--ov-muted); }
+.dark .gv-ws .pl-latest li[data-kind="verified"] .pl-latest-badge { background: #12392a; color: #9ee0bf; }
+.dark .gv-ws .pl-latest li[data-kind="failed"] .pl-latest-badge,
+.dark .gv-ws .pl-latest li[data-kind="inconclusive"] .pl-latest-badge { background: #3d2a14; color: #f3c58f; }
+
+/* With the detail beside the list, the department moves to the detail until there's room for both. */
+@media (min-width: 1024px) and (max-width: 1439px) {
+  .gv-ws .pl-mine .pl-c-dept { display: none; }
+  .gv-ws .ov-page.dash .pl-mine .pl-tbl { min-width: 0; }
+}
+
+/* Phones: the illustration filled the first screen. The stats above the tabs filter the same way. */
+@media (max-width: 599px) {
+  .gv-ws .pl-page .ov-hero-art { display: none; }
+}

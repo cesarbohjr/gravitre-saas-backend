@@ -47,6 +47,14 @@ describe("an entry claims only what Core recorded", () => {
     const e = entryFromResult(result("r3", "VERIFIED FAILURE"), "obj_1", names)!
     expect([e.kind, e.delta, entryBadge(e)]).toEqual(["no_change", null, "Verified · no change"])
   })
+  it("a value with a currency but no unit is shown as money", () => {
+    const e = entryFromResult(result("r4", "VERIFIED SUCCESS", { unit: undefined, currency: "USD", delta_value: 184000 }), "obj_1", names)!
+    expect(entryBadge(e)).toBe("Verified +$184K")
+  })
+  it("with no goal given, keeps a Play's rows for every goal", () => {
+    expect(entryFromResult(result("r5", "VERIFIED SUCCESS", {}, "obj_other"), null, names)?.id).toBe("r5")
+    expect(entryFromResult(result("r5", "VERIFIED SUCCESS", {}, "obj_other"), "obj_1", names)).toBeNull()
+  })
   it("ignores another goal's results, recommendations and rows without an id", () => {
     expect(entryFromResult(result("r4", "VERIFIED SUCCESS", {}, "obj_2"), "obj_1", names)).toBeNull()
     expect(entryFromResult(result("r5", "RECOMMENDED"), "obj_1", names)).toBeNull()

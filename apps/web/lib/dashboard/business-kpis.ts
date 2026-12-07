@@ -194,6 +194,7 @@ export function formatBusinessValue(
             style: "currency",
             currency,
             notation: Math.abs(value) >= 100_000 ? "compact" : "standard",
+            minimumFractionDigits: 0,
             maximumFractionDigits: Math.abs(value) >= 100_000 ? 1 : 0,
           }).format(value)
         } catch {

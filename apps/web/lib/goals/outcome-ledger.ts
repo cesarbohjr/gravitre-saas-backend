@@ -96,9 +96,10 @@ function sourceSystem(meta: Record<string, unknown>): string | null {
 }
 
 /** One Core business result as a ledger entry, or null when it isn't this Goal's or isn't an event. */
-export function entryFromResult(row: Record<string, unknown>, objectiveId: string, playNames: Record<string, string>): LedgerEntry | null {
+/** One Core result row as a ledger entry. `objectiveId: null` keeps rows for every goal (a Play's own history). */
+export function entryFromResult(row: Record<string, unknown>, objectiveId: string | null, playNames: Record<string, string>): LedgerEntry | null {
   const meta = obj(row.metadata)
-  if (str(meta.objective_id) !== objectiveId) return null
+  if (objectiveId !== null && str(meta.objective_id) !== objectiveId) return null
   const id = str(row.id)
   const kind = stateKind(str(meta.verification_state) ?? "")
   if (!id || !kind) return null
@@ -122,7 +123,8 @@ export function entryFromResult(row: Record<string, unknown>, objectiveId: strin
     playKey,
     delta,
     metricKey,
-    unit: str(meta.unit),
+    // A row that names a currency but no unit is money; without this it would print as a bare number.
+    unit: str(meta.unit) ?? (str(meta.currency) ? "currency" : null),
     currency: str(meta.currency),
     href: playKey ? `/plays/${encodeURIComponent(playKey)}` : null,
   }

@@ -90,7 +90,7 @@ describe("objective progress page", () => {
     expect(text).toContain("Confirmed from this goal’s Plays")
     expect(text).toMatch(/\$12,000/)
     // Target and remaining use the metric's currency too.
-    expect(text).toContain("$115.0K")
+    expect(text).toContain("$115K")
     expect(text).toContain("$33,000")
     expect(text).toContain("Done, awaiting confirmation")
     expect(text).toContain("Actions awaiting confirmation aren’t counted as progress.")

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
 import { ArrowRight, ChevronRight, Download, LayoutGrid, Rows3, Search, SquareKanban } from "lucide-react"
@@ -38,16 +39,17 @@ import {
   nextGrant,
   readinessOf,
   setupHref,
-  shareOf,
   summarize,
   tierOf,
   type PlayFilters,
   type PlayReadinessState,
   type PlayTier,
 } from "@/components/plays/plays-board-model"
-import { PlayDetailArt, PlaysArt } from "@/components/dashboard/art/dashboard-art"
+import { PlaysArt } from "@/components/dashboard/art/dashboard-art"
 import { TopRecommendations } from "@/components/plays/top-recommendations"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
+import { entryBadge, entryFromResult, whenLabel, type LedgerEntry } from "@/lib/goals/outcome-ledger"
+import "@/components/plays/my-plays.css"
 import "@/components/plays/top-recommendations.css"
 import "@/components/workspace/ops-v4.css"
 import "@/components/workspace/automate-v1.css"
@@ -210,6 +212,8 @@ function PlaysBoard() {
   const [orgId, setOrgId] = useState<string | null>(null)
   useEffect(() => {
     setOrgId(getSelectedOrgFromStorage()?.id ?? null)
+    // A phone gets cards, not a desktop table that scrolls sideways.
+    if (window.matchMedia?.("(max-width: 759px)").matches) setView("cards")
     const fromUrl = new URLSearchParams(window.location.search).get("tab")
     if (fromUrl === "mine" || fromUrl === "recommended") setTab(fromUrl)
   }, [])
@@ -223,6 +227,17 @@ function PlaysBoard() {
     const url = new URL(window.location.href)
     url.searchParams.set("tab", next)
     window.history.replaceState(window.history.state, "", url)
+  }
+
+  // Wide screens keep the list and the selected play side by side. Below 1024px there is no room for
+  // a second column, so a play opens its own page instead of a panel stacked under the list.
+  const router = useRouter()
+  const openPlay = (key: string) => {
+    if (typeof window !== "undefined" && window.matchMedia?.("(max-width: 1023px)").matches) {
+      router.push(`/plays/${encodeURIComponent(key)}`)
+      return
+    }
+    setSelectedKey(key)
   }
 
   const setFilter = <K extends keyof PlayFilters>(key: K, value: PlayFilters[K]) => {
@@ -316,7 +331,7 @@ function PlaysBoard() {
   const loading = isLoading && !data
 
   return (
-    <div className="ov-page dash" data-composition="operate">
+    <div className="ov-page dash pl-page" data-composition="operate">
       <section aria-labelledby="plays-hero" className="ov-hero">
         <div className="ov-hero-art">
           <PlaysArt />
@@ -431,47 +446,27 @@ function PlaysBoard() {
       ) : (
       <div role="tabpanel" id="plays-panel-mine" aria-labelledby="plays-tab-mine" className="pl-mine">
       {plays.length ? (
-        <section className="pl-card-sec" aria-labelledby="plays-levels">
-          <div className="pl-lvls-head">
-            <div>
-              <h2 id="plays-levels">Authority levels</h2>
-              <p>Every play starts in Observe. Grant more authority when the results earn it.</p>
-            </div>
-            <span className="hint">Select a level to filter the list</span>
-          </div>
-          <div className="pl-lvls" role="group" aria-label="Filter by authority level">
-            {TIERS.map((tier) => {
-              const count = summary.tiers[tier.tier]
-              const share = shareOf(count, summary.total)
-              const on = filters.tier === tier.tier
-              return (
-                <button
-                  key={tier.tier}
-                  type="button"
-                  className="pl-lvl"
-                  data-tier={tier.tier}
-                  aria-pressed={on}
-                  onClick={() => setFilters(on ? EMPTY_FILTERS : { ...EMPTY_FILTERS, tier: tier.tier })}
-                >
-                  <span className="top">
-                    <span className="pl-lnum">{tier.n}</span>
-                    <span className="eb">{TIER_LABEL[tier.tier]}</span>
-                    {on ? <span className="sel">Showing</span> : null}
-                  </span>
-                  <span className="n">
-                    <strong>{count}</strong>
-                    {count === 1 ? "play" : "plays"} · {share}% of total
-                  </span>
-                  <span className="t">{tier.title}</span>
-                  <span className="d">{tier.body}</span>
-                  <span className="bar" aria-hidden>
-                    <i style={{ width: `${share}%` }} />
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </section>
+        <details className="pl-howauth">
+          <summary>
+            <span className="t">How authority works</span>
+            <span className="d">Every play starts in Observe. Grant more when its verified results earn it.</span>
+          </summary>
+          <ol>
+            {TIERS.map((tier) => (
+              <li key={tier.tier} data-tier={tier.tier}>
+                <span className="pl-lnum" aria-hidden>
+                  {tier.n}
+                </span>
+                <span>
+                  <b>
+                    {TIER_LABEL[tier.tier]} · {tier.title}
+                  </b>
+                  <span>{tier.body}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </details>
       ) : null}
 
       {!error || data ? (
@@ -579,7 +574,7 @@ function PlaysBoard() {
                       key={item.play.key}
                       item={item}
                       selected={selected?.play.key === item.play.key}
-                      onSelect={() => setSelectedKey(item.play.key)}
+                      onSelect={() => openPlay(item.play.key)}
                     />
                   ))}
                 </div>
@@ -602,7 +597,7 @@ function PlaysBoard() {
                               item={item}
                               compact
                               selected={selected?.play.key === item.play.key}
-                              onSelect={() => setSelectedKey(item.play.key)}
+                              onSelect={() => openPlay(item.play.key)}
                             />
                           ))
                         )}
@@ -615,7 +610,7 @@ function PlaysBoard() {
                   <table className="pl-tbl" aria-label="Plays">
                     <colgroup>
                       <col />
-                      <col style={{ width: 150 }} />
+                      <col className="pl-c-dept" style={{ width: 150 }} />
                       <col style={{ width: 128 }} />
                       <col style={{ width: 150 }} />
                       <col style={{ width: 104 }} />
@@ -625,7 +620,7 @@ function PlaysBoard() {
                     <thead>
                       <tr>
                         <th scope="col">Play</th>
-                        <th scope="col">Department</th>
+                        <th scope="col" className="pl-c-dept">Department</th>
                         <th scope="col">Authority</th>
                         <th scope="col">Readiness</th>
                         <th scope="col">Apps</th>
@@ -644,15 +639,16 @@ function PlaysBoard() {
                           <tr
                             key={item.play.key}
                             aria-selected={selected?.play.key === item.play.key}
-                            onClick={() => setSelectedKey(item.play.key)}
+                            onClick={() => openPlay(item.play.key)}
                           >
                             <td>
-                              <button type="button" className="pl-namebtn" onClick={() => setSelectedKey(item.play.key)}>
+                              {/* Activates the row: its click (mouse or keyboard) bubbles to the row's handler, so it opens once. */}
+                              <button type="button" className="pl-namebtn">
                                 <span className="pl-name">{item.play.name}</span>
                                 <span className="pl-desc">{item.play.objective}</span>
                               </button>
                             </td>
-                            <td>
+                            <td className="pl-c-dept">
                               <span className="pl-dept">
                                 <span className="pl-dsq" style={{ background: DEPT_SWATCH[dept] }} aria-hidden />
                                 {departmentLabel(dept)}
@@ -702,6 +698,7 @@ function PlaysBoard() {
             {selected ? (
               <PlaySide
                 item={selected}
+                orgId={orgId}
                 verified={verifiedByPlay.get(selected.play.key) ?? 0}
                 onGrant={(mode, label) => setGrantTarget({ item: selected, mode, label })}
               />
@@ -794,10 +791,12 @@ function PlayCard({
 
 function PlaySide({
   item,
+  orgId,
   verified,
   onGrant,
 }: {
   item: PlayListItem
+  orgId: string | null
   verified: number
   onGrant: (mode: PlayOperatingMode, label: string) => void
 }) {
@@ -807,23 +806,40 @@ function PlaySide({
   const readiness = readinessOf(item)
   const chips = connectorChips(item)
   return (
-    <aside className={cn("au-side", `tone-${tier}`)} aria-label={`${item.play.name} details`}>
-      <div className="au-side-art">
-        <PlayDetailArt />
-      </div>
+    <aside className={cn("au-side pl-side", `tone-${tier}`)} aria-label={`${item.play.name} details`}>
       <div className="ov-chips">
         <TierChip tier={tier} />
         <span className="au-tag">{departmentLabel(dept)}</span>
       </div>
-      <h3>{item.play.name}</h3>
+      <h3>
+        <Link href={`/plays/${item.play.key}`}>{item.play.name}</Link>
+      </h3>
       <p className="desc">{item.play.objective}</p>
+
+      <div className="pl-side-act">
+        {next ? (
+          <button type="button" className="ov-btn sm green" onClick={() => onGrant(next.mode, next.label)}>
+            {next.label}
+          </button>
+        ) : readiness !== "ready" ? (
+          <Link className="ov-btn sm green" href={setupHref(item.readiness)}>
+            Finish setup
+          </Link>
+        ) : null}
+        <Link className="ov-btn sm" href={`/plays/${item.play.key}`}>
+          Preview a run <ArrowRight size={14} aria-hidden />
+        </Link>
+      </div>
+      {readiness !== "ready" && item.readiness.blockers?.[0] ? (
+        <BlockerNote blocker={item.readiness.blockers[0]} />
+      ) : null}
 
       <span className="au-eyebrow">Authority</span>
       <ol className="au-ladder" aria-label="Authority levels">
         {ladder(item).map((rung) => (
           <li key={rung.tier} className={cn("au-rung", rung.state, `tone-${rung.tier}`)}>
             <b>{rung.label}</b>
-            <span>{rung.state === "current" ? "Current" : rung.state === "earned" ? "Earned" : "Locked"}</span>
+            <span>{rungLabel(rung.state, rung.tier, tier)}</span>
           </li>
         ))}
       </ol>
@@ -862,25 +878,67 @@ function PlaySide({
         </>
       ) : null}
 
-      {readiness !== "ready" && item.readiness.blockers?.[0] ? (
-        <BlockerNote blocker={item.readiness.blockers[0]} />
-      ) : null}
-
-      <div className="au-side-foot">
-        {next ? (
-          <button type="button" className="ov-btn sm green" onClick={() => onGrant(next.mode, next.label)}>
-            {next.label}
-          </button>
-        ) : readiness !== "ready" ? (
-          <Link className="ov-btn sm green" href={setupHref(item.readiness)}>
-            Finish setup
-          </Link>
-        ) : null}
-        <Link className="ov-btn sm" href={`/plays/${item.play.key}`}>
-          Preview a run <ArrowRight size={14} aria-hidden />
-        </Link>
-      </div>
+      <LatestResults playKey={item.play.key} playName={item.play.name} orgId={orgId} />
     </aside>
+  )
+}
+
+const TIER_RANK: Record<PlayTier, number> = { off: 0, observe: 1, recommend: 2, act: 3 }
+
+/** A rung below the current level is behind the play; one above is only available, never "earned". */
+function rungLabel(state: "current" | "earned" | "locked", rung: PlayTier, current: PlayTier): string {
+  if (state === "current") return "Current"
+  if (TIER_RANK[rung] < TIER_RANK[current]) return "Passed"
+  return state === "earned" ? "Can be granted" : "Locked"
+}
+
+/**
+ * The selected play's latest results, straight from Core's `play_business_result/v1` rows. Only a
+ * verified result carries a value; a finished run is never listed as a result.
+ */
+function LatestResults({ playKey, playName, orgId }: { playKey: string; playName: string; orgId: string | null }) {
+  const { data, error, isLoading } = useSWR(`play-latest:${orgId ?? "default"}:${playKey}`, () =>
+    playsApi.outcomes(playKey, { orgId, limit: 20 }),
+  )
+  const entries = useMemo(() => {
+    const rows = data?.outcomes ?? []
+    const out: LedgerEntry[] = []
+    for (const row of rows) {
+      const meta = (row.metadata && typeof row.metadata === "object" ? row.metadata : {}) as Record<string, unknown>
+      const entry = entryFromResult({ ...row, metadata: { ...meta, play_key: playKey } }, null, { [playKey]: playName })
+      if (entry) out.push({ ...entry, detail: entry.detail.replace(`${playName} · `, "") })
+    }
+    return out.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")).slice(0, 3)
+  }, [data, playKey, playName])
+
+  return (
+    <section className="pl-latest" aria-labelledby={`latest-${playKey}`}>
+      <div className="pl-latest-head">
+        <span className="au-eyebrow" id={`latest-${playKey}`}>
+          Latest results
+        </span>
+        {entries.length ? <Link href={`/plays/${playKey}`}>See all</Link> : null}
+      </div>
+      {isLoading && !data ? (
+        <p className="pl-latest-note">Reading results…</p>
+      ) : error ? (
+        <p className="pl-latest-note">Couldn&apos;t read this play&apos;s results right now.</p>
+      ) : entries.length === 0 ? (
+        <p className="pl-latest-note">No results recorded yet. A finished run isn&apos;t a result until the source system confirms it.</p>
+      ) : (
+        <ul>
+          {entries.map((entry) => (
+            <li key={entry.id} data-kind={entry.kind}>
+              <span className="pl-latest-badge">{entryBadge(entry)}</span>
+              <span className="pl-latest-title">{entry.title}</span>
+              <span className="pl-latest-meta">
+                {entry.detail} · {whenLabel(entry.at)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 
