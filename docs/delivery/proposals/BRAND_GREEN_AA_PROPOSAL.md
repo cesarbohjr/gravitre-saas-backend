@@ -27,7 +27,7 @@ The action green `#0b8a5c` is used for primary buttons, selected tabs, links and
   - the logo;
   - marketing pages;
   - any token name, component or layout.
-- **Size:** 5 files, +17/−11 lines. No hue change: the new value is the same green, about 10% darker.
+- **Size:** 5 files, +16/−11 lines. No hue change: the new value is the same green, about 10% darker.
 
 ## Evidence (local test harness, not production)
 
