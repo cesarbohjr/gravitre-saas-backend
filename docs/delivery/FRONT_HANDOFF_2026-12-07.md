@@ -126,3 +126,77 @@ Accessibility findings still open:
 1. The Ask Gravitre dock overlap (A5), so the bottom of every page stays reachable.
 2. The approval queue and Trust & Safety journeys: the same pass on rendered screens, keyboard use and honest status.
 3. Rewire the wizard's approval step to `/objectives/new`, or to `promote` once CR-1 lands.
+
+---
+
+## Addendum B: increment after 0ab25f2be (source SHA `bf72660968a1f63b425503b9af9a8aec0307c563`)
+
+Branch: `claude/pensive-edison-wq49yx`. Commits: `73ddd5e9f` (dock focus), `1f4e3bd67` (approval receipts), `bf7266096` (settings, billing and Trust & Safety AA fixes).
+
+### B1. Changed files (sha256 prefix, git blob prefix at HEAD)
+
+| File | sha256 | blob |
+| --- | --- | --- |
+| `apps/web/__tests__/gravitre/ai-helper-mobile-offset.test.ts` | 7fa34824096505ac | 84bbe43e8a57 |
+| `apps/web/__tests__/gravitre/approval-local-review.test.tsx` | c790526f3b36ae9a | 4b011d57cef7 |
+| `apps/web/__tests__/lib/approval-receipt.test.ts` | fec1699027087716 | 873a6c0982a4 |
+| `apps/web/app/(app)/approvals/page.tsx` | d7297d69cd4c7224 | 4284759303b7 |
+| `apps/web/components/gravitre/app-shell.tsx` | a1ea6da5f5ea79fb | 7c7087c50efd |
+| `apps/web/components/settings/organization-settings.tsx` | 5939cc8b770fb3dd | 60b2fe6683f1 |
+| `apps/web/components/settings/settings-kit.css` | aff26c3c9124f87c | c79c24c2f4a9 |
+| `apps/web/components/trust-safety/trust-safety-approvals.tsx` | b5908cf65eabd233 | d05f3a1b1556 |
+| `apps/web/components/trust-safety/trust-safety-audit.tsx` | c69853076edecab8 | 1b5384a17c7c |
+| `apps/web/components/trust-safety/trust-safety-roles.tsx` | a5b480c89e11a708 | ca81a0ac4e1c |
+| `apps/web/lib/approvals/approval-receipt.ts` | 37e2edd63793a72b | 5d58c1811b3a |
+
+No backend, migration or Voice files changed.
+
+### B2. What changed
+
+- **A5 closed (dock overlap).** The scrolling `<main>` reserves scroll padding for the Ask Gravitre launcher and the mobile action docks, so keyboard focus scrolls clear of them. A Tab sweep at 390 px went from 67% coverage (approvals "Filter by risk") to none. The only residual is "View history" at 820 px: 9% covered, at the end of the content.
+- **Approval receipts follow Core.** `lib/approvals/approval-receipt.ts` writes the toast only from Core's response (`success`, `message`, `status` / `run.status`). A recorded vote that still needs another approver says so. An "already decided" 409 shows as a neutral notice, "Someone already decided this. Your decision was not applied.", where it used to be a success toast. This change is used on both the Approvals page and the Trust & Safety approvals view.
+- **WCAG AA fixes:**
+  - The settings group labels and hints had 3.11:1 contrast; they are now 4.9:1.
+  - The workspace logo file input now has an accessible name.
+  - Audit rows use their visible text as their name (WCAG 2.5.3).
+  - The role matrix scroll region is now focusable and named.
+
+### B3. Verification at `bf7266096`
+
+- `tsc --noEmit`: PASS.
+- Vitest (`__tests__/gravitre`, `__tests__/settings`, `__tests__/lib`): 220 files and 1520 tests, all PASS.
+- **axe (WCAG 2.2 AA, shot harness, not production).** Evidence is in `docs/delivery/evidence/front-2026-12-07b/`, with before results in `journeys-before-*.json`.
+
+| Screen | 1440 before → after | 390 before → after |
+| --- | --- | --- |
+| billing-states | 3 → 0 | 0 → 0 |
+| settings (general) | 1 → 0 | 1 → 0 |
+| settings-audit | 6 → 0 | 0 → 0 |
+| settings-roles | 0 → 0 | 1 → 0 |
+| settings-security, settings-environments, notifications | 0 | 0 |
+| connector-detail, marketplace, approvals, connectors | only A1 (brand green) | only A1 |
+
+- **Console errors:** only harness noise remains. That means the Vercel analytics script blocked by the dev CSP, plus tunnel failures for external logo images. The billing page also logs one React warning: "Encountered a script tag while rendering", which is a low-priority source to find.
+
+### B4. Integration with Algo's candidate (`experiment/voice-chromium-core-joined-20261204`)
+
+- A local merge of this branch into the candidate gives merge `a23781adb`. There is **one conflict**, in the imports of the runs page. The resolution is the union of both import lists, adding `runHeadlineFallback` after the candidate's imports. The resolved file is sha256 `a30da3bfed46511439ba0327ae6d44027367c901e8d82a338f267c26d3dd5fbb`, blob `3071ef5176e9a1da17ec6489e3a02126664c2bf6`.
+- On the merged tree, tsc and test failures are **identical to the candidate alone**: 2 tsc errors in `hooks/use-voice-duplex-session.ts` (`onActiveChange`, `onStarted`) and 4 failing Voice tests (voice-audio-output, voice-overlap-duck, voice-pcm-diagnostics). They are pre-existing, Voice-owned, and not touched by Front.
+- **batchId:** no repair is needed, and none is duplicated. Core returns `batchId`, and the client never reads the batch ID (items are keyed by `itemKey`), so mixed versions stay compatible in any rollout order.
+- **Ask for Algo:** the candidate's `runApprovalReceipt` (`lib/runs/run-outcome-display.ts`) and Front's `approvalReceipt` overlap. After the merge, please keep one, so approval copy has a single source.
+
+### B5. For Codex review (via Algo)
+
+- `backend/app/routers/enterprise.py` (c462ca4, admin gating) is a Core authorization change made earlier on this branch with the owner's OK. It needs Core-owner review before merge.
+- CR-1 to CR-8 are unchanged from §9.
+
+### B6. Still NOT RUN
+
+Hosted authenticated acceptance on gravitre.app; the Plays production acceptance workflow; signed Windows/macOS desktop packaging and physical install. The blockers are the same as §8.
+
+### B7. Next Front task
+
+A1 is still waiting on a design or founder decision on the brand green. Front's next tasks:
+1. Find the billing page's script-tag warning.
+2. The Tauri companion's session-recovery and deep-link code paths, which can be tested without signing.
+3. The wizard → `/objectives/new` rewire.
