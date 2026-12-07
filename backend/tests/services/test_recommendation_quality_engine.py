@@ -72,3 +72,36 @@ def test_should_suppress_matches_rejection_fingerprint():
     fingerprint = hashlib.sha256(rec_id.encode()).hexdigest()[:16]
     assert engine.should_suppress([f"rejected_{fingerprint}"], rec_id) is True
     assert engine.should_suppress([], rec_id, action_text=action) is False
+
+
+@pytest.mark.asyncio
+async def test_verified_zero_is_not_neutralized_when_ranking():
+    engine = RecommendationQualityEngine(settings=MagicMock())
+    engine._outcomes = AsyncMock()
+    engine._outcomes.calculate_outcome_score.side_effect = lambda org, kind, key, **kw: (
+        {"status": "ok", "score": 0.0} if key == "all-failed" else {"status": "insufficient_data"}
+    )
+    ranked = await engine.rank_recommendations(
+        [{"id": "all-failed", "confidence": .7}, {"id": "unknown", "confidence": .7}], org_id="o",
+    )
+    assert [r["id"] for r in ranked] == ["unknown", "all-failed"]
+    assert ranked[1]["historical_success_rate"] == 0.0
+    specialist = await engine.rank_specialist_candidates("o", [{"persona_key": "all-failed"}])
+    assert specialist[0]["historical_success_rate"] == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -1, 10, True, "not-scored"])
+async def test_explicit_invalid_confidence_cannot_outrank_valid_recommendation(invalid):
+    engine = RecommendationQualityEngine(settings=MagicMock())
+    engine._outcomes = AsyncMock()
+    engine._outcomes.calculate_outcome_score.return_value = {"status": "ok", "score": float("nan")}
+    engine._outcomes.get_department_outcome_summary.return_value = {"status": "ok", "score": float("inf")}
+    ranked = await engine.rank_recommendations(
+        [{"id": "invalid", "confidence": invalid}, {"id": "valid", "confidence": .7}],
+        org_id="o", department="operations",
+    )
+    assert [r["id"] for r in ranked] == ["valid"]
+    assert ranked[0]["historical_success_rate"] == .5
+    assert ranked[0]["department_outcome_score"] is None
+    assert ranked[0]["quality_score"] == .61
