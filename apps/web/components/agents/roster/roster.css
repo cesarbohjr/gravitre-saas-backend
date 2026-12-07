@@ -27,7 +27,8 @@
 .gv-ws .rs-view .ic { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--gv-subtle); color: var(--gv-text); flex: 0 0 auto; }
 .gv-ws .rs-view.on .ic { background: var(--gv-dark-2); color: var(--gv-accent); }
 .gv-ws .rs-view b { display: block; font-weight: 600; font-size: 14px; }
-.gv-ws .rs-view small { display: block; font-size: 12px; opacity: 0.75; font-weight: 400; }
+.gv-ws .rs-view small { display: block; font-size: 12px; color: var(--gv-muted); font-weight: 400; }
+.gv-ws .rs-view.on small { color: inherit; opacity: 0.85; }
 .gv-ws .rs-view:focus-visible { outline: 3px solid rgba(25, 195, 125, 0.4); outline-offset: 2px; }
 .gv-ws .rs-actions { display: flex; gap: 10px; align-items: center; margin-left: auto; flex-wrap: wrap; }
 .gv-ws .rs-ask { font-size: 14px; color: var(--gv-brand); }
@@ -68,7 +69,7 @@
 .gv-ws .rs-standout a { color: #19c37d; font-weight: 500; text-decoration: none; font-size: 14px; }
 .gv-ws .rs-standout a:hover { color: #3fd99a; }
 .gv-ws .rs-standout .gv-pill { background: #1c3a2d; color: #19c37d; }
-.gv-ws .rs-standout .gv-ava.rs-ava { width: 54px; height: 54px; font-size: 17px; border-radius: 13px; box-shadow: none; background: #8a5a06; color: #f1c46b; }
+.gv-ws .rs-standout .gv-ava.rs-ava { width: 54px; height: 54px; font-size: 17px; border-radius: 13px; box-shadow: none; background: #8a5a06; color: #fff1cf; }
 .gv-ws .rs-standout .rs-ava .dot { border-color: #0b0c0c; }
 .gv-ws .rs-spark { display: flex; align-items: flex-end; gap: 6px; height: 64px; }
 .gv-ws .rs-spark span { flex: 1; background: #19c37d; border-radius: 4px; min-height: 3px; transform-origin: bottom; animation: rsGrow 0.9s cubic-bezier(0.22, 1, 0.36, 1) both; }

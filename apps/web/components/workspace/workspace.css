@@ -19,7 +19,7 @@
   --gv-soft: #f7f7f4;
   --gv-head: #fbfbf9;
   --gv-ghost-hover: #e2e2dc;
-  --gv-brand: #0b8a5c;
+  --gv-brand: #087a51;
   --gv-brand-strong: #0a6b47;
   --gv-accent: #19c37d;
   --gv-ring: rgba(25, 195, 125, 0.14);
@@ -53,6 +53,7 @@
   min-height: 100%;
 }
 .dark .gv-ws {
+  --gv-brand: #0b8a5c;
   --gv-canvas: #0f100f;
   --gv-card: #171917;
   --gv-border: #2a2c29;

@@ -23,7 +23,7 @@
   --color-gray-500: #9a9d98;
   --color-gray-600: #59665f;
   /* Nodus --color-brand was #f17463; Gravitre action green (= --signal-600) */
-  --color-brand: #0b8a5c;
+  --color-brand: #087a51;
   --color-brand-soft: #ddf3e8;
   --shadow-aceternity:
     0px 2px 3px -1px rgba(0, 0, 0, 0.1), 0px 1px 0px 0px rgba(25, 28, 33, 0.02),
@@ -374,7 +374,7 @@
   --ink-950: var(--g-carbon);
   /* v4 green scale: bright signal, mid action, deep text. */
   --signal-500: #19c37d;
-  --signal-600: #0b8a5c;
+  --signal-600: #087a51;
   --signal-300: #63d6b3;
   --signal-wash: #f3fbf7;
   --ion-500: #2b59e0;
@@ -439,17 +439,17 @@
   --status-estimate: var(--attention-500);
   --status-idle: #8b9097;
 
-  --brand: #0b8a5c;
+  --brand: #087a51;
   --brand-soft: #ddf3e8;
-  --g-brand: #0b8a5c;
-  --g-brand-hover: #0a7a51;
-  --g-brand-active: #0a6b47;
+  --g-brand: #087a51;
+  --g-brand-hover: #0a6b47;
+  --g-brand-active: #085a3c;
   --g-brand-soft: #ddf3e8;
   --g-brand-muted: #19c37d;
   --g-brand-surface: #f3fbf7;
   --g-brand-border: #cdebdc;
   --g-brand-glow: 0 0 #0000;
-  --g-emerald: #0b8a5c;
+  --g-emerald: #087a51;
   --g-emerald-deep: #0a6b47;
   --g-emerald-mint: #ddf3e8;
   --g-emerald-pale: #f3fbf7;
@@ -584,6 +584,8 @@
 }
 
 .dark {
+  /* Dark mode keeps the current green: the darker light-mode value would lose contrast on dark surfaces. */
+  --signal-600: #0b8a5c;
   --background: #101214;
   --foreground: #f0f2f4;
   --card: #181b1f;

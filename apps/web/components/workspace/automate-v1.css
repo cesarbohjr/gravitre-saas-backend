@@ -191,7 +191,7 @@
 .gv-ws .au-day { position: relative; min-height: 110px; border: 1px solid var(--ov-border); border-radius: 12px; background: var(--ov-card); padding: 8px; display: flex; flex-direction: column; gap: 4px; text-align: left; color: var(--ov-ink); min-width: 0; }
 .gv-ws .au-day:hover { border-color: var(--ov-control); }
 .gv-ws .au-day.out { background: var(--ov-band); }
-.gv-ws .au-day.out .num { color: var(--ov-idle); }
+.gv-ws .au-day.out .num { color: var(--ov-muted); font-weight: 500; }
 .gv-ws .au-day[aria-pressed="true"] { border-color: var(--ov-green); box-shadow: 0 0 0 1px var(--ov-green); }
 .gv-ws .au-day .num { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 999px; font-size: 13px; font-weight: 600; align-self: flex-start; }
 .gv-ws .au-day.today .num { background: var(--ov-dark); color: var(--ov-on-dark); }
