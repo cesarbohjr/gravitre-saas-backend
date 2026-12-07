@@ -152,3 +152,15 @@ def test_managed_ticket_path_cannot_be_injected(ticket_id):
 @pytest.fixture(autouse=True)
 def managed_remote_ownership(monkeypatch):
     monkeypatch.setattr("app.services.managed_service_desk_tools.scoped_connection", lambda *a, **kw: {"errors": []})
+
+
+@pytest.mark.parametrize("body", [{}, {"ticket": {"status": 3}}, {"ticket": {"id": 43}},
+                                  {"ticket": {"id": True}}, {"ticket": {"id": 42.0}}])
+def test_freshservice_readback_never_infers_identity_from_selector(body):
+    from app.services.tool_types import ToolError
+
+    with patch("app.services.managed_service_desk_tools._request", return_value=("connector", body)) as transport:
+        with pytest.raises(ToolError) as refused:
+            _freshservice_tickets_get(_ctx(), {"ticket_id": 42, "connector_id": "connector"})
+    assert refused.value.code == "provider_identity_unverified"
+    assert transport.call_args.kwargs["method"] == "GET"
