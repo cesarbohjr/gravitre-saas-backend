@@ -63,9 +63,11 @@ Rules Front relies on:
 ### Front status
 
 - **Adapter:** `apps/web/lib/objectives/objective-activity.ts` (`activityFromProgress`).
-- **Section:** `apps/web/components/objectives/objective-activity-section.tsx`. It takes `progress.activity` and makes no network calls of its own.
-- **Tests:** `__tests__/lib/objective-activity.test.ts` and `__tests__/gravitre/objective-activity-section.test.tsx`.
-- **Browser check:** the `obj_meetings` shot fixture has the block and renders it. The `obj_msp_sla` fixture, generated from Core's real planner, has no block and shows the fallback. In both cases the browser made zero requests to the three old routes.
+- **Rendered in:** the Goal detail Outcome Ledger, `apps/web/components/goals/objective-goal-page.tsx`, built by `apps/web/lib/goals/outcome-ledger.ts` (`buildLedger`). It replaced `objective-activity-section.tsx` (2026-12-07).
+- **Until Core serves the block**, the ledger lists this goal's Play results from the existing `GET /api/plays/{key}/outcomes` (one read per plan Play, pinned with `x-org-id`, filtered to `metadata.objective_id`), and says runs and approvals are listed in Runs and Approvals. CR-3 outcomes, when served, are merged by id with those rows, so nothing is shown twice.
+- **Known limit, needs Core:** `/api/plays/{key}/outcomes` applies `limit` (max 200) to the whole workspace before filtering by Play. A busy workspace can push a goal's older results out of that window. The page compares listed verified results against `attributedToObjective` and says "Not every verified result is listed" when they differ. CR-3 (`activity.outcomes` scoped to the objective) removes the limit.
+- **Tests:** `__tests__/lib/objective-activity.test.ts`, `__tests__/lib/outcome-ledger.test.ts` and `__tests__/gravitre/objective-progress-page.test.tsx`.
+- **Browser check:** `/e2e/shots/objective/obj_meetings` (Play results and the proposed block) and `/e2e/shots/objective/obj_msp_sla` (Core-generated plan, no results readable): axe 0 at 1440 and 390, light and dark.
 
 ## CR-7: original-run replay on execute
 

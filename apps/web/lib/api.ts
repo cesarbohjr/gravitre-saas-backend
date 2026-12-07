@@ -2838,7 +2838,15 @@ export const playsApi = {
     }>(apiUrl("/api/plays")),
   impact: (range?: BusinessMetricRange) =>
     fetcher<PlayImpactSummary>(apiUrl(`/api/plays/impact${range ? `?range=${range}` : ""}`)),
-  outcomes: (playKey: string) => fetcher<{ playKey: string; outcomes: Array<Record<string, unknown>>; count: number; truthRule: string }>(apiUrl(`/api/plays/${encodeURIComponent(playKey)}/outcomes`)),
+  /**
+   * A Play's recorded business results (Core `play_business_result` rows). Pass `orgId` to pin the
+   * read to the workspace a page loaded in. Core applies `limit` before filtering by Play.
+   */
+  outcomes: (playKey: string, opts?: { orgId?: string | null; limit?: number }) =>
+    fetcher<{ playKey: string; outcomes: Array<Record<string, unknown>>; count: number; truthRule: string }>(
+      apiUrl(`/api/plays/${encodeURIComponent(playKey)}/outcomes${opts?.limit ? `?limit=${Math.min(200, Math.max(1, Math.floor(opts.limit)))}` : ""}`),
+      opts?.orgId ? { headers: { "x-org-id": opts.orgId } } : undefined,
+    ),
 }
 
 // ============ Objectives (objective-first plans on verified metrics) ============
