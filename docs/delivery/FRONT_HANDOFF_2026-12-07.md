@@ -487,7 +487,7 @@ No repair is needed, and none was duplicated.
 
 **Automated checks at `c260481a9`:**
 - Web: `tsc` passes. Vitest: 339 files, 2131 tests pass. ESLint passes on the changed files. `next build` passes (428 pages, at `01a262623`).
-- Desktop: `tsc -b` and `vite build` pass. Vitest: 6 files, 26 tests pass.
+- Desktop: `tsc -b` and `vite build` pass. Vitest: 5 files, 26 tests pass.
 - No dependency changes in this addendum.
 
 **NOT RUN:**
