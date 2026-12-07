@@ -904,12 +904,14 @@ export function useVoiceDuplexSession(options: Options) {
     const stillCurrent = capturePlaybackRecovery(() => ({
       socket: wsRef.current, context: audioCtxRef.current, epoch: startupEpochRef.current,
     }))
+    const generation = playbackGenerationRef.current
+    const ownsRecovery = () => stillCurrent() && generation === playbackGenerationRef.current
     const ctx = audioCtxRef.current
     await unlockVoicePlayback()
-    if (!stillCurrent()) return
+    if (!ownsRecovery()) return
     if (ctx && isResumableAudioState(ctx.state)) {
       await ensureAudioOutputRunning(ctx)
-      if (!stillCurrent()) return
+      if (!ownsRecovery()) return
     }
     const outputRunning = !ctx || ctx.state === "running"
     if (!outputRunning) {
@@ -1246,6 +1248,13 @@ export function useVoiceDuplexSession(options: Options) {
     // Use the per-reply confirmation when available, not elapsed context time.
     const reports = sendPlaybackProgress("barge_in", { interrupted: true })
     const playbackOffsetMs = reports?.at(-1)?.played_ms ?? rendered
+    // The player fences scheduled audio on cut. Also fence the client-side
+    // reply here: blocked chunks may not have reached the player at all, and
+    // frames can arrive before Pipecat acknowledges the interruption.
+    const replyId = highestAudioReplyRef.current
+    if (strictAudioGenerationRef.current && replyId >= 0) {
+      interruptedReplyIdRef.current = Math.max(interruptedReplyIdRef.current ?? -1, replyId)
+    }
     stopPlayback()
     abortRef.current?.abort()
     abortRef.current = null

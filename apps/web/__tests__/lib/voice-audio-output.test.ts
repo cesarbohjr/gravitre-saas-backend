@@ -27,8 +27,11 @@ describe("voice duplex audible output contract", () => {
   })
 
   it("retries queued PCM after an explicit sound-unlock gesture", () => {
-    expect(hook).toMatch(/const queuedPcm = pcmBlockedQueueRef\.current\.splice\(0\)/)
+    expect(hook).toMatch(/replayVoiceQueue\(pcmBlockedQueueRef\.current, chunk => \{/)
     expect(hook).toMatch(/enqueuePcm\(chunk\.pcm, chunk\.sampleRate, chunk\.replyId\)/)
+    expect(hook).toMatch(/await unlockVoicePlayback\(\)\s+if \(!ownsRecovery\(\)\) return/)
+    expect(hook).toMatch(/await ensureAudioOutputRunning\(ctx\)\s+if \(!ownsRecovery\(\)\) return/)
+    expect(hook).toMatch(/stillCurrent\(\) && generation === playbackGenerationRef\.current/)
   })
 
   it("does not close the shared output context when a voice session ends", () => {
@@ -63,12 +66,17 @@ describe("voice physical-output failure handling", () => {
   })
 
   it("captures Pipecat playback offset before stopping audio on barge-in", () => {
-    const capture = hook.indexOf("const pcmOriginBeforeStop = pcmPlayerRef.current?.originTime() ?? null")
+    const capture = hook.indexOf("const rendered = player ? Math.max(0, Math.round(player.playedSeconds() * 1000)) : undefined")
     const stop = hook.indexOf("stopPlayback()", capture)
     const send = hook.indexOf("encodePipecatInterrupt({ playbackOffsetMs })", capture)
     expect(capture).toBeGreaterThan(-1)
     expect(stop).toBeGreaterThan(capture)
     expect(send).toBeGreaterThan(stop)
+    const beforeStop = hook.slice(capture, stop)
+    expect(beforeStop).toContain('sendPlaybackProgress("barge_in", { interrupted: true })')
+    expect(beforeStop).toContain("reports?.at(-1)?.played_ms ?? rendered")
+    expect(beforeStop).toContain("if (strictAudioGenerationRef.current && replyId >= 0)")
+    expect(beforeStop).toContain("interruptedReplyIdRef.current = Math.max(interruptedReplyIdRef.current ?? -1, replyId)")
   })
 })
 

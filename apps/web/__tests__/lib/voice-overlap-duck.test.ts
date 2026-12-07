@@ -186,7 +186,7 @@ describe("duplex hook duck handling", () => {
     expect(stop).toContain("overlapDuckRef.current.reset()")
     const speechStop = src.slice(
       src.indexOf('if (kind === "speech.interrupted" && speechInterruptionKind(msg) === "speech_stop")'),
-      src.indexOf('if (kind === "speech.interrupted") {'),
+      src.indexOf('if (kind === "speech.interrupted") {', src.indexOf('optsRef.current.onSpeechStopped?.({ replyId, workContinues })')),
     )
     expect(speechStop).toContain("endOverlapDuck()")
     const interrupt = src.slice(
