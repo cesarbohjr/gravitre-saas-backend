@@ -217,20 +217,28 @@ export function createApi(store: SessionStore) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ refresh_token: session.refreshToken }),
         })
-        assertSession(session)
         if (res.status === 401) {
+          // A rejected refresh token only signs out the session it belonged to.
+          assertSession(session)
           store.set(null)
           throw new SignedOutError("Your desktop session ended. Sign in again.", 401)
         }
         if (!res.ok) throw new ApiError(await detailOf(res, "Couldn't reach Gravitre"), res.status)
         const body = (await res.json()) as { access_token: string; refresh_token: string; expires_at?: number }
-        const next: DesktopSession = {
-          ...session,
+        const tokens = {
           accessToken: body.access_token,
           refreshToken: body.refresh_token,
           expiresAt: typeof body.expires_at === "number" ? body.expires_at : null,
         }
-        assertSession(session)
+        const latest = store.get()
+        if (latest !== session) {
+          // Refresh tokens are single-use: the old one is spent now. If the same sign-in only
+          // switched workspace meanwhile, keep the new tokens on the current session, or the
+          // next refresh would fail and sign the person out. The stale caller is still refused.
+          if (latest && latest.refreshToken === session.refreshToken) store.set({ ...latest, ...tokens })
+          throw new DesktopSessionChangedError()
+        }
+        const next: DesktopSession = { ...session, ...tokens }
         store.set(next)
         return next
       } finally {

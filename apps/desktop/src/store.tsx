@@ -3,6 +3,7 @@ import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
+import { approvalFailure, approvalReceipt } from "./lib/receipt"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
 import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
 
@@ -224,6 +225,12 @@ export function StoreProvider({
     [],
   )
 
+  /** A check bound to the current scope: false once the workspace, sign-in or mount it started in is gone. */
+  const scopeCheck = useCallback(() => {
+    const generation = scopeGeneration.current
+    return () => mounted.current && !signedOut.current && generation === scopeGeneration.current
+  }, [])
+
   const loadApprovals = useCallback(async () => {
     const generation = scopeGeneration.current
     const activeScope = () => mounted.current && !signedOut.current && generation === scopeGeneration.current
@@ -253,8 +260,10 @@ export function StoreProvider({
   }, [api, handleError, notify])
 
   const loadAssignments = useCallback(async () => {
+    const activeScope = scopeCheck()
     try {
       const rows = (await api.jobs()).map(toAssignment)
+      if (!activeScope()) return
       setAssignments({ data: rows, at: Date.now(), error: null })
       const seen = seenJobs.current
       if (seen) {
@@ -276,25 +285,29 @@ export function StoreProvider({
       }
       seenJobs.current = new Map(rows.map((a) => [a.id, a.status]))
     } catch (err) {
-      if (!handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
+      if (activeScope() && !handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
     }
-  }, [api, handleError, notify])
+  }, [api, handleError, notify, scopeCheck])
 
   const loadActivity = useCallback(async () => {
+    const activeScope = scopeCheck()
     try {
-      setActivity({ data: await api.activity(50), at: Date.now(), error: null })
+      const rows = await api.activity(50)
+      if (activeScope()) setActivity({ data: rows, at: Date.now(), error: null })
     } catch (err) {
-      if (!handleError(err)) setActivity((f) => ({ ...f, error: message(err, "Couldn't load activity") }))
+      if (activeScope() && !handleError(err)) setActivity((f) => ({ ...f, error: message(err, "Couldn't load activity") }))
     }
-  }, [api, handleError])
+  }, [api, handleError, scopeCheck])
 
   const loadTotals = useCallback(async () => {
+    const activeScope = scopeCheck()
     try {
-      setTotals({ data: await api.weekTotals(), at: Date.now(), error: null })
+      const data = await api.weekTotals()
+      if (activeScope()) setTotals({ data, at: Date.now(), error: null })
     } catch (err) {
-      if (!handleError(err)) setTotals((f) => ({ ...f, error: message(err, "Couldn't load results") }))
+      if (activeScope() && !handleError(err)) setTotals((f) => ({ ...f, error: message(err, "Couldn't load results") }))
     }
-  }, [api, handleError])
+  }, [api, handleError, scopeCheck])
 
   const refresh = useCallback(
     async (which: "approvals" | "assignments" | "activity" | "all" = "all") => {
@@ -386,11 +399,14 @@ export function StoreProvider({
         try {
           const result = await api.approve(a.id, activeScope)
           if (!activeScope()) return
-          if (result?.success === false) toast(String(result.message ?? "Approval did not complete."), "error")
-          else if (result?.status === "pending_approval") toast("Approval recorded. Another approver is still needed.")
-          else toast("Approval request acknowledged. Check the queue for the outcome.")
+          // Only Core's answer decides what this says (the same rules as the web queue).
+          const receipt = approvalReceipt(a.title, result)
+          toast(receipt.text, receipt.tone)
         } catch (err) {
-          if (activeScope() && !(err instanceof SignedOutError)) toast(message(err, "That approval didn't go through"), "error")
+          if (activeScope() && !(err instanceof SignedOutError)) {
+            const receipt = approvalFailure(err)
+            toast(receipt.text, receipt.tone)
+          }
         } finally {
           if (activeScope()) {
             await loadApprovals()

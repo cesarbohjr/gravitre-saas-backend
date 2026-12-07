@@ -90,7 +90,11 @@ test("an old in-flight refresh cannot restore a previous workspace or send an ap
   current = replacement
   release(Response.json({ access_token: "fresh", refresh_token: "fresh-refresh", expires_at: 100 }))
   await assert.rejects(result, DesktopSessionChangedError)
-  assert.equal(current, replacement)
+  // The previous workspace is not restored and no approval is sent. The same sign-in keeps the
+  // rotated tokens: its old refresh token is spent, so dropping them would sign it out later.
+  assert.equal(current.orgId, "replacement")
+  assert.equal(current.accessToken, "fresh")
+  assert.equal(current.refreshToken, "fresh-refresh")
   assert.deepEqual(requests, ["http://127.0.0.1:65531/api/auth/companion-refresh"])
 })
 

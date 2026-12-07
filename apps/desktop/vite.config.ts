@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
 import { fileURLToPath } from "node:url"
@@ -10,6 +11,8 @@ export default defineConfig({
   resolve: {
     alias: { "@web": fileURLToPath(new URL("../web", import.meta.url)) },
   },
+  // Vitest owns src/**; tests/*.mjs run under node:test (pnpm test runs both).
+  test: { include: ["src/**/*.test.{ts,tsx}"] },
   clearScreen: false,
   server: {
     port: 1420,
