@@ -230,7 +230,7 @@ export function TrustSafetyApprovals({
         return
       }
       toast.dismiss(`approval-${a.id}`)
-      toast.success("Approved", { description: receipt.description })
+      toast.success(receipt.title, { description: receipt.description })
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not approve"
       if (ALREADY_DECIDED.test(message)) {

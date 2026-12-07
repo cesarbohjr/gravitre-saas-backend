@@ -275,7 +275,7 @@ function DecisionQueue() {
       await refresh()
       setSelectedId(following)
       const runId = a.context.runId
-      toast.success("Approved", {
+      toast.success(receipt.title, {
         description: receipt.description,
         action: runId
           ? { label: "View run", onClick: () => router.push(`/runs/${runId}`) }

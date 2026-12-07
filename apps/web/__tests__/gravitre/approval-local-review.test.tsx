@@ -104,14 +104,14 @@ async function approveSelected(result: unknown) {
 
 it("describes an approval only by the status Core reported", async () => {
   await approveSelected({ status: "running" })
-  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted. The run is continuing." }))
+  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted. This run is executing." }))
   await approveSelected({ status: "pending_approval" })
-  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Recorded. Another approver is still needed." }))
+  expect(toastSpy.success).toHaveBeenLastCalledWith("Approval recorded", expect.objectContaining({ description: "Approval submitted. This run still needs approval." }))
   await approveSelected({ status: "failed" })
   expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted. Run status: failed." }))
   // Nothing reported: no claim that work is continuing.
   await approveSelected({})
-  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted." }))
+  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted" }))
 })
 
 it("does not present someone else's earlier decision as this user's success", async () => {
