@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta
+from decimal import Decimal
 from math import isfinite
 from typing import Any
 
@@ -19,7 +20,10 @@ def recommendation_learning_id(source_id: str) -> str:
 
 
 def _numeric_measurement(value: Any) -> bool:
-    # Ledger numbers are JSON numbers, not booleans or encoded strings.
+    # PostgREST supplies JSON numbers; the PostgreSQL adapter supplies Decimal.
+    # Neither booleans nor encoded strings are measurements.
+    if type(value) is Decimal:
+        return value.is_finite()
     return type(value) is int or (type(value) is float and isfinite(value))
 
 

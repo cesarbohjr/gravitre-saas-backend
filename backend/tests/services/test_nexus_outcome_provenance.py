@@ -1,5 +1,6 @@
 """Nexus measured-outcome provenance and tenant isolation."""
 from datetime import datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -212,6 +213,7 @@ async def test_advisory_creation_stays_visible_without_evicting_verified_plan_ev
     ("before_value", False), ("after_value", True),
     ("before_value", float("-inf")), ("after_value", float("inf")),
     ("before_value", float("nan")), ("after_value", "20"),
+    ("before_value", Decimal("NaN")), ("after_value", Decimal("Infinity")),
     ("measured_at", "not-a-time"), ("measured_at", "2026-12-02T00:00:00"),
 ])
 def test_malformed_measurement_cannot_influence_nexus_even_when_projection_matches(field, value):
@@ -234,3 +236,9 @@ def test_boolean_projection_is_not_equivalent_to_numeric_source():
     src = {**source(), "before_value": 1}
     row = {**derived(src), "before_value": True}
     assert not verified_business_outcome(Ledger([src]), "org-a", row)
+
+
+def test_native_postgresql_numeric_measurements_remain_eligible():
+    src = {**source(), "before_value": Decimal("0"), "after_value": Decimal("20.50")}
+    row = derived(src)
+    assert verified_business_outcome(Ledger([src]), "org-a", row)
