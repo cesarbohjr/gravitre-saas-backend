@@ -154,7 +154,7 @@ export default function NewObjectivePage() {
             }}
           >
             <div className="space-y-1.5">
-              <label htmlFor={`${formId}-statement`} className="text-sm font-medium">
+              <label htmlFor={`${formId}-statement`} className="block text-sm font-medium">
                 Objective
               </label>
               <Textarea
@@ -172,7 +172,7 @@ export default function NewObjectivePage() {
             </div>
             <div className="flex flex-wrap items-end gap-4">
               <div className="space-y-1.5">
-                <label htmlFor={`${formId}-target`} className="text-sm font-medium">
+                <label htmlFor={`${formId}-target`} className="block text-sm font-medium">
                   Target <span className="font-normal text-muted-foreground">(optional)</span>
                 </label>
                 <input
@@ -184,7 +184,7 @@ export default function NewObjectivePage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <label htmlFor={`${formId}-period`} className="text-sm font-medium">
+                <label htmlFor={`${formId}-period`} className="block text-sm font-medium">
                   Measured over
                 </label>
                 <select
@@ -258,7 +258,7 @@ export default function NewObjectivePage() {
                     <div>
                       <dt className={TYPE.meta}>Gap</dt>
                       <dd className="text-2xl font-semibold tabular-nums">{facts.gap}</dd>
-                      <dd className={TYPE.meta}>Unknown until both numbers are known.</dd>
+                      <dd className={TYPE.meta}>{facts.gap === "Unknown" ? "Unknown until both numbers are known." : "Target minus the verified starting point."}</dd>
                     </div>
                   </dl>
                   {brief.contract.definition ? (

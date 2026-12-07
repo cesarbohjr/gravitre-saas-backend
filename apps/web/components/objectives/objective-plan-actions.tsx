@@ -12,6 +12,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { TYPE } from "@/lib/design-system"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
@@ -95,13 +96,26 @@ export function ObjectivePlanActions({ objectiveId, orgId, hasReadyStep, onChang
         Starting creates a Play run for each ready step. Writes to your systems still pause in the Decision queue, and nothing counts as progress until your systems confirm it.
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          onClick={() => setConfirmOpen(true)}
-          disabled={busy !== null || !hasReadyStep || execution !== null}
-        >
-          {busy === "execute" ? "Starting…" : "Start ready steps"}
-        </Button>
+        {/* The dialog owns its trigger so focus returns to this button when it closes. */}
+        <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+          <AlertDialogTrigger asChild>
+            <Button type="button" disabled={busy !== null || !hasReadyStep || execution !== null}>
+              {busy === "execute" ? "Starting…" : "Start ready steps"}
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Start the ready steps?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Gravitre will start a Play run for each ready step in this plan. Any step that writes to your systems pauses for approval first. Blocked steps are skipped.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={() => void execute()}>Start steps</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <Button type="button" variant="outline" onClick={() => void replan()} disabled={busy !== null}>
           {busy === "replan" ? "Checking…" : "Re-check plan"}
         </Button>
@@ -144,20 +158,6 @@ export function ObjectivePlanActions({ objectiveId, orgId, hasReadyStep, onChang
         </div>
       ) : null}
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Start the ready steps?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Gravitre will start a Play run for each ready step in this plan. Any step that writes to your systems pauses for approval first. Blocked steps are skipped.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void execute()}>Start steps</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </section>
   )
 }

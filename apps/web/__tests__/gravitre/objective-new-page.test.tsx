@@ -103,6 +103,9 @@ describe("new objective page", () => {
     expect(items[0]).toContain("1 write always asks you first")
     expect(text()).toContain("Proposed, not started")
     expect(text()).toContain("Saved in Workspace A")
+    // A known gap is not described as unknown.
+    expect(text()).toContain("Target minus the verified starting point.")
+    expect(text()).not.toContain("Unknown until both numbers are known.")
   })
 
   it("lets the user pick another reading of the objective", async () => {

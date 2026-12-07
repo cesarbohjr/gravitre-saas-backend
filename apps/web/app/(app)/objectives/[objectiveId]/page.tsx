@@ -141,7 +141,7 @@ export default function ObjectiveProgressPage() {
                   ))}
                 </ul>
                 {data.planHistory.length > 1 ? (
-                  <p className={TYPE.meta}>The plan has been revised {data.planHistory.length - 1} times as results and provider limits changed.</p>
+                  <p className={TYPE.meta}>The plan has been revised {data.planHistory.length - 1 === 1 ? "once" : `${data.planHistory.length - 1} times`} as results and provider limits changed.</p>
                 ) : null}
               </section>
               <ObjectivePlanActions
