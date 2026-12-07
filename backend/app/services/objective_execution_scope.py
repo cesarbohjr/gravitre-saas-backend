@@ -162,6 +162,10 @@ def existing_objective_claim(client: Any, claim: ObjectivePlayClaim, *, play_key
         or row.get("created_by") != claim.actor_id or row.get("play_key") != play_key
         or meta.get("objective_id") != claim.objective_id
         or not marker.get("key_digest")
+        # An implicit request can inspect the canonical revision slot. A
+        # different explicit key must not be presented as a recorded alias.
+        or (claim.key_digest != _digest(("implicit", claim.revision))
+            and marker.get("key_digest") != claim.key_digest)
         or {k: v for k, v in marker.items() if k != "key_digest"}
            != {k: v for k, v in claim.marker().items() if k != "key_digest"}
     ):
@@ -178,7 +182,7 @@ def reserve_objective_play(client: Any, row: dict, claim: ObjectivePlayClaim) ->
             raise
         replay = existing_objective_claim(client, claim, play_key=row["play_key"])
         if replay is None:
-            raise ObjectiveClaimConflict("Objective execution claim could not be verified") from exc
+            raise ObjectiveClaimConflict("Objective start key or execution slot is already owned") from exc
         return replay
     if len(written) != 1 or written[0].get("id") != claim.run_id:
         raise ObjectiveClaimConflict("Objective execution claim acknowledgement was unavailable")

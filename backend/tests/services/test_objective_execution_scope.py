@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 from postgrest.exceptions import APIError
 
 from app.services import objective_execution_scope as scope
-from tests.db.pg_harness import pg_cluster, requires_pg
+from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 
 ORG, ENV, ACTOR, OBJECTIVE, REVISION, RUN, PLAY, APPROVAL = (
     str(UUID(int=i)) for i in range(1, 9)
@@ -72,7 +72,9 @@ def test_objective_links_require_canonical_binding_and_independent_receipt(monke
 def test_play_primary_key_arbitrates_concurrent_claim_and_restart():
     from tests.db.test_run_environment_binding_pg import connect
 
-    with pg_cluster("CREATE TABLE play_runs(id uuid PRIMARY KEY, row_data jsonb)") as pg:
+    ddl = "CREATE TABLE play_runs(id uuid PRIMARY KEY, org_id uuid, created_by uuid, metadata jsonb, row_data jsonb)"
+    fence_sql = (MIGRATIONS / "20261207050000_objective_play_key_replay_fence.sql").read_text()
+    with pg_cluster(ddl, fence_sql) as pg:
         class Query(Rows):
             def __init__(self):
                 super().__init__([])
@@ -91,8 +93,9 @@ def test_play_primary_key_arbitrates_concurrent_claim_and_restart():
                 try:
                     with connect(pg) as db:
                         if self.payload is not None:
-                            row = db.execute("INSERT INTO play_runs VALUES (%s,%s) RETURNING row_data",
-                                             (self.payload["id"], Jsonb(self.payload))).fetchone()
+                            row = db.execute("INSERT INTO play_runs VALUES (%s,%s,%s,%s,%s) RETURNING row_data",
+                                             (self.payload["id"], self.payload["org_id"], self.payload["created_by"],
+                                              Jsonb(self.payload["metadata"]), Jsonb(self.payload))).fetchone()
                         else:
                             row = db.execute("SELECT row_data FROM play_runs WHERE id=%s AND row_data->>'org_id'=%s",
                                              (self.filters["id"], self.filters["org_id"])).fetchone()
@@ -100,17 +103,27 @@ def test_play_primary_key_arbitrates_concurrent_claim_and_restart():
                     raise APIError({"code": "23505", "message": "duplicate"}) from exc
                 return SimpleNamespace(data=[row[0]] if row else [])
 
-        def reserve(key):
-            claim = claims(key)[0]
-            row = {"id": claim.run_id, "org_id": ORG, "created_by": ACTOR, "play_key": "safe",
+        def reserve(key, **kwargs):
+            claim = claims(key, **kwargs)[0]
+            row = {"id": claim.run_id, "org_id": claim.org_id, "created_by": claim.actor_id, "play_key": "safe",
                    "status": "running", "workflow_run_ids": [],
                    "metadata": {"objective_id": OBJECTIVE, "objective_execution": claim.marker()}}
             return scope.reserve_objective_play(SimpleNamespace(table=lambda _: Query()), row, claim)
 
         with ThreadPoolExecutor(2) as pool:
-            results = list(pool.map(reserve, ["tab-one", "tab-two"]))
+            results = list(pool.map(reserve, ["same-tab-key", "same-tab-key"]))
         assert sum(row is None for row in results) == 1
-        assert reserve("restart")["workflow_run_ids"] == []
-        changed = claims(requests=[{"playKey": "changed"}])[0]
+        winning_id = claims("same-tab-key")[0].run_id
+        # A restarted worker or timed-out client only sees the original claim.
+        assert reserve("same-tab-key")["id"] == winning_id
+        assert reserve(None)["workflow_run_ids"] == []
+        with pytest.raises(scope.ObjectiveClaimConflict):
+            reserve("different-tab-key")
+        with pytest.raises(scope.ObjectiveClaimConflict):
+            reserve("same-tab-key", plan={"id": PLAY})
+        assert reserve("new-revision-key", plan={"id": PLAY}) is None
+        assert reserve("same-tab-key", actor_id=PLAY) is None
+        assert reserve("same-tab-key", environment_id=PLAY) is None
+        changed = claims("same-tab-key", requests=[{"playKey": "changed"}])[0]
         with pytest.raises(scope.ObjectiveClaimConflict):
             scope.existing_objective_claim(SimpleNamespace(table=lambda _: Query()), changed, play_key="safe")
