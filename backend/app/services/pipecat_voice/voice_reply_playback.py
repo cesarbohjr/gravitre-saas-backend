@@ -285,9 +285,15 @@ class ReplyPlayback:
 
     # ---- played ----------------------------------------------------------------
     def apply_client_report(self, report: dict[str, Any]) -> bool:
+        # This reply's heard boundary is immutable once the browser reports
+        # the cut. Late progress and duplicate final reports must not extend it.
+        if self.client_interrupted:
+            return False
         played = _ms_or_none(report.get("played_ms"))
         received = _ms_or_none(report.get("received_ms"))
-        if played is None and received is None:
+        interrupted = report.get("interrupted") is True
+        # Received audio is not heard audio and cannot settle an interruption.
+        if played is None and (received is None or interrupted):
             return False
         # A positive claim before the first observed PCM cannot legitimately
         # settle an interrupted reply or become a permanent playback maximum.
@@ -309,7 +315,7 @@ class ReplyPlayback:
             # Reports can arrive late or out of order: played only grows.
             self.client_played_ms = max(self.client_played_ms or 0.0, played)
         self.client_reports += 1
-        if report.get("interrupted") is True:
+        if interrupted:
             self.client_interrupted = True
             if self._report_event is not None:
                 self._report_event.set()

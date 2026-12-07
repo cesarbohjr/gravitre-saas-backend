@@ -384,3 +384,37 @@ def test_non_boolean_interrupt_marker_cannot_settle_cut_history():
     assert not reply.apply_client_report({"played_ms": True})
     assert reply.apply_client_report({"played_ms": 20, "interrupted": True})
     assert reply.client_interrupted
+
+
+@pytest.mark.asyncio
+async def test_interruption_cut_stays_fixed_even_if_later_progress_arrives():
+    from app.services.pipecat_voice.voice_reply_playback import disconnect_heard_offset
+
+    generation = 1
+    tracker = VoicePlaybackTracker(reply_id_getter=lambda: generation)
+    tracker.note_assistant_text("One two three four five six.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(1000))
+    tracker.mark_interrupted(1)
+    ser = PlaybackReportingSerializer(playback_tracker=tracker)
+
+    async def deliver(**message):
+        return await ser.deserialize(json.dumps({"type": "playback.progress", "reply_id": 1, **message}))
+
+    # A receive-only message cannot settle what the person heard.
+    assert await deliver(received_ms=500, interrupted=True) is None
+    assert await tracker.wait_for_client_report(1, timeout_s=0) is None
+    assert await deliver(received_ms=900, played_ms=350, interrupted=True) is None
+    cut = await tracker.wait_for_client_report(1, timeout_s=0)
+    assert cut is not None
+    assert cut.client_played_ms == 350
+    before = disconnect_heard_offset(cut)
+
+    assert await deliver(received_ms=1000, played_ms=950) is None
+    assert await deliver(received_ms=1000, played_ms=990, interrupted=True) is None
+    assert (cut.client_received_ms, cut.client_played_ms, cut.client_reports) == (900, 350, 1)
+    assert disconnect_heard_offset(cut) == before
+
+    generation = 2
+    tracker.note_assistant_text("Here is the next answer.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(300))
+    assert tracker.note_client_report({"reply_id": 2, "played_ms": 100})
