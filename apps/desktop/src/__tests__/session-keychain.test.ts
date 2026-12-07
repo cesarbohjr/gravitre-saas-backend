@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const keychain = new Map<string, string>()
+let keychainDown = false
+const invoke = vi.fn(async (cmd: string, args: { name: string; value?: string }) => {
+  if (keychainDown) throw new Error("no secret service")
+  if (cmd === "secret_get") return keychain.get(args.name) ?? null
+  if (cmd === "secret_set") return void keychain.set(args.name, args.value!)
+  if (cmd === "secret_delete") return void keychain.delete(args.name)
+  throw new Error(cmd)
+})
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+
+const KEY = "gravitre.desktop.session"
+const meta = { orgId: "org_a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app", expiresAt: null }
+
+async function fresh() {
+  vi.resetModules()
+  return import("../lib/session")
+}
+
+beforeEach(() => {
+  ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
+  keychain.clear()
+  keychainDown = false
+  localStorage.clear()
+})
+afterEach(() => {
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
+})
+
+describe("desktop tokens live in the OS credential store", () => {
+  it("moves tokens an older build left in localStorage into the keychain and removes them from localStorage", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ ...meta, accessToken: "acc", refreshToken: "ref" }))
+    const s = await fresh()
+    const session = await s.restoreSession()
+    expect(session).toMatchObject({ accessToken: "acc", refreshToken: "ref", orgId: "org_a" })
+    expect(localStorage.getItem(KEY)).not.toMatch(/acc|ref"/)
+    expect(JSON.parse(keychain.get("session")!)).toEqual({ accessToken: "acc", refreshToken: "ref" })
+    expect(s.sessionPersistence()).toBe("keychain")
+  })
+
+  it("never writes tokens to localStorage when saving", async () => {
+    const s = await fresh()
+    s.saveSession({ ...meta, accessToken: "acc2", refreshToken: "ref2" })
+    await vi.waitFor(() => expect(keychain.get("session")).toContain("acc2"))
+    expect(localStorage.getItem(KEY)).not.toContain("acc2")
+    const again = await (await fresh()).restoreSession()
+    expect(again?.accessToken).toBe("acc2")
+  })
+
+  it("keeps the last of several quick saves (refresh rotation order)", async () => {
+    const s = await fresh()
+    for (const n of [1, 2, 3]) s.saveSession({ ...meta, accessToken: `acc${n}`, refreshToken: `ref${n}` })
+    await vi.waitFor(() => expect(keychain.get("session")).toContain("acc3"))
+  })
+
+  it("with no credential store, keeps legacy tokens in memory only and removes them from disk", async () => {
+    keychainDown = true
+    localStorage.setItem(KEY, JSON.stringify({ ...meta, accessToken: "acc", refreshToken: "ref" }))
+    const s = await fresh()
+    expect((await s.restoreSession())?.accessToken).toBe("acc")
+    expect(localStorage.getItem(KEY)).not.toContain("acc")
+    expect(s.sessionPersistence()).toBe("memory")
+  })
+
+  it("sign-out deletes the keychain entry", async () => {
+    const s = await fresh()
+    s.saveSession({ ...meta, accessToken: "acc", refreshToken: "ref" })
+    s.clearSession()
+    await vi.waitFor(() => expect(keychain.has("session")).toBe(false))
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(await (await fresh()).restoreSession()).toBeNull()
+  })
+})

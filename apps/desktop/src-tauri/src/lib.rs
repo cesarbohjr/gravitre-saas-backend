@@ -57,6 +57,41 @@ fn open_web_deep_link(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The OS credential store holds the session tokens (macOS Keychain, Windows Credential
+/// Manager, Secret Service on Linux). Only these names can be read or written from the page.
+const SECRET_SERVICE: &str = "app.gravitre.desktop";
+const SECRET_NAMES: [&str; 1] = ["session"];
+
+fn secret_entry(name: &str) -> Result<keyring::Entry, String> {
+    if !SECRET_NAMES.contains(&name) {
+        return Err(format!("unknown secret {name}"));
+    }
+    keyring::Entry::new(SECRET_SERVICE, name).map_err(|e| e.to_string())
+}
+
+/// `None` when nothing is stored. An error means the credential store itself is unavailable.
+#[tauri::command]
+fn secret_get(name: String) -> Result<Option<String>, String> {
+    match secret_entry(&name)?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn secret_set(name: String, value: String) -> Result<(), String> {
+    secret_entry(&name)?.set_password(&value).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn secret_delete(name: String) -> Result<(), String> {
+    match secret_entry(&name)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[tauri::command]
 fn show_companion_window(app: AppHandle) -> Result<(), String> {
     show_main(&app);
@@ -133,7 +168,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_web_deep_link,
             show_companion_window,
-            set_tray_status
+            set_tray_status,
+            secret_get,
+            secret_set,
+            secret_delete
         ])
         .manage(TrayState(Mutex::new(None)))
         .on_window_event(|window, event| {

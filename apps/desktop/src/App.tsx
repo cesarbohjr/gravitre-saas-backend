@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { StoreProvider, useStore, type Toast, type View } from "./store"
-import { clearPendingSignIn, loadPendingSignIn, loadSession, parseAuthDeepLink, saveSession, type DesktopSession } from "./lib/session"
+import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
 import { desktopRelease, isNewer, openWeb, type DesktopRelease } from "./lib/api"
 import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
 import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
@@ -295,7 +295,23 @@ function Themed({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const [session, setSession] = useState<DesktopSession | null>(() => loadSession())
+  const [session, setSession] = useState<DesktopSession | null>(null)
+  // Tokens come from the OS credential store, which answers asynchronously.
+  const [restoring, setRestoring] = useState(true)
+  // A sign-in link handled while restoring wins over whatever was stored before it.
+  const linked = useRef(false)
+  useEffect(() => {
+    let alive = true
+    void restoreSession()
+      .then((stored) => {
+        if (alive && !linked.current) setSession(stored)
+      })
+      .catch(() => {})
+      .finally(() => alive && setRestoring(false))
+    return () => {
+      alive = false
+    }
+  }, [])
   const [notice, setNotice] = useState<string | null>(null)
   const [welcome, setWelcome] = useState(false)
   const systemDark = useSystemDark()
@@ -319,6 +335,7 @@ export default function App() {
           continue
         }
         clearPendingSignIn()
+        linked.current = true
         saveSession(link.session)
         setNotice(null)
         setWelcome(true)
@@ -342,6 +359,9 @@ export default function App() {
     }
   }, [])
 
+  if (restoring && !session) {
+    return <div className={`g ${systemDark ? "dark" : ""}`} aria-busy="true" />
+  }
   if (!session) {
     return (
       <div className={`g ${systemDark ? "dark" : ""}`}>
