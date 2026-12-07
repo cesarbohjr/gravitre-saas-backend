@@ -18,6 +18,11 @@ def recommendation_learning_id(source_id: str) -> str:
     return str(uuid.uuid5(NAMESPACE, f"play_result:{source_id}"))
 
 
+def _numeric_measurement(value: Any) -> bool:
+    # Ledger numbers are JSON numbers, not booleans or encoded strings.
+    return type(value) is int or (type(value) is float and isfinite(value))
+
+
 def verified_play_result(row: dict[str, Any], org_id: str, event: str) -> bool:
     meta = row.get("metadata")
     if not isinstance(meta, dict):
@@ -35,8 +40,8 @@ def verified_play_result(row: dict[str, Any], org_id: str, event: str) -> bool:
         and meta.get("verification_method") and meta.get("metric_key")
         and meta.get("play_key") and meta.get("play_version")
         and meta.get("outcome_type") == "business_metric"
-        and row.get("measurement_status") == "recorded" and row.get("measured_at")
-        and row.get("before_value") is not None and row.get("after_value") is not None
+        and row.get("measurement_status") == "recorded" and _timestamp(row.get("measured_at")) is not None
+        and _numeric_measurement(row.get("before_value")) and _numeric_measurement(row.get("after_value"))
         and isinstance(refs, list) and any(isinstance(ref, dict) and all(
             ref.get(key) for key in ("system", "record_type", "record_id")) for ref in refs)
         and (event != "business_metric_improved" or meta.get("counted_in_total") is not False)
@@ -69,9 +74,10 @@ def verified_business_outcome(client: Any, org_id: str, row: dict[str, Any]) -> 
     source = rows[0]
     if source.get("id") != source_id or not verified_play_result(source, org_id, event):
         return False
-    if row.get("measurement_status") != "recorded" or any(
-        row.get(key) != source.get(key) for key in ("before_value", "after_value", "measured_at")
-    ):
+    if (row.get("measurement_status") != "recorded"
+            or not _numeric_measurement(row.get("before_value"))
+            or not _numeric_measurement(row.get("after_value"))
+            or any(row.get(key) != source.get(key) for key in ("before_value", "after_value", "measured_at"))):
         return False
     source_meta = source["metadata"]
     run_id = source["workflow_run_id"]

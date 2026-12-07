@@ -196,3 +196,31 @@ async def test_advisory_creation_stays_visible_without_evicting_verified_plan_ev
         assert bias_from_outcomes(ledger, "org-a", "renewal", settings) == expected
         assert bias_from_outcomes(ledger, "org-a", "advisory-0", settings)["weight_delta"] == 0
         assert bias_from_outcomes(ledger, "org-b", "renewal", settings)["weight_delta"] == 0
+
+
+@pytest.mark.parametrize("field, value", [
+    ("before_value", False), ("after_value", True),
+    ("before_value", float("-inf")), ("after_value", float("inf")),
+    ("before_value", float("nan")), ("after_value", "20"),
+    ("measured_at", "not-a-time"), ("measured_at", "2026-12-02T00:00:00"),
+])
+def test_malformed_measurement_cannot_influence_nexus_even_when_projection_matches(field, value):
+    src = {**source(), field: value}
+    row = derived(src)
+    ledger = Ledger([src, row])
+    assert not verified_business_outcome(ledger, "org-a", row)
+    assert bias_from_outcomes(ledger, "org-a", "renewal", object())["weight_delta"] == 0
+
+
+def test_real_zero_and_negative_measurements_remain_eligible():
+    src = {**source(success=False), "before_value": 0, "after_value": -5.5}
+    row = derived(src)
+    ledger = Ledger([src, row])
+    assert verified_business_outcome(ledger, "org-a", row)
+    assert bias_from_outcomes(ledger, "org-a", "renewal", object())["weight_delta"] == -.1
+
+
+def test_boolean_projection_is_not_equivalent_to_numeric_source():
+    src = {**source(), "before_value": 1}
+    row = {**derived(src), "before_value": True}
+    assert not verified_business_outcome(Ledger([src]), "org-a", row)
