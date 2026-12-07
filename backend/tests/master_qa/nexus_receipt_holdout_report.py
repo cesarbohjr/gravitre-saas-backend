@@ -2,6 +2,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+from math import comb
 
 from tests.master_qa.nexus_receipt_holdout import ReceiptPolicyPin, RouteChoice, assemble_receipt_holdout
 from tests.master_qa.nexus_sales_benchmark import Case, Label, _evaluate_blind
@@ -27,6 +28,22 @@ class ComparedTo:
     tied: int
     breakdown: tuple[RouteImpact, ...]
 
+    @property
+    def paired_accuracy_delta(self) -> Fraction:
+        """Absolute accuracy difference, including abstentions as scored."""
+        return Fraction(self.improved - self.regressed, self.cases)
+
+    @property
+    def paired_improvement_p(self) -> Fraction:
+        """Exact directional McNemar diagnostic; not a certification verdict.
+
+        This assumes independent case pairs. Shared incident/account clusters
+        require cluster-aware analysis before inferring population-level lift.
+        """
+        discordant = self.improved + self.regressed
+        return Fraction(sum(comb(discordant, n) for n in range(self.improved, discordant + 1)),
+                        1 << discordant)
+
 
 @dataclass(frozen=True, slots=True)
 class ObservedArm:
@@ -47,6 +64,11 @@ class ReceiptEvaluation:
     comparisons: tuple[ComparedTo, ComparedTo]
     arms: tuple[ObservedArm, ...]
     operating_limits_met: bool | None  # Not a decision-quality or launch verdict.
+
+    @property
+    def paired_both_baselines_p(self) -> Fraction:
+        """Intersection-union diagnostic for positive lift against both controls."""
+        return max(row.paired_improvement_p for row in self.comparisons)
 
 
 def adjudicate_receipt_routes(

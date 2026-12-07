@@ -254,6 +254,17 @@ async def test_route_impact_reports_all_cases_after_signed_label_release(compari
         assert {row.disposition: row.improved for row in comparison_row.breakdown} == {
             "policy_fallback": 1, "switched": 1, "same_model": 0,
         }
+    from fractions import Fraction
+
+    # Two perfect wins are not strong evidence; preserve the direction and
+    # use the weaker matched comparison when both controls must be beaten.
+    assert result.paired_both_baselines_p == Fraction(1, 4)
+    first, second = result.comparisons
+    assert first.paired_accuracy_delta == 1
+    worse = replace(second, improved=0, regressed=1, tied=1)
+    assert worse.paired_accuracy_delta == Fraction(-1, 2)
+    assert replace(result, comparisons=(first, worse)).paired_both_baselines_p == 1
+    assert replace(first, improved=0, tied=2).paired_improvement_p == 1
     # Nothing can be reported about impact when independent release is invalid.
     malicious = dict(signed, release=replace(signed["release"], signature=b"x" * 64))
     with pytest.raises(ValueError, match="signature"):
