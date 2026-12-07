@@ -637,3 +637,81 @@ def test_unresolved_conflict_forces_a_confidence_note() -> None:
     assert summary is not None
     assert summary["source_conflicts"]["unresolved"] == 1
     assert "disagree" in summary["confidence_note"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response,expected_gap", [
+    ('{"stance":"correct","keep":[1,9]}', "invalid_evidence_reference"),
+    ('{"stance":"correct","keep":[true]}', "invalid_evidence_reference"),
+    ('{"sufficient":"false"}', None),
+])
+async def test_sufficiency_does_not_certify_unreviewed_evidence(monkeypatch, response, expected_gap):
+    from app.services import model_router
+
+    async def complete(*args, **kwargs):
+        assert "Unshown excerpt" not in args[1]
+        return SimpleNamespace(content=response)
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    result = await assess_evidence_sufficiency(
+        query="What is our delivery status?",
+        rows=[{"content": f"Status excerpt {i}"} for i in range(8)] + [{"content": "Unshown excerpt"}],
+        bar=sufficiency_bar_for(query="What is our delivery status?"),
+    )
+    assert result.sufficient is False
+    assert result.should_escalate
+    assert not result.keep_indices
+    if expected_gap:
+        assert result.gaps == [expected_gap]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unshown", [False, True])
+async def test_real_turn_reports_live_conflict_but_never_resolves_unshown_claim(
+    monkeypatch, stub_sources, unshown,
+):
+    from app.services import model_router
+
+    async def packs(**kwargs):
+        return ("PACKS", {"fabric_hit_count": 2}, [
+            {"kind": "knowledge_pack", "source": "retired rule", "content": "old", "superseded_by": "rule v2"},
+            {"kind": "knowledge_pack", "source": "current policy", "content": "ready"},
+        ])
+
+    async def rag(**kwargs):
+        return ("RAG", {"org_rag_chunk_count": 1}, [
+            {"kind": "knowledge", "source": "current record", "content": "pending"},
+        ])
+
+    async def model(_task, prompt, **kwargs):
+        if "GENUINE factual contradictions" in prompt:
+            index = 8 if unshown else 2
+            return SimpleNamespace(content=(
+                '{"contradictions":[{"subject":"delivery","claims":['
+                '{"index":0,"claim":"old"},{"index":1,"claim":"ready"},'
+                f'{{"index":{index},"claim":"pending"}}]}}]}}'
+            ))
+        return SimpleNamespace(content='{"stance":"correct","keep":[]}')
+
+    monkeypatch.setattr(ctx_mod, "_retrieve_knowledge_packs", packs)
+    monkeypatch.setattr(ctx_mod, "_retrieve_org_rag", rag)
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=model))
+
+    block, meta = await ctx_mod.build_unified_turn_knowledge_context(
+        org_id="org-1",
+        query="What was the shipment's delivery status last quarter?",
+        client=object(),
+        settings=_settings(evidence_contradiction_check_enabled=True),
+        classification={"department": "sales"},
+        knowledge_assignments=[{"source_type": "knowledge_pack", "source_id": "pack.logistics", "enabled": True}],
+    )
+    assert meta["evidenceSufficiency"]["final_sufficient"] is True
+    if unshown:
+        assert meta["evidenceConflicts"]["count"] == 0
+        assert "CONFLICT on" not in block
+    else:
+        assert meta["evidenceConflicts"]["unresolved"] == 1
+        assert meta["evidenceConflicts"]["details"][0]["winner_index"] is None
+        assert "UNRESOLVED" in block
+        assert "Do not silently pick one" in block
+        assert summarize_evidence_process(meta)["evidence_met_standard"] is False
