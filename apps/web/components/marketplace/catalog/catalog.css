@@ -11,11 +11,12 @@
   --mp-chip: #f7f7f4;
   --mp-ghost: #efefea;
   --mp-ghost-hover: #e2e2dc;
-  --mp-green: #0b8a5c;
+  --mp-green: #087a51;
   --mp-green-hover: #0a6b47;
   color: var(--mp-ink);
 }
 .dark .mp {
+  --mp-green: #0b8a5c;
   --mp-card: #171917;
   --mp-border: #2a2c29;
   --mp-rule: #232522;
