@@ -118,11 +118,14 @@ async def read_receipt_calibrated_choice(
         picked = _pick(rows["counts"], default, len(cohort.train))
         if not picked.observations:
             return picked
-        # Bind exact scoped membership and the authoritative observation snapshot.
-        # Aggregate equality alone does not make two evidence sets equivalent.
+        # The common cohort pin binds the tier comparison and its evidence.
+        # Per-case decision clocks are pinned by the signed case manifest.
         frozen = {
-            "domain": "gravitre.nexus-receipt-calibration.v2", **identity,
+            "domain": "gravitre.nexus-receipt-calibration.v3", **identity,
             "cutoff": cohort.cutoff.astimezone(UTC).isoformat(),
+            "baseline_strategy_key": default,
+            "selected_strategy_key": picked.strategy_key,
+            "selection_reason": picked.reason,
             "train": sorted(cohort.train), "holdout": sorted(cohort.holdout),
             "receipt_observations_sha256": rows["receipt_observations_sha256"],
             "counts": sorted(rows["counts"], key=lambda row: row["strategy_key"]),

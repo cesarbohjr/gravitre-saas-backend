@@ -1,7 +1,7 @@
 """The receipt-based read only suggests a different constrained shadow choice."""
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -169,3 +169,29 @@ async def test_receipt_comparison_resolves_shared_policy_before_ablation(monkeyp
         assert result["candidate"]["llm_model"] == "receipt-model"
         assert result["reason"] == "qualified_shadow_preference"
         rpc.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_calibration_pin_binds_compared_tiers_across_matched_cases():
+    frozen = cohort()
+    rows = evidence()
+    getter = Mock(return_value=SimpleNamespace(execute=lambda: SimpleNamespace(data=rows)))
+    client = SimpleNamespace(rpc=getter)
+
+    async def read(window, baseline="llm:standard"):
+        return await read_receipt_calibrated_choice(
+            client, SCOPE, window, org_id=ORG, segment_key=SEGMENT, default=baseline,
+        )
+
+    original = await read(frozen)
+    later = await read(replace(frozen, decision_at=frozen.decision_at + timedelta(seconds=1)))
+    other_baseline = await read(frozen, "llm:reasoning")
+    equivalent = await read(replace(
+        frozen,
+        train=tuple(reversed(frozen.train)),
+        decision_at=frozen.decision_at.astimezone(timezone(timedelta(hours=-8))),
+    ))
+    assert original.evidence_sha256
+    assert later.evidence_sha256 == original.evidence_sha256
+    assert other_baseline.evidence_sha256 and other_baseline.evidence_sha256 != original.evidence_sha256
+    assert equivalent.evidence_sha256 == original.evidence_sha256
