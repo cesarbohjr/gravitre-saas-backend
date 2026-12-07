@@ -67,6 +67,11 @@ async function maybeRecoverStaleOrgAndRetry(
   const nextOrgId = await recoverSelectedOrgAfterMembershipDenied()
   if (!nextOrgId) return null
 
+  // Repair the selection for every request, but only replay reads. Replaying a
+  // write would perform it in a different workspace than the one the user acted in.
+  const method = String(init?.method ?? "GET").toUpperCase()
+  if (method !== "GET" && method !== "HEAD") return null
+
   const retryHeaders = new Headers(init?.headers)
   retryHeaders.delete("x-org-id")
   // Drop stale org_id query so withSelectedOrg injects the recovered id.
