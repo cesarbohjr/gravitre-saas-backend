@@ -69,7 +69,8 @@ export function NodeHandle({
       onKeyDown={(e) => e.key === "Enter" && onConnectionDragStart?.(nodeId, e as unknown as React.MouseEvent)}
       title={connectState === "invalid" ? "Already connected" : "Drag to connect"}
       className={cn(
-        "group/handle absolute z-10 flex h-6 w-6 items-center justify-center rounded-full outline-none md:h-5 md:w-5",
+        // 24px at every width: WCAG 2.5.8 target size, now that edges beside it are targets too.
+        "group/handle absolute z-10 flex h-6 w-6 items-center justify-center rounded-full outline-none",
         HANDLE_POSITION[side],
         connectState === "invalid" ? "cursor-not-allowed" : "cursor-crosshair",
         primary || revealed ? "opacity-100" : "opacity-0 focus-visible:opacity-100 group-hover/node:opacity-100",

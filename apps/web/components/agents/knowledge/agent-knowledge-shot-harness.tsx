@@ -203,7 +203,7 @@ export function AgentKnowledgeShotHarness() {
             className={cn(
               "min-h-11 rounded-md px-3 py-1.5 text-sm font-medium transition-colors sm:min-h-0",
               activeTab === tab.id
-                ? "bg-[color:var(--g-brand)]/10 text-[color:var(--g-brand)]"
+                ? "bg-[color:var(--g-brand)]/10 text-[color:var(--g-brand-hover)]"
                 : "text-muted-foreground hover:text-foreground",
             )}
             onClick={() => setActiveTab(tab.id)}

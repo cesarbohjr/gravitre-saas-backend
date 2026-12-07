@@ -302,8 +302,9 @@ export default function NewAgentPage() {
                   </div>
 
                   <div>
-                    <label className="text-sm font-medium text-foreground">Department</label>
+                    <label htmlFor="agent-department" className="text-sm font-medium text-foreground">Department</label>
                     <select
+                      id="agent-department"
                       value={selectedDepartment}
                       onChange={(e) => setSelectedDepartment(e.target.value as AgentDepartment)}
                       className="mt-1.5 w-full rounded-md border border-border bg-secondary px-4 py-2.5 text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
