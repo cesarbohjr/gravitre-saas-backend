@@ -10,7 +10,7 @@ vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.Re
 vi.mock("@/components/gravitre/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }))
 vi.mock("@/components/gravitre/nodus-product", () => ({ GravitrePageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
 vi.mock("@/lib/api", () => ({ objectivesApi: { preview: api.preview, create: api.create } }))
-import NewObjectivePage from "@/app/(app)/objectives/new/page"
+import NewObjectivePage from "@/app/(app)/goals/new/page"
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 let root: Root | undefined
@@ -168,7 +168,7 @@ describe("new objective page", () => {
       "org-a",
     )
     await act(async () => resolveCreate({ objectiveId: "obj-9" }))
-    expect(api.push).toHaveBeenCalledWith("/objectives/obj-9")
+    expect(api.push).toHaveBeenCalledWith("/goals/obj-9")
   })
 
   it("blocks saving after the objective is edited until it is checked again", async () => {

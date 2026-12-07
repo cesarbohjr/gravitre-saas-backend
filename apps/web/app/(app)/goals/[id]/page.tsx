@@ -16,6 +16,7 @@ import { ArrowLeft, Target } from "lucide-react"
 import { GoalProgressSummary, MilestoneTrack } from "@/components/goals/goal-progress"
 import { GoalLinkedProgress } from "@/components/goals/goal-linked-progress"
 import { fetcher } from "@/lib/fetcher"
+import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
 
 interface GoalProgressPayload {
   goal: { id: string; objective: string; status?: string; category?: string | null; department?: string | null }
@@ -30,6 +31,9 @@ export default function GoalDetailPage() {
   const reported = data?.completionPercentage
   const progress = typeof reported === "number" && Number.isFinite(reported) ? Math.min(100, Math.max(0, reported)) : null
   const milestones = data?.milestoneStatus
+
+  // Core keeps a measurable goal as its canonical objective (same id). Show its verified progress.
+  if (data?.goal?.category === "objective") return <ObjectiveGoalPage objectiveId={data.goal.id} />
 
   return (
     <AppShell title={data?.goal?.objective ?? "Goal"}>

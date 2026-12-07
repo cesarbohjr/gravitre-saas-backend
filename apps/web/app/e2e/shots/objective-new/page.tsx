@@ -1,4 +1,4 @@
-import NewObjectivePage from "@/app/(app)/objectives/new/page"
+import NewObjectivePage from "@/app/(app)/goals/new/page"
 
 import { ShotAuthProvider } from "../shot-auth"
 

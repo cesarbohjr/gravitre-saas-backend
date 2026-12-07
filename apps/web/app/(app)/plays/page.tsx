@@ -46,12 +46,16 @@ import {
   type PlayTier,
 } from "@/components/plays/plays-board-model"
 import { PlayDetailArt, PlaysArt } from "@/components/dashboard/art/dashboard-art"
+import { TopRecommendations } from "@/components/plays/top-recommendations"
+import { getSelectedOrgFromStorage } from "@/lib/org-context"
+import "@/components/plays/top-recommendations.css"
 import "@/components/workspace/ops-v4.css"
 import "@/components/workspace/automate-v1.css"
 import "@/components/dashboard/dashboard.css"
 
 type PlaysResponse = { plays: PlayListItem[]; count: number }
 type View = "cards" | "board" | "table"
+type PlaysTab = "recommended" | "mine"
 
 const PAGE_SIZE = 10
 
@@ -201,6 +205,25 @@ function PlaysBoard() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [grantTarget, setGrantTarget] = useState<{ item: PlayListItem; mode: PlayOperatingMode; label: string } | null>(null)
   const [granting, setGranting] = useState(false)
+  // Which part of Plays is open; kept in the URL (?tab=mine) so it can be linked and survives reloads.
+  const [tab, setTab] = useState<PlaysTab>("recommended")
+  const [orgId, setOrgId] = useState<string | null>(null)
+  useEffect(() => {
+    setOrgId(getSelectedOrgFromStorage()?.id ?? null)
+    const fromUrl = new URLSearchParams(window.location.search).get("tab")
+    if (fromUrl === "mine" || fromUrl === "recommended") setTab(fromUrl)
+  }, [])
+  const filterMine = (next: PlayFilters) => {
+    setFilters(next)
+    setPage(1)
+    chooseTab("mine")
+  }
+  const chooseTab = (next: PlaysTab) => {
+    setTab(next)
+    const url = new URL(window.location.href)
+    url.searchParams.set("tab", next)
+    window.history.replaceState(window.history.state, "", url)
+  }
 
   const setFilter = <K extends keyof PlayFilters>(key: K, value: PlayFilters[K]) => {
     setFilters((current) => ({ ...current, [key]: value }))
@@ -341,23 +364,23 @@ function PlaysBoard() {
               value={loading ? null : summary.readyToTurnOn}
               label="Ready to turn on"
               tone="green"
-              onClick={() => setFilters({ ...EMPTY_FILTERS, readiness: "ready", tier: "off" })}
+              onClick={() => filterMine({ ...EMPTY_FILTERS, readiness: "ready", tier: "off" })}
             />
             <StatButton
               value={loading ? null : summary.tiers.recommend}
               label="Recommending"
-              onClick={() => setFilters({ ...EMPTY_FILTERS, tier: "recommend" })}
+              onClick={() => filterMine({ ...EMPTY_FILTERS, tier: "recommend" })}
             />
             <StatButton
               value={loading ? null : summary.tiers.act}
               label="Acting"
-              onClick={() => setFilters({ ...EMPTY_FILTERS, tier: "act" })}
+              onClick={() => filterMine({ ...EMPTY_FILTERS, tier: "act" })}
             />
             <StatButton
               value={loading ? null : summary.needsConnector}
               label="Needs a connector"
               tone={summary.needsConnector ? "amber" : undefined}
-              onClick={() => setFilters({ ...EMPTY_FILTERS, readiness: "connector" })}
+              onClick={() => filterMine({ ...EMPTY_FILTERS, readiness: "connector" })}
             />
           </div>
           <div className="ov-actions">
@@ -387,6 +410,26 @@ function PlaysBoard() {
         </section>
       ) : null}
 
+      <div className="pl-ptabs">
+        <div role="tablist" aria-label="Plays" className="pl-ptablist">
+        <button type="button" role="tab" id="plays-tab-recommended" aria-controls="plays-panel-recommended" aria-selected={tab === "recommended"} className="pl-ptab" onClick={() => chooseTab("recommended")}>
+          Top recommendations
+        </button>
+        <button type="button" role="tab" id="plays-tab-mine" aria-controls="plays-panel-mine" aria-selected={tab === "mine"} className="pl-ptab" onClick={() => chooseTab("mine")}>
+          My plays
+        </button>
+        </div>
+        <Link className="pl-ptab" href="/marketplace">
+          Explore the library
+        </Link>
+      </div>
+
+      {tab === "recommended" ? (
+        <div role="tabpanel" id="plays-panel-recommended" aria-labelledby="plays-tab-recommended">
+          <TopRecommendations plays={data?.plays} orgId={orgId} />
+        </div>
+      ) : (
+      <div role="tabpanel" id="plays-panel-mine" aria-labelledby="plays-tab-mine" className="pl-mine">
       {plays.length ? (
         <section className="pl-card-sec" aria-labelledby="plays-levels">
           <div className="pl-lvls-head">
@@ -666,6 +709,8 @@ function PlaysBoard() {
           </div>
         </section>
       ) : null}
+      </div>
+      )}
 
       <AlertDialog open={Boolean(grantTarget)} onOpenChange={(open) => (!open && !granting ? setGrantTarget(null) : undefined)}>
         <AlertDialogContent>

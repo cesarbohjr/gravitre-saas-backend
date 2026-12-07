@@ -204,18 +204,17 @@ describe("Goals page", () => {
     expect(host.textContent).toContain("2 of 4")
     expect(host.textContent).toContain("Gravitre found related work")
     expect(host.querySelector('a[href="/assignments/job-1"]')).not.toBeNull()
-    expect(host.querySelector('a[href="/objectives/new"]')?.textContent).toBe("Plan around a number")
+    expect(host.querySelector('a[href="/goals/new"]')?.textContent).toBe("Plan around a number")
     expect(host.textContent).not.toContain("Link it to this goal")
     expect(host.querySelector('a[href="/marketplace/assets"]')?.textContent).toContain("See all in Explore")
   })
-  it("links active objective goals to verified progress only once progress loads", () => {
+  it("opens measurable goals in Goals, never in a separate Objectives destination", () => {
     const objectiveGoal = { ...active, successMetrics: { ...active.successMetrics, contract: { target: { value: 10 } } } } as GoalRecord
     state.entries["goals-list"] = { data: [objectiveGoal] }
-    render(<GoalsPage />)
-    expect(host.querySelector('a[href="/objectives/g2"]')).toBeNull()
     state.entries[JSON.stringify(["goal-objective-progress", "g2"])] = { data: { current: 4, target: 10, plan: [] } }
     render(<GoalsPage />)
-    expect(host.querySelector('a[href="/objectives/g2"]')?.textContent).toContain("Verified progress")
+    expect(host.querySelector('a[href^="/objectives"]')).toBeNull()
+    expect([...host.querySelectorAll('a[href="/goals/g2"]')].some((a) => a.textContent?.includes("Open goal"))).toBe(true)
   })
   it("hides the related work callout when nothing real matches", () => {
     state.entries["goals-list"] = { data: [draft] }

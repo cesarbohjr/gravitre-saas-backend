@@ -1,12 +1,16 @@
-import ObjectiveProgressPage from "@/app/(app)/objectives/[objectiveId]/page"
+"use client"
+
+import { useParams } from "next/navigation"
+import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
 
 import { ShotAuthProvider } from "../../shot-auth"
 
-/** Objective progress for capture. The page reads `useParams`, so it needs a dynamic segment. */
+/** A measurable Goal's progress (Core objective) for capture. */
 export default function Page() {
+  const { objectiveId } = useParams<{ objectiveId: string }>()
   return (
     <ShotAuthProvider>
-      <ObjectiveProgressPage />
+      <ObjectiveGoalPage objectiveId={objectiveId} />
     </ShotAuthProvider>
   )
 }

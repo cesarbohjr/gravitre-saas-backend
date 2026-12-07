@@ -6,14 +6,13 @@ import type { ObjectiveProgress } from "@/lib/api"
 
 const swr = vi.hoisted(() => ({ data: undefined as unknown, error: undefined as unknown }))
 vi.mock("swr", () => ({ default: () => ({ data: swr.data, error: swr.error, mutate: vi.fn() }) }))
-vi.mock("next/navigation", () => ({ useParams: () => ({ objectiveId: "obj-1" }) }))
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }))
 vi.mock("@/components/gravitre/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }))
 vi.mock("@/components/gravitre/nodus-product", () => ({ GravitrePageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
 vi.mock("@/components/gravitre/illustration", () => ({ Illustration: () => null }))
 vi.mock("@/lib/api", () => ({ objectivesApi: { progress: vi.fn() } }))
 vi.mock("@/components/objectives/objective-activity-section", () => ({ ObjectiveActivitySection: () => <section data-testid="objective-activity" /> }))
-import ObjectiveProgressPage from "@/app/(app)/objectives/[objectiveId]/page"
+import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 let root: Root | undefined
@@ -68,13 +67,13 @@ async function render() {
   container = document.createElement("div")
   document.body.append(container)
   root = createRoot(container)
-  await act(async () => root?.render(<ObjectiveProgressPage />))
+  await act(async () => root?.render(<ObjectiveGoalPage objectiveId="obj-1" />))
 }
 
 describe("objective progress page", () => {
   it("shows a loading state instead of a blank page", async () => {
     await render()
-    expect(container.querySelector('[role="status"][aria-label="Loading objective progress"]')).not.toBeNull()
+    expect(container.querySelector('[role="status"][aria-label="Loading goal progress"]')).not.toBeNull()
   })
 
   it("separates confirmed results from actions still awaiting confirmation", async () => {
@@ -82,7 +81,7 @@ describe("objective progress page", () => {
     await render()
     const text = container.textContent ?? ""
     expect(text).toContain("Verified in the source system, last 30 days")
-    expect(text).toContain("Confirmed from this objective’s Plays")
+    expect(text).toContain("Confirmed from this goal’s Plays")
     expect(text).toMatch(/\$12,000/)
     // Target and remaining use the metric's currency too.
     expect(text).toContain("$115.0K")
@@ -129,13 +128,13 @@ describe("objective progress page", () => {
     expect(text).toContain("Revision 1: First plan")
   })
 
-  it("shows Core's truth rule and supporting results confirmed from this objective", async () => {
+  it("shows Core's truth rule and supporting results confirmed from this goal", async () => {
     const meetings = { ...won, metricKey: "meetings_booked", value: 14, unit: "count", currency: null }
     swr.data = progress({ metrics: [won as never, meetings as never], attributedToObjective: { won_revenue: 12000, meetings_booked: 4 } })
     await render()
     const text = container.textContent ?? ""
     expect(text).toContain("Only results re-read from the source system count.")
-    expect(text).toContain("4 confirmed from this objective")
+    expect(text).toContain("4 confirmed from this goal")
   })
 
   it("keeps remaining unknown rather than zero, and says when the target is reached", async () => {

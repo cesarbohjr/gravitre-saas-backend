@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import React, { act, type ReactNode } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+const swr = vi.hoisted(() => ({ data: undefined as unknown, error: undefined as unknown, key: "", isLoading: false }))
+vi.mock("swr", () => ({ default: (key: string) => ((swr.key = key), { data: swr.data, error: swr.error, isLoading: swr.isLoading, mutate: vi.fn() }) }))
+vi.mock("next/link", () => ({ default: ({ children, href, className }: { children: ReactNode; href: string; className?: string }) => <a href={href} className={className}>{children}</a> }))
+vi.mock("@/lib/api", () => ({ objectivesApi: { progress: vi.fn() } }))
+vi.mock("@/lib/goals-list", () => ({ fetchGoalList: vi.fn() }))
+vi.mock("@/lib/intelligence-evidence-api", () => ({ intelligenceEvidenceApi: { evidenceRecommendations: vi.fn() } }))
+
+import type { PlayListItem } from "@/lib/api"
+import { TopRecommendations } from "@/components/plays/top-recommendations"
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+let root: Root | undefined
+let host: HTMLDivElement
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount())
+  root = undefined
+  host?.remove()
+  swr.data = undefined
+  swr.error = undefined
+})
+async function render(plays: PlayListItem[] | undefined, orgId = "org-a") {
+  host = document.createElement("div")
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => root?.render(<TopRecommendations plays={plays} orgId={orgId} />))
+  return host.textContent ?? ""
+}
+
+const sla: PlayListItem = {
+  play: { key: "sla-rescue", name: "SLA Rescue", version: "1", objective: "Warns before breach", executable: true, executionAuthority: "c" },
+  readiness: { play_key: "sla-rescue", dependency_status: "AVAILABLE", observe_ready: true, recommend_ready: true, act_with_approval_ready: true, act_within_policy_ready: false, blockers: [], connector_groups: [{ status: "AVAILABLE", vendors: ["freshservice"] }] } as PlayListItem["readiness"],
+  workflowBindings: [],
+  workflowBindingCount: 0,
+  installation: null,
+}
+
+describe("Plays → Top recommendations", () => {
+  it("is keyed by workspace", async () => {
+    await render([sla], "org-b")
+    expect(swr.key).toBe("play-recommendations:org-b")
+  })
+
+  it("shows why, the three readiness states and one next step", async () => {
+    swr.data = { goals: [{ goalId: "g1", statement: "Reduce SLA breaches", plan: [{ playKey: "sla-rescue", name: "SLA Rescue", why: "Warns before breach", status: "ready", movesPrimary: true }] }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
+    const text = await render([sla])
+    expect(text).toContain("Moves the main number of “Reduce SLA breaches”.")
+    expect(text).toContain("Connected")
+    expect(text).toContain("Not installed")
+    expect(text).toContain("Can't act yet")
+    const next = [...host.querySelectorAll("a")].find((a) => a.textContent?.startsWith("Set up in Observe"))
+    expect(next?.getAttribute("href")).toBe("/plays/sla-rescue")
+    expect(next?.textContent).toContain("for SLA Rescue")
+    expect(text).toContain("Advice only")
+  })
+
+  it("is honest when there is nothing to recommend, and when a source could not be read", async () => {
+    swr.data = { goals: [], evidence: [], goalsUnread: 2, evidenceUnavailable: true }
+    const text = await render([sla])
+    expect(text).toContain("No recommendations yet.")
+    expect(host.querySelector('a[href="/goals/new"]')).not.toBeNull()
+    expect(text).toContain("Couldn’t read the plan for 2 goals.")
+    expect(text).toContain("Nexus evidence isn’t available right now")
+  })
+
+  it("shows the top 5 first and the rest on request", async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ playKey: `p${i}`, name: `Play ${i}`, why: "", status: "ready", movesPrimary: true }))
+    swr.data = { goals: [{ goalId: "g1", statement: "Grow", plan: many }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
+    await render([sla])
+    expect(host.querySelectorAll(".tr-row")).toHaveLength(5)
+    const more = [...host.querySelectorAll("button")].find((b) => b.textContent === "Show 2 more")!
+    expect(more.getAttribute("aria-expanded")).toBe("false")
+    await act(async () => more.click())
+    expect(host.querySelectorAll(".tr-row")).toHaveLength(7)
+  })
+
+  it("waits for the Play catalog before ranking", async () => {
+    swr.data = { goals: [], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
+    const text = await render(undefined)
+    expect(text).toContain("Loading recommendations")
+  })
+})

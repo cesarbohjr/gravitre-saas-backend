@@ -71,7 +71,6 @@ export function GoalCard({
   const [actionError, setActionError] = useState<string | null>(null)
   const status = goalStatusOf(goal)
   const reported = useObjectiveCurrent(goal)
-  const objective = useObjectiveProgress(goal)
   const measure = goalMeasure(goal, reported)
   const checklist = goalSetupChecklist(goal)
   const doneCount = checklist.filter((c) => c.done).length
@@ -107,7 +106,7 @@ export function GoalCard({
         {created ? <span className="created">Created {created}</span> : null}
       </div>
       <h3 className="gv-goal-title" id={`goal-${goal.id}-title`}>
-        <Link href={`/goals/${goal.id}`}>{goal.objective || "Objective not reported"}</Link>
+        <Link href={`/goals/${goal.id}`}>{goal.objective || "Goal not described"}</Link>
       </h3>
       <div className="gv-goal-owner">
         {owner ? (
@@ -237,11 +236,6 @@ export function GoalCard({
             <Link className="gv-btn primary" href={`/goals/${goal.id}`}>
               Open goal
             </Link>
-            {objective ? (
-              <Link className="gv-btn ghost" href={`/objectives/${goal.id}`}>
-                Verified progress
-              </Link>
-            ) : null}
             {status !== "cancelled" ? (
               <button type="button" className="gv-btn ghost" onClick={() => onContinue(goal)}>
                 Edit goal
@@ -290,7 +284,7 @@ export function GoalBoardCard({ goal }: { goal: GoalRecord }) {
   const dept = departmentLabel(goal.department)
   return (
     <Link href={`/goals/${goal.id}`} className="gv-card gv-board-card">
-      <div className="t">{goal.objective || "Objective not reported"}</div>
+      <div className="t">{goal.objective || "Goal not described"}</div>
       <div className="s">
         {[dept, goal.priority ? `${capitalize(goal.priority)} priority` : null, measure.dueLabel]
           .filter(Boolean)

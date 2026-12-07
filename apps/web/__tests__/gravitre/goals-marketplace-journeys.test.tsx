@@ -673,7 +673,7 @@ it("a new goal can go straight to the canonical objective flow without saving a 
   render(<GoalWorkflowWizard open onOpenChange={onOpenChange} />)
   change("textarea", "Book 40 qualified meetings")
   await click("Plan as an objective")
-  expect(push).toHaveBeenLastCalledWith("/objectives/new?statement=Book+40+qualified+meetings")
+  expect(push).toHaveBeenLastCalledWith("/goals/new?statement=Book+40+qualified+meetings")
   expect(state.fetch).not.toHaveBeenCalled()
   expect(onOpenChange).toHaveBeenCalledWith(false)
 })

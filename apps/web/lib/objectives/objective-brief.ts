@@ -128,12 +128,12 @@ export function workspaceChanged(pinnedOrgId: string | null, currentOrgId: strin
 const PERIODS = ["week", "month", "quarter", "year"] as const
 export type ObjectivePrefill = { statement: string; target: string; period: (typeof PERIODS)[number] | null }
 
-/** Link into the canonical objective flow (`/objectives/new`) with what the person already typed. Saves nothing. */
+/** Link into the canonical objective flow (`/goals/new`) with what the person already typed. Saves nothing. */
 export function objectiveHandoffHref(input: { statement: string; target?: number | null }): string {
   const q = new URLSearchParams()
   q.set("statement", input.statement.trim().slice(0, 500))
   if (typeof input.target === "number" && Number.isFinite(input.target)) q.set("target", String(input.target))
-  return `/objectives/new?${q.toString()}`
+  return `/goals/new?${q.toString()}`
 }
 
 /** Read a handoff link. Anything malformed is dropped rather than guessed. */

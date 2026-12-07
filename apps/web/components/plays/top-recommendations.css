@@ -1,0 +1,31 @@
+/* Plays → Top recommendations. Uses the workspace --ov-* tokens, so light and dark follow them. */
+.gv-ws .tr-list { list-style: none; margin: 0; padding: 0; }
+.gv-ws .tr-row {
+  display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between;
+  padding: 16px 0; border-top: 1px solid var(--ov-line);
+}
+.gv-ws .tr-row:first-child { border-top: 0; }
+.gv-ws .tr-main { flex: 999 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.gv-ws .tr-name { font-weight: 600; font-size: 16px; color: var(--ov-ink); text-decoration: none; }
+.gv-ws .tr-name:hover, .gv-ws .tr-name:focus-visible { text-decoration: underline; }
+.gv-ws .tr-why { margin: 0; font-size: 14px; color: var(--ov-ink-2); }
+.gv-ws .tr-detail { margin: 0; font-size: 13px; color: var(--ov-muted); }
+.gv-ws .tr-side { flex: 1 1 300px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: flex-end; }
+.gv-ws .tr-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.gv-ws .tr-pill { font-size: 12px; line-height: 1; padding: 6px 8px; border-radius: 6px; background: var(--ov-chip); color: var(--ov-chip-ink); }
+.gv-ws .tr-pill[data-tone="ok"] { background: var(--ov-green-bg); color: var(--ov-green-ink); font-weight: 600; }
+.gv-ws .tr-pill[data-tone="warn"] { background: var(--ov-amber-bg); color: var(--ov-amber-ink); font-weight: 600; }
+.gv-ws .tr-note { margin: 12px 0 0; font-size: 13px; color: var(--ov-muted); }
+.gv-ws .tr-link { background: none; border: 0; padding: 0; font: inherit; color: var(--ov-green-ink); text-decoration: underline; cursor: pointer; }
+.gv-ws .tr-empty { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0; }
+.gv-ws .tr-empty p { margin: 0; font-size: 14px; color: var(--ov-ink-2); max-width: 560px; }
+.gv-ws .pl-ptablist { display: flex; flex-wrap: wrap; gap: 4px; }
+.gv-ws .pl-ptabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: stretch; border-bottom: 1px solid var(--ov-border); margin-bottom: 4px; }
+.gv-ws .pl-ptab {
+  font: inherit; font-size: 15px; min-height: 44px; padding: 10px 14px; border: 0; background: transparent;
+  color: var(--ov-muted); border-bottom: 2px solid transparent; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center;
+}
+.gv-ws .pl-ptab[aria-selected="true"] { color: var(--ov-ink); font-weight: 600; border-bottom-color: var(--ov-green-ink); }
+.gv-ws .pl-ptab:focus-visible { outline: 2px solid var(--ov-green-ink); outline-offset: 2px; }
+.gv-ws .tr .tr-list { padding: 0 20px 4px; }
+.gv-ws .tr > .tr-note, .gv-ws .tr > .tr-empty { margin: 0; padding: 12px 20px 18px; }

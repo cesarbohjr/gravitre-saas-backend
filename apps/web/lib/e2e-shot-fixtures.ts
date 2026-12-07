@@ -3188,3 +3188,41 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
     // Core does not serve the CR-3 reads yet: the MSP objective shows the honest fallback.
   },
 }
+
+// MSP Service Desk Plays in the catalog, built from Core's real planner output: readiness follows
+// each Play's connector groups (connected or not); none is installed.
+type MspResource = { playKey: string; name: string; objective: string; department?: string; connectorGroups?: Array<{ anyOf: string[]; connected: string | null }> }
+const mspPlays = (mspServiceDesk.mspTarget.resources as MspResource[]).map((r) => {
+  const groups = (r.connectorGroups ?? []).map((g) => ({
+    vendors: g.anyOf,
+    status: g.connected ? "AVAILABLE" : "MISSING",
+    alternatives: Object.fromEntries(g.anyOf.map((v) => [v, v === g.connected ? "AVAILABLE" : "MISSING"])),
+  }))
+  const ready = groups.every((g) => g.status === "AVAILABLE")
+  return {
+    play: { key: r.playKey, name: r.name, objective: r.objective, version: "1", department: r.department ?? "msp", executable: true, executionAuthority: "canonical_play_runtime" },
+    readiness: {
+      play_key: r.playKey,
+      dependency_status: ready ? "AVAILABLE" : "EXTERNAL_CONNECTION_REQUIRED",
+      observe_ready: ready,
+      recommend_ready: ready,
+      act_with_approval_ready: ready,
+      act_within_policy_ready: false,
+      blockers: ready ? [] : ["connector required"],
+      connector_groups: groups,
+    },
+    workflowBindings: [],
+    workflowBindingCount: 0,
+    installation: null,
+  }
+})
+{
+  const plays = SHOT_FIXTURES["/api/plays"] as { count: number; plays: unknown[] }
+  plays.plays.push(...mspPlays)
+  plays.count = plays.plays.length
+  const goals = SHOT_FIXTURES["/api/goals"] as { goals: unknown[] }
+  goals.goals.unshift(
+    { id: "obj_msp_sla", objective: "Reduce SLA breaches and improve first-response performance", category: "objective", priority: "high", department: "MSP", status: "active", successMetrics: { contract: { metricKey: "sla_compliance", target: { value: 95, period: "month" } } } },
+    { id: "obj_meetings", objective: "Book 40 qualified meetings this month", category: "objective", priority: "high", department: "Sales", status: "active", successMetrics: { contract: { metricKey: "meetings_booked", target: { value: 40, period: "month" } } } },
+  )
+}
