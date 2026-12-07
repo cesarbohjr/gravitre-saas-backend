@@ -16,7 +16,7 @@ import {
   type RolePermissionsResponse,
 } from "@/lib/settings-api/roles"
 import { approvalsApi } from "@/lib/api"
-import { approvalDecisionReceipt } from "@/components/approvals/decision-queue/decision-receipt"
+import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
 import { resolveProvider } from "@/lib/provider-registry"
 import {
   formatDuration,
@@ -32,7 +32,6 @@ import { TrustSafetyDialog, TrustSafetyField } from "./overlays/dialog"
 import { useApprovalRuleSaver, type PolicyState } from "./trust-safety-policies"
 import { Hero, Icon, Pill, Segmented, Switch, TONE } from "./ts-ui"
 
-const ALREADY_DONE = /already started|already resolved|not pending approval|already approved|no longer pending/i
 
 const RISK: Record<RiskLevel, { label: string; tone: (typeof TONE)[keyof typeof TONE] }> = {
   high: { label: "High risk", tone: TONE.bad },
@@ -243,10 +242,10 @@ function ScopedTrustSafetyApprovals({
     } catch (err) {
       if (!isCurrent()) return
       const message = err instanceof Error ? err.message : "Could not approve"
-      if (ALREADY_DONE.test(message)) {
+      if (ALREADY_DECIDED.test(message)) {
         await refresh()
         if (!isCurrent()) return
-        toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
+        toast.info(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
       } else toast.error(message)
     } finally {
       setBusyId(null)
@@ -272,11 +271,11 @@ function ScopedTrustSafetyApprovals({
     } catch (err) {
       if (!isCurrent()) return
       const message = err instanceof Error ? err.message : "Could not reject"
-      if (ALREADY_DONE.test(message)) {
+      if (ALREADY_DECIDED.test(message)) {
         await refresh()
         if (!isCurrent()) return
         setRejectTarget(null)
-        toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
+        toast.info(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
       } else toast.error(message)
     } finally {
       setBusyId(null)

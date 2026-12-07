@@ -31,3 +31,12 @@ describe("approval decision receipts", () => {
     expect(receipt.description).not.toContain("this should not")
   })
 })
+
+it("preserves a pending Core vote in a nested run without claiming success", () => {
+  expect(approvalDecisionReceipt({ run: { status: "awaiting_admin_approval" } })).toMatchObject({
+    tone: "info",
+    title: "Decision recorded",
+    keepSelected: true,
+  })
+  expect(approvalDecisionReceipt({ success: true })).toMatchObject({ tone: "warning" })
+})

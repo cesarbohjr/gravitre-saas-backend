@@ -36,7 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { approvalDecisionReceipt } from "@/components/approvals/decision-queue/decision-receipt"
+import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
 import { DelegateDialog, EditApproveDialog } from "@/components/approvals/decision-queue/queue-actions"
 import {
   decidedByLine,
@@ -91,7 +91,6 @@ function appName(slug: string | null): string {
   return resolveProvider(slug)?.name ?? titleCase(slug)
 }
 
-const ALREADY_DONE = /already started|already resolved|not pending approval|already approved|no longer pending/i
 
 export default function ApprovalsPage() {
   return (
@@ -275,11 +274,11 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
     } catch (err) {
       if (!isCurrent()) return
       const message = err instanceof Error ? err.message : "Could not approve"
-      if (ALREADY_DONE.test(message)) {
+      if (ALREADY_DECIDED.test(message)) {
         await refresh()
         if (!isCurrent()) return
         setSelectedId(following)
-        toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
+        toast.info(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
         return
       }
       toast.error(message)
@@ -375,12 +374,12 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
     } catch (err) {
       if (!isCurrent()) return
       const message = err instanceof Error ? err.message : "Could not reject"
-      if (ALREADY_DONE.test(message)) {
+      if (ALREADY_DECIDED.test(message)) {
         await refresh()
         if (!isCurrent()) return
         setRejectTarget(null)
         setSelectedId(following)
-        toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
+        toast.info(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
         return
       }
       toast.error(message)

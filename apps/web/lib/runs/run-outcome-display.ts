@@ -69,32 +69,7 @@ export function rollbackRunReceipt(originalRunId: string, response: { run_id?: u
   return { originalRunId, href: recoveryRunHref(originalRunId, response?.run_id) }
 }
 
-/** A recorded decision is not necessarily final approval or a completed execution. */
-export function runApprovalReceipt(decision: "approved" | "rejected" | "batch", reportedStatus?: string | null) {
-  const status = reportedStatus?.trim().toLowerCase()
-  if (decision === "rejected") {
-    return status === "cancelled" || status === "rejected" ? "Run rejected" : "Rejection submitted"
-  }
-  const prefix = decision === "batch" ? "Batch decisions submitted" : "Approval submitted"
-  switch (status) {
-    case "pending_approval":
-    case "awaiting_approval":
-    case "needs_approval":
-      return `${prefix}. This run still needs approval.`
-    case "queued":
-      return `${prefix}. This run is queued.`
-    case "running":
-      return `${prefix}. This run is executing.`
-    case "verifying":
-      return `${prefix}. Outcome verification is in progress.`
-    case "cancelled":
-    case "rejected":
-    case "failed":
-      return `${prefix}. Run status: ${status}.`
-    default:
-      return prefix
-  }
-}
+export { decisionReceipt as runApprovalReceipt } from "@/lib/approvals/approval-receipt"
 
 /** An in-memory compensation receipt never substitutes for another run or environment. */
 export function compensationForContext<T>(
