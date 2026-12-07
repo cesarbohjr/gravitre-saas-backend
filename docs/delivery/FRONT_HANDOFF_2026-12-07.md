@@ -527,3 +527,37 @@ No repair is needed, and none was duplicated.
 | apps/web/lib/plays/top-recommendations.ts | af4dd68954c19b4e |
 | apps/web/components/plays/top-recommendations.tsx | 6a34fc76b36a5fb9 |
 | apps/web/components/plays/top-recommendations.css | a66645b823e11b29 |
+
+## Addendum J — Gen 2 Goal detail and Goals overview
+
+- Commits on `claude/pensive-edison-wq49yx` (not merged):
+  - `a9f73b3af`: Goal detail, with the outcome ledger, verified progress and next step;
+  - `9a0633762`: Goals overview.
+- **Goal detail.** The hero separates verified from awaiting confirmation, and only verified entries carry a value. The ledger is built from canonical Core rows only: `play_business_result/v1` filtered by `metadata.objective_id`, plus the CR-3 activity block when Core serves it. It has filters, 8 entries per page and honest notes for unread Plays or incomplete totals. The plan section has per-step verified counts and a revisions list. The next-step card is in-flow on mobile and never fixed over content.
+- **Goals overview.** Each row reads `GET /api/goals/objectives/{id}/progress` (up to 40, keyed by org) and shows "N of target" plus "N awaiting confirmation, not counted". Unmeasured goals say "Needs a number" and get no bar. The four counts come only from loaded reads. "Waiting on you" uses `/api/approvals` with the same SWR key as the top bar. "Add a measure" opens the edit flow and is **not** promotion.
+- **Core dependencies (Codex):**
+  - CR-1 promotion: proposal in `docs/delivery/contracts/CR1_GOAL_PROMOTION.md`. It requires the same ID, `expected_revision`, atomicity, idempotency and explicit confirmation. Front ships no promotion UI until Core serves it.
+  - CR-3 activity: not served. The ledger degrades and says so.
+  - `/api/plays/{key}/outcomes`: `limit` is applied before the Play filter, so a busy Play can hide older rows for a goal. Front flags incomplete totals by comparing with `attributedToObjective`.
+- **Tests:** web 340 files, 2157 tests pass. tsc and ESLint are clean on the changed files. New tests: `outcome-ledger.test.ts` (14), `goals-overview.test.ts` (6) and the updated `objective-progress-page` and `goals-redesign` tests.
+- **Browser (shot harness, dev server):**
+  - Goal detail `obj_meetings` and `obj_msp_sla`: axe 0 at 1440, 768 and 390, light and dark.
+  - `/e2e/shots/goals`: axe 0 at 1440 and 390, light and dark.
+  - Console shows only the dev-only Vercel analytics CSP block and the pre-existing next-themes script-tag warning, which also appears on unchanged routes.
+- **Dependencies:** none added.
+- **NOT RUN:**
+  - Plays production acceptance;
+  - authenticated gravitre.app UI;
+  - Vercel and Railway deploy checks (no merge, no deploy).
+
+| File | sha256 (first 16) |
+|---|---|
+| apps/web/lib/goals/outcome-ledger.ts | f424211b7f59744c |
+| apps/web/components/goals/objective-goal-page.tsx | 6d43ddb84d6586b8 |
+| apps/web/components/goals/goal-ledger.css | c15193c8f0ba6505 |
+| apps/web/lib/api.ts | 8dd9961b629283f5 |
+| apps/web/lib/goals/goals-overview.ts | 42c7d5053bc68b13 |
+| apps/web/components/goals/goal-row.tsx | 571026539519824e |
+| apps/web/components/goals/goal-card.tsx | 59a8f81555a6fc3f |
+| apps/web/app/(app)/goals/page.tsx | 6fa91e248284e79b |
+| apps/web/components/goals/goals.css | 2cc3b187130f6162 |
