@@ -145,3 +145,37 @@ def test_render_without_freshness_metadata_is_unchanged():
     assert render_context_sources([s]) == (
         'ORG PRIVATE KNOWLEDGE:\n<context_source id="rag:1" type="rag" label="Doc">\nSource: Doc\ntext\n</context_source>'
     )
+
+
+def test_ranked_prompt_excludes_inapplicable_records_before_ranking():
+    when = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
+    fresh, excluded = apply_source_freshness(
+        [
+            _src("scheduled", "A future renewal policy", effective_at="2026-12-08", retrieval_score=1),
+            _src("delayed", "A future price", valid_from="2026-12-07T10:00:00-05:00"),
+            _src("ambiguous", "An unverified cutover", valid_from="2026-12-07T13:00:00"),
+            _src("invalid", "Unknown expiry", valid_until="next Monday"),
+            _src("expiry", "The expired SLA", valid_until=when.isoformat()),
+            _src("prior", "The current SLA", valid_from="2026-12-07", superseded_at="2026-12-08"),
+            _src("undated", "An undated source"),
+        ],
+        now=when,
+    )
+    assert [(row["id"], row["reason"]) for row in excluded] == [
+        ("scheduled", "not_yet_effective"),
+        ("delayed", "not_yet_effective"),
+        ("ambiguous", "unknown_applicability"),
+        ("invalid", "unknown_applicability"),
+        ("expiry", "expired"),
+    ]
+    profile = get_context_prioritization_engine().build_context_profile(
+        raw_sources=fresh, classification={}, token_budget=4000,
+    )
+    rendered = render_context_sources(profile.ranked_sources)
+    assert "The current SLA" in rendered and "An undated source" in rendered
+    assert all(marker not in rendered for marker in (
+        "future renewal", "future price", "unverified cutover", "Unknown expiry", "expired SLA",
+    ))
+    assert next(source for source in fresh if source.source_id == "prior").metadata[
+        "freshness_at"
+    ] == "2026-12-07T00:00:00+00:00"
