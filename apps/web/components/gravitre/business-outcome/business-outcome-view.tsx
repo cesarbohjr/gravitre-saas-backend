@@ -159,7 +159,7 @@ const STATE_STYLES: Record<
     // of any state, so it is the worst one to leave translucent over the
     // mesh chat backgrounds. See card surface logic below.
     surface: "border-warning/30 bg-[color-mix(in_oklch,var(--warning)_6%,var(--card))]",
-    pillClass: "bg-warning/15 text-warning ring-1 ring-inset ring-warning/25",
+    pillClass: "bg-warning/10 text-warning ring-1 ring-inset ring-warning/25",
     pillLabel: "Flagged for review",
   },
   failed: {

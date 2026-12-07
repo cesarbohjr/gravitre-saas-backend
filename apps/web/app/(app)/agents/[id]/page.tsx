@@ -280,7 +280,7 @@ export default function AgentProfilePage({
                 className={cn(
                   "inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[15px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#19c37d]/50 max-sm:min-h-11",
                   activeTab === tab.id
-                    ? "bg-[#0b8a5c] text-white"
+                    ? "bg-[#087a51] text-white"
                     : "text-[#55564f] hover:bg-[#efefea] hover:text-[#141513] dark:text-[#a3a49c] dark:hover:bg-[#262825] dark:hover:text-[#ededE8]",
                 )}
               >

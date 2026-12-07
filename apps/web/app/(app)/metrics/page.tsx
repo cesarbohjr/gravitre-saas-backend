@@ -541,9 +541,10 @@ export default function MetricsPage() {
                 size="sm"
                 className="h-8 gap-2"
                 onClick={() => setAutoRefresh(!autoRefresh)}
+                aria-pressed={autoRefresh}
               >
                 <Activity className={`h-3.5 w-3.5 ${autoRefresh ? "animate-pulse" : ""}`} />
-                <span className="hidden sm:inline">{autoRefresh ? "Live" : "Paused"}</span>
+                <span className="sr-only sm:not-sr-only">{autoRefresh ? "Live" : "Paused"}</span>
               </Button>
               <Button 
                 variant="outline" 
@@ -553,7 +554,7 @@ export default function MetricsPage() {
                 disabled={isExporting}
               >
                 <Download className={`h-3.5 w-3.5 ${isExporting ? "animate-pulse" : ""}`} />
-                <span className="hidden sm:inline">{isExporting ? "Exporting..." : "Export"}</span>
+                <span className="sr-only sm:not-sr-only">{isExporting ? "Exporting..." : "Export"}</span>
               </Button>
             </div>
           }
@@ -566,7 +567,8 @@ export default function MetricsPage() {
           </a>
         </GravitrePageHeader>
 
-        <div className="flex-1 overflow-auto">
+        {/* Focusable so keyboard users can scroll it (axe scrollable-region-focusable). */}
+        <div className="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} role="region" aria-label="Metrics">
           <div className="p-4 md:p-6 space-y-4 md:space-y-6">
             {overviewError ? (
               <WorkSectionErrorCard
