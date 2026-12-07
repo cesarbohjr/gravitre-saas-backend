@@ -1781,17 +1781,19 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
     ],
     planHistory: [{ revision: 1, reason: "initial" }, { revision: 2, reason: "provider_unavailable" }],
     truthRule: "Only results re-read from the source system count.",
-  },
-  // CR-3 reads (contract requested from Core; Front fails closed until Core serves them).
-  "/api/goals/objectives/obj_meetings/runs": [
+    // CR-3 proposed single contract: activity rides on the progress read (Core does not serve it yet).
+    activity: {
+      runs: [
     { playRunId: "prun_81", playKey: "meeting_follow_up", status: "pending_approval", startedAt: T(20), finishedAt: null },
     { playRunId: "prun_74", playKey: "meeting_follow_up", status: "completed", startedAt: T(2900), finishedAt: T(2880) },
   ],
-  "/api/goals/objectives/obj_meetings/approvals": [{ id: "apr_81", title: "Send 6 follow-ups to warm replies" }],
-  "/api/goals/objectives/obj_meetings/outcomes": [
+      approvals: [{ id: "apr_81", title: "Send 6 follow-ups to warm replies" }],
+      outcomes: [
     { outcomeId: "out_74a", playRunId: "prun_74", verificationStatus: "verified", confidence: 0.92, value: 3, verifiedAt: T(1440), sourceUrl: "https://app.hubspot.com/meetings" },
     { outcomeId: "out_74b", playRunId: "prun_74", verificationStatus: "awaiting_verification", confidence: null, value: null, verifiedAt: null, sourceUrl: null },
   ],
+    },
+  },
   "/api/goals/objectives/obj_meetings/execute": {
     objectiveId: "obj_meetings",
     started: ["meeting_follow_up"],
@@ -3184,8 +3186,5 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
       { method: "POST", when: { statement: "Reduce SLA breaches and improve first-response performance." }, body: mspServiceDesk.created },
     ],
     // Core does not serve the CR-3 reads yet: the MSP objective shows the honest fallback.
-    "/api/goals/objectives/obj_msp_sla/runs": [{ status: 404, body: { detail: "Not Found" } }],
-    "/api/goals/objectives/obj_msp_sla/approvals": [{ status: 404, body: { detail: "Not Found" } }],
-    "/api/goals/objectives/obj_msp_sla/outcomes": [{ status: 404, body: { detail: "Not Found" } }],
   },
 }

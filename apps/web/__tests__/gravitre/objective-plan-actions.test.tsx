@@ -68,6 +68,27 @@ describe("objective plan actions", () => {
     expect(onChanged).toHaveBeenCalled()
   })
 
+  it("says a replayed attempt started nothing new (CR-7 original-run replay)", async () => {
+    api.execute.mockRejectedValueOnce(new Error("network down"))
+    api.execute.mockResolvedValueOnce({
+      objectiveId: "obj-1",
+      started: ["book"],
+      replayed: true,
+      steps: [{ playKey: "book", name: "Meeting booker", state: "started", playRunId: "run-1", runStatus: "running" }],
+    })
+    render()
+    await act(async () => button(/Start ready steps/)!.click())
+    await act(async () => button(/^Start steps$/)!.click())
+    expect(all()).toContain("couldn't confirm whether the steps started")
+    const firstKey = api.execute.mock.calls[0][2]
+    await act(async () => button(/Try starting again/)!.click())
+    await act(async () => button(/^Start steps$/)!.click())
+    expect(api.execute.mock.calls[1][2]).toBe(firstKey)
+    expect(all()).toContain("Your earlier attempt already started these steps")
+    expect(all()).toContain("Nothing new was started.")
+    expect(all()).not.toContain("1 run started")
+  })
+
   it("refuses to act after the workspace changed in another tab", async () => {
     render()
     window.localStorage.setItem(ORG_KEY, JSON.stringify({ id: "org-b", name: "Workspace B" }))

@@ -204,8 +204,7 @@ export default function ObjectiveProgressPage() {
                 onChanged={() => void mutate()}
               />
               <ObjectiveActivitySection
-                objectiveId={data.objectiveId}
-                orgId={orgId ?? null}
+                activity={data.activity}
                 unit={primary?.unit}
                 currency={primary?.currency}
                 stepNames={Object.fromEntries(data.plan.map((step) => [step.playKey, step.name]))}

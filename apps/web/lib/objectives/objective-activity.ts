@@ -1,15 +1,16 @@
 /**
  * CR-3 (Front side): runs, pending approvals and verified outcomes scoped to one objective.
  *
- * Shapes are the typed contract requested from Core (docs/delivery/FRONT_HANDOFF_2026-12-06.md):
- *   GET /api/goals/objectives/{id}/runs      → [{playRunId, playKey, status, startedAt, finishedAt}]
- *   GET /api/goals/objectives/{id}/approvals → pending decisions for this objective's runs
- *   GET /api/goals/objectives/{id}/outcomes  → [{outcomeId, playRunId, verificationStatus, confidence, value, verifiedAt, sourceUrl}]
+ * One authoritative read: the `activity` block of GET /api/goals/objectives/{id}/progress
+ * (docs/delivery/contracts/CR3_OBJECTIVE_ACTIVITY.md):
+ *   activity.runs      → [{playRunId, playKey, status, startedAt, finishedAt}]
+ *   activity.approvals → [{id, title}] pending decisions for this objective's runs
+ *   activity.outcomes  → [{outcomeId, playRunId, verificationStatus, confidence, value, verifiedAt, sourceUrl}]
  *
- * Fails closed: a route Core does not serve yet reads as "unavailable", and a row missing its
- * identifying fields is dropped, never filled in. A finished run is never shown as a result.
+ * Fails closed: no block, or a block missing any of the three lists, reads as "unavailable" (never
+ * as "nothing happened"), and a row missing its identifying fields is dropped, never filled in.
+ * A finished run is never shown as a result.
  */
-import { objectivesApi } from "@/lib/api"
 
 export type ObjectiveRun = {
   playRunId: string
@@ -77,24 +78,12 @@ export function normalizeOutcomes(v: unknown): ObjectiveOutcome[] {
   })
 }
 
-/** Core answered "this route does not exist (yet)". Anything else is a real error. */
-function notServed(err: unknown) {
-  const status = err && typeof err === "object" ? (err as { status?: unknown }).status : undefined
-  return status === 404 || status === 405 || status === 501
-}
-
-export async function loadObjectiveActivity(objectiveId: string, orgId: string | null): Promise<ObjectiveActivity> {
-  try {
-    const [runs, approvals, outcomes] = await Promise.all([
-      objectivesApi.runs(objectiveId, orgId),
-      objectivesApi.approvals(objectiveId, orgId),
-      objectivesApi.outcomes(objectiveId, orgId),
-    ])
-    return { state: "available", runs: normalizeRuns(runs), approvals: normalizeApprovals(approvals), outcomes: normalizeOutcomes(outcomes) }
-  } catch (err) {
-    if (notServed(err)) return { state: "unavailable" }
-    throw err
-  }
+/** Reads the `activity` block of Core's progress response. */
+export function activityFromProgress(activity: unknown): ObjectiveActivity {
+  if (!activity || typeof activity !== "object") return { state: "unavailable" }
+  const a = activity as Record<string, unknown>
+  if (!Array.isArray(a.runs) || !Array.isArray(a.approvals) || !Array.isArray(a.outcomes)) return { state: "unavailable" }
+  return { state: "available", runs: normalizeRuns(a.runs), approvals: normalizeApprovals(a.approvals), outcomes: normalizeOutcomes(a.outcomes) }
 }
 
 /** Run status in words. "Finished" says the steps ran: it never says the objective moved. */

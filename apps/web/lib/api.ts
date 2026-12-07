@@ -2858,6 +2858,11 @@ export type ObjectiveProgress = {
   plan: Array<{ playKey: string; name: string; why: string; status: string; movesPrimary: boolean }>
   planHistory: Array<{ revision: number | null; reason: string | null }>
   truthRule: string
+  /**
+   * CR-3 (proposed single contract): runs, pending approvals and outcomes for this objective.
+   * Raw: `lib/objectives/objective-activity` validates it. Absent until Core serves it.
+   */
+  activity?: unknown
 }
 
 /** Core objective planner (`objective_capability_composer.plan_objective` via `public_brief`). */
@@ -2993,7 +2998,13 @@ export type ObjectiveExecutionStep = {
   reason?: unknown
 }
 
-export type ObjectiveExecution = { objectiveId: string; started: string[]; steps: ObjectiveExecutionStep[] }
+export type ObjectiveExecution = {
+  objectiveId: string
+  started: string[]
+  steps: ObjectiveExecutionStep[]
+  /** CR-7 (proposed): true when Core returned the original result for a repeated Idempotency-Key. */
+  replayed?: boolean
+}
 
 /**
  * POST bound to one workspace. The objective was previewed (or loaded) in `orgId`;
@@ -3029,13 +3040,6 @@ export const objectivesApi = {
       {},
       orgId,
     ),
-  /** CR-3 reads scoped to one objective. Raw: `lib/objectives/objective-activity` validates the rows. */
-  runs: (objectiveId: string, orgId: string | null) =>
-    fetcher<unknown>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/runs`), orgId ? { headers: { "x-org-id": orgId } } : undefined),
-  approvals: (objectiveId: string, orgId: string | null) =>
-    fetcher<unknown>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/approvals`), orgId ? { headers: { "x-org-id": orgId } } : undefined),
-  outcomes: (objectiveId: string, orgId: string | null) =>
-    fetcher<unknown>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/outcomes`), orgId ? { headers: { "x-org-id": orgId } } : undefined),
   /** Starts every runnable step through the Play runtime. Approval gates still apply. */
   /**
    * `idempotencyKey` names one start attempt. Send the same key when retrying an attempt whose

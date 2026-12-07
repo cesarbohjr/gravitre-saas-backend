@@ -184,8 +184,15 @@ export function ObjectivePlanActions({ objectiveId, orgId, hasReadyStep, onChang
       {execution ? (
         <div className="space-y-2" data-testid="objective-execution">
           <h3 className="text-sm font-semibold">
-            {started === 0 ? "No step started" : `${started} ${started === 1 ? "run" : "runs"} started`}
+            {execution.replayed === true
+              ? "Your earlier attempt already started these steps"
+              : started === 0
+                ? "No step started"
+                : `${started} ${started === 1 ? "run" : "runs"} started`}
           </h3>
+          {execution.replayed === true ? (
+            <p className={TYPE.meta}>Nothing new was started. These are the runs from the first attempt.</p>
+          ) : null}
           <ul className="divide-y divide-divide">
             {execution.steps.map((step) => {
               const view = executionStepView(step)

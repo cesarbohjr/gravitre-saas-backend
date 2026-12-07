@@ -1,14 +1,13 @@
 "use client"
 
 import Link from "next/link"
-import useSWR from "swr"
 import { TYPE } from "@/lib/design-system"
 import { formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
-import { loadObjectiveActivity, outcomeClaim, runStatusLabel } from "@/lib/objectives/objective-activity"
+import { activityFromProgress, outcomeClaim, runStatusLabel } from "@/lib/objectives/objective-activity"
 
 type Props = {
-  objectiveId: string
-  orgId: string | null
+  /** `progress.activity` exactly as Core returned it. The page's progress read keeps it fresh. */
+  activity: unknown
   unit?: string | null
   currency?: string | null
   /** Plan step names by playKey, so a run reads like the step the person approved. */
@@ -22,28 +21,16 @@ function when(iso: string | null): string | null {
 }
 
 /**
- * Approvals, runs and verified outcomes for this objective (CR-3). Until Core serves those reads,
- * this points to Activity and Approvals instead of inventing anything.
+ * Approvals, runs and verified outcomes for this objective (CR-3), from the progress read. Until
+ * Core includes them, this points to Activity and Approvals instead of inventing anything.
  */
-export function ObjectiveActivitySection({ objectiveId, orgId, unit, currency, stepNames }: Props) {
-  // Keyed by workspace so a switch never shows another workspace's runs.
-  const { data, error, mutate } = useSWR(`objective-activity:${orgId ?? "default"}:${objectiveId}`, () => loadObjectiveActivity(objectiveId, orgId), {
-    refreshInterval: 30_000,
-  })
+export function ObjectiveActivitySection({ activity, unit, currency, stepNames }: Props) {
+  const data = activityFromProgress(activity)
 
   return (
     <section aria-labelledby="objective-activity" className="space-y-4">
       <h2 id="objective-activity" className={TYPE.sectionTitle}>Approvals, runs and results</h2>
-      {error ? (
-        <p className={TYPE.bodyMuted} role="status">
-          Could not load this objective&rsquo;s runs.{" "}
-          <button type="button" className="font-medium underline underline-offset-2" onClick={() => void mutate()}>
-            Try again
-          </button>
-        </p>
-      ) : !data ? (
-        <p className={TYPE.bodyMuted} role="status">Loading runs…</p>
-      ) : data.state === "unavailable" ? (
+      {data.state === "unavailable" ? (
         <p className={TYPE.bodyMuted}>
           Runs started for this objective appear in <Link href="/activity" className="font-medium underline underline-offset-2">Activity</Link>, and decisions waiting on you in{" "}
           <Link href="/approvals" className="font-medium underline underline-offset-2">Approvals</Link>.
