@@ -60,3 +60,49 @@ REVOKE ALL ON FUNCTION public.persist_scoped_batch_graph_readback(uuid,uuid,text
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.persist_scoped_batch_graph_readback(uuid,uuid,text,uuid,uuid,uuid,uuid,jsonb,text,jsonb)
  TO service_role;
+
+-- Executor checkpoint CAS, staged until callers carry the same exact batch
+-- and generation to every effect and receipt boundary.
+CREATE OR REPLACE FUNCTION public.persist_scoped_batch_graph_checkpoint(
+ p_org_id uuid,p_run_id uuid,p_environment_name text,p_environment_id uuid,p_actor_id uuid,
+ p_lease uuid,p_batch_id uuid,p_generation bigint,p_expected jsonb,p_checkpoint jsonb
+) RETURNS boolean
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = ''
+AS $$
+DECLARE marker jsonb;
+BEGIN
+ IF p_batch_id IS NULL OR p_generation IS NULL OR p_generation<0
+    OR jsonb_typeof(p_checkpoint) IS DISTINCT FROM 'object'
+    OR p_checkpoint->>'pause_reason' IS DISTINCT FROM 'executor_in_flight'
+    OR nullif(p_checkpoint->>'paused_at_node','') IS NULL
+ THEN RETURN false; END IF;
+
+ PERFORM 1 FROM public.environments
+  WHERE id=p_environment_id AND org_id=p_org_id AND name=p_environment_name AND is_active IS TRUE FOR SHARE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT parameters->'_workflow_batch_continuation' INTO marker FROM public.workflow_runs
+  WHERE id=p_run_id AND org_id=p_org_id AND environment=p_environment_name
+    AND environment_id=p_environment_id AND status='running'
+    AND parameters->'_graph_execution' IS NOT DISTINCT FROM p_expected FOR UPDATE;
+ IF NOT FOUND OR marker->>'batch_id' IS DISTINCT FROM p_batch_id::text
+    OR coalesce(marker->'recovery_generation','0'::jsonb) IS DISTINCT FROM to_jsonb(p_generation)
+ THEN RETURN false; END IF;
+ IF p_lease IS NOT NULL THEN
+   PERFORM 1 FROM public.workflow_recovery_leases
+    WHERE run_id=p_run_id AND org_id=p_org_id AND token=p_lease AND lease_expires_at>clock_timestamp() FOR SHARE;
+   IF NOT FOUND THEN RETURN false; END IF;
+ END IF;
+ IF NOT public.scoped_batch_graph_effect_allowed(
+    p_org_id,p_run_id,p_environment_name,p_environment_id,p_actor_id,p_lease
+ ) THEN RETURN false; END IF;
+
+ UPDATE public.workflow_runs SET parameters=parameters ||
+    jsonb_build_object('_graph_execution',p_checkpoint,'paused_at_node',p_checkpoint->>'paused_at_node')
+  WHERE id=p_run_id AND org_id=p_org_id;
+ RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.persist_scoped_batch_graph_checkpoint(uuid,uuid,text,uuid,uuid,uuid,uuid,bigint,jsonb,jsonb)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.persist_scoped_batch_graph_checkpoint(uuid,uuid,text,uuid,uuid,uuid,uuid,bigint,jsonb,jsonb)
+ TO service_role;

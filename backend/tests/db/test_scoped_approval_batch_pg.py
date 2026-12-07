@@ -387,3 +387,45 @@ def test_batch_takeover_permanently_fences_original_owner(pg, lease_end):
         assert allowed(replacement) and not allowed(original_recovery) and not allowed()
         db.execute("UPDATE workflow_runs SET status='cancelled' WHERE id=%s", (RUN,))
         assert not allowed(replacement)
+
+
+def test_checkpoint_cas_requires_exact_batch_epoch_and_original_scope(pg):
+    with connect(pg) as db:
+        saved = sql(db, "save", decisions(b="approved"))
+        assert sql(db, "claim", items=saved["items"])
+        assert sql(db, "begin", items=saved["items"])
+        before = db.execute(
+            "SELECT parameters->'_graph_execution' FROM workflow_runs WHERE id=%s", (RUN,),
+        ).fetchone()[0]
+        after = {"paused_at_node": "write", "pause_reason": "executor_in_flight"}
+        next_checkpoint = {**after, "paused_at_node": "next"}
+
+        def persist(expected, new, *, batch=BATCH, gen=0, lease=None, env=ENV):
+            return db.execute(
+                "SELECT persist_scoped_batch_graph_checkpoint(%s,%s,'fixture',%s,%s,%s,%s,%s,%s,%s)",
+                (ORG, RUN, env, ACTOR, lease, batch, gen, Jsonb(expected), Jsonb(new)),
+            ).fetchone()[0]
+
+        assert not persist(before, after, batch=OLD)
+        assert not persist(before, after, gen=1)
+        assert not persist(before, after, env=REPLACEMENT)
+        assert persist(before, after)
+        assert not persist(before, next_checkpoint)
+        db.execute("INSERT INTO workflow_steps VALUES (%s,'running',now() - interval '1 day')", (RUN,))
+        lease = db.execute(
+            "SELECT claim_token FROM claim_stale_graph_recovery('fixture-owner',300,60)",
+        ).fetchone()[0]
+        db.execute("UPDATE workflow_runs SET status='running' WHERE id=%s", (RUN,))
+        assert not persist(after, next_checkpoint)
+        assert not persist(after, next_checkpoint, gen=1)
+        assert not persist(after, next_checkpoint, lease=lease)
+        assert persist(after, next_checkpoint, gen=1, lease=lease)
+        db.execute("SELECT release_graph_recovery_lease(%s,%s)", (RUN, lease))
+        assert not persist(next_checkpoint, after, gen=1, lease=lease)
+        assert not persist(next_checkpoint, after, gen=1)
+        db.execute("UPDATE workflow_runs SET status='cancelled' WHERE id=%s", (RUN,))
+        assert not persist(next_checkpoint, after, gen=1)
+
+        db.execute("SET LOCAL ROLE authenticated")
+        with pytest.raises(InsufficientPrivilege), db.transaction():
+            persist(next_checkpoint, after, gen=1)
