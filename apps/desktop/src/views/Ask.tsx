@@ -11,6 +11,7 @@ import { RichText } from "../components/RichText"
 import { AgentChip, clipboardAttachment, Composer, withAttachments, type Attachment } from "../components/Composer"
 import { STARTERS } from "./Home"
 import { useAgentName, VoiceStage } from "./Voice"
+import { errorText } from "../lib/receipt"
 
 type Msg = {
   id: string
@@ -68,7 +69,7 @@ export function Ask() {
         setConvs(await api.conversations(term))
         setConvsError(null)
       } catch (err) {
-        setConvsError(err instanceof Error ? err.message : "Couldn't load conversations")
+        setConvsError(errorText(err, "Couldn't load conversations"))
       }
     },
     [api, q],
@@ -107,7 +108,7 @@ export function Ask() {
         const rows = await api.messages(id)
         setMsgs(rows.map((m) => ({ id: m.id || mid(), role: m.role, text: m.content, at: m.createdAt })))
       } catch (err) {
-        toast(err instanceof Error ? err.message : "Couldn't load the conversation", "error")
+        toast(errorText(err, "Couldn't load the conversation"), "error")
       } finally {
         setLoadingMsgs(false)
       }
@@ -164,7 +165,7 @@ export function Ask() {
         if (err instanceof DOMException && err.name === "AbortError") {
           setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, thinking: false, text: m.text || "Stopped." } : m)))
         } else {
-          patch({ thinking: false, error: err instanceof Error ? err.message : "The answer didn't come through." })
+          patch({ thinking: false, error: errorText(err, "The answer didn't come through.") })
         }
       } finally {
         if (abort.current === ctl) abort.current = null

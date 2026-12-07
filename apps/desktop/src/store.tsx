@@ -3,7 +3,7 @@ import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
-import { approvalFailure, approvalReceipt } from "./lib/receipt"
+import { approvalFailure, approvalReceipt, errorText } from "./lib/receipt"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
 
 export type View = "home" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
@@ -77,9 +77,7 @@ export function useStore(): Store {
   return value
 }
 
-function message(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback
-}
+const message = errorText
 
 async function nativeNotify(title: string, body: string) {
   try {
