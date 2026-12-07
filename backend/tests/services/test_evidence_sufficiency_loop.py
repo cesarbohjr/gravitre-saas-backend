@@ -259,7 +259,9 @@ def stub_sources(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     import app.services.adaptive_research_cascade as cascade
 
     monkeypatch.setattr(cascade, "assess_internal_retrieval_thinness", lambda **_: False)
-    monkeypatch.setattr(cascade, "should_run_internet_research", lambda *a, **k: False)
+    from app.services import web_research
+
+    monkeypatch.setattr(web_research, "is_web_research_provider_configured", lambda _: True)
     return calls
 
 
@@ -778,3 +780,54 @@ async def test_regulatory_verdict_applies_to_the_evidence_actually_retained(
     assert verdict.sufficient is sufficient
     assert verdict.keep_indices == retained
     assert verdict.gaps == ([gap, "no_freshness_signal"] if gap else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active_ranking", [False, True])
+@pytest.mark.parametrize("internet_enabled", [False, True])
+async def test_terminal_wrong_evidence_is_not_rendered_or_ranked(
+    monkeypatch, stub_sources, active_ranking, internet_enabled,
+):
+    from app.services import evidence_sufficiency_service as suff
+
+    async def incorrect(*, bar, **_):
+        return SufficiencyVerdict(
+            sufficient=False, bar=bar, assessor=suff.ASSESSOR_LLM,
+            reason="Unrelated evidence", stance=suff.STANCE_INCORRECT,
+        )
+
+    monkeypatch.setattr(suff, "assess_evidence_sufficiency", incorrect)
+    block, meta = await ctx_mod.build_unified_turn_knowledge_context(
+        org_id="fixture", query="Which competitors did we lose deals to last quarter and why?",
+        client=object(), settings=_settings(
+            evidence_sufficiency_max_rounds=1,
+            internet_research_enabled=internet_enabled,
+            cross_source_context_engine_enabled=active_ranking,
+        ),
+        classification={"department": "sales"},
+        knowledge_assignments=[
+            {"source_type": "knowledge_pack", "source_id": "pack.sales", "enabled": True}
+        ],
+    )
+    loop = meta["evidenceSufficiency"]
+    assert loop["additional_rounds_used"] == 1
+    assert loop["final_stance"] == "incorrect"
+    assert "NO USABLE EVIDENCE" in block
+    assert not any(term in block for term in ("pack text", "rag text", "web text", "graph text", "WEB", "GRAPH"))
+    assert meta["contextRanking"]["selectedCount"] == 0
+    assert stub_sources["order"][-1] == ("internet" if internet_enabled else "business_graph")
+
+
+@pytest.mark.asyncio
+async def test_deep_investigation_does_not_spend_disabled_public_web_budget(monkeypatch, stub_sources):
+    from app.services import evidence_sufficiency_service as suff
+
+    monkeypatch.setattr(suff, "assess_evidence_sufficiency", _always(False))
+    _, meta = await ctx_mod.build_unified_turn_knowledge_context(
+        org_id="fixture", query="Which competitors did we lose deals to last quarter and why?",
+        client=object(), settings=_settings(internet_research_enabled=False),
+        classification={"department": "sales"},
+    )
+    assert "internet" not in stub_sources["order"]
+    assert "business_graph" in stub_sources["order"]
+    assert meta["evidenceSufficiency"]["additional_rounds_used"] == 1

@@ -943,19 +943,27 @@ async def build_unified_turn_knowledge_context(
         loop_meta["assessments"].append(verdict.to_dict())
         loop_meta["stances"].append(verdict.stance)
 
-        # Weak evidence for "what time is it?" or "what's on my calendar?" is
-        # not a reason to search the public web; the first-round gate already
-        # says so, and escalation must not undo it.
-        from app.services.adaptive_research_cascade import (
-            auto_internet_research_blocked,
-            resolve_active_stages,
-        )
+        def discard_wrong_evidence() -> None:
+            # Ranking consumes rows while legacy rendering consumes sections.
+            # Invalidate both before replacement or terminal abstention.
+            if rag_source_rows or evidence_sections:
+                loop_meta["discards"] += 1
+                loop_meta["discarded_rows"] += len(rag_source_rows)
+                rag_source_rows.clear()
+                evidence_sections.clear()
 
-        web_off_limits: set[str] = set()
-        if auto_internet_research_blocked(query) and "internet_research" not in resolve_active_stages(
-            research_scope, settings=settings
-        ):
-            web_off_limits.add(SOURCE_INTERNET)
+        # An assessed shortfall can justify a second retrieval, not new
+        # authority. Reuse the first-round governance and intent gate (provider
+        # configured, enabled, and no connected-only or repair detour).
+        escalation_sources = tuple(
+            source for source in ESCALATION_ORDER
+            if source != SOURCE_INTERNET or (
+                client is not None and not verdict.sufficient
+                and should_run_internet_research(
+                    research_scope, settings=settings, internal_thin=True, query=query,
+                )
+            )
+        )
 
         while not verdict.sufficient and loop_meta["additional_rounds_used"] < max_rounds:
             # A broken assessor withholds sufficiency rather than granting it, but
@@ -966,29 +974,13 @@ async def build_unified_turn_knowledge_context(
                 loop_meta["stopped_because"] = "assessor_unavailable"
                 break
 
-            next_source = next(
-                (s for s in ESCALATION_ORDER if s not in tried and s not in web_off_limits),
-                None,
-            )
+            next_source = next((s for s in escalation_sources if s not in tried), None)
             if next_source is None:
                 loop_meta["stopped_because"] = "no_untried_source"
                 break
 
-            # INCORRECT means the evidence answers a different question. Carrying
-            # it into the next round would let the model generate from material
-            # already judged wrong, which is the specific outcome this loop exists
-            # to prevent -- and it would also bias the next assessment, since the
-            # assessor sees the accumulated set.
-            #
-            # Both the rows and the rendered sections have to go. Dropping only
-            # the rows would leave the discarded text sitting in the prompt while
-            # every downstream count claimed it was gone: a fix one layer below
-            # the thing that decides what the model actually reads.
             if verdict.should_discard_evidence:
-                loop_meta["discards"] += 1
-                loop_meta["discarded_rows"] += len(rag_source_rows)
-                rag_source_rows = []
-                evidence_sections.clear()
+                discard_wrong_evidence()
 
             tried.append(next_source)
             loop_meta["additional_rounds_used"] += 1
@@ -1030,6 +1022,11 @@ async def build_unified_turn_knowledge_context(
 
         if not verdict.sufficient and loop_meta["additional_rounds_used"] >= max_rounds:
             loop_meta["stopped_because"] = "max_rounds_reached"
+
+        # The final round can itself return unrelated evidence. An exhausted
+        # budget or lack of authorized sources must not send it to generation.
+        if verdict.should_discard_evidence:
+            discard_wrong_evidence()
 
         # CORRECT with a named subset: keep the load-bearing excerpts and drop the
         # rest, so generation is not diluted by material the assessor explicitly
