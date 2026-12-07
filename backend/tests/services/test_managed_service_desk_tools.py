@@ -164,3 +164,23 @@ def test_freshservice_readback_never_infers_identity_from_selector(body):
             _freshservice_tickets_get(_ctx(), {"ticket_id": 42, "connector_id": "connector"})
     assert refused.value.code == "provider_identity_unverified"
     assert transport.call_args.kwargs["method"] == "GET"
+
+
+def test_managed_custom_connector_exact_id_preserves_vendor(monkeypatch):
+    connector = {**_connector(), "type": "custom", "vendor": "freshservice", "environment": "production"}
+    ctx = _ctx()
+    query = ctx.client.table.return_value
+    query.select.return_value = query.eq.return_value = query.is_.return_value = query.limit.return_value = query
+
+    def result():
+        fields = query.select.call_args.args[0]
+        return SimpleNamespace(data=[{key: connector[key] for key in connector if key in fields.split(", ")}])
+
+    query.execute.side_effect = result
+    with patch("app.services.managed_service_desk_tools.enforce_rate_limit"), patch(
+        "app.services.managed_service_desk_tools.proxy_request",
+        return_value=_response({"ticket": {"id": 42, "status": 2}}),
+    ) as proxy:
+        read = _freshservice_tickets_get(ctx, {"connector_id": "connector-1", "ticket_id": 42})
+    assert read.connector_id == "connector-1" and read.data["id"] == "42"
+    assert proxy.call_args.kwargs["endpoint"] == "/api/v2/tickets/42"
