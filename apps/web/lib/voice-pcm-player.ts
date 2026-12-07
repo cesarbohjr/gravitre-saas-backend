@@ -319,6 +319,13 @@ export function createBufferSourcePcmPlayer(
   let out = ctx.createGain()
   out.connect(destination)
   let sources = new Map<AudioBufferSourceNode, number>()
+  let disposed = false
+  // A barge-in leaves only already-playing sources to fade. Retain them
+  // until their cleanup so terminal disposal can stop the fade immediately.
+  const retiring = new Map<GainNode, {
+    sources: Map<AudioBufferSourceNode, number>
+    timeout: ReturnType<typeof setTimeout>
+  }>()
   let resampler: StreamingResampler | null = null
   let jitter = createPcmJitterState()
   /** Next start position in output frames; integer so chunks abut exactly. */
@@ -340,6 +347,7 @@ export function createBufferSourcePcmPlayer(
       return diagnostics.snapshot()
     },
     enqueue(pcm, sampleRate, replyId) {
+      if (disposed) return
       const inRate = normalizeVoicePcmRate(sampleRate)
       if (inRate === null || pcm.length === 0 || !generationFence.accept(replyId)) return
       note("pcm_enqueue", pcm.length, inRate)
@@ -376,6 +384,7 @@ export function createBufferSourcePcmPlayer(
       }
     },
     flush() {
+      if (disposed) return
       note("flush")
       diagnostics.flush()
       generationFence.flush()
@@ -402,13 +411,15 @@ export function createBufferSourcePcmPlayer(
           try { src.disconnect() } catch { /* may already be detached */ }
         }
       }
-      setTimeout(() => {
+      const timeout = setTimeout(() => {
+        retiring.delete(old)
         try {
           old.disconnect()
         } catch {
           /* ignore */
         }
       }, (PCM_FLUSH_FADE_S + 0.05) * 1000)
+      retiring.set(old, { sources: oldSources, timeout })
       out = ctx.createGain()
       out.connect(destination)
       const wasActive = oldSources.size > 0
@@ -424,12 +435,14 @@ export function createBufferSourcePcmPlayer(
       if (wasActive) setActive(false)
     },
     setDuck: (ducked) => {
+      if (disposed) return
       if (diagnostics.snapshot().ducked !== ducked) note(ducked ? "duck" : "unduck")
       diagnostics.setDuck(ducked); duck.set(ducked)
     },
     isActive: () => sources.size > 0,
     originTime: () => origin,
     playedSeconds() {
+      if (disposed) return 0
       const now = ctx.currentTime
       let partial = 0
       const pending: Array<{ start: number; dur: number }> = []
@@ -445,15 +458,28 @@ export function createBufferSourcePcmPlayer(
       return playedDoneS + partial
     },
     dispose() {
-      for (const src of sources.keys()) {
-        src.onended = null
-        try {
-          src.stop()
-        } catch {
-          /* ignore */
+      if (disposed) return
+      disposed = true
+      const stop = (group: Map<AudioBufferSourceNode, number>) => {
+        for (const src of group.keys()) {
+          src.onended = null
+          try { src.stop() } catch { /* already stopped */ }
+          try { src.disconnect() } catch { /* already detached */ }
         }
+        group.clear()
       }
-      sources.clear()
+      stop(sources)
+      for (const [gain, previous] of retiring) {
+        clearTimeout(previous.timeout)
+        stop(previous.sources)
+        try { gain.disconnect() } catch { /* already detached */ }
+      }
+      retiring.clear()
+      nextFrame = 0
+      origin = null
+      scheduled = []
+      playedDoneS = 0
+      resampler = null
       try {
         out.disconnect()
       } catch {
