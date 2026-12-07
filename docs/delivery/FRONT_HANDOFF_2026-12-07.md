@@ -352,3 +352,43 @@ No repair is needed, and none was duplicated.
 | `apps/desktop/src/store.tsx` | da61d80128f24d2e | e54954b7287f |
 | `apps/desktop/src/views/Approvals.tsx` | 2020ed25c34774e9 | 171e620b5f54 |
 
+
+---
+
+## Addendum F: CR-3 Front side, Next.js security patch, dark-green proposal (head after `e2b567129`)
+
+**Core baseline check.** A `git fetch` today found no branch carrying CR-1, CR-3 or CR-7. The Front integration therefore targets the typed contracts in `FRONT_HANDOFF_2026-12-06.md` and fails closed. **Algo:** please push Codex's CR patches, or name their SHAs.
+
+- `e2b567129` **CR-3, Front side:**
+  - The objective page reads `runs`, `approvals` and `outcomes`.
+  - 404/405/501 mean the route is not served yet: the page points to Activity and Approvals and invents nothing. A 403 or 5xx surfaces as an error.
+  - A finished run is never shown as the objective moving, and only verified outcomes show a value.
+  - Requests are keyed by workspace.
+  - If Core's shapes differ from the request, `normalizeRuns` and `normalizeOutcomes` are the single adapter to change.
+- **CR-1, not built:** the shapes for canonical resolution, legacy preview and promote were never agreed. Front keeps sending new goals to `/objectives/new`, legacy goals stay in the wizard, and nothing creates an objective silently. Front needs the typed request and response for preview versus promote.
+- **CR-7:** unchanged. `Idempotency-Key` is still sent and the unknown-outcome copy is still shown. Retries stay manual until Core returns the original run or the attempt's disposition. Front needs that response shape, for example `{replayed: true, playRunIds}` or `409 {attemptKey, playRunIds}`.
+- `5116ade97`: the account button is named by sr-only text (Label in Name, which still failed in dark mode).
+- **Next.js security (not merged):**
+  - Dev server version is `next@16.4.2`. The npm advisory database lists 7 moderate advisories for `>=16.0.0 <=16.4.4`: GHSA-mfr8-8qww-v76h, GHSA-vc7v-qv4w-wrv8, GHSA-7qx7-33qx-rqx2, GHSA-f3mh-rxg3-f5g2, GHSA-pc58-hwjq-p385, GHSA-rhh4-g77r-r9qj and GHSA-vvgp-ww4w-46vf.
+  - The prepared hotfix `dc9ba2f77` pins `16.4.5`, the smallest patched release. It was cherry-picked cleanly onto `cfc4e074f` as `818419efc` (branch `front/next-security-16.4.5`, local only).
+  - Checks on that tree: frozen-lockfile install; `tsc` passes; Vitest 332 files and 2081 tests pass; `next build` passes (427 pages).
+  - `pnpm audit --prod`: Next advisories 7 → 0. The 12 other findings (sharp, nanoid, postcss and others) already exist on the baseline and are unchanged.
+  - Bundle: `docs/delivery/patches/front-next-security-16.4.5.bundle` (sha256 `3b7c0e93…`). Patch: `front-next-security-16.4.5.patch` (sha256 `b9798e5c…`).
+  - **Deployment implication for Algo:** this changes the deployed web lockfile, so it needs a Vercel rebuild. No Preview or production deploy has been triggered.
+- **Dark-mode green:** see `docs/delivery/proposals/DARK_GREEN_AA_PROPOSAL.md`, with patch and bundle `front-dark-green-aa.*` (sha256 `bb85679b…` and `26e99b89…`). **Not applied**, because it changes dark-mode appearance and needs brand approval.
+
+**Checks at `e2b567129`:**
+- web: `tsc` passes; Vitest 334 files and 2091 tests pass;
+- axe: 0 violations on the objective journey (entry, detail, confirm) at 1440 and 390 px in light, and on the objective page at 390 px in dark.
+
+**NOT RUN:** hosted gravitre.app acceptance, Plays production acceptance, signed desktop packaging, the updater, and device installs.
+
+| File | sha256 | blob |
+| --- | --- | --- |
+| `apps/web/lib/objectives/objective-activity.ts` | f04cce38367b9e88 | 1aaa5d924580 |
+| `apps/web/components/objectives/objective-activity-section.tsx` | 4a8257ca1fd80187 | 21fc20d8f22f |
+| `apps/web/lib/api.ts` | fc1b803f09ada862 | 1435f008341e |
+| `apps/web/app/(app)/objectives/[objectiveId]/page.tsx` | 20a16102a33abdb8 | 28a9b88ed0cd |
+| `apps/web/lib/e2e-shot-fixtures.ts` | c60ec9e12636c19d | e9af8d3bccdf |
+| `apps/web/components/gravitre/top-bar.tsx` | 27dd305991eb5a37 | 58ae6e457a1d |
+

@@ -1,0 +1,360 @@
+From 2468d7c4329d38b7f40a856999c81005917ca5b2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 7 Dec 2026 07:05:34 +0000
+Subject: [PATCH] =?UTF-8?q?a11y(dark):=20split=20kit=20green=20into=20fill?=
+ =?UTF-8?q?=20and=20text=20roles=20(WCAG=201.4.3)=20=E2=80=94=20PROPOSAL?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Dark mode kept #0b8a5c, which fails both as a fill under white text
+(4.37:1) and as text on the dark canvas/cards (4.36:1 / 4.04:1). No single
+green passes both, so the kits get two roles from values they already use:
+- fill: dark --gv-brand / --mp-green -> #087a51 (approved light value), 5.37:1 under white
+- text: new --gv-brand-text; light = var(--gv-brand) (unchanged), dark = the
+  kit's existing --gv-brand-strong #3fd99a (>= 9:1 on #0f100f / #171917)
+- 14 CSS and 3 inline text uses take var(--gv-brand-text, var(--gv-brand))
+- marketplace department chips keep their hue, lifted in dark via color-mix
+Light mode: no green pixels change. Rendered dark axe: 0 violations.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../lib/brand-green-contrast.test.ts          | 35 +++++++++++++++++++
+ apps/web/components/agents/roster/roster.css  |  6 ++--
+ .../decision-queue/decision-queue.css         |  2 +-
+ .../assignments/assignments-workspace.css     |  4 +--
+ .../connectors/redesign/connectors.css        |  6 ++--
+ apps/web/components/dashboard/dashboard.css   |  2 +-
+ apps/web/components/goals/goals.css           |  2 +-
+ apps/web/components/goals/new-goal.css        |  2 +-
+ .../web/components/home/v3/ai-native-view.tsx |  6 ++--
+ apps/web/components/home/v3/home-v3.css       |  8 +++--
+ .../marketplace/catalog/catalog.css           |  5 ++-
+ .../marketplace/catalog/listing-card.tsx      |  4 +--
+ apps/web/components/workspace/workspace.css   |  8 +++--
+ 13 files changed, 68 insertions(+), 22 deletions(-)
+
+diff --git a/apps/web/__tests__/lib/brand-green-contrast.test.ts b/apps/web/__tests__/lib/brand-green-contrast.test.ts
+index 67527304d..81a9546ba 100644
+--- a/apps/web/__tests__/lib/brand-green-contrast.test.ts
++++ b/apps/web/__tests__/lib/brand-green-contrast.test.ts
+@@ -44,3 +44,38 @@ describe("light-mode action green meets WCAG AA", () => {
+     expect(luminance(firstValue(css, "--g-brand-active")!)).toBeLessThan(luminance(firstValue(css, "--g-brand-hover")!))
+   })
+ })
++
++/** The value a token takes inside a `.dark …` block of a kit stylesheet. */
++const darkValue = (css: string, scope: string, token: string) => {
++  const block = css.match(new RegExp(`\\.dark ${scope.replace(/[.]/g, "\\.")}\\s*\\{([^}]*)\\}`))?.[1] ?? ""
++  return block.match(new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})`))?.[1]
++}
++
++describe("dark-mode kit greens split fill and text roles (WCAG 1.4.3)", () => {
++  const KITS: Array<[string, string]> = [
++    ["components/workspace/workspace.css", ".gv-ws"],
++    ["components/home/v3/home-v3.css", ".gv-home"],
++  ]
++  it.each(KITS)("%s: fills carry white text, text green reads on the dark canvas and cards", (file, scope) => {
++    const css = read(file)
++    const fill = darkValue(css, scope, "--gv-brand")
++    const text = darkValue(css, scope, "--gv-brand-strong")
++    expect(fill).toBeDefined()
++    expect(text).toBeDefined()
++    expect(ratio("#ffffff", fill!)).toBeGreaterThanOrEqual(4.5)
++    for (const surface of ["#0f100f", "#171917"]) expect(ratio(text!, surface)).toBeGreaterThanOrEqual(4.5)
++    expect(css).toMatch(/--gv-brand-text:\s*var\(--gv-brand-strong\)/)
++    // Light keeps the brand itself as the text green, so light mode is unchanged.
++    expect(css).toMatch(/--gv-brand-text:\s*var\(--gv-brand\);/)
++  })
++
++  it("marketplace fills under white text pass in dark", () => {
++    const fill = darkValue(read("components/marketplace/catalog/catalog.css"), ".mp", "--mp-green")
++    expect(ratio("#ffffff", fill!)).toBeGreaterThanOrEqual(4.5)
++  })
++
++  it("kit stylesheets never use the fill green directly as a text colour", () => {
++    const files = ["components/agents/roster/roster.css", "components/approvals/decision-queue/decision-queue.css", "components/assignments/assignments-workspace.css", "components/connectors/redesign/connectors.css", "components/dashboard/dashboard.css", "components/goals/goals.css", "components/goals/new-goal.css", "components/home/v3/home-v3.css", "components/workspace/workspace.css"]
++    for (const f of files) expect(read(f), f).not.toMatch(/(^|[;{\s])color:\s*var\(--gv-brand\)/m)
++  })
++})
+diff --git a/apps/web/components/agents/roster/roster.css b/apps/web/components/agents/roster/roster.css
+index 44a7f722c..e04845c93 100644
+--- a/apps/web/components/agents/roster/roster.css
++++ b/apps/web/components/agents/roster/roster.css
+@@ -31,7 +31,7 @@
+ .gv-ws .rs-view.on small { color: inherit; opacity: 0.85; }
+ .gv-ws .rs-view:focus-visible { outline: 3px solid rgba(25, 195, 125, 0.4); outline-offset: 2px; }
+ .gv-ws .rs-actions { display: flex; gap: 10px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+-.gv-ws .rs-ask { font-size: 14px; color: var(--gv-brand); }
++.gv-ws .rs-ask { font-size: 14px; color: var(--gv-brand-text, var(--gv-brand)); }
+ 
+ /* Team: hero */
+ .gv-ws .rs-hero { display: flex; flex-wrap: wrap; gap: 20px; align-items: stretch; }
+@@ -267,7 +267,7 @@
+ .gv-ws .wm-grow:hover, .gv-ws .wm-grow:focus-visible { background: var(--gv-canvas); opacity: 1; }
+ .gv-ws .wm-grow .t1 { display: block; font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .gv-ws .wm-need { font-size: 10.5px; color: var(--gv-muted); white-space: nowrap; flex: 0 0 auto; }
+-.gv-ws .wm-group-more { font-size: 12px; font-weight: 600; color: var(--gv-brand); text-decoration: none; margin-top: auto; padding: 4px 6px 0; }
++.gv-ws .wm-group-more { font-size: 12px; font-weight: 600; color: var(--gv-brand-text, var(--gv-brand)); text-decoration: none; margin-top: auto; padding: 4px 6px 0; }
+ .gv-ws .wm-none .chips button { font: inherit; font-size: 11px; color: var(--gv-text-2); background: var(--gv-canvas); border: 0; border-radius: 6px; padding: 3px 7px; cursor: pointer; }
+ .gv-ws .wm-none .chips button:hover { color: var(--gv-text); }
+ .gv-ws .wm-bar4 { width: 4px; height: 16px; border-radius: 2px; flex: 0 0 auto; background: var(--gv-border-strong); }
+@@ -283,7 +283,7 @@
+ .gv-ws .wm-none { flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: 14px; gap: 6px; border-style: dashed; border-width: 1.5px; border-color: var(--gv-border-strong); }
+ .gv-ws .wm-none .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+ .gv-ws .wm-none .chips span { font-size: 11px; color: var(--gv-text-2); background: var(--gv-canvas); border-radius: 6px; padding: 3px 7px; }
+-.gv-ws .wm-none .cta, .gv-ws .wm-noapp a { font-size: 12px; font-weight: 600; color: var(--gv-brand); margin-top: auto; text-decoration: none; }
++.gv-ws .wm-none .cta, .gv-ws .wm-noapp a { font-size: 12px; font-weight: 600; color: var(--gv-brand-text, var(--gv-brand)); margin-top: auto; text-decoration: none; }
+ .gv-ws .wm-sug { flex-direction: column; align-items: flex-start; justify-content: center; padding: 14px; gap: 4px; background: #141513; border-color: #141513; color: #ffffff; }
+ .dark .gv-ws .wm-sug { background: #050605; border-color: var(--gv-border); }
+ .gv-ws .wm-sug:hover { color: #ffffff; }
+diff --git a/apps/web/components/approvals/decision-queue/decision-queue.css b/apps/web/components/approvals/decision-queue/decision-queue.css
+index 052839df2..3dea9c9cd 100644
+--- a/apps/web/components/approvals/decision-queue/decision-queue.css
++++ b/apps/web/components/approvals/decision-queue/decision-queue.css
+@@ -72,7 +72,7 @@
+ .gv-ws.dq .dq-raw pre { margin: 0; padding: 14px; background: #0b0c0c; color: #cbcbc3; font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 12px; line-height: 1.6; border-radius: 0 0 10px 10px; overflow-x: auto; max-height: 320px; }
+ 
+ .gv-ws.dq .dq-policy { display: flex; gap: 12px; align-items: flex-start; background: var(--gv-paper-soft); border-radius: 12px; padding: 14px 16px; font-size: 14px; line-height: 1.5; }
+-.gv-ws.dq .dq-policy > svg { color: var(--gv-brand); flex: 0 0 auto; margin-top: 1px; }
++.gv-ws.dq .dq-policy > svg { color: var(--gv-brand-text, var(--gv-brand)); flex: 0 0 auto; margin-top: 1px; }
+ .gv-ws.dq .dq-policy strong { font-weight: 600; }
+ .gv-ws.dq .dq-policy div div { color: var(--gv-muted); margin-top: 2px; }
+ .gv-ws.dq .dq-policy a { font-weight: 500; text-decoration: none; display: inline-block; margin-top: 6px; color: var(--gv-brand-strong); }
+diff --git a/apps/web/components/assignments/assignments-workspace.css b/apps/web/components/assignments/assignments-workspace.css
+index 75fdc8998..1b59743e8 100644
+--- a/apps/web/components/assignments/assignments-workspace.css
++++ b/apps/web/components/assignments/assignments-workspace.css
+@@ -27,7 +27,7 @@
+ /* ---------- List: composer ---------- */
+ .gv-ws .asg-composer { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 18px; flex-wrap: wrap; box-shadow: 0 1px 2px rgba(20, 22, 21, 0.04), 0 12px 32px -16px rgba(20, 22, 21, 0.18); }
+ .gv-ws .asg-composer:focus-within { border-color: var(--gv-brand); box-shadow: 0 0 0 4px var(--gv-ring); }
+-.gv-ws .asg-composer-spark { color: var(--gv-brand); flex: 0 0 auto; }
++.gv-ws .asg-composer-spark { color: var(--gv-brand-text, var(--gv-brand)); flex: 0 0 auto; }
+ .gv-ws .asg-composer-input { flex: 1 1 320px; min-width: 0; border: 0; outline: none; font: inherit; font-size: 17px; color: var(--gv-text); background: transparent; min-height: 44px; }
+ .gv-ws .asg-composer-input::placeholder { color: var(--gv-faint); }
+ .gv-ws .asg-agentchip { position: relative; background: var(--gv-soft); max-width: 100%; }
+@@ -155,7 +155,7 @@
+ .gv-ws .asgd-act-main { flex: 1 1 200px; min-width: 0; }
+ .gv-ws .asgd-act-name { font-weight: 500; }
+ .gv-ws .asgd-act-tool { color: var(--gv-muted); overflow-wrap: anywhere; }
+-.gv-ws .asgd-linkbtn { border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 14px; font-weight: 500; color: var(--gv-brand); cursor: pointer; }
++.gv-ws .asgd-linkbtn { border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 14px; font-weight: 500; color: var(--gv-brand-text, var(--gv-brand)); cursor: pointer; }
+ .gv-ws .asgd-linkbtn:hover { color: var(--gv-brand-strong); }
+ .gv-ws .asgd-linkbtn:focus-visible { outline: 3px solid rgba(25, 195, 125, 0.4); outline-offset: 2px; border-radius: 4px; }
+ .gv-ws .asgd-act-error { flex: 1 1 100%; margin: 4px 0 0 40px; font-size: 13px; color: var(--gv-red-text); background: var(--gv-red-soft); border-radius: 8px; padding: 8px 12px; overflow-wrap: anywhere; }
+diff --git a/apps/web/components/connectors/redesign/connectors.css b/apps/web/components/connectors/redesign/connectors.css
+index 1ebb94b95..10e59647a 100644
+--- a/apps/web/components/connectors/redesign/connectors.css
++++ b/apps/web/components/connectors/redesign/connectors.css
+@@ -15,7 +15,7 @@
+ .gv-ws .cn-lede { margin: 0; font-size: 15px; line-height: 1.6; color: var(--gv-muted); max-width: 640px; }
+ .gv-ws .cn-row-flex { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+ .gv-ws .cn-spacer { flex: 1 1 auto; }
+-.gv-ws .cn-btn-text { background: transparent; color: var(--gv-brand); padding: 0 8px; border: 0; font: inherit; font-weight: 600; font-size: 14px; min-height: 44px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; white-space: nowrap; }
++.gv-ws .cn-btn-text { background: transparent; color: var(--gv-brand-text, var(--gv-brand)); padding: 0 8px; border: 0; font: inherit; font-weight: 600; font-size: 14px; min-height: 44px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; white-space: nowrap; }
+ .gv-ws .cn-btn-text:hover { background: var(--gv-mint); color: var(--gv-brand-strong); }
+ .gv-ws .cn-btn-text.sm { min-height: 36px; font-size: 13px; }
+ .gv-ws .gv-btn.green { background: var(--gv-brand); color: #ffffff; }
+@@ -120,7 +120,7 @@ button.cn-tile { cursor: pointer; }
+ .gv-ws .cn-side { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+ .gv-ws .cn-cardhead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--gv-subtle); background: var(--gv-soft); border-radius: 16px 16px 0 0; }
+ .gv-ws .cn-pad { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+-.gv-ws .cn-ico { width: 38px; height: 38px; border-radius: 11px; background: var(--gv-brand-surface); color: var(--gv-brand); display: grid; place-items: center; flex: 0 0 auto; }
++.gv-ws .cn-ico { width: 38px; height: 38px; border-radius: 11px; background: var(--gv-brand-surface); color: var(--gv-brand-text, var(--gv-brand)); display: grid; place-items: center; flex: 0 0 auto; }
+ .gv-ws .cn-ico.sm { width: 30px; height: 30px; border-radius: 9px; }
+ .gv-ws .cn-ico.mute { background: var(--gv-subtle); color: var(--gv-muted); }
+ .gv-ws .cn-ico.warn { background: var(--gv-amber-bg); color: var(--gv-amber-text); }
+@@ -173,7 +173,7 @@ button.cn-tile { cursor: pointer; }
+ .gv-ws .cn-ready .r { margin-left: auto; color: var(--gv-muted); font-size: 13px; }
+ .gv-ws .cn-ready .r.bad { color: #a3333d; }
+ .gv-ws .cn-check { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto; }
+-.gv-ws .cn-check.ok { background: var(--gv-brand-surface); color: var(--gv-brand); }
++.gv-ws .cn-check.ok { background: var(--gv-brand-surface); color: var(--gv-brand-text, var(--gv-brand)); }
+ .gv-ws .cn-check.bad { background: #f8e4e6; color: #a3333d; }
+ .gv-ws .cn-check.wait { background: var(--gv-subtle); color: var(--gv-muted); }
+ .gv-ws .cn-uses { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+diff --git a/apps/web/components/dashboard/dashboard.css b/apps/web/components/dashboard/dashboard.css
+index 68e8df10c..e10b57162 100644
+--- a/apps/web/components/dashboard/dashboard.css
++++ b/apps/web/components/dashboard/dashboard.css
+@@ -28,7 +28,7 @@
+ .gv-ws .ov-page.dash .ov-btn.green { background: var(--gv-brand); }
+ .gv-ws .ov-page.dash .ov-btn.green:hover { background: #0a6b47; opacity: 1; }
+ .gv-ws .ov-page.dash .ov-btn.sm { min-height: 36px; border-radius: 9px; font-size: 13px; padding: 0 12px; }
+-.gv-ws .ov-page.dash .au-ask { color: var(--gv-brand); border-radius: 10px; padding: 0 8px; }
++.gv-ws .ov-page.dash .au-ask { color: var(--gv-brand-text, var(--gv-brand)); border-radius: 10px; padding: 0 8px; }
+ .gv-ws .ov-page.dash .au-ask:hover { background: #ddf3e8; text-decoration: none; }
+ .dark .gv-ws .ov-page.dash .au-ask:hover { background: #143022; }
+ 
+diff --git a/apps/web/components/goals/goals.css b/apps/web/components/goals/goals.css
+index c7927807b..892b64593 100644
+--- a/apps/web/components/goals/goals.css
++++ b/apps/web/components/goals/goals.css
+@@ -51,7 +51,7 @@
+ .gv-ws .gv-goal-check { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+ .gv-ws .gv-goal-check li { display: flex; gap: 10px; align-items: center; }
+ .gv-ws .gv-goal-check li.done span { color: var(--gv-muted); text-decoration: line-through; }
+-.gv-ws .gv-goal-check .ok { color: var(--gv-brand); flex: 0 0 auto; }
++.gv-ws .gv-goal-check .ok { color: var(--gv-brand-text, var(--gv-brand)); flex: 0 0 auto; }
+ .gv-ws .gv-goal-check .todo { color: var(--gv-quiet); flex: 0 0 auto; }
+ .gv-ws .gv-goal-related { display: flex; gap: 14px; align-items: flex-start; margin-top: 16px; background: var(--gv-brand-surface); border: 1px solid var(--gv-mint-2); border-radius: 12px; padding: 14px 16px; }
+ .gv-ws .gv-goal-spark { width: 32px; height: 32px; border-radius: 9px; background: #0b0c0c; color: var(--gv-accent); display: grid; place-items: center; flex: 0 0 auto; }
+diff --git a/apps/web/components/goals/new-goal.css b/apps/web/components/goals/new-goal.css
+index 1fb8380d7..95cdd007a 100644
+--- a/apps/web/components/goals/new-goal.css
++++ b/apps/web/components/goals/new-goal.css
+@@ -21,7 +21,7 @@
+ .gv-ws .gv-opt.on { border-color: var(--gv-brand); background: var(--gv-brand-surface); color: var(--gv-brand-strong); box-shadow: inset 0 0 0 1px var(--gv-brand); }
+ .gv-ws .gv-opt.static { cursor: default; }
+ .gv-ws .gv-opt.try { min-height: 36px; padding: 6px 12px; font-size: 13px; border-radius: 999px; }
+-.gv-ws .gv-opt.try .arrow { color: var(--gv-brand); }
++.gv-ws .gv-opt.try .arrow { color: var(--gv-brand-text, var(--gv-brand)); }
+ .gv-ws .gv-opt:focus-visible { outline: 3px solid rgba(25, 195, 125, 0.4); outline-offset: 2px; }
+ .gv-ws .gv-ng-try { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+ .gv-ws .gv-ng-measure { display: grid; grid-template-columns: 2fr 1fr 1fr 1.4fr; gap: 10px; }
+diff --git a/apps/web/components/home/v3/ai-native-view.tsx b/apps/web/components/home/v3/ai-native-view.tsx
+index 7f9d652cf..eacdc081f 100644
+--- a/apps/web/components/home/v3/ai-native-view.tsx
++++ b/apps/web/components/home/v3/ai-native-view.tsx
+@@ -372,7 +372,7 @@ export function AiNativeView({
+             </h2>
+           ) : (
+             <h2 style={{ margin: 0, fontSize: 44, lineHeight: 1.1, fontWeight: 600, letterSpacing: "-0.025em" }}>
+-              <span style={{ color: "var(--gv-brand)" }}>All clear.</span>
++              <span style={{ color: "var(--gv-brand-text, var(--gv-brand))" }}>All clear.</span>
+             </h2>
+           )}
+           {data.decisionsLoaded ? (
+@@ -428,7 +428,7 @@ export function AiNativeView({
+         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 14 }}>
+           {suggestions.map((s) => (
+             <button key={s} className="gv-chip" type="button" onClick={() => ask(s)}>
+-              <span style={{ color: "var(--gv-brand)" }}>↳</span>
++              <span style={{ color: "var(--gv-brand-text, var(--gv-brand))" }}>↳</span>
+               {s}
+             </button>
+           ))}
+@@ -487,7 +487,7 @@ export function AiNativeView({
+         <div className="gv-card gv-rise" style={{ padding: 24, animationDelay: "320ms" }} data-dashboard-agents="">
+           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+             <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Agents, live</h3>
+-            <button type="button" onClick={onOpenReports} style={{ font: "inherit", fontSize: 14, fontWeight: 500, color: "var(--gv-brand)", background: "none", border: 0, cursor: "pointer", padding: 0 }}>
++            <button type="button" onClick={onOpenReports} style={{ font: "inherit", fontSize: 14, fontWeight: 500, color: "var(--gv-brand-text, var(--gv-brand))", background: "none", border: 0, cursor: "pointer", padding: 0 }}>
+               Monitor →
+             </button>
+           </div>
+diff --git a/apps/web/components/home/v3/home-v3.css b/apps/web/components/home/v3/home-v3.css
+index 12e2162de..fa764d2e2 100644
+--- a/apps/web/components/home/v3/home-v3.css
++++ b/apps/web/components/home/v3/home-v3.css
+@@ -10,6 +10,8 @@
+   --gv-hover: #f7f7f4;
+   --gv-ghost-hover: #e2e2dc;
+   --gv-brand: #087a51;
++  /* Green used as text. Light: the brand itself. Dark: the kit's brighter green (WCAG 1.4.3). */
++  --gv-brand-text: var(--gv-brand);
+   --gv-brand-strong: #0a6b47;
+   --gv-accent: #19c37d;
+   --gv-mint: #ddf3e8;
+@@ -33,7 +35,9 @@
+   min-height: 100%;
+ }
+ .dark .gv-home {
+-  --gv-brand: #0b8a5c;
++  /* Fills carry white text: #087a51 is 5.37:1 under white; #0b8a5c was 4.37:1. */
++  --gv-brand: #087a51;
++  --gv-brand-text: var(--gv-brand-strong);
+   --gv-canvas: #0f100f;
+   --gv-card: #171917;
+   --gv-border: #2a2c29;
+@@ -57,7 +61,7 @@
+   --gv-paper-border: #2a2c29;
+ }
+ .gv-home *, .gv-home *::before, .gv-home *::after { box-sizing: border-box; }
+-.gv-home a { color: var(--gv-brand); }
++.gv-home a { color: var(--gv-brand-text, var(--gv-brand)); }
+ .gv-home a:hover { color: var(--gv-brand-strong); }
+ .gv-home .gv-mono { font-family: var(--font-mono), ui-monospace, monospace; }
+ .gv-home .gv-wrap { max-width: 1360px; margin: 0 auto; padding: 0 32px 64px; }
+diff --git a/apps/web/components/marketplace/catalog/catalog.css b/apps/web/components/marketplace/catalog/catalog.css
+index 9a1178e66..e48d9ce61 100644
+--- a/apps/web/components/marketplace/catalog/catalog.css
++++ b/apps/web/components/marketplace/catalog/catalog.css
+@@ -16,7 +16,7 @@
+   color: var(--mp-ink);
+ }
+ .dark .mp {
+-  --mp-green: #0b8a5c;
++  --mp-green: #087a51; /* fills under white text: 5.37:1 */
+   --mp-card: #171917;
+   --mp-border: #2a2c29;
+   --mp-rule: #232522;
+@@ -102,6 +102,9 @@
+ .mp-chip.kind { background: #141513; color: #ffffff; }
+ .dark .mp-chip.kind { background: #ededE8; color: #141513; }
+ .mp-chip.dept { background: var(--mp-card); border: 1px solid var(--mp-border); }
++.mp-chip.dept { color: var(--mp-dept, var(--mp-ink)); }
++/* Department hues are light-mode inks; on dark cards keep the hue, lift the lightness (WCAG 1.4.3). */
++.dark .mp .mp-chip.dept { color: color-mix(in srgb, var(--mp-dept, var(--mp-ink)) 45%, #ffffff); }
+ .mp-chip.meta { font-weight: 400; background: var(--mp-chip); color: var(--mp-muted); }
+ 
+ .mp-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; background: var(--mp-foot); border-top: 1px solid var(--mp-rule); position: relative; z-index: 1; }
+diff --git a/apps/web/components/marketplace/catalog/listing-card.tsx b/apps/web/components/marketplace/catalog/listing-card.tsx
+index 41161952c..aea3e6a16 100644
+--- a/apps/web/components/marketplace/catalog/listing-card.tsx
++++ b/apps/web/components/marketplace/catalog/listing-card.tsx
+@@ -1,6 +1,6 @@
+ "use client"
+ 
+-import type { ReactNode } from "react"
++import type { CSSProperties, ReactNode } from "react"
+ import Link from "next/link"
+ import type { MarketplaceAssetSummary } from "@/types/api"
+ import { formatAssetPrice, isFreeAsset } from "@/components/marketplace/marketplace-asset-commerce"
+@@ -93,7 +93,7 @@ function DepartmentChip({ department }: { department: string | null | undefined
+   if (!department) return null
+   const dept = identityDepartmentFor(department)
+   return (
+-    <span className="mp-chip dept" style={{ color: dept.color }}>
++    <span className="mp-chip dept" style={{ "--mp-dept": dept.color } as CSSProperties}>
+       {dept.label}
+     </span>
+   )
+diff --git a/apps/web/components/workspace/workspace.css b/apps/web/components/workspace/workspace.css
+index dfe19a998..d6d915749 100644
+--- a/apps/web/components/workspace/workspace.css
++++ b/apps/web/components/workspace/workspace.css
+@@ -20,6 +20,8 @@
+   --gv-head: #fbfbf9;
+   --gv-ghost-hover: #e2e2dc;
+   --gv-brand: #087a51;
++  /* Green used as text. Light: the brand itself. Dark: the kit's brighter green (WCAG 1.4.3). */
++  --gv-brand-text: var(--gv-brand);
+   --gv-brand-strong: #0a6b47;
+   --gv-accent: #19c37d;
+   --gv-ring: rgba(25, 195, 125, 0.14);
+@@ -53,7 +55,9 @@
+   min-height: 100%;
+ }
+ .dark .gv-ws {
+-  --gv-brand: #0b8a5c;
++  /* Fills carry white text: #087a51 is 5.37:1 under white; #0b8a5c was 4.37:1. */
++  --gv-brand: #087a51;
++  --gv-brand-text: var(--gv-brand-strong);
+   --gv-canvas: #0f100f;
+   --gv-card: #171917;
+   --gv-border: #2a2c29;
+@@ -90,7 +94,7 @@
+   --gv-paper-soft: #1b1a17;
+ }
+ .gv-ws *, .gv-ws *::before, .gv-ws *::after { box-sizing: border-box; }
+-.gv-ws a { color: var(--gv-brand); }
++.gv-ws a { color: var(--gv-brand-text, var(--gv-brand)); }
+ .gv-ws a:hover { color: var(--gv-brand-strong); }
+ 
+ /* Page frame */
+-- 
+2.43.0
+
