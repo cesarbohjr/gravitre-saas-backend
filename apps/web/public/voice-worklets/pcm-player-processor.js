@@ -43,7 +43,7 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
   }
 
   onMessage(msg) {
-    if (!msg || typeof msg !== "object") return
+    if (this.disposed || !msg || typeof msg !== "object") return
     if (msg.type === "pcm" && msg.pcm) {
       // Reject stale, future, malformed and duplicate packets before touching DSP.
       if (msg.epoch !== this.epoch || !Number.isSafeInteger(msg.seq) || msg.seq <= this.seq) return
@@ -74,6 +74,12 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
       this.reportActive()
     } else if (msg.type === "dispose") {
       this.disposed = true
+      // Session end is terminal, not a barge-in fade. Drop any queued and
+      // cached PCM even if the browser delays releasing the processor.
+      this.port.onmessage = null
+      this.queue = null
+      this.resampler = null
+      this.renderQuantum = null
     }
   }
 

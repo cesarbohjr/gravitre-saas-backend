@@ -560,6 +560,37 @@ describe("pcm-player worklet processor", () => {
     expect(proc.queue.buffered).toBeGreaterThan(0)
   })
 
+  it("releases worklet audio and ignores already-queued messages after disposal", () => {
+    const Proc = registered["gravitre-pcm-player"]
+    const proc = new Proc({ processorOptions: {} }) as InstanceType<typeof Proc> & {
+      queue: PcmPlayoutQueue | null; resampler: unknown; renderQuantum: Float32Array | null
+    }
+    const receive = proc.port.onmessage!
+    const events: unknown[] = []
+    proc.port.postMessage = (event) => { events.push(event) }
+    g.currentFrame = 0
+    const pcm = new Int16Array(4800).fill(16000)
+    receive({ data: { type: "pcm", pcm, sampleRate: 24000, seq: 1, epoch: 0, replyId: 1 } })
+    expect(proc.queue?.buffered).toBeGreaterThan(0)
+    expect(proc.process([], [[new Float32Array(128)]])).toBe(true)
+    expect(proc.renderQuantum).not.toBeNull()
+
+    receive({ data: { type: "dispose" } })
+    const sentBefore = events.length
+    receive({ data: { type: "flush", epoch: 1 } })
+    receive({ data: { type: "pcm", pcm, sampleRate: 24000, seq: 2, epoch: 1, replyId: 2 } })
+    receive({ data: { type: "dispose" } })
+    expect(events).toHaveLength(sentBefore)
+    expect(proc.queue).toBeNull()
+    expect(proc.resampler).toBeNull()
+    expect(proc.renderQuantum).toBeNull()
+    expect(proc.port.onmessage).toBeNull()
+    const out = new Float32Array(128)
+    g.currentFrame = 128
+    expect(proc.process([], [[out]])).toBe(false)
+    expect(out.every((sample) => sample === 0)).toBe(true)
+  })
+
   it("plays 24 kHz chunks on a 44.1 kHz context without boundary clicks", () => {
     const Proc = registered["gravitre-pcm-player"]
     expect(Proc).toBeDefined()
