@@ -56,6 +56,12 @@ def process_workflow_run_job(settings: Settings, job_raw: str) -> bool:
 
     definition = run.get("definition_snapshot") or {}
     parameters = run.get("parameters") or {}
+    batch_continuation = parameters.get("_workflow_batch_continuation") if isinstance(parameters, dict) else None
+    if isinstance(batch_continuation, dict) and batch_continuation.get("version") == 1:
+        # Do not feed a claimed graph continuation back into the full-run
+        # executor on a legacy delivery or a process restart.
+        logger.info("workflow_worker_batch_continuation_owned run_id=%s", job.run_id)
+        return True
     checkpoint = parameters.get("_graph_execution") if isinstance(parameters, dict) else None
     if (
         state == "running"

@@ -94,6 +94,9 @@ class ToolContext:
     # Queue-approved writes must use the canonical service-role ledger even when
     # the org-level feature flag has not been enabled.
     write_idempotency_required: bool = False
+    batch_environment_id: str | None = None
+    recovery_token: str | None = None
+    graph_step_uuid: str | None = None
 
 
 @dataclass

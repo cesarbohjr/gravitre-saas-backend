@@ -3307,7 +3307,7 @@ class AgentIntelligence:
         # Spoken conversational fast path: skip expensive understand / cluster-embed
         # enrich / router enrichments when this is not a connector write. Depth is
         # otherwise only set *after* those stages, so TTFT paid ~5–7s of dead work.
-        from app.services.chat_intelligence_facade import get_chat_intelligence_facade
+        from app.services.chat_intelligence_facade import bind_initial_dispatch, get_chat_intelligence_facade
         from app.services.canonical_cognitive_resolution import (
             should_skip_unified_live_for_compiled_read,
         )
@@ -5799,14 +5799,12 @@ class AgentIntelligence:
             mode=mode_key,
             connected_integrations=connected_list,
         )
-        # Routing wave: prefer classified product-tier model unless caller forced override.
-        if not model_override and routing_control.model:
-            model = routing_control.model
-            model_selection_meta = {
-                **(model_selection_meta or {}),
-                "routing_tier": routing_control.tier,
-                "source": "assistant_routing_tier",
-            }
+        model, model_selection_meta = bind_initial_dispatch(
+            model, model_selection_meta,
+            explicit_override=bool(model_override),
+            routing_model=routing_control.model,
+            routing_tier=routing_control.tier,
+        )
         route_metadata = chat_facade.build_route_metadata(
             pipeline_classification,
             model_selection_meta,

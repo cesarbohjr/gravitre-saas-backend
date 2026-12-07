@@ -172,8 +172,18 @@ describe("worklet player playedSeconds", () => {
       emit({ type: "progress", epoch: 0, played: invalid })
       expect(player.playedSeconds()).toBe(0.5)
     }
+    // An impossible large report must not be converted into a perfectly
+    // plausible but false report for every posted frame.
     emit({ type: "progress", epoch: 0, played: 96000, frame: 144000 })
-    expect(player.playedSeconds()).toBe(1)
+    expect(player.playedSeconds()).toBe(0.5)
+    player.enqueue(new Int16Array(24000), 24000)
+    expect(player.playedSeconds()).toBe(0.5)
+    for (const frame of [undefined, NaN, Infinity, -1, 47999]) {
+      emit({ type: "progress", epoch: 0, played: 36000, frame })
+      expect(player.playedSeconds()).toBe(0.5)
+    }
+    emit({ type: "progress", epoch: 0, played: 36000, frame: 144000 })
+    expect(player.playedSeconds()).toBe(0.75)
   })
 
   it("restarts at a flush and ignores progress from the previous epoch", () => {

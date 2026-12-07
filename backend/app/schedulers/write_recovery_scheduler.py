@@ -10,6 +10,7 @@ import asyncio
 
 from supabase import create_client
 from app.config import get_settings
+from app.connectors.constants import is_connector_usable
 from app.core.db import shared_service_client
 from app.core.logging import get_logger
 from app.services.tool_types import ToolContext
@@ -52,7 +53,7 @@ def resolve_run_bound_recovery_context(
     )
     if (not connector or connector.get("id") != connector_id
             or connector.get("environment") != environment
-            or connector.get("status") != "connected" or connector.get("deleted_at") is not None):
+            or not is_connector_usable(connector.get("status")) or connector.get("deleted_at") is not None):
         return None
     return ToolContext(
         settings=settings, client=client, org_id=org_id, environment_name=environment,

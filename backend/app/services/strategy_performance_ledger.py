@@ -128,6 +128,7 @@ class StrategyPerformanceLedger:
         *,
         segment_key: str | None = None,
         since_days: int = 30,
+        strategy_family: str | None = None,
     ) -> dict[str, Any]:
         # Take one UTC boundary for this read; a future-dated row cannot
         # be evidence for a strategy selected now.
@@ -146,6 +147,8 @@ class StrategyPerformanceLedger:
             )
             if segment_key:
                 query = query.eq("segment_key", segment_key)
+            if strategy_family is not None:
+                query = query.eq("strategy_family", strategy_family)
             # Limit the newest evidence, not whichever rows PostgreSQL
             # happens to read first. IDs stabilize tied evidence times.
             return query.order("created_at", desc=True).order("id", desc=True).limit(5000).execute().data or []

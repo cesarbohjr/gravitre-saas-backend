@@ -96,6 +96,8 @@ def start_domain_event_relay_scheduler() -> asyncio.Task | None:
     if interval <= 0:
         logger.info("domain event relay disabled (interval<=0)")
         return None
+    from app.services.batch_continuation_relay import register_batch_continuation_handler
+    from app.services.batch_terminal_relay import register_batch_terminal_handler
     from app.services.core_partial_play_outcome import register_partial_outcome_recovery
     from app.services.core_trusted_play_delivery import register_trusted_play_delivery
     from app.services.customer_observation_feed import register_customer_observation_handlers
@@ -106,6 +108,8 @@ def start_domain_event_relay_scheduler() -> asyncio.Task | None:
     register_customer_observation_handlers()
     register_partial_outcome_recovery(settings)
     register_trusted_play_delivery(settings)
+    register_batch_continuation_handler()
+    register_batch_terminal_handler()
     # No-op unless OUTCOME_LEARNING_HANDLER_ENABLED is true.
     register_outcome_learning_handlers(settings)
     task = asyncio.create_task(_loop(settings, interval))

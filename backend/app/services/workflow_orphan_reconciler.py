@@ -10,7 +10,7 @@ import logging
 import threading
 from uuid import uuid4
 
-from app.workflows.repository import get_supabase_client
+from app.workflows.repository import get_supabase_client, get_worker_run_with_steps
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,8 @@ def recover_one_stale_graph_run(settings) -> dict:
     """Claim at most one old in-flight graph; never retry an unverified action."""
     from app.workflows.execution_engine_runtime import resume_paused_workflow_graph
 
+    if bool(getattr(settings, "disable_execute", False)):
+        return {"state": "disabled"}
     client = get_supabase_client(settings)
     owner = f"workflow-orphan-worker:{uuid4().hex}"
     stale_seconds = max(300, int(getattr(settings, "workflow_orphan_stale_seconds", 3600)))
@@ -69,6 +71,23 @@ def recover_one_stale_graph_run(settings) -> dict:
     try:
         # Graph resume checks the SQL token before each uncheckpointed node;
         # a stale replica cannot proceed after ownership loss.
+        run = get_worker_run_with_steps(client, org_id, run_id)
+        if not run or run.get("status") != "paused":
+            raise RuntimeError("Original paused run cannot be reloaded")
+        params = run.get("parameters")
+        marker = params.get("_workflow_batch_continuation") if isinstance(params, dict) else None
+        scoped = {}
+        if isinstance(marker, dict) and marker.get("version") == 1:
+            from app.routers.workflows import _require_graph_approval_admin
+
+            original_environment = str(run.get("environment_id") or "")
+            actor = str(claim.get("actor_id") or "")
+            if (marker.get("phase") != "dispatch_started" or not original_environment
+                    or marker.get("environment_id") != original_environment
+                    or not actor or marker.get("actor_id") != actor):
+                raise RuntimeError("Batch recovery scope could not be rebound")
+            _require_graph_approval_admin(client, org_id, actor, settings)
+            scoped = {"require_original_environment": True, "expected_environment_id": original_environment}
         final_status, _, errors, _ = resume_paused_workflow_graph(
             settings,
             org_id,
@@ -77,6 +96,7 @@ def recover_one_stale_graph_run(settings) -> dict:
             client=client,
             environment_name=str(claim.get("environment_name") or "default"),
             recovery_token=token,
+            **scoped,
         )
         if lost.is_set():
             raise RuntimeError("graph recovery lease expired while resuming")

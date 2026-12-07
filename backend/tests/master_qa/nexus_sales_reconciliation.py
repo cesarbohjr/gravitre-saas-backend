@@ -262,7 +262,11 @@ def assemble_blind_run(
 
 
 def committed_blind_digest(run: BlindRun) -> str:
-    return canonical_digest(asdict(run))
+    body = asdict(run)
+    if body["execution_evidence_sha256"] is None:
+        # Preserve the digest of existing signed v1 comparisons.
+        del body["execution_evidence_sha256"]
+    return canonical_digest(body)
 
 
 def _verify_frozen_scoring(plan: FrozenCohort, run: BlindRun, labels: tuple[Label, ...], *,

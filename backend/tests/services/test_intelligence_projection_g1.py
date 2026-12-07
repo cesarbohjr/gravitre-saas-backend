@@ -419,21 +419,29 @@ def test_section15_predictions_learning_and_activity_acceptance():
         snapshot, "What is Gravitre doing right now?"
     )
     assert pred_answer is not None
-    assert "OAuth token expiring" in pred_answer
-    assert str(len(snapshot.predictions)) in pred_answer
+    assert "OAuth token expiring" not in pred_answer
+    assert "not verified for this environment" in pred_answer
     assert learn_answer is not None
-    assert "Customer churn risk" in learn_answer
+    assert "Customer churn risk" not in learn_answer
+    assert "not verified for this environment" in learn_answer
     assert activity_answer is not None
     assert "Lead Enrichment" in activity_answer
     assert "configured active" in activity_answer.lower()
 
     ctx, viz = compile_intelligence_context_for_query(snapshot, "What predictions need attention?")
-    assert "ACTIVE PREDICTIONS" in ctx
+    assert "not verified for this environment" in ctx
+    assert "OAuth token expiring" not in ctx and "Salesforce connector" not in ctx and "82%" not in ctx
     assert viz is not None and viz.lens == "predicts"
+    assert not viz.highlightNodeIds and not viz.focusNodeIds
+    ctx, viz = compile_intelligence_context_for_query(snapshot, "What has Gravitre learned recently?")
+    assert "not verified for this environment" in ctx and "Customer churn risk" not in ctx
+    assert viz is not None and viz.lens == "learns"
+    ctx, _ = compile_intelligence_context_for_query(snapshot, "Summarize the business")
+    assert "ActivePredictions=" not in ctx
     assert snapshot.metrics.predictions["activePredictions"] == len(snapshot.predictions)
 
 
-def test_prediction_and_learning_trust_answers_match_metrics():
+def test_prediction_and_learning_turns_do_not_promote_legacy_metrics_to_evidence():
     fetched = datetime.now(timezone.utc).isoformat()
     snapshot = _snapshot([_agent("a1", "Test Agent")])
     snapshot.predictions = normalize_signals_to_predictions(
@@ -441,8 +449,12 @@ def test_prediction_and_learning_trust_answers_match_metrics():
         fetched_at=fetched,
     )
     snapshot.metrics.predictions["activePredictions"] = 1
-    assert "Scoped risk" in prediction_trust_answer(snapshot)
-    assert "No validated business learning" in learning_trust_answer(snapshot)
+    assert "Scoped risk" not in prediction_trust_answer(snapshot)
+    populated_answer = prediction_trust_answer(snapshot)
+    snapshot.predictions.clear()
+    snapshot.metrics.predictions.clear()
+    assert prediction_trust_answer(snapshot) == populated_answer
+    assert "not verified for this environment" in learning_trust_answer(snapshot)
     assert "No agents are currently running" in current_activity_trust_answer(snapshot)
 
 
@@ -510,8 +522,10 @@ async def test_projection_service_build_snapshot_uses_cache():
         "app.services.intelligence_projection_service.load_canonical_agents",
         return_value=(mock_agents, set()),
     ), patch(
-        "app.services.intelligence_projection_service.get_outcome_learning_service"
+        "app.services.intelligence_projection_service._recent_scoped_outcome_events"
     ) as mock_outcomes, patch(
+        "app.services.intelligence_projection_service._scoped_workflow_counts", return_value=(True, None, None),
+    ), patch(
         "app.services.intelligence_projection_service.get_knowledge_graph_service"
     ) as mock_kg, patch(
         "app.services.intelligence_projection_service.get_business_signals_engine"
@@ -526,7 +540,7 @@ async def test_projection_service_build_snapshot_uses_cache():
         "app.services.intelligence_projection_service.list_swarm_runs",
         return_value=[],
     ):
-        mock_outcomes.return_value.fetch_recent_events = AsyncMock(return_value=[])
+        mock_outcomes.return_value = ("environment-fixture", [])
         mock_kg.return_value.get_admin_summary = AsyncMock(
             return_value={"entity_count": 0, "relationship_count": 0}
         )
@@ -564,7 +578,7 @@ async def test_projection_counts_ledger_actions_and_refresh_skips_cache():
     events = [
         {"id": "e1", "outcome_event": "workflow_executed", "department": "sales", "created_at": now},
         {"id": "e2", "outcome_event": "connector_action_executed", "department": "sales", "created_at": now},
-        {"id": "e3", "outcome_event": "crm_won", "department": "sales", "created_at": now},
+        {"id": "e3", "outcome_event": "business_metric_improved", "department": "sales", "created_at": now},
         {"id": "e4", "outcome_event": "recommendation_created", "department": "sales", "created_at": now},
     ]
 
@@ -572,8 +586,10 @@ async def test_projection_counts_ledger_actions_and_refresh_skips_cache():
         "app.services.intelligence_projection_service.load_canonical_agents",
         return_value=([], set()),
     ), patch(
-        "app.services.intelligence_projection_service.get_outcome_learning_service"
+        "app.services.intelligence_projection_service._recent_scoped_outcome_events"
     ) as mock_outcomes, patch(
+        "app.services.intelligence_projection_service._scoped_workflow_counts", return_value=(True, None, None),
+    ), patch(
         "app.services.intelligence_projection_service.get_knowledge_graph_service"
     ) as mock_kg, patch(
         "app.services.intelligence_projection_service.get_business_signals_engine"
@@ -588,7 +604,7 @@ async def test_projection_counts_ledger_actions_and_refresh_skips_cache():
         "app.services.intelligence_projection_service.list_swarm_runs",
         return_value=[],
     ):
-        mock_outcomes.return_value.fetch_recent_events = AsyncMock(return_value=events)
+        mock_outcomes.return_value = ("environment-fixture", events)
         mock_kg.return_value.get_admin_summary = AsyncMock(
             return_value={"entity_count": 0, "relationship_count": 0}
         )
@@ -600,9 +616,21 @@ async def test_projection_counts_ledger_actions_and_refresh_skips_cache():
         assert first.metrics.execution["actionsCompleted"] == 2
         assert first.metrics.execution["recommendationsCreated"] == 1
         assert first.metrics.outcomes["measuredOutcomes"] == 1
+        assert "NO_OUTCOME_ATTRIBUTION" not in first.qualityFlags
 
         cached = await service.build_page_context("org-actions")
         refreshed = await service.build_page_context("org-actions", use_cache=False)
-        assert mock_outcomes.return_value.fetch_recent_events.await_count == 2
+        # Core evidence is reread even when the other projection data is cached.
+        assert mock_outcomes.call_count == 3
+        mock_outcomes.return_value = ("environment-fixture", [e for e in events if e["id"] != "e3"])
+        revoked = await service.build_page_context("org-actions")
+        assert revoked.metrics.outcomes["measuredOutcomes"] == 0
+        assert "NO_OUTCOME_ATTRIBUTION" in revoked.qualityFlags
+        assert not any(step.present for path in revoked.outcomePaths for step in path.steps
+                       if step.kind == "outcome")
+        mock_outcomes.return_value = ("replacement-environment", [])
+        swapped = await service.build_page_context("org-actions")
+        assert swapped.metrics.execution["actionsCompleted"] == 0
+        assert not swapped.snapshot.outcomes
         assert cached.snapshot.generatedAt == first.snapshot.generatedAt
         assert refreshed.snapshot.generatedAt >= first.snapshot.generatedAt

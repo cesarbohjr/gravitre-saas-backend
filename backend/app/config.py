@@ -1637,7 +1637,9 @@ class Settings(BaseSettings):
 
             if os.getenv("DOMAIN_RETRIEVAL_POLICY_ENABLED") is None:
                 self.domain_retrieval_policy_enabled = True
-            if os.getenv("DOMAIN_ADAPTIVE_LEARNING_ENABLED") is None:
+            # An explicit opt-out from an initializer, env or dotenv is not
+            # an absent setting. Keep synthetic/replay baselines non-learning.
+            if "domain_adaptive_learning_enabled" not in self.model_fields_set:
                 self.domain_adaptive_learning_enabled = True
             if os.getenv("INTELLIGENCE_VISIBILITY_ENABLED") is None:
                 self.intelligence_visibility_enabled = True

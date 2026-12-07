@@ -46,6 +46,13 @@ logger = get_logger(__name__)
 
 CAPABILITY_NAMES = ("contextual", "sentiment", "causal", "temporal", "relational", "adaptive", "predictive")
 ENRICHMENT_TIMEOUT_SECONDS = 1.5
+# Preserve the reason a capability could not contribute without furnishing
+# its unavailable, unconsented or superseded evidence to the reasoning model.
+_STATUS_ONLY_EVIDENCE = frozenset({
+    "deferred", "disabled", "disabled_or_unavailable", "expired", "insufficient_data",
+    "insufficient_samples", "missing_entity", "not_requested", "not_supported",
+    "unsupported", "not_verified", "pending_consent", "revoked", "stale", "unavailable",
+})
 # Semantic consumers of the existing catalog, not additional intelligence engines.
 CATALOG_CAPABILITIES = {
     "intent_classifier": "contextual", "query_clusterer": "contextual",
@@ -56,7 +63,33 @@ CATALOG_CAPABILITIES = {
     "causal_impact_analyzer": "causal", "retrieval_ranker": "adaptive",
     "retrieval_memory_learner": "adaptive", "memory_promotion_scorer": "adaptive",
     "active_learning": "adaptive", "meta_learning": "adaptive", "federated_learning": "adaptive",
+    "workflow_anomaly_detector": "predictive", "workflow_duration_forecaster": "predictive",
+    "workflow_success_predictor": "predictive", "revenue_forecaster": "predictive",
+    "churn_risk_scorer": "predictive", "sla_breach_predictor": "predictive",
+    "deal_loss_scorer": "predictive", "capacity_forecaster": "predictive", "world_model": "predictive",
 }
+
+
+def _catalog_advisory_result(result: Any) -> dict[str, Any]:
+    if isinstance(result, dict) and result.get("status") == "ok" and result.get("used_fallback") is False:
+        return result
+    status = result.get("status") if isinstance(result, dict) else None
+    if not isinstance(status, str) or status not in _STATUS_ONLY_EVIDENCE | {"dormant"}:
+        status = "not_verified"
+    return {"status": status, "used_fallback": True, "advisory_only": True}
+
+
+def _grouped_service_advisory(capability: str, slot: dict[str, Any]) -> Any:
+    data = slot.get("data")
+    status = slot.get("status")
+    if not isinstance(status, str) or status not in _STATUS_ONLY_EVIDENCE:
+        return data
+    # A successful sibling model cannot promote the service's excluded data.
+    summary: dict[str, Any] = {"status": status}
+    if (capability == "causal" and status in {"insufficient_data", "insufficient_samples"}
+            and isinstance(data, dict) and data.get("causation_established") is False):
+        summary["causation_established"] = False
+    return summary
 
 
 def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role: str | None = None) -> str:
@@ -69,6 +102,20 @@ def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role
     for key in CAPABILITY_NAMES:
         value = capabilities.get(key)
         if not isinstance(value, dict):
+            continue
+        status_value = value.get("status")
+        if isinstance(status_value, str) and status_value in _STATUS_ONLY_EVIDENCE:
+            status_only: dict[str, Any] = {
+                "status": status_value, "source": str(value.get("source") or "unknown")[:120],
+                "advisory_only": True,
+            }
+            # Keep the explicit, typed uncertainty disclosure without exposing
+            # any score, supporting text, free-form reason or other data.
+            data = value.get("data")
+            if (key == "causal" and status_value in {"insufficient_data", "insufficient_samples"}
+                    and isinstance(data, dict) and data.get("causation_established") is False):
+                status_only["data"] = {"causation_established": False}
+            bounded[key] = status_only
             continue
         encoded = json.dumps(value, default=str)
         bounded[key] = value if len(encoded) <= 2000 else {
@@ -472,7 +519,11 @@ class IntelligenceRouter:
         model_results = safe_normalize_stored_dict(enrichments.get("models"))
         grouped: dict[str, dict[str, Any]] = {}
         for name, result in model_results.items():
-            grouped.setdefault(CATALOG_CAPABILITIES.get(name, "predictive"), {})[name] = result
+            # A new/unmapped result must not silently be described as a forecast.
+            # The underlying catalog/inference eligibility remains unchanged.
+            capability = CATALOG_CAPABILITIES.get(name)
+            if capability is not None:
+                grouped.setdefault(capability, {})[name] = _catalog_advisory_result(result)
         for capability, models in grouped.items():
             slot = enrichments["capabilities"][capability]
             successful = any(isinstance(row, dict) and row.get("status") == "ok"
@@ -484,7 +535,7 @@ class IntelligenceRouter:
                     isinstance(row, dict) and row.get("status") == "unavailable" for row in models.values()
                 ) else "insufficient_data")
             enrichments["capabilities"][capability] = evidence(slot["source"], {
-                "status": status, "service_evidence": slot.get("data"),
+                "status": status, "service_evidence": _grouped_service_advisory(capability, slot),
                 "catalog_models": models, "advisory_only": True,
             })
         return enrichments

@@ -374,6 +374,12 @@ def _assert_requested_fields(
             if not getattr(out, "success", False):
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
+            scoped_batch = isinstance(getattr(ctx, "batch_environment_id", None), str) and bool(ctx.batch_environment_id)
+            if scoped_batch:
+                from app.services.outcome_reconciliation import _lookup_record_identity
+
+                if _lookup_record_identity(payload) != evidence.resource_id:
+                    continue
             compared: list[str] = []
             for key, expected in requested.items():
                 observed = find_stored_value(payload, key)
@@ -397,7 +403,7 @@ def _assert_requested_fields(
                         follow_up_attempted=True,
                     )
                 compared.append(key)
-            if compared:
+            if compared and (not scoped_batch or len(compared) == len(requested)):
                 return VerificationEvidence(
                     verified=True,
                     method="entity_get+field_assert",

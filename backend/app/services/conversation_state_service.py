@@ -168,6 +168,7 @@ class ConversationStateService:
         *,
         client: Any | None = None,
         strict: bool = False,
+        memory_owner_id: str | None = None,
     ) -> dict[str, Any]:
         """The conversation's task_state.
 
@@ -180,7 +181,7 @@ class ConversationStateService:
         from app.services.speculative_execution import current_scope
 
         scope = current_scope()
-        if scope is not None:
+        if scope is not None and memory_owner_id is None:
             # A speculative run reads back what it would have written (its writes
             # are deferred until adoption), so it behaves like a confirmed run.
             overlay = scope.task_state_overlay.get((conversation_id, org_id))
@@ -195,10 +196,20 @@ class ConversationStateService:
                 .eq("org_id", org_id)
                 .limit(1)
             )
+            if memory_owner_id is not None:
+                if not memory_owner_id:
+                    return deepcopy(DEFAULT_TASK_STATE)
+                query = query.eq("user_id", memory_owner_id)
             # Keep the blocking round trip off the event loop.
             rows = (await run_io(query.execute)).data or []
             if rows:
-                return self._normalize_state(rows[0].get("task_state"))
+                raw = rows[0].get("task_state")
+                state = self._normalize_state(raw)
+                if memory_owner_id is not None and isinstance(raw, dict) and isinstance(
+                    raw.get("conversation_memory"), dict,
+                ):
+                    state["conversation_memory"] = deepcopy(raw["conversation_memory"])
+                return state
         except Exception as exc:
             if strict:
                 raise
@@ -296,7 +307,8 @@ class ConversationStateService:
         *,
         client: Any | None = None,
         effect_record: bool = False,
-    ) -> None:
+        memory_owner_id: str | None = None,
+    ) -> bool | None:
         if not conversation_id or not org_id:
             return
         # The read-merge-write is synchronous I/O: it runs on the I/O pool, in
@@ -304,29 +316,36 @@ class ConversationStateService:
         # database never stalls the voice event loop. A per-conversation lock
         # keeps concurrent writers in this process from losing each other's
         # updates, as running it on the loop with no await used to.
-        await run_io(
-            self._persist_state_sync, conversation_id, org_id, updates, client, effect_record
+        return await run_io(
+            self._persist_state_sync, conversation_id, org_id, updates, client, effect_record,
+            memory_owner_id=memory_owner_id,
         )
 
-    def _read_task_state_sync(self, conversation_id: str, org_id: str, client: Any | None) -> dict[str, Any]:
+    def _read_task_state_sync(
+        self, conversation_id: str, org_id: str, client: Any | None, *, memory_owner_id: str | None = None,
+    ) -> dict[str, Any] | None:
         from app.services.speculative_execution import current_scope
 
         scope = current_scope()
-        if scope is not None:
+        if scope is not None and memory_owner_id is None:
             overlay = scope.task_state_overlay.get((conversation_id, org_id))
             if overlay is not None:
                 return deepcopy(overlay)
-        rows = (
+        query = (
             self._client(client)
             .table("conversations")
             .select("task_state")
             .eq("id", conversation_id)
             .eq("org_id", org_id)
             .limit(1)
-            .execute()
-            .data
-            or []
         )
+        if memory_owner_id is not None:
+            if not memory_owner_id:
+                return None
+            query = query.eq("user_id", memory_owner_id)
+        rows = query.execute().data or []
+        if not rows and memory_owner_id is not None:
+            return None
         return (
             self._normalize_state(rows[0].get("task_state"), keep_unknown=True)
             if rows
@@ -341,7 +360,9 @@ class ConversationStateService:
         client: Any | None,
         effect_record: bool = False,
         _attempt: int = 0,
-    ) -> None:
+        *,
+        memory_owner_id: str | None = None,
+    ) -> bool | None:
         original_updates = updates
         try:
             with _task_state_lock(conversation_id, org_id):
@@ -352,7 +373,11 @@ class ConversationStateService:
                 current = None
                 for attempt in (1, 2):
                     try:
-                        current = self._read_task_state_sync(conversation_id, org_id, client)
+                        current = self._read_task_state_sync(
+                            conversation_id, org_id, client, **(
+                                {"memory_owner_id": memory_owner_id} if memory_owner_id is not None else {}
+                            ),
+                        )
                         break
                     except Exception as exc:  # noqa: BLE001
                         logger.warning(
@@ -421,6 +446,8 @@ class ConversationStateService:
                     query = self._client(client).table("conversations").update(
                         {"task_state": merged}
                     ).eq("id", conversation_id).eq("org_id", org_id)
+                    if memory_owner_id is not None:
+                        query = query.eq("user_id", memory_owner_id)
                     # Fence competing replicas as well as the in-process lock.
                     if previous_revision is None:
                         query = query.filter("task_state->>task_revision", "is", "null")
@@ -428,11 +455,11 @@ class ConversationStateService:
                         query = query.eq("task_state->>task_revision", str(previous_revision))
                     response = query.execute()
                     if getattr(response, "data", None):
-                        return
+                        return True
                     if _attempt < 4:
                         return self._persist_state_sync(
                             conversation_id, org_id, original_updates, client,
-                            effect_record=effect_record, _attempt=_attempt + 1,
+                            effect_record=effect_record, _attempt=_attempt + 1, memory_owner_id=memory_owner_id,
                         )
                     logger.error("persist_task_state_revision_conflict conversation_id=%s", conversation_id)
                     return
@@ -448,7 +475,8 @@ class ConversationStateService:
 
                 def replay() -> Any:
                     return self._persist_state(
-                        conversation_id, org_id, patch, client=client, effect_record=effect_record
+                        conversation_id, org_id, patch, client=client, effect_record=effect_record,
+                        memory_owner_id=memory_owner_id,
                     )
 
                 if scope.defer_queued("conversation.task_state", replay):
@@ -484,7 +512,8 @@ class ConversationStateService:
         *,
         client: Any | None = None,
         effect_record: bool = False,
-    ) -> None:
+        memory_owner_id: str | None = None,
+    ) -> bool | None:
         """Save a patch built from the stored state, under the conversation lock.
 
         ``build_patch(state)`` gets a fresh copy of the stored state and returns
@@ -497,8 +526,9 @@ class ConversationStateService:
         happened (a send that went out): it is kept even when the turn was
         cancelled. It never bypasses the lock or the unknown-state rule.
         """
-        await self._persist_state(
-            conversation_id, org_id, build_patch, client=client, effect_record=effect_record
+        return await self._persist_state(
+            conversation_id, org_id, build_patch, client=client, effect_record=effect_record,
+            memory_owner_id=memory_owner_id,
         )
 
     async def compare_and_set_pending_status(

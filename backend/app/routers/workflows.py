@@ -171,7 +171,8 @@ class ApprovalBatchItemDecision(BaseModel):
 
 
 class ApprovalBatchDecideRequest(BaseModel):
-    decisions: list[ApprovalBatchItemDecision] = Field(default_factory=list)
+    batch_id: UUID = Field(..., alias="batchId")
+    decisions: list[ApprovalBatchItemDecision] = Field(default_factory=list, max_length=100)
     resume: bool = Field(default=True, description="Resume run after all items decided")
 
 
@@ -3308,9 +3309,15 @@ def get_run_approval_batch(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not awaiting in-graph approval",
         )
-    from app.workflows.approval_batch_service import get_active_batch_for_run, normalize_batch_for_api
+    from app.workflows.approval_batch_service import ApprovalBatchError, access_scoped_batch, normalize_batch_for_api
 
-    batch = get_active_batch_for_run(client, org_id, run_id_str)
+    try:
+        batch = access_scoped_batch(
+            client, run=run, org_id=org_id, run_id=run_id_str, environment_name=environment_name,
+            actor_id=current_user["user_id"],
+        )
+    except ApprovalBatchError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not batch:
         return {"batch": None}
     return {"batch": normalize_batch_for_api(batch)}
@@ -3347,29 +3354,25 @@ def decide_run_approval_batch(
 
     from app.workflows.approval_batch_service import (
         ApprovalBatchError,
-        apply_batch_decisions,
-        get_active_batch_for_run,
+        access_scoped_batch,
         normalize_batch_for_api,
         summarize_batch_items,
     )
     from app.workflows.execution_engine import GraphValidationError, resolve_approval_batch_and_resume
 
-    batch = get_active_batch_for_run(client, org_id, run_id_str)
-    if not batch:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active approval batch for run")
-    if not body.decisions:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one item decision is required")
-
+    if not body.decisions and not body.resume:
+        raise HTTPException(status_code=400, detail="At least one item decision is required")
     try:
-        updated = apply_batch_decisions(
-            client,
-            batch_id=str(batch["id"]),
-            org_id=org_id,
-            actor_id=current_user["user_id"],
-            decisions=[decision.model_dump(by_alias=False) for decision in body.decisions],
+        updated = access_scoped_batch(
+            client, run=run, org_id=org_id, run_id=run_id_str, environment_name=environment_name,
+            actor_id=current_user["user_id"], mode="save" if body.decisions else "read",
+            decisions=[decision.model_dump(by_alias=False) for decision in body.decisions] if body.decisions else None,
+            expected_batch_id=str(body.batch_id),
         )
     except ApprovalBatchError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="No scoped approval batch for run")
 
     summary = summarize_batch_items(updated.get("items") or [])
     response: dict[str, Any] = {
@@ -3381,6 +3384,8 @@ def decide_run_approval_batch(
             "pendingCount": len(summary["pending"]),
         },
     }
+    if not body.decisions and summary["pending"]:
+        raise HTTPException(status_code=409, detail="All batch items must be decided before resume")
     if not body.resume or summary["pending"]:
         return response
 
@@ -3390,9 +3395,10 @@ def decide_run_approval_batch(
             org_id=org_id,
             user_id=current_user["user_id"],
             run_id=run_id_str,
-            batch_id=str(batch["id"]),
+            batch_id=str(updated["id"]),
             client=client,
             environment_name=environment_name,
+            expected_environment_id=str(run["environment_id"]),
         )
     except GraphValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -4663,6 +4669,10 @@ def retry_run_alias(
     if not run_rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     run = run_rows[0]
+    from app.workflows.batch_graph_effect_scope import batch_retry_requires_reconciliation
+
+    if batch_retry_requires_reconciliation(run):
+        raise HTTPException(status_code=409, detail="Resolve the original batch action before retrying")
     workflow_id = run.get("workflow_id")
     if not workflow_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Run missing workflow reference")

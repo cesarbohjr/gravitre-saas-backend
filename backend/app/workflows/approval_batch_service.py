@@ -159,22 +159,33 @@ def list_items_for_batch(client: Any, batch_id: str) -> list[dict[str, Any]]:
     return [dict(row) for row in (result.data or [])]
 
 
-def get_active_batch_for_run(client: Any, org_id: str, run_id: str) -> dict[str, Any] | None:
-    result = (
-        client.table("approval_batches")
-        .select("*")
-        .eq("org_id", org_id)
-        .eq("run_id", run_id)
-        .in_("status", ["pending", "partial"])
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
-    )
-    if not result.data:
+def access_scoped_batch(
+    client: Any, *, run: dict[str, Any], org_id: str, run_id: str, environment_name: str,
+    actor_id: str, mode: str = "read", decisions: list[dict[str, Any]] | None = None,
+    expected_items: list[dict[str, Any]] | None = None, expected_batch_id: str | None = None,
+) -> dict[str, Any] | None:
+    parameters = run.get("parameters")
+    checkpoint = parameters.get("_graph_execution") if isinstance(parameters, dict) else None
+    context = checkpoint.get("approval_context") if isinstance(checkpoint, dict) else None
+    batch_id = context.get("batch_id") if isinstance(context, dict) else None
+    environment_id = run.get("environment_id")
+    if expected_batch_id is not None and str(batch_id) != expected_batch_id:
+        raise ApprovalBatchError("Approval batch changed", code="SCOPE_CHANGED")
+    if not batch_id:
         return None
-    batch = dict(result.data[0])
-    batch["items"] = list_items_for_batch(client, str(batch["id"]))
-    return batch
+    if not environment_id:
+        raise ApprovalBatchError("Run has no original environment identity", code="SCOPE_CHANGED")
+    result = client.rpc("access_scoped_graph_approval_batch", {
+        "p_org_id": org_id, "p_run_id": run_id, "p_environment_name": environment_name,
+        "p_environment_id": str(environment_id), "p_batch_id": str(batch_id),
+        "p_checkpoint": checkpoint, "p_mode": mode, "p_actor_id": actor_id,
+        "p_decisions": decisions, "p_expected_items": expected_items,
+    }).execute().data
+    if (not isinstance(result, dict) or str(result.get("id")) != str(batch_id)
+            or str(result.get("run_id")) != run_id or str(result.get("org_id")) != org_id
+            or not isinstance(result.get("items"), list)):
+        raise ApprovalBatchError("Approval batch or its original scope changed", code="SCOPE_CHANGED")
+    return result
 
 
 def normalize_batch_for_api(batch: dict[str, Any]) -> dict[str, Any]:
@@ -197,64 +208,6 @@ def normalize_batch_for_api(batch: dict[str, Any]) -> dict[str, Any]:
             for item in items
         ],
     }
-
-
-def apply_batch_decisions(
-    client: Any,
-    *,
-    batch_id: str,
-    org_id: str,
-    actor_id: str,
-    decisions: list[dict[str, Any]],
-) -> dict[str, Any]:
-    batch_result = (
-        client.table("approval_batches")
-        .select("*")
-        .eq("id", batch_id)
-        .eq("org_id", org_id)
-        .limit(1)
-        .execute()
-    )
-    if not batch_result.data:
-        raise ApprovalBatchError("Approval batch not found", code="NOT_FOUND")
-    batch = dict(batch_result.data[0])
-    if batch["status"] not in {"pending", "partial"}:
-        raise ApprovalBatchError("Approval batch is already resolved", code="ALREADY_RESOLVED")
-
-    items = list_items_for_batch(client, batch_id)
-    by_key = {str(item["item_key"]): item for item in items}
-    now = _now_iso()
-
-    for decision in decisions:
-        item_key = str(decision.get("item_key") or decision.get("itemKey") or "")
-        if not item_key or item_key not in by_key:
-            raise ApprovalBatchError(f"Unknown batch item: {item_key or '?'}", code="INVALID_ITEM")
-        normalized = str(decision.get("decision") or decision.get("status") or "").lower()
-        if normalized not in {"approved", "rejected"}:
-            raise ApprovalBatchError(f"Invalid decision for {item_key}", code="INVALID_DECISION")
-        patch = {
-            "status": normalized,
-            "reject_comment": decision.get("comment") or decision.get("reject_comment"),
-            "decided_at": now,
-            "decided_by": actor_id,
-            "updated_at": now,
-        }
-        route_to = decision.get("route_to_node_id") or decision.get("routeToNodeId")
-        if route_to:
-            patch["route_to_node_id"] = str(route_to)
-        client.table("approval_batch_items").update(patch).eq("id", by_key[item_key]["id"]).execute()
-
-    refreshed_items = list_items_for_batch(client, batch_id)
-    statuses = {str(item["status"]) for item in refreshed_items}
-    if "pending" in statuses:
-        batch_status = "partial" if statuses - {"pending"} else "pending"
-    else:
-        batch_status = "resolved"
-    client.table("approval_batches").update({"status": batch_status, "updated_at": now}).eq("id", batch_id).execute()
-
-    batch["status"] = batch_status
-    batch["items"] = refreshed_items
-    return batch
 
 
 def summarize_batch_items(items: list[dict[str, Any]]) -> dict[str, Any]:

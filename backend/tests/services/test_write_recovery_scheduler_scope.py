@@ -106,10 +106,12 @@ def test_scheduler_defers_unbound_or_mismatched_environment_before_readback(tabl
     )
 
 
-def test_poller_carries_exact_environment_into_recovery():
+@pytest.mark.parametrize("connector_status", ["active", "connected", "syncing", "healthy"])
+def test_poller_carries_exact_environment_into_recovery(connector_status):
     from app.services.write_recovery_service import RecoveryResult
 
     store = Store()
+    store.rows["connectors"][0]["status"] = connector_status
     with patch("app.services.write_recovery_worker.recover_uncertain_write",
                return_value=RecoveryResult("completed", "verified_fixture")) as readback:
         result = process_due_write_recoveries(

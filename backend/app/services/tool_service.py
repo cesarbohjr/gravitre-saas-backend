@@ -5560,6 +5560,30 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         details={"requires_reconciliation": True, "reason": dispatch.reason},
                     )
                 run_dispatch_committed = True
+            if getattr(ctx, "batch_environment_id", None):
+                from app.workflows.batch_graph_effect_scope import batch_effect_allowed, effect_scope_params
+
+                if not batch_effect_allowed(ctx):
+                    raise ToolValidationError(
+                        "Original workflow scope changed; no provider request was sent",
+                        code="batch_graph_scope_changed",
+                    )
+                if (getattr(ctx, "recovery_token", None) and ctx.connector_id
+                        and str(params.get("connector_id") or ctx.connector_id) != str(ctx.connector_id)):
+                    raise ToolValidationError(
+                        "Recovery cannot switch from the original connector", code="batch_graph_scope_changed",
+                    )
+                if _is_write_invoke(action):
+                    bound = bool(ctx.graph_step_uuid and write_idempotency_key and write_claim_token
+                        and ctx.client.rpc("bind_scoped_batch_graph_write", {
+                            **effect_scope_params(ctx), "p_step_id": ctx.graph_step_uuid,
+                            "p_key": write_idempotency_key, "p_claim_token": write_claim_token, "p_action": action,
+                        }).execute().data is True)
+                    if not bound:
+                        raise ToolValidationError(
+                            "Scoped workflow write could not be bound to its durable step",
+                            code="batch_graph_scope_changed",
+                        )
             result = executor(ctx, params)
             finish_write_effect(write_effect, "completed" if result.success else "failed")
             result.latency_ms = result.latency_ms or int((time.perf_counter() - started) * 1000)
@@ -5877,6 +5901,9 @@ def tool_context_from_step(context: Any) -> ToolContext:
         connector_id=(context.config or {}).get("connector_id"),
         conversation_id=str(conversation_id) if conversation_id else None,
         cognitive_invoke=False,
+        batch_environment_id=getattr(context, "batch_environment_id", None),
+        recovery_token=getattr(context, "recovery_token", None),
+        graph_step_uuid=getattr(context, "graph_step_uuid", None),
         # An autonomous workflow must retain strict atomic approval/claim fencing
         # when crossing the workflow handler -> shared provider invoke boundary.
         autonomous_write_guarded=bool(params.get("_autonomous_run") and context.run_id),

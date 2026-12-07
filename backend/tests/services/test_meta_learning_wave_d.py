@@ -18,68 +18,30 @@ def _settings(**overrides: object) -> MagicMock:
 @pytest.mark.asyncio
 async def test_meta_learning_org_isolation():
     svc = MetaLearningService(settings=_settings())
-    org_a = {"meta_learning_state": {"model": {"llm:standard": {"wins": 20, "losses": 2, "samples": 22, "win_rate": 0.9}}}}
-    org_b = {"meta_learning_state": {"model": {"llm:fast": {"wins": 5, "losses": 15, "samples": 20, "win_rate": 0.25}}}}
-
-    async def load_side_effect(org_id: str, segment_key: str) -> dict:
-        return org_a if org_id == "org-a" else org_b
-
-    with patch.object(svc, "_load_segment_state", side_effect=load_side_effect):
-        with patch.object(svc, "_ledger") as ledger:
-            ledger.get_strategy_stats = AsyncMock(return_value={"decided_samples": 0, "wins": 0, "losses": 0})
-            guidance_a = await svc.get_selection_guidance(
-                "org-a",
-                "default:marketing:seo:qa",
-                "model",
-                ["llm:standard", "llm:fast"],
-                default_key="llm:standard",
-            )
-            guidance_b = await svc.get_selection_guidance(
-                "org-b",
-                "default:marketing:seo:qa",
-                "model",
-                ["llm:standard", "llm:fast"],
-                default_key="llm:fast",
-            )
-    assert guidance_a.get("recommended_key") != guidance_b.get("recommended_key") or guidance_a != guidance_b
+    with patch.object(svc, "_ledger") as ledger:
+        ledger.get_strategy_stats = AsyncMock(side_effect=lambda org, key, **_kwargs: {
+            ("org-a", "llm:standard"): {"wins": 20, "losses": 2, "sample_size": 22},
+            ("org-b", "llm:fast"): {"wins": 16, "losses": 4, "sample_size": 20},
+        }.get((org, key), {}))
+        keys = ["llm:standard", "llm:fast"]
+        out_a = await svc.get_selection_guidance("org-a", "shared", "model", keys, default_key=keys[1])
+        out_b = await svc.get_selection_guidance("org-b", "shared", "model", keys, default_key=keys[0])
+    assert out_a["recommended_key"] == "llm:standard" and out_b["recommended_key"] == "llm:fast"
 
 
 @pytest.mark.asyncio
 async def test_meta_learning_segment_isolation():
     svc = MetaLearningService(settings=_settings())
-
-    async def load_side_effect(org_id: str, segment_key: str) -> dict:
-        if "marketing" in segment_key:
-            return {
-                "meta_learning_state": {
-                    "agent": {"agent:MARKETING": {"wins": 18, "losses": 2, "samples": 20, "win_rate": 0.9}}
-                }
-            }
-        return {
-            "meta_learning_state": {
-                "agent": {"agent:SALES": {"wins": 16, "losses": 4, "samples": 20, "win_rate": 0.8}}
-            }
-        }
-
-    with patch.object(svc, "_load_segment_state", side_effect=load_side_effect):
-        with patch.object(svc, "_ledger") as ledger:
-            ledger.get_strategy_stats = AsyncMock(return_value={"decided_samples": 0, "wins": 0, "losses": 0})
-            marketing = await svc.get_best_strategy_for_segment(
-                "org-1",
-                "default:marketing:seo:qa",
-                "agent",
-                ["agent:MARKETING", "agent:SALES"],
-                default_key="agent:MARKETING",
-            )
-            sales = await svc.get_best_strategy_for_segment(
-                "org-1",
-                "default:sales:forecasting:qa",
-                "agent",
-                ["agent:MARKETING", "agent:SALES"],
-                default_key="agent:SALES",
-            )
-    assert marketing["best_strategy"] == "agent:MARKETING"
-    assert sales["best_strategy"] == "agent:SALES"
+    marketing, sales = "default:marketing:seo:qa", "default:sales:forecasting:qa"
+    with patch.object(svc, "_ledger") as ledger:
+        ledger.get_strategy_stats = AsyncMock(side_effect=lambda _org, key, *, segment_key, strategy_family: {
+            (marketing, "agent:MARKETING", "agent"): {"wins": 18, "losses": 2, "sample_size": 20},
+            (sales, "agent:SALES", "agent"): {"wins": 16, "losses": 4, "sample_size": 20},
+        }.get((segment_key, key, strategy_family), {}))
+        keys = ["agent:MARKETING", "agent:SALES"]
+        out_marketing = await svc.get_best_strategy_for_segment("org", marketing, "agent", keys, default_key=keys[1])
+        out_sales = await svc.get_best_strategy_for_segment("org", sales, "agent", keys, default_key=keys[0])
+    assert out_marketing["best_strategy"] == "agent:MARKETING" and out_sales["best_strategy"] == "agent:SALES"
 
 
 @pytest.mark.asyncio

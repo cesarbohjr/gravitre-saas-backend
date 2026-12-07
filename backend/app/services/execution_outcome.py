@@ -152,6 +152,7 @@ class ExecutionOutcomeEvent:
     metadata: dict[str, Any] = field(default_factory=dict)
     require_verification_owner: bool = False
     _partial_play_recording_mode: str | None = field(default=None, init=False, repr=False)
+    batch_terminal_scope: dict[str, str] | None = None
 
 
 @dataclass
@@ -400,6 +401,8 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         # Never accept this selection from outcome metadata. As with other
         # terminal proof, the first atomic persist wins across retries.
         patch[MODE_KEY] = new_partial_recording_mode()
+    if event.batch_terminal_scope and isinstance(event.email_context, dict):
+        patch["_batch_delivery_workflow_name"] = event.email_context.get("workflow_name")
 
     result = persist_run_outcome(
         client, event.run_id, org_id=event.org_id, status=status,
@@ -408,6 +411,7 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         approval_status=event.approval_status,
         completion_proven=_completion_proven(event.metadata), actor_id=event.actor_id,
         **({"require_verification_owner": True} if event.require_verification_owner else {}),
+        **({"batch_terminal_scope": event.batch_terminal_scope} if event.batch_terminal_scope else {}),
     )
     if result["accepted"]:
         # Retries deliver the first committed outcome's proof/actor, not a late
@@ -711,10 +715,7 @@ def _record_play_actioned_result(
         params = row[0].get("parameters") if row and isinstance(row[0].get("parameters"), dict) else {}
         from app.services.core_trusted_play_delivery import MODE, MODE_KEY
 
-        from app.services.offline_play_submission import FENCE_KEY, READY_KEY
-
-        if (params.get(MODE_KEY) == MODE and isinstance(params.get(FENCE_KEY), dict)
-                and params.get(READY_KEY) is True):
+        if params.get(MODE_KEY) == MODE:
             # The first run insert selected the outbox recorder. A retry, flag
             # change or failed delivery must not fall through to another writer.
             return False
@@ -913,6 +914,8 @@ def _checkpoint_fanout(
         result = checkpoint_outcome_fanout(
             client, event.run_id, org_id=event.org_id, status=event.status,
             receipt=receipt, finalize=finalize, actor_required=bool(event.actor_id),
+            **({"batch_terminal_scope": event.batch_terminal_scope}
+               if event.batch_terminal_scope and event.batch_terminal_scope.get("fanout_digest") else {}),
         )
         if not result["accepted"]:
             return False
@@ -923,6 +926,54 @@ def _checkpoint_fanout(
         logger.warning("execution_outcome_checkpoint_failed run_id=%s error=%s",
                        event.run_id, type(exc).__name__)
         return False
+
+
+def _deliver_durable_channels(
+    client: Any, event: ExecutionOutcomeEvent, terminal: TerminalStatus, ts: str, fanout: dict[str, bool],
+    *, authorize=None,
+) -> tuple[str | None, str | None, str | None]:
+    channels = (
+        ("audit_written", _audit_action_for, lambda: _write_audit(client, event, terminal)),
+        ("notification_emitted", _notification_event_for, lambda: _emit_notification(client, event, terminal)),
+        ("learning_recorded", _learning_event_for, lambda: _record_learning(client, event, terminal, ts)),
+    )
+    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
+    results = []
+    for key, label, deliver in channels:
+        result = label(terminal) if fanout.get(key) else None
+        if not result:
+            if authorize is not None:
+                authorize()
+            try:
+                result = deliver()
+                fanout[key] = bool(result)
+            except Exception as exc:  # Record no acknowledgement after an unconfirmed channel.
+                logger.warning("execution_outcome_channel_failed run_id=%s channel=%s error=%s",
+                               event.run_id, key, type(exc).__name__)
+        results.append(result)
+        fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
+    return results[0], results[1], results[2]
+
+
+def resume_scoped_durable_outcome(
+    client: Any, event: ExecutionOutcomeEvent, *, receipt: dict[str, Any], authorize,
+) -> bool:
+    """Resume a previously committed scoped outcome without mutating its proof.
+
+    This is the same core durable channel finalizer, not workflow execution
+    or replay of uncheckpointed optional projections.
+    """
+    if (not event.batch_terminal_scope or not event.batch_terminal_scope.get("fanout_digest")
+            or not event.run_id or not event.actor_id or not event.timestamp
+            or receipt.get("status") != event.status):
+        raise ValueError("Scoped durable delivery requires a committed outcome")
+    if receipt.get("complete") is True:
+        return True
+    fanout = {key: receipt.get(key) is True for key in _DURABLE_FANOUT_CHANNELS}
+    # This marker is derived from the guarded terminal commit, not caller hints.
+    fanout["run_persisted"] = True
+    _deliver_durable_channels(client, event, event.status, event.timestamp, fanout, authorize=authorize)
+    return _checkpoint_fanout(client, event, fanout, finalize=True) and all(fanout.values())
 
 
 def finalize_execution_outcome(
@@ -946,6 +997,7 @@ def finalize_execution_outcome(
     persist_run: bool = True,
     metadata: dict[str, Any] | None = None,
     require_verification_owner: bool = False,
+    batch_terminal_scope: dict[str, str] | None = None,
 ) -> FinalizeExecutionOutcomeResult:
     """Persist and checkpoint core fanout for one terminal execution outcome.
 
@@ -975,6 +1027,7 @@ def finalize_execution_outcome(
             persist_run=persist_run,
             metadata=dict(metadata or {}),
             require_verification_owner=require_verification_owner,
+            batch_terminal_scope=batch_terminal_scope,
         )
 
     terminal = _normalize_status(event.status)
@@ -1131,10 +1184,6 @@ def finalize_execution_outcome(
         "work_object_attributed": bool(event.metadata.get("work_object_id")),
         "play_actioned_recorded": False,
     }
-    audit_action = _audit_action_for(terminal) if fanout["audit_written"] else None
-    notification_event = _notification_event_for(terminal) if fanout["notification_emitted"] else None
-    learning_event = _learning_event_for(terminal) if fanout["learning_recorded"] else None
-
     try:
         if event.persist_run and event.run_id:
             persisted = _persist_run(client, event, terminal, ts)
@@ -1202,49 +1251,9 @@ def finalize_execution_outcome(
             exc,
         )
 
-    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
-    try:
-        if fanout["audit_written"]:
-            audit_action = _audit_action_for(terminal)
-        if not fanout["audit_written"]:
-            audit_action = _write_audit(client, event, terminal)
-        fanout["audit_written"] = bool(audit_action)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "execution_outcome_audit_failed run_id=%s error=%s",
-            event.run_id,
-            exc,
-        )
-
-    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
-    try:
-        if fanout["notification_emitted"]:
-            notification_event = _notification_event_for(terminal)
-        if not fanout["notification_emitted"]:
-            notification_event = _emit_notification(client, event, terminal)
-        fanout["notification_emitted"] = bool(notification_event)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "execution_outcome_notification_failed run_id=%s error=%s",
-            event.run_id,
-            exc,
-        )
-
-    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
-    try:
-        if fanout["learning_recorded"]:
-            learning_event = _learning_event_for(terminal)
-        if not fanout["learning_recorded"]:
-            learning_event = _record_learning(client, event, terminal, ts)
-        fanout["learning_recorded"] = bool(learning_event)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "execution_outcome_learning_failed run_id=%s error=%s",
-            event.run_id,
-            exc,
-        )
-
-    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
+    audit_action, notification_event, learning_event = _deliver_durable_channels(
+        client, event, terminal, ts, fanout,
+    )
     fanout["play_actioned_recorded"] = _record_play_actioned_result(
         client,
         event,
@@ -1256,7 +1265,11 @@ def finalize_execution_outcome(
     # so chat can recall the same outcome without a canvas-specific store.
     try:
         conversation_id = str((event.metadata or {}).get("conversation_id") or "").strip()
-        if conversation_id:
+        # Deferred, cancelled, and unverified outcomes are not action success
+        # or failure examples. Keep their authoritative status in Runs.
+        if conversation_id and event.actor_id and (terminal == "failed" or (
+            terminal == "completed" and _completion_proven(event.metadata)
+        )):
             import asyncio
 
             from app.services.conversation_memory_engine import ConversationMemoryEngine
@@ -1264,11 +1277,11 @@ def finalize_execution_outcome(
             action = (
                 f"workflow_run status={terminal} "
                 f"source={event.source} "
-                f"workflow={event.workflow_id or 'n/a'} "
-                f"run={event.run_id or 'n/a'}"
+                f"workflow={_uuid_or_none(event.workflow_id) or 'n/a'} "
+                f"run={_uuid_or_none(event.run_id) or 'n/a'}"
             )
-            if event.error_summary:
-                action = f"{action} error={str(event.error_summary)[:120]}"
+            # This derived memory enters later prompts. Raw provider errors
+            # cannot be reliably deleted by source from conversation memory.
             engine = ConversationMemoryEngine()
             coro = engine.record_action_outcome(
                 conversation_id,
@@ -1277,6 +1290,7 @@ def finalize_execution_outcome(
                 success=terminal == "completed",
                 connector=str((event.metadata or {}).get("integration") or "") or None,
                 client=client,
+                memory_owner_id=event.actor_id,
             )
             try:
                 loop = asyncio.get_running_loop()
@@ -1284,10 +1298,9 @@ def finalize_execution_outcome(
                 loop = None
             if loop and loop.is_running():
                 loop.create_task(coro)
-                fanout["conversation_memory_recorded"] = True
+                fanout["conversation_memory_scheduled"] = True
             else:
-                asyncio.run(coro)
-                fanout["conversation_memory_recorded"] = True
+                fanout["conversation_memory_recorded"] = asyncio.run(coro) is True
     except Exception as exc:  # noqa: BLE001
         fanout["conversation_memory_recorded"] = False
         logger.debug(

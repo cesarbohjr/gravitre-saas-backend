@@ -375,16 +375,27 @@ def persist_run_outcome(
     client: Client, run_id: str, *, org_id: str, status: str,
     parameters: dict[str, Any], completed_at: str, error_message: str | None,
     approval_status: str | None, completion_proven: bool, actor_id: str | None,
+    batch_terminal_scope: dict[str, str] | None = None,
     require_verification_owner: bool = False,
 ) -> dict[str, Any]:
     """Arbitrate proof and terminal state under a tenant-scoped database lock."""
-    rpc = "persist_owned_write_verification" if require_verification_owner else "persist_workflow_run_outcome"
-    data = client.rpc(rpc, {
+    params = {
         "p_run_id": run_id, "p_org_id": org_id, "p_status": status,
         "p_patch": parameters, "p_completed_at": completed_at,
         "p_error_message": error_message, "p_approval_status": approval_status,
         "p_completion_proven": completion_proven, "p_actor_id": actor_id,
-    }).execute().data
+    }
+    rpc = "persist_owned_write_verification" if require_verification_owner else "persist_workflow_run_outcome"
+    if batch_terminal_scope is not None:
+        if require_verification_owner:
+            raise ValueError("Batch terminal and independent verification require distinct owner RPCs")
+        rpc = "persist_scoped_batch_graph_terminal"
+        params.update({
+            "p_environment_name": batch_terminal_scope["environment_name"],
+            "p_environment_id": batch_terminal_scope["environment_id"],
+            "p_intent_id": batch_terminal_scope["intent_id"],
+        })
+    data = client.rpc(rpc, params).execute().data
     if (not isinstance(data, dict) or type(data.get("accepted")) is not bool
             or not isinstance(data.get("status"), str)):
         raise RuntimeError("atomic outcome mutation was not acknowledged")
@@ -398,13 +409,21 @@ def persist_run_outcome(
 def checkpoint_outcome_fanout(
     client: Client, run_id: str, *, org_id: str, status: str,
     receipt: dict[str, bool], finalize: bool, actor_required: bool,
+    batch_terminal_scope: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """OR durable acknowledgements against the current outcome, never replace."""
-    data = client.rpc("checkpoint_workflow_run_outcome", {
+    args = {
         "p_run_id": run_id, "p_org_id": org_id, "p_status": status,
         "p_receipt": receipt, "p_finalize": finalize,
         "p_actor_required": actor_required,
-    }).execute().data
+    }
+    rpc = "checkpoint_workflow_run_outcome"
+    if batch_terminal_scope:
+        rpc = "checkpoint_scoped_batch_graph_fanout"
+        args.update({f"p_{key}": batch_terminal_scope[key] for key in (
+            "environment_name", "environment_id", "intent_id", "actor_id", "fanout_digest",
+        )})
+    data = client.rpc(rpc, args).execute().data
     if (not isinstance(data, dict) or type(data.get("accepted")) is not bool
             or not isinstance(data.get("status"), str)):
         raise RuntimeError("outcome receipt was not acknowledged")

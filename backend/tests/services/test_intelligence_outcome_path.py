@@ -136,3 +136,17 @@ def test_unknown_steps_do_not_invent_dollar_impact():
     impact = next(step for step in path.steps if step.kind == "business_impact")
     assert impact.present is False
     assert "$" not in impact.label
+
+
+def test_activity_is_not_a_business_result():
+    now = _now()
+    snapshot = IntelligenceSnapshot(
+        generatedAt=now, tenantId="org-i7", timeWindowHours=24, coreState="idle",
+        metrics=IntelligenceMetrics(outcomes={"measuredOutcomes": 0}),
+        departments=[{"id": "sales", "recentResolved": 0}],
+        outcomes=[{"id": "action", "event": "workflow_executed", "department": "sales"}],
+    )
+    by_kind = {step.kind: step for step in build_outcome_paths(snapshot)[0].steps}
+    assert by_kind["action"].present is True
+    assert by_kind["outcome"].present is False
+    assert by_kind["outcome"].sourceRecordId is None

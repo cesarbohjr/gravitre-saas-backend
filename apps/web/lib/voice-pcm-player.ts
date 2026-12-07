@@ -160,6 +160,7 @@ export function createWorkletPcmPlayer(
   let epoch = 0
   const generationFence = createPlaybackGenerationFence()
   let playedFrames = 0
+  let lastProgressFrame: number | null = null
   let postedSeconds = 0
   let lastReportedRebuffer = 0
   const noteRecoveredStarvation = (count: unknown, frames: unknown) => {
@@ -194,10 +195,15 @@ export function createWorkletPcmPlayer(
       diagnostics.noteQueue(msg.underruns, typeof msg.buffered_frames === "number" ? msg.buffered_frames / ctx.sampleRate * 1000 : undefined)
       diagnostics.noteRebuffer(msg.rebuffer_events, typeof msg.rebuffer_frames === "number" ? msg.rebuffer_frames / ctx.sampleRate * 1000 : undefined)
       noteRecoveredStarvation(msg.rebuffer_events, msg.rebuffer_frames)
-      // Bind the count at receipt, not just when it is read. An impossible
-      // report cannot become valid later as more audio gets posted.
+      // An impossible acknowledgement is not evidence for all queued
+      // frames. Validate the count and renderer clock together before
+      // changing the heard boundary; never interpolate from elapsed time.
       const postedFrames = Math.round(postedSeconds * ctx.sampleRate)
-      playedFrames = Math.max(playedFrames, Math.min(msg.played, postedFrames))
+      if (msg.played < playedFrames || msg.played > postedFrames ||
+          typeof msg.frame !== "number" || !Number.isSafeInteger(msg.frame) || msg.frame < 0 ||
+          (lastProgressFrame !== null && msg.frame < lastProgressFrame)) return
+      playedFrames = msg.played
+      lastProgressFrame = msg.frame
       return
     }
     if (msg?.type === "started") {
@@ -252,6 +258,7 @@ export function createWorkletPcmPlayer(
       epoch += 1
       const cancelledThrough = generationFence.flush()
       playedFrames = 0
+      lastProgressFrame = null
       postedSeconds = 0
       node.port.postMessage({ type: "flush", epoch, cancelledThrough })
       origin = null

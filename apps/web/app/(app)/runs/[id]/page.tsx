@@ -605,12 +605,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const handleBatchApproval = async (
     decisions: Array<{ itemKey: string; decision: "approved" | "rejected"; comment?: string }>,
   ) => {
-    if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "batch") return
+    if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "batch" || !approvalBatch?.batchId) return
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
     try {
       const result = await workflowsApi.decideApprovalBatch(id, {
+        batchId: approvalBatch.batchId,
         decisions: decisions.map((entry) => ({
           itemKey: entry.itemKey,
           decision: entry.decision,

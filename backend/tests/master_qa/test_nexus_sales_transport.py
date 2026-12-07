@@ -13,6 +13,7 @@ from app.config import Settings
 from app.services import decision_intelligence_service as decisions
 from app.services import model_router
 from app.services.nexus_scoped_llm_reader import LLMReadScope
+from app.services.model_selector import ModelSelector
 from app.services.planner_decision_handoff import issue_planner_decision
 from app.services.providers import openai_adapter
 from app.services.providers.base import ProviderInvalidResponseError
@@ -26,14 +27,16 @@ from tests.master_qa.test_nexus_sales_benchmark import CASE, LABELS
 from tests.master_qa.test_nexus_sales_reconciliation import PLAN, PINS
 
 MODEL = "gpt-5.4-mini"
+SCOPED_MODEL = "gpt-5.4-nano"  # Distinct allowed wire model for the synthetic selector fixture.
 SINGLE = replace(PLAN, budget=Usage(2, 60, 40), inputs_sha256=cases_digest((CASE,)), labels_sha256=labels_digest(LABELS[:1]))
 KEYS = {arm: Invocation(SINGLE.run_id, SINGLE.scope, CASE.case_id, arm) for arm in ARMS}
 
 
 class SyntheticProvider:
     """Independent fixture receipts. No billing conclusion is inferred from status alone."""
-    def __init__(self, first):
+    def __init__(self, first, genome_model=MODEL):
         self.first = first
+        self.genome_model = genome_model
         self.blocked = asyncio.Event()
         self.attempts = {}
         self.receipts = []
@@ -43,7 +46,8 @@ class SyntheticProvider:
         count = self.attempts[key] = self.attempts.get(key, 0) + 1
         assert request.headers["authorization"] == "Bearer offline-fixture"
         body = json.loads(request.content)
-        assert body["model"] == MODEL and body["max_completion_tokens"] == 96
+        expected = self.genome_model if key.arm == "decision-genome" else MODEL
+        assert body["model"] == expected and body["max_completion_tokens"] == 96
         assert CASE.facts[0].text in json.dumps(body) and "crm:outcome" not in json.dumps(body)
         if key.arm == "model-only" and count == 1:
             if self.first == "cancel":
@@ -61,15 +65,15 @@ class SyntheticProvider:
                 return httpx.Response(400, json={"error": {"message": "fixture rejection"}})
         self.receipts.append(MeterEntry(key, attempt.attempt_id, "meter-" + attempt.attempt_id, 28, 14))
         return httpx.Response(200, json={
-            "id": "completion-" + attempt.attempt_id, "object": "chat.completion", "created": 0, "model": MODEL,
+            "id": "completion-" + attempt.attempt_id, "object": "chat.completion", "created": 0, "model": expected,
             "choices": [{"index": 0, "message": {"role": "assistant", "content": '{"recommendation_id":"defer"}'},
                          "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28},
         })
 
 
-async def _rehearse(monkeypatch, fault, excess_budget=None):
-    fixture = SyntheticProvider(fault)
+async def _rehearse(monkeypatch, fault, excess_budget=None, *, from_selector=False):
+    fixture = SyntheticProvider(fault, SCOPED_MODEL if from_selector else MODEL)
     observer = OfflineTransportObserver(fixture.handle)
     settings = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="", redis_url="",
                         ai_failover_enabled=False, domain_adaptive_learning_enabled=False)
@@ -112,8 +116,21 @@ async def _rehearse(monkeypatch, fault, excess_budget=None):
             assert result["advisory_only"]
             option, = result["recommendations"]
             return option["id"], 0.5
-        decision = issue_planner_decision(scope.org_id, LLMReadScope(scope.environment_id, scope.environment, "v2"),
-                                          "sales:objective_review", "llm:reasoning", MODEL)
+        model_scope = LLMReadScope(scope.environment_id, scope.environment, "v2")
+        if from_selector:
+            selector = ModelSelector(settings)
+            selector._router = SimpleNamespace(route_for_sensitivity=lambda *_: MODEL,
+                                               resolve_scoped_llm_tier=lambda _: SCOPED_MODEL)
+            monkeypatch.setattr("app.services.model_selector.get_supabase_client", lambda _: object())
+            monkeypatch.setattr("app.services.model_selector.read_scoped_llm_choice",
+                                AsyncMock(return_value="llm:reasoning"))
+            selected, decision = await selector.select_scoped_llm_with_decision(scope.org_id, {
+                "department": "sales", "intent": "objective_review", "risk_level": "low",
+            }, model_scope)
+            assert selected["llm_model"] == SCOPED_MODEL and decision is not None
+        else:
+            decision = issue_planner_decision(scope.org_id, model_scope, "sales:objective_review",
+                                              "llm:reasoning", MODEL)
         result = await advice.review_scoped_recommendation(scope.org_id, decision, options)
         assert result is not None and result._observation is not None
         return result._observation.recommendation_id, 0.75
@@ -245,3 +262,30 @@ async def test_observer_cannot_relabel_or_reseal_a_completed_invocation(monkeypa
     with pytest.raises(ValueError, match="already open or recorded"):
         await observer.observe_answer(key, PINS["model-only"], never)
     never.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_request_body_and_attempt_status_can_be_exported_into_receipt_reconciliation(monkeypatch):
+    observer, _ = await _rehearse(monkeypatch, "retry")
+    models, states = observer.receipt_attempt_evidence(KEYS["model-only"])
+    assert tuple(models.values()) == (MODEL, MODEL)
+    assert tuple(states.values()) == ("retryable_failure", "completed")
+    assert models.keys() == states.keys()
+    assert observer.receipt_attempt_evidence(KEYS["current-nexus"]) == ({}, {})
+
+
+@pytest.mark.asyncio
+async def test_cancelled_call_cannot_export_receipt_attempt_evidence(monkeypatch):
+    observer, _ = await _rehearse(monkeypatch, "cancel")
+    with pytest.raises(ValueError, match="sealed terminal output"):
+        observer.receipt_attempt_evidence(KEYS["model-only"])
+
+
+@pytest.mark.asyncio
+async def test_scoped_selector_model_reaches_governed_advisory_request(monkeypatch):
+    observer, payload = await _rehearse(monkeypatch, "retry", from_selector=True)
+    controls, _ = observer.receipt_attempt_evidence(KEYS["model-only"])
+    candidate, states = observer.receipt_attempt_evidence(KEYS["decision-genome"])
+    assert set(controls.values()) == {MODEL}
+    assert list(candidate.values()) == [SCOPED_MODEL] and list(states.values()) == ["completed"]
+    assemble_blind_run(**payload)  # Both control retries and the distinct model have independent meter receipts.

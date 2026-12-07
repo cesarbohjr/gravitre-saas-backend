@@ -451,6 +451,8 @@ if mode in {"race", "replay"}:
     await prove_verified_evidence_admission(pg, client, original, stored, actioned, measured)
     prove_retention_does_not_reopen_receipt(pg, original, stored, actioned, measured)
     prove_exact_consent_gate(pg, original, stored, grant_id, grant_expiry)
+    from tests.master_qa.test_nexus_receipt_observed_runner import prove_native_receipt_observed_holdout
+    await prove_native_receipt_observed_holdout(pg, monkeypatch, original, stored["id"], grant_id)
     from tests.master_qa.nexus_sales_evidence import prove_joined_benchmark_evidence
     prove_joined_benchmark_evidence(pg, original, stored, actioned, measured)
     from tests.master_qa.nexus_sales_holdout_proof import prove_sales_routing_holdout
@@ -959,6 +961,8 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
     from datetime import timedelta
     from uuid import uuid4
 
+    from tests.db.pg_harness import MIGRATIONS
+
     scope = original.scope
     receipt_at = datetime.fromisoformat(receipt["dispatch_committed_at"])
     now = datetime.now(timezone.utc)
@@ -966,6 +970,7 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
     args = (scope.org_id, original.environment_id, scope.environment, receipt["id"])
     state = "SELECT jsonb_agg(to_jsonb(s) ORDER BY strategy_key)::text FROM public.nexus_scoped_llm_state s"
     before = pg.value(state)
+    pg.psql((MIGRATIONS / "20261206203400_nexus_shadow_receipt_cohort.sql").read_text())
     with psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres") as cx:
         with cx.cursor() as c:
             c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
@@ -975,6 +980,52 @@ def prove_exact_consent_gate(pg, original, receipt, grant_id, grant_expiry):
                 return c.fetchone()[0]
 
             assert read() == grant_expiry
+
+            cohort_query = "SELECT public.read_nexus_shadow_receipt_cohort(%s,%s,%s,%s,%s,%s,%s::uuid[],%s::uuid[])"
+            def shadow(training=None, holdout=None, cutoff=None, policy=None, env_id=None):
+                c.execute(cohort_query, (
+                    scope.org_id, env_id or original.environment_id, scope.environment,
+                    policy or scope.policy_version, scope.segment_key, cutoff or now,
+                    training if training is not None else [receipt["id"]],
+                    holdout if holdout is not None else [str(uuid4())],
+                ))
+                return c.fetchone()[0]
+            single = shadow()
+            assert single["eligible_count"] == 1
+            assert set(single) == {"org_id", "environment_id", "policy_version", "segment_key",
+                                   "eligible_count", "counts", "receipt_observations_sha256"}
+            assert len(single["receipt_observations_sha256"]) == 64
+            c.execute("SET LOCAL TIME ZONE 'Pacific/Honolulu'")
+            assert shadow() == single, "identical observation proof must be independent of database time zone"
+            c.execute("SAVEPOINT shadow_corrected_measurement")
+            c.execute(
+                "UPDATE public.intelligence_outcome_events m SET after_value=m.after_value+0.01 "
+                "FROM public.nexus_pending_verified_receipt_evidence e "
+                "WHERE e.receipt_id=%s AND m.id=e.measured_id", (receipt["id"],),
+            )
+            assert c.rowcount == 1
+            corrected = shadow()
+            assert corrected["counts"] == single["counts"]
+            assert corrected["receipt_observations_sha256"] != single["receipt_observations_sha256"]
+            c.execute("ROLLBACK TO SAVEPOINT shadow_corrected_measurement")
+            c.execute("RELEASE SAVEPOINT shadow_corrected_measurement")
+            assert shadow() == single
+            score = next(x for x in single["counts"] if x["strategy_key"] == scope.selected_key)
+            assert score["wins"] + score["losses"] == 1
+            assert shadow(training=[receipt["id"], receipt["id"]]) is None
+            assert shadow(holdout=[receipt["id"]]) is None
+            assert shadow(training=[receipt["id"], str(uuid4())]) is None
+            assert shadow(cutoff=receipt_at) is None
+            assert shadow(policy="v-other") is None
+            assert shadow(env_id=str(uuid4())) is None
+            c.execute("SAVEPOINT shadow_revoked")
+            c.execute("UPDATE public.nexus_exact_learning_consent SET revoked_at=%s WHERE grant_id=%s", (now, grant_id))
+            assert shadow() is None
+            c.execute("ROLLBACK TO SAVEPOINT shadow_revoked")
+            c.execute("RELEASE SAVEPOINT shadow_revoked")
+            c.execute("SET LOCAL request.jwt.claim.role = 'authenticated'")
+            assert shadow() is None
+            c.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
             c.execute("SAVEPOINT model_log_deleted")
             c.execute("DELETE FROM public.model_calls WHERE id=%s", (original._observation.model_call_id,))
             assert read() is None, "a deleted provider log revokes the learning eligibility"

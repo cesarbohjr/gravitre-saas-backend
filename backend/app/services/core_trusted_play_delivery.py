@@ -75,13 +75,18 @@ def deliver(client: Any, event: dict[str, Any], *, settings: Any) -> None:
     if len(set(receipt_ids)) != len(receipt_ids):
         raise RuntimeError("Duplicate receipts in trusted Play delivery")
 
-    from app.services.nexus_trusted_outcome_recorder import record_trusted_play_action
+    from app.services.nexus_trusted_outcome_recorder import prepare_trusted_play_action
 
-    for receipt_id in receipt_ids:
-        outcome_id = record_trusted_play_action(
-            client, org_id=org, environment_id=environment_id,
-            environment="synthetic", receipt_id=receipt_id,
-        )
-        if not outcome_id:
-            raise RuntimeError("Sealed receipt was not acknowledged by the trusted recorder")
-        _identity(outcome_id)
+    items = []
+    for receipt_id in sorted(receipt_ids):
+        item = prepare_trusted_play_action(client, org_id=org, receipt_id=receipt_id)
+        if item is None:
+            raise RuntimeError("No canonical Play recipe for the sealed receipt")
+        items.append(item)
+    acknowledged = client.rpc("record_core_offline_play_delivery", {
+        "p_org": org, "p_run": run, "p_environment_id": environment_id, "p_items": items,
+    }).execute().data
+    if not isinstance(acknowledged, dict) or set(acknowledged) != set(receipt_ids):
+        raise RuntimeError("Sealed Play receipt batch was not acknowledged")
+    if len({_identity(outcome) for outcome in acknowledged.values()}) != len(receipt_ids):
+        raise RuntimeError("Receipt batch returned duplicate outcome identities")

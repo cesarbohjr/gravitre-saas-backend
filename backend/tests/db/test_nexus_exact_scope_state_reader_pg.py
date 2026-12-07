@@ -1,5 +1,6 @@
 """Actual router/selector/application reader against disposable PostgreSQL."""
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 
 import psycopg
@@ -8,7 +9,9 @@ import pytest
 from app.config import Settings
 from app.services.intelligence_router import IntelligenceRouter
 from app.services.model_selector import ModelSelector
-from app.services.nexus_scoped_llm_reader import LLMReadScope
+from app.services.nexus_scoped_llm_reader import (
+    LLMReadScope, capture_scoped_llm_control, choose_scoped_llm, read_scoped_llm_choice,
+)
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_domain_event_outbox_pg import BOOTSTRAP_SQL, ORG
 from tests.db.write_recovery_context_fixture import AUTH_ROLE_SQL
@@ -55,7 +58,12 @@ class PgTransport:
         self.pg, self.calls = pg, []
 
     def rpc(self, name, params):
-        assert name == "read_nexus_scoped_llm_state"
+        keys = {
+            "read_nexus_scoped_llm_state": (
+                "p_org_id", "p_environment_id", "p_environment", "p_consumer", "p_policy_version", "p_segment_key",
+            ),
+            "capture_nexus_scoped_llm_control": ("p_org_id", "p_environment_id", "p_policy_version", "p_segment_key"),
+        }[name]
         self.calls.append(params)
 
         def execute():
@@ -63,10 +71,8 @@ class PgTransport:
                 with cx.cursor() as cur:
                     cur.execute("SET LOCAL ROLE service_role")
                     cur.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
-                    cur.execute("SELECT public.read_nexus_scoped_llm_state(%s,%s,%s,%s,%s,%s)", tuple(
-                        params[k] for k in ("p_org_id", "p_environment_id", "p_environment", "p_consumer",
-                                            "p_policy_version", "p_segment_key")
-                    ))
+                    placeholders = ",".join("%s" for _ in keys)
+                    cur.execute(f"SELECT public.{name}({placeholders})", tuple(params[k] for k in keys))
                     return SimpleNamespace(data=cur.fetchone()[0])
 
         return SimpleNamespace(execute=execute)
@@ -145,3 +151,34 @@ async def test_planner_uses_only_exact_scoped_state(scoped_pg, monkeypatch):
     monkeypatch.setattr(transport, "rpc", forbidden)
     assert await later() == "standard"  # Outage never falls back to broad storage.
     assert len(legacy_calls) == 1  # Only the intentionally failed exact RPC.
+
+
+@pytest.mark.asyncio
+async def test_control_capture_has_database_time_and_does_not_reread_later_state(scoped_pg):
+    pg = scoped_pg
+    pg.psql((MIGRATIONS / "20261206203800_capture_nexus_scoped_control.sql").read_text())
+    pg.psql(f"UPDATE public.environments SET name='synthetic' WHERE id='{SANDBOX}';")
+    reader = PgTransport(pg)
+    scope = LLMReadScope(SANDBOX, "synthetic", "v2")
+    kwargs = {"org_id": ORG, "segment_key": SEGMENT}
+    frozen = await capture_scoped_llm_control(reader, scope, **kwargs)
+    assert frozen is not None and frozen.captured_at.utcoffset() is not None
+    assert frozen.eligible(ORG, scope, SEGMENT, frozen.captured_at)
+    assert not frozen.eligible(ORG, scope, SEGMENT, frozen.captured_at - timedelta(microseconds=1))
+    assert choose_scoped_llm(frozen.as_rows(), "llm:standard") == "llm:fast"
+    sealed = frozen.fingerprint()
+    pg.psql(f"""INSERT INTO public.nexus_scoped_llm_state VALUES
+              ('{SANDBOX}','model-selector','v2','{SEGMENT}','llm:reasoning',30,0,2,now()+interval '1 hour');""")
+    assert await read_scoped_llm_choice(reader, scope, **kwargs, default_key="llm:standard") == "llm:reasoning"
+    updated = await capture_scoped_llm_control(reader, scope, **kwargs)
+    assert updated is not None and updated.captured_at > frozen.captured_at and updated.fingerprint() != sealed
+    assert choose_scoped_llm(frozen.as_rows(), "llm:standard") == "llm:fast"
+    assert not updated.eligible(ORG, scope, SEGMENT, frozen.captured_at)
+    assert await capture_scoped_llm_control(reader, scope, org_id=OTHER, segment_key=SEGMENT) is None
+    assert await capture_scoped_llm_control(reader, replace(scope, environment_id=OTHER_ENV), **kwargs) is None
+    pg.psql(f"UPDATE public.environments SET is_active=false WHERE id='{SANDBOX}';")
+    assert await capture_scoped_llm_control(reader, scope, **kwargs) is None
+    assert pg.value(
+        "SELECT has_function_privilege('authenticated',"
+        "'public.capture_nexus_scoped_llm_control(uuid,uuid,text,text)','EXECUTE')::text"
+    ) == "false"

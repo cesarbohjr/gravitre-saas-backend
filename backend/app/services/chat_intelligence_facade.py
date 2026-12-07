@@ -224,6 +224,29 @@ class ChatIntelligenceFacade:
         }
 
 
+def bind_initial_dispatch(
+    model: str,
+    model_selection: dict[str, Any] | None,
+    *,
+    explicit_override: bool,
+    routing_model: str | None,
+    routing_tier: str,
+) -> tuple[str, dict[str, Any]]:
+    """Keep the initial request model separate from advisory selector output.
+
+    This preserves precedence. The ReAct engine can still escalate later;
+    this metadata is not evidence of a completed provider call.
+    """
+    metadata = dict(model_selection or {})
+    if not explicit_override and routing_model:
+        if model != routing_model:
+            metadata["superseded_model"] = model
+        model = routing_model
+        metadata.update(source="assistant_routing_tier", routing_tier=routing_tier)
+    metadata.update(llm_model=model, initial_request_model=model)
+    return model, metadata
+
+
 def get_chat_intelligence_facade(settings: Settings | None = None) -> ChatIntelligenceFacade:
     global _facade
     if _facade is None or settings is not None:

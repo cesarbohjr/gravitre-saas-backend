@@ -134,6 +134,7 @@ def reconcile_uncertain_write(
     ctx: Any,
     invoke_action: str,
     args: dict[str, Any] | None,
+    sealed_record_id: str | None = None,
 ) -> ReconciliationResult:
     """Decide whether an ambiguous write took effect. Never raises."""
     action = str(invoke_action or "").strip().lower()
@@ -141,20 +142,29 @@ def reconcile_uncertain_write(
     if len(parts) < 3 or ctx is None:
         return ReconciliationResult("unknown", "unsupported_action_shape")
     vendor, resource, verb = parts[0], parts[1], parts[-1]
+    scoped_batch = isinstance(getattr(ctx, "batch_environment_id", None), str) and bool(ctx.batch_environment_id)
+    if scoped_batch and not getattr(ctx, "connector_id", None):
+        return ReconciliationResult("unknown", "original_connector_missing")
     flat = _flat_args(args)
     try:
         record_id = next(
             (str(flat[k]).strip() for k in _ID_ARG_KEYS if isinstance(flat.get(k), (str, int)) and str(flat[k]).strip()),
             None,
         )
+        if scoped_batch and sealed_record_id:
+            if record_id and record_id != sealed_record_id:
+                return ReconciliationResult("unknown", "sealed_record_identity_conflict")
+            return _reconcile_by_id(ctx, vendor, resource, action, sealed_record_id, args)
         if record_id and any(v in verb for v in _IDEMPOTENT_VERBS):
             return _reconcile_by_id(ctx, vendor, resource, action, record_id, args)
+        if scoped_batch:
+            return ReconciliationResult("unknown", "exact_record_readback_required")
         natural = _natural_key(flat)
         if natural is None:
             return ReconciliationResult("unknown", "no_natural_key_to_search")
-        return _reconcile_by_lookup(ctx, vendor, resource, natural)
+        return _reconcile_by_lookup(ctx, vendor, resource, natural, args)
     except Exception as exc:  # noqa: BLE001
-        logger.info("reconcile_uncertain_write_failed action=%s err=%s", action, exc)
+        logger.info("reconcile_uncertain_write_failed action=%s error_type=%s", action, type(exc).__name__)
         return ReconciliationResult("unknown", f"reconcile_error:{type(exc).__name__}")
 
 
@@ -176,9 +186,13 @@ def _reconcile_by_id(
         return ReconciliationResult("unknown", "no_read_action_for_record")
     base = VerificationEvidence(True, "entity_get", action=action, read_action=read_action, resource_id=record_id)
     checked = _assert_requested_fields(base, ctx=ctx, request_params=args)
+    # Keep verification proof, not the proprietary values compared by the verifier.
+    evidence = checked.as_dict()
+    evidence.pop("expected", None)
+    evidence.pop("observed", None)
     if checked.verified and checked.detail == "follow_up_fields_confirmed":
         return ReconciliationResult(
-            "applied", "requested_values_present", record_id, read_action, checked.as_dict()
+            "applied", "requested_values_present", record_id, read_action, evidence
         )
     if not checked.verified and checked.detail == "requested_field_differs":
         # The verifier explicitly warns that vendor formatting can differ.
@@ -186,7 +200,7 @@ def _reconcile_by_id(
         # did not apply; never authorize an automatic duplicate update.
         return ReconciliationResult(
             "unknown", "record_field_mismatch_not_authoritative",
-            record_id, read_action, checked.as_dict(),
+            record_id, read_action, evidence,
         )
     return ReconciliationResult("unknown", "record_values_not_comparable", record_id, read_action)
 
@@ -196,10 +210,14 @@ def _reconcile_by_lookup(
     vendor: str,
     resource: str,
     natural: tuple[str, str],
+    args: dict[str, Any] | None,
 ) -> ReconciliationResult:
+    from app.services.outcome_verification import _flatten_requested, _values_match
     from app.services.sealed_read_execution import invoke_compiled_read
 
     key, value = natural
+    requested = _flatten_requested(args)
+    compared = {**requested, key: value}
     connector_id = getattr(ctx, "connector_id", None)
     lookups = [a for a in (f"{vendor}.{resource}.{verb}" for verb in _LOOKUP_VERBS) if _registered(a)]
     if not lookups:
@@ -228,12 +246,28 @@ def _reconcile_by_lookup(
             identities = {_lookup_record_identity(row) for row in matching}
             if None in identities or len(identities) != 1:
                 return ReconciliationResult("unknown", "matching_records_ambiguous", lookup_action=lookup)
+            # A natural key identifies a candidate, not proof that the desired
+            # state was reached. Require one concrete row to corroborate every
+            # comparable requested field. Missing fields are inconclusive.
+            def confirms(row: dict[str, Any]) -> bool:
+                props = row.get("properties")
+                containers = (row, props) if isinstance(props, dict) else (row,)
+                for field_name, expected in compared.items():
+                    values = [c[field_name] for c in containers if field_name in c]
+                    if not values or not all(
+                        isinstance(v, (str, int, float, bool)) and _values_match(v, expected) for v in values
+                    ):
+                        return False
+                return True
+
+            if not all(confirms(row) for row in matching):
+                return ReconciliationResult("unknown", "matching_record_postconditions_unproven", lookup_action=lookup)
             resource_id = identities.pop()
             return ReconciliationResult(
                 "applied", f"found_by_{key}", resource_id, lookup,
                 {
                     "verified": True, "method": "reconcile_lookup", "read_action": lookup,
-                    "resource_id": resource_id, "field": key, "expected": value, "observed": value,
+                    "resource_id": resource_id, "field": key,
                 },
             )
     return ReconciliationResult(

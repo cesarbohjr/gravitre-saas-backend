@@ -178,6 +178,8 @@ def test_reconcile_finds_created_record_by_natural_key(monkeypatch) -> None:
     assert out.state == "applied"
     assert out.resource_id == "42"
     assert out.evidence["method"] == "reconcile_lookup"
+    assert "expected" not in out.as_dict()["evidence"]
+    assert "observed" not in out.as_dict()["evidence"]
 
 
 def test_reconcile_empty_filtered_search_is_inconclusive(monkeypatch) -> None:
@@ -299,3 +301,79 @@ def test_recovery_lookup_requires_one_concrete_record(monkeypatch, payload, deta
     assert (result.state, result.detail, result.resource_id) == ("unknown", detail, None)
     assert not result.evidence.get("verified")
     assert not result.evidence.get("authoritative_absence")
+
+
+@pytest.mark.parametrize("extra", [{}, {"firstname": "Older value"}, {"firstname": "Reviewed name"}])
+def test_natural_key_only_identifies_candidate_for_postcondition_readback(monkeypatch, extra):
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".search") else None)
+    monkeypatch.setattr(
+        "app.services.sealed_read_execution.invoke_compiled_read",
+        lambda *a: SimpleNamespace(
+            success=True, data={"results": [{"id": "42", "email": "team@example.test", **extra}]}
+        ),
+    )
+    out = recon.reconcile_uncertain_write(
+        ctx=_lookup_ctx(), invoke_action="hubspot.contacts.create",
+        args={"email": "team@example.test", "firstname": "Reviewed name"},
+    )
+    if extra.get("firstname") == "Reviewed name":
+        assert out.state == "applied"
+        assert out.resource_id == "42"
+    else:
+        assert out.state == "unknown"
+        assert out.detail == "matching_record_postconditions_unproven"
+        assert not out.evidence.get("verified")
+
+
+@pytest.mark.parametrize(
+    ("sealed_id", "returned_id", "connector_id", "expected_state"),
+    [
+        ("42", "42", "original", "applied"),
+        ("42", "other", "original", "unknown"),
+        (None, "42", "original", "unknown"),
+        ("42", "42", None, "unknown"),
+    ],
+)
+def test_scoped_batch_recovery_never_uses_natural_key_search(
+    monkeypatch, sealed_id, returned_id, connector_id, expected_state,
+):
+    ctx = SimpleNamespace(connector_id=connector_id, batch_environment_id="original-env")
+    calls = []
+
+    def get_exact(context, action, params):
+        calls.append(action)
+        assert context.batch_environment_id == "original-env"
+        assert action == "hubspot.contacts.get"
+        assert params["connector_id"] == "original"
+        assert "42" in params.values()
+        return SimpleNamespace(
+            success=True, data={"id": returned_id, "properties": {"email": "private@example.test"}},
+        )
+
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith((".get", ".search")) else None)
+    monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", get_exact)
+    result = recon.reconcile_uncertain_write(
+        ctx=ctx, invoke_action="hubspot.contacts.create",
+        args={"email": "private@example.test"}, sealed_record_id=sealed_id,
+    )
+    assert result.state == expected_state
+    assert bool(calls) is bool(sealed_id and connector_id)
+    assert "private@example.test" not in repr(result.as_dict())
+
+
+def test_scoped_batch_readback_does_not_keep_mismatched_values(monkeypatch):
+    ctx = SimpleNamespace(connector_id="original", batch_environment_id="original-env")
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".get") else None)
+    monkeypatch.setattr(
+        "app.services.sealed_read_execution.invoke_compiled_read",
+        lambda *args: SimpleNamespace(
+            success=True, data={"id": "42", "properties": {"email": "observed@example.test"}},
+        ),
+    )
+    result = recon.reconcile_uncertain_write(
+        ctx=ctx, invoke_action="hubspot.contacts.create",
+        args={"email": "expected@example.test"}, sealed_record_id="42",
+    )
+    assert result.state == "unknown"
+    assert result.detail == "record_field_mismatch_not_authoritative"
+    assert not ({"expected", "observed"} & result.evidence.keys())

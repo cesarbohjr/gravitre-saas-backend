@@ -54,4 +54,4 @@ describe("run detail approval binding", () => {
 })
 
 type Scope = { orgId: string; environment: string; isCurrent: () => boolean }
-const batch = { decisions: [{ itemKey: "item-a", decision: "approved" as const }], resume: true }
+const batch = { batchId: "batch-a", decisions: [{ itemKey: "item-a", decision: "approved" as const }], resume: true }

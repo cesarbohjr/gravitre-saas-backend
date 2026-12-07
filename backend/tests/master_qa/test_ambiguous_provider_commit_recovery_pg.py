@@ -133,9 +133,16 @@ os._exit(88)
         monkeypatch.setattr(
             "app.services.outcome_reconciliation.reconcile_uncertain_write",
             independent_provider_readback)
+        from app.services.tool_types import ToolContext
+
         monkeypatch.setattr(
             "app.services.tool_service.tool_context_from_step",
-            lambda context: SimpleNamespace(org_id=context.org_id))
+            lambda context: ToolContext(
+                settings=context.settings, client=context.client, org_id=context.org_id,
+                actor_id=context.user_id, environment_name=context.environment_name,
+                run_id=context.run_id,
+            ),
+        )
         # Production graph resumption controls order; synthetic downstream
         # handler stands in for the next external agent.
         invoked = []

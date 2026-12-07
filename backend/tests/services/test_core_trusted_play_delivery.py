@@ -1,5 +1,5 @@
 from types import SimpleNamespace as NS
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -42,26 +42,33 @@ def test_fixture_gate(override):
 
 def test_relay_uses_persisted_identity_and_never_uses_the_payload_receipt(monkeypatch):
     client = Mock()
-    client.rpc.return_value.execute.return_value.data = {"environmentId": TEST_ENV, "receipts": [RECEIPT]}
-    record = Mock(return_value=OUTCOME)
-    monkeypatch.setattr(recorder, "record_trusted_play_action", record)
+    item = {"receiptId": RECEIPT, "action": "hubspot.contacts.create", "candidates": [{"recipe_key": "test"}]}
+    prepare = Mock(return_value=item)
+    monkeypatch.setattr(recorder, "prepare_trusted_play_action", prepare)
+    plan = {"environmentId": TEST_ENV, "receipts": [RECEIPT]}
+
+    def request(name, _params):
+        return NS(execute=lambda: NS(data=plan if name == "read_core_offline_play_delivery" else {RECEIPT: OUTCOME}))
+
+    client.rpc.side_effect = request
     delivery.deliver(client, event("partial_success"), settings=settings())
-    record.assert_not_called()
+    prepare.assert_not_called()
     client.rpc.assert_not_called()
     delivery.deliver(client, event(), settings=settings())
-    client.rpc.assert_called_once_with("read_core_offline_play_delivery", {"p_org": ORG, "p_run": RUN})
-    record.assert_called_once_with(client, org_id=ORG, environment_id=TEST_ENV,
-                                   environment="synthetic", receipt_id=RECEIPT)
-    record.return_value = None
-    with pytest.raises(RuntimeError, match="not acknowledged"):
-        delivery.deliver(client, event(), settings=settings())
+    assert client.rpc.call_args_list == [
+        call("read_core_offline_play_delivery", {"p_org": ORG, "p_run": RUN}),
+        call("record_core_offline_play_delivery", {
+            "p_org": ORG, "p_run": RUN, "p_environment_id": TEST_ENV, "p_items": [item],
+        }),
+    ]
+    prepare.assert_called_once_with(client, org_id=ORG, receipt_id=RECEIPT)
 
 
 def test_relay_never_starts_a_partially_valid_receipt_set(monkeypatch):
     client = Mock()
     response = client.rpc.return_value.execute.return_value
-    record = Mock()
-    monkeypatch.setattr(recorder, "record_trusted_play_action", record)
+    prepare = Mock()
+    monkeypatch.setattr(recorder, "prepare_trusted_play_action", prepare)
     for receipts in ([RECEIPT, RECEIPT], []):
         response.data = {"environmentId": TEST_ENV, "receipts": receipts}
         with pytest.raises(RuntimeError):
@@ -69,4 +76,28 @@ def test_relay_never_starts_a_partially_valid_receipt_set(monkeypatch):
     response.data = {"environmentId": TEST_ENV, "receipts": [RECEIPT, "bogus"]}
     with pytest.raises(ValueError):
         delivery.deliver(client, event(), settings=settings())
-    record.assert_not_called()
+    prepare.assert_not_called()
+    prepare.side_effect = [{"receiptId": RECEIPT}, None]
+    response.data = {"environmentId": TEST_ENV, "receipts": [RECEIPT, OUTCOME]}
+    client.rpc.reset_mock()
+    with pytest.raises(RuntimeError, match="canonical Play recipe"):
+        delivery.deliver(client, event(), settings=settings())
+    client.rpc.assert_called_once_with("read_core_offline_play_delivery", {"p_org": ORG, "p_run": RUN})
+
+
+def test_elected_receipt_writer_never_falls_back_if_reservation_or_ready_mark_is_missing(monkeypatch):
+    from app.services.execution_outcome import ExecutionOutcomeEvent, _record_play_actioned_result
+
+    client = Mock()
+    client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{
+        "parameters": {delivery.MODE_KEY: delivery.MODE, "play": {"key": "fixture"}},
+    }]
+    legacy = Mock(side_effect=AssertionError("elected receipt path fell through to legacy writes"))
+    monkeypatch.setattr("app.services.execution_outcome._play_writes", legacy)
+    result = _record_play_actioned_result(
+        client, ExecutionOutcomeEvent(org_id=ORG, run_id=RUN, source="api", status="completed"),
+        "completed", "2026-12-06T00:00:00+00:00",
+    )
+    assert result is False
+    legacy.assert_not_called()
+    assert client.table.call_args_list == [call("workflow_runs")]

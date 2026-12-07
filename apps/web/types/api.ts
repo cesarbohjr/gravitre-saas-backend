@@ -2640,6 +2640,7 @@ export interface ApprovalBatchView {
 }
 
 export interface ApprovalBatchDecideRequest {
+  batchId: string
   decisions: Array<{
     itemKey: string
     decision: "approved" | "rejected"

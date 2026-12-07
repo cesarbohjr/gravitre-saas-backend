@@ -61,6 +61,7 @@ class Label:
 class BlindRun:
     cases: tuple[Case, ...]
     predictions: tuple[tuple[str, tuple[Prediction, ...]], ...]
+    execution_evidence_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

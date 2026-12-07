@@ -1,4 +1,6 @@
 """Test the real service-only bridge over immutable Core receipt lineage."""
+import pytest
+
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_core_exact_decision_scope_pg import SCHEMA, SEED
 
@@ -15,6 +17,7 @@ INSERT INTO public.play_runs VALUES (
 );
 UPDATE public.workflow_runs SET environment_id='00000000-0000-0000-0000-000000000002',
   parameters='{"_core_trusted_play_delivery":"receipt-outbox-v1",
+  "terminal_outcome_version":2,"outcome_rollup":{"status":"completed","consequential":1,"verified":1},
   "_offline_play_approval_ready":true,"_offline_play_reservation":{
   "org_id":"00000000-0000-0000-0000-000000000001",
   "environment_id":"00000000-0000-0000-0000-000000000002",
@@ -91,15 +94,21 @@ def test_resolves_only_the_original_approved_and_verified_receipt():
 
 
 @requires_pg
-def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypatch):
+@pytest.mark.parametrize("recovery_cut", ["none", "terminal", "before_terminal", "wrong_record", "effect_unproven", "fresh_dispatch", "checkpoint_drift", "approval_dispatch"])
+def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypatch, recovery_cut):
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
 
     import psycopg
+    from psycopg.types.json import Jsonb
 
     from app.services import core_trusted_play_delivery as delivery
-    from app.services import domain_events
+    from app.services import batch_terminal_relay, domain_events, execution_outcome, workflow_orphan_reconciler
+    from app.services import sealed_read_execution
     from app.services import play_outcome_measurement as measurement
+    from app.services.nexus_trusted_outcome_recorder import prepare_trusted_play_action
+    from app.workflows import execution_engine_runtime as runtime
+    from tests.db.test_domain_event_outbox_pg import _PsqlRpcClient
     from tests.master_qa.canonical_pg_repository import PgRepositoryClient, PgTable, Response
     from tests.services.test_core_trusted_play_delivery import ORG, RECEIPT, RUN, TEST_ENV, event, settings
 
@@ -125,6 +134,7 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
           status text NOT NULL, deleted_at timestamptz, updated_at timestamptz
         );""",
         (MIGRATIONS / "20261205022500_core_offline_measurement_source.sql").read_text(),
+        (MIGRATIONS / "20261206204000_atomic_offline_play_delivery.sql").read_text(),
     ) as pg:
         connector_id = "00000000-0000-0000-0000-000000000030"
         pg.psql(f"""
@@ -143,10 +153,21 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
         """)
 
         class LocalClient(PgRepositoryClient):
+            recovering = False
+            lose_play_ack = False
+            lose_readback_ack = False
+
             def rpc(self, name, params):
+                if self.recovering:
+                    assert name not in {"persist_scoped_batch_graph_terminal", "persist_workflow_run_outcome"}
+                if name in {"claim_domain_events", "complete_domain_event", "fail_domain_event"}:
+                    return _PsqlRpcClient(self.pg).rpc(name, params)
                 commands = {
                     "read_core_offline_play_delivery": (
                         "SELECT public.read_core_offline_play_delivery(%s,%s)", ("p_org", "p_run")),
+                    "record_core_offline_play_delivery": (
+                        "SELECT public.record_core_offline_play_delivery(%s,%s,%s,%s)",
+                        ("p_org", "p_run", "p_environment_id", "p_items")),
                     "read_core_durable_outcome": (
                         "SELECT public.read_core_durable_outcome(%s,%s,%s,%s)",
                         ("p_org_id", "p_environment_id", "p_environment", "p_run_id")),
@@ -154,6 +175,38 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                         "SELECT public.read_core_offline_measurement_source(%s,%s,%s,%s,%s,%s)",
                         ("p_org","p_actioned","p_pack","p_recipe","p_read","p_record")),
                 }
+                terminal_rpc = {
+                    "access_scoped_graph_approval_batch": ("org_id","run_id","environment_name","environment_id",
+                        "batch_id","checkpoint","mode","actor_id","decisions","expected_items"),
+                    "claim_stale_graph_recovery": ("owner", "stale_seconds", "lease_seconds"),
+                    "assert_graph_recovery_lease": ("run_id", "token"),
+                    "release_graph_recovery_lease": ("run_id", "token"),
+                    "scoped_batch_graph_effect_allowed": ("org_id", "run_id", "environment_name", "environment_id",
+                        "actor_id", "lease"),
+                    "claim_scoped_workflow_resume": ("org_id", "run_id", "environment_name", "environment_id",
+                        "checkpoint", "commit", "recovery_token"),
+                    "bind_scoped_batch_graph_write": ("org_id", "run_id", "environment_name", "environment_id",
+                        "actor_id", "lease", "step_id", "key", "claim_token", "action"),
+                    "read_scoped_batch_graph_write": ("org_id", "run_id", "environment_name", "environment_id",
+                        "actor_id", "lease", "step_id"),
+                    "persist_scoped_batch_graph_tail_readback": ("org_id", "run_id", "environment_name",
+                        "environment_id", "actor_id", "lease", "checkpoint", "step_id", "step_input", "proof"),
+                    "scoped_batch_graph_terminal_snapshot": ("org_id", "run_id", "environment_name",
+                        "environment_id", "actor_id", "lease", "intent_id", "create"),
+                    "persist_scoped_batch_graph_terminal": ("run_id", "org_id", "status", "patch", "completed_at",
+                        "error_message", "approval_status", "completion_proven", "actor_id", "environment_name",
+                        "environment_id", "intent_id"),
+                    "scoped_batch_graph_fanout_snapshot": ("org_id", "run_id", "environment_name",
+                        "environment_id", "actor_id", "intent_id"),
+                    "checkpoint_scoped_batch_graph_fanout": ("run_id", "org_id", "status", "receipt", "finalize",
+                        "actor_required", "environment_name", "environment_id", "intent_id", "actor_id", "fanout_digest"),
+                }
+                if name in terminal_rpc:
+                    keys = tuple("p_" + k for k in terminal_rpc[name])
+                    placeholders = ",".join("%s" for _ in keys)
+                    stmt = (f"SELECT coalesce(jsonb_agg(q),'[]'::jsonb) FROM public.{name}({placeholders}) q"
+                            if name == "claim_stale_graph_recovery" else f"SELECT public.{name}({placeholders})")
+                    commands[name] = (stmt, keys)
                 if name not in commands:
                     return super().rpc(name, params)
                 query, keys = commands[name]
@@ -162,17 +215,420 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                     with psycopg.connect(host=pg.host,port=pg.port,user="postgres",dbname="postgres") as conn:
                         conn.execute("SET LOCAL ROLE service_role")
                         conn.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
-                        row = conn.execute(query, tuple(params[key] for key in keys)).fetchone()
+                        args = tuple(Jsonb(params[key]) if isinstance(params[key], (dict, list)) else params[key]
+                                     for key in keys)
+                        row = conn.execute(query, args).fetchone()
+                    if self.lose_readback_ack and name == "persist_scoped_batch_graph_tail_readback":
+                        assert row[0] is not None
+                        raise SystemExit("worker stopped after recovered readback commit")
+                    if self.lose_play_ack and name == "record_core_offline_play_delivery":
+                        assert row[0] is not None
+                        raise SystemExit("relay stopped after Play evidence commit")
                     return Response(row[0])
 
                 return SimpleNamespace(execute=execute)
 
         monkeypatch.setattr(domain_events, "_handlers", {})
-        local = settings()
+        local = settings(disable_execute=False)
         assert delivery.register_trusted_play_delivery(local)
         assert delivery.register_trusted_play_delivery(local)
         handler, = domain_events.handlers_for(domain_events.EVENT_EXECUTION_OUTCOME_FINALIZED)
-        handler.fn(LocalClient(pg), event())
+        # Two fully linked writes; sabotage only the second staged recipe.
+        # The canonical first insert must be rolled back in the same transaction.
+        extra_receipt = "00000000-0000-0000-0000-000000000018"
+        extra_step = "00000000-0000-0000-0000-000000000017"
+        pg.psql(f"""
+          INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_type,status,output_snapshot,step_index)
+            SELECT '{extra_step}',org_id,run_id,'write-2',step_type,status,
+                   jsonb_set(output_snapshot,'{{verification,resource_id}}','"another-contact"'),1
+              FROM workflow_steps;
+          INSERT INTO write_invoke_idempotency (id,org_id,authority_run_id,idempotency_key,invoke_action,
+             claim_generation,dispatch_claim_generation,dispatch_committed_at,status,result,connector_id,recovery_context_bound_at)
+            SELECT '{extra_receipt}',org_id,authority_run_id,'key-2',invoke_action,claim_generation,
+              dispatch_claim_generation,dispatch_committed_at,status,jsonb_set(result,'{{data,id}}','"another-contact"'),
+              connector_id,recovery_context_bound_at FROM write_invoke_idempotency;
+          INSERT INTO core_governed_decision_links (org_id,environment_id,environment,run_id,step_row_id,
+            workflow_id,workflow_version_id,run_hash,step_key,write_key,action_key,decision_id,consumer,policy_version,
+            segment_key,selected_key,receipt_id,dispatched_generation)
+            SELECT org_id,environment_id,environment,run_id,'{extra_step}',workflow_id,workflow_version_id,
+              run_hash,'write-2','key-2',action_key,gen_random_uuid(),consumer,policy_version,segment_key,selected_key,
+              '{extra_receipt}',dispatched_generation FROM core_governed_decision_links;
+          UPDATE workflow_runs SET parameters=jsonb_set(parameters,'{{outcome_rollup}}',
+            '{{"status":"completed","consequential":2,"verified":2}}');
+        """)
+        worker = LocalClient(pg)
+        first = prepare_trusted_play_action(worker, org_id=ORG, receipt_id=RECEIPT)
+        second = prepare_trusted_play_action(worker, org_id=ORG, receipt_id=extra_receipt)
+        assert first and second
+
+        def publish(items):
+            return worker.rpc("record_core_offline_play_delivery", {
+                "p_org": ORG, "p_run": RUN, "p_environment_id": TEST_ENV, "p_items": items,
+            }).execute().data
+
+        assert publish([first]) is None
+        assert pg.value("SELECT count(*) FROM public.intelligence_outcome_events") == "0"
+        bad = {**second, "action": "different.action"}
+        with pytest.raises(psycopg.errors.CheckViolation):
+            publish([first, bad])
+        assert pg.value("SELECT count(*) FROM public.intelligence_outcome_events") == "0"
+        assert pg.value("SELECT count(*) FROM public.nexus_trusted_action_receipt_claims") == "0"
+
+        with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as cx:
+            cx.execute("SET LOCAL request.jwt.claim.role='service_role'")
+            query = "SELECT public.record_core_offline_play_delivery(%s,%s,%s,%s)"
+            result = cx.execute(query, (ORG, RUN, TEST_ENV, Jsonb([second, first]))).fetchone()[0]
+            assert set(result) == {RECEIPT, extra_receipt} and len(set(result.values())) == 2
+            assert cx.execute(query, (ORG, RUN, TEST_ENV, Jsonb([first, second]))).fetchone()[0] == result
+            assert cx.execute("SELECT count(*) FROM intelligence_outcome_events").fetchone()[0] == 2
+            cx.rollback()  # Preserve the original one-receipt measurement fixture.
+
+        pg.psql(f"""DELETE FROM core_governed_decision_links WHERE receipt_id='{extra_receipt}';
+          DELETE FROM workflow_steps WHERE id='{extra_step}';
+          DELETE FROM write_invoke_idempotency WHERE id='{extra_receipt}';""")
+        # A damaged manifest cannot silently deliver the valid subset.
+        assert publish([first]) is None
+        pg.psql("""UPDATE workflow_runs SET parameters=jsonb_set(parameters,'{outcome_rollup}',
+                   '{"status":"completed","consequential":1,"verified":1}');""")
+        assert pg.value("SELECT has_function_privilege('authenticated',"
+                        "'public.record_core_offline_play_delivery(uuid,uuid,uuid,jsonb)','EXECUTE')::text") == "false"
+        if recovery_cut != "none":
+            before_terminal = recovery_cut in {"before_terminal", "wrong_record", "effect_unproven", "fresh_dispatch", "checkpoint_drift", "approval_dispatch"}
+            actor = "00000000-0000-0000-0000-000000000041"
+            batch = "00000000-0000-0000-0000-000000000042"
+            pg.psql(f"""
+              -- Match the hosted service role, as in the canonical outbox fixture.
+              ALTER ROLE service_role BYPASSRLS;
+              ALTER TABLE workflow_runs ADD COLUMN completed_at timestamptz, ADD COLUMN created_at timestamptz DEFAULT now(),
+                  ADD COLUMN error_message text, ADD COLUMN triggered_by uuid, ADD COLUMN definition_snapshot jsonb;
+              ALTER TABLE workflow_steps ALTER COLUMN id SET DEFAULT gen_random_uuid();
+              ALTER TABLE workflow_steps ADD COLUMN step_name text, ADD COLUMN logs text, ADD COLUMN is_retryable boolean,
+                  ADD COLUMN started_at timestamptz, ADD COLUMN completed_at timestamptz,
+                  ADD COLUMN input_snapshot jsonb, ADD COLUMN error_code text, ADD COLUMN error_message text;
+              ALTER TABLE write_invoke_idempotency ADD COLUMN IF NOT EXISTS original_args jsonb,
+                   ADD COLUMN IF NOT EXISTS claim_token uuid, ADD COLUMN IF NOT EXISTS lease_expires_at timestamptz;
+              GRANT INSERT ON workflow_steps TO service_role;
+              CREATE TABLE public.agent_execution_interrupts(
+                target_type text,target_id uuid,org_id uuid,signal text,status text,acknowledged_at timestamptz,metadata jsonb,created_at timestamptz DEFAULT now());
+              GRANT UPDATE, SELECT ON agent_execution_interrupts TO service_role;
+              GRANT SELECT, UPDATE ON workflow_runs, workflow_steps, environments, write_invoke_idempotency TO service_role;
+              UPDATE workflow_runs SET status='running',triggered_by='{actor}',parameters=parameters ||
+                '{{"_workflow_batch_continuation":{{"version":1,"phase":"dispatch_started","batch_id":"{batch}",
+                "environment_id":"{TEST_ENV}","actor_id":"{actor}"}}}}'::jsonb;
+              UPDATE workflow_steps SET output_snapshot=output_snapshot ||
+                '{{"success":true,"invoke_action":"hubspot.contacts.create","data":{{"id":"synthetic-contact"}},
+                "verification":{{"verified":true,"method":"entity_get+field_assert",
+                "resource_id":"synthetic-contact","read_action":"hubspot.contacts.get"}}}}'::jsonb;
+              CREATE TABLE local_fanout_sink(channel text PRIMARY KEY);
+            """)
+            for migration in (
+                "20261012024141_domain_event_outbox.sql", "20261013020000_domain_event_claim_handled_types.sql",
+                "20261107235500_p27_graph_recovery_leases.sql", "20261116160849_atomic_workflow_run_parameters.sql",
+                "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
+                "20261206202400_claim_scoped_workflow_resume.sql",
+                "20261206203000_scope_batch_graph_orphan_recovery.sql",
+                "20261206203100_scope_batch_graph_effect_and_readback.sql",
+                "20261206203200_link_batch_graph_dispatch_to_write_ledger.sql",
+                "20261206203300_scoped_batch_terminal_handoff.sql",
+                "20261206203500_scope_batch_terminal_tail_receipt.sql",
+                "20261206203600_scope_batch_terminal_tail_readback.sql",
+                "20261206203700_scope_batch_terminal_fanout_recovery.sql",
+            ):
+                pg.psql((MIGRATIONS / migration).read_text())
+            old_worker = LocalClient(pg)
+            if before_terminal:
+                root_node = {"id": "root", "node_type": "source"}
+                write_node = {"id": "write-1", "node_type": "connector", "config": {"action": "hubspot.contacts.create"}}
+                definition = {"nodes": [root_node, write_node],
+                              "edges": [{"from_node_id": "root", "to_node_id": "write-1"}]}
+                graph, batches = runtime._graph_from_run({"definition_snapshot": definition})
+                step = "00000000-0000-0000-0000-000000000007"
+                checkpoint = {
+                    "paused_at_node": "write-1", "pause_reason": "executor_in_flight", "batch_index": len(batches)-1,
+                    "step_index": 0, "node_outputs": {"root": {"passthrough": True}}, "skipped_nodes": [],
+                    "nodes": list(graph.nodes_by_id.values()), "edges": runtime._graph.graph_edge_dicts(graph),
+                    "terminal_tail": {"version": 1, "node_id": "write-1", "step_id": step, "step_index": 0},
+                }
+                if recovery_cut == "approval_dispatch":
+                    from app.routers import workflows
+                    from fastapi import HTTPException
+                    from uuid import UUID
+
+                    pg.psql(f"""
+                      CREATE SCHEMA IF NOT EXISTS auth;
+                      CREATE TABLE IF NOT EXISTS public.organizations(id uuid PRIMARY KEY);
+                      INSERT INTO public.organizations VALUES ('{ORG}') ON CONFLICT DO NOTHING;
+                      CREATE TABLE IF NOT EXISTS auth.users(id uuid PRIMARY KEY);
+                      INSERT INTO auth.users VALUES ('{actor}') ON CONFLICT DO NOTHING;
+                      CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$;
+                      CREATE TABLE IF NOT EXISTS public.organization_members(org_id uuid, user_id uuid);
+                      CREATE OR REPLACE FUNCTION public.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS
+                         $$ BEGIN NEW.updated_at=clock_timestamp(); RETURN NEW; END $$;
+                    """)
+                    for name in ("20260709140000_approval_batches.sql", "20261206202800_scope_graph_approval_batch_decisions.sql",
+                                 "20261206202900_relay_pending_graph_batch_continuation.sql"):
+                        ddl = pg.psql((MIGRATIONS/name).read_text(), check=False)
+                        assert ddl.returncode == 0, (name, ddl.stderr)
+                    pg.psql("GRANT SELECT, INSERT, UPDATE ON approval_batches, approval_batch_items TO service_role")
+                    root_node = {"id": "root", "node_type": "approval"}
+                    definition["nodes"][0] = root_node
+                    graph, batches = runtime._graph_from_run({"definition_snapshot": definition})
+                    reviewed = {"paused_at_node":"root", "approval_context":{"batch_id":batch},
+                                "nodes":definition["nodes"], "edges":definition["edges"],
+                                "node_outputs":{}, "step_index":0, "batch_index":0}
+                if recovery_cut in {"fresh_dispatch", "checkpoint_drift", "approval_dispatch"}:
+                    from app.workflows.batch_graph_effect_scope import effect_scope_params
+                    from app.services.tool_service import tool_context_from_step
+
+                    writes = []
+                    claim = "00000000-0000-0000-0000-000000000043"
+                    context = runtime._GraphRunContext(
+                        settings=local, org_id=ORG, user_id=actor, run_id=RUN, graph=graph,
+                        edge_dicts=runtime._graph.graph_edge_dicts(graph), parameters={}, client=old_worker,
+                        environment_name="synthetic", node_outputs={}, skipped_nodes=[], batch_environment_id=TEST_ENV,
+                    )
+                    with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as db:
+                        db.execute("DELETE FROM core_governed_decision_links")
+                        db.execute("DELETE FROM workflow_steps")
+                        db.execute("DELETE FROM write_invoke_idempotency")
+                        db.execute("""UPDATE workflow_runs SET definition_snapshot=%s,
+                                   parameters=parameters-'_graph_execution'""", (Jsonb(definition),))
+                        if recovery_cut == "approval_dispatch":
+                            db.execute("""UPDATE workflow_runs SET status='awaiting_approval',
+                                          parameters=(parameters-'_workflow_batch_continuation') || %s""",
+                                       (Jsonb({"_graph_execution":reviewed}),))
+                            db.execute("INSERT INTO approval_batches(id,org_id,run_id,node_id) VALUES (%s,%s,%s,'root')",
+                                       (batch,ORG,RUN))
+                            db.execute("INSERT INTO approval_batch_items(batch_id,org_id,item_key,label) VALUES (%s,%s,'write','CRM contact')",
+                                       (batch,ORG))
+                    assert pg.value("SELECT count(*) FROM workflow_steps") == "0"
+                    if recovery_cut == "approval_dispatch":
+                        assert pg.value("SELECT parameters->>'_workflow_batch_continuation' FROM workflow_runs") == ""
+                    else:
+                        assert pg.value("SELECT parameters->>'_graph_execution' FROM workflow_runs") == ""
+
+                    def dispatch(step_ctx):
+                        tool_ctx = tool_context_from_step(step_ctx)
+                        step_id = tool_ctx.graph_step_uuid
+                        assert step_id and step_id != step and tool_ctx.batch_environment_id == TEST_ENV
+                        with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as db:
+                            saved = db.execute("SELECT parameters->'_graph_execution' FROM workflow_runs").fetchone()[0]
+                            assert saved["terminal_tail"] == {"version": 1, "node_id": "write-1", "step_id": step_id, "step_index": step_ctx.step_index}
+                            assert saved["pause_reason"] == "executor_in_flight"
+                            assert db.execute("SELECT status FROM workflow_steps WHERE id=%s", (step_id,)).fetchone()[0] == "running"
+                            db.execute("""INSERT INTO write_invoke_idempotency(id,org_id,authority_run_id,idempotency_key,
+                                invoke_action,claim_generation,dispatch_claim_generation,dispatch_committed_at,status,
+                                connector_id,recovery_context_bound_at,original_args,claim_token,lease_expires_at)
+                                VALUES (%s,%s,%s,'key','hubspot.contacts.create',1,1,now(),'in_progress',%s,now(),
+                                  '{"properties":{"email":"fixture@example.invalid"}}',%s,now()+interval '5 minutes')""",
+                                       (RECEIPT, ORG, RUN, connector_id, claim))
+                        if recovery_cut == "checkpoint_drift":
+                            with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as db:
+                                db.execute("""UPDATE workflow_runs SET parameters=jsonb_set(parameters,
+                                    '{_graph_execution,terminal_tail,step_index}','999'::jsonb)""")
+                        bound = old_worker.rpc("bind_scoped_batch_graph_write", {
+                            **effect_scope_params(context), "p_step_id": step_id, "p_key": "key", "p_claim_token": claim,
+                            "p_action": "hubspot.contacts.create",
+                        }).execute().data
+                        if recovery_cut == "checkpoint_drift":
+                            assert bound is False
+                            raise SystemExit("dispatch refused at the scoped provider boundary")
+                        assert bound is True
+                        with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as db:
+                            writes.append(step_id)
+                            db.execute("""UPDATE write_invoke_idempotency SET status='completed',
+                                result='{"success":true,"action":"hubspot.contacts.create",
+                                 "data":{"id":"synthetic-contact","outcome_effect":"created"}}'""")
+                            db.execute("""INSERT INTO core_governed_decision_links
+                              (org_id,environment_id,environment,run_id,step_row_id,workflow_id,workflow_version_id,run_hash,
+                               step_key,write_key,action_key,decision_id,consumer,policy_version,segment_key,selected_key,
+                               receipt_id,dispatched_generation)
+                              SELECT org_id,environment_id,environment,id,%s,workflow_id,workflow_version_id,run_hash,
+                               'write-1','key','hubspot.contacts.create',gen_random_uuid(),'model-selector','v1','sales',
+                               'llm:fast',%s,1 FROM workflow_runs""", (step_id, RECEIPT))
+                            db.execute("UPDATE workflow_steps SET started_at=now()-interval '2 hours' WHERE id=%s", (step_id,))
+                        raise SystemExit("fresh dispatch stopped after provider commit")
+                    monkeypatch.setattr(runtime, "get_handler", lambda _: SimpleNamespace(supports_execute=True, execute=dispatch))
+                    if recovery_cut == "checkpoint_drift":
+                        with pytest.raises(SystemExit, match="dispatch refused"):
+                            runtime._run_graph_batches(context, batches)
+                        assert writes == []
+                        assert pg.value("SELECT input_snapshot->>'_batch_write_key' FROM workflow_steps") == ""
+                        assert pg.value("SELECT count(*) FROM domain_event_outbox WHERE event_type<>'workflow.graph_batch_continuation_pending'") == "0"
+                        return
+                    with pytest.raises(SystemExit, match="fresh dispatch"):
+                        if recovery_cut == "approval_dispatch":
+                            monkeypatch.setattr(workflows, "get_supabase_client", lambda _: old_worker)
+                            monkeypatch.setattr(workflows, "_require_graph_approval_admin",
+                                                lambda _, org, who, __: (org, who) == (ORG, actor) or pytest.fail("bad actor"))
+                            user = {"user_id":actor}
+                            wrong = workflows.ApprovalBatchDecideRequest(batchId="00000000-0000-0000-0000-000000000049",
+                                 decisions=[{"itemKey":"write","decision":"approved"}])
+                            with pytest.raises(HTTPException) as stopped:
+                                workflows.decide_run_approval_batch(UUID(RUN),wrong,user,ORG,"synthetic",local)
+                            assert stopped.value.status_code == 409 and not writes
+                            assert pg.value("SELECT status FROM approval_batch_items") == "pending"
+                            approved = workflows.ApprovalBatchDecideRequest(batchId=batch,
+                                 decisions=[{"itemKey":"write","decision":"approved"}])
+                            workflows.decide_run_approval_batch(UUID(RUN),approved,user,ORG,"synthetic",local)
+                        else:
+                            runtime._run_graph_batches(context, batches)
+                    assert len(writes) == 1
+                else:
+                    with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as db:
+                        db.execute("UPDATE workflow_runs SET definition_snapshot=%s, parameters=parameters||%s",
+                                   (Jsonb(definition), Jsonb({"_graph_execution": checkpoint})))
+                        db.execute("""UPDATE workflow_steps SET status='running', output_snapshot=NULL,
+                                   started_at=now()-interval '2 hours',
+                                   input_snapshot='{"_batch_write_key":"key","config":{"action":"hubspot.contacts.create"}}'""")
+                        db.execute("""UPDATE write_invoke_idempotency SET original_args='{"properties":{"email":"fixture@example.invalid"}}',
+                          result=result || '{"action":"hubspot.contacts.create",
+                          "data":{"id":"synthetic-contact","outcome_effect":"created"}}'""")
+                if recovery_cut == "effect_unproven":
+                    pg.psql("UPDATE write_invoke_idempotency SET result=result #- '{data,outcome_effect}'")
+                assert pg.value("SELECT count(*) FROM domain_event_outbox WHERE event_type<>'workflow.graph_batch_continuation_pending'") == "0"
+                if recovery_cut == "approval_dispatch":
+                    from app.services import batch_continuation_relay
+
+                    assert pg.value("SELECT parameters#>>'{_workflow_batch_continuation,phase}' FROM workflow_runs") == "dispatch_started"
+                    with monkeypatch.context() as replay_patch:
+                        replay_patch.setattr(runtime, "_run_graph_batches",
+                                              lambda *_a, **_k: pytest.fail("redelivered approval ran the graph"))
+                        batch_continuation_relay.register_batch_continuation_handler()
+                        assert domain_events.DomainEventRelay(LocalClient(pg),worker_id="fixture-approval-replay").run_once().delivered == 1
+                    assert pg.value("SELECT count(*) FROM domain_event_outbox WHERE status='delivered' "
+                                    "AND event_type='workflow.graph_batch_continuation_pending'") == "1"
+                reads = []
+                def exact_read(ctx, action, params):
+                    assert action == "hubspot.contacts.get" and ctx.environment_name == "synthetic"
+                    assert ctx.org_id == ORG and ctx.connector_id == connector_id
+                    assert params["connector_id"] == connector_id and "synthetic-contact" in params.values()
+                    reads.append(action)
+                    return SimpleNamespace(success=True, data={
+                        "id": "wrong-id" if recovery_cut == "wrong_record" else "synthetic-contact",
+                        "properties": {"email": "fixture@example.invalid"},
+                    })
+                monkeypatch.setattr(sealed_read_execution, "invoke_compiled_read", exact_read)
+                monkeypatch.setattr(workflow_orphan_reconciler, "get_supabase_client", lambda _: old_worker)
+                from app.routers import workflows
+                from app.services import tool_service
+                # This test starts a worker/relay without starting the server
+                # lifecycle, so register only the inert fixture read route.
+                monkeypatch.setattr(tool_service, "list_registered_actions", lambda: ["hubspot.contacts.get"])
+                checked = []
+                monkeypatch.setattr(workflows, "_require_graph_approval_admin",
+                                    lambda _, org, who, _settings: checked.append((org, who)))
+                monkeypatch.setattr(runtime, "_run_graph_batches", lambda *_a, **_k: pytest.fail("replayed write"))
+                recover_step = runtime._reconcile_step
+                read_decisions = []
+                def trace_step(*args, **kwargs):
+                    result = recover_step(*args, **kwargs)
+                    read_decisions.append(result.detail)
+                    return result
+                monkeypatch.setattr(runtime, "_reconcile_step", trace_step)
+                old_worker.lose_readback_ack = True
+                if recovery_cut == "wrong_record":
+                    assert workflow_orphan_reconciler.recover_one_stale_graph_run(local)["state"] == "blocked"
+                    assert pg.value("SELECT status FROM workflow_runs") == "paused"
+                    assert pg.value("SELECT count(*) FROM domain_event_outbox WHERE event_type<>'workflow.graph_batch_continuation_pending'") == "0"
+                    assert pg.value("SELECT count(*) FROM nexus_trusted_play_outcome_links") == "0"
+                    assert len(reads) >= 1 and checked == [(ORG, actor)]
+                    return
+                resume = runtime.resume_paused_workflow_graph
+                failures = []
+                def traced_resume(*args, **kwargs):
+                    try:
+                        return resume(*args, **kwargs)
+                    except Exception as exc:
+                        failures.append(exc)
+                        raise
+                monkeypatch.setattr(runtime, "resume_paused_workflow_graph", traced_resume)
+                try:
+                    result = workflow_orphan_reconciler.recover_one_stale_graph_run(local)
+                except SystemExit as exc:
+                    assert "after recovered readback" in str(exc)
+                else:
+                    pytest.fail(f"No cut: {result}, {failures}, {reads}, {read_decisions}")
+                assert reads == ["hubspot.contacts.get"] and checked == [(ORG, actor)]
+                assert pg.value("SELECT status FROM workflow_runs") == "running"
+                assert pg.value("SELECT output_snapshot->>'outcome_effect' FROM workflow_steps") == (
+                    "unknown" if recovery_cut == "effect_unproven" else "created"
+                )
+                intent_id = pg.value("SELECT parameters#>>'{_workflow_batch_terminal_intent,id}' FROM workflow_runs")
+                intent = batch_terminal_relay.read_batch_terminal_snapshot(LocalClient(pg), {
+                    "p_org_id": ORG, "p_run_id": RUN, "p_environment_name": "synthetic",
+                    "p_environment_id": TEST_ENV, "p_actor_id": actor, "p_lease": None,
+                }, intent_id=intent_id)
+            else:
+                intent = batch_terminal_relay.read_batch_terminal_snapshot(old_worker, {
+                    "p_org_id": ORG, "p_run_id": RUN, "p_environment_name": "synthetic",
+                    "p_environment_id": TEST_ENV, "p_actor_id": actor, "p_lease": None,
+                }, create=True)
+            assert intent and pg.value("SELECT count(*) FROM domain_event_outbox WHERE event_type<>'workflow.graph_batch_continuation_pending'") == "1"
+            dispatched = []
+            stopping = True
+
+            def channel(e, terminal, name):
+                assert e.actor_id == actor
+                if recovery_cut != "effect_unproven":
+                    assert terminal == "completed"
+                if stopping and name == "notification":
+                    raise SystemExit("worker stopped after terminal commit and audit")
+                dispatched.append(name)
+                with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as db:
+                    db.execute("INSERT INTO local_fanout_sink VALUES (%s)", (name,))
+                return name
+
+            monkeypatch.setattr(execution_outcome, "_write_audit", lambda _, e, st: channel(e, st, "audit"))
+            monkeypatch.setattr(execution_outcome, "_emit_notification", lambda _, e, st: channel(e, st, "notification"))
+            monkeypatch.setattr(execution_outcome, "_record_learning", lambda _, e, st, ts: channel(e, st, "observation"))
+            monkeypatch.setattr(runtime, "_run_graph_batches", lambda *_a, **_k: pytest.fail("ran provider graph again"))
+            if recovery_cut == "effect_unproven":
+                stopping = False
+                status, *_ = runtime._finalize_run(
+                    SimpleNamespace(client=old_worker, settings=local, org_id=ORG, user_id=actor, run_id=RUN,
+                                    batch_environment_id=TEST_ENV, environment_name="synthetic", parameters={}),
+                    final_status="completed", errors=[], run_error_message=None, rate_limited=False,
+                    batch_snapshot=intent,
+                )
+                batch_terminal_relay.register_batch_terminal_handler()
+                final_probe = domain_events.DomainEventRelay(LocalClient(pg), worker_id="fixture-unproven").run_once()
+                assert pg.value("SELECT count(*) FROM nexus_trusted_play_outcome_links") == "0"
+                assert pg.value("SELECT count(*) FROM nexus_pending_verified_receipt_evidence") == "0"
+                assert status != "completed", (status, final_probe)
+                return
+            with pytest.raises(SystemExit, match="after terminal"):
+                runtime._finalize_run(
+                    SimpleNamespace(client=old_worker, settings=local, org_id=ORG, user_id=actor, run_id=RUN,
+                                    batch_environment_id=TEST_ENV, environment_name="synthetic", parameters={}
+                    ), final_status="completed", errors=[], run_error_message=None, rate_limited=False,
+                    batch_snapshot=intent,
+                )
+            assert dispatched == ["audit"]
+            first_stamp = pg.value("SELECT completed_at::text FROM workflow_runs")
+            assert pg.value("SELECT count(*) FROM domain_event_outbox WHERE event_type<>'workflow.graph_batch_continuation_pending'") == "2"
+            assert pg.value("SELECT count(*) FROM nexus_trusted_play_outcome_links") == "0"
+            stopping = False
+            batch_terminal_relay.register_batch_terminal_handler()
+            worker = LocalClient(pg)
+            worker.recovering = True
+            worker.lose_play_ack = True
+            with pytest.raises(SystemExit, match="after Play"):
+                domain_events.DomainEventRelay(worker, worker_id="fixture-restart-1").run_once()
+            assert dispatched == ["audit", "notification", "observation"]
+            first_actioned = pg.value("SELECT actioned_id FROM nexus_trusted_play_outcome_links")
+            assert first_actioned
+            pg.psql("UPDATE domain_event_outbox SET lease_expires_at=now()-interval '1 second' WHERE status='processing';")
+            final_worker = LocalClient(pg)
+            final_worker.recovering = True
+            assert domain_events.DomainEventRelay(final_worker, worker_id="fixture-restart-2").run_once().delivered == 1
+            assert pg.value("SELECT count(*) FROM domain_event_outbox WHERE status='delivered' "
+                            "AND event_type<>'workflow.graph_batch_continuation_pending'") == "2"
+            assert pg.value("SELECT actioned_id FROM nexus_trusted_play_outcome_links") == first_actioned
+            assert pg.value("SELECT completed_at::text FROM workflow_runs") == first_stamp
+            assert pg.value("SELECT parameters#>>'{outcome_fanout,complete}' FROM workflow_runs") == "true"
+        else:
+            handler.fn(LocalClient(pg), event())
         action_id = pg.value("SELECT actioned_id FROM public.nexus_trusted_play_outcome_links")
         assert action_id
         # Replay with a fresh service client after the simulated missing ack.
