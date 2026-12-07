@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { ApiError, createApi, DesktopSessionChangedError, SignedOutError } from "../lib/api"
-import { approvalFailure, approvalReceipt } from "../lib/receipt"
+import { APPROVAL_UNCONFIRMED, approvalFailure, approvalReceipt, CANT_REACH, errorText } from "../lib/receipt"
 import { parseAuthDeepLink, type DesktopSession } from "../lib/session"
 
 const base: DesktopSession = {
@@ -114,6 +114,24 @@ describe("desktop session refresh", () => {
   })
 })
 
+describe("intentional 403 from Core", () => {
+  it("is a refusal, not an expired session: no refresh, no sign-out, Core's reason kept", async () => {
+    const store = memoryStore({ ...base })
+    const denied = "Your role doesn't allow this (approve actions). Ask an admin to change it in Trust & Safety > Role permissions."
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json({ detail: denied }, 403))
+    vi.stubGlobal("fetch", fetchMock)
+    const err = await createApi(store).approve("apr_1", () => true).catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).not.toBeInstanceOf(SignedOutError)
+    expect(err.status).toBe(403)
+    expect(err.message).toBe(denied)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(store.get()).not.toBeNull()
+    expect(approvalFailure(err)).toEqual({ tone: "error", text: denied })
+    vi.unstubAllGlobals()
+  })
+})
+
 describe("approval bound to the scope it was made in", () => {
   it("is not sent once the person has left that scope", async () => {
     const store = memoryStore({ ...base })
@@ -138,7 +156,30 @@ describe("approval receipts", () => {
       tone: "ok",
       text: "Someone already decided this. Your decision was not applied.",
     })
-    expect(approvalFailure(new ApiError("Couldn't approve (500)", 500))).toEqual({ tone: "error", text: "Couldn't approve (500)" })
+    expect(approvalFailure(new ApiError("Role does not allow approve_writes", 403))).toEqual({
+      tone: "error",
+      text: "Role does not allow approve_writes",
+    })
+  })
+
+  it("never calls a decision failed or done when no answer came back", () => {
+    // The request may have reached Core and been applied: a dropped connection, a timeout, a server error.
+    for (const err of [new TypeError("Failed to fetch"), new TypeError("Load failed"), new ApiError("Couldn't approve (500)", 500), new ApiError("Gateway timeout", 504), new ApiError("Timeout", 408)]) {
+      expect(approvalFailure(err)).toEqual({ tone: "error", text: APPROVAL_UNCONFIRMED })
+      expect(approvalFailure(err, "That rejection didn't go through").text).toBe(APPROVAL_UNCONFIRMED)
+    }
+    expect(APPROVAL_UNCONFIRMED).toMatch(/Check Approvals before deciding again/)
+    // A clear refusal is not "unknown": Core's reason is kept, and the caller's fallback names the action.
+    expect(approvalFailure(new ApiError("", 400), "That rejection didn't go through").text).toBe("That rejection didn't go through")
+  })
+})
+
+describe("load errors", () => {
+  it("say the connection is down in plain words, not the engine's 'Failed to fetch'", () => {
+    expect(errorText(new TypeError("Failed to fetch"), "Couldn't load approvals")).toBe(CANT_REACH)
+    expect(errorText(new TypeError("NetworkError when attempting to fetch resource."), "x")).toBe(CANT_REACH)
+    expect(errorText(new ApiError("Not a member of this organization", 403), "x")).toBe("Not a member of this organization")
+    expect(errorText(null, "Couldn't load approvals")).toBe("Couldn't load approvals")
   })
 })
 
