@@ -34,7 +34,7 @@ from tests.services.test_nexus_receipt_calibration import ENV, ORG, SCOPE, TASK,
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scenario", ["matched", "model_substituted", "unmatched_inputs", "meter_missing", "wrong_manifest", "selection_evidence_changed",
                                         "answer_substituted", "malformed_provider_answer", "response_model_substituted",
-                                        "nonterminal_answer", "common_prompt_drift", "common_token_drift", "unapproved_wire_commitment"])
+                                        "nonterminal_answer", "common_prompt_drift", "common_token_drift", "unapproved_wire_commitment", "evidence_changed_after_dispatch"])
 async def test_receipt_choices_reach_real_http_adapter_and_independent_meter(monkeypatch, scenario):
     await _rehearse(monkeypatch, scenario)
 
@@ -120,6 +120,8 @@ async def _rehearse(monkeypatch, scenario, *, native=None):
         key = attempt.invocation
         wire = json.loads(req.content)
         prompts.setdefault(key.case_id, set()).add(json.dumps(wire["messages"], sort_keys=True))
+        if scenario == "evidence_changed_after_dispatch":
+            receipt_rows["receipt_observations_sha256"] = "b" * 64
         assert cases[key.case_id].facts[0].text in json.dumps(wire)
         assert "crm:outcome" not in json.dumps(wire)
         count = attempts[key] = attempts.get(key, 0) + 1
@@ -182,6 +184,13 @@ async def _rehearse(monkeypatch, scenario, *, native=None):
                         plan, heldout, pin, **identity, selector=selector, **collection_args, observer=observer, produce=produce,
                     )
                 assert not attempts and not policy_checks
+                return
+            if scenario == "evidence_changed_after_dispatch":
+                with pytest.raises(ValueError, match="observed receipt evidence differs"):
+                    await collect_observed_receipt_answers(
+                        plan, heldout, pin, **identity, selector=selector, **collection_args, observer=observer, produce=produce,
+                    )
+                assert attempts and policy_checks
                 return
             if scenario == "model_substituted":
                 with pytest.raises(ValueError, match="observed HTTP model"):

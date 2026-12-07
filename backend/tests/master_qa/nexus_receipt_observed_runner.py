@@ -48,10 +48,13 @@ async def collect_observed_receipt_answers(
     if (set(requests) != {case.case_id for case in cases}
             or approved_wire_digest(registered_runtime_sha256, requests) != pin.common_runtime_sha256):
         raise ValueError("wire commitments do not match the approved manifest")
-    selected = await select_frozen_receipt_routes(
-        selector, plan, cases, pin, approved_manifest_digest=approved_manifest_digest,
-        observed_source_sha=observed_source_sha, observed_runner_sha256=observed_runner_sha256,
-    )
+    async def read_frozen_routes() -> dict[Invocation, RouteChoice]:
+        return await select_frozen_receipt_routes(
+            selector, plan, cases, pin, approved_manifest_digest=approved_manifest_digest,
+            observed_source_sha=observed_source_sha, observed_runner_sha256=observed_runner_sha256,
+        )
+
+    selected = await read_frozen_routes()
     pins = dict(plan.arm_pins)
     traces, answers, attempts, outcomes, bodies = [], {}, {}, {}, {}
     for case in sorted(cases, key=lambda c: (c.decision_at, c.case_id)):
@@ -80,4 +83,9 @@ async def collect_observed_receipt_answers(
             traces.append(trace)
             attempts.update(models)
             outcomes.update(states)
+    # Evidence can change or consent can be withdrawn while the observer
+    # collects results. Re-read the same frozen receipt set before releasing
+    # a comparison envelope; never switch models or re-label completed attempts.
+    if await read_frozen_routes() != selected:
+        raise ValueError("receipt routes changed while collecting the observed comparison")
     return ObservedReceiptAnswers(selected, tuple(traces), answers, attempts, outcomes, bodies)
