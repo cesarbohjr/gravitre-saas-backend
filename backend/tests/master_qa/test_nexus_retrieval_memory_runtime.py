@@ -111,11 +111,17 @@ async def test_unbound_cluster_is_excluded_from_live_routing_but_historical_infl
     ledger_client.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = []
     monkeypatch.setattr(ledger, "_client", lambda: ledger_client)
 
+    matched_default_supported = False
+
     async def ranked(org, keys, *, segment_key):
         assert org == ORG
         if segment_key.startswith("cluster:") and "llm:reasoning" in keys:
-            return [{"strategy_key": "llm:reasoning", "decided_samples": MIN_SAMPLES_FOR_PREFERENCE + 30,
+            rows = [{"strategy_key": "llm:reasoning", "decided_samples": MIN_SAMPLES_FOR_PREFERENCE + 30,
                      "win_rate": 0.99, "ucb_score": 1.0}]
+            if matched_default_supported:
+                rows.append({"strategy_key": "llm:standard", "decided_samples": MIN_SAMPLES_FOR_PREFERENCE + 30,
+                             "win_rate": 0.42, "ucb_score": 0.55})
+            return rows
         return []
 
     monkeypatch.setattr(ledger, "rank_strategies", ranked)
@@ -127,6 +133,8 @@ async def test_unbound_cluster_is_excluded_from_live_routing_but_historical_infl
     selector = ModelSelector(SETTINGS)
     monkeypatch.setattr(selector, "_list_deployed_ml_models", AsyncMock(return_value=[]))
     monkeypatch.setattr(selector, "_org_has_deployed_model", AsyncMock(return_value=False))
+    assert (await selector.select(ORG, enriched))["llm_tier"] == "standard"
+    matched_default_supported = True
     assert (await selector.select(ORG, enriched))["llm_tier"] == "reasoning"
     clustering_client.reset_mock()
     embeddings = Mock(side_effect=AssertionError("unverified cluster text must not be embedded"))
