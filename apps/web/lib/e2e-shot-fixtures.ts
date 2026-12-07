@@ -1686,6 +1686,107 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
       { id: "m5", title: "Measure recovered pipeline against the $1.2M target", status: "pending" },
     ],
   },
+  // Objective journey (Core objective_capability_composer shapes).
+  "/api/goals/objectives/plan": {
+    contract: {
+      statement: "Book 20 more qualified meetings this month",
+      status: "proposed",
+      metricKey: "meetings_booked",
+      metricLabel: "Meetings booked",
+      unit: "count",
+      direction: "increase",
+      definition: "A meeting with a prospect on a connected calendar that was not cancelled",
+      definitionSource: "platform",
+      definitionConfirmed: false,
+      sourceSystem: "hubspot",
+      target: { value: 34, requested: 20, relative: false, period: "month" },
+      baseline: { value: 14, status: "verified", reason: null, range: "30d", verifiedResultCount: 14 },
+      gap: 20,
+      alternatives: [
+        { metricKey: "qualified_leads", label: "Qualified leads", score: 0.41 },
+        { metricKey: "pipeline_created", label: "Pipeline created", score: 0.33 },
+      ],
+    },
+    context: {
+      connected: ["hubspot", "gmail"],
+      unavailableProviders: [{ vendor: "apollo", action: "enrich_contact", state: "plan_limit" }],
+    },
+    feasibility: {
+      verdict: "achievable_plan",
+      targetIsNotAPromise: true,
+      explanation:
+        "The target is what the plan aims for, not a guarantee. Progress counts only results re-read from the source system, and the plan is re-checked as results come in.",
+      directPlays: 1,
+      supportingPlays: 1,
+      blockedPlays: 1,
+      constraints: [
+        { kind: "definition", message: "Confirm how a result counts: A meeting with a prospect on a connected calendar that was not cancelled" },
+        { kind: "provider_unavailable", play: "lead_enrichment", message: "Lead enrichment: Apollo's current plan does not include this action." },
+        { kind: "measurement_lag", message: "Results count only after the source system confirms them, at least 24 hours after each action." },
+      ],
+    },
+    plan: {
+      steps: [
+        {
+          playKey: "meeting_follow_up",
+          name: "Follow up on warm replies",
+          why: "Turns replies that went quiet into booked meetings.",
+          movesPrimary: true,
+          status: "ready",
+          approvals: [{ capability: "email.send", approval: "always" }, { capability: "crm.update", approval: "policy" }],
+        },
+        {
+          playKey: "lead_enrichment",
+          name: "Enrich new leads",
+          why: "Fills in role and company size so outreach reaches the right people.",
+          movesPrimary: false,
+          status: "blocked",
+          approvals: [{ capability: "crm.update", approval: "policy" }],
+        },
+        {
+          playKey: "inbound_routing",
+          name: "Route inbound demo requests",
+          why: "Sends demo requests to the right owner within minutes.",
+          movesPrimary: false,
+          status: "ready",
+          approvals: [],
+        },
+      ],
+      unlocks: [{ playKey: "lead_enrichment", name: "Enrich new leads" }],
+    },
+    summary: "One step can move meetings booked today. Lead enrichment is blocked by Apollo's plan.",
+  },
+  "/api/goals/objectives/obj_meetings/progress": {
+    objectiveId: "obj_meetings",
+    statement: "Book 20 more qualified meetings this month",
+    status: "active",
+    metricKey: "meetings_booked",
+    target: 34,
+    period: "month",
+    current: 19,
+    currentStatus: "verified",
+    remaining: 15,
+    metrics: [
+      { metricKey: "meetings_booked", value: 19, unit: "count", currency: null, status: "verified", reason: null, verifiedResultCount: 19, assistedResultCount: 0, latestVerifiedAt: T(180) },
+      { metricKey: "qualified_leads", value: 42, unit: "count", currency: null, status: "verified", reason: null, verifiedResultCount: 42, assistedResultCount: 0, latestVerifiedAt: T(240) },
+    ],
+    attributedToObjective: { meetings_booked: 3 },
+    actionsAwaitingVerification: 4,
+    plan: [
+      { playKey: "meeting_follow_up", name: "Follow up on warm replies", why: "Turns replies that went quiet into booked meetings.", status: "ready", movesPrimary: true },
+      { playKey: "lead_enrichment", name: "Enrich new leads", why: "Fills in role and company size so outreach reaches the right people.", status: "blocked", movesPrimary: false },
+    ],
+    planHistory: [{ revision: 1, reason: "initial" }, { revision: 2, reason: "provider_unavailable" }],
+    truthRule: "Only results re-read from the source system count.",
+  },
+  "/api/goals/objectives/obj_meetings/execute": {
+    objectiveId: "obj_meetings",
+    started: ["meeting_follow_up"],
+    steps: [
+      { playKey: "meeting_follow_up", name: "Follow up on warm replies", state: "started", playRunId: "prun_81", runStatus: "pending_approval" },
+      { playKey: "lead_enrichment", name: "Enrich new leads", state: "needs_setup" },
+    ],
+  },
   "/api/plays": {
     "count": 8,
     "plays": [
