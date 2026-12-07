@@ -111,4 +111,56 @@ describe("objective progress page", () => {
     await render()
     expect(container.textContent).toContain("No plan steps yet.")
   })
+
+  it("lists plan revisions with Core's reasons and never invents one", async () => {
+    swr.data = progress({
+      planHistory: [
+        { revision: 3, reason: "provider_unavailable" },
+        { revision: 2, reason: "something_new" },
+        { revision: 1, reason: "initial" },
+      ],
+    })
+    await render()
+    const text = container.textContent ?? ""
+    expect(text).toContain("Plan revised 2 times")
+    expect(text).toContain("Revision 3: A connected provider became unavailable (current)")
+    expect(text).toContain("Revision 2: Reason not recorded")
+    expect(text).toContain("Revision 1: First plan")
+  })
+
+  it("shows Core's truth rule and supporting results confirmed from this objective", async () => {
+    const meetings = { ...won, metricKey: "meetings_booked", value: 14, unit: "count", currency: null }
+    swr.data = progress({ metrics: [won as never, meetings as never], attributedToObjective: { won_revenue: 12000, meetings_booked: 4 } })
+    await render()
+    const text = container.textContent ?? ""
+    expect(text).toContain("Only results re-read from the source system count.")
+    expect(text).toContain("4 confirmed from this objective")
+  })
+
+  it("keeps remaining unknown rather than zero, and says when the target is reached", async () => {
+    swr.data = progress({ remaining: null, current: null })
+    await render()
+    expect(container.textContent).toContain("Unknown until both the target and the verified value are known.")
+    await act(async () => root?.unmount())
+    container.remove()
+    swr.data = progress({ remaining: 0 })
+    await render()
+    expect(container.textContent).toContain("The verified value has reached the target.")
+  })
+
+  it("names a non-active objective status and stays quiet for active", async () => {
+    swr.data = progress({ status: "paused" })
+    await render()
+    expect(container.textContent).toContain("Status: Paused")
+    await act(async () => root?.unmount())
+    container.remove()
+    swr.data = progress({ status: "completed" })
+    await render()
+    expect(container.textContent).toContain("Marked complete. The verified numbers below show what was actually reached.")
+    await act(async () => root?.unmount())
+    container.remove()
+    swr.data = progress()
+    await render()
+    expect(container.textContent).not.toContain("Status:")
+  })
 })

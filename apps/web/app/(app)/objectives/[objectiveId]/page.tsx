@@ -25,6 +25,39 @@ const STEP_READINESS: Record<string, string> = {
   blocked: "Blocked until set up",
 }
 
+/** Core `_save_plan` reasons. Anything else is shown as "not recorded", never guessed. */
+const REVISION_REASON: Record<string, string> = {
+  initial: "First plan",
+  scheduled: "Scheduled review",
+  provider_unavailable: "A connected provider became unavailable",
+}
+
+function revisionReason(reason: string | null): string {
+  return (reason && REVISION_REASON[reason]) || "Reason not recorded"
+}
+
+/**
+ * Core `goals_status_check`: draft, active, paused, completed, cancelled. "completed" is a status
+ * someone set, not proof the target was met: only the verified numbers below say that.
+ */
+const OBJECTIVE_STATUS: Record<string, string> = {
+  draft: "Status: Draft. No steps start until you start them.",
+  paused: "Status: Paused",
+  completed: "Status: Marked complete. The verified numbers below show what was actually reached.",
+  cancelled: "Status: Cancelled",
+}
+
+function objectiveStatusNote(status: string | null | undefined): string | null {
+  if (!status || status === "active") return null
+  return OBJECTIVE_STATUS[status] ?? `Status: ${status.replace(/_/g, " ")}`
+}
+
+function remainingHint(data: ObjectiveProgress): string {
+  if (typeof data.remaining !== "number") return "Unknown until both the target and the verified value are known."
+  if (data.remaining === 0) return "The verified value has reached the target."
+  return "The gap between the verified value and the target."
+}
+
 function attributedValue(data: ObjectiveProgress, primary: ObjectiveProgress["metrics"][number] | null): string {
   const value = data.attributedToObjective?.[data.metricKey]
   return typeof value === "number" && Number.isFinite(value) ? formatBusinessValue(value, primary?.unit, primary?.currency) : "None yet"
@@ -50,6 +83,7 @@ export default function ObjectiveProgressPage() {
       <div className="mx-auto max-w-5xl space-y-5 pb-8" data-composition="understand">
         <GravitrePageHeader eyebrow="Objective" title={data?.statement ?? "Objective"} icon={<Target className="h-5 w-5" />} />
         <div className="space-y-5 px-[var(--np-page-pad-sm)] sm:px-[var(--np-page-pad)]">
+          {data && objectiveStatusNote(data.status) ? <p className={TYPE.meta}>{objectiveStatusNote(data.status)}</p> : null}
           {error ? (
             <div className="space-y-4">
               <Illustration name="moment-error" width={160} />
@@ -88,7 +122,7 @@ export default function ObjectiveProgressPage() {
                   <p className="text-3xl font-semibold tabular-nums">
                     {typeof data.remaining === "number" ? formatBusinessValue(data.remaining, primary?.unit, primary?.currency) : "Unknown"}
                   </p>
-                  <p className={TYPE.bodyMuted}>Target minus the verified value. Unknown until both are known.</p>
+                  <p className={TYPE.bodyMuted}>{remainingHint(data)}</p>
                 </div>
               </section>
               <section aria-labelledby="objective-evidence" className="grid gap-4 sm:grid-cols-2">
@@ -111,10 +145,16 @@ export default function ObjectiveProgressPage() {
                 <ul className="mt-3 divide-y divide-divide">
                   {data.metrics.filter((row) => row.metricKey !== data.metricKey).map((row) => {
                     const value = describeBusinessValue(row)
+                    const confirmed = data.attributedToObjective?.[row.metricKey]
                     return (
-                      <li key={row.metricKey} className="flex items-center justify-between py-3">
+                      <li key={row.metricKey} className="flex items-center justify-between gap-3 py-3">
                         <Link href={businessEvidenceHref(row.metricKey)} className="font-medium hover:underline">{humanizeMetricKey(row.metricKey)}</Link>
-                        <span className="tabular-nums">{value.value}</span>
+                        <span className="text-right">
+                          <span className="tabular-nums">{value.value}</span>
+                          {typeof confirmed === "number" && Number.isFinite(confirmed) ? (
+                            <span className={`block ${TYPE.meta}`}>{formatBusinessValue(confirmed, row.unit, row.currency)} confirmed from this objective</span>
+                          ) : null}
+                        </span>
                       </li>
                     )
                   })}
@@ -141,7 +181,19 @@ export default function ObjectiveProgressPage() {
                   ))}
                 </ul>
                 {data.planHistory.length > 1 ? (
-                  <p className={TYPE.meta}>The plan has been revised {data.planHistory.length - 1 === 1 ? "once" : `${data.planHistory.length - 1} times`} as results and provider limits changed.</p>
+                  <details className="mt-3">
+                    <summary className={`cursor-pointer ${TYPE.meta}`}>
+                      Plan revised {data.planHistory.length - 1 === 1 ? "once" : `${data.planHistory.length - 1} times`}
+                    </summary>
+                    <ol className="mt-2 space-y-1">
+                      {data.planHistory.map((entry, index) => (
+                        <li key={`${entry.revision ?? "unknown"}-${index}`} className={TYPE.bodyMuted}>
+                          {typeof entry.revision === "number" ? `Revision ${entry.revision}` : "Revision not numbered"}: {revisionReason(entry.reason)}
+                          {index === 0 ? " (current)" : ""}
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
                 ) : null}
               </section>
               <ObjectivePlanActions
@@ -150,6 +202,7 @@ export default function ObjectiveProgressPage() {
                 hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
                 onChanged={() => void mutate()}
               />
+              {data.truthRule ? <p className={`border-t border-divide pt-4 ${TYPE.meta}`}>{data.truthRule}</p> : null}
             </>
           )}
         </div>
