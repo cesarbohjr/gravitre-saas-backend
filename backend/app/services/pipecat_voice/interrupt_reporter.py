@@ -28,6 +28,11 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from app.core.logging import get_logger
+from app.services.pipecat_voice.tts_context_cancel import (
+    TTSContextCancelTarget,
+    cancel_elevenlabs_tts_context,
+    capture_elevenlabs_tts_context,
+)
 from app.services.pipecat_voice.voice_reply_playback import (
     ANSWER,
     NOTHING_HEARD_MARKER,
@@ -572,17 +577,30 @@ class ElevenLabsInterruptReporter(FrameProcessor):
             pass
         return list(dict.fromkeys(ids))
 
-    async def _cancel_tts_context(self) -> dict[str, Any] | None:
+    def _snapshot_tts_cancel(self, reply_id: int | None) -> TTSContextCancelTarget | None:
         if self._tts_service is None:
             return None
-        from app.services.pipecat_voice.tts_context_cancel import (
-            cancel_elevenlabs_tts_context,
-        )
+        try:
+            target = capture_elevenlabs_tts_context(self._tts_service)
+            # A known context from another reply is not ours to close.
+            bindings = getattr(self._voice_session, "audio_context_replies", None)
+            if target.context_id and isinstance(bindings, dict):
+                bound = bindings.get(target.context_id)
+                if reply_id is not None and bound is not None and bound != reply_id:
+                    return None
+            return target
+        except Exception:  # noqa: BLE001 - the local mute/flush still runs
+            logger.debug("pipecat_tts_context_snapshot_failed", exc_info=True)
+            return None
 
+    async def _cancel_tts_context(self, target: TTSContextCancelTarget | None) -> dict[str, Any] | None:
+        if self._tts_service is None or target is None:
+            return None
         try:
             return await cancel_elevenlabs_tts_context(
                 self._tts_service,
                 keep_session=True,
+                target=target,
             ) or None
         except Exception as exc:  # noqa: BLE001
             logger.warning("pipecat_tts_context_cancel_failed error=%s", str(exc))
@@ -646,13 +664,14 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         reconciled_text: str | None,
         heard: _HeardContext | None = None,
         shared_stop: asyncio.Future[Any] | None = None,
+        tts_cancel_target: TTSContextCancelTarget | None = None,
     ) -> None:
         # The in-process stop is already armed (_arm_stop_now). The shared one
         # (started when this was scheduled) and the TTS cancel are
         # independent: neither waits for the other.
         if shared_stop is None:
             shared_stop = asyncio.ensure_future(asyncio.to_thread(self._arm_shared_stop_sync, turn))
-        tts_cancel = await self._cancel_tts_context()
+        tts_cancel = await self._cancel_tts_context(tts_cancel_target)
         try:
             await shared_stop
         except Exception as exc:  # noqa: BLE001
@@ -924,6 +943,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         reply_id = getattr(session, "reply_id", None)
         if not isinstance(reply_id, int):
             return False
+        tts_cancel_target = self._snapshot_tts_cancel(reply_id)
         session.mute_reply(reply_id)
         work_continues = bool(self._generating or getattr(session, "assistant_generating", False))
         spoken = ""
@@ -971,7 +991,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         flush = InterruptionFrame()
         setattr(flush, "gravitre_speech_only", True)
         await self.push_frame(flush, FrameDirection.DOWNSTREAM)
-        task = self.create_task(self._cancel_tts_context())
+        task = self.create_task(self._cancel_tts_context(tts_cancel_target))
         self._post_interrupt_tasks.add(task)
         task.add_done_callback(self._post_interrupt_tasks.discard)
         return True
@@ -1043,6 +1063,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
             interrupted_turn = self._snapshot_turn()
             self._arm_stop_now(interrupted_turn)
             interrupted_reply_id = getattr(self._voice_session, "reply_id", None)
+            tts_cancel_target = self._snapshot_tts_cancel(interrupted_reply_id)
             cancel_audio = getattr(self._voice_session, "cancel_reply_audio", None)
             if isinstance(interrupted_reply_id, int) and callable(cancel_audio):
                 # The TTS has not seen this interruption yet (it is downstream),
@@ -1244,6 +1265,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
                     else None
                 ),
                 heard=heard_ctx,
+                tts_cancel_target=tts_cancel_target,
             )
             # Clear so a follow-up turn starts clean.
             self._draft_llm = ""
