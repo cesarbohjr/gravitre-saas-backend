@@ -90,6 +90,8 @@ class _GraphRunContext:
     step_index: int = 0
     recovery_token: str | None = None
     batch_environment_id: str | None = None
+    batch_id: str | None = None
+    batch_checkpoint_predecessor: dict[str, Any] | None = None
     terminal_tail_node: str | None = None
     terminal_tail_snapshot: dict[str, Any] | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -522,6 +524,15 @@ def _save_graph_checkpoint(
         # Neither the provider handler nor subsequent traversal can mutate
         # the checkpoint used as the SQL compare-and-set value.
         checkpoint = deepcopy(checkpoint)
+    if getattr(ctx, "batch_environment_id", None) and pause_reason == "executor_in_flight":
+        from app.workflows.batch_graph_effect_scope import persist_batch_executor_checkpoint
+
+        checkpoint = deepcopy(checkpoint)
+        if not persist_batch_executor_checkpoint(ctx, checkpoint):
+            raise GraphValidationError("Batch executor checkpoint ownership changed")
+        ctx.batch_checkpoint_predecessor = deepcopy(checkpoint)
+        return checkpoint
+
     params: dict[str, Any] = {
         _CHECKPOINT_KEY: checkpoint,
         "paused_at_node": paused_at_node,
@@ -1521,17 +1532,21 @@ def resolve_approval_batch_and_resume(
     if summary["pending"] or not items:
         raise GraphValidationError("All batch items must be decided before resume")
 
-    def claim() -> None:
+    def claim() -> tuple[str, dict[str, Any]]:
         for mode in ("claim", "begin"):
             try:
                 claimed = access_scoped_batch(
                     client, run=run, org_id=org_id, run_id=run_id, environment_name=environment_name,
-                    actor_id=user_id, mode=mode, expected_items=items,
+                    actor_id=user_id, mode=mode, expected_items=items, expected_batch_id=batch_id,
                 )
             except ApprovalBatchError as exc:
                 raise GraphValidationError(str(exc)) from exc
             if claimed is None:
                 raise GraphValidationError("Approval batch changed before continuation")
+
+        from app.workflows.batch_graph_effect_scope import batch_begin_checkpoint
+
+        return batch_id, batch_begin_checkpoint(batch_id, run["parameters"][_CHECKPOINT_KEY])
 
     if summary["all_approved"]:
         return resume_workflow_graph(
@@ -1627,7 +1642,7 @@ def resolve_approval_batch_and_resume(
         ],
     }
     start_batch = _batch_index_for_node(batches, str(route_node))
-    claim()
+    ctx.batch_id, ctx.batch_checkpoint_predecessor = claim()
     return _resume_graph_from_node(
         ctx,
         batches,
@@ -1648,7 +1663,7 @@ def resume_workflow_graph(
     client: Any,
     environment_name: str = "default",
     comment: str | None = None,
-    claim_batch: Callable[[], None] | None = None,
+    claim_batch: Callable[[], tuple[str, dict[str, Any]]] | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
     """Resume a graph run paused at an approval node (STA-139)."""
     run = get_run_with_steps(client, org_id, run_id, environment_name)
@@ -1695,7 +1710,7 @@ def resume_workflow_graph(
         raise GraphValidationError("decision must be approved or rejected")
     claimed = claim_batch is not None
     if claim_batch is not None:
-        claim_batch()
+        ctx.batch_id, ctx.batch_checkpoint_predecessor = claim_batch()
 
     if normalized == "rejected":
         ctx.node_outputs[str(paused_at)] = {

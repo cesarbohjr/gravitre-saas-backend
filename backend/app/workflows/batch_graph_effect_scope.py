@@ -18,6 +18,32 @@ def batch_effect_allowed(ctx: Any) -> bool:
 
 
 
+def batch_begin_checkpoint(batch_id: str, approved_checkpoint: dict[str, Any]) -> dict[str, Any]:
+    """Exact identifier-only predecessor emitted by atomic SQL begin."""
+    return {
+        "version": 1,
+        "pause_reason": "batch_begin_unconfirmed",
+        **{key: value for key in ("batch_index", "step_index")
+           if (value := approved_checkpoint.get(key)) is not None},
+        **({"paused_at_node": str(node)} if (node := approved_checkpoint.get("paused_at_node")) is not None else {}),
+        "approval_context": {"batch_id": batch_id},
+    }
+
+
+def persist_batch_executor_checkpoint(ctx: Any, checkpoint: dict[str, Any]) -> bool:
+    if not ctx.batch_id or ctx.batch_checkpoint_predecessor is None:
+        return False
+    return ctx.client.rpc("persist_scoped_batch_graph_checkpoint", {
+        **effect_scope_params(ctx),
+        "p_batch_id": ctx.batch_id,
+        # The original begin is generation zero. Do not read the current
+        # generation here: an old worker would adopt a successor's authority.
+        "p_generation": 0,
+        "p_expected": ctx.batch_checkpoint_predecessor,
+        "p_checkpoint": checkpoint,
+    }).execute().data is True
+
+
 def batch_retry_requires_reconciliation(run: dict[str, Any]) -> bool:
     params = run.get("parameters")
     marker = params.get("_workflow_batch_continuation") if isinstance(params, dict) else None

@@ -183,6 +183,8 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                     "release_graph_recovery_lease": ("run_id", "token"),
                     "scoped_batch_graph_effect_allowed": ("org_id", "run_id", "environment_name", "environment_id",
                         "actor_id", "lease"),
+                    "persist_scoped_batch_graph_checkpoint": ("org_id", "run_id", "environment_name",
+                        "environment_id", "actor_id", "lease", "batch_id", "generation", "expected", "checkpoint"),
                     "claim_scoped_workflow_resume": ("org_id", "run_id", "environment_name", "environment_id",
                         "checkpoint", "commit", "recovery_token"),
                     "bind_scoped_batch_graph_write": ("org_id", "run_id", "environment_name", "environment_id",
@@ -377,22 +379,24 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                                 "nodes":definition["nodes"], "edges":definition["edges"],
                                 "node_outputs":{}, "step_index":0, "batch_index":0}
                 if recovery_cut in {"fresh_dispatch", "checkpoint_drift", "approval_dispatch"}:
-                    from app.workflows.batch_graph_effect_scope import effect_scope_params
+                    from app.workflows.batch_graph_effect_scope import batch_begin_checkpoint, effect_scope_params
                     from app.services.tool_service import tool_context_from_step
 
                     writes = []
                     claim = "00000000-0000-0000-0000-000000000043"
+                    begin_cursor = batch_begin_checkpoint(batch, {"paused_at_node": "root"})
                     context = runtime._GraphRunContext(
                         settings=local, org_id=ORG, user_id=actor, run_id=RUN, graph=graph,
                         edge_dicts=runtime._graph.graph_edge_dicts(graph), parameters={}, client=old_worker,
                         environment_name="synthetic", node_outputs={}, skipped_nodes=[], batch_environment_id=TEST_ENV,
+                        batch_id=batch, batch_checkpoint_predecessor=begin_cursor,
                     )
                     with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as db:
                         db.execute("DELETE FROM core_governed_decision_links")
                         db.execute("DELETE FROM workflow_steps")
                         db.execute("DELETE FROM write_invoke_idempotency")
                         db.execute("""UPDATE workflow_runs SET definition_snapshot=%s,
-                                   parameters=parameters-'_graph_execution'""", (Jsonb(definition),))
+                                   parameters=parameters||%s""", (Jsonb(definition), Jsonb({"_graph_execution": begin_cursor})))
                         if recovery_cut == "approval_dispatch":
                             db.execute("""UPDATE workflow_runs SET status='awaiting_approval',
                                           parameters=(parameters-'_workflow_batch_continuation') || %s""",
@@ -405,7 +409,7 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                     if recovery_cut == "approval_dispatch":
                         assert pg.value("SELECT parameters->>'_workflow_batch_continuation' FROM workflow_runs") == ""
                     else:
-                        assert pg.value("SELECT parameters->>'_graph_execution' FROM workflow_runs") == ""
+                        assert pg.value("SELECT parameters#>>'{_graph_execution,pause_reason}' FROM workflow_runs") == "batch_begin_unconfirmed"
 
                     def dispatch(step_ctx):
                         tool_ctx = tool_context_from_step(step_ctx)
