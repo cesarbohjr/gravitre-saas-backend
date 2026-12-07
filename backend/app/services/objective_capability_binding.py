@@ -204,3 +204,82 @@ def persist_confirmed_binding(
     except CapabilityBindingRequired:
         return None
     return {"status": result["status"], "revisionId": revision_id}
+
+
+def compile_objective_approval_candidate(
+    *, scope: BindingScope, prepared_plan: dict[str, Any], definition: dict[str, Any],
+) -> dict[str, Any]:
+    """Materialize a prepared revision for the existing approval authority.
+
+    The caller must load the current authorized revision from Core. This pure
+    step grants no approval and does not allow a draft to dispatch.
+    """
+    from copy import deepcopy
+    from app.services.canvas_write_gate import _iter_definition_steps, _invoke_action_from_step
+    from app.services.workflow_approval_scope import seal_approval_scope
+    from app.services.write_approval_fingerprints import write_target_fingerprint
+
+    impact = prepared_plan.get("estimated_impact")
+    binding = impact.get("capabilityInputBinding") if isinstance(impact, dict) else None
+    bound_scope = binding.get("scope") if isinstance(binding, dict) else None
+    action = "freshservice.tickets.update_status"
+    if (
+        not isinstance(bound_scope, dict) or binding.get("version") != 1
+        or binding.get("action") != action or prepared_plan.get("id") != scope.revision_id
+        or prepared_plan.get("org_id") != scope.org_id or prepared_plan.get("goal_id") != scope.objective_id
+        or impact.get("bindingDispatchable") is not False
+        or impact.get("environmentId") != scope.environment_id
+        or impact.get("bindingParentId") != bound_scope.get("revision_id")
+        or any(bound_scope.get(key) != val for key, val in asdict(scope).items() if key != "revision_id")
+    ):
+        raise CapabilityBindingRequired("Prepared binding does not match the exact Objective revision")
+    _uuid(bound_scope["revision_id"])
+    _stamp(binding.get("connector_revision"))
+    workspace = _provider_id(binding.get("provider_workspace_id"))
+    provider_client = _provider_id(binding.get("provider_client_id"))
+    record = _provider_id(binding.get("record_id"))
+    status = binding.get("target_status")
+    observed_status = _provider_id(binding.get("observed_status"))
+    if type(status) is not int or status not in STATUS_NAMES or status == observed_status:
+        raise CapabilityBindingRequired("Prepared binding has no valid target transition")
+    args = {"connector_id": _uuid(binding.get("connector_id")), "ticket_id": record, "status": status}
+
+    compiled = deepcopy(definition)
+    original = seal_approval_scope(compiled)
+    if original["allowed_external_step_types"] or original["allowed_invoke_actions"] != [action]:
+        raise CapabilityBindingRequired("The workflow does not contain exactly the bound write capability")
+    nodes = [step for step in _iter_definition_steps(compiled) if _invoke_action_from_step(step) == action]
+    step_ids = {step.get("id") for step in nodes if isinstance(step.get("id"), str) and step.get("id")}
+    if len(step_ids) != 1 or any(step.get("id") not in step_ids for step in nodes):
+        raise CapabilityBindingRequired("The workflow contains ambiguous copies of the bound write")
+    graph = compiled.get("graph")
+    graph_nodes = graph.get("nodes") or [] if isinstance(graph, dict) else []
+    for representation in (compiled.get("steps") or [], graph_nodes):
+        if sum(isinstance(step, dict) and step.get("id") in step_ids for step in representation) > 1:
+            raise CapabilityBindingRequired("The workflow repeats the bound write")
+    for step in nodes:
+        config = step.get("config")
+        if (not isinstance(config, dict) or config.get("params") or config.get("args")
+                or config.get("connector_id") or config.get("paramSources")
+                or config.get("param_sources") != {"ticket_id": "$TICKET_ID", "status": "$TARGET_STATUS"}):
+            raise CapabilityBindingRequired("The workflow changed its required write inputs")
+        config.pop("param_sources")
+        config["params"] = dict(args)
+        config["connector_id"] = args["connector_id"]
+
+    # The existing approval digest covers this metadata and the materialized
+    # definition. Posting the returned metadata is not a valid execute request.
+    compiled["_core_objective_binding"] = {
+        "version": 1, "scope": asdict(scope), "parentRevisionId": bound_scope["revision_id"],
+        "action": action, "connectorRevision": binding["connector_revision"],
+        "providerWorkspaceId": workspace, "providerClientId": provider_client,
+        "observedStatus": observed_status, "arguments": args,
+    }
+    approval_scope = seal_approval_scope(compiled)
+    fingerprint = write_target_fingerprint(invoke_action=action, payload=args)
+    if not fingerprint or not approval_scope["allowed_write_targets"] or any(
+        target != {"invoke_action": action, "fingerprint": fingerprint}
+        for target in approval_scope["allowed_write_targets"]
+    ):
+        raise CapabilityBindingRequired("The existing approval authority could not seal the exact write")
+    return {"definition": compiled, "approval_scope": approval_scope}

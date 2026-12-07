@@ -1,0 +1,66 @@
+from copy import deepcopy
+from dataclasses import asdict
+from uuid import UUID
+
+import pytest
+
+from app.services.objective_capability_binding import (
+    BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
+)
+from app.services.workflow_approval_scope import block_invoke_by_approval_scope
+
+ORG, ENV, ACTOR, GOAL, REV, OLD, CONN = map(lambda n: str(UUID(int=n)), range(1, 8))
+SCOPE = BindingScope(ORG, "stage", ENV, ACTOR, GOAL, REV, "play")
+ACTION = "freshservice.tickets.update_status"
+DEFINITION = {"steps": [{"id": "status", "type": "invoke_tool", "config": {
+    "action": ACTION, "param_sources": {"ticket_id": "$TICKET_ID", "status": "$TARGET_STATUS"},
+}}]}
+PLAN = {"id": REV, "org_id": ORG, "goal_id": GOAL, "estimated_impact": {
+    "environmentId": ENV, "bindingParentId": OLD, "bindingDispatchable": False,
+    "capabilityInputBinding": {"version": 1, "scope": {**asdict(SCOPE), "revision_id": OLD},
+        "action": ACTION, "connector_id": CONN, "connector_revision": "2026-12-07T00:00:00Z",
+        "provider_workspace_id": 7, "provider_client_id": 9, "record_id": 42, "target_status": 4,
+        "observed_status": 2},
+}}
+
+
+def test_existing_approval_gate_accepts_only_exact_materialized_arguments_and_binding():
+    definition = deepcopy(DEFINITION)
+    candidate = compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=definition)
+    assert definition == DEFINITION
+    args = {"connector_id": CONN, "ticket_id": 42, "status": 4}
+
+    def block(actual, snapshot=candidate["definition"]):
+        return block_invoke_by_approval_scope(
+            invoke_action=ACTION, run_row={"required_approvals": 1},
+            run_parameters={"approval_scope": candidate["approval_scope"]}, definition=snapshot, invoke_params=actual,
+        )
+
+    assert block(args) is None
+    for change in ({"ticket_id": 43}, {"connector_id": OLD}, {"status": 5}, {"status": "4"}):
+        assert block(args | change)["error_code"] == "approval_scope_args_mismatch"
+    changed = deepcopy(candidate["definition"])
+    changed["_core_objective_binding"]["providerClientId"] = 10
+    assert block(args, changed)["error_code"] == "approval_scope_digest_mismatch"
+
+
+@pytest.mark.parametrize("cut", ["goal_revision", "actor", "parent", "template", "duplicate", "extra_write"])
+def test_compiler_refuses_stale_or_ambiguous_inputs(cut):
+    plan, workflow = deepcopy(PLAN), deepcopy(DEFINITION)
+    impact = plan["estimated_impact"]
+    if cut == "goal_revision":
+        plan["id"] = OLD
+    elif cut == "actor":
+        impact["capabilityInputBinding"]["scope"]["actor_id"] = OLD
+    elif cut == "parent":
+        impact["bindingParentId"] = REV
+    elif cut == "template":
+        workflow["steps"][0]["config"]["param_sources"]["status"] = "$OTHER"
+    elif cut == "duplicate":
+        workflow["steps"].append(deepcopy(workflow["steps"][0]))
+    else:
+        workflow["steps"].append({"id": "extra", "type": "invoke_tool", "config": {
+            "action": "hubspot.contacts.create", "params": {"email": "fixture@example.invalid"},
+        }})
+    with pytest.raises(CapabilityBindingRequired):
+        compile_objective_approval_candidate(scope=SCOPE, prepared_plan=plan, definition=workflow)
