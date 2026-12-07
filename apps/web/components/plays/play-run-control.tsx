@@ -80,7 +80,7 @@ export function PlayRunControl({ playKey, installation, readiness, scope, setupB
       </div>
       {!canRun ? <p id="play-run-disabled-reason" className="mt-3 text-xs text-muted-foreground">{disabledReason}</p> : null}
       {unconfirmed ? <p role="alert" className="mt-3 text-xs text-muted-foreground">
-        The Play start could not be confirmed. <Link className="underline" href="/activity">Check Activity</Link> before trying again.
+        The Play start could not be confirmed. <Link className="underline" href="/activity">Check activity</Link> before trying again.
       </p> : null}
       {lastRun ? <div className="mt-3 space-y-2 border-t border-divide pt-3 text-xs text-muted-foreground" aria-live="polite">
         <p>Play run {lastRun.id.slice(0, 8)} · {lastRun.status.replaceAll("_", " ")}</p>
