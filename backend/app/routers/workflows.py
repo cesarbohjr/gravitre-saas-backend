@@ -1704,6 +1704,17 @@ async def execute_workflow(
     return await _execute_workflow(body, current_user, org_id, environment_name, settings)
 
 
+def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: dict[str, Any]) -> None:
+    from app.workflows.binding_validation import missing_external_tool_inputs
+
+    missing = missing_external_tool_inputs(definition, parameters)
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "objective_inputs_required", "missingInputs": missing},
+        )
+
+
 async def _execute_workflow(
     body: ExecuteRequest, current_user: dict, org_id: str | None, environment_name: str,
     settings: Settings, *, offline_creation_permit: offline_submit.WorkflowCreationPermit | None = None,
@@ -1779,6 +1790,8 @@ async def _execute_workflow(
         client=client,
         environment_name=environment_name,
     )
+    if objective_environment_id is not None:
+        _require_objective_workflow_inputs(definition, parameters)
     if play_binding is not None:
         requested_play = parameters.get("play") if isinstance(parameters.get("play"), dict) else {}
         parameters = {

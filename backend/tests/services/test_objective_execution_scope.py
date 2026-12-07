@@ -127,3 +127,27 @@ def test_play_primary_key_arbitrates_concurrent_claim_and_restart():
         changed = claims("same-tab-key", requests=[{"playKey": "changed"}])[0]
         with pytest.raises(scope.ObjectiveClaimConflict):
             scope.existing_objective_claim(SimpleNamespace(table=lambda _: Query()), changed, play_key="safe")
+
+
+def test_objective_workflow_admission_detects_msp_and_general_external_inputs():
+    from fastapi import HTTPException
+
+    from app.marketplace.marketplace3.msp_service_desk import build_msp_service_desk_outcome_pack_config
+    from app.routers.workflows import _require_objective_workflow_inputs
+
+    rescue = next(p for p in build_msp_service_desk_outcome_pack_config()["plays"] if p["key"] == "sla-rescue")
+    definition = {"steps": rescue["workflow_steps"]}
+    with pytest.raises(HTTPException) as err:
+        _require_objective_workflow_inputs(definition, {})
+    assert err.value.status_code == 422
+    assert err.value.detail == {"code": "objective_inputs_required", "missingInputs": ["TARGET_STATUS", "TICKET_ID"]}
+    _require_objective_workflow_inputs(definition, {"TICKET_ID": "synthetic", "TARGET_STATUS": 0})
+
+    logistics = {"steps": [{"type": "invoke_tool", "config": {
+        "params": {"shipment": "$OLD", "verified": "$IS_VERIFIED"},
+        "param_sources": {"shipment": "$SHIPMENT", "tracking": {"from_step": "lookup"}},
+    }}]}
+    with pytest.raises(HTTPException) as err:
+        _require_objective_workflow_inputs(logistics, {"IS_VERIFIED": False})
+    assert err.value.detail["missingInputs"] == ["SHIPMENT"]
+    _require_objective_workflow_inputs(logistics, {"IS_VERIFIED": False, "SHIPMENT": "synthetic"})

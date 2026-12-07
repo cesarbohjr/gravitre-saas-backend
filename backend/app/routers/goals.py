@@ -691,7 +691,10 @@ async def execute_objective(
         except ObjectiveClaimConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except HTTPException as exc:
-            request["state"] = "not_started"
+            missing_inputs = (
+                isinstance(exc.detail, dict) and exc.detail.get("code") == "objective_inputs_required"
+            )
+            request["state"] = "clarification_required" if missing_inputs else "not_started"
             request["reason"] = exc.detail
             for later in runnable[idx + 1:]:
                 later["state"] = "not_started"

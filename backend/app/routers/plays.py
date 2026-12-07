@@ -609,6 +609,23 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 detail=f"Linked workflow {workflow_id} must require approval before this Play can run in Act with approval mode",
             )
 
+        if objective_claim is not None:
+            from app.routers.workflows import _require_objective_workflow_inputs
+            from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
+            from app.workflows.definition_resolver import resolve_executable_definition
+            from app.workflows.repository import get_active_workflow_version
+
+            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+            if not active or not active.get("definition"):
+                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+            definition = resolve_executable_definition(
+                client, org_id, workflow_id, active["definition"], environment_name
+            )
+            parameters = enrich_vertical_workflow_parameters(
+                org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
+            )
+            _require_objective_workflow_inputs(definition, parameters)
+
     lineage = None
     if agent_job_id is not None:
         from app.operators.agent_run_binding import resolve_completed_agent_play_lineage
