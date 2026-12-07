@@ -278,3 +278,49 @@ def test_retrieval_health_is_reported_on_every_return_path():
         assert "retrieval_health" in rendered or "_UNREACHED_HEALTH" in rendered, (
             "every return from retrieve_knowledge_fabric must carry retrieval_health"
         )
+
+
+def test_real_retrieval_withholds_unusable_document_validity():
+    """FTS hits still pass through document applicability before use as evidence."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.knowledge_fabric.router import KnowledgeRoute
+
+    source = {
+        "id": "source-one",
+        "source_id": "source-fixture",
+        "department": "legal",
+        "namespace": "platform_shared",
+        "status": "active",
+    }
+    documents = [
+        {"id": "current", "effective_at": "2020-01-01", "valid_until": "2099-01-01"},
+        {"id": "future", "effective_at": "2099-01-01", "valid_until": "2099-02-01"},
+        {"id": "expired", "effective_at": "2020-01-01", "superseded_at": "2020-01-02"},
+        {"id": "bad", "effective_at": "2020-01-01", "valid_from": "invalid"},
+        {"id": "legacy"},
+    ]
+    hits = [
+        {"id": f"chunk-{doc['id']}", "document_id": doc["id"], "source_id": source["id"],
+         "content": "Retention policy reference", "authority_score": 0.9}
+        for doc in documents
+    ]
+    source_query, documents_query, fts_query = Mock(), Mock(), Mock()
+    source_query.select.return_value.eq.return_value.eq.return_value.execute.return_value = SimpleNamespace(data=[source])
+    documents_query.select.return_value.in_.return_value.execute.return_value = SimpleNamespace(data=documents)
+    fts_query.execute.return_value = SimpleNamespace(data=hits)
+    client = Mock()
+    client.table.side_effect = {"knowledge_sources": source_query, "knowledge_documents": documents_query}.__getitem__
+    client.rpc.return_value = fts_query
+
+    result = retrieval_mod.retrieve_knowledge_fabric(
+        client, "data retention policy", route=KnowledgeRoute(departments=["legal"]),
+        embed_query=False, top_k=len(hits),
+    )
+
+    assert [row["id"] for row in result["results"]] == ["chunk-current", "chunk-legacy"]
+    assert result["results"][0]["valid_from"] == "2020-01-01"
+    assert len(result["provenance"]) == 2
+    assert client.rpc.call_args.args[0] == "search_knowledge_chunks_fts"
+    assert client.rpc.call_args.args[1]["source_ids"] == ["source-one"]

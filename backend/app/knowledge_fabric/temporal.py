@@ -5,7 +5,13 @@ Existing columns: effective_at / superseded_at / (new) superseded_by
 """
 from __future__ import annotations
 
+import re
+from datetime import UTC, date, datetime, time
 from typing import Any
+
+_START_FIELDS = ("effective_at", "valid_from")
+_END_FIELDS = ("superseded_at", "valid_until")
+_DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
 
 def resolve_temporal_fields(
@@ -36,35 +42,64 @@ def resolve_temporal_fields(
     }
 
 
+def _boundary_pair(doc: dict[str, Any], fields: tuple[str, str]) -> tuple[Any, Any]:
+    first, second = (doc.get(field) for field in fields)
+    if first is None and second is None:
+        meta = doc.get("metadata")
+        if isinstance(meta, dict):
+            first, second = (meta.get(field) for field in fields)
+    return first, second
+
+
+def _utc_instant(value: Any) -> datetime:
+    if isinstance(value, str):
+        if _DATE_ONLY.fullmatch(value):
+            value = date.fromisoformat(value)
+        else:
+            value = datetime.fromisoformat(value)
+    if isinstance(value, datetime) and value.utcoffset() is not None:
+        return value.astimezone(UTC)
+    if type(value) is date:
+        # Keep date-only expiration exclusive from the start of that UTC day.
+        return datetime.combine(value, time.min, tzinfo=UTC)
+    raise ValueError("Temporal bounds require a date or timezone-aware timestamp")
+
+
 def document_is_currently_valid(doc: dict[str, Any] | None, *, now_iso: str | None = None) -> bool:
-    """True when the document has not been superseded (valid_until / superseded_at unset or future)."""
+    """Check the intersection of known bounds: inclusive start, exclusive end.
+
+    Truly undated rows retain their legacy behavior; a supplied but unusable
+    bound does not count as missing or make the document current.
+    """
     if not isinstance(doc, dict):
         return True
-    until = doc.get("valid_until") or doc.get("superseded_at")
-    if not until:
+    starts = [v for v in _boundary_pair(doc, _START_FIELDS) if v is not None]
+    ends = [v for v in _boundary_pair(doc, _END_FIELDS) if v is not None]
+    if not starts and not ends:
         return True
-    if not now_iso:
-        from datetime import datetime, timezone
-
-        now_iso = datetime.now(timezone.utc).isoformat()
     try:
-        return str(until) > str(now_iso)
-    except Exception:  # noqa: BLE001
-        return True
+        now = datetime.now(UTC) if now_iso is None else _utc_instant(now_iso)
+        return all(_utc_instant(start) <= now for start in starts) and all(
+            now < _utc_instant(end) for end in ends
+        )
+    except (ValueError, TypeError, OverflowError):
+        return False
 
 
 def attach_temporal_aliases(doc: dict[str, Any] | None) -> dict[str, Any]:
-    """Ensure a document dict exposes both storage and proposal field names."""
+    """Ensure both aliases exist without overwriting a supplied bound."""
     if not isinstance(doc, dict):
         return {}
-    resolved = resolve_temporal_fields(
-        effective_at=doc.get("effective_at"),
-        superseded_at=doc.get("superseded_at"),
-        valid_from=doc.get("valid_from"),
-        valid_until=doc.get("valid_until"),
-        superseded_by=doc.get("superseded_by"),
-        metadata=doc.get("metadata") if isinstance(doc.get("metadata"), dict) else None,
-    )
     out = dict(doc)
-    out.update({k: v for k, v in resolved.items() if v is not None or k not in out})
+    for fields in (_START_FIELDS, _END_FIELDS):
+        first, second = _boundary_pair(doc, fields)
+        if first is None:
+            first = second
+        if second is None:
+            second = first
+        for key, value in zip(fields, (first, second), strict=True):
+            out[key] = value.isoformat() if isinstance(value, date) else value
+    out["superseded_by"] = resolve_temporal_fields(
+        superseded_by=doc.get("superseded_by"), metadata=doc.get("metadata"),
+    )["superseded_by"]
     return out
