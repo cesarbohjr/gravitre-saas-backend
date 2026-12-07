@@ -14,6 +14,7 @@ import { TYPE } from "@/lib/design-system"
 import { objectivesApi, type ObjectiveProgress } from "@/lib/api"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { ObjectivePlanActions } from "@/components/objectives/objective-plan-actions"
+import { ObjectiveActivitySection } from "@/components/objectives/objective-activity-section"
 import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 
 /** The backend measures objectives over a rolling window (PERIOD_RANGE), not a calendar period. */
@@ -201,6 +202,13 @@ export default function ObjectiveProgressPage() {
                 orgId={orgId ?? null}
                 hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
                 onChanged={() => void mutate()}
+              />
+              <ObjectiveActivitySection
+                objectiveId={data.objectiveId}
+                orgId={orgId ?? null}
+                unit={primary?.unit}
+                currency={primary?.currency}
+                stepNames={Object.fromEntries(data.plan.map((step) => [step.playKey, step.name]))}
               />
               {data.truthRule ? <p className={`border-t border-divide pt-4 ${TYPE.meta}`}>{data.truthRule}</p> : null}
             </>

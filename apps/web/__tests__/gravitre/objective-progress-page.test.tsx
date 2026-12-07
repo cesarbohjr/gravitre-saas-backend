@@ -12,6 +12,7 @@ vi.mock("@/components/gravitre/app-shell", () => ({ AppShell: ({ children }: { c
 vi.mock("@/components/gravitre/nodus-product", () => ({ GravitrePageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
 vi.mock("@/components/gravitre/illustration", () => ({ Illustration: () => null }))
 vi.mock("@/lib/api", () => ({ objectivesApi: { progress: vi.fn() } }))
+vi.mock("@/components/objectives/objective-activity-section", () => ({ ObjectiveActivitySection: () => <section data-testid="objective-activity" /> }))
 import ObjectiveProgressPage from "@/app/(app)/objectives/[objectiveId]/page"
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })

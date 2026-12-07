@@ -2974,6 +2974,13 @@ export const objectivesApi = {
       {},
       orgId,
     ),
+  /** CR-3 reads scoped to one objective. Raw: `lib/objectives/objective-activity` validates the rows. */
+  runs: (objectiveId: string, orgId: string | null) =>
+    fetcher<unknown>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/runs`), orgId ? { headers: { "x-org-id": orgId } } : undefined),
+  approvals: (objectiveId: string, orgId: string | null) =>
+    fetcher<unknown>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/approvals`), orgId ? { headers: { "x-org-id": orgId } } : undefined),
+  outcomes: (objectiveId: string, orgId: string | null) =>
+    fetcher<unknown>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/outcomes`), orgId ? { headers: { "x-org-id": orgId } } : undefined),
   /** Starts every runnable step through the Play runtime. Approval gates still apply. */
   /**
    * `idempotencyKey` names one start attempt. Send the same key when retrying an attempt whose
