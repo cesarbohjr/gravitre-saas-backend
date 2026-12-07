@@ -23,8 +23,9 @@ def batch_retry_requires_reconciliation(run: dict[str, Any]) -> bool:
     marker = params.get("_workflow_batch_continuation") if isinstance(params, dict) else None
     if not isinstance(marker, dict) or marker.get("version") != 1 or marker.get("phase") != "dispatch_started":
         return False
-    if run.get("status") in {"running", "verifying", "paused"}:
-        return True
-    checkpoint = params.get("_graph_execution")
-    return (run.get("status") in {"cancelled", "failed", "partial_success", "verification_inconclusive"}
-            and isinstance(checkpoint, dict) and checkpoint.get("pause_reason") == "executor_in_flight")
+    # A worker can be interrupted after begin authorizes dispatch but before
+    # any executor checkpoint is durable. Its absence does not prove no effect.
+    return run.get("status") in {
+        "running", "verifying", "paused", "cancelled", "failed",
+        "partial_success", "verification_inconclusive",
+    }
