@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useEffect, useState } from "react"
 import { useParams } from "next/navigation"
 import useSWR from "swr"
 import { Target } from "lucide-react"
@@ -11,6 +12,8 @@ import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-c
 import { Illustration } from "@/components/gravitre/illustration"
 import { TYPE } from "@/lib/design-system"
 import { objectivesApi, type ObjectiveProgress } from "@/lib/api"
+import { getSelectedOrgFromStorage } from "@/lib/org-context"
+import { ObjectivePlanActions } from "@/components/objectives/objective-plan-actions"
 import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 
 /** The backend measures objectives over a rolling window (PERIOD_RANGE), not a calendar period. */
@@ -31,9 +34,14 @@ function attributedValue(data: ObjectiveProgress, primary: ObjectiveProgress["me
 export default function ObjectiveProgressPage() {
   const params = useParams<{ objectiveId: string }>()
   const id = params.objectiveId
-  const { data, error, mutate } = useSWR(id ? `objective-progress:${id}` : null, () => objectivesApi.progress(id), {
-    refreshInterval: 60_000,
-  })
+  // Keyed by workspace so A→B→A switching never shows one workspace's objective in another.
+  const [orgId, setOrgId] = useState<string | null | undefined>(undefined)
+  useEffect(() => setOrgId(getSelectedOrgFromStorage()?.id ?? null), [])
+  const { data, error, mutate } = useSWR(
+    id && orgId !== undefined ? `objective-progress:${orgId ?? "default"}:${id}` : null,
+    () => objectivesApi.progress(id, orgId),
+    { refreshInterval: 60_000 },
+  )
   const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
   const display = describeBusinessValue(primary, { loading: !data && !error, failed: Boolean(error) })
 
@@ -136,6 +144,12 @@ export default function ObjectiveProgressPage() {
                   <p className={TYPE.meta}>The plan has been revised {data.planHistory.length - 1} times as results and provider limits changed.</p>
                 ) : null}
               </section>
+              <ObjectivePlanActions
+                objectiveId={data.objectiveId}
+                orgId={orgId ?? null}
+                hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
+                onChanged={() => void mutate()}
+              />
             </>
           )}
         </div>

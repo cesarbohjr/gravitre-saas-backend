@@ -284,8 +284,8 @@ function formatErrorPayload(payload: unknown): string | null {
   return extractApiErrorMessage(payload)
 }
 
-export async function fetcher<T>(url: string): Promise<T> {
-  const response = await apiFetch(url)
+export async function fetcher<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await apiFetch(url, init)
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`

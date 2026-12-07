@@ -204,6 +204,7 @@ describe("Goals page", () => {
     expect(host.textContent).toContain("2 of 4")
     expect(host.textContent).toContain("Gravitre found related work")
     expect(host.querySelector('a[href="/assignments/job-1"]')).not.toBeNull()
+    expect(host.querySelector('a[href="/objectives/new"]')?.textContent).toBe("Plan around a number")
     expect(host.textContent).not.toContain("Link it to this goal")
     expect(host.querySelector('a[href="/marketplace/assets"]')?.textContent).toContain("See all in Explore")
   })

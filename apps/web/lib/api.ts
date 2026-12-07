@@ -2860,9 +2860,123 @@ export type ObjectiveProgress = {
   truthRule: string
 }
 
+/** Core objective planner (`objective_capability_composer.plan_objective` via `public_brief`). */
+export type ObjectiveMetricCandidate = { metricKey: string; label: string; score: number }
+
+export type ObjectiveContract = {
+  statement: string
+  /** `needs_metric` carries only `question` and `candidates`. */
+  status: "needs_metric" | "proposed" | string
+  question?: string
+  candidates?: ObjectiveMetricCandidate[]
+  metricKey?: string
+  metricLabel?: string
+  unit?: string
+  direction?: "increase" | "decrease" | string
+  definition?: string
+  definitionSource?: "org" | "platform" | string
+  definitionConfirmed?: boolean
+  sourceSystem?: string | null
+  target?: { value: number | null; requested: number | null; relative: boolean; period: string }
+  baseline?: { value: number | null; status: string | null; reason: string | null; range: string; verifiedResultCount: number }
+  gap?: number | null
+  alternatives?: ObjectiveMetricCandidate[]
+}
+
+export type ObjectiveConstraint = { kind: string; message: string; play?: string }
+
+export type ObjectivePlanStep = {
+  playKey: string
+  name: string
+  why: string | null
+  movesPrimary: boolean
+  status: "ready" | "degraded" | "blocked" | string
+  capabilityVendors?: Record<string, string>
+  capabilityActions?: Record<string, string>
+  approvals: Array<{ capability: string; approval: "always" | "policy" | string }>
+  measurement?: Array<{ recipe: string; sourceSystem: string | null; afterHours: number | null; windowDays: number | null }>
+}
+
+export type ObjectiveBrief = {
+  contract: ObjectiveContract
+  context?: {
+    connected: string[]
+    unavailableProviders: Array<{ vendor: string; action: string; state: string }>
+  }
+  feasibility: null | {
+    verdict: "achievable_plan" | "partial" | "blocked" | string
+    targetIsNotAPromise: boolean
+    explanation: string
+    directPlays: number
+    supportingPlays: number
+    blockedPlays: number
+    constraints: ObjectiveConstraint[]
+  }
+  plan: null | {
+    steps: ObjectivePlanStep[]
+    unlocks: Array<{ playKey: string; name: string }>
+    capabilityLedger?: Record<string, { status: string | null; selected: string | null; connectOptions: string[] }>
+  }
+  summary: string
+}
+
+export type ObjectiveRequest = {
+  statement: string
+  metricKey?: string
+  target?: number
+  period?: "week" | "month" | "quarter" | "year"
+  definitionConfirmed?: boolean
+}
+
+export type ObjectiveExecutionStep = {
+  playKey: string
+  name: string
+  /** `started` means a Play run was created; it can still be waiting for approval. */
+  state: "needs_setup" | "needs_action_mode" | "runnable" | "started" | "not_started" | string
+  playRunId?: string | null
+  runStatus?: string | null
+  reason?: unknown
+}
+
+export type ObjectiveExecution = { objectiveId: string; started: string[]; steps: ObjectiveExecutionStep[] }
+
+/**
+ * POST bound to one workspace. The objective was previewed (or loaded) in `orgId`;
+ * a write must land there, never in whatever workspace is selected when it is sent.
+ */
+async function postInWorkspace<T>(path: string, data: unknown, orgId: string | null): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" }
+  if (orgId) headers["x-org-id"] = orgId
+  const response = await apiFetch(apiUrl(path), { method: "POST", headers, body: JSON.stringify(data) })
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}))
+    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
+  }
+  return response.json()
+}
+
 export const objectivesApi = {
-  progress: (objectiveId: string) =>
-    fetcher<ObjectiveProgress>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/progress`)),
+  progress: (objectiveId: string, orgId?: string | null) =>
+    fetcher<ObjectiveProgress>(
+      apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/progress`),
+      orgId ? { headers: { "x-org-id": orgId } } : undefined,
+    ),
+  /** Read-only: plans against the workspace's connections. Saves nothing. */
+  preview: (body: ObjectiveRequest, orgId: string | null) =>
+    postInWorkspace<ObjectiveBrief>("/api/goals/objectives/plan", body, orgId),
+  /** Saves the objective (draft unless the definition was confirmed). Runs nothing. */
+  create: (body: ObjectiveRequest, orgId: string | null) =>
+    postInWorkspace<ObjectiveBrief & { objectiveId: string }>("/api/goals/objectives", body, orgId),
+  /** Re-checks the plan against current connections and saves a new plan revision. Runs nothing. */
+  replan: (objectiveId: string, orgId: string | null) =>
+    postInWorkspace<ObjectiveBrief & { objectiveId: string; changed: boolean; revision: number }>(
+      `/api/goals/objectives/${encodeURIComponent(objectiveId)}/replan`,
+      {},
+      orgId,
+    ),
+  /** Starts every runnable step through the Play runtime. Approval gates still apply. */
+  execute: (objectiveId: string, orgId: string | null) =>
+    postInWorkspace<ObjectiveExecution>(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/execute`, {}, orgId),
 }
 
 // ============ Business metrics (verified outcomes from source systems) ============

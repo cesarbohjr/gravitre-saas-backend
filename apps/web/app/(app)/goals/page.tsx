@@ -215,6 +215,9 @@ export default function GoalsPage() {
                 <Plus className="size-[18px]" aria-hidden />
                 New goal
               </button>
+              <Link className="gv-btn outline" href="/objectives/new">
+                Plan around a number
+              </Link>
               <a className="gv-btn outline" href="#templates">
                 Browse goal templates
               </a>
