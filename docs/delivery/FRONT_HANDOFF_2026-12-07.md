@@ -176,7 +176,7 @@ No backend, migration or Voice files changed.
 | settings-security, settings-environments, notifications | 0 | 0 |
 | connector-detail, marketplace, approvals, connectors | only A1 (brand green) | only A1 |
 
-- **Console errors:** only harness noise remains. That means the Vercel analytics script blocked by the dev CSP, plus tunnel failures for external logo images. The billing page also logs one React warning: "Encountered a script tag while rendering", which is a low-priority source to find.
+- **Console errors:** only harness noise remains. That means the Vercel analytics script blocked by the dev CSP, plus tunnel failures for external logo images. The billing shot also logs one React warning, "Encountered a script tag while rendering". It comes from the harness-only inline bootstrap script in `app/e2e/shots/layout.tsx:149`, not from product code.
 
 ### B4. Integration with Algo's candidate (`experiment/voice-chromium-core-joined-20261204`)
 
@@ -197,6 +197,5 @@ Hosted authenticated acceptance on gravitre.app; the Plays production acceptance
 ### B7. Next Front task
 
 A1 is still waiting on a design or founder decision on the brand green. Front's next tasks:
-1. Find the billing page's script-tag warning.
-2. The Tauri companion's session-recovery and deep-link code paths, which can be tested without signing.
-3. The wizard → `/objectives/new` rewire.
+1. The Tauri companion's session-recovery and deep-link code paths, which can be tested without signing.
+2. The wizard → `/objectives/new` rewire.
