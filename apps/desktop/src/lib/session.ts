@@ -18,6 +18,8 @@ export const PENDING_TTL_MS = 5 * 60 * 1000
 const API_HOSTS = [/^gravitre\.app$/, /\.gravitre\.app$/, /\.up\.railway\.app$/, /^localhost$/, /^127\.0\.0\.1$/]
 
 type Tokens = { accessToken: string; refreshToken: string }
+type StoredSession = Partial<DesktopSession> & { storageGeneration?: string }
+type StoredTokens = Tokens & { storageGeneration: string }
 
 /** Where this computer keeps the tokens: the OS credential store, memory only (none available), or the browser preview. */
 export type Persistence = "keychain" | "memory" | "browser"
@@ -35,10 +37,10 @@ async function secret<T>(cmd: "secret_get" | "secret_set" | "secret_delete", arg
 let writes: Promise<unknown> = Promise.resolve()
 const queue = (job: () => Promise<unknown>) => (writes = writes.then(job, job))
 
-function readStored(): Partial<DesktopSession> | null {
+function readStored(): StoredSession | null {
   try {
     const raw = localStorage.getItem(KEY)
-    return raw ? (JSON.parse(raw) as Partial<DesktopSession>) : null
+    return raw ? (JSON.parse(raw) as StoredSession) : null
   } catch {
     return null
   }
@@ -63,9 +65,9 @@ export function loadSession(): DesktopSession | null {
   return stored ? complete(stored, stored) : null
 }
 
-function writeMeta(session: DesktopSession) {
+function writeMeta(session: DesktopSession, storageGeneration: string) {
   const { accessToken: _a, refreshToken: _r, ...meta } = session
-  localStorage.setItem(KEY, JSON.stringify(meta))
+  localStorage.setItem(KEY, JSON.stringify({ ...meta, storageGeneration }))
 }
 
 /**
@@ -79,29 +81,37 @@ export async function restoreSession(): Promise<DesktopSession | null> {
     persistence = "browser"
     return loadSession()
   }
+  const before = localStorage.getItem(KEY)
   const stored = readStored()
   if (!stored) {
-    // No metadata means no usable session; clear any orphaned tokens.
-    await secret("secret_delete", {}).catch(() => {})
+    // Never let cleanup race a later sign-in's queued write.
+    await queue(() => secret("secret_delete", {}).catch(() => {}))
     return null
   }
   const legacy: Partial<Tokens> = { accessToken: stored.accessToken, refreshToken: stored.refreshToken }
+  let storageGeneration = stored.storageGeneration
   let tokens: Partial<Tokens> | null = null
   try {
     if (legacy.accessToken) {
-      await secret("secret_set", { value: JSON.stringify(legacy) })
+      const generation = crypto.randomUUID()
+      storageGeneration = generation
+      await queue(() => secret("secret_set", { value: JSON.stringify({ ...legacy, storageGeneration: generation }) }))
       tokens = legacy
-    } else {
+    } else if (storageGeneration) {
       const raw = await secret<string | null>("secret_get", {})
-      tokens = raw ? (JSON.parse(raw) as Partial<Tokens>) : null
+      const entry = raw ? (JSON.parse(raw) as Partial<StoredTokens>) : null
+      // An interrupted or failed keychain write can leave older credentials
+      // behind. Never restore them with the newer sign-in's metadata.
+      if (entry?.storageGeneration === storageGeneration) tokens = entry
     }
     persistence = "keychain"
   } catch {
     persistence = "memory"
     tokens = legacy.accessToken ? legacy : null
   }
+  if (localStorage.getItem(KEY) !== before) return null
   const session = complete(stored, tokens || {})
-  if (session) writeMeta(session)
+  if (session && storageGeneration) writeMeta(session, storageGeneration)
   else localStorage.removeItem(KEY)
   return session
 }
@@ -111,8 +121,9 @@ export function saveSession(session: DesktopSession) {
     localStorage.setItem(KEY, JSON.stringify(session))
     return
   }
-  writeMeta(session)
-  const tokens: Tokens = { accessToken: session.accessToken, refreshToken: session.refreshToken }
+  const storageGeneration = crypto.randomUUID()
+  writeMeta(session, storageGeneration)
+  const tokens: StoredTokens = { accessToken: session.accessToken, refreshToken: session.refreshToken, storageGeneration }
   void queue(() =>
     secret("secret_set", { value: JSON.stringify(tokens) }).then(
       () => (persistence = "keychain"),
