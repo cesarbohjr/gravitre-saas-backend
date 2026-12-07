@@ -287,3 +287,68 @@ No repair is needed, and none was duplicated.
 | `apps/web/components/objectives/objective-plan-actions.tsx` | d2f22597138fbf8d | 5b6182df5348 |
 | `apps/web/lib/api.ts` | d12a490b237ddcab | 52f99fbf2ba6 |
 | `apps/web/lib/objectives/objective-brief.ts` | cf8ccfa5df4b4631 | c91c0e6e5220 |
+
+---
+
+## Addendum E: approved green applied, Core 403 tests, objective contract, a11y sweep, desktop recovery (head `0ad8cb114`)
+
+- `4752d860b` **Light-mode green applied** (approved): light tokens `#0b8a5c` → `#087a51`. Dark mode is pinned to `#0b8a5c`. `brand-green-contrast.test.ts` holds every light green token to at least 4.5:1 on white and on `#f4f4f1`.
+- `625ffb0fa` **Intentional Core 403s:**
+  - `core-403-contract.test.ts` reads Core's own wording and proves that capability, admin, owner, "Not a member of this organization", SCIM tier and missing-org refusals cause no workspace recovery, no retry and no switch.
+  - Only "Not a member of the *requested* organization" recovers, and only for GET/HEAD.
+  - Approvals, the objective preview and save, and the desktop companion all show Core's own text.
+- `f4c719b59` **Objective progress now renders the whole `objective_progress` payload:**
+  - `planHistory` lists each revision with Core's `_save_plan` reason (`initial`, `scheduled`, `provider_unavailable`). An unknown reason reads "Reason not recorded".
+  - `truthRule` is shown.
+  - Each supporting metric shows its `attributedToObjective` amount.
+  - `remaining` is direction-neutral; null stays "Unknown".
+  - Non-active `goals_status_check` statuses are named. `completed` reads "Marked complete", never as a verified outcome.
+  - The top bar's avatar initials are aria-hidden (WCAG 2.5.3).
+- `a3b65820d` **Fresh-CSS accessibility sweep.** The dev server had been serving stale CSS, so earlier rendered checks may have measured the old green. After a clean restart, axe (WCAG 2.2 AA) at 1440 and 390 px across 50+ shot routes found and fixed:
+  - agent detail active tab (4.37:1);
+  - light-only kit literals (Trust & Safety, Intelligence overview fills, agent overlay button);
+  - the builder edge, which was a role-less path with `aria-label` and no keyboard access, plus its handles at 20px (now 24px);
+  - an unlabelled Department select;
+  - the metrics scroll region and icon-only buttons at 390 px;
+  - the warning pill (4.44:1).
+- `0ad8cb114` **Desktop recovery:**
+  - A dropped connection, 408 or 5xx during approve or reject now reads "couldn't confirm this decision; check Approvals before deciding again". It is never reported as a failure or a success.
+  - Reject handles 409 as neutral.
+  - Load errors say "Can't reach Gravitre right now…" instead of "Failed to fetch". Core's refusal text is kept.
+
+**Checks at `0ad8cb114`:**
+- web: `tsc` passes; Vitest 332 files and 2081 tests pass;
+- desktop: `tsc` passes, 18 Vitest tests pass, `vite build` passes;
+- axe: 0 violations on every shot route swept, at both widths.
+
+**Open with Core (unchanged):**
+- CR-1: promote a legacy goal.
+- CR-3: objective runs, approvals and outcomes.
+- CR-7: honour `Idempotency-Key` on `/objectives/{id}/execute`.
+- Open finding: dark-mode text green at 4.36:1.
+
+**NOT RUN:**
+- hosted gravitre.app acceptance;
+- Plays production acceptance: this diff touches the Workflows builder and the Plays, Workflows and Schedules styling, so AGENTS.md acceptance is required after merge;
+- signed packaging, the updater, and device installs.
+
+| File | sha256 | blob |
+| --- | --- | --- |
+| `apps/web/app/globals.css` | 7b3056266a60b5b0 | 004cdca8c9cd |
+| `apps/web/__tests__/lib/brand-green-contrast.test.ts` | d49df70f7571c84e | 67527304d94b |
+| `apps/web/__tests__/lib/core-403-contract.test.ts` | 43b4d019bf0743e4 | dfbee02fbfe8 |
+| `apps/web/app/(app)/objectives/[objectiveId]/page.tsx` | e2cc5483df0d59a9 | 43bd5c725ff6 |
+| `apps/web/components/gravitre/top-bar.tsx` | 45412e3427371cac | 5d7e9c0bf5fe |
+| `apps/web/app/(app)/workflows/[id]/builder/page.tsx` | 0b183d2ceb612014 | 56568641d3c2 |
+| `apps/web/components/workflows/builder-node-chrome.tsx` | c748465357374ebd | 38f79d0acd8e |
+| `apps/web/app/(app)/metrics/page.tsx` | 7d8979623f69d3d5 | 23b6503a1ecb |
+| `apps/web/app/(app)/agents/new/page.tsx` | 12c6b79834995381 | 97a1e9721a03 |
+| `apps/web/app/(app)/agents/[id]/page.tsx` | 1ae5bc1faa115354 | b52eebfcbb61 |
+| `apps/web/app/(app)/trust-safety/gv-trust.css` | 0f3b159976b8cf8f | 16265b56c479 |
+| `apps/web/components/intelligence/overview/overview.css` | 599aa1f5412be35a | bdcd1b5a2e1f |
+| `apps/web/components/agents/overlays/overlays.css` | 88e7e79f24b4284c | 3f288a3df252 |
+| `apps/web/components/gravitre/business-outcome/business-outcome-view.tsx` | f1484d1df1ca98be | eaf3b54c09de |
+| `apps/desktop/src/lib/receipt.ts` | ef4cf6ee417979aa | 081d95f5d5ac |
+| `apps/desktop/src/store.tsx` | da61d80128f24d2e | e54954b7287f |
+| `apps/desktop/src/views/Approvals.tsx` | 2020ed25c34774e9 | 171e620b5f54 |
+
