@@ -155,6 +155,21 @@ describe("GravitreAIHelper — mobile offset does not collide with MobileBottomN
     expect(shell).not.toContain("data-gravitre-ai-dock")
   })
 
+  it("scrolls keyboard focus clear of the launcher without painting a band (WCAG 2.4.11)", async () => {
+    const { readFileSync } = await import("node:fs")
+    const { resolve } = await import("node:path")
+    const shell = readFileSync(resolve(__dirname, "../../components/gravitre/app-shell.tsx"), "utf8")
+    await renderHelper()
+    const button = container.querySelector("[data-gravitre-ai-helper]") as HTMLElement
+    // Each scroll padding = the launcher's bottom offset for that layout + 60px height + 8px gap.
+    expect(button.className).toContain("max-md:bottom-[calc(56px+env(safe-area-inset-bottom)+12px)] md:bottom-5")
+    expect(shell).toContain("scroll-pb-[calc(56px+env(safe-area-inset-bottom)+12px+68px)] md:scroll-pb-[88px]")
+    expect(button.className).toContain("[:root:has([data-gravitre-mobile-action-dock])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+76px)]")
+    expect(shell).toContain("[:root:has([data-gravitre-mobile-action-dock])_&]:scroll-pb-[calc(56px+env(safe-area-inset-bottom)+76px+68px)]")
+    expect(button.className).toContain("[:root:has([data-testid=approval-mobile-actions])_&]:bottom-[calc(56px+env(safe-area-inset-bottom)+84px)]")
+    expect(shell).toContain("[:root:has([data-testid=approval-mobile-actions])_&]:scroll-pb-[calc(56px+env(safe-area-inset-bottom)+84px+68px)]")
+  })
+
   it("stacks above MobileBottomNav (z-30) but below modal sheets and dialogs (z-50)", async () => {
     await renderHelper()
     const button = container.querySelector("[data-gravitre-ai-helper]") as HTMLElement
