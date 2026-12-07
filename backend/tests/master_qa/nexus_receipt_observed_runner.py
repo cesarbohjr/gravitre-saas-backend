@@ -55,11 +55,20 @@ async def collect_observed_receipt_answers(
         )
 
     selected = await read_frozen_routes()
+
+    async def require_unchanged_routes() -> None:
+        if await read_frozen_routes() != selected:
+            raise ValueError("receipt routes changed while collecting the observed comparison")
+
     pins = dict(plan.arm_pins)
     traces, answers, attempts, outcomes, bodies = [], {}, {}, {}, {}
     for case in sorted(cases, key=lambda c: (c.decision_at, c.case_id)):
         case_body = None
         for arm in sorted(pins):
+            # Initial selection authorizes only the first invocation. Check
+            # custody again before starting any later arm or case.
+            if traces:
+                await require_unchanged_routes()
             key = Invocation(plan.run_id, plan.scope, case.case_id, arm)
             choice = selected[key]
             answers[key] = await observer.observe_answer(
@@ -86,6 +95,5 @@ async def collect_observed_receipt_answers(
     # Evidence can change or consent can be withdrawn while the observer
     # collects results. Re-read the same frozen receipt set before releasing
     # a comparison envelope; never switch models or re-label completed attempts.
-    if await read_frozen_routes() != selected:
-        raise ValueError("receipt routes changed while collecting the observed comparison")
+    await require_unchanged_routes()
     return ObservedReceiptAnswers(selected, tuple(traces), answers, attempts, outcomes, bodies)

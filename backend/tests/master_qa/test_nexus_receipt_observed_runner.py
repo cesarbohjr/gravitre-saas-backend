@@ -1,5 +1,6 @@
 """Join receipt selection, actual model request, independent meter and frozen evaluation."""
 import json
+from contextlib import ExitStack
 from datetime import timedelta
 from dataclasses import asdict, replace
 from types import SimpleNamespace
@@ -116,12 +117,18 @@ async def _rehearse(monkeypatch, scenario, *, native=None):
     meter, attempts, prompts = [], {}, {}
     cases = {case.case_id: case for case in heldout}
 
+    native_mutation = ExitStack()
+
     async def stub(req, attempt):
         key = attempt.invocation
         wire = json.loads(req.content)
         prompts.setdefault(key.case_id, set()).add(json.dumps(wire["messages"], sort_keys=True))
         if scenario == "evidence_changed_after_dispatch":
-            receipt_rows["receipt_observations_sha256"] = "b" * 64
+            if native is not None:
+                if not attempts:
+                    native_mutation.enter_context(native.revoke())
+            else:
+                receipt_rows["receipt_observations_sha256"] = "b" * 64
         assert cases[key.case_id].facts[0].text in json.dumps(wire)
         assert "crm:outcome" not in json.dumps(wire)
         count = attempts[key] = attempts.get(key, 0) + 1
@@ -186,11 +193,14 @@ async def _rehearse(monkeypatch, scenario, *, native=None):
                 assert not attempts and not policy_checks
                 return
             if scenario == "evidence_changed_after_dispatch":
-                with pytest.raises(ValueError, match="observed receipt evidence differs"):
+                with native_mutation, pytest.raises(ValueError, match="observed receipt evidence differs"):
                     await collect_observed_receipt_answers(
                         plan, heldout, pin, **identity, selector=selector, **collection_args, observer=observer, produce=produce,
                     )
-                assert attempts and policy_checks
+                # Once the receipt changes (or actual consent is revoked), no
+                # further arm may start. The completed arm is not released.
+                assert len(attempts) == len(meter) == len(policy_checks) == 1
+                assert {key.arm for key in attempts} == {"current-nexus"}
                 return
             if scenario == "model_substituted":
                 with pytest.raises(ValueError, match="observed HTTP model"):
@@ -317,8 +327,10 @@ async def prove_native_receipt_observed_holdout(pg, monkeypatch, original, recei
                 assert updated == 1
                 yield
 
-        with monkeypatch.context() as patch:
-            await _rehearse(patch, "matched", native=SimpleNamespace(
-                scope=(org, env, scope), heldout=(heldout, labels), frozen=frozen, reader=reader, revoke=revoke,
-                training_entities=(training_entity,),
-            ))
+        native = SimpleNamespace(
+            scope=(org, env, scope), heldout=(heldout, labels), frozen=frozen, reader=reader, revoke=revoke,
+            training_entities=(training_entity,),
+        )
+        for scenario in ("matched", "evidence_changed_after_dispatch"):
+            with monkeypatch.context() as patch:
+                await _rehearse(patch, scenario, native=native)
