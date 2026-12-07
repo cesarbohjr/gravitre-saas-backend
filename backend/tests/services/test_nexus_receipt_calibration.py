@@ -195,3 +195,35 @@ async def test_calibration_pin_binds_compared_tiers_across_matched_cases():
     assert later.evidence_sha256 == original.evidence_sha256
     assert other_baseline.evidence_sha256 and other_baseline.evidence_sha256 != original.evidence_sha256
     assert equivalent.evidence_sha256 == original.evidence_sha256
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing_arm", ["current-nexus", "decision-genome"])
+async def test_unavailable_concrete_choice_is_not_a_same_model_control(monkeypatch, missing_arm):
+    selector = ModelSelector(Settings(_env_file=None, domain_adaptive_learning_enabled=False))
+    selector._router = SimpleNamespace(
+        route_for_sensitivity=lambda *_: "default-model",
+        resolve_scoped_llm_tier=Mock(return_value=None),
+    )
+    current_rows = (
+        (("llm:reasoning", 50, 0, 1.0), ("llm:standard", 1, 49, 1.0))
+        if missing_arm == "current-nexus" else ()
+    )
+    frozen = replace(cohort(), control=CapturedScopedLLMControl(ORG, SCOPE, SEGMENT, CUTOFF, current_rows))
+    rpc = Mock(return_value=SimpleNamespace(execute=lambda: SimpleNamespace(data=evidence())))
+    lookup = Mock(return_value=SimpleNamespace(rpc=rpc))
+    monkeypatch.setattr("app.services.model_selector.get_supabase_client", lookup)
+
+    observed = await selector.review_scoped_llm_receipts(ORG, TASK, SCOPE, frozen)
+
+    assert observed["baseline"] == observed["candidate"]
+    assert observed["model_only"]["llm_model"] == observed["candidate"]["llm_model"] == "default-model"
+    if missing_arm == "current-nexus":
+        assert observed["reason"] == "control_model_unavailable"
+        assert observed["evidence_sha256"] is None and observed["observations"] == 0
+        lookup.assert_not_called()
+    else:
+        assert observed["reason"] == "candidate_model_unavailable"
+        assert observed["observations"] == 60 and observed["evidence_sha256"]
+        rpc.assert_called_once()
+    selector._router.resolve_scoped_llm_tier.assert_called_once_with("reasoning")

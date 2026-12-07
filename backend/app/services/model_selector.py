@@ -149,27 +149,29 @@ class ModelSelector:
         default = f"llm:{baseline['llm_tier']}"
         choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
                                               segment_key=segment, default_key=default)
-        candidate = self._apply_scoped_choice(baseline, selection, classification, choice)
+        candidate, _ = self._apply_scoped_choice(baseline, selection, classification, choice)
         if candidate is baseline:
             return baseline, None
         return candidate, issue_planner_decision(org_id, scope, segment, choice, candidate["llm_model"])
 
     def _apply_scoped_choice(
         self, baseline: dict[str, Any], selection: dict[str, Any], classification: dict[str, Any], choice: str,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], str]:
         if choice == f"llm:{baseline['llm_tier']}":
-            return baseline
+            return baseline, "unchanged_tier"
         tier = choice.split(":", 1)[1]
         candidate = apply_model_selection_policy({**selection, "llm_tier": tier}, classification)
         if candidate["llm_tier"] != tier:
-            return baseline  # Domain policy veto must not mint a learned decision.
+            return baseline, "policy_veto"  # A veto must not mint a learned decision.
         concrete = self._router.resolve_scoped_llm_tier(tier)
-        if not concrete or concrete == baseline.get("llm_model"):
+        if not concrete:
+            return baseline, "model_unavailable"
+        if concrete == baseline.get("llm_model"):
             # Changing only the tier label cannot justify attribution or learning.
-            return baseline
+            return baseline, "no_concrete_model_change"
         candidate["llm_model"] = concrete
         candidate["reason"] = "Exact-scope preference changed the concrete model for objective review"
-        return candidate
+        return candidate, "changed_model"
 
     async def review_scoped_llm_receipts(
         self, org_id: str, classification: dict[str, Any], scope: LLMReadScope, cohort: Any,
@@ -209,7 +211,11 @@ class ModelSelector:
         original = {**original, "segment_key": segment}
         baseline = {**model_only, "segment_key": segment}
         choice = choose_scoped_llm(control.as_rows(), f"llm:{baseline['llm_tier']}")
-        baseline = self._apply_scoped_choice(baseline, original, classification, choice)
+        baseline, control_disposition = self._apply_scoped_choice(baseline, original, classification, choice)
+        if control_disposition == "model_unavailable":
+            # A substituted or missing control is not the approved comparison.
+            return {"model_only": model_only, "baseline": baseline, "candidate": baseline,
+                    "reason": "control_model_unavailable", "observations": 0, "evidence_sha256": None}
         default = f"llm:{baseline['llm_tier']}"
         try:
             client = get_supabase_client(self.settings)
@@ -221,15 +227,13 @@ class ModelSelector:
         )
         candidate, reason = baseline, choice.reason
         if choice.strategy_key != default:
-            tier = choice.strategy_key.split(":", 1)[1]
-            proposed = apply_model_selection_policy({**baseline, "llm_tier": tier}, classification)
-            concrete = self._router.resolve_scoped_llm_tier(tier)
-            if proposed["llm_tier"] != tier:
-                reason = "policy_veto"
-            elif not concrete or concrete == baseline.get("llm_model"):
-                reason = "no_concrete_model_change"
+            candidate, disposition = self._apply_scoped_choice(baseline, baseline, classification, choice.strategy_key)
+            if disposition == "changed_model":
+                candidate = {**candidate, "reason": "Receipt-calibrated shadow preference"}
             else:
-                candidate = {**proposed, "llm_model": concrete, "reason": "Receipt-calibrated shadow preference"}
+                # The holdout admits intentional retention, not a missing
+                # challenger silently relabeled as the already-present model.
+                reason = "candidate_model_unavailable" if disposition == "model_unavailable" else disposition
         return {"model_only": model_only, "baseline": baseline, "candidate": candidate,
                 "reason": reason, "observations": choice.observations, "evidence_sha256": choice.evidence_sha256}
 
