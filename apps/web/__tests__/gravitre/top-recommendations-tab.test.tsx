@@ -67,15 +67,41 @@ describe("Plays → Top recommendations", () => {
     expect(text).toContain("Nexus evidence isn’t available right now")
   })
 
-  it("shows the top 5 first and the rest on request", async () => {
+  it("features one recommendation, then groups the rest by goal without repeating the goal", async () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ playKey: `p${i}`, name: `Play ${i}`, why: "", status: "ready", movesPrimary: true }))
     swr.data = { goals: [{ goalId: "g1", statement: "Grow", plan: many }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
-    await render([sla])
-    expect(host.querySelectorAll(".tr-row")).toHaveLength(5)
-    const more = [...host.querySelectorAll("button")].find((b) => b.textContent === "Show 2 more")!
+    const text = await render([sla])
+    expect(host.querySelectorAll(".tr-feature")).toHaveLength(1)
+    const group = host.querySelector('.tr-group[data-kind="goal"]')!
+    expect(group.querySelector("h3")?.textContent).toBe("Grow")
+    expect(group.querySelectorAll(".tr-row")).toHaveLength(3)
+    expect(text.match(/“Grow”/g)?.length ?? 0).toBeLessThanOrEqual(1)
+    const more = [...group.querySelectorAll("button")].find((b) => b.textContent === "Show 3 more")!
     expect(more.getAttribute("aria-expanded")).toBe("false")
     await act(async () => more.click())
-    expect(host.querySelectorAll(".tr-row")).toHaveLength(7)
+    expect(group.querySelectorAll(".tr-row")).toHaveLength(6)
+  })
+
+  it("labels library picks as general, never as Nexus intelligence", async () => {
+    swr.data = { goals: [{ goalId: "g1", statement: "Grow", plan: [{ playKey: "other", name: "Other", why: "", status: "ready", movesPrimary: true }] }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
+    await render([sla])
+    const library = host.querySelector('.tr-group[data-kind="library"]')!
+    expect(library.textContent).toContain("General suggestions. Not based on your goals or data.")
+    expect(library.textContent).toContain("SLA Rescue")
+    expect(library.textContent).not.toContain("Nexus:")
+  })
+
+  it("shows Nexus evidence strength and keeps it apart from goals", async () => {
+    swr.data = {
+      goals: [],
+      evidence: [{ id: "e1", title: "Shared customers", description: "Records share a key.", kind: "x", sources: [{ connector_id: "hubspot", object_type: "c", external_id: "1" }], recommended_play_key: "sla-rescue", advisory_only: true, approval_required: true, business_impact: null, outcome_verified: false, finding: { evidence_strength: "candidate", record_count: 3 } }],
+      goalsUnread: 0,
+      evidenceUnavailable: false,
+    }
+    const text = await render([sla])
+    expect(text).toContain("Nexus evidence")
+    expect(text).toContain("Possible match across 3 records in 1 connected system. Not confirmed yet.")
+    expect(text).toContain("Any change it proposes waits for your approval.")
   })
 
   it("waits for the Play catalog before ranking", async () => {

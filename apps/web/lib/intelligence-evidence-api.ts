@@ -27,6 +27,10 @@ export type EvidenceRecommendation = {
   approval_required: boolean
   business_impact: number | null
   outcome_verified: boolean
+  /** What Nexus matched and how firmly: `exact_key` is a confirmed match, `candidate` is not. */
+  finding?: { shared_identity_kind?: string; record_count?: number; evidence_strength?: "exact_key" | "candidate" | string }
+  /** Nexus never claims the Play will cause a change unless this is true. */
+  causal_claim?: boolean
 }
 
 export const intelligenceEvidenceApi = {

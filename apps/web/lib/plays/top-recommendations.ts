@@ -10,12 +10,42 @@
 import type { ObjectiveProgress, PlayListItem } from "@/lib/api"
 import type { EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
 import { tierOf } from "@/components/plays/plays-board-model"
+import { humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 
-export type GoalPlan = { goalId: string; statement: string; plan: ObjectiveProgress["plan"] }
+/** How a goal's result is counted, as Core reports it. Unknown stays null. */
+export type GoalMeasure = { metricKey: string; target: number | null; period: string | null; current: number | null }
+
+export type GoalPlan = { goalId: string; statement: string; plan: ObjectiveProgress["plan"]; measure?: GoalMeasure | null }
+
+/** How firmly Nexus matched the records behind a recommendation. */
+export type EvidenceStrength = "confirmed" | "candidate" | "unknown"
 
 export type RecommendationReason =
-  | { kind: "goal"; goalId: string; statement: string; movesPrimary: boolean; why: string | null }
-  | { kind: "evidence"; id: string; title: string; description: string; verified: boolean }
+  | { kind: "goal"; goalId: string; statement: string; movesPrimary: boolean; why: string | null; stepStatus?: string | null }
+  | {
+      kind: "evidence"
+      id: string
+      title: string
+      description: string
+      verified: boolean
+      strength?: EvidenceStrength
+      recordCount?: number | null
+      /**
+       * Distinct connected systems behind the match. Core sends connection ids, not vendor
+       * names, so only the count is shown (vendor labels are a Core ask).
+       */
+      systemCount?: number
+      /** Nexus's own estimate; null means none was made, never zero. */
+      impact?: number | null
+      causalClaim?: boolean
+      approvalRequired?: boolean
+    }
+
+/**
+ * What a recommendation rests on, strongest first. "library" is a catalog suggestion that
+ * nothing in this workspace's data points to; it must never read as Nexus intelligence.
+ */
+export type RecommendationBasis = "goal_and_evidence" | "goal" | "evidence" | "library"
 
 export type Connected = { state: "yes" } | { state: "no"; needs: string[] } | { state: "unknown" }
 export type Installed = "yes" | "paused" | "no"
@@ -28,6 +58,7 @@ export type TopRecommendation = {
   name: string
   summary: string | null
   reasons: RecommendationReason[]
+  basis: RecommendationBasis
   /** Not in this workspace's Play catalog: shown, but readiness is unknown. */
   inCatalog: boolean
   connected: Connected
@@ -96,11 +127,25 @@ export function nextStepOf(playKey: string, connected: Connected, installed: Ins
   return { label: "Open", href: playHref(playKey) }
 }
 
+/** A Play key used as a name (outside the catalog) reads as words, never as a slug. */
+export function readableName(name: string): string {
+  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(name)) return name
+  const words = name.replace(/[-_]+/g, " ")
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function basisOf(reasons: RecommendationReason[]): RecommendationBasis {
+  const goal = reasons.some((x) => x.kind === "goal")
+  const evidence = reasons.some((x) => x.kind === "evidence")
+  return goal && evidence ? "goal_and_evidence" : goal ? "goal" : evidence ? "evidence" : "library"
+}
+
 function rank(r: TopRecommendation): number {
   const goal = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
-  if (goal.some((g) => g.movesPrimary)) return 0
-  if (goal.length) return 1
-  return 2
+  const evidence = r.reasons.some((x) => x.kind === "evidence")
+  if (goal.some((g) => g.movesPrimary)) return evidence ? 0 : 1
+  if (goal.length) return evidence ? 2 : 3
+  return 4
 }
 
 function closeness(r: TopRecommendation): number {
@@ -135,17 +180,25 @@ export function buildTopRecommendations(input: {
         statement: goal.statement,
         movesPrimary: Boolean(step.movesPrimary),
         why: typeof step.why === "string" && step.why.trim() ? step.why.trim() : null,
+        stepStatus: typeof step.status === "string" ? step.status : null,
       })
     }
   }
   for (const rec of input.evidence) {
     if (!rec?.recommended_play_key) continue
+    const strength = rec.finding?.evidence_strength
     add(rec.recommended_play_key, rec.recommended_play_key, {
       kind: "evidence",
       id: rec.id,
       title: rec.title,
       description: rec.description,
       verified: rec.outcome_verified === true,
+      strength: strength === "exact_key" ? "confirmed" : strength === "candidate" ? "candidate" : "unknown",
+      recordCount: typeof rec.finding?.record_count === "number" ? rec.finding.record_count : null,
+      systemCount: new Set((rec.sources ?? []).map((src) => src?.connector_id).filter(Boolean)).size,
+      impact: typeof rec.business_impact === "number" && Number.isFinite(rec.business_impact) ? rec.business_impact : null,
+      causalClaim: rec.causal_claim === true,
+      approvalRequired: rec.approval_required !== false,
     })
   }
 
@@ -158,9 +211,10 @@ export function buildTopRecommendations(input: {
       const playKey = item?.play.key ?? key
       return {
         playKey,
-        name: item?.play.name ?? entry.name,
+        name: item?.play.name ?? readableName(entry.name),
         summary: item?.play.objective ?? null,
         reasons: entry.reasons,
+        basis: basisOf(entry.reasons),
         inCatalog: Boolean(item),
         connected,
         installed,
@@ -219,9 +273,132 @@ export async function loadRecommendationSources(deps: {
   let goalsUnread = goalsResult.status === "rejected" ? 1 : 0
   plans.forEach((result, i) => {
     if (result.status === "fulfilled" && Array.isArray(result.value?.plan)) {
-      goals.push({ goalId: measurable[i].id, statement: result.value.statement || measurable[i].objective, plan: result.value.plan })
+      const p = result.value
+      goals.push({
+        goalId: measurable[i].id,
+        statement: p.statement || measurable[i].objective,
+        plan: p.plan,
+        measure: p.metricKey
+          ? {
+              metricKey: p.metricKey,
+              target: typeof p.target === "number" ? p.target : null,
+              period: p.period || null,
+              current: typeof p.current === "number" ? p.current : null,
+            }
+          : null,
+      })
     } else goalsUnread += 1
   })
   const evidence = evidenceResult.status === "fulfilled" && Array.isArray(evidenceResult.value?.recommendations) ? evidenceResult.value.recommendations : []
   return { goals, evidence, goalsUnread, evidenceUnavailable: evidenceResult.status === "rejected" }
+}
+
+/** What the recommendation rests on, in plain words. Library picks say they are not personal. */
+export const BASIS_LABEL: Record<RecommendationBasis, string> = {
+  goal_and_evidence: "Your goal and Nexus evidence",
+  goal: "Your goal's plan",
+  evidence: "Nexus evidence",
+  library: "Library suggestion",
+}
+
+/** How firmly Nexus matched the records, without upgrading a candidate to a finding. */
+export function evidenceLine(reason: Extract<RecommendationReason, { kind: "evidence" }>): string {
+  const count = reason.recordCount ?? null
+  const n = reason.systemCount ?? 0
+  const systems = n > 0 ? ` in ${n} connected ${n === 1 ? "system" : "systems"}` : ""
+  const records = count != null ? `${count} ${count === 1 ? "record" : "records"}` : "records"
+  if (reason.strength === "confirmed") return `Confirmed match across ${records}${systems}.`
+  if (reason.strength === "candidate") return `Possible match across ${records}${systems}. Not confirmed yet.`
+  return `Based on ${records}${systems}. Match strength not reported.`
+}
+
+/** Nexus's impact estimate, or plainly none. */
+export function impactLine(reason: Extract<RecommendationReason, { kind: "evidence" }>): string {
+  const estimate = reason.impact != null ? `Nexus estimates an impact of ${reason.impact.toLocaleString()}.` : "No impact estimate."
+  return reason.causalClaim ? estimate : `${estimate} Nexus doesn’t claim this Play will cause a change.`
+}
+
+/** How a goal's result is counted. A finished run is not the goal met. */
+export function measureLine(goal: GoalPlan): string {
+  const m = goal.measure
+  if (!m) return "Measurement not set yet. Runs are recorded, but nothing counts toward this goal until it is."
+  const target = m.target != null ? `, target ${m.target.toLocaleString()}${m.period ? ` per ${m.period}` : ""}` : ""
+  const now = m.current != null ? `. Verified now: ${m.current.toLocaleString()}` : ". No verified value yet"
+  return `Counted on ${humanizeMetricKey(m.metricKey)}${target}${now}.`
+}
+
+/** How many of the three set-up states are done, for a compact row. */
+export function readinessCount(r: TopRecommendation): number {
+  return (r.connected.state === "yes" ? 1 : 0) + (r.installed === "yes" ? 1 : 0) + (r.canAct === "yes" ? 1 : 0)
+}
+
+export type RecommendationGroup =
+  | { kind: "goal"; goal: GoalPlan; items: TopRecommendation[] }
+  | { kind: "evidence"; items: TopRecommendation[] }
+  | { kind: "library"; items: TopRecommendation[] }
+
+/**
+ * One group per goal, so a goal is described once, not on every row. A Play serving several
+ * goals sits under the goal whose main number it moves (else the first), never twice.
+ */
+export function groupRecommendations(items: TopRecommendation[], goals: GoalPlan[], library: TopRecommendation[] = []): RecommendationGroup[] {
+  const byGoal = new Map<string, TopRecommendation[]>()
+  const evidenceOnly: TopRecommendation[] = []
+  for (const r of items) {
+    const goalReasons = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
+    if (!goalReasons.length) {
+      evidenceOnly.push(r)
+      continue
+    }
+    const home = goalReasons.find((g) => g.movesPrimary) ?? goalReasons[0]
+    byGoal.set(home.goalId, [...(byGoal.get(home.goalId) ?? []), r])
+  }
+  const groups: RecommendationGroup[] = goals
+    .filter((g) => byGoal.has(g.goalId))
+    .map((goal) => ({ kind: "goal" as const, goal, items: byGoal.get(goal.goalId)! }))
+  if (evidenceOnly.length) groups.push({ kind: "evidence", items: evidenceOnly })
+  if (library.length) groups.push({ kind: "library", items: library })
+  return groups
+}
+
+/** The reason a row gives inside its goal group, without repeating the goal. */
+export function roleLine(r: TopRecommendation, goalId: string): string {
+  const goals = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
+  const here = goals.find((g) => g.goalId === goalId)
+  const others = goals.length - (here ? 1 : 0)
+  const role = here?.movesPrimary ? "Moves the main number" : "Supports this goal"
+  return others > 0 ? `${role}. Also in the plan for ${others} more ${others === 1 ? "goal" : "goals"}.` : `${role}.`
+}
+
+const LIBRARY_LIMIT = 3
+
+/**
+ * Catalog Plays this workspace could set up today that no goal or evidence points to.
+ * Shown apart and labelled as general, so they are never mistaken for personal advice.
+ */
+export function librarySuggestions(plays: PlayListItem[], recommended: TopRecommendation[], limit = LIBRARY_LIMIT): TopRecommendation[] {
+  const norm = (v: string) => v.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ")
+  const taken = new Set(recommended.flatMap((r) => [norm(r.playKey), norm(r.name)]))
+  const out: TopRecommendation[] = []
+  for (const item of plays) {
+    if (out.length >= limit) break
+    if (taken.has(norm(item.play.key)) || taken.has(norm(item.play.name)) || item.installation) continue
+    const connected = connectedOf(item)
+    if (connected.state !== "yes") continue
+    const installed = installedOf(item)
+    const canAct = canActOf(item)
+    out.push({
+      playKey: item.play.key,
+      name: item.play.name,
+      summary: item.play.objective ?? null,
+      reasons: [],
+      basis: "library",
+      inCatalog: true,
+      connected,
+      installed,
+      canAct,
+      next: nextStepOf(item.play.key, connected, installed, canAct),
+    })
+  }
+  return out
 }
