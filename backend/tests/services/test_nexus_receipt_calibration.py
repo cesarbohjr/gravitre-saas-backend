@@ -134,3 +134,38 @@ async def test_shadow_requires_a_frozen_exact_control_before_any_read(monkeypatc
     assert got["model_only"] == got["baseline"] == got["candidate"]
     lookup.assert_not_called()
     mutable.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("concrete", ["standard-policy-model", None])
+async def test_receipt_comparison_resolves_shared_policy_before_ablation(monkeypatch, concrete):
+    selector = ModelSelector(Settings(_env_file=None, domain_adaptive_learning_enabled=False))
+    selector._router = SimpleNamespace(
+        route_for_sensitivity=lambda *_: "raw-fast-model",
+        resolve_scoped_llm_tier={"standard": concrete, "reasoning": "receipt-model"}.get,
+    )
+    monkeypatch.setattr("app.services.domain_routing_policy.get_domain_profile",
+                        lambda _: {"risk_tolerance": "low", "profile_id": "conservative"})
+    from app.services.learning_strategy_keys import parse_segment_key
+
+    classification = {**TASK, "latency_target": "tier_1", "domain": {
+        "routing_active": True, "execution_type": "advisory",
+    }}
+    segment = parse_segment_key(classification)
+    rpc = Mock(return_value=SimpleNamespace(execute=lambda: SimpleNamespace(data={**evidence(), "segment_key": segment})))
+    client = Mock(return_value=SimpleNamespace(rpc=rpc))
+    monkeypatch.setattr("app.services.model_selector.get_supabase_client", client)
+    frozen = replace(cohort(), control=CapturedScopedLLMControl(ORG, SCOPE, segment, CUTOFF, ()))
+    result = await selector.review_scoped_llm_receipts(ORG, classification, SCOPE, frozen)
+    if concrete is None:
+        assert result["reason"] == "control_model_unavailable"
+        assert result["evidence_sha256"] is None and result["observations"] == 0
+        assert result["model_only"] == result["baseline"] == result["candidate"]
+        assert result["model_only"]["llm_tier"] == "fast"
+        client.assert_not_called()
+    else:
+        assert result["model_only"]["llm_model"] == result["baseline"]["llm_model"] == concrete
+        assert result["model_only"]["llm_tier"] == result["baseline"]["llm_tier"] == "standard"
+        assert result["candidate"]["llm_model"] == "receipt-model"
+        assert result["reason"] == "qualified_shadow_preference"
+        rpc.assert_called_once()

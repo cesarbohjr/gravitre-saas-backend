@@ -189,6 +189,14 @@ class ModelSelector:
         ):
             return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
                     "reason": "ineligible_shadow_request", "observations": 0, "evidence_sha256": None}
+        # Both controls must share a concrete, policy-authorized starting
+        # model before the current-Nexus strategy or receipt arm is applied.
+        if model_only["llm_tier"] != original["llm_tier"]:
+            concrete = self._router.resolve_scoped_llm_tier(model_only["llm_tier"])
+            if not concrete:
+                return {"model_only": original, "baseline": original, "candidate": original,
+                        "reason": "control_model_unavailable", "observations": 0, "evidence_sha256": None}
+            model_only = {**model_only, "llm_model": concrete}
         segment = parse_segment_key(classification)
         control = cohort.control
         # Shadow evaluation never falls through to the active decision path.
@@ -198,14 +206,8 @@ class ModelSelector:
         ):
             return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
                     "reason": "ineligible_control_snapshot", "observations": 0, "evidence_sha256": None}
-        original["segment_key"] = segment
-        baseline = apply_model_selection_policy(original, classification)
-        if baseline["llm_tier"] != original["llm_tier"]:
-            concrete = self._router.resolve_scoped_llm_tier(baseline["llm_tier"])
-            if not concrete:
-                return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
-                        "reason": "control_model_unavailable", "observations": 0, "evidence_sha256": None}
-            baseline = {**baseline, "llm_model": concrete}
+        original = {**original, "segment_key": segment}
+        baseline = {**model_only, "segment_key": segment}
         choice = choose_scoped_llm(control.as_rows(), f"llm:{baseline['llm_tier']}")
         baseline = self._apply_scoped_choice(baseline, original, classification, choice)
         default = f"llm:{baseline['llm_tier']}"
