@@ -10,6 +10,8 @@
   --gv-hover: #f7f7f4;
   --gv-ghost-hover: #e2e2dc;
   --gv-brand: #087a51;
+  /* Green used as text. Light: the brand itself. Dark: the kit's brighter green (WCAG 1.4.3). */
+  --gv-brand-text: var(--gv-brand);
   --gv-brand-strong: #0a6b47;
   --gv-accent: #19c37d;
   --gv-mint: #ddf3e8;
@@ -33,7 +35,9 @@
   min-height: 100%;
 }
 .dark .gv-home {
-  --gv-brand: #0b8a5c;
+  /* Fills carry white text: #087a51 is 5.37:1 under white; #0b8a5c was 4.37:1. */
+  --gv-brand: #087a51;
+  --gv-brand-text: var(--gv-brand-strong);
   --gv-canvas: #0f100f;
   --gv-card: #171917;
   --gv-border: #2a2c29;
@@ -57,7 +61,7 @@
   --gv-paper-border: #2a2c29;
 }
 .gv-home *, .gv-home *::before, .gv-home *::after { box-sizing: border-box; }
-.gv-home a { color: var(--gv-brand); }
+.gv-home a { color: var(--gv-brand-text, var(--gv-brand)); }
 .gv-home a:hover { color: var(--gv-brand-strong); }
 .gv-home .gv-mono { font-family: var(--font-mono), ui-monospace, monospace; }
 .gv-home .gv-wrap { max-width: 1360px; margin: 0 auto; padding: 0 32px 64px; }

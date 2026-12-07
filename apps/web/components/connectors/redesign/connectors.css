@@ -15,7 +15,7 @@
 .gv-ws .cn-lede { margin: 0; font-size: 15px; line-height: 1.6; color: var(--gv-muted); max-width: 640px; }
 .gv-ws .cn-row-flex { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .gv-ws .cn-spacer { flex: 1 1 auto; }
-.gv-ws .cn-btn-text { background: transparent; color: var(--gv-brand); padding: 0 8px; border: 0; font: inherit; font-weight: 600; font-size: 14px; min-height: 44px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; white-space: nowrap; }
+.gv-ws .cn-btn-text { background: transparent; color: var(--gv-brand-text, var(--gv-brand)); padding: 0 8px; border: 0; font: inherit; font-weight: 600; font-size: 14px; min-height: 44px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; white-space: nowrap; }
 .gv-ws .cn-btn-text:hover { background: var(--gv-mint); color: var(--gv-brand-strong); }
 .gv-ws .cn-btn-text.sm { min-height: 36px; font-size: 13px; }
 .gv-ws .gv-btn.green { background: var(--gv-brand); color: #ffffff; }
@@ -120,7 +120,7 @@ button.cn-tile { cursor: pointer; }
 .gv-ws .cn-side { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .gv-ws .cn-cardhead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--gv-subtle); background: var(--gv-soft); border-radius: 16px 16px 0 0; }
 .gv-ws .cn-pad { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
-.gv-ws .cn-ico { width: 38px; height: 38px; border-radius: 11px; background: var(--gv-brand-surface); color: var(--gv-brand); display: grid; place-items: center; flex: 0 0 auto; }
+.gv-ws .cn-ico { width: 38px; height: 38px; border-radius: 11px; background: var(--gv-brand-surface); color: var(--gv-brand-text, var(--gv-brand)); display: grid; place-items: center; flex: 0 0 auto; }
 .gv-ws .cn-ico.sm { width: 30px; height: 30px; border-radius: 9px; }
 .gv-ws .cn-ico.mute { background: var(--gv-subtle); color: var(--gv-muted); }
 .gv-ws .cn-ico.warn { background: var(--gv-amber-bg); color: var(--gv-amber-text); }
@@ -173,7 +173,7 @@ button.cn-tile { cursor: pointer; }
 .gv-ws .cn-ready .r { margin-left: auto; color: var(--gv-muted); font-size: 13px; }
 .gv-ws .cn-ready .r.bad { color: #a3333d; }
 .gv-ws .cn-check { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto; }
-.gv-ws .cn-check.ok { background: var(--gv-brand-surface); color: var(--gv-brand); }
+.gv-ws .cn-check.ok { background: var(--gv-brand-surface); color: var(--gv-brand-text, var(--gv-brand)); }
 .gv-ws .cn-check.bad { background: #f8e4e6; color: #a3333d; }
 .gv-ws .cn-check.wait { background: var(--gv-subtle); color: var(--gv-muted); }
 .gv-ws .cn-uses { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

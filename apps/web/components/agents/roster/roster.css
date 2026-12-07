@@ -31,7 +31,7 @@
 .gv-ws .rs-view.on small { color: inherit; opacity: 0.85; }
 .gv-ws .rs-view:focus-visible { outline: 3px solid rgba(25, 195, 125, 0.4); outline-offset: 2px; }
 .gv-ws .rs-actions { display: flex; gap: 10px; align-items: center; margin-left: auto; flex-wrap: wrap; }
-.gv-ws .rs-ask { font-size: 14px; color: var(--gv-brand); }
+.gv-ws .rs-ask { font-size: 14px; color: var(--gv-brand-text, var(--gv-brand)); }
 
 /* Team: hero */
 .gv-ws .rs-hero { display: flex; flex-wrap: wrap; gap: 20px; align-items: stretch; }
@@ -267,7 +267,7 @@
 .gv-ws .wm-grow:hover, .gv-ws .wm-grow:focus-visible { background: var(--gv-canvas); opacity: 1; }
 .gv-ws .wm-grow .t1 { display: block; font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gv-ws .wm-need { font-size: 10.5px; color: var(--gv-muted); white-space: nowrap; flex: 0 0 auto; }
-.gv-ws .wm-group-more { font-size: 12px; font-weight: 600; color: var(--gv-brand); text-decoration: none; margin-top: auto; padding: 4px 6px 0; }
+.gv-ws .wm-group-more { font-size: 12px; font-weight: 600; color: var(--gv-brand-text, var(--gv-brand)); text-decoration: none; margin-top: auto; padding: 4px 6px 0; }
 .gv-ws .wm-none .chips button { font: inherit; font-size: 11px; color: var(--gv-text-2); background: var(--gv-canvas); border: 0; border-radius: 6px; padding: 3px 7px; cursor: pointer; }
 .gv-ws .wm-none .chips button:hover { color: var(--gv-text); }
 .gv-ws .wm-bar4 { width: 4px; height: 16px; border-radius: 2px; flex: 0 0 auto; background: var(--gv-border-strong); }
@@ -283,7 +283,7 @@
 .gv-ws .wm-none { flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: 14px; gap: 6px; border-style: dashed; border-width: 1.5px; border-color: var(--gv-border-strong); }
 .gv-ws .wm-none .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .gv-ws .wm-none .chips span { font-size: 11px; color: var(--gv-text-2); background: var(--gv-canvas); border-radius: 6px; padding: 3px 7px; }
-.gv-ws .wm-none .cta, .gv-ws .wm-noapp a { font-size: 12px; font-weight: 600; color: var(--gv-brand); margin-top: auto; text-decoration: none; }
+.gv-ws .wm-none .cta, .gv-ws .wm-noapp a { font-size: 12px; font-weight: 600; color: var(--gv-brand-text, var(--gv-brand)); margin-top: auto; text-decoration: none; }
 .gv-ws .wm-sug { flex-direction: column; align-items: flex-start; justify-content: center; padding: 14px; gap: 4px; background: #141513; border-color: #141513; color: #ffffff; }
 .dark .gv-ws .wm-sug { background: #050605; border-color: var(--gv-border); }
 .gv-ws .wm-sug:hover { color: #ffffff; }

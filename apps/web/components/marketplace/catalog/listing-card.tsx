@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import type { CSSProperties, ReactNode } from "react"
 import Link from "next/link"
 import type { MarketplaceAssetSummary } from "@/types/api"
 import { formatAssetPrice, isFreeAsset } from "@/components/marketplace/marketplace-asset-commerce"
@@ -93,7 +93,7 @@ function DepartmentChip({ department }: { department: string | null | undefined 
   if (!department) return null
   const dept = identityDepartmentFor(department)
   return (
-    <span className="mp-chip dept" style={{ color: dept.color }}>
+    <span className="mp-chip dept" style={{ "--mp-dept": dept.color } as CSSProperties}>
       {dept.label}
     </span>
   )

@@ -372,7 +372,7 @@ export function AiNativeView({
             </h2>
           ) : (
             <h2 style={{ margin: 0, fontSize: 44, lineHeight: 1.1, fontWeight: 600, letterSpacing: "-0.025em" }}>
-              <span style={{ color: "var(--gv-brand)" }}>All clear.</span>
+              <span style={{ color: "var(--gv-brand-text, var(--gv-brand))" }}>All clear.</span>
             </h2>
           )}
           {data.decisionsLoaded ? (
@@ -428,7 +428,7 @@ export function AiNativeView({
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 14 }}>
           {suggestions.map((s) => (
             <button key={s} className="gv-chip" type="button" onClick={() => ask(s)}>
-              <span style={{ color: "var(--gv-brand)" }}>↳</span>
+              <span style={{ color: "var(--gv-brand-text, var(--gv-brand))" }}>↳</span>
               {s}
             </button>
           ))}
@@ -487,7 +487,7 @@ export function AiNativeView({
         <div className="gv-card gv-rise" style={{ padding: 24, animationDelay: "320ms" }} data-dashboard-agents="">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
             <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Agents, live</h3>
-            <button type="button" onClick={onOpenReports} style={{ font: "inherit", fontSize: 14, fontWeight: 500, color: "var(--gv-brand)", background: "none", border: 0, cursor: "pointer", padding: 0 }}>
+            <button type="button" onClick={onOpenReports} style={{ font: "inherit", fontSize: 14, fontWeight: 500, color: "var(--gv-brand-text, var(--gv-brand))", background: "none", border: 0, cursor: "pointer", padding: 0 }}>
               Monitor →
             </button>
           </div>
