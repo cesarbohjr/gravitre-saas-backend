@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "./overlays/toast"
+import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalReceipt } from "@/lib/approvals/approval-receipt"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useAuth } from "@/lib/auth-context"
 import { useOrgAdmin } from "@/lib/use-org-admin"
@@ -31,7 +32,6 @@ import { TrustSafetyDialog, TrustSafetyField } from "./overlays/dialog"
 import { useApprovalRuleSaver, type PolicyState } from "./trust-safety-policies"
 import { Hero, Icon, Pill, Segmented, Switch, TONE } from "./ts-ui"
 
-const ALREADY_DONE = /already started|already resolved|not pending approval|already approved|no longer pending/i
 
 const RISK: Record<RiskLevel, { label: string; tone: (typeof TONE)[keyof typeof TONE] }> = {
   high: { label: "High risk", tone: TONE.bad },
@@ -223,21 +223,19 @@ export function TrustSafetyApprovals({
     if (busyId) return
     setBusyId(a.id)
     try {
-      const result = (await approvalsApi.approve(a.id)) as unknown as Record<string, unknown> | null
+      const receipt = approvalReceipt(await approvalsApi.approve(a.id))
       await refresh()
-      if (result && result.success === false) {
-        toast.error(String(result.message ?? "The approved action did not run."))
+      if (!receipt.ok) {
+        toast.error(receipt.message)
         return
       }
       toast.dismiss(`approval-${a.id}`)
-      toast.success("Approved", {
-        description: String(result?.status ?? "") === "pending_approval" ? "Recorded. Another approver is still needed." : "The paused work is continuing.",
-      })
+      toast.success("Approved", { description: receipt.description })
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not approve"
-      if (ALREADY_DONE.test(message)) {
+      if (ALREADY_DECIDED.test(message)) {
         await refresh()
-        toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
+        toast.message(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
       } else toast.error(message)
     } finally {
       setBusyId(null)
@@ -260,10 +258,10 @@ export function TrustSafetyApprovals({
       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not reject"
-      if (ALREADY_DONE.test(message)) {
+      if (ALREADY_DECIDED.test(message)) {
         await refresh()
         setRejectTarget(null)
-        toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
+        toast.message(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
       } else toast.error(message)
     } finally {
       setBusyId(null)

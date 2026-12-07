@@ -29,10 +29,13 @@ vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: true, loa
 vi.mock("@/components/gravitre/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }))
 vi.mock("@/components/gravitre/ai-workspace-provider", () => ({ usePublishGravitreAISelection: vi.fn() }))
 vi.mock("@/components/intelligence/ask-gravitre-summon-button", () => ({ AskGravitreSummonButton: () => null }))
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+const toastSpy = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), message: vi.fn() }))
+vi.mock("sonner", () => ({ toast: toastSpy }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 beforeEach(() => {
+  toastSpy.success.mockClear()
+  toastSpy.message.mockClear()
   state.approve.mockClear()
   state.reject.mockClear()
   state.push.mockClear()
@@ -87,5 +90,40 @@ it("A approves the selected request and R asks for a reason before rejecting", a
     })
     await act(async () => confirm.click())
     expect(state.reject).toHaveBeenCalledWith(expect.any(String), { comment: "Use the Q3 segment instead" })
+  } finally { act(() => root.unmount()); host.remove() }
+})
+
+async function approveSelected(result: unknown) {
+  state.approve.mockImplementationOnce(async () => result as never)
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<ApprovalsPage />))
+    await act(async () => press("a"))
+  } finally { act(() => root.unmount()); host.remove() }
+}
+
+it("describes an approval only by the status Core reported", async () => {
+  await approveSelected({ status: "running" })
+  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted. The run is continuing." }))
+  await approveSelected({ status: "pending_approval" })
+  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Recorded. Another approver is still needed." }))
+  await approveSelected({ status: "failed" })
+  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted. Run status: failed." }))
+  // Nothing reported: no claim that work is continuing.
+  await approveSelected({})
+  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted." }))
+})
+
+it("does not present someone else's earlier decision as this user's success", async () => {
+  state.approve.mockImplementationOnce(async () => {
+    throw new Error("Approval already being decided")
+  })
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<ApprovalsPage />))
+    await act(async () => press("a"))
+    expect(toastSpy.success).not.toHaveBeenCalled()
+    expect(toastSpy.message).toHaveBeenCalledWith("Someone already decided this", expect.objectContaining({ description: expect.stringContaining("not applied") }))
+    expect(state.mutate).toHaveBeenCalled()
   } finally { act(() => root.unmount()); host.remove() }
 })

@@ -5,6 +5,7 @@ import Link from "next/link"
 import useSWR, { useSWRConfig } from "swr"
 import { useRouter, useSearchParams } from "next/navigation"
 import { toast } from "@/components/agents/overlays/toast"
+import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalReceipt } from "@/lib/approvals/approval-receipt"
 import { AlertTriangle, Check, Clock, Lock, MoreHorizontal, PenLine, RefreshCw, Search, ShieldCheck, UserRoundPlus } from "lucide-react"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { WsPage } from "@/components/workspace/ws-page"
@@ -91,7 +92,6 @@ function appName(slug: string | null): string {
   return resolveProvider(slug)?.name ?? titleCase(slug)
 }
 
-const ALREADY_DONE = /already started|already resolved|not pending approval|already approved|no longer pending/i
 
 export default function ApprovalsPage() {
   return (
@@ -266,33 +266,27 @@ function DecisionQueue() {
     const following = nextAfter(a.id)
     setBusyId(a.id)
     try {
-      const result = (await approvalsApi.approve(a.id)) as unknown as Record<string, unknown> | null
-      if (result && result.success === false) {
-        toast.error(String(result.message ?? "The approved action did not run."))
+      const receipt = approvalReceipt(await approvalsApi.approve(a.id))
+      if (!receipt.ok) {
+        toast.error(receipt.message)
         await refresh()
         return
       }
       await refresh()
       setSelectedId(following)
-      const runStatus = String(result?.status ?? "")
       const runId = a.context.runId
       toast.success("Approved", {
-        description:
-          runStatus === "pending_approval"
-            ? "Recorded. Another approver is still needed."
-            : typeof result?.message === "string" && result.message
-              ? result.message
-              : "The paused work is continuing.",
+        description: receipt.description,
         action: runId
           ? { label: "View run", onClick: () => router.push(`/runs/${runId}`) }
           : undefined,
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not approve"
-      if (ALREADY_DONE.test(message)) {
+      if (ALREADY_DECIDED.test(message)) {
         await refresh()
         setSelectedId(following)
-        toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
+        toast.message(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
         return
       }
       toast.error(message)
@@ -377,11 +371,11 @@ function DecisionQueue() {
       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not reject"
-      if (ALREADY_DONE.test(message)) {
+      if (ALREADY_DECIDED.test(message)) {
         await refresh()
         setRejectTarget(null)
         setSelectedId(following)
-        toast.success("Already decided", { description: "This request is no longer waiting in the queue." })
+        toast.message(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
         return
       }
       toast.error(message)
