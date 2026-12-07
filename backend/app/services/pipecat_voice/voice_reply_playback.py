@@ -312,8 +312,10 @@ class ReplyPlayback:
                 self.client_received_ms is not None
             ) else ceiling
             played = min(played, limit)
-            # Reports can arrive late or out of order: played only grows.
-            self.client_played_ms = max(self.client_played_ms or 0.0, played)
+            # Periodic progress can arrive out of order. The final local cut
+            # is the boundary used for transcript recovery, not an earlier
+            # periodic high-water mark. Once set it cannot be extended.
+            self.client_played_ms = played if interrupted else max(self.client_played_ms or 0.0, played)
         self.client_reports += 1
         if interrupted:
             self.client_interrupted = True

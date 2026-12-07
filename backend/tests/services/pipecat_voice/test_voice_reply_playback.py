@@ -418,3 +418,23 @@ async def test_interruption_cut_stays_fixed_even_if_later_progress_arrives():
     tracker.note_assistant_text("Here is the next answer.", ANSWER)
     tracker.note_audio_frame(_audio_ms(300))
     assert tracker.note_client_report({"reply_id": 2, "played_ms": 100})
+
+
+@pytest.mark.parametrize("cut_ms, expected", [(0, ""), (200, "one")])
+def test_final_cut_is_authoritative_over_earlier_periodic_progress(cut_ms, expected):
+    reply = ReplyPlayback(reply_id=1)
+    reply.add_text("one two three", ANSWER)
+    for word in ("one", "two", "three"):
+        reply.note_spoken_word(word, 0.0)
+        reply.note_audio(int(RATE * 0.2) * 2, RATE)
+
+    assert reply.apply_client_report({"played_ms": 420, "received_ms": 600})
+    assert reply.apply_client_report({"played_ms": 400})
+    assert reply.client_played_ms == 420
+    assert reply.apply_client_report({"played_ms": cut_ms, "received_ms": 600, "interrupted": True})
+    assert reply.client_played_ms == cut_ms
+    assert not reply.apply_client_report({"played_ms": 580})
+    assert not reply.apply_client_report({"played_ms": 580, "interrupted": True})
+    offset, method = reply.char_offset_for_played_ms(reply.client_played_ms)
+    assert method == "word_timings"
+    assert reply.answer_text_upto(offset) == expected
