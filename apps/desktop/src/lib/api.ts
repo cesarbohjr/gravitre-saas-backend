@@ -214,8 +214,12 @@ export function createApi(store: SessionStore) {
         }
         if (!res.ok) throw new ApiError(await detailOf(res, "Couldn't reach Gravitre"), res.status)
         const body = (await res.json()) as { access_token: string; refresh_token: string; expires_at?: number }
+        // Only the tokens change. Start from the session as it is now, so a workspace
+        // switch made while this refresh was in flight is not undone.
+        const latest = store.get()
+        if (!latest) throw new SignedOutError("Signed out", 401)
         const next: DesktopSession = {
-          ...session,
+          ...latest,
           accessToken: body.access_token,
           refreshToken: body.refresh_token,
           expiresAt: typeof body.expires_at === "number" ? body.expires_at : null,
@@ -239,7 +243,8 @@ export function createApi(store: SessionStore) {
   const send = (session: DesktopSession, path: string, init: RequestInit) => {
     const headers = new Headers(init.headers)
     headers.set("Authorization", `Bearer ${session.accessToken}`)
-    headers.set("x-org-id", session.orgId)
+    // A caller may pin the workspace a decision was made in; otherwise the current one.
+    if (!headers.has("x-org-id")) headers.set("x-org-id", session.orgId)
     headers.set("x-environment", session.environment || "production")
     if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) {
       headers.set("content-type", "application/json")
@@ -385,8 +390,13 @@ export function createApi(store: SessionStore) {
       return normalizeApprovals(await json<unknown>("/api/approvals?status=history", {}, "Couldn't load past decisions"))
     },
 
-    async approve(id: string): Promise<Record<string, unknown>> {
-      return post(`/api/approvals/${encodeURIComponent(id)}/approve`, {}, "Couldn't approve")
+    /** `orgId` pins the workspace the person approved in, even if they switched since. */
+    async approve(id: string, orgId?: string): Promise<Record<string, unknown>> {
+      return json<Record<string, unknown>>(
+        `/api/approvals/${encodeURIComponent(id)}/approve`,
+        { method: "POST", body: "{}", headers: orgId ? { "x-org-id": orgId } : undefined },
+        "Couldn't approve",
+      )
     },
 
     async reject(id: string, comment: string): Promise<void> {

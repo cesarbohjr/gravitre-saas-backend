@@ -3,6 +3,7 @@ import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
+import { approvalFailure, approvalReceipt } from "./lib/receipt"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
 
 export type View = "home" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
@@ -187,9 +188,18 @@ export function StoreProvider({
     [],
   )
 
+  /**
+   * True while the workspace a request was sent for is still the current one. A response
+   * that arrives after a switch belongs to the old workspace and is dropped, so it can
+   * neither show in the new workspace nor seed its notification baseline.
+   */
+  const stillIn = useCallback((orgId: string) => sessionRef.current.orgId === orgId, [])
+
   const loadApprovals = useCallback(async () => {
+    const org = sessionRef.current.orgId
     try {
       const rows = await api.approvals()
+      if (!stillIn(org)) return
       setApprovals({ data: rows, at: Date.now(), error: null })
       const ids = new Set(rows.map((a) => a.id))
       const seen = seenApprovals.current
@@ -203,17 +213,20 @@ export function StoreProvider({
       }
       seenApprovals.current = ids
     } catch (err) {
-      if (!handleError(err)) setApprovals((f) => ({ ...f, error: message(err, "Couldn't load approvals") }))
+      if (stillIn(org) && !handleError(err)) setApprovals((f) => ({ ...f, error: message(err, "Couldn't load approvals") }))
     }
+    if (!stillIn(org)) return
     api
       .approvalHistory()
-      .then((rows) => setHistory({ data: rows, at: Date.now(), error: null }))
-      .catch((err) => !handleError(err) && setHistory((f) => ({ ...f, error: message(err, "Couldn't load past decisions") })))
-  }, [api, handleError, notify])
+      .then((rows) => stillIn(org) && setHistory({ data: rows, at: Date.now(), error: null }))
+      .catch((err) => stillIn(org) && !handleError(err) && setHistory((f) => ({ ...f, error: message(err, "Couldn't load past decisions") })))
+  }, [api, handleError, notify, stillIn])
 
   const loadAssignments = useCallback(async () => {
+    const org = sessionRef.current.orgId
     try {
       const rows = (await api.jobs()).map(toAssignment)
+      if (!stillIn(org)) return
       setAssignments({ data: rows, at: Date.now(), error: null })
       const seen = seenJobs.current
       if (seen) {
@@ -235,25 +248,29 @@ export function StoreProvider({
       }
       seenJobs.current = new Map(rows.map((a) => [a.id, a.status]))
     } catch (err) {
-      if (!handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
+      if (stillIn(org) && !handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
     }
-  }, [api, handleError, notify])
+  }, [api, handleError, notify, stillIn])
 
   const loadActivity = useCallback(async () => {
+    const org = sessionRef.current.orgId
     try {
-      setActivity({ data: await api.activity(50), at: Date.now(), error: null })
+      const rows = await api.activity(50)
+      if (stillIn(org)) setActivity({ data: rows, at: Date.now(), error: null })
     } catch (err) {
-      if (!handleError(err)) setActivity((f) => ({ ...f, error: message(err, "Couldn't load activity") }))
+      if (stillIn(org) && !handleError(err)) setActivity((f) => ({ ...f, error: message(err, "Couldn't load activity") }))
     }
-  }, [api, handleError])
+  }, [api, handleError, stillIn])
 
   const loadTotals = useCallback(async () => {
+    const org = sessionRef.current.orgId
     try {
-      setTotals({ data: await api.weekTotals(), at: Date.now(), error: null })
+      const data = await api.weekTotals()
+      if (stillIn(org)) setTotals({ data, at: Date.now(), error: null })
     } catch (err) {
-      if (!handleError(err)) setTotals((f) => ({ ...f, error: message(err, "Couldn't load results") }))
+      if (stillIn(org) && !handleError(err)) setTotals((f) => ({ ...f, error: message(err, "Couldn't load results") }))
     }
-  }, [api, handleError])
+  }, [api, handleError, stillIn])
 
   const refresh = useCallback(
     async (which: "approvals" | "assignments" | "activity" | "all" = "all") => {
@@ -344,16 +361,21 @@ export function StoreProvider({
         release()
         setToasts((t) => t.filter((x) => x.id !== id))
       }
-      setToasts((t) => [...t.slice(-2), { id, text: `Approved: ${a.title}`, tone: "ok", undo: { until: Date.now() + 4000, cancel } }])
+      // Pinned now: the decision belongs to the workspace it was made in, even if the person switches during the undo window.
+      const org = sessionRef.current.orgId
+      // Nothing has been sent yet, so this must not say "Approved". The result toast reports what Core did.
+      setToasts((t) => [...t.slice(-2), { id, text: `Approving: ${a.title}`, tone: "ok", undo: { until: Date.now() + 4000, cancel } }])
       const timer = window.setTimeout(async () => {
         setToasts((t) => t.filter((x) => x.id !== id))
         if (cancelled) return
         try {
-          const result = await api.approve(a.id)
-          if (result && result.success === false) toast(String(result.message ?? "Approved, but the action didn't run."), "error")
-          else if (String(result?.status ?? "") === "pending_approval") toast("Recorded. Another approver is still needed.")
+          const receipt = approvalReceipt(a.title, await api.approve(a.id, org))
+          toast(receipt.text, receipt.tone)
         } catch (err) {
-          if (!(err instanceof SignedOutError)) toast(message(err, "That approval didn't go through"), "error")
+          if (!(err instanceof SignedOutError)) {
+            const receipt = approvalFailure(err)
+            toast(receipt.text, receipt.tone)
+          }
         } finally {
           await loadApprovals()
           release()
@@ -382,6 +404,8 @@ export function StoreProvider({
   const switchWorkspace = useCallback(
     (orgId: string) => {
       const next = { ...sessionRef.current, orgId }
+      // Update the ref before React re-renders, so responses already in flight are recognised as stale.
+      sessionRef.current = next
       saveSession(next)
       onSession(next)
       setNav({ view: "home" })
