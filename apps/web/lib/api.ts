@@ -2881,6 +2881,10 @@ export type ObjectiveContract = {
   baseline?: { value: number | null; status: string | null; reason: string | null; range: string; verifiedResultCount: number }
   gap?: number | null
   alternatives?: ObjectiveMetricCandidate[]
+  /** The objective's main metric plus the supporting metrics Core will also watch. */
+  successMetrics?: string[]
+  /** Who or what the objective is about (geography, size, segment), as Core parsed it. */
+  constraints?: Record<string, unknown>
 }
 
 export type ObjectiveConstraint = { kind: string; message: string; play?: string }
@@ -2897,11 +2901,48 @@ export type ObjectivePlanStep = {
   measurement?: Array<{ recipe: string; sourceSystem: string | null; afterHours: number | null; windowDays: number | null }>
 }
 
+/** One provider Core considered for a capability, with its state in this workspace. */
+export type ObjectiveProviderOption = {
+  vendor: string
+  label?: string | null
+  state: "executable" | "not_connected" | "plan_limit" | "auth_expired" | "permission_denied" | "rate_limited" | "unhealthy" | string
+  connected?: boolean
+  executable?: boolean
+  reason?: string | null
+}
+
+/** A Play Core found for this objective (`discover_resources`), ranked and explained. */
+export type ObjectiveResource = {
+  playKey: string
+  name: string
+  /** What the Play does, in Core's words. */
+  objective: string | null
+  packId: string | null
+  department: string | null
+  kpiKeys: string[]
+  movesPrimary: boolean
+  status: "ready" | "degraded" | "blocked" | string
+  capabilities: Array<{
+    capability: string
+    status: string
+    vendor: string | null
+    providers?: ObjectiveProviderOption[]
+    improvements?: string[]
+  }>
+  connectorGroups?: Array<{ anyOf: string[]; connected: string | null }>
+  approvals?: Array<{ capability: string; approval: string }>
+  measurement?: ObjectivePlanStep["measurement"]
+  /** Null when the Play is not installed in this workspace: execute would report `needs_setup`. */
+  installation: null | { id?: string; operatingMode?: string | null; [key: string]: unknown }
+}
+
 export type ObjectiveBrief = {
   contract: ObjectiveContract
+  resources?: ObjectiveResource[]
   context?: {
     connected: string[]
     unavailableProviders: Array<{ vendor: string; action: string; state: string }>
+    webResearch?: boolean
   }
   feasibility: null | {
     verdict: "achievable_plan" | "partial" | "blocked" | string
@@ -2915,7 +2956,21 @@ export type ObjectiveBrief = {
   plan: null | {
     steps: ObjectivePlanStep[]
     unlocks: Array<{ playKey: string; name: string }>
-    capabilityLedger?: Record<string, { status: string | null; selected: string | null; connectOptions: string[] }>
+    capabilityLedger?: Record<
+      string,
+      {
+        status: string | null
+        selected: string | null
+        connectOptions: string[]
+        improvements?: string[]
+        refused?: Array<{ vendor: string; state: string } | string>
+        states?: Record<string, string>
+      }
+    >
+    /** How often results are measured and the plan re-checked. */
+    cadence?: { measure: string | null; replanEveryDays: number | null }
+    /** True when any write to the customer's systems waits for approval. */
+    requiresApproval?: boolean
   }
   summary: string
 }

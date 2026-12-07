@@ -132,10 +132,35 @@ export const CANONICAL_BUSINESS_METRICS: StaticBusinessMetric[] = [
 
 export const CANONICAL_BUSINESS_METRIC_KEYS = new Set(CANONICAL_BUSINESS_METRICS.map((d) => d.metricKey))
 
+/** Abbreviations that read wrong in sentence case ("Sla compliance", "Mttr"). */
+const METRIC_ACRONYMS = new Set(["sla", "slas", "mtta", "mttr", "mttd", "csat", "nps", "arr", "mrr", "roi", "roas", "seo", "crm", "cac", "ltv", "kpi", "aov", "ctr", "cpc", "cpl", "fcr", "it", "msp", "sql", "mql"])
+
 export function humanizeMetricKey(key: string): string {
-  const words = key.replace(/[_.-]+/g, " ").trim()
+  const canonical = CANONICAL_BUSINESS_METRICS.find((m) => m.metricKey === key)
+  if (canonical) return canonical.label
+  const words = key
+    .replace(/[_.-]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (METRIC_ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w))
+    .join(" ")
   if (!words) return "Business metric"
   return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * Core reasons sometimes name fields by key ("Needs verified tickets_resolved_within_sla").
+ * Rewrite only snake_case tokens into words; the sentence itself is Core's.
+ */
+export function readableReason(text: string | null | undefined): string {
+  if (!text) return ""
+  return text.replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (token) =>
+    token
+      .split("_")
+      .map((w) => (METRIC_ACRONYMS.has(w) ? w.toUpperCase() : w))
+      .join(" "),
+  )
 }
 
 /** The business endpoints accept 7d | 30d | 90d; shorter dashboard ranges are served as 7 days. */
@@ -228,20 +253,20 @@ export function describeBusinessValue(
   if (metric.status === "no_verified_evidence") {
     return {
       value: "Not yet verified",
-      hint: metric.reason?.trim() || "No result has been confirmed in the source system yet.",
+      hint: readableReason(metric.reason?.trim()) || "No result has been confirmed in the source system yet.",
       state: "not_verified",
     }
   }
   if (metric.status === "not_defined") {
     return {
       value: "Unknown",
-      hint: metric.reason?.trim() || "This metric is not set up for your workspace yet.",
+      hint: readableReason(metric.reason?.trim()) || "This metric is not set up for your workspace yet.",
       state: "unknown",
     }
   }
   return {
     value: "Unknown",
-    hint: metric.reason?.trim() || "Not enough verified data to calculate this yet.",
+    hint: readableReason(metric.reason?.trim()) || "Not enough verified data to calculate this yet.",
     state: "unknown",
   }
 }

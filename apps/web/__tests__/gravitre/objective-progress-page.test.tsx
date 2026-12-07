@@ -103,7 +103,7 @@ describe("objective progress page", () => {
     await render()
     const text = container.textContent ?? ""
     expect(text).toContain("Proposed steps. Nothing here has run until it appears in Activity.")
-    expect(text).toContain("Ready to run · Moves the main number")
+    expect(text).toContain("Connections ready · Moves the main number")
     expect(text).toContain("Blocked until set up · Supporting")
   })
 

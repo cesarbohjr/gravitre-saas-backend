@@ -21,7 +21,7 @@ import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, human
 const PERIOD_WINDOW: Record<string, string> = { week: "last 7 days", month: "last 30 days", quarter: "last 90 days", year: "last 365 days" }
 
 const STEP_READINESS: Record<string, string> = {
-  ready: "Ready to run",
+  ready: "Connections ready",
   degraded: "Can run with limits",
   blocked: "Blocked until set up",
 }

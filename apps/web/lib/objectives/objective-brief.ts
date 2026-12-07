@@ -4,7 +4,7 @@
  * inferred as approved, run or achieved on the client.
  */
 import type { ObjectiveBrief, ObjectiveExecutionStep, ObjectivePlanStep } from "@/lib/api"
-import { formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
+import { formatBusinessValue, humanizeMetricKey, readableReason } from "@/lib/dashboard/business-kpis"
 
 export const OBJECTIVE_PERIOD_WINDOW: Record<string, string> = {
   week: "last 7 days",
@@ -14,7 +14,7 @@ export const OBJECTIVE_PERIOD_WINDOW: Record<string, string> = {
 }
 
 export const STEP_READINESS: Record<string, string> = {
-  ready: "Ready to run",
+  ready: "Connections ready",
   degraded: "Can run with limits",
   blocked: "Blocked until set up",
 }
@@ -78,7 +78,7 @@ export function objectiveFacts(brief: ObjectiveBrief): ObjectiveFacts | null {
     baseline: baseline ?? "Unknown",
     baselineNote:
       baseline === null
-        ? c.baseline?.reason || "No verified results yet, so the starting point is unknown."
+        ? readableReason(c.baseline?.reason) || "No verified results yet, so the starting point is unknown."
         : `${c.baseline?.verifiedResultCount ?? 0} verified results`,
     target: fmt(c.target?.value, c.unit) ?? "Not set",
     gap: fmt(c.gap, c.unit) ?? "Unknown",

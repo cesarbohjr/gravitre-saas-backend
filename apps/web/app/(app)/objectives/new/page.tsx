@@ -12,6 +12,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { TYPE } from "@/lib/design-system"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { objectivesApi, type ObjectiveBrief, type ObjectiveRequest } from "@/lib/api"
+import { ObjectiveClarify } from "@/components/objectives/objective-clarify"
+import { ObjectiveEvidence, ObjectiveRunPreview, ObjectiveSolution } from "@/components/objectives/objective-solution"
 import {
   approvalSummary,
   objectiveFacts,
@@ -225,13 +227,7 @@ export default function NewObjectivePage() {
           {brief ? (
             <div className="space-y-6" data-testid="objective-brief">
               {brief.contract.status === "needs_metric" ? (
-                <section aria-labelledby="objective-question" className="space-y-3 rounded-md border border-warning/30 bg-warning/10 p-4">
-                  <h2 id="objective-question" className="text-sm font-semibold">
-                    Which number should move?
-                  </h2>
-                  <p className={TYPE.body}>{brief.contract.question}</p>
-                  <p className={TYPE.meta}>Rewrite the objective with the result you mean, then check again.</p>
-                </section>
+                <ObjectiveClarify question={brief.contract.question} orgId={pinnedOrg?.id ?? null} disabled={busy !== null} onChoose={chooseMetric} />
               ) : null}
 
               {facts ? (
@@ -278,6 +274,8 @@ export default function NewObjectivePage() {
                   ) : null}
                 </section>
               ) : null}
+
+              {facts ? <ObjectiveEvidence brief={brief} /> : null}
 
               {brief.feasibility && verdict ? (
                 <section aria-labelledby="objective-feasibility" className={`space-y-3 rounded-md border p-4 ${TONE_CLASS[verdict.tone]}`}>
@@ -334,6 +332,9 @@ export default function NewObjectivePage() {
                   ) : null}
                 </section>
               ) : null}
+
+              <ObjectiveSolution brief={brief} />
+              <ObjectiveRunPreview brief={brief} />
 
               {brief.plan ? (
                 <section aria-labelledby="objective-save" className="space-y-3 border-t border-divide pt-5">
