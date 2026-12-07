@@ -113,10 +113,10 @@ async def test_missing_objective_does_not_dispatch_play_or_mutate_goals(monkeypa
     assert table.updates == []
 
 
-@pytest.mark.parametrize("kind", ["legacy", "clarification", "canonical", "missing", "malformed"])
+@pytest.mark.parametrize("kind", ["legacy", "clarification", "canonical", "wrong_workspace", "missing", "malformed"])
 def test_goal_resolution_never_saves_or_dispatches(monkeypatch, kind):
     from app.routers import goals
-    from app.services import goal_records, objective_capability_composer as composer
+    from app.services import goal_records, objective_capability_composer as composer, objective_execution_scope as scope
 
     goal_id = "00000000-0000-4000-8000-000000000010"
     member = ({"user_id": "caller"}, "caller-org", "member")
@@ -127,13 +127,16 @@ def test_goal_resolution_never_saves_or_dispatches(monkeypatch, kind):
         assert (actual, org, requested) == (client, "caller-org", goal_id)
         return None if kind == "missing" else {
             "id": goal_id, "objective": "Reduce invoice cycle time",
-            "category": "objective" if kind == "canonical" else "finance",
+            "category": "objective" if kind in {"canonical", "wrong_workspace"} else "finance",
         }
 
     monkeypatch.setattr(goal_records, "get_goal", lookup)
     monkeypatch.setattr(composer, "load_objective", lambda *_: {
-        "success_metrics": {"contract": {"metricKey": "invoice_cycle_time"}}, "plan": {"id": goal_id},
+        "success_metrics": {"contract": {"metricKey": "invoice_cycle_time", "environmentId": "original"}},
+        "plan": {"id": goal_id, "estimated_impact": {"environmentId": "original"}},
     })
+
+    monkeypatch.setattr(scope, "active_environment_id", lambda *_: "new" if kind == "wrong_workspace" else "original")
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("Resolution is read-only")
@@ -147,7 +150,7 @@ def test_goal_resolution_never_saves_or_dispatches(monkeypatch, kind):
 
     monkeypatch.setattr(goals, "_objective_brief", brief)
     args = (goals.LegacyObjectiveResolutionRequest(), member, "stage", object())
-    if kind in {"missing", "malformed"}:
+    if kind in {"missing", "malformed", "wrong_workspace"}:
         with pytest.raises(HTTPException) as refused:
             goals.resolve_goal_objective("invalid" if kind == "malformed" else goal_id, *args)
         assert refused.value.status_code == 404
@@ -205,3 +208,29 @@ async def test_objective_start_never_rebinds_legacy_or_replaced_scope(monkeypatc
     with pytest.raises(HTTPException) as blocked:
         await goals.execute_objective("goal-1", ({"user_id": "actor"}, "org", "member"), "stage", object())
     assert blocked.value.status_code == 409
+
+@pytest.mark.parametrize("mode", ["wrong_environment", "unbound", "mixed_plan", "replaced_during_read", "same"])
+def test_goal_progress_never_projects_records_outside_original_workspace(monkeypatch, mode):
+    from app.routers import goals
+    from app.services import objective_capability_composer as composer, objective_execution_scope as scope
+
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: object())
+    monkeypatch.setattr(composer, "load_objective", lambda *_: {
+        "success_metrics": {"contract": {"environmentId": None if mode == "unbound" else "original"}},
+        "plan": {"estimated_impact": {"environmentId": "different" if mode == "mixed_plan" else "original"}},
+    })
+    states = iter(["other" if mode == "wrong_environment" else "original",
+                   "other" if mode == "replaced_during_read" else "original"])
+    monkeypatch.setattr(scope, "active_environment_id", lambda *_: next(states))
+    calls = []
+    monkeypatch.setattr(composer, "objective_progress",
+                        lambda *_a, **_kw: calls.append("progress") or {"objectiveId": "goal"})
+    monkeypatch.setattr(scope, "objective_linked_records",
+                        lambda *_a, **_kw: calls.append("links") or {"runs": []})
+    if mode == "same":
+        assert goals.get_objective_progress("goal", {}, "org", object(), "stage")["linkedRecords"] == {"runs": []}
+    else:
+        with pytest.raises(HTTPException) as refused:
+            goals.get_objective_progress("goal", {}, "org", object(), "stage")
+        assert refused.value.status_code == 404
+    assert calls == (["progress", "links"] if mode in {"same", "replaced_during_read"} else [])

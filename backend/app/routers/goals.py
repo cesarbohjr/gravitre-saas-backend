@@ -541,6 +541,10 @@ def resolve_goal_objective(
         objective = load_objective(client, org, goal_id)
         metrics = objective.get("success_metrics") if objective else None
         if isinstance(metrics, dict) and isinstance(metrics.get("contract"), dict) and objective.get("plan"):
+            from app.services.objective_execution_scope import objective_environment_id
+
+            if not objective_environment_id(client, org, environment_name, objective):
+                raise HTTPException(status_code=404, detail="Objective not found")
             return {"status": "resolved", "objectiveId": goal_id}
         raise HTTPException(status_code=409, detail="Canonical objective contract is incomplete")
     statement = goal.get("objective")
@@ -562,12 +566,16 @@ def get_objective_progress(
     settings: Annotated[Settings, Depends(get_settings)],
     environment_name: Annotated[str, Depends(get_environment_context)],
 ) -> dict[str, Any]:
-    from app.services.objective_capability_composer import objective_progress
-    from app.services.objective_execution_scope import objective_linked_records
+    from app.services.objective_capability_composer import load_objective, objective_progress
+    from app.services.objective_execution_scope import active_environment_id, objective_environment_id, objective_linked_records
 
     client = shared_service_client(settings, create_client)
     org = _objective_org(org_id)
-    progress = objective_progress(client, org, objective_id)
+    goal = load_objective(client, org, objective_id)
+    environment_id = objective_environment_id(client, org, environment_name, goal) if goal else None
+    if not environment_id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    progress = objective_progress(client, org, objective_id, goal=goal)
     if progress is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found")
     try:
@@ -578,6 +586,8 @@ def get_objective_progress(
         # An unavailable evidence reader must not make existing progress
         # unavailable or convert missing proof into a negative outcome.
         linked = {"status": "unavailable", "runs": [], "truncated": False}
+    if active_environment_id(client, org, environment_name) != environment_id:
+        raise HTTPException(status_code=404, detail="Objective not found")
     return {**progress, "linkedRecords": linked}
 
 
@@ -593,7 +603,7 @@ def replan_objective_route(
 
     client = shared_service_client(settings, create_client)
     result = replan_objective(
-        client, _objective_org(org_id), objective_id, environment_name=environment_name, settings=settings, reason="requested", force=True
+        client, _objective_org(org_id), objective_id, environment_name=environment_name, settings=settings, reason="requested", force=True, require_workspace_binding=True
     )
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found")
@@ -611,7 +621,7 @@ async def execute_objective(
     """Start every runnable plan step through the canonical Play runtime (approval gates apply)."""
     from app.routers.plays import RunPlayRequest, _run_play
     from app.services.objective_execution_scope import (
-        ObjectiveClaimConflict, active_environment_id, objective_claims,
+        ObjectiveClaimConflict, objective_claims, objective_environment_id,
     )
     from app.services.objective_capability_composer import execution_requests, load_objective, org_context
 
@@ -622,6 +632,9 @@ async def execute_objective(
     goal = load_objective(client, org, objective_id)
     if goal is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found")
+    environment_id = objective_environment_id(client, org, environment_name, goal)
+    if not environment_id:
+        raise HTTPException(status_code=409, detail="Objective has no binding to the selected active workspace")
     plan = goal.get("plan") or {}
     steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
@@ -631,13 +644,6 @@ async def execute_objective(
     if not runnable:
         return {"objectiveId": objective_id, "started": started, "steps": requests}
     try:
-        environment_id = active_environment_id(client, org, environment_name)
-        metrics = goal.get("success_metrics")
-        contract = metrics.get("contract") if isinstance(metrics, dict) else None
-        planned = plan.get("estimated_impact")
-        if (not environment_id or not isinstance(contract, dict) or contract.get("environmentId") != environment_id
-                or not isinstance(planned, dict) or planned.get("environmentId") != environment_id):
-            raise ObjectiveClaimConflict("Objective has no binding to the selected active workspace")
         claims = objective_claims(org_id=org, actor_id=user.get("user_id"), environment_id=environment_id,
                                   objective_id=objective_id, plan=plan, requests=runnable, key=idempotency_key)
     except ObjectiveClaimConflict as exc:

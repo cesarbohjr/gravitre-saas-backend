@@ -34,6 +34,17 @@ def active_environment_id(client: Any, org_id: str, environment_name: str) -> st
     return _id(rows[0].get("id")) if len(rows) == 1 else None
 
 
+def objective_environment_id(
+    client: Any, org_id: str, environment_name: str, goal: dict[str, Any],
+) -> str | None:
+    """Require the current workspace to match both durable objective and plan."""
+    bound = _dict(_dict(goal.get("success_metrics")).get("contract")).get("environmentId")
+    planned = _dict(_dict(goal.get("plan")).get("estimated_impact")).get("environmentId")
+    if not bound or bound != planned:
+        return None
+    return bound if active_environment_id(client, org_id, environment_name) == bound else None
+
+
 def objective_linked_records(
     client: Any, *, org_id: str, objective_id: str, environment_name: str,
 ) -> dict[str, Any]:

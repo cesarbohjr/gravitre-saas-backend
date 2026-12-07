@@ -1218,13 +1218,15 @@ def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any
     return goal
 
 
-def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
+def objective_progress(
+    client: Any, org_id: str, objective_id: str, *, goal: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """Verified progress on the objective's canonical metrics, plus what this objective's Plays verified."""
     from app.plays.impact import counts_in_total
     from app.plays.outcomes import list_play_business_results
     from app.services.business_metrics_service import compute_business_metrics
 
-    goal = load_objective(client, org_id, objective_id)
+    goal = goal if goal is not None else load_objective(client, org_id, objective_id)
     if goal is None:
         return None
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
@@ -1276,6 +1278,7 @@ def replan_objective(
     settings: Any = None,
     reason: str = "scheduled",
     force: bool = False,
+    require_workspace_binding: bool = False,
 ) -> dict[str, Any] | None:
     """Re-resolve resources against current availability; save a new plan revision when it changed."""
     goal = load_objective(client, org_id, objective_id)
@@ -1283,6 +1286,11 @@ def replan_objective(
         return None
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
     bound_environment = contract.get("environmentId")
+    if require_workspace_binding:
+        from app.services.objective_execution_scope import objective_environment_id
+
+        if not objective_environment_id(client, org_id, environment_name, goal):
+            return None
     if bound_environment:
         from app.services.objective_execution_scope import active_environment_id
 
