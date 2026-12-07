@@ -715,3 +715,39 @@ async def test_real_turn_reports_live_conflict_but_never_resolves_unshown_claim(
         assert "UNRESOLVED" in block
         assert "Do not silently pick one" in block
         assert summarize_evidence_process(meta)["evidence_met_standard"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("signals", "expected"), [
+    ({"effective_at": "not a date", "freshness_score": True}, None),
+    ({"effective_at": "2026-02-30", "freshness_score": float("inf")}, None),
+    ({"valid_from": "2026-04-05T09:00:00", "freshness_score": "0.9"}, None),
+    ({"effective_at": "invalid", "published_at": "2026-04-05"}, "published_at=2026-04-05"),
+    ({"freshness_score": 0}, "freshness_estimate=0"),
+    ({"valid_from": "2026-04-05T09:00:00+00:00"}, "valid_from=2026-04-05T09:00:00+00:00"),
+])
+async def test_assessor_sees_the_same_freshness_signals_used_by_the_gate(monkeypatch, signals, expected):
+    import app.services.model_router as mr
+
+    prompts = []
+
+    class Router:
+        async def complete(self, _task, prompt, **_options):
+            prompts.append(prompt)
+            return SimpleNamespace(content='{"stance":"ambiguous","reason":"reviewed","gaps":[]}')
+
+    monkeypatch.setattr(mr, "get_model_router", lambda: Router())
+    question = "What is the current statutory filing deadline?"
+    rows = [
+        {"citation": "Registry A", "content": "Filing dates vary by activity.", **signals},
+        {"citation": "Registry B", "content": "Additional notices are available."},
+    ]
+    verdict = await assess_evidence_sufficiency(query=question, rows=rows, bar=sufficiency_bar_for(query=question))
+    assert verdict.assessor == "llm"
+    assert len(prompts) == 1
+    if expected is None:
+        assert "effective date or last-updated signal" in prompts[0]
+        assert "no_freshness_signal" in verdict.gaps
+    else:
+        assert expected in prompts[0]
+        assert "no_freshness_signal" not in verdict.gaps

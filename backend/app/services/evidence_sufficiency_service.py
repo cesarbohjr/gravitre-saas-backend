@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any
 
 from app.config import Settings
@@ -313,18 +314,28 @@ def _has_citable_source(rows: list[dict[str, Any]]) -> bool:
     return False
 
 
-def _has_freshness_signal(rows: list[dict[str, Any]]) -> bool:
-    keys = (
-        "freshness_score",
-        "effective_at",
-        "valid_from",
-        "last_updated",
-        "published_at",
-    )
-    for row in rows:
-        if isinstance(row, dict) and any(row.get(k) is not None for k in keys):
-            return True
-    return False
+def _freshness_signals(row: dict[str, Any]) -> list[str]:
+    """Use the same validated signals for the prompt and its missing-date note."""
+    signals: list[str] = []
+    for key in ("effective_at", "valid_from", "last_updated", "published_at"):
+        raw = row.get(key)
+        if not isinstance(raw, str) or not raw or len(raw) > 40:
+            continue
+        try:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+                value = date.fromisoformat(raw).isoformat()
+            else:
+                stamp = datetime.fromisoformat(raw)
+                if stamp.utcoffset() is None:
+                    continue
+                value = stamp.isoformat()
+        except (ValueError, OverflowError):
+            continue
+        signals.append(f"{key}={value}")
+    score = row.get("freshness_score")
+    if type(score) in (int, float) and 0 <= score <= 1:
+        signals.append(f"freshness_estimate={score:g}")
+    return signals
 
 
 def substantive_rows(rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -391,10 +402,7 @@ def _evidence_digest(rows: list[dict[str, Any]]) -> str:
         meta_bits = []
         if row.get("authority_score") is not None:
             meta_bits.append(f"authority={row.get('authority_score')}")
-        for date_key in ("effective_at", "valid_from", "last_updated"):
-            if row.get(date_key):
-                meta_bits.append(f"{date_key}={row.get(date_key)}")
-                break
+        meta_bits.extend(_freshness_signals(row))
         suffix = f" ({'; '.join(meta_bits)})" if meta_bits else ""
         lines.append(f"[{index}] {label}{suffix}\n{body}")
     return "\n\n".join(lines)
@@ -474,9 +482,7 @@ async def assess_evidence_sufficiency(
             stance=STANCE_AMBIGUOUS,
         )
 
-    freshness_missing = bar.require_freshness_signal and not _has_freshness_signal(
-        substantive
-    )
+    freshness_missing = bar.require_freshness_signal and not any(map(_freshness_signals, substantive))
     digest = _evidence_digest(substantive)
     tried = ", ".join(sources_tried or []) or "unknown"
     prompt = (
