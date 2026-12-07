@@ -5,6 +5,7 @@ import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
 import { approvalFailure, approvalReceipt, errorText } from "./lib/receipt"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
+import { decideOpenLink, parseOpenLink, takeNativeTarget, type NativeTarget } from "./lib/links"
 
 export type View = "home" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
 export type Overlay = null | "ws" | "user" | "cmd" | "quick"
@@ -27,7 +28,11 @@ export type Toast = {
   undo?: { until: number; cancel: () => void }
 }
 
-export type Notice = { id: number; title: string; body: string; time: string; open: Nav; approval?: Approval }
+/** `orgId` is the workspace the notice came from: it never acts in another one. */
+export type Notice = { id: number; title: string; body: string; time: string; open: Nav; approval?: Approval; orgId: string }
+
+/** A gravitre://open link for another workspace, waiting for the person to choose. */
+export type LinkPrompt = { orgId: string; name: string; nav: Nav }
 
 type Feed<T> = { data: T; at: number | null; error: string | null }
 
@@ -65,7 +70,10 @@ type Store = {
   /** Last successful sync, or null while offline / never loaded. */
   synced: { at: number | null; offline: boolean }
   web: (path?: string) => void
-  switchWorkspace: (orgId: string) => void
+  switchWorkspace: (orgId: string, then?: Nav) => void
+  /** Set when a link asks to open something in another workspace. */
+  linkPrompt: LinkPrompt | null
+  answerLinkPrompt: (switchTo: boolean) => void
   signOut: () => void
 }
 
@@ -151,13 +159,19 @@ export function StoreProvider({
   const [notices, setNotices] = useState<Notice[]>([])
   const dismissNotice = useCallback((id: number) => setNotices((n) => n.filter((x) => x.id !== id)), [])
   /** Native notification when Gravitre is in the background; an in-app card (with its buttons) when it is in front. */
-  const notify = useCallback((n: Omit<Notice, "id" | "time">) => {
+  /** Where the last OS notification pointed: opened if Gravitre is brought forward soon after. */
+  const nativeTarget = useRef<NativeTarget | null>(null)
+  const notify = useCallback((n: Omit<Notice, "id" | "time" | "orgId">) => {
+    const orgId = sessionRef.current.orgId
     if (document.visibilityState === "visible" && document.hasFocus()) {
       const id = Date.now() + Math.random()
       const time = new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-      setNotices((prev) => [...prev.slice(-2), { ...n, id, time }])
+      setNotices((prev) => [...prev.slice(-2), { ...n, id, time, orgId }])
       window.setTimeout(() => setNotices((prev) => prev.filter((x) => x.id !== id)), 12_000)
-    } else void nativeNotify(n.title, n.body)
+    } else {
+      nativeTarget.current = { nav: n.open, orgId, at: Date.now() }
+      void nativeNotify(n.title, n.body)
+    }
   }, [])
   const [caps, setCaps] = useState<string[] | null>(null)
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && navigator.onLine === false)
@@ -315,7 +329,12 @@ export function StoreProvider({
       if (document.visibilityState === "visible") void loadActivity()
     }, 45_000)
     const totalsTimer = window.setInterval(() => void loadTotals(), 5 * 60_000)
-    const onFocus = () => void refresh("all")
+    const onFocus = () => {
+      const target = takeNativeTarget(nativeTarget.current, sessionRef.current.orgId, Date.now())
+      nativeTarget.current = null
+      if (target) go(target)
+      void refresh("all")
+    }
     window.addEventListener("focus", onFocus)
     return () => {
       window.clearInterval(fast)
@@ -400,16 +419,71 @@ export function StoreProvider({
   }, [waitingN, runningJob?.title, runningJob?.progress, prefs.tray, runningJob])
 
   const switchWorkspace = useCallback(
-    (orgId: string) => {
+    (orgId: string, then?: Nav) => {
       const next = { ...sessionRef.current, orgId }
       // Update the ref before React re-renders, so responses already in flight are recognised as stale.
       sessionRef.current = next
       saveSession(next)
       onSession(next)
-      setNav({ view: "home" })
+      // Nothing from the old workspace may act in the new one: its cards, holds and targets go.
+      setNotices([])
+      nativeTarget.current = null
+      setLinkPrompt(null)
+      setNav(then ?? { view: "home" })
       setOverlay(null)
     },
     [onSession],
+  )
+
+  // gravitre://open links: views only, and another workspace only after the person agrees.
+  const [linkPrompt, setLinkPrompt] = useState<LinkPrompt | null>(null)
+  const pendingLinks = useRef<string[]>([])
+  const meRef = useRef(me)
+  meRef.current = me
+  const handleLinks = useCallback(
+    (urls: string[]) => {
+      for (const url of urls) {
+        const link = parseOpenLink(url)
+        if (!link) continue
+        const decision = decideOpenLink(link, sessionRef.current.orgId, meRef.current?.organizations ?? null)
+        if (decision.kind === "wait") pendingLinks.current.push(url)
+        else if (decision.kind === "go") go(decision.nav)
+        else if (decision.kind === "confirm-switch") setLinkPrompt({ orgId: decision.orgId, name: decision.name, nav: decision.nav })
+        else toast(decision.reason, "error")
+      }
+    },
+    [go, toast],
+  )
+  useEffect(() => {
+    if (!me || !pendingLinks.current.length) return
+    const urls = pendingLinks.current
+    pendingLinks.current = []
+    handleLinks(urls)
+  }, [me, handleLinks])
+  useEffect(() => {
+    let off: (() => void) | null = null
+    let alive = true
+    void import("@tauri-apps/plugin-deep-link")
+      .then(async ({ onOpenUrl, getCurrent }) => {
+        const started = await getCurrent().catch(() => null)
+        if (alive && started?.length) handleLinks(started)
+        const un = await onOpenUrl((urls) => handleLinks(urls))
+        if (alive) off = un
+        else un()
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+      off?.()
+    }
+  }, [handleLinks])
+  const answerLinkPrompt = useCallback(
+    (switchTo: boolean) => {
+      const prompt = linkPrompt
+      setLinkPrompt(null)
+      if (switchTo && prompt) switchWorkspace(prompt.orgId, prompt.nav)
+    },
+    [linkPrompt, switchWorkspace],
   )
 
   const signOut = useCallback(() => {
@@ -447,6 +521,8 @@ export function StoreProvider({
     synced: { at: approvals.at, offline },
     web,
     switchWorkspace,
+    linkPrompt,
+    answerLinkPrompt,
     signOut,
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

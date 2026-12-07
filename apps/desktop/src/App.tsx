@@ -3,7 +3,7 @@ import { StoreProvider, useStore, type Toast, type View } from "./store"
 import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
 import { desktopRelease, isNewer, openWeb, type DesktopRelease } from "./lib/api"
 import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
-import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
+import { CommandBar, LinkPromptCard, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
 import { SignIn, SignedIn, Unsupported } from "./views/SignIn"
 import { Home } from "./views/Home"
 import { Ask } from "./views/Ask"
@@ -268,6 +268,7 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
       {toasts.map((t, i) => (
         <ToastView key={t.id} t={t} i={i} />
       ))}
+      <LinkPromptCard />
       <Notices />
       {overlay === "ws" ? <WorkspaceMenu /> : null}
       {overlay === "user" ? <UserMenu /> : null}
