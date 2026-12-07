@@ -437,7 +437,8 @@ async def assess_evidence_sufficiency(
             stance=STANCE_CORRECT,
         )
 
-    substantive = substantive_rows(rows)[:_MAX_SHOWN_SOURCES]
+    candidate_rows = substantive_rows(rows)
+    substantive = candidate_rows[:_MAX_SHOWN_SOURCES]
     if len(substantive) < max(1, bar.min_sources):
         return SufficiencyVerdict(
             sufficient=False,
@@ -494,7 +495,8 @@ async def assess_evidence_sufficiency(
         f"({bar.reason or 'general'}).\n"
         + (
             "A regulatory/legal standard means: the evidence must directly state the "
-            "answer, be attributable to a citable authority, and be current.\n"
+            "answer, be attributable to a citable authority, and be current. "
+            "The load-bearing subset must retain the source that supplies attribution.\n"
             if bar.name == BAR_REGULATORY
             else "A business standard means: the evidence must directly address the "
             "question well enough to answer without guessing.\n"
@@ -573,6 +575,20 @@ async def assess_evidence_sufficiency(
                 reason = "assessor referenced evidence outside the reviewed excerpts"
             else:
                 keep_indices = list(dict.fromkeys(ref - 1 for ref in keep))
+        if stance == STANCE_CORRECT:
+            retained = [substantive[index] for index in keep_indices] if keep_indices else substantive
+            if bar.require_citable_source and not _has_citable_source(retained):
+                # Refinement cannot borrow attribution from a source it drops.
+                stance = STANCE_AMBIGUOUS
+                keep_indices = []
+                gaps = ["no_citable_source", *(gap for gap in gaps if gap != "no_citable_source")]
+                confidence = None
+                reason = "the excerpts supporting the answer do not retain an attributable source"
+                freshness_missing = bar.require_freshness_signal and not any(map(_freshness_signals, retained))
+            elif not keep_indices and len(candidate_rows) > len(substantive):
+                # No explicit subset endorsed: use the reviewed prefix, not the
+                # unseen tail. Indices still refer to the same substantive list.
+                keep_indices = list(range(len(substantive)))
         sufficient = stance == STANCE_CORRECT
         # Keep the undated-evidence fact visible in the shortfall record when the
         # assessor concluded the evidence falls short, so the reported reason

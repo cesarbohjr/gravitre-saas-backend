@@ -751,3 +751,30 @@ async def test_assessor_sees_the_same_freshness_signals_used_by_the_gate(monkeyp
     else:
         assert expected in prompts[0]
         assert "no_freshness_signal" not in verdict.gaps
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep,sufficient,retained,gap", [
+    ("[1]", False, [], "no_citable_source"),
+    ("[2]", True, [1], None),
+    ("[]", True, list(range(8)), None),
+])
+async def test_regulatory_verdict_applies_to_the_evidence_actually_retained(
+    monkeypatch, keep, sufficient, retained, gap,
+):
+    from app.services import model_router
+
+    async def complete(_task, prompt, **kwargs):
+        assert "Unreviewed overflow" not in prompt
+        return SimpleNamespace(content='{"stance":"correct","keep":' + keep + '}')
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    rows = [{"content": f"Excerpt {i}"} for i in range(8)]
+    rows[1]["url"] = "https://example.test/regulation"
+    rows.append({"content": "Unreviewed overflow", "citation": "Unreviewed"})
+    query = "What is the required regulatory definition?"
+    verdict = await assess_evidence_sufficiency(
+        query=query, rows=rows, bar=sufficiency_bar_for(query=query), settings=_settings(),
+    )
+    assert verdict.sufficient is sufficient
+    assert verdict.keep_indices == retained
+    assert verdict.gaps == ([gap, "no_freshness_signal"] if gap else [])
