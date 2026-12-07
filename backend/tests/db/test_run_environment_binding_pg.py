@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 
 import psycopg
+import pytest
 
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 
@@ -72,3 +73,23 @@ def test_new_run_binds_authoritative_environment_and_existing_run_is_not_reassig
         db.execute("DELETE FROM environments WHERE id=%s", (ENV,))
         db.execute("INSERT INTO environments VALUES (%s,%s,'fixture', true)", (REPLACEMENT, ORG))
         assert db.execute("SELECT environment_id FROM workflow_runs WHERE id=%s", (RUN,)).fetchone() == (None,)
+
+
+@requires_pg
+def test_objective_insert_rejects_replaced_environment_and_requires_pending_approval():
+    with isolated_runs() as pg, connect(pg) as db:
+        def create(env, state):
+            db.execute(
+                "INSERT INTO workflow_runs(id,org_id,environment,environment_id,status,parameters) "
+                "VALUES (%s,%s,'fixture',%s,%s,jsonb_build_object('_core_objective_environment',%s::text))",
+                (RUN, ORG, env, state, env),
+            )
+
+        with pytest.raises(psycopg.errors.CheckViolation), db.transaction():
+            create(ENV, "running")
+        db.execute("DELETE FROM environments WHERE id=%s", (ENV,))
+        db.execute("INSERT INTO environments VALUES (%s,%s,'fixture', true)", (REPLACEMENT, ORG))
+        with pytest.raises(psycopg.errors.CheckViolation), db.transaction():
+            create(ENV, "pending_approval")
+        create(REPLACEMENT, "pending_approval")
+        assert db.execute("SELECT environment_id::text FROM workflow_runs WHERE id=%s", (RUN,)).fetchone() == (REPLACEMENT,)

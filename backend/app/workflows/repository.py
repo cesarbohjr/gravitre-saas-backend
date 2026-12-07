@@ -472,6 +472,7 @@ def create_execute_run(
     schedule_id: str | None = None,
     rollback_of_run_id: str | None = None,
     offline_environment_id: str | None = None,
+    objective_environment_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required."""
     row: dict[str, Any] = {
@@ -490,7 +491,13 @@ def create_execute_run(
     }
     # New opt-in Play runs pin the environment via the existing run FK.
     # A deleted environment clears this binding; recovery must not recreate it.
-    if offline_environment_id is not None:
+    if objective_environment_id is not None:
+        if (offline_environment_id is not None or status != "pending_approval"
+                or approval_status != "pending_approval" or required_approvals < 1
+                or (parameters or {}).get("_core_objective_environment") != objective_environment_id):
+            raise RuntimeError("Objective Play requires scoped pending approval")
+        row["environment_id"] = objective_environment_id
+    elif offline_environment_id is not None:
         from app.services.core_partial_play_outcome import _exact_environment_id
         from app.services.offline_play_submission import FENCE_KEY
 

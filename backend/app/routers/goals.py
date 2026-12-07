@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -492,13 +492,66 @@ def create_objective(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import save_objective
+    from app.services.objective_execution_scope import active_environment_id
 
     org = _objective_org(org_id)
     client = shared_service_client(settings, create_client)
+    environment_id = active_environment_id(client, org, environment_name)
+    if not environment_id:
+        raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
     brief = _objective_brief(body, client, org, environment_name, settings)
     if not brief.get("plan"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=brief.get("summary") or "Objective needs a metric")
+    if active_environment_id(client, org, environment_name) != environment_id:
+        raise HTTPException(status_code=409, detail="Objective workspace changed during planning")
+    brief["contract"]["environmentId"] = environment_id
     return save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft")
+
+
+class LegacyObjectiveResolutionRequest(BaseModel):
+    metric_key: str | None = Field(default=None, alias="metricKey", max_length=120)
+    target: float | None = None
+    period: str | None = Field(default=None, pattern="^(week|month|quarter|year)$")
+
+
+@router.post("/objectives/resolve/{goal_id}")
+def resolve_goal_objective(
+    goal_id: str,
+    body: LegacyObjectiveResolutionRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """Resolve an existing canonical objective or preview the owned legacy goal."""
+    from uuid import UUID
+
+    from app.services.goal_records import get_goal
+    from app.services.objective_capability_composer import GOAL_CATEGORY, load_objective, public_brief
+
+    try:
+        goal_id = str(UUID(goal_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Goal not found") from exc
+    _, org, _ = member
+    client = shared_service_client(settings, create_client)
+    goal = get_goal(client, org, goal_id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    if goal.get("category") == GOAL_CATEGORY:
+        objective = load_objective(client, org, goal_id)
+        metrics = objective.get("success_metrics") if objective else None
+        if isinstance(metrics, dict) and isinstance(metrics.get("contract"), dict) and objective.get("plan"):
+            return {"status": "resolved", "objectiveId": goal_id}
+        raise HTTPException(status_code=409, detail="Canonical objective contract is incomplete")
+    statement = goal.get("objective")
+    if not isinstance(statement, str) or not 3 <= len(statement.strip()) <= 800:
+        return {"status": "clarification_required", "objectiveId": None, "legacyGoalId": goal_id,
+                "summary": "Provide a business objective before creating a canonical objective."}
+    preview = ObjectiveRequest(statement=statement.strip(), metricKey=body.metric_key,
+                               target=body.target, period=body.period)
+    brief = _objective_brief(preview, client, org, environment_name, settings)
+    return {"status": "preview" if brief.get("plan") else "clarification_required",
+            "objectiveId": None, "legacyGoalId": goal_id, "brief": public_brief(brief)}
 
 
 @router.get("/objectives/{objective_id}/progress")
@@ -507,14 +560,25 @@ def get_objective_progress(
     _user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import objective_progress
+    from app.services.objective_execution_scope import objective_linked_records
 
     client = shared_service_client(settings, create_client)
-    progress = objective_progress(client, _objective_org(org_id), objective_id)
+    org = _objective_org(org_id)
+    progress = objective_progress(client, org, objective_id)
     if progress is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found")
-    return progress
+    try:
+        linked = objective_linked_records(
+            client, org_id=org, objective_id=objective_id, environment_name=environment_name,
+        )
+    except Exception:
+        # An unavailable evidence reader must not make existing progress
+        # unavailable or convert missing proof into a negative outcome.
+        linked = {"status": "unavailable", "runs": [], "truncated": False}
+    return {**progress, "linkedRecords": linked}
 
 
 @router.post("/objectives/{objective_id}/replan")
@@ -539,39 +603,64 @@ def replan_objective_route(
 @router.post("/objectives/{objective_id}/execute")
 async def execute_objective(
     objective_id: str,
-    user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     """Start every runnable plan step through the canonical Play runtime (approval gates apply)."""
-    from app.routers.plays import RunPlayRequest, run_play
+    from app.routers.plays import RunPlayRequest, _run_play
+    from app.services.objective_execution_scope import (
+        ObjectiveClaimConflict, active_environment_id, objective_claims,
+    )
     from app.services.objective_capability_composer import execution_requests, load_objective, org_context
 
-    org = _objective_org(org_id)
+    user, org, role = member
+    if role == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer cannot execute objectives")
     client = shared_service_client(settings, create_client)
     goal = load_objective(client, org, objective_id)
     if goal is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found")
-    steps = (goal.get("plan") or {}).get("proposed_steps") or []
+    plan = goal.get("plan") or {}
+    steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
     requests = execution_requests(steps, installs, objective_id)
     started = []
-    for request in requests:
-        if request["state"] != "runnable":
-            continue
+    runnable = [request for request in requests if request["state"] == "runnable"]
+    if not runnable:
+        return {"objectiveId": objective_id, "started": started, "steps": requests}
+    try:
+        environment_id = active_environment_id(client, org, environment_name)
+        metrics = goal.get("success_metrics")
+        contract = metrics.get("contract") if isinstance(metrics, dict) else None
+        planned = plan.get("estimated_impact")
+        if (not environment_id or not isinstance(contract, dict) or contract.get("environmentId") != environment_id
+                or not isinstance(planned, dict) or planned.get("environmentId") != environment_id):
+            raise ObjectiveClaimConflict("Objective has no binding to the selected active workspace")
+        claims = objective_claims(org_id=org, actor_id=user.get("user_id"), environment_id=environment_id,
+                                  objective_id=objective_id, plan=plan, requests=runnable, key=idempotency_key)
+    except ObjectiveClaimConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    for idx, (request, claim) in enumerate(zip(runnable, claims, strict=True)):
         try:
-            result = await run_play(
+            result = await _run_play(
                 request["playKey"],
                 RunPlayRequest(
                     installationId=str(request["installationId"]),
                     objectiveId=objective_id,
                     capabilityVendors=request["capabilityVendors"],
                 ),
-                member=(user, org, "member"),
+                member=member,
                 environment_name=environment_name,
                 settings=settings,
+                objective_claim=claim,
             )
+            if result.get("objectiveReplay") is True:
+                request.update(state="existing_execution", playRunId=result["playRunId"], runStatus=result["status"])
+                for later in runnable[idx + 1:]:
+                    later["state"] = "not_replayed"
+                return {"objectiveId": objective_id, "started": started, "steps": requests}
             # A Play router response is not itself proof that a governed
             # workflow was dispatched. Require the canonical workflow run
             # receipt before recording objective activity or claiming a start.
@@ -592,14 +681,21 @@ async def execute_objective(
             if not (has_run and accepted_status):
                 request["state"] = "not_started"
                 request["reason"] = "No verified canonical workflow run was started"
-                continue
+                for later in runnable[idx + 1:]:
+                    later["state"] = "not_started"
+                break
             request["state"] = "started"
             request["playRunId"] = result["playRunId"]
             request["runStatus"] = result["status"]
             started.append(request["playKey"])
+        except ObjectiveClaimConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except HTTPException as exc:
             request["state"] = "not_started"
             request["reason"] = exc.detail
+            for later in runnable[idx + 1:]:
+                later["state"] = "not_started"
+            break
     # Do not mark an objective active merely because execution was requested.
     # A fully blocked or rejected plan has not started any governed workflow.
     # Its objective status must not claim otherwise; return the actual reasons.

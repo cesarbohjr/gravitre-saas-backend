@@ -1188,6 +1188,8 @@ def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
                 "feasibility": brief.get("feasibility"),
                 "unlocks": plan.get("unlocks") or [],
                 "revision": revision,
+                **({"environmentId": brief["contract"]["environmentId"]}
+                   if (brief.get("contract") or {}).get("environmentId") else {}),
                 "reason": reason,
                 "planned_at": _now().isoformat(),
             },
@@ -1280,6 +1282,12 @@ def replan_objective(
     if goal is None:
         return None
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
+    bound_environment = contract.get("environmentId")
+    if bound_environment:
+        from app.services.objective_execution_scope import active_environment_id
+
+        if active_environment_id(client, org_id, environment_name) != bound_environment:
+            return None
     previous = (goal.get("plan") or {}).get("proposed_steps") or []
     revision = int((((goal.get("plan") or {}).get("estimated_impact") or {}).get("revision")) or 1)
     target = (contract.get("target") or {})
@@ -1294,6 +1302,12 @@ def replan_objective(
         settings=settings,
         constraints=contract.get("constraints"),
     )
+    if bound_environment:
+        # Recheck after resolving dynamic connectors; never label a replaced
+        # environment as the workspace of an earlier plan.
+        if active_environment_id(client, org_id, environment_name) != bound_environment:
+            return None
+        brief["contract"]["environmentId"] = bound_environment
     new_steps = (brief.get("plan") or {}).get("steps") or []
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
     after = {s["playKey"]: s.get("capabilityVendors") for s in new_steps}

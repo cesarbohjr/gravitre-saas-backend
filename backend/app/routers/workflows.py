@@ -1707,6 +1707,7 @@ async def execute_workflow(
 async def _execute_workflow(
     body: ExecuteRequest, current_user: dict, org_id: str | None, environment_name: str,
     settings: Settings, *, offline_creation_permit: offline_submit.WorkflowCreationPermit | None = None,
+    objective_environment_id: str | None = None,
 ) -> dict:
     offline_submission = offline_creation_permit.consume() if offline_creation_permit is not None else None
     if org_id is None:
@@ -1769,6 +1770,7 @@ async def _execute_workflow(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     parameters = validate_parameters(body.parameters)
+    parameters.pop("_core_objective_environment", None)
     parameters = enrich_vertical_workflow_parameters(
         org_id,
         workflow_id,
@@ -1868,6 +1870,10 @@ async def _execute_workflow(
     approval_required = required_approvals > 0
     if offline_submission is not None and not approval_required:
         raise offline_submit.blocked()
+    if objective_environment_id is not None:
+        if offline_submission is not None or play_binding is None or not approval_required:
+            raise HTTPException(status_code=409, detail="Objective Play requires current approval policy")
+        parameters["_core_objective_environment"] = objective_environment_id
     if approval_required:
         try:
             run = create_execute_run(
@@ -1886,6 +1892,8 @@ async def _execute_workflow(
                 workflow_version_id=workflow_version_id,
                 **({"offline_environment_id": str(offline_submission.environment_id)}
                    if offline_submission is not None else {}),
+                **({"objective_environment_id": objective_environment_id}
+                   if objective_environment_id is not None else {}),
             )
         except Exception:
             active_run_id = check_concurrency(client, org_id, workflow_id, environment_name=environment_name)

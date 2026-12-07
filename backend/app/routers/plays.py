@@ -29,6 +29,10 @@ from app.plays.workflow_bindings import (
 )
 from app.workflows.audit import write_audit_event
 from app.services import offline_play_submission as offline_submit
+from app.services.objective_execution_scope import (
+    ObjectiveClaimConflict, ObjectivePlayClaim, active_environment_id, existing_objective_claim,
+    reserve_objective_play,
+)
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -504,7 +508,8 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
                     agent_job_id: str | None = None,
                     expected_workflow_id: str | None = None,
-                    offline_submission: offline_submit.OfflinePlaySubmission | None = None) -> dict[str, Any]:
+                    offline_submission: offline_submit.OfflinePlaySubmission | None = None,
+                    objective_claim: ObjectivePlayClaim | None = None) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
@@ -519,6 +524,21 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     if play is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Play not found")
     client = get_supabase_client(settings)
+
+    def replay(row: dict) -> dict:
+        return {"playRunId": row["id"], "status": row.get("status"),
+                "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
+
+    if objective_claim is not None:
+        if (offline_submission is not None or agent_job_id is not None
+                or objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
+                or objective_claim.objective_id != body.objective_id
+                or active_environment_id(client, org_id, environment_name) != objective_claim.environment_id):
+            raise ObjectiveClaimConflict("Objective execution scope changed")
+        prior = existing_objective_claim(client, objective_claim, play_key=play.key)
+        if prior is not None:
+            return replay(prior)
+
     installation = _load_installation(
         client,
         org_id=org_id,
@@ -615,7 +635,8 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             client, settings=settings, environment_name=environment_name, org_id=org_id,
             actor_id=user.get("user_id"), workflow_id=str(bindings[0].get("workflowId") or ""),
         )
-    play_run_id = str(offline_submission.play_run_id) if offline_submission is not None else str(uuid4())
+    play_run_id = (objective_claim.run_id if objective_claim is not None else
+                   str(offline_submission.play_run_id) if offline_submission is not None else str(uuid4()))
     play_row = {
         "id": play_run_id,
         "org_id": org_id,
@@ -639,7 +660,13 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         },
     }
     creation_permit = None
-    if offline_submission is None:
+    if objective_claim is not None:
+        play_row["metadata"]["objective_id"] = objective_claim.objective_id
+        play_row["metadata"]["objective_execution"] = objective_claim.marker()
+        prior = reserve_objective_play(client, play_row, objective_claim)
+        if prior is not None:
+            return replay(prior)
+    elif offline_submission is None:
         client.table("play_runs").insert(play_row).execute()
     else:
         play_row["status"] = "pending"
@@ -663,8 +690,10 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     try:
         for binding in bindings:
             workflow_id = str(binding.get("workflowId") or "")
-            execute = _execute_workflow if offline_submission is not None else execute_workflow
+            execute = _execute_workflow if offline_submission is not None or objective_claim is not None else execute_workflow
             extra = {"offline_creation_permit": creation_permit} if creation_permit is not None else {}
+            if objective_claim is not None:
+                extra["objective_environment_id"] = objective_claim.environment_id
             result = await execute(
                 ExecuteRequest(
                     workflow_id=workflow_id,
@@ -709,6 +738,9 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             "status": aggregate_status,
         }).eq("id", play_run_id).eq("org_id", org_id).execute()
     except Exception as exc:
+        if objective_claim is not None:
+            # Ownership remains durable. A later request must not dispatch again.
+            raise
         if offline_submission is not None:
             # A transport failure does not establish whether Core committed.
             # Keep the reservation intact and let a repeat reconcile by ID.

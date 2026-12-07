@@ -1,0 +1,116 @@
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+from postgrest.exceptions import APIError
+
+from app.services import objective_execution_scope as scope
+from tests.db.pg_harness import pg_cluster, requires_pg
+
+ORG, ENV, ACTOR, OBJECTIVE, REVISION, RUN, PLAY, APPROVAL = (
+    str(UUID(int=i)) for i in range(1, 9)
+)
+
+
+def claims(key=None, **overrides):
+    values = dict(org_id=ORG, environment_id=ENV, actor_id=ACTOR, objective_id=OBJECTIVE,
+                  plan={"id": REVISION, "proposed_steps": []}, requests=[{"playKey": "safe"}], key=key)
+    return scope.objective_claims(**(values | overrides))
+
+
+def test_claim_matches_across_tabs_but_isolates_actor_scope_revision_and_steps():
+    assert claims()[0].run_id == claims("unique-browser-key")[0].run_id
+    assert claims()[0].run_id != claims(actor_id=PLAY)[0].run_id
+    assert claims()[0].run_id != claims(environment_id=PLAY)[0].run_id
+    assert claims()[0].run_id != claims(plan={"id": PLAY})[0].run_id
+    assert claims()[0].request_digest != claims(requests=[{"playKey": "other"}])[0].request_digest
+
+
+class Rows:
+    def __init__(self, source):
+        self.source = source
+
+    def execute(self):
+        return SimpleNamespace(data=self.source)
+
+    def __getattr__(self, _):
+        return lambda *args, **kwargs: self
+
+
+def test_objective_links_require_canonical_binding_and_independent_receipt(monkeypatch):
+    params = {"play": {"objective_id": OBJECTIVE, "run_id": PLAY}}
+    run = {"id": RUN, "org_id": ORG, "environment": "staging", "environment_id": ENV, "parameters": params}
+    play = {"id": PLAY, "org_id": ORG, "workflow_run_ids": [RUN],
+            "metadata": {"execution_authority": "canonical_workflow_runtime", "objective_id": OBJECTIVE}}
+    fixture = {
+        "environments": [{"id": ENV}],
+        "workflow_runs": [run, {**run, "org_id": ACTOR}, {**run, "environment_id": ACTOR},
+                          {**run, "id": str(UUID(int=101))}],
+        "play_runs": [play],
+        "run_approvals": [{"id": APPROVAL, "org_id": ORG, "run_id": RUN, "status": "approved",
+                           "comment": "private"}, {"id": ACTOR, "org_id": ACTOR, "run_id": RUN, "status": "approved"}],
+    }
+    client = SimpleNamespace(table=lambda name: Rows(fixture[name]))
+    monkeypatch.setattr(scope, "read_core_durable_outcome", lambda *_a, **kw: {"effects": [{"receiptId": PLAY}]})
+
+    def read():
+        return scope.objective_linked_records(client, org_id=ORG, objective_id=OBJECTIVE, environment_name="staging")
+
+    result = read()
+    assert len(result["runs"]) == 1
+    assert result["runs"][0]["approvals"] == [{"approvalId": APPROVAL, "status": "approved"}]
+    assert result["runs"][0]["verifiedOutcomes"] == [{"receiptId": PLAY}]
+    monotonic = iter([ENV, ACTOR])
+    monkeypatch.setattr(scope, "active_environment_id", lambda *_: next(monotonic))
+    assert read()["status"] == "unavailable"
+
+
+@requires_pg
+def test_play_primary_key_arbitrates_concurrent_claim_and_restart():
+    from tests.db.test_run_environment_binding_pg import connect
+
+    with pg_cluster("CREATE TABLE play_runs(id uuid PRIMARY KEY, row_data jsonb)") as pg:
+        class Query(Rows):
+            def __init__(self):
+                super().__init__([])
+                self.payload = None
+                self.filters = {}
+
+            def insert(self, payload):
+                self.payload = payload
+                return self
+
+            def eq(self, key, value):
+                self.filters[key] = value
+                return self
+
+            def execute(self):
+                try:
+                    with connect(pg) as db:
+                        if self.payload is not None:
+                            row = db.execute("INSERT INTO play_runs VALUES (%s,%s) RETURNING row_data",
+                                             (self.payload["id"], Jsonb(self.payload))).fetchone()
+                        else:
+                            row = db.execute("SELECT row_data FROM play_runs WHERE id=%s AND row_data->>'org_id'=%s",
+                                             (self.filters["id"], self.filters["org_id"])).fetchone()
+                except psycopg.errors.UniqueViolation as exc:
+                    raise APIError({"code": "23505", "message": "duplicate"}) from exc
+                return SimpleNamespace(data=[row[0]] if row else [])
+
+        def reserve(key):
+            claim = claims(key)[0]
+            row = {"id": claim.run_id, "org_id": ORG, "created_by": ACTOR, "play_key": "safe",
+                   "status": "running", "workflow_run_ids": [],
+                   "metadata": {"objective_id": OBJECTIVE, "objective_execution": claim.marker()}}
+            return scope.reserve_objective_play(SimpleNamespace(table=lambda _: Query()), row, claim)
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(reserve, ["tab-one", "tab-two"]))
+        assert sum(row is None for row in results) == 1
+        assert reserve("restart")["workflow_run_ids"] == []
+        changed = claims(requests=[{"playKey": "changed"}])[0]
+        with pytest.raises(scope.ObjectiveClaimConflict):
+            scope.existing_objective_claim(SimpleNamespace(table=lambda _: Query()), changed, play_key="safe")
