@@ -14,7 +14,9 @@ AS $$
     AND r.parameters->'_workflow_batch_continuation'->>'phase'='dispatch_started'
     AND r.parameters->'_workflow_batch_continuation'->>'actor_id'=p_actor_id::text
     AND r.parameters->'_workflow_batch_continuation'->>'environment_id'=p_environment_id::text
-    AND CASE WHEN p_lease IS NULL THEN r.status='running' AND NOT public.graph_recovery_lease_active(p_run_id)
+    AND CASE WHEN p_lease IS NULL THEN r.status='running'
+                  AND NOT (r.parameters->'_workflow_batch_continuation' ? 'recovery_generation')
+                  AND NOT public.graph_recovery_lease_active(p_run_id)
              ELSE r.status IN ('paused','running') AND public.assert_graph_recovery_lease(p_run_id,p_lease) END
  );
 $$;

@@ -73,9 +73,14 @@ BEGIN
     RETURNING token INTO v_claimed;
     IF v_claimed IS NULL THEN RETURN; END IF;
 
-    -- The claim and status transition commit atomically. The old worker's
-    -- next status-conditional write must reject the now-paused run.
-    UPDATE public.workflow_runs wr SET status='paused'
+    -- Persist the batch ownership epoch with the existing lease claim.
+    -- Lease expiry/release must never restore the original owner's authority.
+    UPDATE public.workflow_runs wr SET status='paused',
+      parameters=CASE
+        WHEN wr.parameters->'_workflow_batch_continuation'->'version'='1'::jsonb THEN
+          jsonb_set(wr.parameters,'{_workflow_batch_continuation,recovery_generation}',
+            to_jsonb(coalesce((wr.parameters->'_workflow_batch_continuation'->>'recovery_generation')::bigint,0)+1))
+        ELSE wr.parameters END
     WHERE wr.id=v_run.id AND wr.org_id=v_run.org_id
       AND wr.status IN ('running','paused');
     IF NOT FOUND THEN

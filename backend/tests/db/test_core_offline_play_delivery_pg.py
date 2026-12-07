@@ -749,8 +749,20 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
             shown = route.get(f"/api/business-outcomes/{RUN}")
             assert shown.status_code == 200, shown.text
             assert shown.headers["Cache-Control"] == "private, no-store"
-            assert shown.json()["durableEvidence"] == {
-                "orgId": ORG, "runId": RUN, "environmentId": TEST_ENV, "effects": effects,
+            from datetime import datetime
+
+            def normalized_time(effect):
+                # PostgreSQL JSON and the HTTP serializer can differ only in
+                # trailing fractional zeros. Preserve the full instant and
+                # compare every other part of the evidence unchanged.
+                stamp = datetime.fromisoformat(effect["verifiedAt"])
+                assert stamp.utcoffset() is not None
+                return {**effect, "verifiedAt": stamp.isoformat(timespec="microseconds")}
+
+            actual = shown.json()["durableEvidence"]
+            assert {**actual, "effects": [normalized_time(effect) for effect in actual["effects"]]} == {
+                "orgId": ORG, "runId": RUN, "environmentId": TEST_ENV,
+                "effects": [normalized_time(effect) for effect in effects],
             }
             web.dependency_overrides[business_outcomes.get_environment_context] = lambda: "other"
             assert route.get(f"/api/business-outcomes/{RUN}").status_code == 404

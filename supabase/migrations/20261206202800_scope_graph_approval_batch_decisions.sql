@@ -96,8 +96,16 @@ BEGIN
                  'sourceNodeId', item->>'source_node_id', 'payload', item->'payload'))
         INTO v_approved FROM jsonb_array_elements(v_items) AS item WHERE item->>'status'='approved';
    END IF;
+   -- Keep a minimal cursor at the approval-to-executor boundary. This is
+   -- NOT an in-flight journal or a certificate that no effect happened.
+   -- Do not copy the graph, arguments, outputs, or reviewer comments here.
    UPDATE public.workflow_runs SET status='running', error_message=NULL,
-     parameters=parameters || '{"_graph_execution":null,"paused_at_node":null,"approval_context":null}'::jsonb
+     parameters=parameters || '{"paused_at_node":null,"approval_context":null}'::jsonb
+       || jsonb_build_object('_graph_execution',jsonb_strip_nulls(jsonb_build_object(
+          'version',1,'pause_reason','batch_begin_unconfirmed',
+          'paused_at_node',p_checkpoint->>'paused_at_node',
+          'batch_index',p_checkpoint->'batch_index','step_index',p_checkpoint->'step_index',
+          'approval_context',jsonb_build_object('batch_id',p_batch_id))))
        || jsonb_build_object('_workflow_batch_continuation',v_marker || '{"phase":"dispatch_started"}'::jsonb)
        || CASE WHEN v_approved IS NULL THEN '{}'::jsonb
                ELSE jsonb_build_object('batch_approved_items', v_approved) END

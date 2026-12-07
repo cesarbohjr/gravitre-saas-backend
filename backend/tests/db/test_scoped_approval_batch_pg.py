@@ -25,7 +25,10 @@ CHECKPOINT = {"paused_at_node": "review", "approval_context": {"batch_id": BATCH
 def pg():
     with isolated_runs(LEASES) as server:
         server.psql(f"""
-          ALTER TABLE workflow_runs ADD COLUMN workflow_id uuid;
+          ALTER TABLE workflow_runs ADD COLUMN workflow_id uuid,
+            ADD COLUMN created_at timestamptz NOT NULL DEFAULT now(),
+            ADD COLUMN triggered_by uuid;
+          CREATE TABLE public.workflow_steps(run_id uuid, status text, started_at timestamptz);
           CREATE TABLE public.connectors(id uuid PRIMARY KEY,org_id uuid,type text,deleted_at timestamptz);
           CREATE SCHEMA auth;
           CREATE TABLE auth.users(id uuid PRIMARY KEY);
@@ -44,6 +47,8 @@ def pg():
         server.psql(MIGRATION.read_text())
         server.psql(CLAIM_TYPES_MIGRATION.read_text())
         server.psql((MIGRATIONS / "20261206202900_relay_pending_graph_batch_continuation.sql").read_text())
+        server.psql((MIGRATIONS / "20261206203000_scope_batch_graph_orphan_recovery.sql").read_text())
+        server.psql((MIGRATIONS / "20261206203100_scope_batch_graph_effect_and_readback.sql").read_text())
         with connect(server) as db:
             insert_run(db)
             db.execute("UPDATE workflow_runs SET status='awaiting_approval', parameters=%s WHERE id=%s",
@@ -189,7 +194,9 @@ def test_outbox_recovers_exact_pending_claim_after_producer_exit(pg, monkeypatch
     from app.workflows import execution_engine_runtime as runtime
     from app.workers import workflow_worker
 
-    checkpoint = {**CHECKPOINT, "nodes": [{"id": "review", "node_type": "approval", "title": "Review"}], "edges": []}
+    checkpoint = {**CHECKPOINT, "nodes": [{"id": "review", "node_type": "approval", "title": "Review"}],
+                  "edges": [], "batch_index": 0, "step_index": 3,
+                  "node_outputs": {"prior": {"private": "fixture-proprietary-output"}}}
     with connect(pg) as db:
         db.execute("UPDATE workflow_runs SET parameters=%s WHERE id=%s", (
             Jsonb({"_graph_execution": checkpoint}), RUN))
@@ -197,7 +204,7 @@ def test_outbox_recovers_exact_pending_claim_after_producer_exit(pg, monkeypatch
     producer = """
 import os, sys, json, psycopg
 from psycopg.types.json import Jsonb
-host, port, org, run, env, batch, actor, checkpoint, items = sys.argv[1:]
+host, port, org, run, env, batch, actor, checkpoint, items, control = sys.argv[1:]
 with psycopg.connect(host=host,port=port,user='postgres',dbname='postgres') as db:
     db.execute('SET LOCAL ROLE service_role')
     claimed = db.execute(
@@ -205,11 +212,19 @@ with psycopg.connect(host=host,port=port,user='postgres',dbname='postgres') as d
         (org,run,env,batch,Jsonb(json.loads(checkpoint)),actor,Jsonb(json.loads(items))),
     ).fetchone()[0]
     assert claimed["id"] == batch
+if control == "already_started":
+    with psycopg.connect(host=host,port=port,user='postgres',dbname='postgres') as db:
+        db.execute('SET LOCAL ROLE service_role')
+        started = db.execute(
+            "SELECT public.access_scoped_graph_approval_batch(%s,%s,'fixture',%s,%s,%s,'begin',%s,NULL,%s)",
+            (org,run,env,batch,Jsonb(json.loads(checkpoint)),actor,Jsonb(json.loads(items))),
+        ).fetchone()[0]
+        assert started["id"] == batch
 os._exit(93)
 """
     p = subprocess.run([
         sys.executable, "-c", producer, pg.host, pg.port, ORG, RUN, ENV, BATCH, ACTOR,
-        json.dumps(checkpoint), json.dumps(saved["items"]),
+        json.dumps(checkpoint), json.dumps(saved["items"]), control,
     ], timeout=15)
     assert p.returncode == 93
 
@@ -217,12 +232,21 @@ os._exit(93)
         db.execute("CREATE TABLE batch_dispatch_effects(run_id uuid PRIMARY KEY)")
         original = db.execute("SELECT status,parameters->'_graph_execution' FROM workflow_runs WHERE id=%s",
                               (RUN,)).fetchone()
-        assert original == ("awaiting_approval", checkpoint)
+        if control == "already_started":
+            assert original == ("running", {
+                "version": 1, "pause_reason": "batch_begin_unconfirmed", "paused_at_node": "review",
+                "batch_index": 0, "step_index": 3, "approval_context": {"batch_id": BATCH},
+            })
+            assert sql(db, "begin", items=saved["items"], checkpoint=checkpoint) is None
+            # A cursor is not a provider receipt and is not eligible for the
+            # existing in-flight stale-run recovery path.
+            db.execute("INSERT INTO workflow_steps VALUES (%s,'running',now() - interval '1 day')", (RUN,))
+            assert db.execute("SELECT * FROM claim_stale_graph_recovery('fixture-owner',300,60)").fetchall() == []
+        else:
+            assert original == ("awaiting_approval", checkpoint)
         assert db.execute("SELECT payload FROM domain_event_outbox WHERE event_type=%s",
                           (recovery.EVENT_TYPE,)).fetchone()[0] == {"batch_id": BATCH, "environment_id": ENV}
-        if control == "already_started":
-            assert sql(db, "begin", items=saved["items"], checkpoint=checkpoint)
-        elif control == "replacement":
+        if control == "replacement":
             db.execute("DELETE FROM environments WHERE id=%s", (ENV,))
             db.execute("INSERT INTO environments VALUES (%s,%s,'fixture',true)", (REPLACEMENT, ORG))
 
@@ -311,3 +335,55 @@ os._exit(93)
                               (recovery.EVENT_TYPE,)).fetchone() == (1,)
     finally:
         domain_events.reset_domain_event_handlers_for_tests()
+
+
+@pytest.mark.parametrize("lease_end", ["expired", "released"])
+def test_batch_takeover_permanently_fences_original_owner(pg, lease_end):
+    with connect(pg) as db:
+        saved = sql(db, "save", decisions(b="approved"))
+        assert sql(db, "claim", items=saved["items"])
+        assert sql(db, "begin", items=saved["items"])
+        db.execute(
+            "UPDATE workflow_runs SET parameters=jsonb_set(parameters,'{_graph_execution,pause_reason}',"
+            "'\"executor_in_flight\"') WHERE id=%s", (RUN,),
+        )
+        db.execute("INSERT INTO workflow_steps VALUES (%s,'running',now() - interval '1 day')", (RUN,))
+
+        def allowed(token=None):
+            return db.execute(
+                "SELECT scoped_batch_graph_effect_allowed(%s,%s,'fixture',%s,%s,%s)",
+                (ORG, RUN, ENV, ACTOR, token),
+            ).fetchone()[0]
+
+        def take_over(owner):
+            return db.execute(
+                "SELECT claim_token FROM claim_stale_graph_recovery(%s,300,60)", (owner,),
+            ).fetchone()[0]
+
+        def generation():
+            return db.execute(
+                "SELECT parameters->'_workflow_batch_continuation'->'recovery_generation' "
+                "FROM workflow_runs WHERE id=%s", (RUN,),
+            ).fetchone()[0]
+
+        assert allowed()
+        original_recovery = take_over("fixture-first")
+        assert generation() == 1
+        assert allowed(original_recovery) and not allowed()
+        # The run may be active again while the worker's lease is ending.
+        db.execute("UPDATE workflow_runs SET status='running' WHERE id=%s", (RUN,))
+        if lease_end == "released":
+            assert db.execute(
+                "SELECT release_graph_recovery_lease(%s,%s)", (RUN, original_recovery),
+            ).fetchone()[0]
+        else:
+            db.execute(
+                "UPDATE workflow_recovery_leases SET lease_expires_at=now() - interval '1 second' WHERE run_id=%s",
+                (RUN,),
+            )
+        assert not allowed() and not allowed(original_recovery)
+        replacement = take_over("fixture-replacement")
+        assert replacement != original_recovery and generation() == 2
+        assert allowed(replacement) and not allowed(original_recovery) and not allowed()
+        db.execute("UPDATE workflow_runs SET status='cancelled' WHERE id=%s", (RUN,))
+        assert not allowed(replacement)
