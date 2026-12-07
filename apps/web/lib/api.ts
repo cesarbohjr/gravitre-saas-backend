@@ -2842,7 +2842,12 @@ export const playsApi = {
     }>(apiUrl("/api/plays")),
   impact: (range?: BusinessMetricRange) =>
     fetcher<PlayImpactSummary>(apiUrl(`/api/plays/impact${range ? `?range=${range}` : ""}`)),
-  outcomes: (playKey: string) => fetcher<{ playKey: string; outcomes: Array<Record<string, unknown>>; count: number; truthRule: string }>(apiUrl(`/api/plays/${encodeURIComponent(playKey)}/outcomes`)),
+  /** A Play's own result history (Play-scoped). Never a goal's attribution: that is CR-3 `linkedRecords`. */
+  outcomes: (playKey: string, opts?: { limit?: number; workspaceScope?: RequestWorkspaceScope }) =>
+    fetcher<{ playKey: string; outcomes: Array<Record<string, unknown>>; count: number; truthRule: string }>(
+      apiUrl(`/api/plays/${encodeURIComponent(playKey)}/outcomes${opts?.limit ? `?limit=${Math.min(200, Math.max(1, Math.floor(opts.limit)))}` : ""}`),
+      { workspaceScope: opts?.workspaceScope },
+    ),
 }
 
 // ============ Objectives (objective-first plans on verified metrics) ============
@@ -2862,11 +2867,126 @@ export type ObjectiveProgress = {
   plan: Array<{ playKey: string; name: string; why: string; status: string; movesPrimary: boolean }>
   planHistory: Array<{ revision: number | null; reason: string | null }>
   truthRule: string
+  /**
+   * CR-3. Core says how complete the verified totals above are. Missing means an older Core:
+   * treat it as "unavailable", never as a complete or zero total.
+   */
+  attributionStatus?: ObjectiveAttributionStatus
+  /** CR-3. Runs Core itself linked to this goal, in this workspace and environment. */
+  linkedRecords?: ObjectiveLinkedRecords
 }
 
+export type ObjectiveAttributionStatus = "available" | "partial" | "unavailable"
+
+/** One receipt-attested result of a run. It carries no value: values are only Core's per-metric totals. */
+export type ObjectiveVerifiedEffect = {
+  outcomeId: string
+  receiptId: string
+  verifiedAt: string
+  result: "success" | "failure"
+}
+
+export type ObjectiveLinkedRun = {
+  runId: string
+  playRunId: string
+  status: string | null
+  approvalStatus: string | null
+  approvals: Array<{ approvalId: string; status: "approved" | "rejected" | "pending" }>
+  approvalsTruncated: boolean
+  /** `null`: Core has no durable proof for this run (unknown, not a failure). */
+  verifiedOutcomes: ObjectiveVerifiedEffect[] | null
+}
+
+/** The newest 50 linked runs at most. `truncated`: older runs exist and are not listed. No cursor. */
+export type ObjectiveLinkedRecords = {
+  status: "available" | "unavailable"
+  runs: ObjectiveLinkedRun[]
+  truncated: boolean
+}
+
+export type ObjectivePeriod = "week" | "month" | "quarter" | "year"
+
+/** POST /api/goals/objectives/resolve/{goalId}: read-only. A preview is not a promotion. */
+export type ObjectiveResolution =
+  | { status: "resolved"; objectiveId: string }
+  | { status: "preview"; objectiveId: null; legacyGoalId: string; brief: Record<string, unknown> }
+  | { status: "clarification_required"; objectiveId: null; legacyGoalId: string; summary?: string; brief?: Record<string, unknown> }
+
+export type ObjectivePromotionRequest = {
+  /** The legacy goal's `updatedAt` when the person reviewed it. A different value is a 409. */
+  expectedUpdatedAt: string
+  metricKey: string
+  target: number
+  period: ObjectivePeriod
+  confirmed: true
+}
+
+/** The goal keeps its id. `resolved`: the same request had already promoted it. */
+export type ObjectivePromotion = { objectiveId: string; status: "promoted" | "resolved" }
+
+/**
+ * CR-7 step states. A confirmed retry of the same attempt answers `existing_execution` with the
+ * original run, and the steps after it `not_replayed`; nothing new starts. The guarantee is scoped
+ * to this person: another person's attempt is not deduplicated.
+ */
+export type ObjectiveStepState =
+  | "runnable"
+  | "started"
+  | "existing_execution"
+  | "not_replayed"
+  | "not_started"
+  | "needs_setup"
+  | "needs_action_mode"
+  | "clarification_required"
+
+export type ObjectiveExecutionStep = {
+  playKey?: string
+  name?: string
+  state: ObjectiveStepState | string
+  playRunId?: string
+  runStatus?: string
+  reason?: { code?: string; message?: string } | string | null
+  missingInputs?: unknown
+}
+
+export type ObjectiveExecution = { objectiveId: string; started: string[]; steps: ObjectiveExecutionStep[] }
+
+const objectivePath = (id: string, tail = "") => apiUrl(`/api/goals/objectives/${encodeURIComponent(id)}${tail}`)
+
+/**
+ * Every call takes the workspace it was loaded in. A write is never re-aimed at whatever
+ * workspace is selected when it is sent (see `mayRecoverWorkspaceRequest`).
+ */
 export const objectivesApi = {
-  progress: (objectiveId: string) =>
-    fetcher<ObjectiveProgress>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/progress`)),
+  progress: (objectiveId: string, workspaceScope?: RequestWorkspaceScope) =>
+    fetcher<ObjectiveProgress>(objectivePath(objectiveId, "/progress"), { workspaceScope }),
+  resolve: (
+    goalId: string,
+    body: { metricKey?: string; target?: number; period?: ObjectivePeriod },
+    workspaceScope: RequestWorkspaceScope,
+  ) => postJson<ObjectiveResolution>(apiUrl(`/api/goals/objectives/resolve/${encodeURIComponent(goalId)}`), body, workspaceScope),
+  promote: (goalId: string, body: ObjectivePromotionRequest, workspaceScope: RequestWorkspaceScope) =>
+    postJson<ObjectivePromotion>(apiUrl(`/api/goals/objectives/promote/${encodeURIComponent(goalId)}`), body, workspaceScope),
+  replan: (objectiveId: string, workspaceScope: RequestWorkspaceScope) =>
+    postJson<Record<string, unknown> & { objectiveId: string; changed?: boolean; revision?: number }>(
+      objectivePath(objectiveId, "/replan"),
+      {},
+      workspaceScope,
+    ),
+  /** `idempotencyKey` names one start attempt; send the same key only to retry that attempt. */
+  execute: async (objectiveId: string, workspaceScope: RequestWorkspaceScope, idempotencyKey: string) => {
+    const response = await apiFetch(objectivePath(objectiveId, "/execute"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: "{}",
+      workspaceScope,
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
+    }
+    return (await response.json()) as ObjectiveExecution
+  },
 }
 
 // ============ Business metrics (verified outcomes from source systems) ============
