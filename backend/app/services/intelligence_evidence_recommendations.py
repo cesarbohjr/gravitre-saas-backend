@@ -64,8 +64,9 @@ def build_evidence_recommendations(
                 exact_keys_by_record.setdefault(source, set()).add(digest)
 
     # The history adapter emits one normalized email per current record.
-    # A record in two exact groups has contradictory evidence; neither group
-    # should receive an exact-key recommendation from the unresolved snapshot.
+    # A record in two exact groups has contradictory evidence. Withhold every
+    # recommendation that depends on that record, including weaker candidates;
+    # a weaker key cannot resolve a conflict in a stronger identity.
     ambiguous_records = {source for source, keys in exact_keys_by_record.items() if len(keys) > 1}
     ranked = []
     for digest, observations in evidence_by_digest.items():
@@ -75,9 +76,9 @@ def build_evidence_recommendations(
         if observation is None:
             continue
         kind, status, sources = observation
-        verified = status == "verified_key"
-        if verified and not ambiguous_records.isdisjoint(sources):
+        if not ambiguous_records.isdisjoint(sources):
             continue
+        verified = status == "verified_key"
         recommendation_id = "identity-review:" + hashlib.sha256((org_id + ":" + digest).encode()).hexdigest()[:24]
         row = {
             "id": recommendation_id,

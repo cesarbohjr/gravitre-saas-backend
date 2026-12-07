@@ -222,3 +222,31 @@ def test_disagreeing_exact_keys_cannot_recommend_the_same_record():
     assert len(build_evidence_recommendations(
         observed, [original, {**disputed, "org_id": "org-b"}], org_id="org-a",
     )) == 1
+
+
+@pytest.mark.parametrize("candidate_kind", ["domain", "email"])
+def test_tentative_evidence_cannot_resurface_conflicted_records(candidate_kind):
+    rows, matches = fixtures()
+
+    def record(connector, key):
+        return {"connector_id": connector, "object_type": "contact", "external_id": key}
+
+    conflict = record("billing", "c2")
+    clean_a = record("crm", "c3")
+    clean_b = record("support", "u3")
+    rows.extend({"org_id": "org-a", **r} for r in (conflict, clean_a, clean_b))
+    exact = matches[0]
+    matches += [
+        {**exact, "identity_hash": "b" * 64,
+         "record_references": [exact["record_references"][0], conflict]},
+        {**exact, "identity_hash": "c" * 64, "identity_kind": candidate_kind,
+         "match_status": "candidate", "record_references": [exact["record_references"][0], clean_b]},
+        {**exact, "identity_hash": "d" * 64, "identity_kind": candidate_kind,
+         "match_status": "candidate", "record_references": [clean_a, clean_b]},
+    ]
+    feed = build_evidence_recommendations(rows, matches, org_id="org-a")
+    assert len(feed) == 1
+    assert feed[0]["sources"] == [clean_a, clean_b]
+    assert feed[0]["finding"]["evidence_strength"] == "candidate"
+    assert feed[0]["outcome_verified"] is False
+    assert feed[0]["business_impact"] is None
