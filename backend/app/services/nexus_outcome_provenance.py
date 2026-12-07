@@ -160,16 +160,24 @@ def verified_prediction_outcome(client: Any, org_id: str, row: dict[str, Any]) -
                  else "failure" if label in {"failure", "failed", "fail", "error"} else None)
     made, completed, measured = map(_timestamp, (pred.get("created_at"), run.get("completed_at"), row.get("measured_at")))
     try:
-        horizon = int(pred.get("horizon_days") or 0)
-        score = float(pred["predicted_score"]) if pred.get("predicted_score") is not None else 1.0
-        if not (isfinite(score) and 0 <= score <= 1 and made and completed and measured
-                and 0 < horizon <= 36500 and made < completed <= made + timedelta(days=horizon)
+        horizon = pred.get("horizon_days")
+        score = pred.get("predicted_score")
+        # Preserve the existing fallback for a forecast with a label but no
+        # recorded confidence. Do not coerce malformed scores or horizons.
+        score = 1 if score is None else score
+        before, after = row.get("before_value"), row.get("after_value")
+        if not (type(horizon) is int and 0 < horizon <= 36500
+                and all(_numeric_measurement(value) for value in (score, before, after))
+                and 0 <= score <= 1 and made and completed and measured
+                and made < completed <= made + timedelta(days=horizon)
                 and completed <= measured):
             return False
         matched = predicted == observed
         return bool(observed and predicted and meta.get("observed") == observed
                     and pred.get("model_id") and str(pred["model_id"]) == row.get("model_name")
-                    and row.get("before_value") == score and row.get("after_value") == float(matched)
+                    # Match JSON floating-point numbers and SQL numeric values
+                    # without binary-float/Decimal comparison artifacts.
+                    and Decimal(str(before)) == Decimal(str(score)) and after == int(matched)
                     and row.get("outcome_event") == ("prediction_validated" if matched else "prediction_missed"))
     except (TypeError, ValueError, OverflowError):
         return False

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from types import SimpleNamespace
 from app.services.nexus_outcome_provenance import (
     verified_prediction_outcome, verified_business_outcome, PREDICTION_NAMESPACE,
@@ -37,6 +39,17 @@ def test_execution_forecast_is_verified_but_not_business_impact():
                metadata={"workflow_run_id":"run", "observed":"success"})
     db = Ledger(model_predictions=[pred], workflow_runs=[run])
     assert verified_prediction_outcome(db, "a", row)
+    assert verified_prediction_outcome(db, "a", dict(row, before_value=Decimal("0.8"), after_value=Decimal("1")))
+    for malformed in (True, "1", Decimal("NaN"), float("inf")):
+        assert not verified_prediction_outcome(db, "a", dict(row, after_value=malformed))
+    for malformed in (True, "0.8", Decimal("NaN"), float("inf")):
+        assert not verified_prediction_outcome(
+            Ledger(model_predictions=[dict(pred, predicted_score=malformed)], workflow_runs=[run]), "a", row,
+        )
+    for malformed in (True, 2.5, "2"):
+        assert not verified_prediction_outcome(
+            Ledger(model_predictions=[dict(pred, horizon_days=malformed)], workflow_runs=[run]), "a", row,
+        )
     assert not verified_business_outcome(db, "a", row)
     assert not verified_prediction_outcome(db, "b", row)
     assert not verified_prediction_outcome(db, "a", dict(row, outcome_event="prediction_missed"))
