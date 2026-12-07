@@ -831,3 +831,42 @@ async def test_deep_investigation_does_not_spend_disabled_public_web_budget(monk
     assert "internet" not in stub_sources["order"]
     assert "business_graph" in stub_sources["order"]
     assert meta["evidenceSufficiency"]["additional_rounds_used"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ranked", [False, True])
+async def test_out_of_window_batches_never_reach_judge_or_prompt(monkeypatch, stub_sources, ranked):
+    from app.services import evidence_sufficiency_service as suff
+
+    async def rag(**_):
+        return "OLD RAG BLOCK", {}, [
+            {"kind": "knowledge", "content": "CURRENT EXCERPT", "source": "current"},
+            {"kind": "knowledge", "content": "FUTURE EXCERPT", "valid_from": "9999-01-01"},
+        ]
+
+    async def graph(**_):
+        return "OLD GRAPH BLOCK", {}, [
+            {"kind": "graph", "content": "EXPIRED EXCERPT", "valid_until": "2001-01-01"},
+        ]
+
+    seen = []
+
+    async def judge(**kwargs):
+        seen.append([row["content"] for row in kwargs["rows"]])
+        return SufficiencyVerdict(sufficient=len(seen) == 2, bar=kwargs["bar"],
+                                  assessor="deterministic", reason="fixture", gaps=[], confidence=None)
+
+    monkeypatch.setattr(ctx_mod, "_retrieve_org_rag", rag)
+    monkeypatch.setattr(ctx_mod, "_retrieve_business_graph", graph)
+    monkeypatch.setattr(suff, "assess_evidence_sufficiency", judge)
+    block, meta = await ctx_mod.build_unified_turn_knowledge_context(
+        org_id="org-1", query="What is our applicable account pricing?",
+        client=None, settings=_settings(cross_source_context_freshness_v1=True,
+                                       cross_source_context_engine_enabled=ranked),
+        classification={"department": "sales"},
+    )
+    assert seen == [["CURRENT EXCERPT"], ["CURRENT EXCERPT"]]
+    assert "CURRENT EXCERPT" in block
+    assert all(item not in block for item in ("OLD RAG BLOCK", "OLD GRAPH BLOCK",
+                                              "FUTURE EXCERPT", "EXPIRED EXCERPT"))
+    assert meta["temporalEvidenceExcluded"] == {"not_yet_effective": 1, "expired": 1}

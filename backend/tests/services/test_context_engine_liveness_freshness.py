@@ -51,10 +51,11 @@ def test_rows_of_deleted_inactive_or_foreign_documents_are_dropped():
 
 def test_document_dates_from_metadata_win_and_validity_is_carried():
     client = _docs({"id": "d1", "org_id": ORG_A, "is_active": True, "updated_at": _iso(1),
-                    "metadata": {"source_updated_at": _iso(40), "valid_until": _iso(-10)}})
+                    "metadata": {"source_updated_at": _iso(40), "valid_until": _iso(-10), "valid_from": _iso(10)}})
     kept, _ = keep_live_document_rows(client, ORG_A, [{"document_id": "d1", "content": "x"}])
     assert kept[0]["last_updated"] == client.tables["rag_documents"][0]["metadata"]["source_updated_at"]
     assert kept[0]["valid_until"]
+    assert kept[0]["valid_from"] == _iso(10)
 
 
 def test_liveness_fails_closed():
@@ -179,3 +180,21 @@ def test_ranked_prompt_excludes_inapplicable_records_before_ranking():
     assert next(source for source in fresh if source.source_id == "prior").metadata[
         "freshness_at"
     ] == "2026-12-07T00:00:00+00:00"
+
+
+@pytest.mark.asyncio
+async def test_authoritative_rag_valid_from_survives_to_normalized_retrieval_row(monkeypatch):
+    from tests.context_engine.harness import TABLES
+    import copy
+
+    tables = copy.deepcopy(TABLES)
+    for document in tables["rag_documents"]:
+        if document["org_id"] == ORG_A:
+            document.setdefault("metadata", {})["valid_from"] = _iso(-2)
+    monkeypatch.setattr("app.services.rag_service.get_rag_service", lambda: FakeRagService())
+    _, _, rows = await _retrieve_org_rag(
+        org_id=ORG_A, query="How much discount can reps give without approval?", agent=None,
+        settings=SimpleNamespace(cross_source_context_liveness_v1=True),
+        client=FakeClient(tables),
+    )
+    assert rows and all(row["valid_from"] == _iso(-2) for row in rows)

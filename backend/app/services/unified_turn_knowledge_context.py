@@ -20,11 +20,17 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from app.config import Settings
 from app.core.logging import get_logger
-from app.services.context_prioritization_engine import FABRIC_REFERENCE_SCOPE, is_fabric_evidence
+from app.services.context_prioritization_engine import (
+    FABRIC_REFERENCE_SCOPE,
+    evidence_applicability,
+    evidence_rows_to_context_sources,
+    is_fabric_evidence,
+)
 
 logger = get_logger(__name__)
 
@@ -83,10 +89,11 @@ class _LiveChunk:
                 "last_updated",
                 "source_updated_at",
                 "effective_at",
+                "valid_from",
                 "valid_until",
                 "superseded_at",
             )
-            if row.get(key)
+            if row.get(key) is not None
         }
 
 
@@ -138,8 +145,8 @@ def keep_live_document_rows(
         enriched["last_updated"] = (
             doc_meta.get("source_updated_at") or doc_meta.get("last_updated") or doc.get("updated_at")
         )
-        for key in ("effective_at", "valid_until", "superseded_at"):
-            if doc_meta.get(key):
+        for key in ("effective_at", "valid_from", "valid_until", "superseded_at"):
+            if key in doc_meta:
                 enriched[key] = doc_meta[key]
         kept.append(enriched)
     dropped = len(rows) - len(kept)
@@ -447,10 +454,11 @@ async def _retrieve_org_rag(
             or metadata.get("source_updated_at"),
             "effective_at": metadata.get("effective_at"),
         }
+        for key in ("valid_from", "valid_until", "superseded_at"):
+            if metadata.get(key) is not None:
+                row[key] = metadata[key]
         if liveness:
-            # Provenance survives to the prompt boundary: document identity for
-            # dedup and citation, and the dates freshness ranking needs.
-            for key in ("document_id", "source_id", "valid_until", "superseded_at"):
+            for key in ("document_id", "source_id"):
                 if metadata.get(key):
                     row[key] = metadata[key]
         rows.append(row)
@@ -655,7 +663,7 @@ def _emit_sufficiency_audit(
         loop_meta["audit_skipped"] = f"write_failed:{type(exc).__name__}"
 
 
-def _render_refined_evidence(rows: list[dict[str, Any]]) -> str:
+def _render_refined_evidence(rows: list[dict[str, Any]], *, heading: str | None = None) -> str:
     """Re-render only the excerpts the assessor judged load-bearing.
 
     The per-source formatters produce one block per source, so refinement cannot
@@ -684,8 +692,8 @@ def _render_refined_evidence(rows: list[dict[str, Any]]) -> str:
     if not lines:
         return ""
     return (
-        "REFINED EVIDENCE — the excerpts below were judged to carry the answer; "
-        "unrelated retrieved material has been removed:\n\n" + "\n\n".join(lines)
+        (heading or "REFINED EVIDENCE — the excerpts below were judged to carry the answer; "
+         "unrelated retrieved material has been removed:") + "\n\n" + "\n\n".join(lines)
     )
 
 
@@ -789,6 +797,43 @@ async def build_unified_turn_knowledge_context(
     meta["route_reason"] = route.reason
 
     rag_source_rows: list[dict[str, Any]] = []
+    fresh_on = freshness_enabled(settings)
+    evidence_as_of = datetime.now(UTC) if fresh_on else None
+    early_exclusions: list[dict[str, Any]] = []
+    exclusion_counts: dict[str, int] = {}
+
+    def accept_batch(
+        section: str, rows: list[dict[str, Any]], *, source: str, round_number: int,
+    ) -> bool:
+        tagged = _rows_for_round(rows, round_number=round_number, retrieval_source=source)
+        if evidence_as_of is not None:
+            kept = []
+            removed = False
+            for row in tagged:
+                _, reason = evidence_applicability(row, evidence_as_of)
+                if reason is None:
+                    kept.append(row)
+                else:
+                    removed = True
+                    exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
+                    early_exclusions.extend(
+                        {"id": item.source_id, "type": item.source_type, "reason": reason}
+                        for item in evidence_rows_to_context_sources([row], query=query)
+                    )
+            if removed:
+                from app.services.ingested_content_guard import RETRIEVED_DATA_NOTICE
+
+                # The original aggregate section could reintroduce a withheld
+                # row. Rebuild it from retained excerpts and keep the data guard.
+                section = _render_refined_evidence(
+                    kept, heading=f"RETRIEVED EXCERPTS FOR THIS TURN (not independently verified):\n{RETRIEVED_DATA_NOTICE}",
+                )
+                tagged = kept
+        rag_source_rows.extend(tagged)
+        if section:
+            evidence_sections.append(section)
+        return bool(section)
+
     # 3.0 Plus account inputs read Supabase; start them now so they overlap
     # retrieval instead of adding to it. Only created when an input flag is on.
     account_task: asyncio.Task[Any] | None = None
@@ -817,15 +862,7 @@ async def build_unified_turn_knowledge_context(
                 settings=settings,
             )
             meta.update(pack_meta)
-            rag_source_rows.extend(
-                _rows_for_round(
-                    rows,
-                    round_number=1,
-                    retrieval_source=SOURCE_KNOWLEDGE_PACK,
-                )
-            )
-            if section:
-                evidence_sections.append(section)
+            accept_batch(section, rows, source=SOURCE_KNOWLEDGE_PACK, round_number=1)
         except Exception as exc:  # noqa: BLE001
             meta["fabric_error"] = str(exc)[:200]
 
@@ -835,15 +872,7 @@ async def build_unified_turn_knowledge_context(
             org_id=org_id, query=query, agent=agent, settings=settings, client=client
         )
         meta.update(rag_meta)
-        rag_source_rows.extend(
-            _rows_for_round(
-                rows,
-                round_number=1,
-                retrieval_source=SOURCE_ORG_RAG,
-            )
-        )
-        if section:
-            evidence_sections.append(section)
+        accept_batch(section, rows, source=SOURCE_ORG_RAG, round_number=1)
     except Exception as exc:  # noqa: BLE001
         meta["org_rag_error"] = str(exc)[:200]
 
@@ -876,15 +905,7 @@ async def build_unified_turn_knowledge_context(
                 settings=settings,
             )
             meta.update(internet_meta)
-            rag_source_rows.extend(
-                _rows_for_round(
-                    rows,
-                    round_number=1,
-                    retrieval_source=SOURCE_INTERNET,
-                )
-            )
-            if internet_section:
-                evidence_sections.append(internet_section)
+            if accept_batch(internet_section, rows, source=SOURCE_INTERNET, round_number=1):
                 meta["auto_internet_when_thin"] = internal_thin
         except Exception as exc:  # noqa: BLE001
             meta["internet_error"] = str(exc)[:200]
@@ -996,15 +1017,7 @@ async def build_unified_turn_knowledge_context(
                         org_id=org_id, query=query, client=client, settings=settings
                     )
                 meta.update(extra_meta)
-                rag_source_rows.extend(
-                    _rows_for_round(
-                        rows,
-                        round_number=1 + loop_meta["additional_rounds_used"],
-                        retrieval_source=next_source,
-                    )
-                )
-                if section:
-                    evidence_sections.append(section)
+                accept_batch(section, rows, source=next_source, round_number=1 + loop_meta["additional_rounds_used"])
             except Exception as exc:  # noqa: BLE001
                 meta[f"{next_source}_error"] = str(exc)[:200]
 
@@ -1113,6 +1126,14 @@ async def build_unified_turn_knowledge_context(
             evidence_meta=meta,
         )
 
+    if exclusion_counts:
+        meta["temporalEvidenceExcluded"] = exclusion_counts
+        if not rag_source_rows:
+            advisory_sections.append(
+                "NO CURRENT RETRIEVED EVIDENCE — some excerpts were inapplicable "
+                "at the evaluation time and withheld. Do not use them as current facts."
+            )
+
     # ---- cross-source contradiction check --------------------------------
     contradiction_enabled = bool(
         getattr(settings, "evidence_contradiction_check_enabled", True)
@@ -1136,6 +1157,7 @@ async def build_unified_turn_knowledge_context(
             settings=settings,
             org_id=org_id,
             routing_tier=str((classification or {}).get("routing_tier") or "multi_step"),
+            **({"evaluated_at": evidence_as_of} if evidence_as_of is not None else {}),
         )
         conflict_section = format_contradiction_section(conflicts)
         if conflict_section:
@@ -1244,7 +1266,6 @@ async def build_unified_turn_knowledge_context(
     if active_ranking or shadow_ranking:
         from app.services.context_prioritization_engine import (
             ContextSource,
-            evidence_rows_to_context_sources,
             get_context_prioritization_engine,
             render_context_sources,
         )
@@ -1285,12 +1306,12 @@ async def build_unified_turn_knowledge_context(
         advisory_tokens = sum(max(1, len(section) // 4) for section in mandatory_sections)
         reserved_tokens = advisory_tokens + CONTEXT_BLOCK_OVERHEAD_TOKENS
         evidence_token_budget = max(0, token_budget - reserved_tokens)
-        fresh_on = freshness_enabled(settings)
-        stale_exclusions: list[dict[str, Any]] = []
+        stale_exclusions = list(early_exclusions)
         if fresh_on:
             from app.services.context_prioritization_engine import apply_source_freshness
 
-            normalized, stale_exclusions = apply_source_freshness(normalized)
+            normalized, ranking_exclusions = apply_source_freshness(normalized, now=evidence_as_of)
+            stale_exclusions.extend(ranking_exclusions)
         profile = get_context_prioritization_engine().build_context_profile(
             raw_sources=normalized,
             classification=classification or {},

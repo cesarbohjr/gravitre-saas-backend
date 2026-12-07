@@ -551,7 +551,7 @@ def _applicability_stamp(value: Any) -> datetime | None:
         return None
 
 
-def _applicability(
+def evidence_applicability(
     metadata: dict[str, Any], now: datetime,
 ) -> tuple[dict[str, datetime], str | None]:
     window = {}
@@ -590,7 +590,7 @@ def apply_source_freshness(
     excluded: list[dict[str, Any]] = []
     for source in sources:
         md = source.metadata
-        window, reason = _applicability(md, now)
+        window, reason = evidence_applicability(md, now)
         if reason is not None:
             excluded.append({"id": source.source_id, "type": source.source_type, "reason": reason})
             continue
