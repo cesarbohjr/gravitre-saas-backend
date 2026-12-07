@@ -177,6 +177,8 @@ export function createWorkletPcmPlayer(
     } catch { /* optional diagnostics cannot block audio */ }
   }
   node.port.onmessage = (event: MessageEvent) => {
+    // An event already queued by the browser cannot outlive this session.
+    if (disposed) return
     const msg = event.data as {
       type?: string
       active?: boolean
@@ -281,6 +283,12 @@ export function createWorkletPcmPlayer(
     dispose() {
       if (disposed) return
       disposed = true
+      active = false
+      origin = null
+      startConfirmed = false
+      playedFrames = 0
+      lastProgressFrame = null
+      postedSeconds = 0
       node.port.onmessage = null
       try { node.port.postMessage({ type: "dispose" }) } catch { /* port may be closed */ }
       try { node.port.close() } catch { /* port may be closed */ }

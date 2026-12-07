@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { PCM_FLUSH_FADE_S, createBufferSourcePcmPlayer } from "@/lib/voice-pcm-player"
+import { PCM_FLUSH_FADE_S, createBufferSourcePcmPlayer, createWorkletPcmPlayer } from "@/lib/voice-pcm-player"
 
 function fallbackFixture() {
   function source() {
@@ -80,5 +80,53 @@ describe("fallback PCM terminal disposal", () => {
     expect(sources[0].disconnect).toHaveBeenCalledTimes(1)
     expect(gains[1].disconnect).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe("AudioWorklet PCM terminal disposal", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("clears confirmed playback and ignores a late captured worklet callback", () => {
+    const { ctx } = fallbackFixture()
+    const port = {
+      onmessage: null as ((event: MessageEvent) => void) | null,
+      postMessage: vi.fn(),
+      close: vi.fn(),
+    }
+    vi.stubGlobal("AudioWorkletNode", class {
+      port = port
+      connect() {}
+      disconnect() {}
+    })
+    const onStarted = vi.fn()
+    const onActiveChange = vi.fn()
+    const onAcousticTiming = vi.fn()
+    const player = createWorkletPcmPlayer(ctx, { onStarted, onActiveChange, onAcousticTiming })
+    const receive = port.onmessage!
+    const deliver = (data: unknown) => receive({ data } as MessageEvent)
+    player.enqueue(new Int16Array(4800), 48000, 1)
+    deliver({ type: "started", frame: 480, epoch: 0 })
+    deliver({ type: "progress", played: 960, frame: 1440, epoch: 0 })
+    expect(player.originTime()).toBe(0.01)
+    expect(player.playedSeconds()).toBe(0.02)
+
+    player.dispose()
+    onStarted.mockClear()
+    onActiveChange.mockClear()
+    onAcousticTiming.mockClear()
+    deliver({ type: "started", frame: 1920, epoch: 0 })
+    deliver({ type: "active", active: false, seq: 1, epoch: 0 })
+    deliver({ type: "progress", played: 1440, frame: 2400, epoch: 0 })
+    player.enqueue(new Int16Array(4800), 48000, 2)
+    player.dispose()
+
+    expect(onStarted).not.toHaveBeenCalled()
+    expect(onActiveChange).not.toHaveBeenCalled()
+    expect(onAcousticTiming).not.toHaveBeenCalled()
+    expect(player.originTime()).toBeNull()
+    expect(player.playedSeconds()).toBe(0)
+    expect(player.isActive()).toBe(false)
+    expect(port.close).toHaveBeenCalledTimes(1)
+    expect(port.postMessage).toHaveBeenCalledTimes(2)
   })
 })
