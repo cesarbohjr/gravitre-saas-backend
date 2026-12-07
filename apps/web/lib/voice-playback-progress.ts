@@ -77,20 +77,24 @@ export function createPlaybackProgressTracker(): PlaybackProgressTracker {
   let entries = new Map<number, ReplyEntry>()
   let timelineS = 0
   let playedThroughS = 0
+  // Reply IDs advance within a socket session. After an eviction, any
+  // untracked earlier reply can no longer be reported with confidence.
+  let retiredThrough = -1
 
-  const entryFor = (replyId: number): ReplyEntry => {
-    let entry = entries.get(replyId)
-    if (!entry) {
-      entry = { pending: [], receivedS: 0, playedConfirmedS: 0, receiving: true, final: false }
-      entries.set(replyId, entry)
-      if (entries.size > MAX_TRACKED_REPLIES) {
-        // Drop the oldest reply whose reporting is complete; an open one only
-        // when every tracked reply is still open.
-        const finals = [...entries.entries()].filter(([, e]) => e.final).map(([id]) => id)
-        entries.delete(Math.min(...(finals.length ? finals : [...entries.keys()])))
-      }
+  const entryFor = (replyId: number): ReplyEntry | undefined => {
+    const existing = entries.get(replyId)
+    if (existing) return existing
+    if (replyId <= retiredThrough) return undefined
+    entries.set(replyId, { pending: [], receivedS: 0, playedConfirmedS: 0, receiving: true, final: false })
+    if (entries.size > MAX_TRACKED_REPLIES) {
+      // Drop the oldest reply whose reporting is complete; an open one only
+      // when every tracked reply is still open.
+      const finals = [...entries.entries()].filter(([, e]) => e.final).map(([id]) => id)
+      const retired = Math.min(...(finals.length ? finals : [...entries.keys()]))
+      entries.delete(retired)
+      retiredThrough = Math.max(retiredThrough, retired)
     }
-    return entry
+    return entries.get(replyId)
   }
 
   return {
@@ -101,13 +105,14 @@ export function createPlaybackProgressTracker(): PlaybackProgressTracker {
       const startS = timelineS
       timelineS += seconds
       if (!isReplyId(replyId)) return
-      if (!entries.has(replyId)) {
+      const wasTracked = entries.has(replyId)
+      const entry = entryFor(replyId)
+      if (!entry || entry.final) return
+      if (!wasTracked) {
         // A newer reply's audio means older replies get no more audio. They
         // may still be playing, so they stay open until played out.
         for (const [otherId, other] of entries) if (otherId < replyId) other.receiving = false
       }
-      const entry = entryFor(replyId)
-      if (entry.final) return
       entry.receivedS += seconds
       const last = entry.pending.at(-1)
       if (last?.endS === startS) last.endS = timelineS

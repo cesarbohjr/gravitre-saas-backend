@@ -88,6 +88,24 @@ describe("playback progress tracker", () => {
     expect(t.reports(0, { reason: "barge_in", interrupted: true })).toEqual([])
   })
 
+  it("does not recreate a retired interruption after the bounded history rolls over", () => {
+    const t = createPlaybackProgressTracker()
+    for (const id of [1, 2, 3, 4, 5, 6]) {
+      t.noteReceived(id, 1600, 16000)
+      expect(t.reports(0.05, { reason: "interrupted", interrupted: true, ensureReplyId: id }))
+        .toEqual([expect.objectContaining({ reply_id: id, played_ms: 50, final: true })])
+      t.reset()
+    }
+    expect(t.reports(0, { reason: "interrupted", interrupted: true, ensureReplyId: 1 })).toEqual([])
+    // Audio counted by the player but no longer attributable to a reply still
+    // occupies its own slot; it must not count for the new reply.
+    t.noteReceived(1, 1600, 16000)
+    t.noteReceived(7, 1600, 16000)
+    expect(t.reports(0.12, { reason: "periodic" })).toEqual([
+      expect.objectContaining({ reply_id: 7, played_ms: 20, received_ms: 100 }),
+    ])
+  })
+
   it("reports an interrupted reply whose audio never arrived as played 0", () => {
     const t = createPlaybackProgressTracker()
     const reports = t.reports(0, { reason: "interrupted", interrupted: true, ensureReplyId: 7 })
