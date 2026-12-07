@@ -10,7 +10,7 @@ import pytest
 from app.config import Settings
 from app.services.model_selector import ModelSelector
 from app.services.nexus_receipt_calibration import ShadowReceiptCohort, read_receipt_calibrated_choice
-from app.services.nexus_scoped_llm_reader import LLMReadScope
+from app.services.nexus_scoped_llm_reader import CapturedScopedLLMControl, LLMReadScope
 
 ORG = "10000000-0000-4000-8000-000000000010"
 ENV = "20000000-0000-4000-8000-000000000010"
@@ -99,11 +99,38 @@ async def test_shadow_advances_concrete_canonical_selection_without_dispatch(mon
     baseline_call = AsyncMock(return_value=({"llm_tier": "standard", "llm_model": "default-model"}, None))
     monkeypatch.setattr(selector, "select_scoped_llm_with_decision", baseline_call)
 
-    got = await selector.review_scoped_llm_receipts(ORG, TASK, SCOPE, cohort())
-    assert got["baseline"] == {"llm_tier": "standard", "llm_model": "default-model"}
+    frozen = replace(cohort(), control=CapturedScopedLLMControl(ORG, SCOPE, SEGMENT, CUTOFF, ()))
+    got = await selector.review_scoped_llm_receipts(ORG, TASK, SCOPE, frozen)
+    baseline_call.assert_not_awaited()
+    assert got["baseline"]["llm_tier"] == "standard"
+    assert got["baseline"]["llm_model"] == "default-model"
     assert got["model_only"]["llm_tier"] == "standard"
     assert got["candidate"]["llm_tier"] == ("standard" if same_model else "reasoning")
     assert got["reason"] == ("no_concrete_model_change" if same_model else "qualified_shadow_preference")
     assert got["observations"] == 60
     assert len(got["evidence_sha256"]) == 64
     assert set(got) == {"baseline", "candidate", "model_only", "reason", "observations", "evidence_sha256"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["missing", "wrong_org", "late", "wrong_environment", "wrong_segment"])
+async def test_shadow_requires_a_frozen_exact_control_before_any_read(monkeypatch, case):
+    selector = ModelSelector(Settings(_env_file=None, domain_adaptive_learning_enabled=False))
+    lookup = Mock(side_effect=AssertionError("shadow review must not read without a frozen control"))
+    mutable = AsyncMock(side_effect=AssertionError("shadow review must not enter the planner decision lane"))
+    monkeypatch.setattr("app.services.model_selector.get_supabase_client", lookup)
+    monkeypatch.setattr(selector, "select_scoped_llm_with_decision", mutable)
+    control = CapturedScopedLLMControl(ORG, SCOPE, SEGMENT, CUTOFF, ())
+    variants = {
+        "missing": None,
+        "wrong_org": replace(control, org_id=ENV),
+        "late": replace(control, captured_at=CUTOFF + timedelta(seconds=1)),
+        "wrong_environment": replace(control, scope=replace(SCOPE, environment_id=ORG)),
+        "wrong_segment": replace(control, segment_key="finance:objective_review"),
+    }
+    got = await selector.review_scoped_llm_receipts(ORG, TASK, SCOPE, replace(cohort(), control=variants[case]))
+    assert got["reason"] == "ineligible_control_snapshot"
+    assert got["observations"] == 0 and got["evidence_sha256"] is None
+    assert got["model_only"] == got["baseline"] == got["candidate"]
+    lookup.assert_not_called()
+    mutable.assert_not_awaited()

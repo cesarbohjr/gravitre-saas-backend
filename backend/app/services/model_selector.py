@@ -189,26 +189,25 @@ class ModelSelector:
         ):
             return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
                     "reason": "ineligible_shadow_request", "observations": 0, "evidence_sha256": None}
-        if cohort.control is not None:
-            segment = parse_segment_key(classification)
-            if not isinstance(cohort.control, CapturedScopedLLMControl) or not cohort.control.eligible(
-                org_id, scope, segment, cohort.cutoff,
-            ):
+        segment = parse_segment_key(classification)
+        control = cohort.control
+        # Shadow evaluation never falls through to the active decision path.
+        # Both control and candidate must be evaluated against frozen inputs.
+        if not isinstance(control, CapturedScopedLLMControl) or not control.eligible(
+            org_id, scope, segment, cohort.cutoff,
+        ):
+            return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
+                    "reason": "ineligible_control_snapshot", "observations": 0, "evidence_sha256": None}
+        original["segment_key"] = segment
+        baseline = apply_model_selection_policy(original, classification)
+        if baseline["llm_tier"] != original["llm_tier"]:
+            concrete = self._router.resolve_scoped_llm_tier(baseline["llm_tier"])
+            if not concrete:
                 return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
-                        "reason": "ineligible_control_snapshot", "observations": 0, "evidence_sha256": None}
-            original["segment_key"] = segment
-            baseline = apply_model_selection_policy(original, classification)
-            if baseline["llm_tier"] != original["llm_tier"]:
-                concrete = self._router.resolve_scoped_llm_tier(baseline["llm_tier"])
-                if not concrete:
-                    return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
-                            "reason": "control_model_unavailable", "observations": 0, "evidence_sha256": None}
-                baseline = {**baseline, "llm_model": concrete}
-            choice = choose_scoped_llm(cohort.control.as_rows(), f"llm:{baseline['llm_tier']}")
-            baseline = self._apply_scoped_choice(baseline, original, classification, choice)
-        else:
-            # Legacy exploratory shadow calls are not allowed in scored holdouts.
-            baseline, _ = await self.select_scoped_llm_with_decision(org_id, classification, scope)
+                        "reason": "control_model_unavailable", "observations": 0, "evidence_sha256": None}
+            baseline = {**baseline, "llm_model": concrete}
+        choice = choose_scoped_llm(control.as_rows(), f"llm:{baseline['llm_tier']}")
+        baseline = self._apply_scoped_choice(baseline, original, classification, choice)
         default = f"llm:{baseline['llm_tier']}"
         try:
             client = get_supabase_client(self.settings)
@@ -216,7 +215,7 @@ class ModelSelector:
             return {"model_only": model_only, "baseline": baseline, "candidate": baseline,
                     "reason": "evidence_unavailable", "observations": 0, "evidence_sha256": None}
         choice = await read_receipt_calibrated_choice(
-            client, scope, cohort, org_id=org_id, segment_key=parse_segment_key(classification), default=default,
+            client, scope, cohort, org_id=org_id, segment_key=segment, default=default,
         )
         candidate, reason = baseline, choice.reason
         if choice.strategy_key != default:
