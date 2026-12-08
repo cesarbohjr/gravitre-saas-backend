@@ -639,6 +639,12 @@ def push_job_deliverable(
     if blocked:
         raise DeliveryBlocked(blocked)
     result = _job_result(job)
+    if result.get("push_status") == "outcome_uncertain":
+        # A subsequent request is not evidence that the earlier send failed.
+        # Preserve the persisted hold until Core can independently reconcile it.
+        raise DeliveryBlocked(
+            "The previous push may have gone through. Reconcile that delivery before pushing again."
+        )
     content = _resolve_deliverable_content(result)
     if not content:
         raise ValueError("No deliverable content to push")
