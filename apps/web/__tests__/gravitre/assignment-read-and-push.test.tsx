@@ -203,6 +203,18 @@ describe("Push hold across reloads", () => {
     expect(button("Push")!.disabled).toBe(true)
   })
 
+  it("a delivery time from Core older than, or the same instant as, the held push keeps it held", async () => {
+    state.push.mockRejectedValue(coreError(504, "Upstream timed out")); state.data = withResult({ push_status: "sent", pushed_at: "2026-12-05T07:00:00Z" }); render()
+    await act(async () => button("Push")!.click())
+    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }); reload()
+    expect(button("Push")!.disabled).toBe(true)
+    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-05T09:00:00+02:00" }); reload()
+    expect(button("Push")!.disabled).toBe(true)
+    expect(notice()).toBeDefined()
+    expect(container.textContent).not.toContain("Last pushed to")
+    expect(window.localStorage.getItem(HOLDS)).not.toBeNull()
+  })
+
   it("a 409 for a push Core recorded as outcome_uncertain is held, not called nothing pushed", async () => {
     state.push.mockRejectedValue(coreError(409, "The push to HubSpot may have gone through before the connection dropped."))
     state.fetchJob.mockResolvedValue(withResult({ push_status: "outcome_uncertain", push_attempted_at: "2026-12-08T07:10:00Z" }))

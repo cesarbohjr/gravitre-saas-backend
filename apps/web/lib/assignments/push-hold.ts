@@ -6,8 +6,10 @@ import type { AgentJob } from "@/hooks/use-async-job"
  * tabs and sign-ins until Core's own record of the job settles it:
  *
  * - Core recorded `push_status: "outcome_uncertain"`: held, whatever this browser remembers.
- * - This browser holds a push and Core has since recorded a delivery (`pushed_at` differs from the
- *   value Core had when the push was sent): reconciled, so the hold is released.
+ * - This browser holds a push and Core has since recorded a delivery: `pushed_at` is a valid time
+ *   strictly later than the one Core had when the push was sent (or there was none then). Only
+ *   then is the hold released. An older, equal or unreadable time keeps it, and so does the same
+ *   instant written another way: times are compared as instants, never as text.
  * - Otherwise a remembered hold stays. Nothing expires it, and the Front never releases it itself.
  *
  * Holds are kept per signed-in user and workspace (the approval identity key), per assignment.
@@ -42,8 +44,22 @@ export function corePushRecord(job: AgentJob | null | undefined): CorePushRecord
 export function pushHoldState(record: CorePushRecord, stored: StoredPushHold | null): PushHoldState {
   if (record.status === "outcome_uncertain") return "core_uncertain"
   if (!stored) return "none"
-  if (record.pushedAt && record.pushedAt !== stored.baselinePushedAt) return "reconciled"
-  return "held"
+  return deliveredAfter(record.pushedAt, stored.baselinePushedAt) ? "reconciled" : "held"
+}
+
+/** True only when `pushedAt` is a readable instant strictly after `baseline` (or no baseline). */
+function deliveredAfter(pushedAt: string | null, baseline: string | null): boolean {
+  const after = instant(pushedAt)
+  if (after === null) return false
+  if (baseline === null) return true
+  const before = instant(baseline)
+  return before !== null && after > before
+}
+
+function instant(value: string | null): number | null {
+  if (!value) return null
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? ms : null
 }
 
 function storageKey(identityKey: string): string {

@@ -82,6 +82,30 @@ test.describe("Assignment: an unconfirmed push stays held until Core settles it"
     expect(errors).toEqual([])
   })
 
+  test("an older or equivalent delivery time from Core keeps it held", async ({ page }, info) => {
+    const errors = await open(page, {
+      [READ]: { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-05T07:00:00Z" }) },
+      [PUSH]: { status: 504, body: { detail: "Upstream timed out" } },
+    })
+    await pushButton(page).click()
+    await expect(notice(page)).toBeVisible()
+    await page.reload()
+    await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }) })
+    await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(1)
+    await expect(pushButton(page)).toBeDisabled()
+    await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-05T09:00:00+02:00" }) })
+    await page.waitForTimeout(5500)
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(2)
+    await expect(pushButton(page)).toBeDisabled()
+    await expect(notice(page)).toBeVisible()
+    await expect(page.getByText(/^Last pushed to HubSpot on /)).toHaveCount(0)
+    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-push-held-older-time.png` })
+    expect(errors).toEqual([])
+  })
+
   test("a 409 Core recorded as outcome_uncertain is held, not called nothing pushed", async ({ page }, info) => {
     const errors = await open(page, { [PUSH]: { status: 409, delayMs: 800, body: { detail: "The push to HubSpot may have gone through before the connection dropped. Check HubSpot before pushing again so it is not sent twice." } } })
     await pushButton(page).click()
