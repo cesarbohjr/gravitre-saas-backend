@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState, type FormEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import Link from "next/link"
 import { toast } from "@/components/agents/overlays/toast"
 import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
@@ -10,6 +10,9 @@ import { DashboardTeamArt } from "@/components/dashboard/art/dashboard-art"
 import { DepartmentIcon } from "@/components/agents/department-icon"
 import { relativeTime } from "@/lib/agent-job-result"
 import { approvalsApi } from "@/lib/api"
+import { approvalDecisionReceipt, assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
+import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { approveAssignment, type DemoAssignment } from "@/lib/demo-assignments"
 import type { Agent } from "@/types/api"
 
@@ -276,6 +279,16 @@ export function AiNativeView({
   const [query, setQuery] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
   const [done, setDone] = useState<string[]>([])
+  // Decisions are sent pinned to the workspace they were made in; a late answer from another
+  // workspace is dropped. One Core didn't answer may have gone through: never retried or re-offered.
+  const { identity } = useApprovalWorkspace()
+  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
+  const unconfirmed = useUnconfirmedDecisions()
+  const [announceId, setAnnounceId] = useState<string | null>(null)
+  const announceRef = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => {
+    if (announceId) announceRef.current?.focus()
+  }, [announceId])
 
   const allDecisions = useMemo(() => buildDecisions(data), [data])
   const decisions = allDecisions.filter((d) => !done.includes(d.id))
@@ -336,19 +349,30 @@ export function AiNativeView({
   }
 
   const approve = async (d: Decision) => {
+    if (busy || unconfirmed.has(d.id) || !scope || !isCurrent()) return
     setBusy(d.id)
+    const raw = d.id.split(":").slice(1).join(":")
+    let receipt: ReturnType<typeof approvalDecisionReceipt>
     try {
-      const raw = d.id.split(":").slice(1).join(":")
-      if (d.kind === "assignment") await approveAssignment(raw)
-      else await approvalsApi.approve(raw)
-      setDone((prev) => [...prev, d.id])
-      toast.success("Approved. The agent is continuing.")
-      onDecided()
+      // Only the request itself decides whether Core answered; what happens after is not a decision failure.
+      receipt = d.kind === "assignment"
+        ? assignmentDecisionReceipt(await approveAssignment(raw, undefined, scope))
+        : approvalDecisionReceipt(await approvalsApi.approve(raw, undefined, scope))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not approve. Try again from Approvals.")
+      if (!isCurrent()) return
+      if (unconfirmed.hold(d.id, error)) {
+        setAnnounceId(d.id)
+        return
+      }
+      toast.error(error instanceof Error && error.message ? error.message : "Gravitre refused this decision. Open Approvals to see why.")
+      return
     } finally {
       setBusy(null)
     }
+    if (!isCurrent()) return
+    if (!receipt.keepSelected) setDone((prev) => [...prev, d.id])
+    toast[receipt.tone](receipt.title, { description: receipt.description })
+    onDecided()
   }
 
   const name = firstName(userName)
@@ -456,8 +480,18 @@ export function AiNativeView({
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.35 }}>{d.title}</div>
                   <div style={{ fontSize: 14, color: "var(--gv-muted)", marginTop: 6, lineHeight: 1.5 }}>{d.why}</div>
+                  {unconfirmed.has(d.id) ? (
+                    <p
+                      ref={announceId === d.id ? announceRef : undefined}
+                      tabIndex={-1}
+                      role="status"
+                      style={{ fontSize: 14, fontWeight: 500, color: "var(--gv-amber-text)", margin: "10px 0 0", lineHeight: 1.5 }}
+                    >
+                      {UNCONFIRMED_DECISION_NOTICE}
+                    </p>
+                  ) : null}
                   <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-                    <button type="button" className="gv-btn primary" disabled={busy === d.id} onClick={() => void approve(d)}>
+                    <button type="button" className="gv-btn primary" disabled={busy === d.id || unconfirmed.has(d.id)} onClick={() => void approve(d)}>
                       {busy === d.id ? "Approving…" : "Approve"}
                     </button>
                     <Link className="gv-btn ghost" href={d.reviewHref}>
