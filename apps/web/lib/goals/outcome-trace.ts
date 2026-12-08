@@ -38,6 +38,10 @@ function decision(run: LedgerRun): TraceStep {
 function confirmed(run: LedgerRun): TraceStep {
   const base = { key: "confirmed" as const, label: "Provider confirmation" }
   const success = run.effects.find((e) => e.result === "success")
+  if (run.repeatedReceipt) {
+    const first = run.effects[0]
+    return { ...base, state: "skipped", text: "Same receipt as a newer run listed here: one result, not two", receiptId: first.receiptId, at: first.verifiedAt }
+  }
   if (success) {
     const more = run.effects.filter((e) => e.result === "success").length - 1
     return {
@@ -69,6 +73,7 @@ function confirmed(run: LedgerRun): TraceStep {
 
 function measured(run: LedgerRun, confirmation: TraceStep): TraceStep {
   const base = { key: "measured" as const, label: "Goal measurement" }
+  if (run.repeatedReceipt) return { ...base, state: "skipped", text: "Not counted again" }
   if (confirmation.state === "done")
     return { ...base, state: "waiting", text: "Counts only when Core measures the goal. Core reports the goal's total, not each run's share" }
   if (run.kind === "awaiting" || run.kind === "approval" || run.kind === "in_progress")

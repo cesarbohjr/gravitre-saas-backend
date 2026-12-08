@@ -47,6 +47,8 @@ export type LedgerRun = {
   effects: ObjectiveVerifiedEffect[]
   /** Core couldn't read a durable proof record for this run (unknown, not a failure). */
   proofUnknown: boolean
+  /** Every receipt on this run is already on a newer run listed here (a replay): one result, not two. */
+  repeatedReceipt: boolean
   href: string
 }
 
@@ -90,13 +92,20 @@ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): R
 export function buildLedger(records: ObjectiveLinkedRecords | undefined): LedgerRun[] {
   if (!records || records.status !== "available") return []
   const seen = new Set<string>()
+  // Receipts already shown on a newer run. A replayed response can repeat them; one receipt is one result.
+  const shownReceipts = new Set<string>()
   const out: LedgerRun[] = []
   for (const run of records.runs ?? []) {
     if (!run?.runId || seen.has(run.runId)) continue
     seen.add(run.runId)
-    const effects = Array.isArray(run.verifiedOutcomes)
-      ? [...run.verifiedOutcomes].sort((a, b) => (b.verifiedAt ?? "").localeCompare(a.verifiedAt ?? ""))
-      : []
+    const distinct = new Map<string, ObjectiveVerifiedEffect>()
+    for (const e of Array.isArray(run.verifiedOutcomes) ? run.verifiedOutcomes : []) {
+      const key = `${e.outcomeId}|${e.receiptId}`
+      if (!distinct.has(key)) distinct.set(key, e)
+    }
+    const effects = [...distinct.values()].sort((a, b) => (b.verifiedAt ?? "").localeCompare(a.verifiedAt ?? ""))
+    const repeatedReceipt = effects.length > 0 && effects.every((e) => shownReceipts.has(e.receiptId))
+    for (const e of effects) shownReceipts.add(e.receiptId)
     out.push({
       runId: run.runId,
       playRunId: run.playRunId,
@@ -108,6 +117,7 @@ export function buildLedger(records: ObjectiveLinkedRecords | undefined): Ledger
       approvalsTruncated: Boolean(run.approvalsTruncated),
       effects,
       proofUnknown: run.verifiedOutcomes === null,
+      repeatedReceipt,
       href: `/runs/${encodeURIComponent(run.runId)}`,
     })
   }
@@ -126,7 +136,8 @@ const WAITING: RunKind[] = ["approval", "awaiting", "in_progress"]
 const PROBLEMS: RunKind[] = ["failed", "declined"]
 
 export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
-  if (filter === "verified") return runs.filter((r) => r.kind === "verified" || r.kind === "verified_failure")
+  // A run that only repeats a newer run's receipt is the same result: listed under All, not counted again.
+  if (filter === "verified") return runs.filter((r) => (r.kind === "verified" || r.kind === "verified_failure") && !r.repeatedReceipt)
   if (filter === "waiting") return runs.filter((r) => WAITING.includes(r.kind))
   if (filter === "problems") return runs.filter((r) => PROBLEMS.includes(r.kind))
   return runs
@@ -186,6 +197,7 @@ export function ledgerNotes(progress: Pick<ObjectiveProgress, "linkedRecords" | 
   }
   if (records.truncated) notes.push("Showing the newest 50 runs. Older runs aren't listed here and may hold more results.")
   if (runs.some((r) => r.approvalsTruncated)) notes.push("Some runs have more decisions than are listed. Open the run to see them all.")
+  if (runs.some((r) => r.repeatedReceipt)) notes.push("A receipt appears on more than one run. It's one result, and it's counted once here.")
   if (progress.attributionStatus === "partial" || (records.truncated && progress.attributionStatus === "available"))
     notes.push("The confirmed total is incomplete: some results aren't measured or listed yet. Measurements can be positive or negative, so the rest may raise or lower it.")
   return notes

@@ -64,6 +64,32 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
     expect(errors).toEqual([])
   })
 
+  test("replay: the same receipt is shown once, counted once, and the repeat is said", async ({ page }) => {
+    const base = goalProgress({ attributed: {}, status: "partial" })
+    const ticket = base.linkedRecords.runs.find((r) => r.runId === "run_ticket")!
+    const replayed = {
+      ...base,
+      linkedRecords: {
+        ...base.linkedRecords,
+        runs: [
+          // The replayed response lists the same outcome twice on the run...
+          { ...ticket, verifiedOutcomes: [...ticket.verifiedOutcomes, ...ticket.verifiedOutcomes] },
+          // ...and Core also linked an older run carrying the same receipt.
+          { ...ticket, runId: "run_ticket_replay", playRunId: "prun_3b" },
+        ],
+      },
+    }
+    const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: replayed } })
+    await expect(entry(page, "1 verified success")).toHaveCount(1)
+    await expect(page.getByRole("link", { name: /verified successes/ })).toHaveCount(0)
+    const repeat = trace(page, "Same result as a newer run").getByRole("listitem")
+    await expect(repeat.nth(2)).toHaveText(/Same receipt as a newer run listed here: one result, not two · receipt rcpt_1/)
+    await expect(repeat.nth(3)).toHaveText(/Not counted again/)
+    await expect(page.getByRole("button", { name: /^Verified/ })).toContainText("1")
+    await expect(page.getByRole("note").filter({ hasText: "A receipt appears on more than one run" })).toBeVisible()
+    expect(errors).toEqual([])
+  })
+
   test("keyboard: the trace adds no tab stops, and each run's link is reachable in order", async ({ page }, info) => {
     await open(page, { ...persona.smbOwner, [PROGRESS]: { body: goalProgress({ attributed: {}, status: "partial" }) } })
     const focusableInTraces = await page.locator("#ledger .gl-trace").evaluateAll(

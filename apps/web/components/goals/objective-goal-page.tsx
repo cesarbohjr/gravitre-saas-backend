@@ -93,6 +93,7 @@ const BADGE: Record<RunKind, string> = {
 }
 
 function runTitle(run: LedgerRun): string {
+  if (run.repeatedReceipt) return "Same result as a newer run"
   switch (run.kind) {
     case "verified": {
       const ok = run.effects.filter((e) => e.result === "success").length
