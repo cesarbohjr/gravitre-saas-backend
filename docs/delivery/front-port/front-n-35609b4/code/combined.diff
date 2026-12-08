@@ -1,0 +1,548 @@
+diff --git a/apps/mobile/APPROACH.md b/apps/mobile/APPROACH.md
+index b1e8ecf84..3a1f1dd35 100644
+--- a/apps/mobile/APPROACH.md
++++ b/apps/mobile/APPROACH.md
+@@ -23,6 +23,7 @@ Evidence from the repository:
+ |---|---|---|
+ | Sign-in | The phone shows a 6-character code and opens `gravitre.app/mobile/connect?code=…` in the browser. It accepts `gravitre://auth` only for the sign-in it started, within 5 minutes, with the same code. Other links are ignored and nothing is saved. API hosts are restricted to Gravitre's. | `src/lib/sign-in.ts`, `src/screens/SignIn.tsx`, web `app/mobile/connect` |
+ | Session storage | Tokens are stored only in platform secure storage, through native `secret_*` commands. On iOS that is the Keychain, via keyring apple-native. A save counts only when the value reads back. If the store refuses, the session is kept in memory for this launch only, and the screen says the sign-in won't be remembered. Tokens are never written to localStorage or sessionStorage, and a test checks this. | `src/lib/secure-store.ts`, `src/lib/session-keeper.ts`, `src-tauri/src/lib.rs` |
++| Approval detail | Decisions are made only from a request's detail, never from the list. The detail shows what will happen, why it is waiting, risk, SLA and approvals received, using the web Approvals view model, so the wording matches web. Web links open on gravitre.app. A request Core lists for another environment can't be decided on the phone, and the screen says where to decide it. Reject takes an optional reason of up to 500 characters, trimmed, sent once. | `src/lib/approval-detail.ts`, `src/screens/ApprovalDetail.tsx` |
+ | Approvals | Approve and reject each send one request, with no retry. When no answer comes back (offline, a timeout or a 5xx), the request is held per workspace and survives an app restart. The buttons stay hidden until Core's history settles the request, or the person taps "I checked, let me decide again". A 409 reads "Someone already decided this". Core's refusal text is shown as is. "Approved" appears only when Core's answer says so. | `src/lib/decide.ts`, `src/screens/Approvals.tsx` |
+ | Interruption | Core's lists are read again when the app returns to the foreground and when the connection comes back. Nothing in flight is re-sent. | `src/lib/lifecycle.ts` |
+ | Offline | Decisions are turned off, and the screen says "Nothing is queued". | `src/lib/decide.ts` |
+@@ -47,7 +48,8 @@ Evidence from the repository:
+ 
+ ## What ran here
+ 
+-- `vitest`: 23 tests. Six mutations were each caught by a failing test:
++- `vitest`: 30 tests (slice 2 added 7). Slice 2 mutations, each caught by a failing test: the environment mismatch not blocking, the reason not trimmed, a one-tap Approve in the list, and an empty environment treated as a mismatch.
++- Slice 1 `vitest`: 23 tests. Six mutations were each caught by a failing test:
+   - no hold guard;
+   - sending while offline;
+   - no read-back;
+diff --git a/apps/mobile/src/App.tsx b/apps/mobile/src/App.tsx
+index 51e0e9587..f94eeb305 100644
+--- a/apps/mobile/src/App.tsx
++++ b/apps/mobile/src/App.tsx
+@@ -39,7 +39,7 @@ export function App(props: {
+   return (
+     <>
+       {notice ? <p role="status" className="note banner">{notice}</p> : null}
+-      <Approvals key={scope} api={api} scope={scope} stillCurrent={() => keeper.get()?.orgId === pinned.orgId && keeper.get()?.environment === pinned.environment} />
++      <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={(path) => void props.openWeb(`${pinned.appBase}${path}`)} stillCurrent={() => keeper.get()?.orgId === pinned.orgId && keeper.get()?.environment === pinned.environment} />
+       <footer className="bar">
+         <button className="btn secondary" onClick={() => { clearAllUnconfirmed(); void keeper.clear() }}>Sign out</button>
+       </footer>
+diff --git a/apps/mobile/src/__tests__/approval-detail.test.ts b/apps/mobile/src/__tests__/approval-detail.test.ts
+new file mode 100644
+index 000000000..a882c43aa
+--- /dev/null
++++ b/apps/mobile/src/__tests__/approval-detail.test.ts
+@@ -0,0 +1,32 @@
++import { describe, expect, it } from "vitest"
++import { normalizeApproval } from "@web/components/approvals/decision-queue/model"
++import { approvalDetail } from "../lib/approval-detail"
++
++const now = Date.parse("2026-12-08T12:00:00Z")
++
++describe("approval detail on the phone uses the web wording", () => {
++  it("workflow run: action, workflow link, approvals needed and SLA", () => {
++    const a = normalizeApproval({
++      id: "w1", title: "Run renewal workflow", status: "pending", type: "workflow", gate_type: "execute",
++      environment: "production", required_approvals: 2, approvals_received: 1,
++      requested_at: "2026-12-08T11:00:00Z", sla_deadline: "2026-12-08T14:00:00Z",
++      context: { workflow_name: "Renewals", workflow_id: "wf-1" },
++    })
++    const d = approvalDetail(a, "production", now)
++    expect(d.kind).toBe("Workflow run")
++    expect(d.rows).toContainEqual({ term: "Workflow", value: "Renewals", href: "/workflows/wf-1" })
++    expect(d.rows).toContainEqual({ term: "Approvals needed", value: "2 (1 received)" })
++    expect(d.waiting).toBe("Waiting on you · 1 of 2 approvals")
++    expect(d.sla?.text).toMatch(/^Due in/)
++    expect(d.environmentMismatch).toBeNull()
++  })
++
++  it("an empty environment from Core is not treated as a mismatch", () => {
++    expect(approvalDetail(normalizeApproval({ id: "x", status: "pending" }), "production", now).environmentMismatch).toBeNull()
++  })
++
++  it("a different environment is a mismatch, with both named", () => {
++    const d = approvalDetail(normalizeApproval({ id: "x", status: "pending", environment: "Staging" }), "production", now)
++    expect(d.environmentMismatch).toMatch(/for Staging, and this phone is signed in to Production/)
++  })
++})
+diff --git a/apps/mobile/src/__tests__/approvals-screen.test.tsx b/apps/mobile/src/__tests__/approvals-screen.test.tsx
+index 1965c34a3..6e8a3e436 100644
+--- a/apps/mobile/src/__tests__/approvals-screen.test.tsx
++++ b/apps/mobile/src/__tests__/approvals-screen.test.tsx
+@@ -3,35 +3,101 @@ import { act } from "react"
+ import { createRoot, type Root } from "react-dom/client"
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ import { scopeKey } from "@companion/recovery"
+-import type { Approval } from "@web/components/approvals/decision-queue/model"
++import { normalizeApproval, type Approval } from "@web/components/approvals/decision-queue/model"
+ import { Approvals } from "../screens/Approvals"
+ 
+ ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+ 
+ const scope = scopeKey("org-1", "production")
+-const pending = [{ id: "ap-1", title: "Send renewal email", status: "pending" }] as unknown as Approval[]
++const write = normalizeApproval({
++  id: "ap-1",
++  title: "Send renewal email",
++  status: "pending",
++  gate_type: "chat_connector_write",
++  environment: "production",
++  context: { action: "send_email", label: "Send email", integration: "gmail", args: { to: "buyer@example.com", subject: "Renewal" }, risk_level: "medium", run_id: "run-9" },
++  policy: { source: "hitl_default", required_approvals: 1 },
++})
++let pending: Approval[] = [write]
+ let root: Root
+ let host: HTMLDivElement
+ 
+-function fakeApi(approve: () => Promise<Record<string, unknown>>) {
++function fakeApi(approve: () => Promise<Record<string, unknown>> = async () => ({ success: true })) {
+   return {
+     approvals: vi.fn(async () => pending),
+     approvalHistory: vi.fn(async () => [] as Approval[]),
+     approve: vi.fn(approve),
+-    reject: vi.fn(async () => {}),
++    reject: vi.fn(async (_id: string, _comment: string) => {}),
+   }
+ }
+ const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+ const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined
++const render = async (api: ReturnType<typeof fakeApi>, extra: Record<string, unknown> = {}) => {
++  await act(async () => root.render(<Approvals api={api} scope={scope} stillCurrent={() => true} initiallyOnline {...extra} />))
++  await flush()
++}
++const openFirst = async () => {
++  await act(async () => (host.querySelector(".card-open") as HTMLButtonElement).click())
++}
+ 
+-beforeEach(() => { localStorage.clear(); host = document.createElement("div"); document.body.append(host); root = createRoot(host) })
++beforeEach(() => { pending = [write]; localStorage.clear(); host = document.createElement("div"); document.body.append(host); root = createRoot(host) })
+ afterEach(() => { act(() => root.unmount()); host.remove() })
+ 
+-describe("mobile approvals screen", () => {
+-  it("after an unconfirmed approve, hides the buttons, announces it with focus, and survives a reopen", async () => {
+-    const api = fakeApi(async () => { throw new TypeError("Load failed") })
+-    await act(async () => root.render(<Approvals api={api} scope={scope} stillCurrent={() => true} initiallyOnline />))
++describe("mobile approvals: decide from the detail, never from the list", () => {
++  it("the list offers no Approve; the detail shows what will happen and why it waits, with focus on the title", async () => {
++    await render(fakeApi())
++    expect(button("Approve")).toBeUndefined()
++    await openFirst()
++    expect(document.activeElement?.textContent).toBe("Send renewal email")
++    expect(host.textContent).toContain("Connector write from chat")
++    expect(host.textContent).toContain("Send email")
++    expect(host.textContent).toContain("buyer@example.com")
++    expect(host.textContent).toContain("Why it's waiting")
++    expect(button("Approve")).toBeDefined()
++  })
++
++  it("links in the detail open gravitre.app, not a page inside the phone app", async () => {
++    const openWeb = vi.fn()
++    await render(fakeApi(), { openWeb })
++    await openFirst()
++    await act(async () => button("Open the run")!.click())
++    expect(openWeb).toHaveBeenCalledWith("/runs/run-9")
++  })
++
++  it("a request for another environment can't be decided here, and says where to decide it", async () => {
++    pending = [normalizeApproval({ ...{ id: "ap-2", title: "Staging write", status: "pending", environment: "staging" } })]
++    const api = fakeApi()
++    await render(api, { environment: "production" })
++    await openFirst()
++    expect(host.textContent).toContain("This request is for Staging, and this phone is signed in to Production")
++    expect(button("Approve")!.disabled).toBe(true)
++    expect(api.approve).not.toHaveBeenCalled()
++  })
++
++  it("reject sends the person's reason once, trimmed, and returns to the list", async () => {
++    const api = fakeApi()
++    await render(api)
++    await openFirst()
++    await act(async () => button("Reject…")!.click())
++    const box = host.querySelector("textarea") as HTMLTextAreaElement
++    expect(box.maxLength).toBe(500)
++    await act(async () => {
++      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
++      setter.call(box, "  Wrong customer  ")
++      box.dispatchEvent(new Event("input", { bubbles: true }))
++    })
++    await act(async () => button("Reject")!.click())
+     await flush()
++    expect(api.reject).toHaveBeenCalledTimes(1)
++    expect(api.reject).toHaveBeenCalledWith("ap-1", "Wrong customer")
++    expect(host.textContent).toContain("Rejected: Send renewal email")
++    expect(host.querySelector(".card-open")).not.toBeNull()
++  })
++
++  it("after an unconfirmed approve, stays on the detail with the hold announced, and survives a reopen", async () => {
++    const api = fakeApi(async () => { throw new TypeError("Load failed") })
++    await render(api)
++    await openFirst()
+     await act(async () => button("Approve")!.click())
+     await flush()
+     const status = host.querySelector('[role="status"]') as HTMLElement
+@@ -41,17 +107,16 @@ describe("mobile approvals screen", () => {
+ 
+     act(() => root.unmount())
+     root = createRoot(host)
+-    await act(async () => root.render(<Approvals api={api} scope={scope} stillCurrent={() => true} initiallyOnline />))
+-    await flush()
+-    expect(button("Approve")).toBeUndefined()
++    await render(api)
+     expect(host.textContent).toMatch(/still shows as waiting/)
++    await openFirst()
++    expect(button("Approve")).toBeUndefined()
+     expect(api.approve).toHaveBeenCalledTimes(1)
+   })
+ 
+-  it("only an explicit 'I checked' brings the buttons back", async () => {
+-    const api = fakeApi(async () => { throw new TypeError("Load failed") })
+-    await act(async () => root.render(<Approvals api={api} scope={scope} stillCurrent={() => true} initiallyOnline />))
+-    await flush()
++  it("only an explicit 'I checked' brings the decision back", async () => {
++    await render(fakeApi(async () => { throw new TypeError("Load failed") }))
++    await openFirst()
+     await act(async () => button("Approve")!.click())
+     await flush()
+     await act(async () => button("I checked, let me decide again")!.click())
+@@ -59,9 +124,8 @@ describe("mobile approvals screen", () => {
+   })
+ 
+   it("re-reads Core when the app returns to the foreground, without resending", async () => {
+-    const api = fakeApi(async () => ({ success: true }))
+-    await act(async () => root.render(<Approvals api={api} scope={scope} stillCurrent={() => true} initiallyOnline />))
+-    await flush()
++    const api = fakeApi()
++    await render(api)
+     expect(api.approvals).toHaveBeenCalledTimes(1)
+     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true })
+     await act(async () => document.dispatchEvent(new Event("visibilitychange")))
+@@ -71,9 +135,8 @@ describe("mobile approvals screen", () => {
+   })
+ 
+   it("turns decisions off while offline and says nothing is queued", async () => {
+-    const api = fakeApi(async () => ({ success: true }))
+-    await act(async () => root.render(<Approvals api={api} scope={scope} stillCurrent={() => true} initiallyOnline />))
+-    await flush()
++    await render(fakeApi())
++    await openFirst()
+     await act(async () => window.dispatchEvent(new Event("offline")))
+     expect(button("Approve")!.disabled).toBe(true)
+     expect(host.textContent).toMatch(/Nothing is queued/)
+diff --git a/apps/mobile/src/lib/approval-detail.ts b/apps/mobile/src/lib/approval-detail.ts
+new file mode 100644
+index 000000000..97ee48110
+--- /dev/null
++++ b/apps/mobile/src/lib/approval-detail.ts
+@@ -0,0 +1,53 @@
++import {
++  decidedByLine,
++  environmentLabel,
++  lockNote,
++  policyCopy,
++  riskLabel,
++  slaLine,
++  sourcePhrase,
++  typeLabel,
++  whatWillHappen,
++  type Approval,
++} from "@web/components/approvals/decision-queue/model"
++
++export type DetailRow = { term: string; value: string; href?: string; mono?: boolean }
++
++export type ApprovalDetail = {
++  heading: string
++  kind: string
++  waiting: string
++  sla: { text: string; breached: boolean } | null
++  rows: DetailRow[]
++  policy: { title: string; body: string } | null
++  risk: string | null
++  lock: string
++  /** Set when Core lists the request for another environment than this phone is signed in to. */
++  environmentMismatch: string | null
++}
++
++/**
++ * What the phone shows before a decision, built from the web Approvals view model so the wording
++ * is the same on every surface. Links are web paths; the phone opens them on gravitre.app.
++ */
++export function approvalDetail(a: Approval, sessionEnvironment: string, now = Date.now()): ApprovalDetail {
++  const requestEnv = (a.environment || "").toLowerCase()
++  const phoneEnv = (sessionEnvironment || "production").toLowerCase()
++  return {
++    heading: a.title,
++    kind: `${typeLabel(a)}${sourcePhrase(a)}`,
++    waiting: decidedByLine(a, now),
++    sla: slaLine(a, now),
++    rows: whatWillHappen(a),
++    policy: policyCopy(a),
++    risk: a.context.riskLevel ? riskLabel(a.context.riskLevel) : null,
++    lock: lockNote(a),
++    environmentMismatch:
++      requestEnv && requestEnv !== phoneEnv
++        ? `This request is for ${environmentLabel(requestEnv)}, and this phone is signed in to ${environmentLabel(phoneEnv)}. Decide it on gravitre.app in ${environmentLabel(requestEnv)}.`
++        : null,
++  }
++}
++
++/** Core keeps a reject reason with the decision; a very long one is cut before sending, never silently. */
++export const REJECT_REASON_MAX = 500
+diff --git a/apps/mobile/src/screens/ApprovalDetail.tsx b/apps/mobile/src/screens/ApprovalDetail.tsx
+new file mode 100644
+index 000000000..943ec7883
+--- /dev/null
++++ b/apps/mobile/src/screens/ApprovalDetail.tsx
+@@ -0,0 +1,80 @@
++import { useEffect, useRef, useState } from "react"
++import type { Approval } from "@web/components/approvals/decision-queue/model"
++import { approvalDetail, REJECT_REASON_MAX } from "../lib/approval-detail"
++import { HELD, type Decision } from "../lib/decide"
++
++type Props = {
++  approval: Approval
++  environment: string
++  held: boolean
++  online: boolean
++  busy: boolean
++  onBack: () => void
++  onDecide: (decision: Decision, comment: string) => void
++  openWeb: (path: string) => void
++}
++
++export function ApprovalDetail({ approval, environment, held, online, busy, onBack, onDecide, openWeb }: Props) {
++  const d = approvalDetail(approval, environment)
++  const [rejecting, setRejecting] = useState(false)
++  const [reason, setReason] = useState("")
++  const heading = useRef<HTMLHeadingElement>(null)
++  useEffect(() => heading.current?.focus(), [])
++
++  const blocked = held || Boolean(d.environmentMismatch)
++  return (
++    <section className="detail" aria-labelledby="approval-heading">
++      <button className="btn secondary back" onClick={onBack}>Back to approvals</button>
++      <h2 id="approval-heading" ref={heading} tabIndex={-1}>{d.heading}</h2>
++      <p className="muted">{d.kind} · {d.waiting}</p>
++      {d.sla ? <p className={`note ${d.sla.breached ? "error" : ""}`}>{d.sla.text}</p> : null}
++      {d.environmentMismatch ? <p role="status" className="note error">{d.environmentMismatch}</p> : null}
++
++      <h3>What will happen</h3>
++      <dl className="rows">
++        {d.rows.map((row) => (
++          <div key={`${row.term}:${row.value}`} className="row-item">
++            <dt>{row.term}</dt>
++            <dd className={row.mono ? "mono" : undefined}>
++              {row.href ? <button className="link" onClick={() => openWeb(row.href!)}>{row.value}</button> : row.value}
++            </dd>
++          </div>
++        ))}
++        {d.risk ? <div className="row-item"><dt>Risk</dt><dd>{d.risk}</dd></div> : null}
++      </dl>
++
++      {d.policy ? (
++        <>
++          <h3>Why it's waiting</h3>
++          <p><strong>{d.policy.title}</strong> {d.policy.body}</p>
++        </>
++      ) : null}
++      <p className="muted">{d.lock}</p>
++
++      {held ? (
++        <p className="note">{HELD}</p>
++      ) : rejecting ? (
++        <div className="reject">
++          <label htmlFor="reject-reason">Reason for rejecting (optional)</label>
++          <textarea
++            id="reject-reason"
++            maxLength={REJECT_REASON_MAX}
++            value={reason}
++            onChange={(e) => setReason(e.target.value)}
++            rows={3}
++          />
++          <p className="muted">{reason.length} of {REJECT_REASON_MAX} characters. The requester sees this.</p>
++          <div className="row">
++            <button className="btn secondary" disabled={busy} onClick={() => setRejecting(false)}>Cancel</button>
++            <button className="btn danger" disabled={!online || busy || blocked} onClick={() => onDecide("reject", reason.trim())}>Reject</button>
++          </div>
++        </div>
++      ) : (
++        <div className="row">
++          <button className="btn primary" disabled={!online || busy || blocked} onClick={() => onDecide("approve", "")}>Approve</button>
++          <button className="btn secondary" disabled={!online || busy || blocked} onClick={() => setRejecting(true)}>Reject…</button>
++        </div>
++      )}
++    </section>
++  )
++}
+diff --git a/apps/mobile/src/screens/Approvals.tsx b/apps/mobile/src/screens/Approvals.tsx
+index f6168ca2f..6e10e40bf 100644
+--- a/apps/mobile/src/screens/Approvals.tsx
++++ b/apps/mobile/src/screens/Approvals.tsx
+@@ -1,25 +1,34 @@
+ import { useCallback, useEffect, useRef, useState } from "react"
+-import type { Approval } from "@web/components/approvals/decision-queue/model"
++import { slaLine, sourcePhrase, typeLabel, type Approval } from "@web/components/approvals/decision-queue/model"
+ import type { Api } from "@companion/api"
+ import { errorText } from "@companion/receipt"
+ import { isUnconfirmed, reconcile, reconciledText, releaseUnconfirmed } from "@companion/recovery"
+ import { decide, HELD, OFFLINE_DECISIONS, type Decision } from "../lib/decide"
+ import { onConnectivity, onResume } from "../lib/lifecycle"
++import { ApprovalDetail } from "./ApprovalDetail"
+ 
+ type Props = {
+   api: Pick<Api, "approvals" | "approvalHistory" | "approve" | "reject">
+   scope: string
++  environment?: string
+   stillCurrent: () => boolean
+   initiallyOnline?: boolean
++  openWeb?: (path: string) => void
+ }
+ 
+-export function Approvals({ api, scope, stillCurrent, initiallyOnline }: Props) {
++/**
++ * Waiting approvals. A decision is made from the request's detail, after the person has seen what
++ * it will do; the list itself never approves.
++ */
++export function Approvals({ api, scope, environment = "production", stillCurrent, initiallyOnline, openWeb = () => {} }: Props) {
+   const [items, setItems] = useState<Approval[] | null>(null)
+   const [loadError, setLoadError] = useState<string | null>(null)
+   const [online, setOnline] = useState(initiallyOnline ?? navigator.onLine)
+-  const [busy, setBusy] = useState<string | null>(null)
++  const [busy, setBusy] = useState(false)
++  const [openId, setOpenId] = useState<string | null>(null)
+   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null)
+   const [settled, setSettled] = useState<string[]>([])
++  const [, setTick] = useState(0)
+   const status = useRef<HTMLParagraphElement>(null)
+ 
+   const load = useCallback(async () => {
+@@ -39,45 +48,68 @@ export function Approvals({ api, scope, stillCurrent, initiallyOnline }: Props)
+   useEffect(() => onConnectivity(setOnline), [])
+   useEffect(() => { if (message) status.current?.focus() }, [message])
+ 
+-  const act = async (approval: Approval, decision: Decision) => {
++  const open = items?.find((a) => a.id === openId) ?? null
++
++  const act = async (approval: Approval, decision: Decision, comment: string) => {
+     if (busy) return
+-    setBusy(approval.id)
+-    const result = await decide({ api, scope, approval, decision, online, stillCurrent })
+-    setBusy(null)
++    setBusy(true)
++    const result = await decide({ api, scope, approval, decision, comment, online, stillCurrent })
++    setBusy(false)
+     setMessage(result)
++    if (!result.held) setOpenId(null)
+     if (!result.held && result.tone === "ok") void load()
+   }
+ 
++  const banner = (
++    <>
++      {!online ? <p role="status" className="note">{OFFLINE_DECISIONS}</p> : null}
++      {message ? <p ref={status} tabIndex={-1} role="status" className={`note ${message.tone}`}>{message.text}</p> : null}
++    </>
++  )
++
++  if (open) {
++    const held = isUnconfirmed(scope, open.id)
++    return (
++      <main className="screen">
++        {banner}
++        <ApprovalDetail
++          approval={open}
++          environment={environment}
++          held={held}
++          online={online}
++          busy={busy}
++          onBack={() => { setOpenId(null); setMessage(null) }}
++          onDecide={(decision, comment) => void act(open, decision, comment)}
++          openWeb={openWeb}
++        />
++        {held ? (
++          <button className="btn secondary" onClick={() => { releaseUnconfirmed(scope, open.id); setMessage(null); setTick((t) => t + 1) }}>
++            I checked, let me decide again
++          </button>
++        ) : null}
++      </main>
++    )
++  }
++
+   return (
+     <main className="screen">
+       <h1>Approvals</h1>
+-      {!online ? <p role="status" className="note">{OFFLINE_DECISIONS}</p> : null}
+-      {message ? (
+-        <p ref={status} tabIndex={-1} role="status" className={`note ${message.tone}`}>{message.text}</p>
+-      ) : null}
++      {banner}
+       {settled.map((line) => <p key={line} className="note">{line}</p>)}
+       {loadError ? <p role="alert" className="note error">{loadError}</p> : null}
+       {items === null && !loadError ? <p>Loading approvals…</p> : null}
+       {items?.length === 0 ? <p>Nothing is waiting for you.</p> : null}
+       <ul className="list">
+         {items?.map((a) => {
++          const sla = slaLine(a)
+           const held = isUnconfirmed(scope, a.id)
+           return (
+             <li key={a.id} className="card">
+-              <h2>{a.title}</h2>
+-              {held ? (
+-                <>
+-                  <p className="note">{HELD}</p>
+-                  <button className="btn secondary" onClick={() => { releaseUnconfirmed(scope, a.id); setMessage(null); setItems([...(items ?? [])]) }}>
+-                    I checked, let me decide again
+-                  </button>
+-                </>
+-              ) : (
+-                <div className="row">
+-                  <button className="btn primary" disabled={!online || busy !== null} onClick={() => void act(a, "approve")}>Approve</button>
+-                  <button className="btn secondary" disabled={!online || busy !== null} onClick={() => void act(a, "reject")}>Reject</button>
+-                </div>
+-              )}
++              <button className="card-open" onClick={() => { setMessage(null); setOpenId(a.id) }}>
++                <h2>{a.title}</h2>
++                <p className="muted">{typeLabel(a)}{sourcePhrase(a)}{sla ? ` · ${sla.text}` : ""}</p>
++                {held ? <p className="note">{HELD}</p> : null}
++              </button>
+             </li>
+           )
+         })}
+diff --git a/apps/mobile/src/styles.css b/apps/mobile/src/styles.css
+index e18dddc44..96e001dae 100644
+--- a/apps/mobile/src/styles.css
++++ b/apps/mobile/src/styles.css
+@@ -17,3 +17,16 @@ h2 { font-size: 1rem; margin: 0 0 12px; }
+ .code { font: 600 2rem ui-monospace, monospace; letter-spacing: 0.12em; text-align: center; }
+ .bar { position: sticky; bottom: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: Canvas; }
+ .banner { margin: 12px 16px 0; }
++.muted { opacity: 0.72; }
++.detail h3 { font-size: 0.95rem; margin: 20px 0 8px; }
++.rows { margin: 0; display: grid; gap: 8px; }
++.row-item { display: grid; grid-template-columns: 38% 1fr; gap: 8px; }
++.row-item dt { opacity: 0.72; }
++.row-item dd { margin: 0; overflow-wrap: anywhere; }
++.mono { font-family: ui-monospace, monospace; }
++.link { background: none; border: 0; padding: 0; min-height: 44px; color: #1f4fd6; text-decoration: underline; font: inherit; text-align: left; }
++.back { flex: none; margin-bottom: 12px; }
++.btn.danger { background: #b3261e; color: #fff; }
++.card-open { all: unset; display: block; cursor: pointer; min-height: 44px; }
++.card-open:focus-visible { outline: 3px solid #7aa2ff; outline-offset: 2px; border-radius: 8px; }
++textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border-radius: 10px; margin: 6px 0; }
+diff --git a/e2e/front-journey/assignment-push-hold.spec.ts b/e2e/front-journey/assignment-push-hold.spec.ts
+index 729c7c093..90e7d9cb5 100644
+--- a/e2e/front-journey/assignment-push-hold.spec.ts
++++ b/e2e/front-journey/assignment-push-hold.spec.ts
+@@ -90,6 +90,8 @@ test.describe("Assignment: an unconfirmed push stays held until Core settles it"
+     await pushButton(page).click()
+     await expect(notice(page)).toBeVisible()
+     await page.reload()
++    // The 5 s focus window starts at the page's own read after the reload, not at the reload.
++    await expect.poll(() => calls(page, `GET ${READ}`)).toBe(1)
+     await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }) })
+     await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
+     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
