@@ -154,7 +154,7 @@ export function WorkspaceSwitcher({ collapsed = false, className }: { collapsed?
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`Organization: ${org}. Switch organization`}
+          aria-label={`${org}, switch organization`}
           data-testid="workspace-switcher"
           className={cn(
             "group flex w-full min-w-0 items-center gap-2.5 rounded-[10px] text-left transition-colors",

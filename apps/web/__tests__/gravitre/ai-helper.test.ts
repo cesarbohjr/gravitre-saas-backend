@@ -192,6 +192,11 @@ describe("GravitreAIHelper", () => {
     expect(el?.tagName).toBe("BUTTON")
     expect(el?.getAttribute("aria-label")).toContain("Open AI Chat")
     expect(el?.getAttribute("aria-expanded")).toBe("false")
+    // WCAG 2.5.3 Label in Name: the name starts with the visible card text, in order.
+    const visible = el?.querySelector("[data-gravitre-ai-helper-label]")?.textContent?.replace(/\s+/g, " ").trim()
+    expect(visible).toMatch(/^Ask Gravitre /)
+    const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim()
+    expect(words(el?.getAttribute("aria-label") ?? "").startsWith(words(visible ?? ""))).toBe(true)
   })
 
   it("still renders nothing on /ai even when the flag is on", async () => {

@@ -280,7 +280,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
                 variant="ghost"
                 size="sm"
                 className="h-11 gap-1.5 rounded-[4px] px-2.5 text-sm font-medium hover:bg-accent sm:h-8 sm:px-2 sm:text-[13px]"
-                aria-label={`Organization: ${org}. Switch organization`}
+                aria-label={`${org}, switch organization`}
                 data-testid="workspace-identity"
               >
                 <Icon name="company" size="md" className="text-muted-foreground sm:hidden" />
