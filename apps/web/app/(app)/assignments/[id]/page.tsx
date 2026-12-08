@@ -43,8 +43,9 @@ import { DeliverableEditorDialog } from "@/components/assignments/deliverable-ed
 import { formatAssignmentOutput } from "@/lib/plain-english"
 import type { AgentJob } from "@/hooks/use-async-job"
 import { assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
-import { UNCONFIRMED_DECISION_NOTICE, isUnconfirmedDecision, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
+import { clearPushHold, corePushRecord, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
 import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
 import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
 import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
@@ -105,11 +106,10 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const [editOpen, setEditOpen] = useState(false)
   const [isSavingEdit, setIsSavingEdit] = useState(false)
   const [isPushing, setIsPushing] = useState(false)
-  const [pushUnconfirmed, setPushUnconfirmed] = useState(false)
+  // Set when a push this page sent goes unconfirmed, so the notice takes focus then, not on load.
+  const [pushJustHeld, setPushJustHeld] = useState(false)
+  const [pushHoldTick, setPushHoldTick] = useState(0)
   const pushNoticeRef = useRef<HTMLParagraphElement | null>(null)
-  useEffect(() => {
-    if (pushUnconfirmed) pushNoticeRef.current?.focus()
-  }, [pushUnconfirmed])
   const [jobAction, setJobAction] = useState<null | "retry" | "cancel" | "rerun" | "retry-failed" | "goal">(null)
   const [goalPick, setGoalPick] = useState("")
   const [activeTab, setActiveTab] = useState<"deliverable" | "actions" | "steps">("deliverable")
@@ -177,6 +177,28 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const agentName = handoff?.agent_name || "Agent"
   const agentId = handoff?.agent_id
   const departmentOf = useAgentDepartments()
+  // An unconfirmed push stays held across reloads and tabs until Core's record of the job settles it.
+  const identityKey = identity?.key ?? null
+  const storedPushHold = useMemo(
+    () => (identityKey && id ? readPushHold(identityKey, id) : null),
+    [identityKey, id, pushHoldTick], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const pushRecord = corePushRecord(job)
+  const pushHold = pushHoldState(pushRecord, storedPushHold)
+  const pushHeld = pushHold === "core_uncertain" || pushHold === "held"
+  useEffect(() => {
+    const onStorage = () => setPushHoldTick((t) => t + 1)
+    window.addEventListener("storage", onStorage)
+    return () => window.removeEventListener("storage", onStorage)
+  }, [])
+  useEffect(() => {
+    if (pushHold !== "reconciled" || !identityKey) return
+    clearPushHold(identityKey, id)
+    setPushHoldTick((t) => t + 1)
+  }, [pushHold, identityKey, id])
+  useEffect(() => {
+    if (pushJustHeld && pushHeld) pushNoticeRef.current?.focus()
+  }, [pushJustHeld, pushHeld])
   const createdLabel = shortDate(job?.createdAt, true)
   const confidencePercent = reportedAssignmentConfidence(handoff?.confidence)
   const sources = (handoff?.rag_sources ?? []).map((s) => s.source).filter((s): s is string => Boolean(s))
@@ -268,31 +290,64 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     await mutate(updated, { revalidate: true })
   }
 
-  // A push writes outside Gravitre. When Core doesn't answer, or answers that the destination
-  // didn't confirm, it may have been delivered: say so, and never push again from here.
+  // A push writes outside Gravitre. The hold is written before the request goes out, so a reload
+  // mid-flight still finds it, and it is released only by Core's answer: a confirmed push, a
+  // refusal, or a request that never left the browser. Anything else may have been delivered.
+  const releasePushHold = () => {
+    if (!identityKey) return
+    clearPushHold(identityKey, id)
+    setPushHoldTick((t) => t + 1)
+  }
   const handlePush = async () => {
-    if (isPushing || pushUnconfirmed || !scope || !isCurrent()) return
+    if (isPushing || pushHeld || !scope || !identityKey || !isCurrent()) return
     setIsPushing(true)
+    writePushHold(identityKey, id, pushRecord.pushedAt)
+    setPushHoldTick((t) => t + 1)
     let result: { ok: boolean; destination?: string }
     try {
       result = await pushAssignmentDeliverable(id, scope)
     } catch (err) {
-      if (!isCurrent()) return
-      if (isUnconfirmedDecision(err)) {
-        setPushUnconfirmed(true)
+      const failure = classifyWriteFailure(err)
+      if (failure.kind === "not_sent") {
+        releasePushHold()
         return
       }
-      toast.error("Nothing was pushed", { description: err instanceof Error && err.message ? err.message : "Gravitre refused this push." })
+      if (!isCurrent()) return
+      if (failure.kind === "uncertain") {
+        setPushJustHeld(true)
+        return
+      }
+      if (failure.kind === "existing") {
+        // Core answers 409 both when it blocks a push and when the destination's answer was lost
+        // (it then records the push as outcome_uncertain). Only its record tells them apart.
+        let fresh: AgentJob | undefined
+        try {
+          fresh = await fetchAssignmentJob(id, scope)
+        } catch {
+          setPushJustHeld(true)
+          return
+        }
+        if (!isCurrent()) return
+        await mutate(fresh, { revalidate: false })
+        if (corePushRecord(fresh).status === "outcome_uncertain") {
+          setPushJustHeld(true)
+          return
+        }
+      }
+      releasePushHold()
+      toast.error("Nothing was pushed", { description: failure.detail || "Gravitre refused this push." })
       return
     } finally {
       setIsPushing(false)
     }
     if (!isCurrent()) return
     if (!result.ok) {
-      setPushUnconfirmed(true)
+      setPushJustHeld(true)
       return
     }
+    releasePushHold()
     toast.success(result.destination ? `Pushed to ${result.destination}` : "Deliverable pushed to destination")
+    await mutate().catch(() => undefined)
   }
 
   const handleExport = () => {
@@ -870,7 +925,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                     type="button"
                     className="gv-btn outline sm"
                     onClick={() => void handlePush()}
-                    disabled={!canPush || isPushing || pushUnconfirmed}
+                    disabled={!canPush || isPushing || pushHeld}
                     title={canPush ? undefined : (pushNote ?? undefined)}
                   >
                     {isPushing ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Send size={14} aria-hidden />}
@@ -882,13 +937,20 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
             {deliverable ? (
               <>
                 <div className="asgd-deliverable">{report}</div>
-                {pushUnconfirmed ? (
+                {pushHeld && !isPushing ? (
                   <p ref={pushNoticeRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500, color: "var(--gv-amber-text)" }}>
                     {typeof destination === "string" && destination && destination !== "export"
                       ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} before pushing again.`
                       : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Reload to see what was recorded before pushing again."}
                   </p>
                 ) : pushNote ? <p className="asgd-note">{pushNote}</p> : null}
+                {!pushHeld && pushRecord.pushedAt && (pushRecord.status === "sent" || pushRecord.status === "exported") ? (
+                  <p className="asgd-note">
+                    {pushRecord.status === "sent" && pushRecord.destination
+                      ? `Last pushed to ${pushRecord.destination} on ${shortDate(pushRecord.pushedAt, true)}.`
+                      : `Last marked delivered on ${shortDate(pushRecord.pushedAt, true)}.`}
+                  </p>
+                ) : null}
                 <div className="asgd-original">
                   <OriginalDataDisclosure parsed={deliverable} />
                 </div>

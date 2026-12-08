@@ -34,6 +34,7 @@ let container: HTMLDivElement
 const params = Object.assign(Promise.resolve({ id: "assignment" }), { status: "fulfilled", value: { id: "assignment" } })
 const job: AgentJob = { jobId: "assignment", kind: "operator_task", status: "completed", result: { answer: "Returned report", agent_name: "Research agent", confidence: 0 }, error: null, sessionId: null, attempts: 1, createdAt: "2026-10-04T00:00:00Z", finishedAt: "2026-10-04T00:01:00Z" }
 beforeEach(() => {
+  window.localStorage.clear()
   vi.clearAllMocks(); state.data = undefined; state.error = undefined; state.query = ""
   state.mutate.mockImplementation(async updated => { if (updated) state.data = updated; return state.data })
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 834 })

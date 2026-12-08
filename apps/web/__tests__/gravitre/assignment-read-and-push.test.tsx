@@ -36,6 +36,7 @@ let container: HTMLDivElement
 const params = Object.assign(Promise.resolve({ id: "assignment" }), { status: "fulfilled", value: { id: "assignment" } })
 const job: AgentJob = { jobId: "assignment", kind: "operator_task", status: "completed", result: { answer: "Returned report", agent_name: "Research agent", confidence: 0 }, error: null, sessionId: null, attempts: 1, createdAt: "2026-10-04T00:00:00Z", finishedAt: "2026-10-04T00:01:00Z" }
 beforeEach(() => {
+  window.localStorage.clear()
   vi.clearAllMocks(); editor.onSave = undefined; state.keys.length = 0; state.current = true; state.fetchJob.mockResolvedValue(undefined); state.data = undefined; state.error = undefined; state.query = ""
   state.mutate.mockImplementation(async updated => { if (updated) state.data = updated; return state.data })
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 834 })
@@ -148,5 +149,102 @@ describe("Deliverable edit", () => {
     await openEditor(); state.current = false
     await expect(act(async () => { await editor.onSave!("New text") })).rejects.toThrow("Nothing was sent")
     expect(state.update).not.toHaveBeenCalled()
+  })
+})
+
+describe("Push hold across reloads", () => {
+  const HOLDS = "gravitre:assignment-push-holds:v1:k"
+  const reload = () => { act(() => root.unmount()); root = createRoot(container); render() }
+  const withResult = (extra: Record<string, unknown>): AgentJob => ({ ...job, result: { ...(job.result as Record<string, unknown>), destination: "HubSpot", ...extra } })
+  const notice = () => [...container.querySelectorAll('[role="status"]')].find(n => n.textContent?.includes("may or may not have been delivered"))
+
+  it("a push with no answer stays held after a reload, without taking focus on load", async () => {
+    state.push.mockRejectedValue(new TypeError("Failed to fetch")); state.data = withResult({}); render()
+    await act(async () => button("Push")!.click())
+    reload()
+    expect(button("Push")!.disabled).toBe(true)
+    expect(notice()).toBeDefined()
+    expect(document.activeElement).not.toBe(notice())
+    await act(async () => button("Push")!.click())
+    expect(state.push).toHaveBeenCalledTimes(1)
+  })
+
+  it("the hold is written before the push is sent, so a reload mid-flight keeps it", async () => {
+    state.push.mockReturnValue(new Promise(() => {})); state.data = withResult({}); render()
+    await act(async () => button("Push")!.click())
+    expect(JSON.parse(window.localStorage.getItem(HOLDS)!)).toHaveProperty("assignment")
+    reload()
+    expect(button("Push")!.disabled).toBe(true)
+    expect(notice()).toBeDefined()
+  })
+
+  it("Core's own outcome_uncertain record holds Push with nothing remembered in this browser", () => {
+    state.data = withResult({ push_status: "outcome_uncertain", push_attempted_at: "2026-12-08T07:10:00Z" }); render()
+    expect(button("Push")!.disabled).toBe(true)
+    expect(notice()?.textContent).toContain("Check HubSpot before pushing again")
+  })
+
+  it("released once Core records a delivery after the held push, and says so", async () => {
+    state.push.mockRejectedValue(coreError(504, "Upstream timed out")); state.data = withResult({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }); render()
+    await act(async () => button("Push")!.click())
+    reload()
+    expect(button("Push")!.disabled).toBe(true)
+    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" }); reload()
+    expect(button("Push")!.disabled).toBe(false)
+    expect(notice()).toBeUndefined()
+    expect(container.textContent).toContain("Last pushed to HubSpot on")
+    expect(window.localStorage.getItem(HOLDS)).toBeNull()
+  })
+
+  it("control: Core's record unchanged since the held push keeps it held", async () => {
+    state.push.mockRejectedValue(coreError(504, "Upstream timed out")); state.data = withResult({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }); render()
+    await act(async () => button("Push")!.click())
+    reload(); reload()
+    expect(button("Push")!.disabled).toBe(true)
+  })
+
+  it("a 409 for a push Core recorded as outcome_uncertain is held, not called nothing pushed", async () => {
+    state.push.mockRejectedValue(coreError(409, "The push to HubSpot may have gone through before the connection dropped."))
+    state.fetchJob.mockResolvedValue(withResult({ push_status: "outcome_uncertain", push_attempted_at: "2026-12-08T07:10:00Z" }))
+    state.data = withResult({}); render()
+    await act(async () => button("Push")!.click())
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(button("Push")!.disabled).toBe(true)
+    expect(document.activeElement).toBe(notice())
+  })
+
+  it("control: a 409 Core blocked the push for says nothing was pushed and releases the hold", async () => {
+    state.push.mockRejectedValue(coreError(409, "Approve this output before pushing it."))
+    state.fetchJob.mockResolvedValue(withResult({}))
+    state.data = withResult({}); render()
+    await act(async () => button("Push")!.click())
+    expect(toast.error).toHaveBeenCalledWith("Nothing was pushed", { description: "Approve this output before pushing it." })
+    expect(button("Push")!.disabled).toBe(false)
+    expect(window.localStorage.getItem(HOLDS)).toBeNull()
+  })
+
+  it("a 409 whose record can't be read is held", async () => {
+    state.push.mockRejectedValue(coreError(409, "Conflict"))
+    state.fetchJob.mockRejectedValue(new TypeError("Failed to fetch"))
+    state.data = withResult({}); render()
+    await act(async () => button("Push")!.click())
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(button("Push")!.disabled).toBe(true)
+  })
+
+  it("a hold made in another tab reaches this one", () => {
+    state.data = withResult({}); render()
+    expect(button("Push")!.disabled).toBe(false)
+    window.localStorage.setItem(HOLDS, JSON.stringify({ assignment: { baselinePushedAt: null, heldAt: "2026-12-08T07:10:00Z" } }))
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: HOLDS })) })
+    expect(button("Push")!.disabled).toBe(true)
+  })
+
+  it("control: a confirmed push leaves nothing held", async () => {
+    state.push.mockResolvedValue({ ok: true, destination: "HubSpot" }); state.data = withResult({}); render()
+    await act(async () => button("Push")!.click())
+    reload()
+    expect(button("Push")!.disabled).toBe(false)
+    expect(window.localStorage.getItem(HOLDS)).toBeNull()
   })
 })
