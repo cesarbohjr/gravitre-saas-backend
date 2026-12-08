@@ -6,7 +6,10 @@ import { getEnvironmentHeader } from "@/lib/environment-context"
 import { getDepartmentHeader } from "@/lib/department-context"
 import { getAccessToken } from "@/lib/auth-context"
 import { clearAuthTransition } from "@/lib/auth-transition"
-import { emitPlanRequired, type PlanRequiredDetail } from "@/lib/billing-plan-required"
+import { emitPlanRequired, type PlanRequiredDetail, type PlanRequiredOrigin } from "@/lib/billing-plan-required"
+
+/** The workspace each response's request was sent for, so a late answer is never applied to another. */
+const responseOrigins = new WeakMap<Response, PlanRequiredOrigin>()
 import { supabaseClient } from "@/lib/supabaseClient"
 
 /** Default ceiling for browser API calls — prevents infinite spinners on hung backends. */
@@ -158,6 +161,9 @@ export async function apiFetch(
   // The request reached the server, so its effect is unknown here: never report it as not sent.
   if (typeof window !== "undefined") requireCurrentScope(true)
 
+  const origin: PlanRequiredOrigin = { orgId: headers.get("x-org-id"), environment: headers.get("x-environment") }
+  responseOrigins.set(response, origin)
+
   if (response.ok && typeof window !== "undefined") {
     window.sessionStorage.removeItem("gravitre_auth_login_redirect")
   }
@@ -169,7 +175,7 @@ export async function apiFetch(
     try {
       const payload = (await response.clone().json()) as PlanRequiredDetail
       if (payload?.error === "plan_required") {
-        emitPlanRequired(payload)
+        emitPlanRequired(payload, { origin })
       }
     } catch {
       // ignore parse errors
@@ -326,7 +332,7 @@ export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
         (payload as PlanRequiredDetail).error === "plan_required"
       ) {
         const planDetail = payload as PlanRequiredDetail
-        emitPlanRequired(planDetail)
+        emitPlanRequired(planDetail, { origin: responseOrigins.get(response) })
         throw new PlanRequiredApiError(planDetail)
       }
     } catch (parseError) {

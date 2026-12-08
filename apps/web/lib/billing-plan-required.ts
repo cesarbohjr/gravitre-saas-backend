@@ -12,6 +12,23 @@ export type PlanRequiredDetail = {
 
 const STORAGE_KEY = "gravitre-plan-required"
 
+/** The org and environment a request was sent for (its `x-org-id` and `x-environment`). */
+export type PlanRequiredOrigin = { orgId: string | null; environment: string | null }
+
+/**
+ * Whether an answer about `origin` still describes the selected workspace. A 402 that
+ * arrives after a switch (in this tab or another) is about the old workspace only.
+ */
+export function isCurrentPlanOrigin(origin: PlanRequiredOrigin): boolean {
+  try {
+    const orgId = getSelectedOrgFromStorage()?.id ?? null
+    if (origin.orgId !== orgId) return false
+    return origin.environment === null || origin.environment === getSelectedEnvironmentFromStorage()
+  } catch {
+    return false
+  }
+}
+
 /** Core answers billing per org and environment: a plan-required answer belongs to the workspace it came from. */
 function currentWorkspace(): string | null {
   try {
@@ -31,9 +48,11 @@ export function persistPlanRequired(detail: PlanRequiredDetail) {
 
 export function emitPlanRequired(
   detail: PlanRequiredDetail,
-  options?: { dispatchEvent?: boolean },
+  options?: { dispatchEvent?: boolean; origin?: PlanRequiredOrigin },
 ) {
   if (typeof window === "undefined") return
+  // Neither stored nor shown: it would block or upsell the workspace now selected.
+  if (options?.origin && !isCurrentPlanOrigin(options.origin)) return
   persistPlanRequired(detail)
   if (options?.dispatchEvent !== false) {
     window.dispatchEvent(new CustomEvent(PLAN_REQUIRED_EVENT, { detail }))
