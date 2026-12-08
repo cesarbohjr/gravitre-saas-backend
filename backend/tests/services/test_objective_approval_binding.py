@@ -268,7 +268,8 @@ def test_registered_sla_rescue_materializes_both_read_and_write_inputs():
         compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=changed)
 
 
-def test_post_settlement_compensation_failure_does_not_refinalize(monkeypatch):
+@pytest.mark.parametrize("component", ["compensation", "billing", "transparency", "completion"])
+def test_post_settlement_compensation_failure_does_not_refinalize(monkeypatch, component):
     from types import SimpleNamespace
     from unittest.mock import MagicMock, Mock
     from app.services import tool_service
@@ -281,8 +282,11 @@ def test_post_settlement_compensation_failure_does_not_refinalize(monkeypatch):
            "required_approvals": 1, "approval_status": "approved", "status": "running"}
     provider = Mock(return_value=NormalizedResult(success=True, action=ACTION, connector_id=CONN))
     finalize = Mock(return_value=WriteFinalizeResult(outcome="finalized"))
-    compensation = Mock(side_effect=RuntimeError("private provider detail"))
-    effect = Mock()
+    failure = RuntimeError("private provider detail")
+    compensation = Mock(side_effect=failure if component == "compensation" else None)
+    billing = Mock(side_effect=failure if component == "billing" else None)
+    transparency = Mock(side_effect=failure if component == "transparency" else None)
+    effect = Mock(side_effect=failure if component == "completion" else None)
     audit = Mock()
     mocks = {
         "app.services.conversation_write_guard.assert_org_write_allowed": Mock(),
@@ -304,20 +308,27 @@ def test_post_settlement_compensation_failure_does_not_refinalize(monkeypatch):
         "app.services.compensation_service.should_track_compensation": lambda *_: True,
         "app.services.compensation_service.prepare_forward_snapshot": lambda *_: {},
         "app.services.compensation_service.record_compensatable_action": compensation,
+        "app.services.marketplace_billing_service.record_marketplace_usage_for_invoke": billing,
+        "app.services.transparency_service.append_tool_invocation": transparency,
         "app.services.voice_barge_in_write.finish_write_effect": effect,
         "app.workers.workflow_queue.assert_current_workflow_claim_live": Mock(),
     }
     for name, replacement in mocks.items():
         monkeypatch.setattr(name, replacement)
     ctx = ToolContext(settings=SimpleNamespace(write_authority_mode="enforce"), client=MagicMock(), org_id=ORG,
-                      actor_id=ACTOR, run_id=OLD, environment_name="stage", connector_id=CONN)
+                      actor_id=ACTOR, run_id=OLD, environment_name="stage", connector_id=CONN,
+                      transparency_log_id="fixture")
     with write_authority("run", OLD):
         result = tool_service.invoke_tool(ctx, ACTION, {"ticket_id": 42, "status": 4, "connector_id": CONN})
     assert result.success
     provider.assert_called_once()
     finalize.assert_called_once()
     assert finalize.call_args.kwargs["status"] == "completed"
-    compensation.assert_called_once()
+    if component != "completion":
+        compensation.assert_called_once()
+        billing.assert_called_once()
+        transparency.assert_called_once()
     assert [call.args[1] for call in effect.call_args_list] == ["completed"]
-    assert any(call.args[3] == "tool.invoke.post_settlement_bookkeeping_failed" for call in audit.call_args_list)
+    assert any(call.args[3] == "tool.invoke.post_settlement_bookkeeping_failed"
+               and call.args[4]["component"] == component for call in audit.call_args_list)
     assert "private provider detail" not in repr(audit.call_args_list)

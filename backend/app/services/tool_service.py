@@ -5104,6 +5104,20 @@ def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id,
     return result
 
 
+def _record_post_settlement_failure(ctx, action, result, component, exc):
+    """Report a local projection fault without changing receipt truth."""
+    error_type = type(exc).__name__
+    logger.error("bound_write_post_settlement_bookkeeping_failed org_id=%s action=%s component=%s kind=%s",
+                 ctx.org_id, action, component, error_type)
+    try:
+        _write_tool_audit(ctx, action, result.connector_id,
+                          "tool.invoke.post_settlement_bookkeeping_failed",
+                          {"component": component, "error_type": error_type})
+    except Exception:
+        # The structured operational log remains if the audit sink is down.
+        pass
+
+
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
     """Invoke a registered connector tool with audit, rate limits, retries, and agent permissions."""
     from dataclasses import replace
@@ -5695,8 +5709,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         success=(result.success if bound_objective else True),
                         latency_ms=result.latency_ms,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    if settled_bound_result is not None:
+                        _record_post_settlement_failure(ctx, action, settled_bound_result, "transparency", exc)
             try:
                 from app.services.marketplace_billing_service import (
                     build_invoke_idempotency_key,
@@ -5712,23 +5727,29 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     action=action,
                     idempotency_key=build_invoke_idempotency_key(ctx, action, result.connector_id or cid),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                if settled_bound_result is not None:
+                    _record_post_settlement_failure(ctx, action, settled_bound_result, "billing", exc)
             if ctx.run_id and (not bound_objective or result.success):
                 from app.services.compensation_service import record_compensatable_action, should_track_compensation
 
-                if should_track_compensation(ctx, action):
-                    record_compensatable_action(
-                        ctx.client,
-                        org_id=ctx.org_id,
-                        run_id=str(ctx.run_id),
-                        step_id=ctx.step_id,
-                        forward_action=action,
-                        forward_params=params,
-                        forward_result=result.data,
-                        connector_id=result.connector_id or cid,
-                        snapshot=compensation_snapshot,
-                    )
+                try:
+                    if should_track_compensation(ctx, action):
+                        record_compensatable_action(
+                            ctx.client,
+                            org_id=ctx.org_id,
+                            run_id=str(ctx.run_id),
+                            step_id=ctx.step_id,
+                            forward_action=action,
+                            forward_params=params,
+                            forward_result=result.data,
+                            connector_id=result.connector_id or cid,
+                            snapshot=compensation_snapshot,
+                        )
+                except Exception as exc:
+                    if settled_bound_result is None:
+                        raise
+                    _record_post_settlement_failure(ctx, action, settled_bound_result, "compensation", exc)
             if not bound_objective and write_idempotency_key and idempotency_enabled:
                 result = _finalize_dispatched_write(
                     ctx, action, result, key=write_idempotency_key, token=write_claim_token, connector_id=cid,
@@ -5772,14 +5793,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             if settled_bound_result is not None:
                 # An acknowledged or uncertain settlement result is immutable.
                 # Bookkeeping failure cannot restart provider or receipt handling.
-                logger.error("bound_write_post_settlement_bookkeeping_failed org_id=%s action=%s kind=%s",
-                             ctx.org_id, action, type(exc).__name__)
-                try:
-                    _write_tool_audit(ctx, action, settled_bound_result.connector_id or cid,
-                                      "tool.invoke.post_settlement_bookkeeping_failed",
-                                      {"error_type": type(exc).__name__})
-                except Exception:
-                    pass
+                _record_post_settlement_failure(ctx, action, settled_bound_result, "completion", exc)
                 return settled_bound_result
             tool_exc = _classify_error(exc)
             last_error = tool_exc
