@@ -946,18 +946,29 @@ export function GoalWorkflowWizard({
                   <div className="gv-ng-done gv-rise">
                     {/* eslint-disable-next-line @next/next/no-img-element -- static SVG scene */}
                     <img src="/illustrations/moment-high-five.svg" alt="" data-illustration="moment-high-five" />
-                    <h2>Plan approved. Your goal is in motion.</h2>
+                    <h2>Plan approved. Nothing has run yet.</h2>
                     <p>
-                      Steps that write to your systems pause in the Decision queue
-                      before they happen.
+                      The goal is active and its plan is saved. Build its workflow to act
+                      on it. Steps that write to your systems still pause in the Decision
+                      queue, and progress counts only results your systems confirm.
                     </p>
                     <div style={{ display: "flex", gap: 10, marginTop: 22, flexWrap: "wrap", justifyContent: "center" }}>
-                      <button type="button" className="gv-btn primary" onClick={() => close(false)}>
+                      <button
+                        type="button"
+                        className="gv-btn primary"
+                        disabled={busy !== null}
+                        onClick={() => void openBuilder()}
+                      >
+                        {busy === "build" ? "Opening builder…" : "Open workflow builder"}
+                      </button>
+                      {goalId ? (
+                        <Link className="gv-btn ghost" href={`/goals/${goalId}`} onClick={() => close(false)}>
+                          Open goal
+                        </Link>
+                      ) : null}
+                      <button type="button" className="gv-btn ghost" onClick={() => close(false)}>
                         Go to Goals
                       </button>
-                      <Link className="gv-btn ghost" href="/approvals" onClick={() => close(false)}>
-                        Open Decision queue
-                      </Link>
                     </div>
                   </div>
                 ) : null}
@@ -1041,7 +1052,7 @@ export function GoalWorkflowWizard({
                     disabled={busy !== null || !plan || !goalId}
                     onClick={() => void approve()}
                   >
-                    Approve plan and start
+                    Approve plan
                     <ArrowRight className="size-4" aria-hidden />
                   </button>
                 )}
@@ -1056,14 +1067,14 @@ export function GoalWorkflowWizard({
                 <WsArt
                   src={`/illustrations/${PREVIEW_ART[department] ?? `dept-${department}`}.svg`}
                   alt=""
-                  status={`${deptLabel} · ${done ? "In motion" : "Draft preview"}`}
+                  status={`${deptLabel} · ${done ? "Approved, not started" : "Draft preview"}`}
                 />
               ) : (
                 <div className="gv-ng-preview-blank">Pick a department to see its scene here</div>
               )}
               <div style={{ padding: 18 }}>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <span className="gv-pill neutral">{done ? "In motion" : "Draft"}</span>
+                  <span className="gv-pill neutral">{done ? "Approved, not started" : "Draft"}</span>
                   {deptLabel ? <span className="gv-pill brand">{deptLabel}</span> : null}
                   <span className="gv-pill outline">
                     {capitalize(priority)} · {capitalize(frequency)}
