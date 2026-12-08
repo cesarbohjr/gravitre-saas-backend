@@ -1,0 +1,138 @@
+diff --git a/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx b/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+index ca86bc6bf..da85a044d 100644
+--- a/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
++++ b/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+@@ -203,6 +203,18 @@ describe("Push hold across reloads", () => {
+     expect(button("Push")!.disabled).toBe(true)
+   })
+ 
++  it("a delivery time from Core older than, or the same instant as, the held push keeps it held", async () => {
++    state.push.mockRejectedValue(coreError(504, "Upstream timed out")); state.data = withResult({ push_status: "sent", pushed_at: "2026-12-05T07:00:00Z" }); render()
++    await act(async () => button("Push")!.click())
++    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }); reload()
++    expect(button("Push")!.disabled).toBe(true)
++    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-05T09:00:00+02:00" }); reload()
++    expect(button("Push")!.disabled).toBe(true)
++    expect(notice()).toBeDefined()
++    expect(container.textContent).not.toContain("Last pushed to")
++    expect(window.localStorage.getItem(HOLDS)).not.toBeNull()
++  })
++
+   it("a 409 for a push Core recorded as outcome_uncertain is held, not called nothing pushed", async () => {
+     state.push.mockRejectedValue(coreError(409, "The push to HubSpot may have gone through before the connection dropped."))
+     state.fetchJob.mockResolvedValue(withResult({ push_status: "outcome_uncertain", push_attempted_at: "2026-12-08T07:10:00Z" }))
+diff --git a/apps/web/__tests__/lib/assignment-push-hold.test.ts b/apps/web/__tests__/lib/assignment-push-hold.test.ts
+index d795c70db..5a1a5b473 100644
+--- a/apps/web/__tests__/lib/assignment-push-hold.test.ts
++++ b/apps/web/__tests__/lib/assignment-push-hold.test.ts
+@@ -19,11 +19,29 @@ describe("Push hold", () => {
+   })
+ 
+   it("a remembered push is released only by a delivery Core recorded after it", () => {
+-    const held = { baselinePushedAt: "t0", heldAt: "x" }
+-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "t0" })), held)).toBe("held")
++    const held = { baselinePushedAt: "2026-12-01T07:00:00Z", heldAt: "x" }
++    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" })), held)).toBe("held")
+     expect(pushHoldState(corePushRecord(job({})), held)).toBe("held")
+-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "t1" })), held)).toBe("reconciled")
+-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "t1" })), { baselinePushedAt: null, heldAt: "x" })).toBe("reconciled")
++    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })), held)).toBe("reconciled")
++    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })), { baselinePushedAt: null, heldAt: "x" })).toBe("reconciled")
++  })
++
++  it("an older, equal or unreadable delivery time from Core keeps the hold", () => {
++    const held = { baselinePushedAt: "2026-12-08T07:10:00Z", heldAt: "x" }
++    const state = (pushed_at: unknown) => pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at })), held)
++    expect(state("2026-12-01T07:00:00Z")).toBe("held") // older: a stale read
++    expect(state("2026-12-08T07:10:00Z")).toBe("held") // equal
++    expect(state("2026-12-08T07:10:00.000+00:00")).toBe("held") // the same instant, written another way
++    expect(state("2026-12-08T09:10:00+02:00")).toBe("held") // the same instant in another zone
++    expect(state("not a time")).toBe("held")
++    expect(state(1765177800000)).toBe("held") // not a string
++    expect(state("2026-12-08T07:10:00.000400+00:00")).toBe("held") // later only below a millisecond
++    expect(state("2026-12-08T07:10:01.123456+00:00")).toBe("reconciled") // Core's microsecond format, later
++  })
++
++  it("an unreadable remembered time is never released by a comparison", () => {
++    const held = { baselinePushedAt: "garbled", heldAt: "x" }
++    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2030-01-01T00:00:00Z" })), held)).toBe("held")
+   })
+ 
+   it("control: nothing remembered and no uncertain record is not held", () => {
+diff --git a/apps/web/lib/assignments/push-hold.ts b/apps/web/lib/assignments/push-hold.ts
+index 7e06f5e51..019615efa 100644
+--- a/apps/web/lib/assignments/push-hold.ts
++++ b/apps/web/lib/assignments/push-hold.ts
+@@ -6,8 +6,10 @@ import type { AgentJob } from "@/hooks/use-async-job"
+  * tabs and sign-ins until Core's own record of the job settles it:
+  *
+  * - Core recorded `push_status: "outcome_uncertain"`: held, whatever this browser remembers.
+- * - This browser holds a push and Core has since recorded a delivery (`pushed_at` differs from the
+- *   value Core had when the push was sent): reconciled, so the hold is released.
++ * - This browser holds a push and Core has since recorded a delivery: `pushed_at` is a valid time
++ *   strictly later than the one Core had when the push was sent (or there was none then). Only
++ *   then is the hold released. An older, equal or unreadable time keeps it, and so does the same
++ *   instant written another way: times are compared as instants, never as text.
+  * - Otherwise a remembered hold stays. Nothing expires it, and the Front never releases it itself.
+  *
+  * Holds are kept per signed-in user and workspace (the approval identity key), per assignment.
+@@ -42,8 +44,22 @@ export function corePushRecord(job: AgentJob | null | undefined): CorePushRecord
+ export function pushHoldState(record: CorePushRecord, stored: StoredPushHold | null): PushHoldState {
+   if (record.status === "outcome_uncertain") return "core_uncertain"
+   if (!stored) return "none"
+-  if (record.pushedAt && record.pushedAt !== stored.baselinePushedAt) return "reconciled"
+-  return "held"
++  return deliveredAfter(record.pushedAt, stored.baselinePushedAt) ? "reconciled" : "held"
++}
++
++/** True only when `pushedAt` is a readable instant strictly after `baseline` (or no baseline). */
++function deliveredAfter(pushedAt: string | null, baseline: string | null): boolean {
++  const after = instant(pushedAt)
++  if (after === null) return false
++  if (baseline === null) return true
++  const before = instant(baseline)
++  return before !== null && after > before
++}
++
++function instant(value: string | null): number | null {
++  if (!value) return null
++  const ms = Date.parse(value)
++  return Number.isFinite(ms) ? ms : null
+ }
+ 
+ function storageKey(identityKey: string): string {
+diff --git a/e2e/front-journey/assignment-push-hold.spec.ts b/e2e/front-journey/assignment-push-hold.spec.ts
+index cf0b5afd4..729c7c093 100644
+--- a/e2e/front-journey/assignment-push-hold.spec.ts
++++ b/e2e/front-journey/assignment-push-hold.spec.ts
+@@ -82,6 +82,30 @@ test.describe("Assignment: an unconfirmed push stays held until Core settles it"
+     expect(errors).toEqual([])
+   })
+ 
++  test("an older or equivalent delivery time from Core keeps it held", async ({ page }, info) => {
++    const errors = await open(page, {
++      [READ]: { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-05T07:00:00Z" }) },
++      [PUSH]: { status: 504, body: { detail: "Upstream timed out" } },
++    })
++    await pushButton(page).click()
++    await expect(notice(page)).toBeVisible()
++    await page.reload()
++    await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }) })
++    await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
++    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
++    await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(1)
++    await expect(pushButton(page)).toBeDisabled()
++    await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-05T09:00:00+02:00" }) })
++    await page.waitForTimeout(5500)
++    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
++    await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(2)
++    await expect(pushButton(page)).toBeDisabled()
++    await expect(notice(page)).toBeVisible()
++    await expect(page.getByText(/^Last pushed to HubSpot on /)).toHaveCount(0)
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-push-held-older-time.png` })
++    expect(errors).toEqual([])
++  })
++
+   test("a 409 Core recorded as outcome_uncertain is held, not called nothing pushed", async ({ page }, info) => {
+     const errors = await open(page, { [PUSH]: { status: 409, delayMs: 800, body: { detail: "The push to HubSpot may have gone through before the connection dropped. Check HubSpot before pushing again so it is not sent twice." } } })
+     await pushButton(page).click()
