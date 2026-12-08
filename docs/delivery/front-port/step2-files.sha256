@@ -1,0 +1,14 @@
+3b14528261f0fa07072c7b5025c938066713f58848b3a80ac22668b15f2347cc  apps/web/__tests__/goals/objective-goal-page.test.tsx
+65820535e547c29e9555ded2787bced976ee8adc6b3e8a80db180263187dc772  apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
+9e6d3c77ec9588c9c512620af47c32e57b65b514c29056b5f9c295707f7c3e99  apps/web/__tests__/gravitre/phase-3-product-ia.test.ts
+018add5db66efdd0ea859af9926d776447ac3bb05495f5f5589bee71118d5e20  apps/web/__tests__/lib/outcome-ledger.test.ts
+af77d17065c32cde6f4553b5e2df3c8213ca7d635ec1457f1a2b12e4e4aaa48d  apps/web/app/(app)/goals/[id]/page.tsx
+cde5738e58c154b5ebcd12d7da12e733ba6006fb923dd47bc0b424eebe5784e1  apps/web/app/e2e/shots/goal-detail/page.tsx
+c15193c8f0ba650544084cfd66f20c8ca0f4ec57141c747b75860883457515ab  apps/web/components/goals/goal-ledger.css
+fbb3581adfe248f4469554305fe7fe2697099a650d27e3b0750f72b865f89deb  apps/web/components/goals/objective-goal-page.tsx
+29511cbfef97a28d6f46149809ec8fda633926d518c174896e9ab7d70ef8f030  apps/web/components/goals/objective-plan-actions.tsx
+4c41c5cac3d8451152cddd33d437a71c7fd5e77e2e90d9463c7872589edc10e9  apps/web/components/plays/play-run-control.tsx
+3e8e41d9fb1c7947567f498d4e8da48651c73466248cd10c5bfb17295e1e903b  apps/web/lib/api.ts
+cd6efcbd557975129da2d0bf8cee67e216821dbafc0e23f7a8e4eb6eb9af23a8  apps/web/lib/e2e-shot-fixtures.ts
+495829edb71a6d43a0846711e519d13b27527b4affea2f36d41ac861b4d35b86  apps/web/lib/goals/execution-steps.ts
+babcf430586c2bcc13855c420a004fd8c58fe3ff6df4173393e84766b3cca92b  apps/web/lib/goals/outcome-ledger.ts

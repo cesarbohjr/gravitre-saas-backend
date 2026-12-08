@@ -1,7 +1,7 @@
 # CR-1 — Promote a legacy goal to a measured goal (proposal)
 
 **Owner:** Core (Codex). **Consumer:** Front (Goals overview and Goal detail).
-**Status:** Proposed by Front on 2026-12-07. Not served by Core. Front ships **no** promotion UI until Core serves this contract.
+**Status:** Superseded on 2026-12-08. Core's actual CR-1 in common source `4ae2a4bb` is the contract: `POST /api/goals/objectives/resolve/{goal_id}` (read-only preview) and `POST /api/goals/objectives/promote/{goal_id}` (owner/admin, draft legacy goals only, `expectedUpdatedAt` concurrency, replay by fingerprint, no Idempotency-Key). Front ports to that contract; see `docs/delivery/front-port/FRONT_PORT_4ae2a4bb.md`. The text below is kept for history only.
 
 ## Why
 
