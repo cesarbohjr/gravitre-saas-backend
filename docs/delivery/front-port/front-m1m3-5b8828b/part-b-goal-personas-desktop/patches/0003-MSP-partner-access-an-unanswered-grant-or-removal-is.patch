@@ -1,0 +1,261 @@
+From 6c253884c78a61f69bf56aa0bf08d4cc3f06bb93 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 21:09:40 +0000
+Subject: [PATCH 3/5] MSP partner access: an unanswered grant or removal isn't
+ called a failure
+
+Giving or removing a partner's health access to a client workspace
+dropped Core's status, so a timeout read "Could not give access" and
+invited a second grant (or implied access stayed after a removal that
+may have applied). The client now keeps the status; an unanswered or
+conflicting answer re-reads the list and says in place that it couldn't
+be confirmed. A refusal keeps Core's reason. An answer that arrives
+after the person moved to another client says nothing there.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../web/__tests__/api/msp-delegations.test.ts |  7 +-
+ .../msp-delegation-uncertain.test.tsx         | 83 +++++++++++++++++++
+ .../settings/msp-delegation-panel.tsx         | 40 ++++++++-
+ apps/web/lib/msp-delegations.ts               |  5 +-
+ 4 files changed, 128 insertions(+), 7 deletions(-)
+ create mode 100644 apps/web/__tests__/gravitre/msp-delegation-uncertain.test.tsx
+
+diff --git a/apps/web/__tests__/api/msp-delegations.test.ts b/apps/web/__tests__/api/msp-delegations.test.ts
+index 5e78c4e45..e73d978d1 100644
+--- a/apps/web/__tests__/api/msp-delegations.test.ts
++++ b/apps/web/__tests__/api/msp-delegations.test.ts
+@@ -1,7 +1,7 @@
+ import { beforeEach, describe, expect, it, vi } from "vitest"
+ 
+ const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }))
+-vi.mock("@/lib/fetcher", () => ({ apiFetch }))
++vi.mock("@/lib/fetcher", async (orig) => ({ ...(await orig<typeof import("@/lib/fetcher")>()), apiFetch }))
+ 
+ import { mspDelegationsApi } from "@/lib/msp-delegations"
+ 
+@@ -56,4 +56,9 @@ describe("MSP delegation API contracts", () => {
+     await expect(mspDelegationsApi.management("customer-b"))
+       .rejects.toThrow("Customer owner required")
+   })
++
++  it("keeps Core's status, so a refusal and an unanswered write stay distinct", async () => {
++    apiFetch.mockResolvedValueOnce({ ok: false, status: 504, json: async () => null })
++    await expect(mspDelegationsApi.revoke("grant-1", "customer-b")).rejects.toMatchObject({ status: 504 })
++  })
+ })
+diff --git a/apps/web/__tests__/gravitre/msp-delegation-uncertain.test.tsx b/apps/web/__tests__/gravitre/msp-delegation-uncertain.test.tsx
+new file mode 100644
+index 000000000..da4bff231
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/msp-delegation-uncertain.test.tsx
+@@ -0,0 +1,83 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import { MspDelegationPanel } from "@/components/settings/msp-delegation-panel"
++import { ApiError } from "@/lib/fetcher"
++import { toast } from "@/components/agents/overlays/toast"
++
++const state = vi.hoisted(() => ({ create: vi.fn(), revoke: vi.fn(), mutate: vi.fn(), data: undefined as unknown }))
++vi.mock("@/lib/msp-delegations", () => ({ mspDelegationsApi: { management: vi.fn(), create: state.create, revoke: state.revoke } }))
++vi.mock("swr", () => ({ default: () => ({ data: state.data, error: undefined, isLoading: false, mutate: state.mutate }) }))
++vi.mock("@/components/agents/overlays/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
++vi.mock("@/components/agents/overlays/confirm", () => ({ confirmDialog: vi.fn(async () => true) }))
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const management = (org: string) => ({
++  customer_org_id: org,
++  provider: { id: "msp", name: "Harbor IT" },
++  provider_members: [{ user_id: "tech", name: "Riley Tech", email: "riley@example.test" }],
++  grants: [{ id: "grant-1", grantee_user_id: "tech", grantee_name: "Riley Tech", grantee_email: "riley@example.test", expires_at: "2999-01-01T00:00:00Z", revoked_at: null, actions: [] }],
++  audit: [],
++})
++let root: Root
++let container: HTMLDivElement
++const render = async (org: string) => { await act(async () => { root.render(<MspDelegationPanel customerOrgId={org} />) }) }
++const byText = (re: RegExp) => [...container.querySelectorAll("button")].find((b) => re.test(b.textContent ?? "")) as HTMLButtonElement
++async function choosePerson() {
++  const select = container.querySelector("#msp-provider-member") as HTMLSelectElement
++  await act(async () => {
++    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!
++    setter.call(select, "tech")
++    select.dispatchEvent(new Event("change", { bubbles: true }))
++  })
++}
++const click = async (el: HTMLElement) => { await act(async () => { el.click(); await new Promise((r) => setTimeout(r, 0)) }) }
++
++beforeEach(() => {
++  vi.clearAllMocks(); state.data = management("client-a")
++  container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container)
++})
++afterEach(() => { act(() => root.unmount()); container.remove() })
++
++describe("MSP partner access: unanswered grant or removal is not called a failure", () => {
++  it("control: a confirmed grant says so", async () => {
++    state.create.mockResolvedValue({ id: "grant-2" })
++    await render("client-a"); await choosePerson(); await click(byText(/Give health access/))
++    expect(toast.success).toHaveBeenCalledTimes(1)
++  })
++
++  it("control: a refusal keeps Core's reason", async () => {
++    state.create.mockRejectedValue(new ApiError("Only owners can give access", 403))
++    await render("client-a"); await choosePerson(); await click(byText(/Give health access/))
++    expect(toast.error).toHaveBeenCalledWith("Only owners can give access")
++  })
++
++  it("an unanswered grant is uncertain, re-reads the list, and doesn't invite a second grant", async () => {
++    state.create.mockRejectedValue(new ApiError("Gateway timeout", 504))
++    await render("client-a"); await choosePerson(); await click(byText(/Give health access/))
++    expect(toast.error).not.toHaveBeenCalled()
++    const alert = container.querySelector('[role="alert"]')
++    expect(alert?.textContent).toBe("We couldn't confirm whether access was given. Check who has access below before giving it again.")
++    expect(state.mutate).toHaveBeenCalled()
++  })
++
++  it("an unanswered removal is not called a failure either", async () => {
++    state.revoke.mockRejectedValue(new TypeError("Failed to fetch"))
++    await render("client-a"); await click(byText(/^Remove$/))
++    expect(toast.error).not.toHaveBeenCalled()
++    expect(container.querySelector('[role="alert"]')?.textContent).toBe("We couldn't confirm whether access was removed. Check who has access below before removing it again.")
++    expect(state.mutate).toHaveBeenCalled()
++  })
++
++  it("a late answer after switching to another client says nothing in that client", async () => {
++    let resolve!: (v: unknown) => void
++    state.create.mockReturnValue(new Promise((r) => { resolve = r }))
++    await render("client-a"); await choosePerson(); await click(byText(/Give health access/))
++    state.data = management("client-b")
++    await render("client-b")
++    await act(async () => { resolve({ id: "grant-2" }); await new Promise((r) => setTimeout(r, 0)) })
++    expect(toast.success).not.toHaveBeenCalled()
++    expect(state.mutate).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/web/components/settings/msp-delegation-panel.tsx b/apps/web/components/settings/msp-delegation-panel.tsx
+index ef1e5c0ce..f19d709eb 100644
+--- a/apps/web/components/settings/msp-delegation-panel.tsx
++++ b/apps/web/components/settings/msp-delegation-panel.tsx
+@@ -1,13 +1,14 @@
+ "use client"
+ 
+ import { confirmDialog } from "@/components/agents/overlays/confirm"
+-import { useState } from "react"
++import { useEffect, useRef, useState } from "react"
+ import useSWR from "swr"
+ import { Button } from "@/components/ui/button"
+ import { Label } from "@/components/ui/label"
+ import { toast } from "@/components/agents/overlays/toast"
+ import { mspDelegationsApi, type MspAuditEvent, type MspGrant } from "@/lib/msp-delegations"
+ import { personLabel } from "@/lib/msp-program"
++import { classifyWriteFailure } from "@/lib/write-outcome"
+ 
+ const HEALTH_ACTIONS = ["account.health.read", "billing.summary.read", "usage.aggregate.read"] as const
+ 
+@@ -47,6 +48,24 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
+   const grants = data?.grants ?? []
+   const audit = data?.audit ?? []
+   const memberById = new Map(members.map((member) => [member.user_id, member]))
++  // A grant or removal answered after the person moved to another client says nothing there.
++  const currentOrg = useRef(customerOrgId)
++  const [unconfirmed, setUnconfirmed] = useState<string | null>(null)
++  useEffect(() => {
++    currentOrg.current = customerOrgId
++    setUnconfirmed(null)
++  }, [customerOrgId])
++
++  function reportFailure(err: unknown, uncertainText: string, fallback: string) {
++    const failure = classifyWriteFailure(err)
++    if (failure.kind === "uncertain" || failure.kind === "existing") {
++      // Core may have applied it. Re-read instead of calling it a failure that invites a second try.
++      setUnconfirmed(uncertainText)
++      void mutate()
++      return
++    }
++    toast.error(err instanceof Error && err.message ? err.message : fallback)
++  }
+ 
+   async function createGrant() {
+     if (!provider || !granteeId) {
+@@ -55,7 +74,9 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
+     }
+     const person = memberById.get(granteeId)
+     const span = DURATIONS.find((row) => row.id === duration) ?? DURATIONS[1]
++    const org = customerOrgId
+     setBusy(true)
++    setUnconfirmed(null)
+     try {
+       await mspDelegationsApi.create({
+         provider_org_id: provider.id,
+@@ -65,11 +86,13 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
+         actions: [...HEALTH_ACTIONS],
+         expires_at: new Date(Date.now() + span.ms).toISOString(),
+       })
++      if (currentOrg.current !== org) return
+       setGranteeId("")
+       await mutate()
+       toast.success(`${personLabel(person ?? {}, "They")} can now see this workspace's health for ${span.label}`)
+     } catch (err) {
+-      toast.error(err instanceof Error ? err.message : "Could not give access")
++      if (currentOrg.current !== org) return
++      reportFailure(err, "We couldn't confirm whether access was given. Check who has access below before giving it again.", "Could not give access")
+     } finally {
+       setBusy(false)
+     }
+@@ -78,13 +101,17 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
+   async function revokeGrant(grant: MspGrant) {
+     const who = personLabel({ name: grant.grantee_name, email: grant.grantee_email }, "this person")
+     if (!(await confirmDialog({ title: `Remove health access for ${who}?`, description: "It stops on their next request.", confirmLabel: "Remove access" }))) return
++    const org = customerOrgId
+     setBusy(true)
++    setUnconfirmed(null)
+     try {
+-      await mspDelegationsApi.revoke(grant.id, customerOrgId)
++      await mspDelegationsApi.revoke(grant.id, org)
++      if (currentOrg.current !== org) return
+       await mutate()
+       toast.success("Access removed")
+     } catch (err) {
+-      toast.error(err instanceof Error ? err.message : "Could not remove access")
++      if (currentOrg.current !== org) return
++      reportFailure(err, "We couldn't confirm whether access was removed. Check who has access below before removing it again.", "Could not remove access")
+     } finally {
+       setBusy(false)
+     }
+@@ -113,6 +140,11 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
+           {error instanceof Error ? error.message : "Could not load access"}
+         </p>
+       )}
++      {unconfirmed && (
++        <p role="alert" className="text-xs text-foreground">
++          {unconfirmed}
++        </p>
++      )}
+       {!isLoading && !error && !provider && (
+         <p className="text-xs text-muted-foreground">This workspace isn&apos;t managed by a partner.</p>
+       )}
+diff --git a/apps/web/lib/msp-delegations.ts b/apps/web/lib/msp-delegations.ts
+index 54c8ca74c..9d6507715 100644
+--- a/apps/web/lib/msp-delegations.ts
++++ b/apps/web/lib/msp-delegations.ts
+@@ -4,7 +4,7 @@
+  * Used by the partner program's "health only" access option: the client owner
+  * gives named people on the MSP's team time-boxed health access.
+  */
+-import { apiFetch } from "@/lib/fetcher"
++import { apiFetch, ApiError } from "@/lib/fetcher"
+ 
+ export type MspAccessTier = 1 | 2 | 3
+ export type MspAction =
+@@ -94,7 +94,8 @@ async function mspRequest<T>(path: string, options?: RequestInit): Promise<T> {
+       payload && typeof payload === "object" && "detail" in payload
+         ? String((payload as { detail: unknown }).detail)
+         : `MSP request failed (${response.status})`
+-    throw new Error(detail)
++    // Keep Core's status: a refusal and an unanswered write mean different things to the person.
++    throw new ApiError(detail, response.status)
+   }
+   return response.json() as Promise<T>
+ }

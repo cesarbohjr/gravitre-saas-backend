@@ -1,0 +1,74 @@
+
+Running 2 tests using 1 worker
+
+  ✘  1 [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several (30.1s)
+  ✘  2 [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several (30.2s)
+
+
+  1) [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  locator('#ledger li.gl-entry').filter({ has: getByRole('link', { name: '1 verified success' }) })
+    Expected: 1
+    Received: 0
+
+    Call log:
+      - Expect "toHaveCount" with timeout 30000ms
+      - waiting for locator('#ledger li.gl-entry').filter({ has: getByRole('link', { name: '1 verified success' }) })
+        60 × locator resolved to 0 elements
+           - unexpected value "0"
+
+
+      103 |     }
+      104 |     const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: multi } })
+    > 105 |     await expect(entry(page, "1 verified success")).toHaveCount(1)
+          |                                                     ^
+      106 |     await expect(page.getByRole("link", { name: /3 verified successes/ })).toHaveCount(0)
+      107 |     await expect(entry(page, "1 verified success")).toContainText("Its receipt carries 3 outcomes; that is one write, not 3.")
+      108 |     await expect(trace(page, "1 verified success").getByRole("listitem").nth(2)).toHaveText(/one write, 3 outcomes on its receipt · receipt rcpt_1/)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/outcome-trace.spec.ts:105:53
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/outcome-trace-Goal-outcome-cdd73-ad-as-one-write-not-several-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/outcome-trace-Goal-outcome-cdd73-ad-as-one-write-not-several-desktop-chromium/error-context.md
+
+  2) [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  locator('#ledger li.gl-entry').filter({ has: getByRole('link', { name: '1 verified success' }) })
+    Expected: 1
+    Received: 0
+
+    Call log:
+      - Expect "toHaveCount" with timeout 30000ms
+      - waiting for locator('#ledger li.gl-entry').filter({ has: getByRole('link', { name: '1 verified success' }) })
+        60 × locator resolved to 0 elements
+           - unexpected value "0"
+
+
+      103 |     }
+      104 |     const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: multi } })
+    > 105 |     await expect(entry(page, "1 verified success")).toHaveCount(1)
+          |                                                     ^
+      106 |     await expect(page.getByRole("link", { name: /3 verified successes/ })).toHaveCount(0)
+      107 |     await expect(entry(page, "1 verified success")).toContainText("Its receipt carries 3 outcomes; that is one write, not 3.")
+      108 |     await expect(trace(page, "1 verified success").getByRole("listitem").nth(2)).toHaveText(/one write, 3 outcomes on its receipt · receipt rcpt_1/)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/outcome-trace.spec.ts:105:53
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/outcome-trace-Goal-outcome-cdd73-ad-as-one-write-not-several-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/outcome-trace-Goal-outcome-cdd73-ad-as-one-write-not-several-mobile-chromium/error-context.md
+
+  2 failed
+    [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several 
+    [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several 

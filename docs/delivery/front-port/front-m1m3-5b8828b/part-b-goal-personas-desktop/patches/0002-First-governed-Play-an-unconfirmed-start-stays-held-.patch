@@ -1,0 +1,390 @@
+From 176eb73d6f6d40333128a24b3e901bb0c75788c1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 21:08:12 +0000
+Subject: [PATCH 2/5] First governed Play: an unconfirmed start stays held
+ across reloads
+
+The Play start safeguard was in-memory only, so a reload re-enabled
+Run play after a start Core never confirmed and invited a second set of
+workflow runs. The start is now remembered per user, workspace and
+installation before it is sent; if that can't be saved, nothing is
+started and the page says so in place with focus. Core's confirmed run
+or definite refusal clears it; otherwise only the person can, after
+checking activity. Nothing retries.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../gravitre/play-start-hold.test.tsx         | 93 +++++++++++++++++++
+ apps/web/app/(app)/plays/[key]/page.tsx       |  2 +-
+ .../web/components/plays/play-run-control.tsx | 42 +++++++--
+ apps/web/lib/plays/play-start-hold.ts         | 59 ++++++++++++
+ .../play-start-safeguard.spec.ts              | 91 ++++++++++++++++++
+ 5 files changed, 278 insertions(+), 9 deletions(-)
+ create mode 100644 apps/web/__tests__/gravitre/play-start-hold.test.tsx
+ create mode 100644 apps/web/lib/plays/play-start-hold.ts
+ create mode 100644 e2e/front-journey/play-start-safeguard.spec.ts
+
+diff --git a/apps/web/__tests__/gravitre/play-start-hold.test.tsx b/apps/web/__tests__/gravitre/play-start-hold.test.tsx
+new file mode 100644
+index 000000000..1cb76bde9
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/play-start-hold.test.tsx
+@@ -0,0 +1,93 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import { PlayRunControl } from "@/components/plays/play-run-control"
++
++const state = vi.hoisted(() => ({ start: vi.fn(), current: true }))
++vi.mock("@/lib/play-run-handoff", async (orig) => ({ ...(await orig<typeof import("@/lib/play-run-handoff")>()), startPlayWithApproval: state.start }))
++vi.mock("@/components/agents/overlays/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
++vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const HOLDS = "gravitre:play-start-holds:v1:k"
++const INSTALL = { id: "11111111-1111-4111-8111-111111111111", operatingMode: "ACT WITH APPROVAL" as const, status: "ready" }
++const scope = { orgId: "org", environment: "production", isCurrent: () => state.current }
++let root: Root
++let container: HTMLDivElement
++
++async function mount() {
++  await act(async () => {
++    root.render(<PlayRunControl playKey="first-play" workspaceKey="k" installation={INSTALL} readiness={{ act_with_approval_ready: true }} scope={scope} setupBusy={false} canStart={() => true} />)
++  })
++}
++const button = () => [...container.querySelectorAll("button")].find((b) => /Run play|Starting/.test(b.textContent ?? "")) as HTMLButtonElement
++const click = async (el: HTMLElement) => { await act(async () => { el.click(); await Promise.resolve() }) }
++
++beforeEach(() => {
++  window.localStorage.clear(); vi.clearAllMocks(); state.current = true
++  container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container)
++})
++afterEach(() => { act(() => root.unmount()); container.remove(); vi.restoreAllMocks() })
++
++describe("First governed Play start safeguard", () => {
++  it("control: a confirmed start runs once and leaves nothing held", async () => {
++    state.start.mockResolvedValue({ id: "22222222-2222-4222-8222-222222222222", status: "awaiting_approval", approvals: [] })
++    await mount(); await click(button())
++    expect(state.start).toHaveBeenCalledTimes(1)
++    expect(window.localStorage.getItem(HOLDS)).toBeNull()
++    expect(button().disabled).toBe(false)
++  })
++
++  it("an unconfirmed start stays held after a reload, so Run play stays off", async () => {
++    state.start.mockRejectedValue(new Error("Gateway timeout"))
++    await mount(); await click(button())
++    expect(container.textContent).toContain("The Play start could not be confirmed.")
++    act(() => root.unmount()); root = createRoot(container)
++    await mount()
++    expect(button().disabled).toBe(true)
++    expect(container.textContent).toContain("The Play start could not be confirmed.")
++    await click(button())
++    expect(state.start).toHaveBeenCalledTimes(1)
++  })
++
++  it("the hold is saved before the start is sent", async () => {
++    let seen: string | null = "unset"
++    state.start.mockImplementation(async () => { seen = window.localStorage.getItem(HOLDS); throw new Error("timeout") })
++    await mount(); await click(button())
++    expect(seen).not.toBeNull()
++    expect(seen).toContain("first-play")
++  })
++
++  it("denied storage: nothing is started and the page says so in place", async () => {
++    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError") })
++    await mount(); await click(button())
++    expect(state.start).not.toHaveBeenCalled()
++    expect(container.textContent).toContain("Nothing was started. This browser couldn't save the start safeguard.")
++  })
++
++  it("a definite refusal releases the hold", async () => {
++    const { PlayRequestRejected } = await import("@/lib/play-run-handoff")
++    state.start.mockRejectedValue(new PlayRequestRejected("Setup is not ready"))
++    await mount(); await click(button())
++    expect(window.localStorage.getItem(HOLDS)).toBeNull()
++    expect(button().disabled).toBe(false)
++  })
++
++  it("the person can release a held start only by saying they checked activity; nothing retries", async () => {
++    state.start.mockRejectedValue(new Error("timeout"))
++    await mount(); await click(button())
++    const release = [...container.querySelectorAll("button")].find((b) => /I checked activity/.test(b.textContent ?? "")) as HTMLButtonElement
++    expect(release).toBeTruthy()
++    await click(release)
++    expect(state.start).toHaveBeenCalledTimes(1)
++    expect(window.localStorage.getItem(HOLDS)).toBeNull()
++    expect(button().disabled).toBe(false)
++  })
++
++  it("holds are per workspace: another workspace's hold does not lock this one", async () => {
++    window.localStorage.setItem("gravitre:play-start-holds:v1:other", JSON.stringify({ [`first-play\u0000${INSTALL.id}`]: { playKey: "first-play", installationId: INSTALL.id, heldAt: "2026-12-01T00:00:00Z" } }))
++    await mount()
++    expect(button().disabled).toBe(false)
++  })
++})
+diff --git a/apps/web/app/(app)/plays/[key]/page.tsx b/apps/web/app/(app)/plays/[key]/page.tsx
+index 8406e4fe1..7e6590bf0 100644
+--- a/apps/web/app/(app)/plays/[key]/page.tsx
++++ b/apps/web/app/(app)/plays/[key]/page.tsx
+@@ -240,7 +240,7 @@ function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identit
+                 <div className="min-w-0 space-y-5">
+                   {data.play.key === "qualified-prospecting" ? <><ProspectingReadiness workflowCount={data.workflowBindingCount} /><ProspectingReviewQueue scope={scope} workspaceKey={identity.key} /></> : null}
+                   {scope && installation.data && !installation.error
+-                    ? <PlayRunControl playKey={data.play.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} />
++                    ? <PlayRunControl playKey={data.play.key} workspaceKey={identity.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} />
+                     : null}
+                   <PlayResults playKey={data.play.key} rows={outcomes} unavailable={Boolean(outcomesError)} loading={!outcomesData && !outcomesError} />
+                 </div>
+diff --git a/apps/web/components/plays/play-run-control.tsx b/apps/web/components/plays/play-run-control.tsx
+index c6447cd6a..d59adce81 100644
+--- a/apps/web/components/plays/play-run-control.tsx
++++ b/apps/web/components/plays/play-run-control.tsx
+@@ -1,20 +1,33 @@
+ "use client"
+ 
+-import { useRef, useState } from "react"
++import { useEffect, useRef, useState } from "react"
+ import { toast } from "@/components/agents/overlays/toast"
+ import { Button } from "@/components/ui/button"
+ import Link from "next/link"
+ import { PlayRequestRejected, startPlayWithApproval, type PlayInstallation } from "@/lib/play-run-handoff"
+ import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+ import { Play, ShieldCheck } from "lucide-react"
++import { clearPlayStartHold, PLAY_START_SAFEGUARD_NOT_SAVED, readPlayStartHold, writePlayStartHold } from "@/lib/plays/play-start-hold"
+ 
+ type Readiness = { act_with_approval_ready?: boolean; act_within_policy_ready?: boolean }
+ 
+-export function PlayRunControl({ playKey, installation, readiness, scope, setupBusy, canStart }: { playKey: string; installation: PlayInstallation | null; readiness: Readiness; scope: RequestWorkspaceScope; setupBusy: boolean; canStart: () => boolean }) {
++export function PlayRunControl({ playKey, workspaceKey, installation, readiness, scope, setupBusy, canStart }: { playKey: string; workspaceKey: string; installation: PlayInstallation | null; readiness: Readiness; scope: RequestWorkspaceScope; setupBusy: boolean; canStart: () => boolean }) {
+   const [running, setRunning] = useState(false)
+   const [lastRun, setLastRun] = useState<Awaited<ReturnType<typeof startPlayWithApproval>>>(null)
+   const runLock = useRef(false)
+-  const [unconfirmed, setUnconfirmed] = useState(false)
++  const installationId = installation?.id ?? null
++  // An unconfirmed start is remembered in this browser per user, workspace and installation, so a
++  // reload or another tab can't start the same Play twice. Only Core's answer or the person clears it.
++  const [unconfirmed, setUnconfirmed] = useState(() => Boolean(installationId && readPlayStartHold(workspaceKey, playKey, installationId)))
++  const [notStarted, setNotStarted] = useState<string | null>(null)
++  const notStartedRef = useRef<HTMLParagraphElement>(null)
++  useEffect(() => {
++    setUnconfirmed(Boolean(installationId && readPlayStartHold(workspaceKey, playKey, installationId)))
++    const onStorage = () => setUnconfirmed(Boolean(installationId && readPlayStartHold(workspaceKey, playKey, installationId)))
++    window.addEventListener("storage", onStorage)
++    return () => window.removeEventListener("storage", onStorage)
++  }, [workspaceKey, playKey, installationId])
++  useEffect(() => { if (notStarted) notStartedRef.current?.focus() }, [notStarted])
+   const canActWithApproval = installation?.operatingMode === "ACT WITH APPROVAL" && Boolean(readiness.act_with_approval_ready)
+   const canRun = Boolean(!setupBusy && installation?.id && installation.status === "ready" && canActWithApproval)
+   const disabledReason = setupBusy ? "Wait for Play setup to finish saving." : !installation?.id
+@@ -29,6 +42,11 @@ export function PlayRunControl({ playKey, installation, readiness, scope, setupB
+ 
+   async function runPlay() {
+     if (!installation || !canRun || !canStart() || unconfirmed || runLock.current || !scope.isCurrent?.()) return
++    setNotStarted(null)
++    if (!writePlayStartHold(workspaceKey, playKey, installation.id)) {
++      setNotStarted(PLAY_START_SAFEGUARD_NOT_SAVED)
++      return
++    }
+     runLock.current = true
+     try {
+       setRunning(true)
+@@ -41,12 +59,16 @@ export function PlayRunControl({ playKey, installation, readiness, scope, setupB
+         setUnconfirmed(true)
+         return
+       }
++      clearPlayStartHold(workspaceKey, playKey, installation.id)
+       setLastRun(result)
+       toast.success(result.status === "awaiting_approval" ? "Play started and is awaiting approval" : "Play started")
+     } catch (error) {
+       if (!scope.isCurrent?.()) return
+-      if (error instanceof PlayRequestRejected) toast.error(error.message)
+-      else setUnconfirmed(true)
++      if (error instanceof PlayRequestRejected) {
++        // Core refused the start outright, so no run was created.
++        clearPlayStartHold(workspaceKey, playKey, installation.id)
++        toast.error(error.message)
++      } else setUnconfirmed(true)
+     } finally {
+       runLock.current = false
+       if (scope.isCurrent?.()) setRunning(false)
+@@ -79,9 +101,13 @@ export function PlayRunControl({ playKey, installation, readiness, scope, setupB
+         </Button>
+       </div>
+       {!canRun ? <p id="play-run-disabled-reason" className="mt-3 text-xs text-muted-foreground">{disabledReason}</p> : null}
+-      {unconfirmed ? <p role="alert" className="mt-3 text-xs text-muted-foreground">
+-        The Play start could not be confirmed. <Link className="underline" href="/activity">Check activity</Link> before trying again.
+-      </p> : null}
++      {notStarted ? <p ref={notStartedRef} tabIndex={-1} role="status" className="mt-3 text-xs text-foreground outline-none">{notStarted}</p> : null}
++      {unconfirmed ? <div role="alert" className="mt-3 space-y-2 text-xs text-muted-foreground">
++        <p>The Play start could not be confirmed. <Link className="underline" href="/activity">Check activity</Link> before trying again.</p>
++        <Button variant="outline" size="sm" onClick={() => { if (installationId) clearPlayStartHold(workspaceKey, playKey, installationId); setUnconfirmed(false) }}>
++          I checked activity, allow starting again
++        </Button>
++      </div> : null}
+       {lastRun ? <div className="mt-3 space-y-2 border-t border-divide pt-3 text-xs text-muted-foreground" aria-live="polite">
+         <p>Play run {lastRun.id.slice(0, 8)} · {lastRun.status.replaceAll("_", " ")}</p>
+         {lastRun.approvals.length > 0 ? <ul className="space-y-2" aria-label="Workflow runs awaiting approval">
+diff --git a/apps/web/lib/plays/play-start-hold.ts b/apps/web/lib/plays/play-start-hold.ts
+new file mode 100644
+index 000000000..64fca5f44
+--- /dev/null
++++ b/apps/web/lib/plays/play-start-hold.ts
+@@ -0,0 +1,59 @@
++/**
++ * Starting a Play creates workflow runs in Core. When the Front can't confirm a start (a timeout,
++ * a conflict, a service failure, an unreadable receipt), a second start could create a second set
++ * of runs. So the start is remembered before it is sent, per signed-in user and workspace (the
++ * approval identity key), per Play installation, and survives reloads and tabs.
++ *
++ * - Written before the start is sent; if it can't be saved and read back, nothing is sent.
++ * - Cleared only when Core answers with a confirmed run or a definite refusal.
++ * - Otherwise it stays until the person says they checked activity. The Front never clears it
++ *   on its own and never retries the start.
++ */
++export type StoredPlayStartHold = { playKey: string; installationId: string; heldAt: string }
++
++const PREFIX = "gravitre:play-start-holds:v1:"
++const storageKey = (identityKey: string) => `${PREFIX}${identityKey}`
++const holdId = (playKey: string, installationId: string) => `${playKey}\u0000${installationId}`
++
++function readAll(identityKey: string): Record<string, StoredPlayStartHold> {
++  try {
++    const raw = window.localStorage.getItem(storageKey(identityKey))
++    const parsed: unknown = raw ? JSON.parse(raw) : null
++    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, StoredPlayStartHold> : {}
++  } catch {
++    return {}
++  }
++}
++
++export function readPlayStartHold(identityKey: string, playKey: string, installationId: string): StoredPlayStartHold | null {
++  const hold = readAll(identityKey)[holdId(playKey, installationId)]
++  return hold && typeof hold === "object" && typeof hold.heldAt === "string" ? hold : null
++}
++
++/** Returns true only when the hold reads back as written. */
++export function writePlayStartHold(identityKey: string, playKey: string, installationId: string): boolean {
++  try {
++    const all = readAll(identityKey)
++    const hold: StoredPlayStartHold = { playKey, installationId, heldAt: new Date().toISOString() }
++    all[holdId(playKey, installationId)] = hold
++    window.localStorage.setItem(storageKey(identityKey), JSON.stringify(all))
++    return readPlayStartHold(identityKey, playKey, installationId)?.heldAt === hold.heldAt
++  } catch {
++    return false
++  }
++}
++
++export function clearPlayStartHold(identityKey: string, playKey: string, installationId: string): void {
++  try {
++    const all = readAll(identityKey)
++    const id = holdId(playKey, installationId)
++    if (!(id in all)) return
++    delete all[id]
++    if (Object.keys(all).length) window.localStorage.setItem(storageKey(identityKey), JSON.stringify(all))
++    else window.localStorage.removeItem(storageKey(identityKey))
++  } catch {
++    // Leaving the entry keeps the start held, which is the safe side.
++  }
++}
++
++export const PLAY_START_SAFEGUARD_NOT_SAVED = "Nothing was started. This browser couldn't save the start safeguard."
+diff --git a/e2e/front-journey/play-start-safeguard.spec.ts b/e2e/front-journey/play-start-safeguard.spec.ts
+new file mode 100644
+index 000000000..ae7e01cc5
+--- /dev/null
++++ b/e2e/front-journey/play-start-safeguard.spec.ts
+@@ -0,0 +1,91 @@
++import { expect, test, type Page } from "@playwright/test"
++import { calls, installOverrides, noHorizontalOverflow, ORG, persona, type Overrides } from "./fixtures"
++
++/**
++ * SMB first governed Play: a start the Front couldn't confirm stays held across a reload, and no
++ * start leaves the browser unless that safeguard was saved first. ISOLATED LOCAL FIXTURES (no Core):
++ * shapes follow parsePlayRunHandoff / readScopedPlayInstallation; no run is claimed that the
++ * fixture doesn't state.
++ */
++const KEY = "first-play"
++const INSTALL_ID = "11111111-1111-4111-8111-111111111111"
++const START = `POST /api/plays/${KEY}/runs`
++const HOLDS_PREFIX = "gravitre:play-start-holds:"
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
++
++const reads: Overrides = {
++  [`/api/plays/${KEY}/readiness`]: { body: {
++    play: { key: KEY, name: "Recover stalled renewals", objective: "Bring stalled renewals back into motion.", version: "1" },
++    readiness: { observe_ready: true, recommend_ready: true, act_with_approval_ready: true, blockers: [] },
++    workflowBindings: [], workflowBindingCount: 1,
++  } },
++  [`/api/plays/${KEY}/installation`]: { body: { installation: {
++    id: INSTALL_ID, orgId: ORG, environmentName: "production", playKey: KEY, goalId: null, operatingMode: "ACT WITH APPROVAL", status: "ready",
++  } } },
++  [`/api/plays/${KEY}/outcomes`]: { body: { outcomes: [] } },
++}
++const confirmed = { body: {
++  executionAuthority: "canonical_workflow_runtime", operatingMode: "ACT WITH APPROVAL", status: "awaiting_approval",
++  playRunId: "22222222-2222-4222-8222-222222222222",
++  workflowRuns: [{ runId: "33333333-3333-4333-8333-333333333333", approvalRequired: true, status: "pending_approval" }],
++} }
++
++async function open(page: Page, overrides: Overrides, deniedStorage = false) {
++  const errors: string[] = []
++  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
++  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
++  if (deniedStorage) {
++    await page.addInitScript((prefix) => {
++      const native = Storage.prototype.setItem
++      Storage.prototype.setItem = function (key: string, value: string) {
++        if (key.startsWith(prefix)) throw new DOMException("Storage refused", "SecurityError")
++        return native.call(this, key, value)
++      }
++    }, HOLDS_PREFIX)
++  }
++  await installOverrides(page, { ...persona.smbOwner, ...reads, ...overrides })
++  await page.goto(`/e2e/shots/play-detail/${KEY}`)
++  return errors
++}
++const runButton = (page: Page) => page.getByRole("button", { name: /Run play|Starting/ })
++
++test.describe("SMB first governed Play: start safeguard", () => {
++  test("control: a confirmed start sends once and links the approval", async ({ page }) => {
++    const errors = await open(page, { [START]: confirmed })
++    await runButton(page).click()
++    await expect(page.getByRole("link", { name: /Review workflow approval/ })).toBeVisible()
++    expect(await calls(page, START)).toBe(1)
++    await expect(runButton(page)).toBeEnabled()
++    expect(errors).toEqual([])
++  })
++
++  test("an unanswered start stays held after a reload; Run play stays off; nothing retries", async ({ page }, info) => {
++    const errors = await open(page, { [START]: { status: 504, body: { detail: "Gateway timeout" } } })
++    await runButton(page).click()
++    const held = page.getByRole("alert").filter({ hasText: "The Play start could not be confirmed." })
++    await expect(held).toBeVisible()
++    await page.reload()
++    await expect(held).toBeVisible()
++    await expect(runButton(page)).toBeDisabled()
++    await page.waitForTimeout(400)
++    expect(await calls(page, START)).toBe(0) // counters reset on reload: no start after it
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-play-start-held-after-reload.png` })
++    const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++    expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
++    expect(errors.filter((e) => !/504/.test(e))).toEqual([])
++  })
++
++  test("denied storage: zero starts, said in place with focus", async ({ page }) => {
++    const errors = await open(page, { [START]: confirmed }, true)
++    await runButton(page).click()
++    const note = page.getByRole("status").filter({ hasText: /^Nothing was started/ })
++    await expect(note).toHaveText("Nothing was started. This browser couldn't save the start safeguard.")
++    await expect(note).toBeFocused()
++    await page.waitForTimeout(400)
++    expect(await calls(page, START)).toBe(0)
++    expect(errors).toEqual([])
++  })
++})

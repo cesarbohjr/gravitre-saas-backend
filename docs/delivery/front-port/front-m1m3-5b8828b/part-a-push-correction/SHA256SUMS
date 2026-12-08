@@ -1,0 +1,7 @@
+abacd303ed181fe5a3828c14023676cbcbde835459b645e1e24acd36818c8cd0  ./check-preimages.sh
+ae2c9ee5e293ddb0e1939bf21271f716f90a2f22a35efd223c683fd4558ff8c5  ./combined.diff
+4d4defd7328ab42ffdb0a023df2a29d1fe3fc1a87960cf3c1579391bb71a4dc0  ./files.sha256
+43fba2bd2422a9fd720bc43baff5cb937b1348996ee6bb5b36789f18bbe10ed3  ./gravitre-front-e53a330-to-5a3e842.bundle
+75aa5e410002029c03059f13e6cd85d2d840ff74a094c5b147aaf11952f3b6e9  ./ordered-commits.txt
+c6b5325f8026c56efecba533278cdc1d270ff4dd0a6fc4f2d4b40592ceea7a37  ./patches/0001-Assignment-push-nothing-is-sent-unless-its-safeguard.patch
+d9ef2dc133556c76fbbe44fce670cca351b8fbca06371a775a23777a6a25188a  ./verify.sh

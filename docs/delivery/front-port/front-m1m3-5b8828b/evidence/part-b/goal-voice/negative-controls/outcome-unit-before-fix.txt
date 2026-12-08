@@ -1,0 +1,125 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/goals/goal-ledger-core-shapes.test.ts (9 tests | 1 failed | 8 skipped) 31ms
+   ↓ Goal → Play → approval → run ledger on Core's real shapes > shows a rejected decision as declined, not cancelled
+   ↓ Goal → Play → approval → run ledger on Core's real shapes > uses the run's own approval status when the rejected decision is beyond the listed 50
+   ↓ Goal → Play → approval → run ledger on Core's real shapes > keeps a run waiting on an unlisted decision in Waiting, with no invented approval link
+   ↓ Goal → Play → approval → run ledger on Core's real shapes > a plain cancellation (no rejection) stays cancelled
+   ↓ Goal → Play → approval → run ledger on Core's real shapes > a completed run or a verified ticket action moves no number until Core measures it
+   ↓ Goal → Play → approval → run ledger on Core's real shapes > keeps measured zero, unknown and signed incomplete totals apart
+   ↓ Goal → Play → approval → run ledger on Core's real shapes > a replayed request shows Core's one original run once
+   ↓ Goal → Play → approval → run ledger on Core's real shapes > an uncertain (unreadable) proof is unknown, never a failure or a result
+   × one receipt is one write in the trace (LOCAL FIXTURE) > names one write and its outcomes when a receipt carries several 29ms
+     → expected 'Confirmed by the source system, 2 res…' to be 'Confirmed by the source system: one w…' // Object.is equality
+ ❯ __tests__/lib/cancelled-uncertain-outcome.test.ts (5 tests | 2 failed) 13ms
+   × Cancelled or failed with an uncertain effect > cancelled + uncertain is unconfirmed, and says part of it may have run 9ms
+     → expected 'cancelled' to be 'uncertain' // Object.is equality
+   × Cancelled or failed with an uncertain effect > failed + uncertain is unconfirmed, not 'did not complete' 1ms
+     → expected 'failed' to be 'uncertain' // Object.is equality
+   ✓ Cancelled or failed with an uncertain effect > the status line copy for that state doesn't say cancelled 0ms
+   ✓ Cancelled or failed with an uncertain effect > control: a plain cancel stays cancelled 0ms
+   ✓ Cancelled or failed with an uncertain effect > control: a verified execution stays completed even if the flag is set 0ms
+stderr | __tests__/goals/goal-promotion.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/goals/objective-goal-page.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ↓ __tests__/goals/goal-promotion.test.tsx (15 tests | 15 skipped)
+ ❯ __tests__/goals/objective-goal-page.test.tsx (21 tests | 1 failed | 19 skipped) 143ms
+   ↓ verified attribution > shows a measured zero as zero
+   ↓ verified attribution > shows an unavailable total as unknown, never zero
+   ↓ verified attribution > shows a positive incomplete total as incomplete, never as a bound
+   ↓ verified attribution > shows a negative incomplete total as incomplete
+   ↓ verified attribution > follows Core's signed total across zero between reads
+   ↓ verified attribution > marks a total incomplete when Core truncated the linked records
+   ↓ verified attribution > shows a missing metric as unknown
+   ↓ ledger from linked records > lists Core's runs with honest labels and links
+   ↓ ledger from linked records > labels a failed outcome without a delta as unsuccessful, and a run without proof as unknown
+   ↓ ledger from linked records > says the runs can't be read instead of showing an empty ledger
+   ↓ ledger from linked records > filters to problems
+   × one receipt is one write (LOCAL FIXTURE, Core's linkedRecords shape) > several outcomes (metrics) on one receipt read as one write, not several 117ms
+     → expected 'Goals/Invoices collectedRecover overd…' to contain '1 verified success'
+   ✓ one receipt is one write (LOCAL FIXTURE, Core's linkedRecords shape) > control: two receipts are two writes 25ms
+   ↓ workspace isolation > reads with the active workspace and refetches on a switch
+   ↓ workspace isolation > reads nothing while signed out
+   ↓ starting the plan (CR-7) > shows Core's per-step answer, including a plan-level refusal
+   ↓ starting the plan (CR-7) > reports an earlier attempt's runs without claiming a new start
+   ↓ starting the plan (CR-7) > reuses the attempt key only when the outcome is unknown
+   ↓ starting the plan (CR-7) > treats a refused send (workspace changed) as nothing started
+   ↓ Goal route > renders the verified Goal page for a canonical goal, with no objective URL
+   ↓ Goal route > keeps the legacy detail for other goals
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/goals/goal-ledger-core-shapes.test.ts > one receipt is one write in the trace (LOCAL FIXTURE) > names one write and its outcomes when a receipt carries several
+AssertionError: expected 'Confirmed by the source system, 2 res…' to be 'Confirmed by the source system: one w…' // Object.is equality
+
+Expected: "Confirmed by the source system: one write, 2 outcomes on its receipt"
+Received: "Confirmed by the source system, 2 results"
+
+ ❯ __tests__/goals/goal-ledger-core-shapes.test.ts:112:23
+    110|     const [row] = buildLedger(available([run("r1", { verifiedOutcomes:…
+    111|     const step = buildTrace(row).find((s) => s.key === "confirmed")!
+    112|     expect(step.text).toBe("Confirmed by the source system: one write,…
+       |                       ^
+    113|     const [two] = buildLedger(available([run("r2", { verifiedOutcomes:…
+    114|     expect(buildTrace(two).find((s) => s.key === "confirmed")!.text).t…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  __tests__/goals/objective-goal-page.test.tsx > one receipt is one write (LOCAL FIXTURE, Core's linkedRecords shape) > several outcomes (metrics) on one receipt read as one write, not several
+AssertionError: expected 'Goals/Invoices collectedRecover overd…' to contain '1 verified success'
+
+Expected: "1 verified success"
+Received: "Goals/Invoices collectedRecover overdue invoicesVerified progress4of 10Invoices collected, verified in the source system, last 30 daysVerification time not reportedRemaining6Confirmed from this goal’s Plays0Done, awaiting confirmation0Remaining is the gap between the verified value and the target. Actions awaiting confirmation aren’t counted as progress. A target, not a promise.Next stepStart the planWrites still pause for your approval.Go to the planLedgerPlanDetailsLedgerRuns Core linked to this goal in this workspace. Only verified results count toward it.All 1Verified 1Waiting 0Problems 0Today 10:003 verified successesAction confirmed in the source system. The goal's number moves only when Core measures the outcome.Proposed A Play proposed this run for the goalDecision Not recordedProvider confirmation Confirmed by the source system, 3 results · receipt rc1 · Today 10:00Goal measurement Counts only when Core measures the goal. Core reports the goal's total, not each run's shareVerifiedPlanProposed steps. Nothing here has run until it appears in the ledger.Collect overdue invoicesConnections ready · Moves the main numberAct on this planStarting creates a Play run for each ready step. Writes to your systems still pause for approval, and nothing counts as progress until your systems confirm it.Start ready stepsRe-check planNext stepStart the planWrites still pause for your approval.Go to the planHow this is countedInvoices collected over the last 30 days, read from the source system. A run that finishes is not a result; an action counts only once the source system shows the change.EvidenceWhat Nexus found in your connected systems, and how confident it is.Open the evidence in Nexus"
+
+ ❯ __tests__/goals/objective-goal-page.test.tsx:261:20
+    259|     )
+    260|     await render(<ObjectiveGoalPage id="obj-1" />)
+    261|     expect(text()).toContain("1 verified success")
+       |                    ^
+    262|     expect(text()).toContain("Its receipt carries 3 outcomes; that is …
+    263|     expect(text()).not.toContain("3 verified successes")
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  __tests__/lib/cancelled-uncertain-outcome.test.ts > Cancelled or failed with an uncertain effect > cancelled + uncertain is unconfirmed, and says part of it may have run
+AssertionError: expected 'cancelled' to be 'uncertain' // Object.is equality
+
+Expected: "uncertain"
+Received: "cancelled"
+
+ ❯ __tests__/lib/cancelled-uncertain-outcome.test.ts:19:29
+     17|   it("cancelled + uncertain is unconfirmed, and says part of it may ha…
+     18|     const answer = envelope("cancelled", true)
+     19|     expect(stateOf(answer)).toBe("uncertain")
+       |                             ^
+     20|     const out = describeApproveAnswer(answer)
+     21|     expect(out.toastText).toBe(APPROVE_CANCELLED_UNCERTAIN_TEXT)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  __tests__/lib/cancelled-uncertain-outcome.test.ts > Cancelled or failed with an uncertain effect > failed + uncertain is unconfirmed, not 'did not complete'
+AssertionError: expected 'failed' to be 'uncertain' // Object.is equality
+
+Expected: "uncertain"
+Received: "failed"
+
+ ❯ __tests__/lib/cancelled-uncertain-outcome.test.ts:28:29
+     26|   it("failed + uncertain is unconfirmed, not 'did not complete'", () =…
+     27|     const answer = envelope("failed", true)
+     28|     expect(stateOf(answer)).toBe("uncertain")
+       |                             ^
+     29|     expect(describeApproveAnswer(answer).toastText).not.toBe("This tas…
+     30|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  3 failed | 1 skipped (4)
+      Tests  4 failed | 4 passed | 42 skipped (50)
+   Start at  20:59:56
+   Duration  2.18s (transform 1.41s, setup 150ms, collect 2.65s, tests 187ms, environment 870ms, prepare 401ms)
+

@@ -1,0 +1,6 @@
+   ✓ Voice: the microphone problem is named, in place, with the right fix > control: the chosen microphone works and Voice listens 95ms
+   × Voice: the microphone problem is named, in place, with the right fix > the chosen microphone was unplugged: says so and points to Settings, not to system permissions 30ms
+   × Voice: the microphone problem is named, in place, with the right fix > permission refused: said in place, where a screen reader finds it 21ms
+   × Voice: the microphone problem is named, in place, with the right fix > no microphone at all, or one held by another app, each get their own fix 20ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  3 failed | 1 passed (4)

@@ -1,0 +1,337 @@
+diff --git a/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx b/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+index da85a044d..fea4735f7 100644
+--- a/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
++++ b/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
+ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
+ import AssignmentDetailPage from "@/app/(app)/assignments/[id]/page"
+ import { toast } from "sonner"
+-import { ApiError } from "@/lib/fetcher"
++import { ApiError, WorkspaceChangedError } from "@/lib/fetcher"
+ import type { AgentJob } from "@/hooks/use-async-job"
+ 
+ const SCOPE = vi.hoisted(() => ({ orgId: "org", environment: "production" }))
+@@ -43,7 +43,7 @@ beforeEach(() => {
+   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })))
+   container = document.createElement("div"); document.body.append(container); root = createRoot(container)
+ })
+-afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals() })
++afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+ const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === text)
+ const render = () => act(() => root.render(<AssignmentDetailPage params={params} />))
+ const coreError = (status: number, message: string) => new ApiError(message, status)
+@@ -260,3 +260,70 @@ describe("Push hold across reloads", () => {
+     expect(window.localStorage.getItem(HOLDS)).toBeNull()
+   })
+ })
++
++describe("Push safeguard: nothing is sent unless the hold is saved", () => {
++  const HOLDS = "gravitre:assignment-push-holds:v1:k"
++  const SAFEGUARD = "Nothing was sent. This browser couldn't save the delivery safeguard."
++  const notSent = () => [...container.querySelectorAll('[role="status"]')].find(n => n.textContent?.startsWith("Nothing was sent"))
++  const pushWith = async () => { state.data = { ...job, result: { ...(job.result as Record<string, unknown>), destination: "HubSpot" } }; render(); await act(async () => button("Push")!.click()) }
++
++  it("control: with working storage the hold is saved before the one POST", async () => {
++    let heldWhenSent: string | null = null
++    state.push.mockImplementation(async () => { heldWhenSent = window.localStorage.getItem(HOLDS); return { ok: true, destination: "HubSpot" } })
++    await pushWith()
++    expect(state.push).toHaveBeenCalledTimes(1)
++    expect(JSON.parse(heldWhenSent!)).toHaveProperty("assignment")
++    expect(notSent()).toBeUndefined()
++  })
++
++  it("denied storage: zero POSTs, said in place with focus, no toast", async () => {
++    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("The operation is insecure.", "SecurityError") })
++    await pushWith()
++    expect(state.push).not.toHaveBeenCalled()
++    expect(notSent()?.textContent).toBe(SAFEGUARD)
++    expect(document.activeElement).toBe(notSent())
++    expect(toast.error).not.toHaveBeenCalled()
++    expect(toast.success).not.toHaveBeenCalled()
++    expect(button("Push")!.disabled).toBe(false)
++  })
++
++  it("a quota error: zero POSTs and the same notice", async () => {
++    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Quota exceeded", "QuotaExceededError") })
++    await pushWith()
++    expect(state.push).not.toHaveBeenCalled()
++    expect(notSent()?.textContent).toBe(SAFEGUARD)
++  })
++
++  it("a store that silently drops the write: zero POSTs", async () => {
++    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined)
++    await pushWith()
++    expect(state.push).not.toHaveBeenCalled()
++    expect(notSent()?.textContent).toBe(SAFEGUARD)
++  })
++
++  it("a workspace switch before send: zero POSTs, nothing held, said in place", async () => {
++    state.data = { ...job }; render(); state.current = false
++    await act(async () => button("Push")!.click())
++    expect(state.push).not.toHaveBeenCalled()
++    expect(notSent()?.textContent).toBe("Nothing was sent, because your workspace or environment changed.")
++    expect(window.localStorage.getItem(HOLDS)).toBeNull()
++  })
++
++  it("a workspace change caught at send (nothing left the browser): hold released, said in place", async () => {
++    state.push.mockRejectedValue(new WorkspaceChangedError(false))
++    await pushWith()
++    expect(state.push).toHaveBeenCalledTimes(1)
++    expect(window.localStorage.getItem(HOLDS)).toBeNull()
++    expect(notSent()?.textContent).toBe("Nothing was sent, because your workspace or environment changed.")
++    expect(toast.error).not.toHaveBeenCalled()
++  })
++
++  it("a workspace change after the request left: held, not called not sent", async () => {
++    state.push.mockRejectedValue(new WorkspaceChangedError(true))
++    await pushWith()
++    expect(JSON.parse(window.localStorage.getItem(HOLDS)!)).toHaveProperty("assignment")
++    expect(notSent()).toBeUndefined()
++    expect(toast.error).not.toHaveBeenCalled()
++    expect(toast.success).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/web/__tests__/lib/assignment-push-hold.test.ts b/apps/web/__tests__/lib/assignment-push-hold.test.ts
+index 5a1a5b473..4bde46b72 100644
+--- a/apps/web/__tests__/lib/assignment-push-hold.test.ts
++++ b/apps/web/__tests__/lib/assignment-push-hold.test.ts
+@@ -1,5 +1,5 @@
+ // @vitest-environment jsdom
+-import { beforeEach, describe, expect, it } from "vitest"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ import { clearPushHold, corePushRecord, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
+ import type { AgentJob } from "@/hooks/use-async-job"
+ 
+@@ -10,6 +10,9 @@ const B = JSON.stringify(["user", '["other-org","production"]'])
+ beforeEach(() => {
+   window.localStorage.clear()
+ })
++afterEach(() => {
++  vi.restoreAllMocks()
++})
+ 
+ describe("Push hold", () => {
+   it("Core's own outcome_uncertain record holds, with or without a remembered push", () => {
+@@ -65,3 +68,15 @@ describe("Push hold", () => {
+     expect(corePushRecord(job({ push_destination: "Slack", destination: "export" })).destination).toBe("Slack")
+   })
+ })
++
++describe("Saving a hold", () => {
++  it("reports true only when the hold reads back", () => {
++    expect(writePushHold(A, "j1", null)).toBe(true)
++    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Quota exceeded", "QuotaExceededError") })
++    expect(writePushHold(A, "j2", null)).toBe(false)
++    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined)
++    expect(writePushHold(A, "j3", null)).toBe(false)
++    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError") })
++    expect(writePushHold(A, "j4", null)).toBe(false)
++  })
++})
+diff --git a/apps/web/app/(app)/assignments/[id]/page.tsx b/apps/web/app/(app)/assignments/[id]/page.tsx
+index e34da64a2..dfaa968d6 100644
+--- a/apps/web/app/(app)/assignments/[id]/page.tsx
++++ b/apps/web/app/(app)/assignments/[id]/page.tsx
+@@ -45,7 +45,15 @@ import type { AgentJob } from "@/hooks/use-async-job"
+ import { assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
+ import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+ import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
+-import { clearPushHold, corePushRecord, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
++import {
++  PUSH_SAFEGUARD_NOT_SAVED,
++  PUSH_WORKSPACE_CHANGED,
++  clearPushHold,
++  corePushRecord,
++  pushHoldState,
++  readPushHold,
++  writePushHold,
++} from "@/lib/assignments/push-hold"
+ import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
+ import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
+ import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
+@@ -110,6 +118,12 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+   const [pushJustHeld, setPushJustHeld] = useState(false)
+   const [pushHoldTick, setPushHoldTick] = useState(0)
+   const pushNoticeRef = useRef<HTMLParagraphElement | null>(null)
++  // Set when a push was stopped in the browser: nothing reached Core.
++  const [pushNotSent, setPushNotSent] = useState<string | null>(null)
++  const pushNotSentRef = useRef<HTMLParagraphElement | null>(null)
++  useEffect(() => {
++    if (pushNotSent) pushNotSentRef.current?.focus()
++  }, [pushNotSent])
+   const [jobAction, setJobAction] = useState<null | "retry" | "cancel" | "rerun" | "retry-failed" | "goal">(null)
+   const [goalPick, setGoalPick] = useState("")
+   const [activeTab, setActiveTab] = useState<"deliverable" | "actions" | "steps">("deliverable")
+@@ -299,9 +313,19 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+     setPushHoldTick((t) => t + 1)
+   }
+   const handlePush = async () => {
+-    if (isPushing || pushHeld || !scope || !identityKey || !isCurrent()) return
++    if (isPushing || pushHeld) return
++    setPushNotSent(null)
++    if (!scope || !identityKey || !isCurrent()) {
++      setPushNotSent(PUSH_WORKSPACE_CHANGED)
++      return
++    }
++    // No safeguard, no push: without a saved hold a reload could offer Push again on an
++    // undelivered-or-delivered push.
++    if (!writePushHold(identityKey, id, pushRecord.pushedAt)) {
++      setPushNotSent(PUSH_SAFEGUARD_NOT_SAVED)
++      return
++    }
+     setIsPushing(true)
+-    writePushHold(identityKey, id, pushRecord.pushedAt)
+     setPushHoldTick((t) => t + 1)
+     let result: { ok: boolean; destination?: string }
+     try {
+@@ -310,6 +334,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+       const failure = classifyWriteFailure(err)
+       if (failure.kind === "not_sent") {
+         releasePushHold()
++        setPushNotSent(PUSH_WORKSPACE_CHANGED)
+         return
+       }
+       if (!isCurrent()) return
+@@ -943,6 +968,10 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+                       ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} before pushing again.`
+                       : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Reload to see what was recorded before pushing again."}
+                   </p>
++                ) : pushNotSent ? (
++                  <p ref={pushNotSentRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500 }}>
++                    {pushNotSent}
++                  </p>
+                 ) : pushNote ? <p className="asgd-note">{pushNote}</p> : null}
+                 {!pushHeld && pushRecord.pushedAt && (pushRecord.status === "sent" || pushRecord.status === "exported") ? (
+                   <p className="asgd-note">
+diff --git a/apps/web/lib/assignments/push-hold.ts b/apps/web/lib/assignments/push-hold.ts
+index 019615efa..39ed278e9 100644
+--- a/apps/web/lib/assignments/push-hold.ts
++++ b/apps/web/lib/assignments/push-hold.ts
+@@ -81,18 +81,26 @@ export function readPushHold(identityKey: string, jobId: string): StoredPushHold
+   return hold && typeof hold === "object" && typeof hold.heldAt === "string" ? hold : null
+ }
+ 
+-/** Remembers an unconfirmed push. Returns false when the browser couldn't store it. */
++/**
++ * Remembers a push before it is sent. Returns true only when the hold reads back as written, so a
++ * denied, full or silently failing store returns false and the caller must not send the push.
++ */
+ export function writePushHold(identityKey: string, jobId: string, baselinePushedAt: string | null): boolean {
+   try {
+     const all = readAll(identityKey)
+-    all[jobId] = { baselinePushedAt, heldAt: new Date().toISOString() }
++    const hold: StoredPushHold = { baselinePushedAt, heldAt: new Date().toISOString() }
++    all[jobId] = hold
+     window.localStorage.setItem(storageKey(identityKey), JSON.stringify(all))
+-    return true
++    const saved = readPushHold(identityKey, jobId)
++    return saved !== null && saved.heldAt === hold.heldAt && saved.baselinePushedAt === baselinePushedAt
+   } catch {
+     return false
+   }
+ }
+ 
++export const PUSH_SAFEGUARD_NOT_SAVED = "Nothing was sent. This browser couldn't save the delivery safeguard."
++export const PUSH_WORKSPACE_CHANGED = "Nothing was sent, because your workspace or environment changed."
++
+ /** Only called once Core's record shows a delivery after the held push. */
+ export function clearPushHold(identityKey: string, jobId: string): void {
+   try {
+diff --git a/e2e/front-journey/assignment-push-safeguard.spec.ts b/e2e/front-journey/assignment-push-safeguard.spec.ts
+new file mode 100644
+index 000000000..7444d2150
+--- /dev/null
++++ b/e2e/front-journey/assignment-push-safeguard.spec.ts
+@@ -0,0 +1,92 @@
++import { expect, test, type Page } from "@playwright/test"
++import { calls, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
++
++/**
++ * No push leaves the browser unless its safeguard (the hold that keeps Push from being offered
++ * again after a reload) was saved first, ISOLATED LOCAL FIXTURES (no Core). Denied storage, a full
++ * store and a workspace switch before send each send nothing and say so in place.
++ */
++const JOB = "job_shot_blocked"
++const READ = `/api/agent-jobs/${JOB}`
++const PUSH = `POST /api/assignments/${JOB}/push`
++const HOLDS_PREFIX = "gravitre:assignment-push-holds:"
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
++
++const finishedJob = {
++  jobId: JOB, kind: "agent_task", status: "completed", sessionId: null, attempts: 1, error: null,
++  createdAt: "2026-12-08T07:00:00Z", finishedAt: "2026-12-08T07:05:00Z",
++  result: {
++    agent_name: "Deal desk agent",
++    action_title: "Summarise Q4 renewal risk",
++    task: { description: "Summarise renewal risk for Q4 contracts." },
++    answer: "Three Q4 renewals are at risk; owners have been noted.",
++    destination: "HubSpot",
++    requires_approval: false,
++    tool_call_count: 2,
++  },
++}
++
++async function open(page: Page, overrides: Overrides, storageFailure?: "SecurityError" | "QuotaExceededError") {
++  const errors: string[] = []
++  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
++  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
++  if (storageFailure) {
++    // Only the safeguard's own key fails, as a full or denied store would for a new write.
++    await page.addInitScript(([prefix, name]) => {
++      const native = Storage.prototype.setItem
++      Storage.prototype.setItem = function (key: string, value: string) {
++        if (key.startsWith(prefix)) throw new DOMException("Storage refused", name)
++        return native.call(this, key, value)
++      }
++    }, [HOLDS_PREFIX, storageFailure] as const)
++  }
++  await installOverrides(page, { ...persona.smbOwner, [READ]: { body: finishedJob }, ...overrides })
++  await page.goto("/e2e/shots/assignment-detail")
++  return errors
++}
++
++const pushButton = (page: Page) => page.getByRole("button", { name: "Push", exact: true })
++const notSent = (page: Page) => page.getByRole("status").filter({ hasText: /^Nothing was sent/ })
++
++test.describe("Assignment: no push without a saved safeguard", () => {
++  test("control: working storage saves the safeguard, then sends one push", async ({ page }) => {
++    const errors = await open(page, { [PUSH]: { body: { ok: true, destination: "HubSpot" } } })
++    await pushButton(page).click()
++    await expect.poll(() => calls(page, PUSH)).toBe(1)
++    await expect(page.getByText("Pushed to HubSpot")).toBeVisible()
++    await expect(notSent(page)).toHaveCount(0)
++    expect(errors).toEqual([])
++  })
++
++  for (const failure of ["SecurityError", "QuotaExceededError"] as const) {
++    test(`${failure === "SecurityError" ? "denied storage" : "a quota error"}: zero POSTs, said in place with focus`, async ({ page }, info) => {
++      const errors = await open(page, { [PUSH]: { body: { ok: true, destination: "HubSpot" } } }, failure)
++      await pushButton(page).click()
++      await expect(notSent(page)).toHaveText("Nothing was sent. This browser couldn't save the delivery safeguard.")
++      await expect(notSent(page)).toBeFocused()
++      await page.waitForTimeout(400)
++      expect(await calls(page, PUSH)).toBe(0)
++      await expect(page.getByText(/Pushed to HubSpot|may or may not have been delivered/)).toHaveCount(0)
++      if (failure === "QuotaExceededError") await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-push-safeguard-not-saved.png` })
++      const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++      expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
++      expect(errors).toEqual([])
++    })
++  }
++
++  test("a workspace switch before send: zero POSTs, said in place", async ({ page }) => {
++    const errors = await open(page, { [PUSH]: { body: { ok: true, destination: "HubSpot" } } })
++    await expect(pushButton(page)).toBeEnabled()
++    // Same tab: the selection changes in storage before the click, so this page's workspace is stale.
++    await page.evaluate(() => window.localStorage.setItem("gravitre:selectedEnvironment", "staging"))
++    await pushButton(page).click()
++    await expect(notSent(page)).toHaveText("Nothing was sent, because your workspace or environment changed.")
++    await page.waitForTimeout(400)
++    expect(await calls(page, PUSH)).toBe(0)
++    expect(await page.evaluate((p) => Object.keys(window.localStorage).filter((k) => k.startsWith(p)).length, HOLDS_PREFIX)).toBe(0)
++    expect(errors).toEqual([])
++  })
++})

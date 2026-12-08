@@ -1,0 +1,11 @@
+abacd303ed181fe5a3828c14023676cbcbde835459b645e1e24acd36818c8cd0  ./check-preimages.sh
+c2d6c940b2901375fdf95065aec6a149a381d8e38f364593ad30968eb157b664  ./combined.diff
+e1b8a89b261eb74d8297ebf5e6d94da957c1933a8d90a170d0d5953dac05d9d7  ./files.sha256
+160a48a73d13eebf78f7592ce004d85adce13f169da6e39e927426725baecef2  ./gravitre-front-5a3e842-to-5b8828b.bundle
+b44d6a1793005498eb53acb880d2977364782639368de61c490db922650e3f50  ./ordered-commits.txt
+10ef11991d45dc332a0ea0ae4485556035bf935e712318ca8ddbad019a79be9a  ./patches/0001-Goal-outcome-one-receipt-is-one-write-a-cancel-with-.patch
+0d72e9ee531f4386d2ac9efce6ee32a0e01b3d1f0702868d54eaf4a9e3ff8938  ./patches/0002-First-governed-Play-an-unconfirmed-start-stays-held-.patch
+0cde4f29f4e7aa4736886ddfeee2089d781df95457fa3b2d1e764349f589f121  ./patches/0003-MSP-partner-access-an-unanswered-grant-or-removal-is.patch
+ab3b6bb3a6c1156285e2813f272f1ac8e9c9b92d1cccccee4abda01d6b7a8c5e  ./patches/0004-Enterprise-federation-lists-and-actions-belong-to-on.patch
+5305458a04c152aebe396ff8efc11d2608763a9109d0581068e0d4d51ee3a356  ./patches/0005-Desktop-Voice-an-unplugged-chosen-microphone-points-.patch
+85719882acbb69f8a807584cd9a6fd7ad45ea09188e83e73861b3a11f16b4d27  ./verify.sh

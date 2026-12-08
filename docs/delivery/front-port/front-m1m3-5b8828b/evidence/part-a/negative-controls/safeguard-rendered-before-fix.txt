@@ -1,0 +1,201 @@
+
+Running 8 tests using 1 worker
+
+  ✓  1 [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:55:7 › Assignment: no push without a saved safeguard › control: working storage saves the safeguard, then sends one push (1.9s)
+  ✘  2 [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus (30.1s)
+  ✘  3 [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus (30.1s)
+  ✘  4 [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place (30.1s)
+  ✓  5 [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:55:7 › Assignment: no push without a saved safeguard › control: working storage saves the safeguard, then sends one push (1.9s)
+  ✘  6 [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus (30.2s)
+  ✘  7 [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus (30.2s)
+  ✘  8 [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place (30.2s)
+
+
+  1) [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('status').filter({ hasText: /^Nothing was sent/ })
+    Expected: "Nothing was sent. This browser couldn't save the delivery safeguard."
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" with timeout 30000ms
+      - waiting for getByRole('status').filter({ hasText: /^Nothing was sent/ })
+
+
+      66 |       const errors = await open(page, { [PUSH]: { body: { ok: true, destination: "HubSpot" } } }, failure)
+      67 |       await pushButton(page).click()
+    > 68 |       await expect(notSent(page)).toHaveText("Nothing was sent. This browser couldn't save the delivery safeguard.")
+         |                                   ^
+      69 |       await expect(notSent(page)).toBeFocused()
+      70 |       await page.waitForTimeout(400)
+      71 |       expect(await calls(page, PUSH)).toBe(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-safeguard.spec.ts:68:35
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-safeguard--ef130-Ts-said-in-place-with-focus-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-safeguard--ef130-Ts-said-in-place-with-focus-desktop-chromium/error-context.md
+
+  2) [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('status').filter({ hasText: /^Nothing was sent/ })
+    Expected: "Nothing was sent. This browser couldn't save the delivery safeguard."
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" with timeout 30000ms
+      - waiting for getByRole('status').filter({ hasText: /^Nothing was sent/ })
+
+
+      66 |       const errors = await open(page, { [PUSH]: { body: { ok: true, destination: "HubSpot" } } }, failure)
+      67 |       await pushButton(page).click()
+    > 68 |       await expect(notSent(page)).toHaveText("Nothing was sent. This browser couldn't save the delivery safeguard.")
+         |                                   ^
+      69 |       await expect(notSent(page)).toBeFocused()
+      70 |       await page.waitForTimeout(400)
+      71 |       expect(await calls(page, PUSH)).toBe(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-safeguard.spec.ts:68:35
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-safeguard--0de98-Ts-said-in-place-with-focus-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-safeguard--0de98-Ts-said-in-place-with-focus-desktop-chromium/error-context.md
+
+  3) [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('status').filter({ hasText: /^Nothing was sent/ })
+    Expected: "Nothing was sent, because your workspace or environment changed."
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" with timeout 30000ms
+      - waiting for getByRole('status').filter({ hasText: /^Nothing was sent/ })
+
+
+      84 |     await page.evaluate(() => window.localStorage.setItem("gravitre:selectedEnvironment", "staging"))
+      85 |     await pushButton(page).click()
+    > 86 |     await expect(notSent(page)).toHaveText("Nothing was sent, because your workspace or environment changed.")
+         |                                 ^
+      87 |     await page.waitForTimeout(400)
+      88 |     expect(await calls(page, PUSH)).toBe(0)
+      89 |     expect(await page.evaluate((p) => Object.keys(window.localStorage).filter((k) => k.startsWith(p)).length, HOLDS_PREFIX)).toBe(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-safeguard.spec.ts:86:33
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-safeguard--baac1-nd-zero-POSTs-said-in-place-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-safeguard--baac1-nd-zero-POSTs-said-in-place-desktop-chromium/error-context.md
+
+  4) [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('status').filter({ hasText: /^Nothing was sent/ })
+    Expected: "Nothing was sent. This browser couldn't save the delivery safeguard."
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" with timeout 30000ms
+      - waiting for getByRole('status').filter({ hasText: /^Nothing was sent/ })
+
+
+      66 |       const errors = await open(page, { [PUSH]: { body: { ok: true, destination: "HubSpot" } } }, failure)
+      67 |       await pushButton(page).click()
+    > 68 |       await expect(notSent(page)).toHaveText("Nothing was sent. This browser couldn't save the delivery safeguard.")
+         |                                   ^
+      69 |       await expect(notSent(page)).toBeFocused()
+      70 |       await page.waitForTimeout(400)
+      71 |       expect(await calls(page, PUSH)).toBe(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-safeguard.spec.ts:68:35
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-safeguard--ef130-Ts-said-in-place-with-focus-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-safeguard--ef130-Ts-said-in-place-with-focus-mobile-chromium/error-context.md
+
+  5) [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('status').filter({ hasText: /^Nothing was sent/ })
+    Expected: "Nothing was sent. This browser couldn't save the delivery safeguard."
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" with timeout 30000ms
+      - waiting for getByRole('status').filter({ hasText: /^Nothing was sent/ })
+
+
+      66 |       const errors = await open(page, { [PUSH]: { body: { ok: true, destination: "HubSpot" } } }, failure)
+      67 |       await pushButton(page).click()
+    > 68 |       await expect(notSent(page)).toHaveText("Nothing was sent. This browser couldn't save the delivery safeguard.")
+         |                                   ^
+      69 |       await expect(notSent(page)).toBeFocused()
+      70 |       await page.waitForTimeout(400)
+      71 |       expect(await calls(page, PUSH)).toBe(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-safeguard.spec.ts:68:35
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-safeguard--0de98-Ts-said-in-place-with-focus-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-safeguard--0de98-Ts-said-in-place-with-focus-mobile-chromium/error-context.md
+
+  6) [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('status').filter({ hasText: /^Nothing was sent/ })
+    Expected: "Nothing was sent, because your workspace or environment changed."
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" with timeout 30000ms
+      - waiting for getByRole('status').filter({ hasText: /^Nothing was sent/ })
+
+
+      84 |     await page.evaluate(() => window.localStorage.setItem("gravitre:selectedEnvironment", "staging"))
+      85 |     await pushButton(page).click()
+    > 86 |     await expect(notSent(page)).toHaveText("Nothing was sent, because your workspace or environment changed.")
+         |                                 ^
+      87 |     await page.waitForTimeout(400)
+      88 |     expect(await calls(page, PUSH)).toBe(0)
+      89 |     expect(await page.evaluate((p) => Object.keys(window.localStorage).filter((k) => k.startsWith(p)).length, HOLDS_PREFIX)).toBe(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-safeguard.spec.ts:86:33
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-safeguard--baac1-nd-zero-POSTs-said-in-place-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-safeguard--baac1-nd-zero-POSTs-said-in-place-mobile-chromium/error-context.md
+
+  6 failed
+    [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus 
+    [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus 
+    [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place 
+    [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus 
+    [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus 
+    [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place 
+  2 passed (3.2m)

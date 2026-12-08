@@ -1,0 +1,266 @@
+From f406f75c0aa48ad092a720ffe33054ab069070bf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 21:01:26 +0000
+Subject: [PATCH 1/5] Goal outcome: one receipt is one write; a cancel with
+ uncertain effect isn't plain cancelled
+
+- Core's lifecycle envelope carries `uncertain` beside `customer_stage`.
+  The runtime state ignored it, so an action Core cancelled or failed
+  without confirming its effect was shown in chat and in the Voice
+  workspace status as "cancelled" or "did not complete". It is now
+  "Outcome unconfirmed", and an approve that ends that way says the task
+  was cancelled but part of it may already have run.
+- The Goal ledger and outcome trace counted verified outcomes, so several
+  outcomes (metrics) on one receipt read as several writes. Writes are now
+  counted by receipt; the run says how many outcomes its receipt carries.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../goals/goal-ledger-core-shapes.test.ts     | 12 +++++
+ .../goals/objective-goal-page.test.tsx        | 23 ++++++++++
+ .../lib/cancelled-uncertain-outcome.test.ts   | 46 +++++++++++++++++++
+ .../components/goals/objective-goal-page.tsx  |  9 +++-
+ apps/web/lib/assistant-approve-outcome.ts     |  6 +++
+ apps/web/lib/goals/outcome-trace.ts           | 12 ++++-
+ apps/web/lib/gravitre-ai-runtime-state.ts     |  3 ++
+ e2e/front-journey/outcome-trace.spec.ts       | 21 +++++++++
+ 8 files changed, 128 insertions(+), 4 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/cancelled-uncertain-outcome.test.ts
+
+diff --git a/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts b/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts
+index 6e0afc197..941bfc3c1 100644
+--- a/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts
++++ b/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts
+@@ -102,3 +102,15 @@ describe("Goal → Play → approval → run ledger on Core's real shapes", () =
+     expect(row.proofUnknown).toBe(true)
+   })
+ })
++
++describe("one receipt is one write in the trace (LOCAL FIXTURE)", () => {
++  it("names one write and its outcomes when a receipt carries several", async () => {
++    const { runTrace: buildTrace } = await import("@/lib/goals/outcome-trace")
++    const effects = ["sla_met_pct", "tickets_triaged"].map((outcomeId) => ({ outcomeId, receiptId: "rc1", verifiedAt: "2026-12-08T10:00:00Z", result: "success" as const }))
++    const [row] = buildLedger(available([run("r1", { verifiedOutcomes: effects })]))
++    const step = buildTrace(row).find((s) => s.key === "confirmed")!
++    expect(step.text).toBe("Confirmed by the source system: one write, 2 outcomes on its receipt")
++    const [two] = buildLedger(available([run("r2", { verifiedOutcomes: [effects[0], { ...effects[1], receiptId: "rc2" }] })]))
++    expect(buildTrace(two).find((s) => s.key === "confirmed")!.text).toBe("Confirmed by the source system, 2 results")
++  })
++})
+diff --git a/apps/web/__tests__/goals/objective-goal-page.test.tsx b/apps/web/__tests__/goals/objective-goal-page.test.tsx
+index ca68f81bb..aecdd9270 100644
+--- a/apps/web/__tests__/goals/objective-goal-page.test.tsx
++++ b/apps/web/__tests__/goals/objective-goal-page.test.tsx
+@@ -250,6 +250,29 @@ describe("ledger from linked records", () => {
+   })
+ })
+ 
++describe("one receipt is one write (LOCAL FIXTURE, Core's linkedRecords shape)", () => {
++  const ok = (outcomeId: string, receiptId: string) => ({ outcomeId, receiptId, verifiedAt: "2026-12-08T10:00:00Z", result: "success" as const })
++
++  it("several outcomes (metrics) on one receipt read as one write, not several", async () => {
++    mocks.progress.mockResolvedValue(
++      progress({ linkedRecords: { status: "available", truncated: false, runs: [run({ runId: "r-one", verifiedOutcomes: [ok("sla_met_pct", "rc1"), ok("tickets_triaged", "rc1"), ok("first_response_min", "rc1")] })] } }),
++    )
++    await render(<ObjectiveGoalPage id="obj-1" />)
++    expect(text()).toContain("1 verified success")
++    expect(text()).toContain("Its receipt carries 3 outcomes; that is one write, not 3.")
++    expect(text()).not.toContain("3 verified successes")
++  })
++
++  it("control: two receipts are two writes", async () => {
++    mocks.progress.mockResolvedValue(
++      progress({ linkedRecords: { status: "available", truncated: false, runs: [run({ runId: "r-two", verifiedOutcomes: [ok("o1", "rc1"), ok("o2", "rc2")] })] } }),
++    )
++    await render(<ObjectiveGoalPage id="obj-1" />)
++    expect(text()).toContain("2 verified successes")
++    expect(text()).not.toContain("not 2")
++  })
++})
++
+ describe("workspace isolation", () => {
+   it("reads with the active workspace and refetches on a switch", async () => {
+     mocks.progress.mockImplementation(async (_id: string, scope: { orgId: string }) =>
+diff --git a/apps/web/__tests__/lib/cancelled-uncertain-outcome.test.ts b/apps/web/__tests__/lib/cancelled-uncertain-outcome.test.ts
+new file mode 100644
+index 000000000..013d7f1d3
+--- /dev/null
++++ b/apps/web/__tests__/lib/cancelled-uncertain-outcome.test.ts
+@@ -0,0 +1,46 @@
++import { describe, expect, it } from "vitest"
++import { deriveAiRuntimeState, AI_RUNTIME_STATE_COPY } from "@/lib/gravitre-ai-runtime-state"
++import { APPROVE_CANCELLED_TEXT, APPROVE_CANCELLED_UNCERTAIN_TEXT, describeApproveAnswer } from "@/lib/assistant-approve-outcome"
++
++/**
++ * Core's lifecycle envelope (backend/app/services/lifecycle_envelope.py) carries `uncertain`
++ * beside `customer_stage`. A cancelled or failed action whose effect Core couldn't confirm is
++ * shown as unconfirmed, the same in chat and in the Voice status line, never as plainly cancelled.
++ */
++const envelope = (customer_stage: string, uncertain: boolean, extra: Record<string, unknown> = {}) => ({
++  success: false,
++  execution_result: { success: false, lifecycle_envelope: { customer_stage, semantic_stage: customer_stage.toUpperCase(), execution_verified: false, uncertain, ...extra } },
++})
++const stateOf = (a: ReturnType<typeof envelope>) => deriveAiRuntimeState({ status: "ready", executionResult: a.execution_result as never })
++
++describe("Cancelled or failed with an uncertain effect", () => {
++  it("cancelled + uncertain is unconfirmed, and says part of it may have run", () => {
++    const answer = envelope("cancelled", true)
++    expect(stateOf(answer)).toBe("uncertain")
++    const out = describeApproveAnswer(answer)
++    expect(out.toastText).toBe(APPROVE_CANCELLED_UNCERTAIN_TEXT)
++    expect(out.toastText).not.toMatch(/nothing was (sent|done|changed)/i)
++    expect(out.confirmedComplete).toBe(false)
++  })
++
++  it("failed + uncertain is unconfirmed, not 'did not complete'", () => {
++    const answer = envelope("failed", true)
++    expect(stateOf(answer)).toBe("uncertain")
++    expect(describeApproveAnswer(answer).toastText).not.toBe("This task did not complete.")
++  })
++
++  it("the status line copy for that state doesn't say cancelled", () => {
++    expect(AI_RUNTIME_STATE_COPY.uncertain.label).toBe("Outcome unconfirmed")
++  })
++
++  it("control: a plain cancel stays cancelled", () => {
++    const answer = envelope("cancelled", false)
++    expect(stateOf(answer)).toBe("cancelled")
++    expect(describeApproveAnswer(answer).toastText).toBe(APPROVE_CANCELLED_TEXT)
++  })
++
++  it("control: a verified execution stays completed even if the flag is set", () => {
++    const answer = { success: true, execution_result: { success: true, lifecycle_envelope: { customer_stage: "verified", semantic_stage: "VERIFIED", execution_verified: true, uncertain: true } } }
++    expect(deriveAiRuntimeState({ status: "ready", executionResult: answer.execution_result as never })).toBe("completed")
++  })
++})
+diff --git a/apps/web/components/goals/objective-goal-page.tsx b/apps/web/components/goals/objective-goal-page.tsx
+index 855ad3f8e..3f8308ac9 100644
+--- a/apps/web/components/goals/objective-goal-page.tsx
++++ b/apps/web/components/goals/objective-goal-page.tsx
+@@ -96,8 +96,9 @@ function runTitle(run: LedgerRun): string {
+   if (run.repeatedReceipt) return "Same result as a newer run"
+   switch (run.kind) {
+     case "verified": {
+-      const ok = run.effects.filter((e) => e.result === "success").length
+-      return ok === 1 ? "1 verified success" : `${ok} verified successes`
++      // Counted by receipt: several outcomes on one receipt are one confirmed write.
++      const writes = new Set(run.effects.filter((e) => e.result === "success").map((e) => e.receiptId)).size
++      return writes === 1 ? "1 verified success" : `${writes} verified successes`
+     }
+     case "verified_failure":
+       return "Verified as unsuccessful"
+@@ -125,6 +126,10 @@ function runDetail(run: LedgerRun): string {
+     const failed = run.effects.filter((e) => e.result === "failure").length
+     // A confirmed action is not progress: the number above moves only when Core measures the outcome.
+     const measuredNote = "The goal's number moves only when Core measures the outcome."
++    const ok = run.effects.filter((e) => e.result === "success")
++    const writes = new Set(ok.map((e) => e.receiptId)).size
++    if (ok.length > writes && failed === 0)
++      return `Action confirmed in the source system. ${writes === 1 ? "Its receipt carries" : "Their receipts carry"} ${ok.length} outcomes; that is ${writes === 1 ? "one write" : `${writes} writes`}, not ${ok.length}. ${measuredNote}`
+     return failed > 0
+       ? `Action confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement. ${measuredNote}`
+       : `Action confirmed in the source system. ${measuredNote}`
+diff --git a/apps/web/lib/assistant-approve-outcome.ts b/apps/web/lib/assistant-approve-outcome.ts
+index 7590d1f70..9bab87d92 100644
+--- a/apps/web/lib/assistant-approve-outcome.ts
++++ b/apps/web/lib/assistant-approve-outcome.ts
+@@ -10,6 +10,7 @@
+ 
+ import { classifyWriteFailure } from "@/lib/write-outcome"
+ import { deriveAiRuntimeState, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
++import { parseLifecycleEnvelope } from "@/lib/lifecycle-envelope"
+ 
+ import type { ChatExecutionResult } from "@/components/gravitre/assistant/chat-execution-panel"
+ 
+@@ -35,6 +36,8 @@ export const APPROVE_UNCONFIRMED_TEXT =
+ export const APPROVE_NOT_COMPLETED_TEXT = "This task did not complete."
+ export const APPROVE_CANCELLED_TEXT = "This task was cancelled."
+ export const APPROVE_PARTIAL_TEXT = "Part of this task did not complete. Check which steps ran."
++export const APPROVE_CANCELLED_UNCERTAIN_TEXT =
++  "This task was cancelled, but part of it may already have run. Check the outcome before trying again."
+ export const APPROVE_UNCERTAIN_TEXT =
+   "We couldn't confirm whether this task ran. Don't approve it again: check Runs or reload this conversation first."
+ 
+@@ -63,6 +66,9 @@ export function describeApproveAnswer(answer: ApproveAnswer): ApproveOutcome {
+   if (state === "partial") {
+     return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_PARTIAL_TEXT, fallbackReply: APPROVE_PARTIAL_TEXT }
+   }
++  if (state === "uncertain" && parseLifecycleEnvelope({ lifecycle_envelope: result?.lifecycle_envelope })?.customerStage === "cancelled") {
++    return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_CANCELLED_UNCERTAIN_TEXT, fallbackReply: APPROVE_CANCELLED_UNCERTAIN_TEXT }
++  }
+   // verifying, uncertain, or a success without a result to check: accepted, not confirmed.
+   return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_UNCONFIRMED_TEXT, fallbackReply: APPROVE_UNCONFIRMED_TEXT }
+ }
+diff --git a/apps/web/lib/goals/outcome-trace.ts b/apps/web/lib/goals/outcome-trace.ts
+index 20885a859..065157e15 100644
+--- a/apps/web/lib/goals/outcome-trace.ts
++++ b/apps/web/lib/goals/outcome-trace.ts
+@@ -43,11 +43,19 @@ function confirmed(run: LedgerRun): TraceStep {
+     return { ...base, state: "skipped", text: "Same receipt as a newer run listed here: one result, not two", receiptId: first.receiptId, at: first.verifiedAt }
+   }
+   if (success) {
+-    const more = run.effects.filter((e) => e.result === "success").length - 1
++    // One receipt is one confirmed write, however many outcomes (metrics) it carries.
++    const ok = run.effects.filter((e) => e.result === "success")
++    const receipts = new Set(ok.map((e) => e.receiptId)).size
++    const text =
++      receipts > 1
++        ? `Confirmed by the source system, ${receipts} results`
++        : ok.length > 1
++          ? `Confirmed by the source system: one write, ${ok.length} outcomes on its receipt`
++          : "Confirmed by the source system"
+     return {
+       ...base,
+       state: "done",
+-      text: more > 0 ? `Confirmed by the source system, ${more + 1} results` : "Confirmed by the source system",
++      text,
+       receiptId: success.receiptId,
+       at: success.verifiedAt,
+     }
+diff --git a/apps/web/lib/gravitre-ai-runtime-state.ts b/apps/web/lib/gravitre-ai-runtime-state.ts
+index 7488e4ad7..9f6b5e0eb 100644
+--- a/apps/web/lib/gravitre-ai-runtime-state.ts
++++ b/apps/web/lib/gravitre-ai-runtime-state.ts
+@@ -88,6 +88,9 @@ export function deriveAiRuntimeState(input: AiRuntimeStateInput): AiRuntimeState
+   const lifecycle = parseLifecycleEnvelope({ lifecycle_envelope: result?.lifecycle_envelope })
+   if (lifecycle) {
+     if (lifecycle.customerStage === "uncertain") return "uncertain"
++    // Core can cancel or fail an action whose effect it couldn't confirm (envelope `uncertain`).
++    // That is not "cancelled" or "failed": part of it may have run, so it is never retried from here.
++    if (lifecycle.uncertain && !(lifecycle.customerStage === "verified" && lifecycle.executionVerified)) return "uncertain"
+     if (lifecycle.customerStage === "verifying") return "verifying"
+     if (lifecycle.customerStage === "cancelled") return "cancelled"
+     if (lifecycle.customerStage === "failed") return "failed"
+diff --git a/e2e/front-journey/outcome-trace.spec.ts b/e2e/front-journey/outcome-trace.spec.ts
+index 24618e232..04ca9630d 100644
+--- a/e2e/front-journey/outcome-trace.spec.ts
++++ b/e2e/front-journey/outcome-trace.spec.ts
+@@ -90,6 +90,27 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
+     expect(errors).toEqual([])
+   })
+ 
++  test("several outcomes on one receipt read as one write, not several", async ({ page }, info) => {
++    const base = goalProgress({ attributed: {}, status: "partial" })
++    const ticket = base.linkedRecords.runs.find((r) => r.runId === "run_ticket")!
++    const outcome = ticket.verifiedOutcomes![0]
++    const multi = {
++      ...base,
++      linkedRecords: {
++        ...base.linkedRecords,
++        runs: [{ ...ticket, verifiedOutcomes: ["out_1", "out_2", "out_3"].map((outcomeId) => ({ ...outcome, outcomeId })) }],
++      },
++    }
++    const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: multi } })
++    await expect(entry(page, "1 verified success")).toHaveCount(1)
++    await expect(page.getByRole("link", { name: /3 verified successes/ })).toHaveCount(0)
++    await expect(entry(page, "1 verified success")).toContainText("Its receipt carries 3 outcomes; that is one write, not 3.")
++    await expect(trace(page, "1 verified success").getByRole("listitem").nth(2)).toHaveText(/one write, 3 outcomes on its receipt · receipt rcpt_1/)
++    await entry(page, "1 verified success").scrollIntoViewIfNeeded()
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-goal-one-receipt-one-write.png` })
++    expect(errors).toEqual([])
++  })
++
+   test("keyboard: the trace adds no tab stops, and each run's link is reachable in order", async ({ page }, info) => {
+     await open(page, { ...persona.smbOwner, [PROGRESS]: { body: goalProgress({ attributed: {}, status: "partial" }) } })
+     const focusableInTraces = await page.locator("#ledger .gl-trace").evaluateAll(
