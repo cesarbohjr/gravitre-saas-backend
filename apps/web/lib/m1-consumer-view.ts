@@ -8,8 +8,18 @@
  *   when the stage is after approval;
  * - `taskState`: Core's conversation `task_state`, including `lifecycle_envelope`.
  *
+ * - `voiceOutcome`: Core's business-outcome readout that the assistant and Voice present, when there is one.
+ *
  * Nothing here adds information Core didn't publish: no per-run measurement, no deciding user,
  * no revoked state. A run's measured value exists only as Core's per-Goal total.
+ *
+ * Evidence, not labels (M1 same-run gate). A fixture labelled "joined" proves nothing by itself.
+ * Each required stage (before measurement, after attestation, after replay) needs its own captured
+ * server responses, Goal and Voice/assistant, each with the capture context the capturing harness
+ * recorded for the request it actually sent: authenticated, workspace, environment. Front never
+ * writes that context. A response without it, from another scope, about another run or Goal,
+ * reused from another stage, or with conflicting identifiers does not count. Wrong-scope requests
+ * are kept as expected refusals.
  */
 import { attributedValue, buildLedger, RUN_LABEL, type AttributedValue, type RunKind } from "@/lib/goals/outcome-ledger"
 import { describeApproveAnswer, type ApproveAnswer } from "@/lib/assistant-approve-outcome"
@@ -28,6 +38,41 @@ export type M1Stage = {
   executeResponse?: ApproveAnswer | null
   taskState?: Record<string, unknown> | null
   pendingTask?: ChatPendingTask | null
+  /** Core's business-outcome readout (the customer-facing Voice/assistant result card). */
+  voiceOutcome?: Record<string, unknown> | null
+  /** The captured server responses this stage is rendered from; required for joined acceptance. */
+  evidence?: StageEvidence | null
+}
+
+/** Recorded by the capturing harness from the request it sent; never written by Front. */
+export type CaptureContext = {
+  captureId: string
+  authenticated: boolean
+  orgId: string
+  environment: string
+  method: string
+  path: string
+  capturedAt: string
+}
+
+export type ScopedCapture<T = unknown> = { context: CaptureContext; status: number; body: T }
+
+export const M1_PHASES = ["before_measurement", "after_attestation", "after_replay"] as const
+export type M1Phase = (typeof M1_PHASES)[number]
+
+/** Which Core answer the Voice/assistant capture is: its task state, its Approve answer, or its result readout. */
+export type VoiceAnswerKind = "task_state" | "execute_response" | "outcome_readout"
+
+export type StageEvidence = {
+  phase: M1Phase
+  goal: ScopedCapture<Record<string, unknown>>
+  voice: ScopedCapture<Record<string, unknown>> & { answerKind: VoiceAnswerKind }
+}
+
+/** A request sent from the wrong scope on purpose. Core must refuse it. */
+export type RefusalEvidence = {
+  case: "wrong_workspace" | "wrong_environment" | "wrong_member"
+  capture: ScopedCapture<unknown>
 }
 
 export type M1Fixture = {
@@ -35,6 +80,8 @@ export type M1Fixture = {
   provenance: "mock" | "joined"
   source: string
   stages: M1Stage[]
+  /** Expected refusals for wrong-scope requests on the same run. */
+  refusals?: RefusalEvidence[]
 }
 
 export type GoalView = {
@@ -103,6 +150,119 @@ export function m1Violations(stage: M1Stage, view: M1View = buildM1View(stage)):
   return out
 }
 
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
+const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/** The run ids a Voice/assistant answer names, read only from where that kind of answer carries one. */
+export function voiceAnswerRunIds(kind: VoiceAnswerKind, body: Record<string, unknown>): string[] {
+  const ids = new Set<string>()
+  const add = (v: unknown) => { const t = text(v); if (t) ids.add(t) }
+  if (kind === "execute_response") {
+    const result = rec(body.execution_result)
+    add(rec(result?.structured)?.runId)
+    for (const a of Array.isArray(result?.artifacts) ? result.artifacts : []) add(rec(rec(a)?.metadata)?.runId)
+    const envelope = rec(rec(body.task_state)?.lifecycle_envelope)
+    add(envelope?.run_id)
+    add(envelope?.runId)
+  } else if (kind === "task_state") {
+    const envelope = rec(body.lifecycle_envelope)
+    add(envelope?.run_id)
+    add(envelope?.runId)
+  } else {
+    add(body.runId)
+  }
+  return [...ids]
+}
+
+/** Workspace ids a response body states about itself; they must agree with the capture context. */
+function bodyOrgIds(body: Record<string, unknown>): string[] {
+  return [text(body.orgId), text(body.org_id)].filter((v): v is string => Boolean(v))
+}
+
+function contextProblems(label: string, capture: ScopedCapture<unknown> | null | undefined, scope: M1Stage["scope"]): string[] {
+  if (!capture?.context) return [`${label}: no capture context, so it can't show which workspace it came from`]
+  const c = capture.context
+  const out: string[] = []
+  if (!text(c.captureId)) out.push(`${label}: capture has no id`)
+  if (c.authenticated !== true) out.push(`${label}: not an authenticated request`)
+  if (c.orgId !== scope.orgId) out.push(`${label}: captured in workspace ${c.orgId || "(none)"}, not ${scope.orgId}`)
+  if (c.environment !== scope.environment) out.push(`${label}: captured in environment ${c.environment || "(none)"}, not ${scope.environment}`)
+  if (capture.status !== 200) out.push(`${label}: Core answered ${capture.status}, not a positive response`)
+  return out
+}
+
+/** Problems with one stage's evidence. Empty means this stage's evidence holds. */
+export function stageEvidenceProblems(stage: M1Stage): string[] {
+  const ev = stage.evidence
+  if (!ev) return ["no captured server responses"]
+  const out: string[] = []
+  out.push(...contextProblems("Goal response", ev.goal, stage.scope))
+  out.push(...contextProblems("Voice/assistant response", ev.voice, stage.scope))
+  const goalBody = rec(ev.goal?.body) ?? {}
+  const objective = text(goalBody.objectiveId)
+  if (objective !== stage.originatingGoalId) out.push(`Goal response is for ${objective ?? "(no Goal)"}, not ${stage.originatingGoalId}`)
+  const listed = buildLedger(goalBody.linkedRecords as never).some((r) => r.runId === stage.runId)
+  if (!listed) out.push(`Goal response doesn't list run ${stage.runId}`)
+  if (!sameJson(stage.goals[stage.originatingGoalId], goalBody)) out.push("the Goal view isn't rendered from the captured Goal response")
+  const voiceBody = rec(ev.voice?.body) ?? {}
+  const runs = voiceAnswerRunIds(ev.voice?.answerKind, voiceBody)
+  if (runs.length === 0) out.push("Voice/assistant response names no run")
+  for (const id of runs) if (id !== stage.runId) out.push(`Voice/assistant response is for run ${id}, not ${stage.runId}`)
+  for (const org of bodyOrgIds(voiceBody)) {
+    if (ev.voice?.context && org !== ev.voice.context.orgId) out.push(`Voice/assistant response says workspace ${org}, but was captured in ${ev.voice.context.orgId}`)
+  }
+  const rendered =
+    ev.voice?.answerKind === "task_state" ? stage.taskState
+      : ev.voice?.answerKind === "execute_response" ? stage.executeResponse
+        : stage.voiceOutcome
+  if (!sameJson(rendered, voiceBody)) out.push("the Voice/assistant view isn't rendered from the captured response")
+  return out
+}
+
+export type StageVerdict = { phase: M1Phase; verified: boolean; problems: string[] }
+
+/**
+ * Same-run evidence for a joined fixture: each required stage verified or not (with why), and the
+ * fixture-wide problems: missing or repeated stages, a capture reused across stages, and the
+ * wrong-scope refusals.
+ */
+export function m1EvidenceReport(fixture: M1Fixture): { stages: StageVerdict[]; problems: string[] } {
+  const problems: string[] = []
+  const stages: StageVerdict[] = M1_PHASES.map((phase) => {
+    const matches = fixture.stages.filter((s) => s.evidence?.phase === phase)
+    if (matches.length === 0) return { phase, verified: false, problems: ["unverified: no capture for this stage"] }
+    if (matches.length > 1) return { phase, verified: false, problems: [`${matches.length} captures claim this stage`] }
+    const p = stageEvidenceProblems(matches[0])
+    return { phase, verified: p.length === 0, problems: p }
+  })
+  const runIds = new Set(fixture.stages.filter((s) => s.evidence).map((s) => s.runId))
+  if (runIds.size > 1) problems.push(`evidence covers ${runIds.size} runs; one run is required`)
+  const seen = new Map<string, string>()
+  for (const s of fixture.stages) {
+    for (const cap of [s.evidence?.goal, s.evidence?.voice]) {
+      const id = text(cap?.context?.captureId)
+      if (!id) continue
+      const first = seen.get(id)
+      if (first && first !== s.evidence!.phase) problems.push(`capture ${id} is used for both ${first} and ${s.evidence!.phase}`)
+      else seen.set(id, s.evidence!.phase)
+    }
+  }
+  const scope = fixture.stages.find((s) => s.evidence)?.scope
+  const refusals = fixture.refusals ?? []
+  if (!refusals.some((r) => r.case === "wrong_workspace")) problems.push("no wrong-workspace refusal captured")
+  for (const r of refusals) {
+    const c = r.capture
+    if (![401, 403, 404].includes(c?.status)) problems.push(`${r.case}: expected a refusal, Core answered ${c?.status}`)
+    if (scope && r.case === "wrong_workspace" && c?.context?.orgId === scope.orgId) problems.push("wrong_workspace: the request was sent in the right workspace")
+    if (scope && r.case === "wrong_environment" && c?.context?.environment === scope.environment) problems.push("wrong_environment: the request was sent in the right environment")
+  }
+  return { stages, problems }
+}
+
 const totalKey = (v: AttributedValue) => (v.state === "unknown" ? "unknown" : `${v.state}:${v.value}`)
 
 /**
@@ -113,6 +273,12 @@ export function m1FixtureViolations(fixture: M1Fixture): string[] {
   const out: string[] = []
   const views = fixture.stages.map((stage) => ({ stage, view: buildM1View(stage) }))
   for (const { stage, view } of views) for (const v of m1Violations(stage, view)) out.push(`${stage.label}: ${v}`)
+  if (fixture.provenance === "joined") {
+    // "joined" is a claim; only the captured, scope-bound responses can back it.
+    const report = m1EvidenceReport(fixture)
+    for (const s of report.stages) for (const p of s.problems) out.push(`${s.phase}: ${p}`)
+    out.push(...report.problems)
+  }
   const ids = new Set(fixture.stages.flatMap((s) => Object.keys(s.goals)))
   for (const goalId of ids) {
     const totals = views.map(({ stage, view }) => ({

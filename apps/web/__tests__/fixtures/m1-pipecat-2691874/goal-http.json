@@ -1,0 +1,358 @@
+{
+  "trace": {
+    "actionedId": "f0811566-fb8e-4803-ac6c-7074a97bc1d9",
+    "goalAttribution": {
+      "actionsAwaitingVerification": 0,
+      "attributedToObjective": {
+        "tickets_rescued": 1.0,
+        "tickets_resolved": 1.0,
+        "tickets_resolved_within_sla": 1.0
+      },
+      "attributionStatus": "available"
+    },
+    "goalId": "00000000-0000-0000-0000-000000000004",
+    "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+    "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
+    "slaMeasurement": {
+      "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
+      "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+      "result": "success",
+      "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
+    },
+    "wrongGoalAttribution": {
+      "actionsAwaitingVerification": 0,
+      "attributedToObjective": {},
+      "attributionStatus": "unavailable"
+    }
+  },
+  "http": {
+    "after": {
+      "body": {
+        "actionsAwaitingVerification": 0,
+        "attributedToObjective": {
+          "tickets_rescued": 1.0,
+          "tickets_resolved": 1.0,
+          "tickets_resolved_within_sla": 1.0
+        },
+        "attributionStatus": "available",
+        "current": 1.0,
+        "currentStatus": "verified",
+        "linkedRecords": {
+          "runs": [
+            {
+              "approvalStatus": "approved",
+              "approvals": [
+                {
+                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
+                  "status": "approved"
+                }
+              ],
+              "approvalsTruncated": false,
+              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
+              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
+              "status": "completed",
+              "verifiedOutcomes": [
+                {
+                  "outcomeId": "3e41c2ad-6e22-4937-acf2-d4589a649c27",
+                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+                  "result": "success",
+                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
+                },
+                {
+                  "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
+                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+                  "result": "success",
+                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
+                },
+                {
+                  "outcomeId": "99629d48-8c98-4faf-b0dd-69f0341699d4",
+                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+                  "result": "success",
+                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
+                }
+              ]
+            }
+          ],
+          "status": "available",
+          "truncated": false
+        },
+        "metricKey": "tickets_rescued",
+        "metrics": [
+          {
+            "assistedResultCount": 0,
+            "currency": null,
+            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
+            "metricKey": "tickets_rescued",
+            "reason": null,
+            "status": "verified",
+            "unit": "count",
+            "value": 1.0,
+            "verifiedResultCount": 1
+          }
+        ],
+        "objectiveId": "00000000-0000-0000-0000-000000000004",
+        "period": "month",
+        "plan": [
+          {
+            "playKey": "sla-rescue"
+          }
+        ],
+        "planHistory": [],
+        "remaining": 0.0,
+        "statement": "Rescue one fixture ticket within SLA",
+        "status": "planned",
+        "target": 1,
+        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
+      },
+      "status": 200
+    },
+    "before": {
+      "body": {
+        "actionsAwaitingVerification": 0,
+        "attributedToObjective": {},
+        "attributionStatus": "unavailable",
+        "current": null,
+        "currentStatus": "no_verified_evidence",
+        "linkedRecords": {
+          "runs": [
+            {
+              "approvalStatus": "approved",
+              "approvals": [
+                {
+                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
+                  "status": "approved"
+                }
+              ],
+              "approvalsTruncated": false,
+              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
+              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
+              "status": "completed",
+              "verifiedOutcomes": null
+            }
+          ],
+          "status": "available",
+          "truncated": false
+        },
+        "metricKey": "tickets_rescued",
+        "metrics": [
+          {
+            "assistedResultCount": 0,
+            "currency": null,
+            "latestVerifiedAt": null,
+            "metricKey": "tickets_rescued",
+            "reason": "No Play result for this metric has been verified in the source system yet.",
+            "status": "no_verified_evidence",
+            "unit": "count",
+            "value": null,
+            "verifiedResultCount": 0
+          }
+        ],
+        "objectiveId": "00000000-0000-0000-0000-000000000004",
+        "period": "month",
+        "plan": [
+          {
+            "playKey": "sla-rescue"
+          }
+        ],
+        "planHistory": [],
+        "remaining": null,
+        "statement": "Rescue one fixture ticket within SLA",
+        "status": "planned",
+        "target": 1,
+        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
+      },
+      "status": 200
+    },
+    "replay": {
+      "body": {
+        "actionsAwaitingVerification": 0,
+        "attributedToObjective": {
+          "tickets_rescued": 1.0,
+          "tickets_resolved": 1.0,
+          "tickets_resolved_within_sla": 1.0
+        },
+        "attributionStatus": "available",
+        "current": 1.0,
+        "currentStatus": "verified",
+        "linkedRecords": {
+          "runs": [
+            {
+              "approvalStatus": "approved",
+              "approvals": [
+                {
+                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
+                  "status": "approved"
+                }
+              ],
+              "approvalsTruncated": false,
+              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
+              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
+              "status": "completed",
+              "verifiedOutcomes": [
+                {
+                  "outcomeId": "3e41c2ad-6e22-4937-acf2-d4589a649c27",
+                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+                  "result": "success",
+                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
+                },
+                {
+                  "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
+                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+                  "result": "success",
+                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
+                },
+                {
+                  "outcomeId": "99629d48-8c98-4faf-b0dd-69f0341699d4",
+                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+                  "result": "success",
+                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
+                }
+              ]
+            }
+          ],
+          "status": "available",
+          "truncated": false
+        },
+        "metricKey": "tickets_rescued",
+        "metrics": [
+          {
+            "assistedResultCount": 0,
+            "currency": null,
+            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
+            "metricKey": "tickets_rescued",
+            "reason": null,
+            "status": "verified",
+            "unit": "count",
+            "value": 1.0,
+            "verifiedResultCount": 1
+          }
+        ],
+        "objectiveId": "00000000-0000-0000-0000-000000000004",
+        "period": "month",
+        "plan": [
+          {
+            "playKey": "sla-rescue"
+          }
+        ],
+        "planHistory": [],
+        "remaining": 0.0,
+        "statement": "Rescue one fixture ticket within SLA",
+        "status": "planned",
+        "target": 1,
+        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
+      },
+      "status": 200
+    },
+    "wrongEnvironment": {
+      "body": {
+        "detail": "Objective not found"
+      },
+      "status": 404
+    },
+    "wrongGoal": {
+      "body": {
+        "actionsAwaitingVerification": 0,
+        "attributedToObjective": {},
+        "attributionStatus": "unavailable",
+        "current": 1.0,
+        "currentStatus": "verified",
+        "linkedRecords": {
+          "runs": [],
+          "status": "unavailable",
+          "truncated": false
+        },
+        "metricKey": "tickets_rescued",
+        "metrics": [
+          {
+            "assistedResultCount": 0,
+            "currency": null,
+            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
+            "metricKey": "tickets_rescued",
+            "reason": null,
+            "status": "verified",
+            "unit": "count",
+            "value": 1.0,
+            "verifiedResultCount": 1
+          }
+        ],
+        "objectiveId": "00000000-0000-0000-0000-000000000065",
+        "period": "month",
+        "plan": [
+          {
+            "playKey": "sla-rescue"
+          }
+        ],
+        "planHistory": [],
+        "remaining": 0.0,
+        "statement": "Rescue one fixture ticket within SLA",
+        "status": "planned",
+        "target": 1,
+        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
+      },
+      "status": 200
+    }
+  },
+  "cancelled": {
+    "fixtureObservedEffectCount": 1,
+    "goalResponse": {
+      "body": {
+        "actionsAwaitingVerification": 0,
+        "attributedToObjective": {},
+        "attributionStatus": "unavailable",
+        "current": null,
+        "currentStatus": "no_verified_evidence",
+        "linkedRecords": {
+          "runs": [
+            {
+              "approvalStatus": "approved",
+              "approvals": [
+                {
+                  "approvalId": "0f58b202-941a-4445-9f9d-42e316a05760",
+                  "status": "approved"
+                }
+              ],
+              "approvalsTruncated": false,
+              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
+              "runId": "f00cacb1-92e8-4ccb-bd54-0b3325331d54",
+              "status": "cancelled",
+              "verifiedOutcomes": null
+            }
+          ],
+          "status": "available",
+          "truncated": false
+        },
+        "metricKey": "tickets_rescued",
+        "metrics": [
+          {
+            "assistedResultCount": 0,
+            "currency": null,
+            "latestVerifiedAt": null,
+            "metricKey": "tickets_rescued",
+            "reason": "No Play result for this metric has been verified in the source system yet.",
+            "status": "no_verified_evidence",
+            "unit": "count",
+            "value": null,
+            "verifiedResultCount": 0
+          }
+        ],
+        "objectiveId": "00000000-0000-0000-0000-000000000004",
+        "period": "month",
+        "plan": [
+          {
+            "playKey": "sla-rescue"
+          }
+        ],
+        "planHistory": [],
+        "remaining": null,
+        "statement": "Rescue one fixture ticket within SLA",
+        "status": "planned",
+        "target": 1,
+        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
+      },
+      "status": 200
+    },
+    "ledgerState": "uncertain",
+    "receiptId": "70a4227a-e121-4cad-83c5-ef77496651b2",
+    "runId": "f00cacb1-92e8-4ccb-bd54-0b3325331d54"
+  }
+}
