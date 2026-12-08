@@ -22,6 +22,35 @@ class SourceScope:
     connector_revision: str
     read_action: str
     record_id: str
+    deadline: tuple[str, str, str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SealedSlaObservation:
+    on_time: bool
+
+
+def _sealed_sla_observation(scope: SourceScope, ticket: Any) -> SealedSlaObservation | None:
+    from app.services.objective_capability_binding import CapabilityBindingRequired, canonical_sla_deadline
+
+    if scope.deadline is None or not isinstance(ticket, dict):
+        return None
+    deadline, workspace, provider_client = scope.deadline
+    if any(str(ticket.get(key)) != expected for key, expected in (
+        ("id", scope.record_id), ("workspace_id", workspace), ("client_id", provider_client),
+    )):
+        return None
+    stats = ticket.get("stats")
+    try:
+        if canonical_sla_deadline(ticket.get("due_by")) != deadline or not isinstance(stats, dict):
+            return None
+        resolved = canonical_sla_deadline(stats.get("resolved_at"))
+    except CapabilityBindingRequired:
+        return None
+
+    # Compare whole seconds then canonical fractions. Trailing zeroes have
+    # already been removed, so prefix ordering is exact, even past microseconds.
+    return SealedSlaObservation(resolved[:-1].split(".") <= deadline[:-1].split("."))
 
 
 FixtureTransport = Callable[[SourceScope, dict[str, Any]], dict[str, Any]]
@@ -65,9 +94,19 @@ def scoped_fixture_reader(
                 revision = result["connectorRevision"]
                 if datetime.fromisoformat(revision).utcoffset() is None:
                     raise ValueError("unsealed connector revision")
+                deadline = None
+                if "objectiveDeadline" in result:
+                    from app.services.objective_capability_binding import canonical_sla_deadline
+
+                    seal = result["objectiveDeadline"]
+                    deadline = (canonical_sla_deadline(seal["dueBy"]),
+                                seal["providerWorkspaceId"], seal["providerClientId"])
+                    if any(not isinstance(v, str) or not v.isascii() or not v.isdecimal()
+                           for v in deadline[1:]):
+                        raise ValueError("unsealed provider scope")
                 return SourceScope(_uuid(result["orgId"]), _uuid(result["environmentId"]),
                                    _uuid(result["runId"]), _uuid(result["receiptId"]),
-                                   _uuid(result["connectorId"]), revision, recipe.read_action, record_id)
+                                   _uuid(result["connectorId"]), revision, recipe.read_action, record_id, deadline)
             except (KeyError, TypeError, ValueError) as exc:
                 raise RuntimeError("Invalid Core measurement scope") from exc
 
@@ -87,6 +126,15 @@ def scoped_fixture_reader(
 
         current = observed(False)
         baseline = observed(True) if recipe.baseline_read else None
-        return {"current": current, "baseline": baseline}
+        record = {"current": current, "baseline": baseline}
+        if scope.deadline is not None:
+            if recipe.key != "freshservice-ticket-resolution":
+                raise RuntimeError("Unexpected recipe for a sealed SLA deadline")
+            result = _sealed_sla_observation(scope, current.get("ticket"))
+            if result is None:
+                # Withhold all credit for this bound read without changing the receipt.
+                return {"current": None, "baseline": None}
+            record["_core_sealed_sla"] = result
+        return record
 
     return read

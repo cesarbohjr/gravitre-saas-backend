@@ -227,6 +227,15 @@ def evaluate_contribution(
     metric = contribution.metric_key
     if record.get("current") is None:
         return ContributionDecision(metric, "undecided", reason="source record could not be read")
+    if metric in {"tickets_rescued", "tickets_resolved_within_sla"} and "_core_sealed_sla" in record:
+        from app.services.core_offline_measurement_source import SealedSlaObservation
+
+        observation = record["_core_sealed_sla"]
+        if not isinstance(observation, SealedSlaObservation):
+            return ContributionDecision(metric, "undecided", reason="sealed SLA verification unavailable")
+        if not observation.on_time:
+            return ContributionDecision(metric, "failure", 0.0, 0.0, reason="sealed SLA deadline exceeded")
+        return ContributionDecision(metric, "success", 1.0, 0.0)
     if contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record):
         value = evaluate_value(contribution.value, record)
         baseline = evaluate_value(contribution.baseline, record)

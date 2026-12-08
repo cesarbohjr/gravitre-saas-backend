@@ -94,7 +94,7 @@ def test_resolves_only_the_original_approved_and_verified_receipt():
 
 
 @requires_pg
-@pytest.mark.parametrize("recovery_cut", ["none", "terminal", "before_terminal", "wrong_record", "effect_unproven", "fresh_dispatch", "checkpoint_drift", "approval_dispatch", "sla_missing", "sla_invalid", "sla_late", "sla_on_time"])
+@pytest.mark.parametrize("recovery_cut", ["none", "terminal", "before_terminal", "wrong_record", "effect_unproven", "fresh_dispatch", "checkpoint_drift", "approval_dispatch", "sla_missing", "sla_invalid", "sla_late", "sla_on_time", "sla_drift", "sla_wrong_client", "sla_unsealed"])
 def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypatch, recovery_cut):
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
@@ -141,6 +141,8 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
         );""",
         (MIGRATIONS / "20261205022500_core_offline_measurement_source.sql").read_text(),
         (MIGRATIONS / "20261206204000_atomic_offline_play_delivery.sql").read_text(),
+        "ALTER TABLE public.workflow_runs ADD COLUMN definition_snapshot jsonb;",
+        (MIGRATIONS / "20261208052000_read_core_sealed_sla_deadline.sql").read_text(),
     ) as pg:
         connector_id = "00000000-0000-0000-0000-000000000030"
         pg.psql(f"""
@@ -315,7 +317,7 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
               -- Match the hosted service role, as in the canonical outbox fixture.
               ALTER ROLE service_role BYPASSRLS;
               ALTER TABLE workflow_runs ADD COLUMN completed_at timestamptz, ADD COLUMN created_at timestamptz DEFAULT now(),
-                  ADD COLUMN error_message text, ADD COLUMN triggered_by uuid, ADD COLUMN definition_snapshot jsonb;
+                  ADD COLUMN error_message text, ADD COLUMN triggered_by uuid;
               ALTER TABLE workflow_steps ALTER COLUMN id SET DEFAULT gen_random_uuid();
               ALTER TABLE workflow_steps ADD COLUMN step_name text, ADD COLUMN logs text, ADD COLUMN is_retryable boolean,
                   ADD COLUMN started_at timestamptz, ADD COLUMN completed_at timestamptz,
@@ -678,14 +680,19 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                 pg.psql(f"UPDATE public.connectors SET status='revoked' WHERE id='{connector_id}'")
             if sla:
                 assert args["include"] == "stats"
-                actioned_at = datetime.fromisoformat(actioned["created_at"])
-                due = actioned_at + timedelta(minutes=30)
-                ticket = {"id": 42, "status": 4, "due_by": due.isoformat(),
-                          "created_at": (actioned_at - timedelta(hours=1)).isoformat()}
+                base_instant = datetime.fromisoformat(actioned["created_at"]).replace(microsecond=0)
+                due = base_instant + timedelta(minutes=30)
+                alternate = due.astimezone(timezone(timedelta(hours=-8))).isoformat(timespec="seconds")
+                observed_due = alternate[:-6] + ".123456789" + alternate[-6:]
+                if recovery_cut == "sla_drift":
+                    observed_due = observed_due.replace(".123456789", ".123456790")
+                ticket = {"id": 42, "status": 4, "due_by": observed_due, "workspace_id": 7,
+                          "client_id": 10 if recovery_cut == "sla_wrong_client" else 9,
+                          "created_at": (base_instant - timedelta(hours=1)).isoformat()}
                 if recovery_cut != "sla_missing":
-                    resolved = due + timedelta(minutes=int(recovery_cut == "sla_late"))
-                    ticket["stats"] = {"resolved_at": "not-a-timestamp" if recovery_cut == "sla_invalid"
-                                       else resolved.isoformat()}
+                    resolved = due.isoformat(timespec="seconds")[:-6] + (
+                        ".123456790Z" if recovery_cut == "sla_late" else ".123456789Z")
+                    ticket["stats"] = {"resolved_at": "not-a-timestamp" if recovery_cut == "sla_invalid" else resolved}
                 return {"id": source_id, "data": {"ticket": ticket}}
             return {"id": "wrong-record" if wrong_record else scope.record_id,
                     "data": {"evidence": {"lifecyclestage": "salesqualifiedlead"}}}
@@ -719,10 +726,26 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                 )
 
             if sla:
+                due = datetime.fromisoformat(actioned["created_at"]).replace(microsecond=0) + timedelta(minutes=30)
+                revision = conn.execute("SELECT updated_at FROM public.connectors WHERE id=%s",
+                                        (connector_id,)).fetchone()[0].isoformat()
+                seal = {"action": action, "connectorRevision": revision,
+                        "providerWorkspaceId": 7, "providerClientId": 9,
+                        "arguments": {"connector_id": connector_id, "ticket_id": 42, "status": 4},
+                        "scope": {"org_id": ORG, "environment_id": TEST_ENV,
+                                  "environment_name": "synthetic", "objective_id": "fixture-objective"}}
+                if recovery_cut != "sla_unsealed":
+                    seal["dueBy"] = due.isoformat(timespec="seconds")[:-6] + ".123456789Z"
+                conn.execute("UPDATE public.workflow_runs SET definition_snapshot=%s WHERE id=%s",
+                             (Jsonb({"_core_objective_binding": seal}), RUN))
                 early = datetime.fromisoformat(actioned["created_at"]) + timedelta(minutes=59)
                 assert run(early)["pending"] > 0 and not reads
                 assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == []
                 result = run(datetime.now(timezone.utc))
+                if recovery_cut == "sla_unsealed":
+                    assert result["errors"] == 1 and not reads
+                    assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == []
+                    return
                 assert result["errors"] == 0, result["exceptions"]
                 effects = conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0]
                 rescue_ids = {str(row[0]) for row in conn.execute(
@@ -730,7 +753,7 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                        WHERE metadata->>'metric_key'='tickets_rescued'"""
                 )}
                 rescue = [e for e in effects if e["outcomeId"] in rescue_ids]
-                if recovery_cut in {"sla_missing", "sla_invalid"}:
+                if recovery_cut in {"sla_missing", "sla_invalid", "sla_drift", "sla_wrong_client"}:
                     assert rescue == [] and result["pending"] > 0
                 else:
                     assert len(rescue) == 1
