@@ -1,5 +1,6 @@
 /** Dedicated Intelligence API additions, isolated from the shared client merge surface. */
 import { fetcher, apiFetch } from "@/lib/fetcher"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 
 function apiUrl(path: string): string {
   const base = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/+$/, "")
@@ -27,6 +28,10 @@ export type EvidenceRecommendation = {
   approval_required: boolean
   business_impact: number | null
   outcome_verified: boolean
+  /** What was matched and how firmly: `exact_key` is a confirmed match, `candidate` is not. */
+  finding?: { shared_identity_kind?: string; record_count?: number; evidence_strength?: "exact_key" | "candidate" | string }
+  /** No claim that the Play will cause a change unless this is true. */
+  causal_claim?: boolean
 }
 
 export const intelligenceEvidenceApi = {
@@ -37,9 +42,11 @@ export const intelligenceEvidenceApi = {
     remaining: number
     unit: string
   }>(apiUrl("/api/intelligence/overview/sweep-usage")),
-  evidenceRecommendations: () =>
+  /** Pass the active workspace so the read is refused, not misattributed, after a switch. */
+  evidenceRecommendations: (workspaceScope?: RequestWorkspaceScope) =>
     fetcher<{ recommendations: EvidenceRecommendation[]; count: number; advisoryOnly: boolean }>(
       apiUrl("/api/intelligence/overview/evidence-recommendations"),
+      { workspaceScope },
     ),
   evidenceRecommendationHandoffs: (recommendationId: string) =>
     fetcher<{

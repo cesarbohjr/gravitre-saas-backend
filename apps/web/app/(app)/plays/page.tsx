@@ -53,12 +53,16 @@ import {
 } from "@/components/plays/plays-board-model"
 import { PlaysArt } from "@/components/dashboard/art/dashboard-art"
 import "@/components/plays/my-plays.css"
+import { TopRecommendations } from "@/components/plays/top-recommendations"
+import "@/components/plays/top-recommendations.css"
 import "@/components/workspace/ops-v4.css"
 import "@/components/workspace/automate-v1.css"
 import "@/components/dashboard/dashboard.css"
 
 type PlaysResponse = { plays: PlayListItem[]; count: number }
 type View = "cards" | "board" | "table"
+/** Which part of Plays is open; kept in the URL (?tab=recommended) so it can be linked and survives reloads. */
+type PlaysTab = "mine" | "recommended"
 
 const PAGE_SIZE = 10
 
@@ -222,10 +226,25 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
   const [grantTarget, setGrantTarget] = useState<{ item: PlayListItem; mode: PlayOperatingMode; label: string } | null>(null)
   const [granting, setGranting] = useState(false)
 
+  const [tab, setTab] = useState<PlaysTab>("mine")
   // A phone gets cards, not a desktop table that scrolls sideways.
   useEffect(() => {
     if (window.matchMedia?.("(max-width: 759px)").matches) setView("cards")
+    if (new URLSearchParams(window.location.search).get("tab") === "recommended") setTab("recommended")
   }, [])
+  const chooseTab = (next: PlaysTab) => {
+    setTab(next)
+    const url = new URL(window.location.href)
+    if (next === "mine") url.searchParams.delete("tab")
+    else url.searchParams.set("tab", next)
+    window.history.replaceState(window.history.state, "", url)
+  }
+  /** The hero's stats filter My plays, so they open it. */
+  const filterMine = (next: PlayFilters) => {
+    setFilters(next)
+    setPage(1)
+    chooseTab("mine")
+  }
 
   // Wide screens keep the list and the selected play side by side. Below 1024px there is no room for
   // a second column, so a play opens its own page instead of a panel stacked under the list.
@@ -348,7 +367,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
               <button
                 type="button"
                 aria-pressed={showReady}
-                onClick={() => setFilters(showReady ? EMPTY_FILTERS : { ...EMPTY_FILTERS, readiness: "ready" })}
+                onClick={() => filterMine(showReady ? EMPTY_FILTERS : { ...EMPTY_FILTERS, readiness: "ready" })}
               >
                 {showReady ? "Show all" : "Show ready"}
               </button>
@@ -383,23 +402,23 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
               value={loading ? null : summary.readyToTurnOn}
               label="Ready to turn on"
               tone="green"
-              onClick={() => setFilters({ ...EMPTY_FILTERS, readiness: "ready", tier: "off" })}
+              onClick={() => filterMine({ ...EMPTY_FILTERS, readiness: "ready", tier: "off" })}
             />
             <StatButton
               value={loading ? null : summary.tiers.recommend}
               label="Recommending"
-              onClick={() => setFilters({ ...EMPTY_FILTERS, tier: "recommend" })}
+              onClick={() => filterMine({ ...EMPTY_FILTERS, tier: "recommend" })}
             />
             <StatButton
               value={loading ? null : summary.tiers.act}
               label="Acting"
-              onClick={() => setFilters({ ...EMPTY_FILTERS, tier: "act" })}
+              onClick={() => filterMine({ ...EMPTY_FILTERS, tier: "act" })}
             />
             <StatButton
               value={loading ? null : summary.needsConnector}
               label="Needs a connector"
               tone={summary.needsConnector ? "amber" : undefined}
-              onClick={() => setFilters({ ...EMPTY_FILTERS, readiness: "connector" })}
+              onClick={() => filterMine({ ...EMPTY_FILTERS, readiness: "connector" })}
             />
           </div>
           <div className="ov-actions">
@@ -429,6 +448,21 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
         </section>
       ) : null}
 
+      <div role="tablist" aria-label="Plays" className="pl-ptabs">
+        <button type="button" role="tab" id="plays-tab-mine" aria-controls="plays-panel-mine" aria-selected={tab === "mine"} className="pl-ptab" onClick={() => chooseTab("mine")}>
+          My plays
+        </button>
+        <button type="button" role="tab" id="plays-tab-recommended" aria-controls="plays-panel-recommended" aria-selected={tab === "recommended"} className="pl-ptab" onClick={() => chooseTab("recommended")}>
+          Top recommendations
+        </button>
+      </div>
+
+      {tab === "recommended" ? (
+        <div role="tabpanel" id="plays-panel-recommended" aria-labelledby="plays-tab-recommended">
+          <TopRecommendations plays={data?.plays} identity={identity} scope={scope} />
+        </div>
+      ) : (
+      <div role="tabpanel" id="plays-panel-mine" aria-labelledby="plays-tab-mine">
       {plays.length ? (
         <details className="pl-howauth">
           <summary>
@@ -691,6 +725,8 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
           </div>
         </section>
       ) : null}
+      </div>
+      )}
 
       <AlertDialog open={Boolean(grantTarget)} onOpenChange={(open) => (!open && !granting ? setGrantTarget(null) : undefined)}>
         <AlertDialogContent>

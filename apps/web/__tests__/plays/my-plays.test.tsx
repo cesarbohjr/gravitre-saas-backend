@@ -59,6 +59,7 @@ beforeEach(() => {
   state.current = true
   state.identity = IDENTITY
   state.keys = []
+  window.history.replaceState(null, "", "/plays")
   window.matchMedia = ((q: string) => ({ matches: state.narrow && q.includes("max-width: 1023px") })) as unknown as typeof window.matchMedia
   state.entries = {
     "/api/plays": { data: { plays: plays.plays, count: plays.plays.length } },
@@ -231,5 +232,28 @@ describe("My plays: Play history", () => {
     state.entries[OUTCOMES] = { error: new Error("boom") }
     render()
     expect(side().querySelector(".pl-latest [role=alert]")?.textContent).toContain("Couldn't read this play's history")
+  })
+})
+
+describe("Plays tabs", () => {
+  const tab = (name: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("[role=tab].pl-ptab")).find((b) => b.textContent?.trim() === name)!
+
+  it("opens on My plays and keeps Top recommendations one tab away", () => {
+    render()
+    expect(tab("My plays").getAttribute("aria-selected")).toBe("true")
+    expect(host.querySelector("#plays-panel-mine")).not.toBeNull()
+    expect(host.querySelector("#plays-panel-recommended")).toBeNull()
+  })
+
+  it("opens Top recommendations from the URL, scoped to the workspace, and a hero stat returns to My plays", () => {
+    window.history.replaceState(null, "", "/plays?tab=recommended")
+    render()
+    expect(tab("Top recommendations").getAttribute("aria-selected")).toBe("true")
+    expect(host.querySelector("#plays-panel-recommended section.tr")).not.toBeNull()
+    expect(state.keys.filter(Array.isArray).map((k) => [k[0], k[1]])).toContainEqual(["play-recommendations", IDENTITY.key])
+    const acting = Array.from(host.querySelectorAll<HTMLButtonElement>(".ov-stat")).find((b) => b.textContent?.includes("Acting"))!
+    act(() => acting.click())
+    expect(tab("My plays").getAttribute("aria-selected")).toBe("true")
+    expect(window.location.search).toBe("")
   })
 })
