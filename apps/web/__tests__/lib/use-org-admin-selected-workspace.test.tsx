@@ -12,9 +12,14 @@ vi.mock("swr", () => ({
 }))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
 vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => mocks.orgId }))
+vi.mock("@/lib/org-context", () => ({
+  getQuickOrgId: () => mocks.orgId,
+  invalidateOrgCache: vi.fn(),
+  ORG_STORAGE_KEY: "gravitre:selectedOrg",
+}))
 
 import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
+import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -168,6 +173,37 @@ describe("useOrgAdmin fails closed without an exact selected workspace", () => {
     mocks.orgId = "org-other"
     answer({ is_admin: true }, owner("org-other", { organizations: [{ id: "org-other", role: "admin" }], role: "admin" }))
     render()
+    expect(state().isWorkspaceAdmin).toBe(true)
+  })
+})
+
+describe("useOrgAdmin follows the selected workspace as it changes", () => {
+  const meFor = (org: string, role: string) => ({ org_id: org, role, platformAdmin: false, organizations: [{ id: org, role }] })
+
+  it("enables controls once a selection that was briefly empty is restored, without another render", () => {
+    mocks.orgId = null
+    answer({ is_admin: true }, meFor("org-client", "owner"))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+    mocks.orgId = "org-client"
+    act(() => window.dispatchEvent(new Event(WORKSPACE_SCOPE_CHANGED)))
+    expect(state().isWorkspaceAdmin).toBe(true)
+  })
+
+  it("drops controls when another tab selects a different workspace", () => {
+    answer({ is_admin: true }, meFor("org-client", "owner"))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(true)
+    mocks.orgId = "org-other"
+    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "gravitre:selectedOrg" })))
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("ignores storage events for unrelated keys", () => {
+    answer({ is_admin: true }, meFor("org-client", "owner"))
+    render()
+    mocks.orgId = "org-other"
+    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" })))
     expect(state().isWorkspaceAdmin).toBe(true)
   })
 })

@@ -1,10 +1,11 @@
 "use client"
 
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useSyncExternalStore } from "react"
 import useSWR, { mutate as mutateGlobal } from "swr"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useAuth } from "@/lib/auth-context"
-import { getQuickOrgId } from "@/lib/org-context"
+import { getQuickOrgId, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
+import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
 import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
 
 type AuthMeResponse = {
@@ -65,6 +66,27 @@ export interface OrgAdminState {
 }
 
 /**
+ * The selected org, re-read whenever it changes (in this tab, or in another one through
+ * storage), so the fail-closed check below never keeps a stale or briefly empty selection.
+ */
+function subscribeToSelectedOrg(onChange: () => void): () => void {
+  const fromOtherTab = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== ORG_STORAGE_KEY) return
+    // The in-memory copy belongs to this tab's old selection; read storage again.
+    invalidateOrgCache()
+    onChange()
+  }
+  window.addEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
+  window.addEventListener("storage", fromOtherTab)
+  return () => {
+    window.removeEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
+    window.removeEventListener("storage", fromOtherTab)
+  }
+}
+const readSelectedOrg = (): string | null => getQuickOrgId() || null
+const noSelectedOrgOnServer = (): string | null => null
+
+/**
  * Org-scoped admin (owner/admin in organization_members) — not Supabase session metadata.
  *
  * Pages render optimistically from `showAdmin` / `pending`: with a cached
@@ -74,7 +96,7 @@ export interface OrgAdminState {
 export function useOrgAdmin(): OrgAdminState {
   const { user, loading: authLoading } = useAuth()
   const userId = user?.id ?? null
-  const orgId = typeof window === "undefined" ? null : getQuickOrgId()
+  const orgId = useSyncExternalStore(subscribeToSelectedOrg, readSelectedOrg, noSelectedOrgOnServer)
 
   const { data: membership, error: membershipError, isLoading: membershipLoading } = useSWR<LiteMembershipResponse>(
     user ? LITE_MEMBERSHIP_KEY : null,
