@@ -125,3 +125,41 @@ def test_pending_run_insert_contains_exact_compiled_seal_before_follow_up(monkey
     assert captured["definition_snapshot"] == compiled["definition"]
     assert captured["parameters"]["approval_scope"] == compiled["approval_scope"]
     assert caller_input["approval_scope"] == {"forged": True}
+
+
+@pytest.mark.parametrize("cut", ["none", "client", "workspace", "ticket", "status", "stale", "late", "timeout"])
+def test_readback_checks_provider_identity_and_revalidates_authority(monkeypatch, cut):
+    from types import SimpleNamespace
+    from app.services import objective_capability_binding as binding, canvas_write_gate
+    from app.services.tool_types import ToolError
+
+    compiled = compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=DEFINITION)
+    run = {"definition_snapshot": compiled["definition"], "parameters": {"approval_scope": compiled["approval_scope"]},
+           "required_approvals": 1, "approval_status": "approved", "status": "running"}
+    monkeypatch.setattr(canvas_write_gate, "require_approved_authority_run", lambda **kw: run)
+    expected = binding._ConnectorScope("2026-12-07T00:00:00+00:00", 7, 9)
+    altered = binding._ConnectorScope("2026-12-07T00:00:01+00:00", 7, 9)
+    sequence = iter([altered if cut == "stale" else expected, altered if cut == "late" else expected])
+    monkeypatch.setattr(binding, "_scope_for_freshservice", lambda *_: next(sequence))
+    calls = []
+
+    def read(_ctx, args):
+        calls.append(args)
+        if cut == "timeout":
+            raise ToolError("fixture timeout")
+        return SimpleNamespace(success=True, connector_id=CONN, data={"ticket": {
+            "id": 43 if cut == "ticket" else 42, "workspace_id": 8 if cut == "workspace" else 7,
+            "client_id": 10 if cut == "client" else 9, "status": 3 if cut == "status" else 4,
+            "description": "private fixture",
+        }})
+
+    monkeypatch.setattr(binding, "_freshservice_tickets_get", read)
+    ctx = binding.ToolContext(settings=object(), client=object(), org_id=ORG, actor_id=ACTOR,
+                              run_id=OLD, environment_name="stage", connector_id=CONN)
+    evidence = binding.readback_bound_freshservice_write(
+        ctx, approved_definition=compiled["definition"], invoke_args={"connector_id": CONN, "ticket_id": 42, "status": 4},
+    )
+    assert evidence.verified is (cut == "none")
+    assert len(calls) == (0 if cut == "stale" else 1)
+    assert "private fixture" not in repr(evidence.as_dict())
+    assert (evidence.resource_id, evidence.observed) == (("42", "4") if cut == "none" else (None, None))

@@ -283,3 +283,66 @@ def compile_objective_approval_candidate(
     ):
         raise CapabilityBindingRequired("The existing approval authority could not seal the exact write")
     return {"definition": compiled, "approval_scope": approval_scope}
+
+
+def readback_bound_freshservice_write(
+    ctx: ToolContext, *, approved_definition: dict[str, Any], invoke_args: dict[str, Any],
+):
+    """Return scoped source evidence, never a receipt or an execution permit."""
+    from app.services.canvas_write_gate import require_approved_authority_run
+    from app.services.outcome_verification import VerificationEvidence
+    from app.services.workflow_approval_scope import require_unchanged_objective_write_scope
+
+    action = "freshservice.tickets.update_status"
+    read_action = "freshservice.tickets.get"
+
+    def unverified(reason: str, *, attempted: bool = False) -> VerificationEvidence:
+        return VerificationEvidence(False, "entity_get+field_assert", action=action, read_action=read_action,
+                                    detail=reason, follow_up_attempted=attempted)
+
+    attempted = False
+    try:
+        marker = approved_definition["_core_objective_binding"]
+        scope = BindingScope(**marker["scope"])
+        if (scope.org_id, scope.actor_id, scope.environment_name) != (ctx.org_id, ctx.actor_id, ctx.environment_name):
+            return unverified("scope_changed")
+        connector = _uuid(invoke_args.get("connector_id"))
+        record = _provider_id(invoke_args.get("ticket_id"))
+        status = invoke_args.get("status")
+        if type(status) is not int or status not in STATUS_NAMES:
+            return unverified("invalid_target_status")
+        if ctx.connector_id and ctx.connector_id != connector:
+            return unverified("scope_changed")
+
+        def check_authority() -> _ConnectorScope:
+            live_run = require_approved_authority_run(
+                client=ctx.client, org_id=ctx.org_id, run_id=ctx.run_id, authority_ref=str(ctx.run_id or ""),
+            )
+            require_unchanged_objective_write_scope(
+                original_definition=approved_definition, fresh_run=live_run, invoke_action=action,
+                invoke_params=invoke_args,
+            )
+            return _scope_for_freshservice(ctx.client, scope, connector)
+
+        expected = _ConnectorScope(_stamp(marker["connectorRevision"]).isoformat(),
+                                   _provider_id(marker["providerWorkspaceId"]), _provider_id(marker["providerClientId"]))
+        if check_authority() != expected:
+            return unverified("scope_changed")
+        attempted = True
+        result = _freshservice_tickets_get(ctx, {"connector_id": connector, "ticket_id": record})
+        ticket = result.data.get("ticket") if isinstance(result.data, dict) else None
+        if (not result.success or result.connector_id != connector or not isinstance(ticket, dict)
+                or _provider_id(ticket.get("id")) != record
+                or _provider_id(ticket.get("workspace_id")) != expected.workspace_id
+                or _provider_id(ticket.get("client_id")) != expected.client_id):
+            return unverified("entity_id_mismatch", attempted=True)
+        if _provider_id(ticket.get("status")) != status:
+            return unverified("field_value_mismatch", attempted=True)
+        if check_authority() != expected:
+            return unverified("scope_changed", attempted=True)
+    except Exception:
+        # An uncertain or malformed readback must never fall back to the PUT response.
+        return unverified("scoped_readback_unavailable", attempted=attempted)
+    return VerificationEvidence(True, "entity_get+field_assert", action=action, read_action=read_action,
+                                resource_id=str(record), field="status", expected=str(status), observed=str(status),
+                                effect="updated", follow_up_attempted=True)
