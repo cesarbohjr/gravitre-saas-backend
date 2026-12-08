@@ -294,7 +294,7 @@ describe("Goals page", () => {
     render(<GoalsPage />)
     const stats = [...host.querySelectorAll(".go-stats > div")].map((d) => d.querySelector("dt")?.textContent + "=" + d.querySelector("dd")?.firstChild?.textContent)
     expect(stats).toEqual(["Measured goals=3", "Moved by verified results=1", "Awaiting confirmation=5", "Need a number=1"])
-    expect(host.querySelector(".go-stats")?.textContent).toContain("1 not known yet, not counted")
+    expect(host.querySelector(".go-stats")?.textContent).toContain("1 incomplete or unknown, not counted")
     const unmeasured = [...host.querySelectorAll(".go-row")].find((r) => r.querySelector(`a[href="/goals/${active.id}"]`))!
     expect(unmeasured.textContent).toContain("Needs a number")
     // Core can't make an active legacy goal measurable: no promise of it.

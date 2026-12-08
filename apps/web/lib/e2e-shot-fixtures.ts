@@ -1698,7 +1698,8 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
       { metricKey: "cash_collected", status: "verified", value: 48200, unit: "currency", currency: "USD", verifiedResultCount: 17, assistedResultCount: 0, reason: null },
     ],
     attributedToObjective: { invoices_collected: 11, cash_collected: 31400 },
-    attributionStatus: "available",
+    // Partial: one run's proof couldn't be read, so Core's signed total is incomplete.
+    attributionStatus: "partial",
     actionsAwaitingVerification: 2,
     plan: [
       { playKey: "invoice_follow_up", name: "Overdue invoice follow-up", why: "Drafts a reminder for each overdue invoice and routes it for approval.", status: "ready", movesPrimary: true },
@@ -1717,6 +1718,8 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
         { runId: "run_shot_b", playRunId: "prun_b", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_shot_0", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rc1", verifiedAt: AGO(90), result: "success" }, { outcomeId: "o2", receiptId: "rc2", verifiedAt: AGO(80), result: "success" }] },
         { runId: "run_shot_c", playRunId: "prun_c", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
         { runId: "run_shot_d", playRunId: "prun_d", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_shot_f", playRunId: "prun_f", status: "completed", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o3", receiptId: "rc3", verifiedAt: AGO(60 * 26), result: "failure" }] },
+        { runId: "run_shot_g", playRunId: "prun_g", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
         { runId: "run_shot_e", playRunId: "prun_e", status: "failed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
       ],
     },

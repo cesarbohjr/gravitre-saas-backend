@@ -46,13 +46,13 @@ const OPEN = new Set(["draft", "active", "paused"])
 export type OverviewStats = {
   /** Open Goals Core measures. */
   measured: number
-  /** Measured Goals with a known, non-zero verified total from their own Plays. Null until known. */
+  /** Measured Goals with a complete, non-zero verified total from their own Plays. Null until known. */
   movedByVerified: number | null
   /** Done for measured Goals, not yet confirmed by the source system. Not progress. */
   awaiting: number | null
   /** Open Goals with no measure yet: Gravitre can't count results for them. */
   needANumber: number
-  /** Measured Goals whose progress or verified total isn't known; left out, never zeroed. */
+  /** Measured Goals whose verified total is incomplete or unknown; left out, never zeroed. */
   unknown: number
 }
 
@@ -73,7 +73,8 @@ export function overviewStats(goals: GoalRecord[], reads: Record<string, Progres
     loaded += 1
     const p = r.progress
     const total = attributedValue(p, p.metricKey)
-    if (total.state === "unknown") unknown += 1
+    // An incomplete signed total can still change sign or return to zero: not counted either way.
+    if (total.state !== "measured") unknown += 1
     else if (total.value !== 0) moved += 1
     awaiting += Number.isFinite(p.actionsAwaitingVerification) ? p.actionsAwaitingVerification : 0
   }

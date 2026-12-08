@@ -278,7 +278,7 @@ export default function GoalsPage() {
               <dt>Moved by verified results</dt>
               <dd>
                 {stats.movedByVerified ?? "–"}
-                <small>{stats.unknown > 0 ? `${stats.unknown} not known yet, not counted` : "Goals whose own Plays verified a change"}</small>
+                <small>{stats.unknown > 0 ? `${stats.unknown} incomplete or unknown, not counted` : "Goals whose own Plays verified a change"}</small>
               </dd>
             </div>
             <div>

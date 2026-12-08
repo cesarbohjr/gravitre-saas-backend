@@ -98,6 +98,15 @@ describe("overview counts", () => {
     expect(overviewStats(["a", "b", "c", "d"].map(goal), reads)).toEqual({ measured: 4, movedByVerified: 1, awaiting: 3, needANumber: 0, unknown: 2 })
   })
 
+  it("never counts an incomplete signed total as moved", () => {
+    const reads: Record<string, ProgressRead> = {
+      a: { state: "loaded", progress: progress({ attributionStatus: "partial", attributedToObjective: { m: 3 } }) },
+      b: { state: "loaded", progress: progress({ attributionStatus: "partial", attributedToObjective: { m: -2 } }) },
+      c: { state: "loaded", progress: progress({ attributedToObjective: { m: 0 } }) },
+    }
+    expect(overviewStats(["a", "b", "c"].map(goal), reads)).toMatchObject({ movedByVerified: 0, unknown: 2 })
+  })
+
   it("shows nothing rather than zero before any progress is read", () => {
     expect(overviewStats([goal("a")], {})).toMatchObject({ movedByVerified: null, awaiting: null })
   })
