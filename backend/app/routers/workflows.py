@@ -1719,6 +1719,7 @@ async def _execute_workflow(
     body: ExecuteRequest, current_user: dict, org_id: str | None, environment_name: str,
     settings: Settings, *, offline_creation_permit: offline_submit.WorkflowCreationPermit | None = None,
     objective_environment_id: str | None = None,
+    prepared_objective_scope: Any = None, prepared_objective_digest: str | None = None,
 ) -> dict:
     offline_submission = offline_creation_permit.consume() if offline_creation_permit is not None else None
     if org_id is None:
@@ -1790,6 +1791,26 @@ async def _execute_workflow(
         client=client,
         environment_name=environment_name,
     )
+    if prepared_objective_scope is not None:
+        from app.services.objective_capability_binding import (
+            CapabilityBindingRequired, compile_current_fixture_objective,
+        )
+
+        if (offline_submission is not None or play_binding is None or not prepared_objective_digest
+                or objective_environment_id != prepared_objective_scope.environment_id
+                or prepared_objective_scope.org_id != org_id or prepared_objective_scope.environment_name != environment_name
+                or prepared_objective_scope.actor_id != current_user.get("user_id")
+                or prepared_objective_scope.play_key != body.play_key):
+            raise HTTPException(status_code=409, detail="Prepared Objective scope changed")
+        try:
+            compiled = compile_current_fixture_objective(
+                client, settings, scope=prepared_objective_scope, definition=definition,
+            )
+        except CapabilityBindingRequired as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if compiled["approval_scope"]["definition_digest"] != prepared_objective_digest:
+            raise HTTPException(status_code=409, detail="Prepared Objective workflow changed")
+        definition = compiled["definition"]
     if objective_environment_id is not None:
         _require_objective_workflow_inputs(definition, parameters)
     if play_binding is not None:

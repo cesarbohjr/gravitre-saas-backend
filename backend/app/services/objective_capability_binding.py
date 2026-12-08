@@ -395,3 +395,23 @@ def require_bound_freshservice_dispatch_precondition(
             "The approved Objective or source state changed before dispatch",
             code="objective_binding_precondition_failed",
         )
+
+def compile_current_fixture_objective(
+    client: Any, settings: Any, *, scope: BindingScope, definition: dict[str, Any],
+) -> dict[str, Any]:
+    """Compile only from current server-owned state in the existing isolated test lane."""
+    from app.services.core_trusted_play_delivery import eligible
+
+    if not eligible(settings):
+        raise CapabilityBindingRequired("Prepared Objective execution is not enabled here")
+    objective = load_objective(client, scope.org_id, scope.objective_id)
+    plan = (objective or {}).get("plan") or {}
+    candidate = compile_objective_approval_candidate(scope=scope, prepared_plan=plan, definition=definition)
+    marker = candidate["definition"]["_core_objective_binding"]
+    current = _scope_for_freshservice(client, scope, marker["arguments"]["connector_id"])
+    if current != _ConnectorScope(
+        _stamp(marker["connectorRevision"]).isoformat(),
+        marker["providerWorkspaceId"], marker["providerClientId"],
+    ):
+        raise CapabilityBindingRequired("The selected connector or provider scope changed")
+    return candidate

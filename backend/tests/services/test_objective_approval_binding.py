@@ -332,3 +332,42 @@ def test_post_settlement_compensation_failure_does_not_refinalize(monkeypatch, c
     assert any(call.args[3] == "tool.invoke.post_settlement_bookkeeping_failed"
                and call.args[4]["component"] == component for call in audit.call_args_list)
     assert "private provider detail" not in repr(audit.call_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isolated", [False, True])
+async def test_prepared_goal_only_routes_selected_play_in_connector_disabled_lane(monkeypatch, isolated):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.routers import goals, plays
+    from app.services import objective_capability_composer as composer, objective_execution_scope as execution
+
+    fixture = SimpleNamespace(app_env="test", core_trusted_play_delivery_enabled=True, disable_connectors=isolated,
+                              domain_adaptive_learning_enabled=False, outcome_learning_handler_enabled=False,
+                              nexus_durable_core_handoff_enabled=False, core_partial_play_step_outcomes_enabled=False,
+                              supabase_url="http://127.0.0.1:12345")
+    objective = {"success_metrics": {"contract": {"environmentId": ENV}}, "plan": deepcopy(PLAN)}
+    objective["plan"]["proposed_steps"] = [{"playKey": "other"}, {"playKey": SCOPE.play_key}]
+
+    def requests(steps, *_):
+        assert steps == [{"playKey": SCOPE.play_key}]
+        return [{"playKey": SCOPE.play_key, "installationId": OLD, "state": "runnable", "capabilityVendors": {}}]
+
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: object())
+    monkeypatch.setattr(composer, "load_objective", lambda *_: objective)
+    monkeypatch.setattr(composer, "org_context", lambda *_a, **_k: {"playInstallations": {}})
+    monkeypatch.setattr(composer, "execution_requests", requests)
+    monkeypatch.setattr(execution, "active_environment_id", lambda *_: ENV)
+    run = AsyncMock(return_value={"objectiveReplay": True, "playRunId": OLD, "status": "awaiting_approval"})
+    monkeypatch.setattr(plays, "_run_play", run)
+
+    result = await goals.execute_objective(GOAL, ({"user_id": ACTOR}, ORG, "admin"), "stage", fixture)
+    if isolated:
+        run.assert_awaited_once()
+        assert run.call_args.kwargs["prepared_objective"] is True
+        claim = run.call_args.kwargs["objective_claim"]
+        assert (claim.objective_id, claim.revision, claim.environment_id) == (GOAL, REV, ENV)
+        assert result["steps"][0]["state"] == "existing_execution"
+    else:
+        run.assert_not_called()
+        assert result["steps"][0]["state"] == "clarification_required"

@@ -851,7 +851,10 @@ async def execute_objective(
         raise HTTPException(status_code=409, detail="Objective has no binding to the selected active workspace")
     plan = goal.get("plan") or {}
     impact = plan.get("estimated_impact") or {}
-    if impact.get("bindingDispatchable") is False:
+    from app.services.core_trusted_play_delivery import eligible as fixture_execution_eligible
+
+    prepared = impact.get("bindingDispatchable") is False
+    if prepared and not fixture_execution_eligible(settings):
         return {"objectiveId": objective_id, "started": [], "steps": [{
             "state": "clarification_required", "reason": {
                 "code": "binding_awaits_approval_integration",
@@ -859,6 +862,13 @@ async def execute_objective(
             },
         }]}
     steps = plan.get("proposed_steps") or []
+    if prepared:
+        binding = impact.get("capabilityInputBinding")
+        bound_scope = binding.get("scope") if isinstance(binding, dict) else None
+        play_key = bound_scope.get("play_key") if isinstance(bound_scope, dict) else None
+        steps = [step for step in steps if isinstance(step, dict) and step.get("playKey") == play_key and play_key]
+        if len(steps) != 1:
+            raise HTTPException(status_code=409, detail="Prepared Objective Play binding is missing or ambiguous")
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
     requests = execution_requests(steps, installs, objective_id)
     started = []
@@ -883,6 +893,7 @@ async def execute_objective(
                 environment_name=environment_name,
                 settings=settings,
                 objective_claim=claim,
+                **({"prepared_objective": True} if prepared else {}),
             )
             if result.get("objectiveReplay") is True:
                 request.update(state="existing_execution", playRunId=result["playRunId"], runStatus=result["status"])

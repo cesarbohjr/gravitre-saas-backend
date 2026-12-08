@@ -509,7 +509,8 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     agent_job_id: str | None = None,
                     expected_workflow_id: str | None = None,
                     offline_submission: offline_submit.OfflinePlaySubmission | None = None,
-                    objective_claim: ObjectivePlayClaim | None = None) -> dict[str, Any]:
+                    objective_claim: ObjectivePlayClaim | None = None,
+                    prepared_objective: bool = False) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
@@ -592,6 +593,16 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     if not bindings:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
 
+    prepared_scope = prepared_digest = None
+    if prepared_objective:
+        from app.services.objective_capability_binding import BindingScope
+
+        if objective_claim is None or len(bindings) != 1:
+            raise ObjectiveClaimConflict("A prepared Objective must have exactly one workflow")
+        prepared_scope = BindingScope(org_id, environment_name, objective_claim.environment_id,
+                                      objective_claim.actor_id, objective_claim.objective_id,
+                                      objective_claim.revision, play.key)
+
     # Preflight every workflow before starting any of them. This prevents a
     # partially-started Play when one workflow lacks the required approval gate.
     for binding in bindings:
@@ -624,6 +635,20 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             parameters = enrich_vertical_workflow_parameters(
                 org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
             )
+            if prepared_scope is not None:
+                from app.services.objective_capability_binding import (
+                    CapabilityBindingRequired, compile_current_fixture_objective,
+                )
+                from app.workflows.schema import validate_definition
+
+                try:
+                    compiled = compile_current_fixture_objective(
+                        client, settings, scope=prepared_scope, definition=validate_definition(definition),
+                    )
+                except CapabilityBindingRequired as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                definition = compiled["definition"]
+                prepared_digest = compiled["approval_scope"]["definition_digest"]
             _require_objective_workflow_inputs(definition, parameters)
 
     lineage = None
@@ -711,6 +736,9 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             extra = {"offline_creation_permit": creation_permit} if creation_permit is not None else {}
             if objective_claim is not None:
                 extra["objective_environment_id"] = objective_claim.environment_id
+            if prepared_scope is not None:
+                extra["prepared_objective_scope"] = prepared_scope
+                extra["prepared_objective_digest"] = prepared_digest
             result = await execute(
                 ExecuteRequest(
                     workflow_id=workflow_id,
