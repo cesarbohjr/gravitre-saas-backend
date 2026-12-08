@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
-import { backendBaseUrl } from "@/lib/public-urls"
+import { serverBackendOrigin } from "@/lib/public-urls"
 
 function getFastApiBaseUrl() {
-  const configured = process.env.FASTAPI_BASE_URL?.trim()
-  if (configured) return backendBaseUrl()
-  return "http://localhost:8000"
+  // One resolver for every server-side caller (DEC-017): never this function's own localhost when deployed.
+  return serverBackendOrigin()
 }
 
 export async function POST(request: NextRequest) {
