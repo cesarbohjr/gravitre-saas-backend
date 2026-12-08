@@ -1,0 +1,390 @@
+diff --git a/apps/web/__tests__/lib/outcome-trace.test.ts b/apps/web/__tests__/lib/outcome-trace.test.ts
+new file mode 100644
+index 000000000..26d4de502
+--- /dev/null
++++ b/apps/web/__tests__/lib/outcome-trace.test.ts
+@@ -0,0 +1,77 @@
++import { describe, expect, it } from "vitest"
++import type { ObjectiveLinkedRun } from "@/lib/api"
++import { buildLedger } from "@/lib/goals/outcome-ledger"
++import { lastVerifiedLine, runTrace, traceLine } from "@/lib/goals/outcome-trace"
++
++const run = (over: Partial<ObjectiveLinkedRun> = {}): ObjectiveLinkedRun => ({
++  runId: "r1",
++  playRunId: "p1",
++  status: "completed",
++  approvalStatus: null,
++  approvals: [],
++  approvalsTruncated: false,
++  verifiedOutcomes: null,
++  ...over,
++})
++const effect = (result: "success" | "failure") => ({ outcomeId: "o1", receiptId: "rcpt_1", verifiedAt: "2026-12-08T07:30:00Z", result })
++const trace = (over: Partial<ObjectiveLinkedRun>) => {
++  const [row] = buildLedger({ status: "available", truncated: false, runs: [run(over)] })
++  return Object.fromEntries(runTrace(row).map((s) => [s.key, s]))
++}
++
++describe("one run's trace: proposed, decided, confirmed, measured", () => {
++  it("before approval: the decision is the person's, nothing is confirmed or counted", () => {
++    const t = trace({ status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "a1", status: "pending" }] })
++    expect([t.decision.state, t.decision.text]).toEqual(["action", "Waiting on you"])
++    expect(t.confirmed.state).toBe("waiting")
++    expect(t.measured.text).toBe("Not counted until the source system confirms a change")
++  })
++
++  it("a verified ticket update is confirmed with its receipt, but is not an SLA result", () => {
++    const t = trace({ approvalStatus: "approved", approvals: [{ approvalId: "a1", status: "approved" }], verifiedOutcomes: [effect("success")] })
++    expect([t.decision.state, t.decision.text]).toEqual(["done", "Approved"])
++    expect([t.confirmed.state, t.confirmed.receiptId]).toEqual(["done", "rcpt_1"])
++    // Never "done": Core measures the goal, not this run.
++    expect(t.measured.state).toBe("waiting")
++    expect(t.measured.text).toMatch(/only when Core measures the goal/)
++    expect(Object.values(t).map((s) => s.text).join(" ")).not.toMatch(/SLA met|counted toward|moved the goal|\bwin\b/i)
++  })
++
++  it("missing proof is unknown, never zero or failure", () => {
++    const t = trace({ approvalStatus: "not_required", verifiedOutcomes: null })
++    expect([t.decision.state, t.confirmed.state, t.confirmed.text]).toEqual(["skipped", "unknown", "Proof unavailable. Unknown, not a failure"])
++    expect(t.confirmed.text).not.toMatch(/\b0\b|failed/i)
++  })
++
++  it("a confirmed failure is stopped and carries its receipt, not a measurement", () => {
++    const t = trace({ approvalStatus: "approved", verifiedOutcomes: [effect("failure")] })
++    expect([t.confirmed.state, t.confirmed.receiptId, t.measured.text]).toEqual(["stopped", "rcpt_1", "Not counted"])
++  })
++
++  it("declined stops at the decision", () => {
++    const t = trace({ status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "a2", status: "rejected" }] })
++    expect([t.decision.state, t.confirmed.text, t.measured.text]).toEqual(["stopped", "Nothing to confirm", "Not counted"])
++  })
++
++  it("waiting for the source system after a verified write", () => {
++    const t = trace({ status: "verifying", approvalStatus: "approved" })
++    expect([t.confirmed.state, t.confirmed.text]).toEqual(["waiting", "Waiting for the source system"])
++  })
++
++  it("no recorded decision status reads Not recorded, not Approved", () => {
++    const t = trace({ approvalStatus: null, verifiedOutcomes: [] })
++    expect([t.decision.state, t.decision.text, t.confirmed.text]).toEqual(["unknown", "Not recorded", "No confirmed change"])
++  })
++
++  it("each step reads as one line, with the confirmation time", () => {
++    const t = trace({ approvalStatus: "approved", verifiedOutcomes: [effect("success")] })
++    expect(traceLine(t.confirmed, new Date("2026-12-09T12:00:00Z"))).toBe("Provider confirmation: Confirmed by the source system · Yesterday")
++  })
++
++  it("the goal's freshness is Core's time only, no score", () => {
++    expect(lastVerifiedLine(null, false)).toBe("Not verified yet")
++    // A verified value Core sent without a time is not "not verified".
++    expect(lastVerifiedLine(null, true)).toBe("Verification time not reported")
++    expect(lastVerifiedLine("2026-12-01T10:00:00Z", true, new Date("2026-12-09T12:00:00Z"))).toBe("Last verified Dec 1")
++  })
++})
+diff --git a/apps/web/components/goals/goal-ledger.css b/apps/web/components/goals/goal-ledger.css
+index 811ac56d9..fd2c5adbf 100644
+--- a/apps/web/components/goals/goal-ledger.css
++++ b/apps/web/components/goals/goal-ledger.css
+@@ -137,3 +137,21 @@
+   .gv-ws .gl-jump a:hover, .gv-ws .gl-jump a:focus-visible { background: var(--gv-card); color: var(--gv-text); }
+ }
+ .gv-ws .gl-main section[id], .gv-ws .gl-rail[id] { scroll-margin-top: 16px; }
++
++/* One run's trace: proposed, decision, provider confirmation, goal measurement. Text carries the meaning; the dot only echoes it. */
++.gv-ws .gl-entry .gl-trace { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
++.gv-ws .gl-entry .gl-trace li { display: flex; gap: 8px; align-items: baseline; color: var(--gv-text-2); min-width: 0; }
++.gv-ws .gl-entry .gl-trace li::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--gv-muted); transform: translateY(-1px); }
++.gv-ws .gl-entry .gl-trace li[data-state="done"]::before { background: var(--gv-brand, currentColor); border-color: var(--gv-brand, currentColor); }
++.gv-ws .gl-entry .gl-trace li[data-state="action"]::before { background: var(--gv-text); border-color: var(--gv-text); }
++.gv-ws .gl-entry .gl-trace li[data-state="stopped"]::before { border-color: var(--gv-red); }
++.gv-ws .gl-entry .gl-trace li[data-state="unknown"]::before { border-style: dashed; }
++.gv-ws .gl-entry .gl-trace li[data-state="skipped"] { color: var(--gv-muted); }
++.gv-ws .gl-entry .gl-trace-k { flex: none; min-width: 148px; color: var(--gv-muted); }
++.gv-ws .gl-entry .gl-trace-v { min-width: 0; overflow-wrap: anywhere; }
++.gv-ws .gl-entry .gl-trace code { font-size: 12px; }
++@media (max-width: 599px) {
++  .gv-ws .gl-entry .gl-trace li { flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
++  .gv-ws .gl-entry .gl-trace-k { min-width: 0; }
++}
++.gv-ws .gl-fresh { margin-top: 2px; }
+diff --git a/apps/web/components/goals/objective-goal-page.tsx b/apps/web/components/goals/objective-goal-page.tsx
+index c1c5abe5a..1decbbeea 100644
+--- a/apps/web/components/goals/objective-goal-page.tsx
++++ b/apps/web/components/goals/objective-goal-page.tsx
+@@ -29,6 +29,7 @@ import {
+   type NextAction,
+   type RunKind,
+ } from "@/lib/goals/outcome-ledger"
++import { lastVerifiedLine, runTrace } from "@/lib/goals/outcome-trace"
+ import "@/components/goals/goal-ledger.css"
+ 
+ /** Core measures over a rolling window (PERIOD_RANGE), not a calendar period. */
+@@ -235,6 +236,27 @@ function LedgerSection({ runs, available, notes }: { runs: LedgerRun[]; availabl
+                       <Link href={href}>{runTitle(run)}</Link>
+                     </h3>
+                     <p>{runDetail(run)}</p>
++                    <ol className="gl-trace" aria-label="What happened with this run">
++                      {runTrace(run).map((step) => (
++                        <li key={step.key} data-state={step.state}>
++                          <span className="gl-trace-k">{step.label}</span>{" "}
++                          <span className="gl-trace-v">
++                            {step.text}
++                            {step.receiptId ? (
++                              <>
++                                {" · "}receipt <code>{step.receiptId}</code>
++                              </>
++                            ) : null}
++                            {step.at ? (
++                              <>
++                                {" · "}
++                                <time dateTime={step.at}>{whenLabel(step.at)}</time>
++                              </>
++                            ) : null}
++                          </span>
++                        </li>
++                      ))}
++                    </ol>
+                     {run.kind === "approval" ? (
+                       <p>
+                         <Link href={run.href}>Open the run</Link>
+@@ -341,6 +363,13 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
+                       <p className="gl-measure">
+                         {humanizeMetricKey(data.metricKey)}, verified in the source system, {windowLabel}
+                       </p>
++                      <p className="gl-measure gl-fresh">
++                        {primary?.latestVerifiedAt ? (
++                          <time dateTime={primary.latestVerifiedAt}>{lastVerifiedLine(primary.latestVerifiedAt, true)}</time>
++                        ) : (
++                          lastVerifiedLine(null, primary?.status === "verified")
++                        )}
++                      </p>
+                     </div>
+                     <dl className="gl-stats">
+                       <div>
+diff --git a/apps/web/lib/goals/outcome-ledger.ts b/apps/web/lib/goals/outcome-ledger.ts
+index 9acdd14a1..7b3c6df61 100644
+--- a/apps/web/lib/goals/outcome-ledger.ts
++++ b/apps/web/lib/goals/outcome-ledger.ts
+@@ -38,6 +38,10 @@ export type LedgerRun = {
+   kind: RunKind
+   status: string | null
+   pendingApprovalIds: string[]
++  /** Core's decision status for the run (e.g. pending_approval, approved, rejected, not_required). */
++  approvalStatus: string | null
++  /** Listed decisions Core recorded as approved. */
++  approvedCount: number
+   approvalsTruncated: boolean
+   /** Receipt-attested results, newest first. Empty when Core has none for this run. */
+   effects: ObjectiveVerifiedEffect[]
+@@ -99,6 +103,8 @@ export function buildLedger(records: ObjectiveLinkedRecords | undefined): Ledger
+       kind: runKind(run, effects),
+       status: run.status,
+       pendingApprovalIds: run.approvals.filter((a) => a.status === "pending").map((a) => a.approvalId),
++      approvalStatus: run.approvalStatus ?? null,
++      approvedCount: run.approvals.filter((a) => a.status === "approved").length,
+       approvalsTruncated: Boolean(run.approvalsTruncated),
+       effects,
+       proofUnknown: run.verifiedOutcomes === null,
+diff --git a/apps/web/lib/goals/outcome-trace.ts b/apps/web/lib/goals/outcome-trace.ts
+new file mode 100644
+index 000000000..b341d1c44
+--- /dev/null
++++ b/apps/web/lib/goals/outcome-trace.ts
+@@ -0,0 +1,99 @@
++/**
++ * What happened with one run, in the order a customer decides on it: what was proposed, what was
++ * decided, what the provider independently confirmed, and what was measured for the goal.
++ *
++ * Built only from Core's linked run (CR-3). Core measures the goal's metric as a total, not per run,
++ * so the last step never claims that a run moved the number: a confirmed ticket update is not an
++ * SLA result until Core measures it. Unknown stays unknown; it is never shown as zero or failure.
++ */
++import type { LedgerRun } from "@/lib/goals/outcome-ledger"
++import { whenLabel } from "@/lib/goals/outcome-ledger"
++
++/** done: happened. action: needs the person. waiting: not yet. stopped: ended here. unknown: no record. skipped: doesn't apply. */
++export type TraceState = "done" | "action" | "waiting" | "stopped" | "unknown" | "skipped"
++
++export type TraceStep = {
++  key: "proposed" | "decision" | "confirmed" | "measured"
++  label: string
++  state: TraceState
++  text: string
++  /** A receipt reference Core returned for a confirmed result. */
++  receiptId?: string
++  at?: string
++}
++
++const NOT_REQUIRED = new Set(["not_required", "auto_approved", "none"])
++
++function decision(run: LedgerRun): TraceStep {
++  const base = { key: "decision" as const, label: "Decision" }
++  const status = String(run.approvalStatus ?? "").toLowerCase()
++  if (run.kind === "approval")
++    return { ...base, state: "action", text: run.pendingApprovalIds.length > 1 ? `${run.pendingApprovalIds.length} waiting on you` : "Waiting on you" }
++  if (run.kind === "declined") return { ...base, state: "stopped", text: "Declined. Nothing more runs" }
++  if (run.approvedCount > 0 || status === "approved") return { ...base, state: "done", text: "Approved" }
++  if (NOT_REQUIRED.has(status)) return { ...base, state: "skipped", text: "No approval needed" }
++  return { ...base, state: "unknown", text: "Not recorded" }
++}
++
++function confirmed(run: LedgerRun): TraceStep {
++  const base = { key: "confirmed" as const, label: "Provider confirmation" }
++  const success = run.effects.find((e) => e.result === "success")
++  if (success) {
++    const more = run.effects.filter((e) => e.result === "success").length - 1
++    return {
++      ...base,
++      state: "done",
++      text: more > 0 ? `Confirmed by the source system, ${more + 1} results` : "Confirmed by the source system",
++      receiptId: success.receiptId,
++      at: success.verifiedAt,
++    }
++  }
++  if (run.effects.length) {
++    const failed = run.effects[0]
++    return { ...base, state: "stopped", text: "The source system confirmed it didn't succeed", receiptId: failed.receiptId, at: failed.verifiedAt }
++  }
++  switch (run.kind) {
++    case "awaiting":
++      return { ...base, state: "waiting", text: "Waiting for the source system" }
++    case "evidence_unavailable":
++      return { ...base, state: "unknown", text: "Proof unavailable. Unknown, not a failure" }
++    case "run_finished":
++      return { ...base, state: "unknown", text: "No confirmed change" }
++    case "approval":
++    case "in_progress":
++      return { ...base, state: "waiting", text: "Not yet" }
++    default:
++      return { ...base, state: "skipped", text: "Nothing to confirm" }
++  }
++}
++
++function measured(run: LedgerRun, confirmation: TraceStep): TraceStep {
++  const base = { key: "measured" as const, label: "Goal measurement" }
++  if (confirmation.state === "done")
++    return { ...base, state: "waiting", text: "Counts only when Core measures the goal. Core reports the goal's total, not each run's share" }
++  if (run.kind === "awaiting" || run.kind === "approval" || run.kind === "in_progress")
++    return { ...base, state: "waiting", text: "Not counted until the source system confirms a change" }
++  return { ...base, state: "skipped", text: "Not counted" }
++}
++
++export function runTrace(run: LedgerRun): TraceStep[] {
++  const confirmation = confirmed(run)
++  return [
++    { key: "proposed", label: "Proposed", state: "done", text: "A Play proposed this run for the goal" },
++    decision(run),
++    confirmation,
++    measured(run, confirmation),
++  ]
++}
++
++/** One line a screen reader can read for the step, e.g. "Decision: Approved". */
++export function traceLine(step: TraceStep, now?: Date): string {
++  const when = step.at ? ` · ${whenLabel(step.at, now)}` : ""
++  return `${step.label}: ${step.text}${when}`
++}
++
++/** When Core last verified the goal's main metric. Never a freshness score: Core gives only the time. */
++export function lastVerifiedLine(latestVerifiedAt: string | null | undefined, verified: boolean, now?: Date): string {
++  if (latestVerifiedAt) return `Last verified ${whenLabel(latestVerifiedAt, now).replace(/^Today /, "today at ")}`
++  return verified ? "Verification time not reported" : "Not verified yet"
++}
+diff --git a/e2e/front-journey/outcome-trace.spec.ts b/e2e/front-journey/outcome-trace.spec.ts
+new file mode 100644
+index 000000000..18077e9ac
+--- /dev/null
++++ b/e2e/front-journey/outcome-trace.spec.ts
+@@ -0,0 +1,92 @@
++import { expect, test, type Page } from "@playwright/test"
++import { goalProgress, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
++
++/**
++ * The Goal's outcome trace on ISOLATED LOCAL FIXTURES (mocked, not Core's joined proof):
++ * per run, what was proposed, decided, confirmed by the provider and measured for the goal.
++ * A confirmed ticket update must not read as an SLA result; unknown proof is never zero or failure.
++ * Runs on the desktop and phone projects, with keyboard and accessible-name checks.
++ */
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
++const PROGRESS = "/api/goals/objectives/goal_overdue/progress"
++
++async function open(page: Page, overrides: Overrides) {
++  const errors: string[] = []
++  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
++  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
++  await installOverrides(page, overrides)
++  await page.goto("/e2e/shots/goal-detail")
++  await expect(page.getByRole("heading", { level: 1, name: /Resolve 95% of priority tickets/ })).toBeVisible()
++  return errors
++}
++
++const entry = (page: Page, title: string | RegExp) => page.locator("#ledger li.gl-entry", { has: page.getByRole("link", { name: title }) })
++const trace = (page: Page, title: string | RegExp) => entry(page, title).getByRole("list", { name: "What happened with this run" })
++
++test.describe("Goal outcome trace (mocked fixtures)", () => {
++  test("each run shows proposed, decision, provider confirmation and goal measurement, honestly", async ({ page }, info) => {
++    const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: goalProgress({ attributed: {}, status: "partial" }) } })
++
++    // Verified ticket update: confirmed with its receipt, but not an SLA result before measurement.
++    const ticket = trace(page, "1 verified success")
++    await expect(ticket.getByRole("listitem")).toHaveText([
++      /Proposed\s+A Play proposed this run for the goal/,
++      /Decision\s+Approved/,
++      /Provider confirmation\s+Confirmed by the source system · receipt rcpt_1 · /,
++      /Goal measurement\s+Counts only when Core measures the goal/,
++    ])
++    await expect(page.locator(".gl-stats dd").nth(1)).toHaveText("Unknown")
++
++    // Waiting on the person: the action is theirs, nothing confirmed or counted.
++    await expect(trace(page, "A decision is waiting on you").getByRole("listitem").nth(1)).toHaveText(/Decision\s+Waiting on you/)
++    await expect(trace(page, "A decision is waiting on you").getByRole("listitem").nth(3)).toHaveText(/Not counted until the source system confirms a change/)
++    // Declined stops at the decision.
++    await expect(trace(page, "A decision was declined").getByRole("listitem").nth(1)).toHaveText(/Decision\s+Declined\. Nothing more runs/)
++    // Waiting for the provider after the write.
++    await expect(trace(page, "Done, waiting for the source system to confirm").getByRole("listitem").nth(2)).toHaveText(/Waiting for the source system/)
++    // Unknown proof stays unknown: not zero, not failure.
++    const unknown = trace(page, "Run finished · evidence unavailable").getByRole("listitem").nth(2)
++    await expect(unknown).toHaveText(/Proof unavailable\. Unknown, not a failure/)
++    await expect(unknown).not.toHaveText(/\b0\b|failed/i)
++
++    // Nowhere on the page does a run claim to have met the SLA or moved the number.
++    await expect(page.locator("#ledger")).not.toContainText(/SLA met|counted toward the goal|moved the goal/i)
++    // The goal's freshness is Core's time only (this fixture sends none for a verified value).
++    await expect(page.locator(".gl-fresh")).toHaveText("Verification time not reported")
++
++    const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++    expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
++    await entry(page, "1 verified success").scrollIntoViewIfNeeded()
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-goal-outcome-trace.png` })
++    expect(errors).toEqual([])
++  })
++
++  test("keyboard: the trace adds no tab stops, and each run's link is reachable in order", async ({ page }, info) => {
++    await open(page, { ...persona.smbOwner, [PROGRESS]: { body: goalProgress({ attributed: {}, status: "partial" }) } })
++    const focusableInTraces = await page.locator("#ledger .gl-trace").evaluateAll(
++      (lists) => lists.flatMap((l) => [...l.querySelectorAll("a,button,input,select,textarea,[tabindex]")]).length,
++    )
++    expect(focusableInTraces).toBe(0)
++    // Tab from the ledger heading's filters into the list: the first run link is reached, then the next.
++    const links = page.locator("#ledger .gl-entry h3 a")
++    const first = links.first()
++    await first.focus()
++    await expect(first).toBeFocused()
++    const order: string[] = []
++    for (let i = 0; i < 4; i++) {
++      order.push((await page.evaluate(() => document.activeElement?.textContent ?? "")).trim())
++      await page.keyboard.press("Tab")
++    }
++    expect(order[0]).toBe("A decision is waiting on you")
++    expect(order).toContain("A decision was declined")
++    // Performance observation (not a budget): navigation timing of this local production build.
++    const nav = await page.evaluate(() => {
++      const n = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined
++      return n ? { domContentLoaded: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd) } : null
++    })
++    info.annotations.push({ type: "perf-observation", description: `goal-detail ${info.project.name}: ${JSON.stringify(nav)}` })
++  })
++})

@@ -1,0 +1,7 @@
+# pre-image-sha256 post-image-sha256 path  (- = absent)
+- c68da3b785bb824ac8a74aad4d899210190e8d7d11df2ff03c4b7d127c5d3c82 apps/web/__tests__/lib/outcome-trace.test.ts
+aeeba47e4d0996a681c828eec65924014a83e173fb8b6691232105cbd5c835ec 4ce006a503a4f6955b98132fcfa6f4613c739f967daf545e247f20da0b463c31 apps/web/components/goals/goal-ledger.css
+01bfb9c2d6a6318b967e1dffe1ecb914f36fe9edca7653d7d2778fd748efeedc 5411a5aa9b06aaf82bc1a9c5efca16d896d3d6d784a78ddabf7b74de7cf1f220 apps/web/components/goals/objective-goal-page.tsx
+1148c5541beeffeaf618ea966ef321e98ad9caf41659a9f68095ae8fbf4744cc 6626be534f4fcb2f36b21f142c128fb0ae5d258d9112266573de9f3a2a62da2c apps/web/lib/goals/outcome-ledger.ts
+- 70d45c07dbacd43ab6328296ab67fb31a3593f30a8cc8b176cc508b70deeea34 apps/web/lib/goals/outcome-trace.ts
+- e5d01e8bcc5142ddd2ba66b7d7400693584581cdf5f61c3cc0c34ecca2146a39 e2e/front-journey/outcome-trace.spec.ts

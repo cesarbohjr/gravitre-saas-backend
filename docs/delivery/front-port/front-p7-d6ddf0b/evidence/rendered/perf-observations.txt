@@ -1,0 +1,2 @@
+goal-detail desktop-chromium: {"domContentLoaded":195,"load":211}
+goal-detail mobile-chromium: {"domContentLoaded":197,"load":213}

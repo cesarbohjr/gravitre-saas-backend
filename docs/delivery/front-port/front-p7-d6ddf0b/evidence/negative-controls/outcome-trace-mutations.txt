@@ -1,0 +1,63 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/lib/outcome-trace.test.ts (9 tests | 2 failed) 40ms
+   ✓ one run's trace: proposed, decided, confirmed, measured > before approval: the decision is the person's, nothing is confirmed or counted 3ms
+   × one run's trace: proposed, decided, confirmed, measured > a verified ticket update is confirmed with its receipt, but is not an SLA result 10ms
+     → expected 'done' to be 'waiting' // Object.is equality
+   × one run's trace: proposed, decided, confirmed, measured > missing proof is unknown, never zero or failure 4ms
+     → expected [ 'skipped', 'unknown', 'Failed' ] to deeply equal [ 'skipped', 'unknown', …(1) ]
+   ✓ one run's trace: proposed, decided, confirmed, measured > a confirmed failure is stopped and carries its receipt, not a measurement 0ms
+   ✓ one run's trace: proposed, decided, confirmed, measured > declined stops at the decision 0ms
+   ✓ one run's trace: proposed, decided, confirmed, measured > waiting for the source system after a verified write 0ms
+   ✓ one run's trace: proposed, decided, confirmed, measured > no recorded decision status reads Not recorded, not Approved 0ms
+   ✓ one run's trace: proposed, decided, confirmed, measured > each step reads as one line, with the confirmation time 1ms
+   ✓ one run's trace: proposed, decided, confirmed, measured > the goal's freshness is Core's time only, no score 20ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/lib/outcome-trace.test.ts > one run's trace: proposed, decided, confirmed, measured > a verified ticket update is confirmed with its receipt, but is not an SLA result
+AssertionError: expected 'done' to be 'waiting' // Object.is equality
+
+Expected: [32m"waiting"[39m
+Received: [31m"done"[39m
+
+ ❯ __tests__/lib/outcome-trace.test.ts:35:30
+     33|     expect([t.confirmed.state, t.confirmed.receiptId]).toEqual(["done"…
+     34|     // Never "done": Core measures the goal, not this run.
+     35|     expect(t.measured.state).toBe("waiting")
+       |                              ^
+     36|     expect(t.measured.text).toMatch(/only when Core measures the goal/)
+     37|     expect(Object.values(t).map((s) => s.text).join(" ")).not.toMatch(…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  __tests__/lib/outcome-trace.test.ts > one run's trace: proposed, decided, confirmed, measured > missing proof is unknown, never zero or failure
+AssertionError: expected [ 'skipped', 'unknown', 'Failed' ] to deeply equal [ 'skipped', 'unknown', …(1) ]
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[2m    "skipped",[22m
+[2m    "unknown",[22m
+[32m-   "Proof unavailable. Unknown, not a failure",[39m
+[31m+   "Failed",[39m
+[2m  ][22m
+
+ ❯ __tests__/lib/outcome-trace.test.ts:42:69
+     40|   it("missing proof is unknown, never zero or failure", () => {
+     41|     const t = trace({ approvalStatus: "not_required", verifiedOutcomes…
+     42|     expect([t.decision.state, t.confirmed.state, t.confirmed.text]).to…
+       |                                                                     ^
+     43|     expect(t.confirmed.text).not.toMatch(/\b0\b|failed/i)
+     44|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 7 passed (9)
+   Start at  16:22:18
+   Duration  411ms (transform 84ms, setup 47ms, collect 76ms, tests 40ms, environment 0ms, prepare 69ms)
+
