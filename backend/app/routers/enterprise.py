@@ -418,14 +418,12 @@ def get_integration_suggestions(
 
 @router.post("/integration-suggestions/scan", response_model=IntegrationSuggestionScanResponse, response_model_by_alias=True)
 def scan_integration_suggestions_route(
-    current_user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    admin: Annotated[tuple, Depends(require_admin)],
     settings: Annotated[Settings, Depends(get_settings)],
     lookback_days: int = Query(default=30, ge=7, le=90, alias="lookbackDays"),
 ) -> IntegrationSuggestionScanResponse:
-    """Analyze audit tool usage and persist integration suggestions (STA-123)."""
-    if org_id is None:
-        raise HTTPException(status_code=403, detail="Organization context required")
+    """Analyze audit tool usage and persist integration suggestions (STA-123). Admin only."""
+    current_user, org_id = admin
     client = shared_service_client(settings, create_client)
     summary = scan_integration_suggestions(
         client,
@@ -439,13 +437,11 @@ def scan_integration_suggestions_route(
 @router.post("/integration-suggestions/{suggestion_id}/dismiss")
 def dismiss_integration_suggestion_route(
     suggestion_id: str,
-    _user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    admin: Annotated[tuple, Depends(require_admin)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
-    """Dismiss an integration suggestion (STA-123)."""
-    if org_id is None:
-        raise HTTPException(status_code=403, detail="Organization context required")
+    """Dismiss an integration suggestion (STA-123). Admin only."""
+    _user, org_id = admin
     client = shared_service_client(settings, create_client)
     try:
         suggestion = dismiss_integration_suggestion(client, org_id, suggestion_id)
@@ -558,14 +554,12 @@ def get_integration_health_route(
 
 @router.post("/integration-health/snapshot")
 def record_integration_health_snapshot_route(
-    current_user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    admin: Annotated[tuple, Depends(require_admin)],
     settings: Annotated[Settings, Depends(get_settings)],
     lookback_days: int = Query(default=30, ge=7, le=90, alias="lookbackDays"),
 ) -> dict[str, Any]:
-    """Persist an integration health snapshot for trend charts (STA-124)."""
-    if org_id is None:
-        raise HTTPException(status_code=403, detail="Organization context required")
+    """Persist an integration health snapshot for trend charts (STA-124). Admin only."""
+    current_user, org_id = admin
     client = shared_service_client(settings, create_client)
     return record_integration_health_snapshot(
         client,
