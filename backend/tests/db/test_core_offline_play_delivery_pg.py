@@ -820,6 +820,42 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
             assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == effects
             assert conn.execute("SELECT count(*) FROM public.nexus_pending_verified_receipt_evidence").fetchone()[0] == 0
 
+        if recovery_cut == "none":
+            # Test admission with real measured rows but deliberately synthetic
+            # provenance on the seeded receipt. This is not Goal execution proof.
+            old_admission = (MIGRATIONS / "20261204104000_nexus_preserve_core_objective_and_retention_order.sql").read_text()
+            old_admission = old_admission.split(
+                "CREATE OR REPLACE FUNCTION public.lock_nexus_learning_eligibility_against_grant(", 1,
+            )[0]
+            deny = (MIGRATIONS / "20261208051000_deny_offline_objective_learning_admission.sql").read_text()
+            admit_sql = "SELECT public.admit_nexus_verified_receipt_evidence(%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+            with psycopg.connect(**connect) as conn:
+                with conn.transaction(force_rollback=True):
+                    conn.execute("SET LOCAL request.jwt.claim.role = 'service_role'")
+                    consumer, policy, segment, selected = conn.execute(
+                        "SELECT consumer,policy_version,segment_key,selected_key "
+                        "FROM public.core_governed_decision_links WHERE receipt_id=%s", (RECEIPT,),
+                    ).fetchone()
+                    args = (ORG, TEST_ENV, "synthetic", consumer, policy, segment,
+                            selected, RECEIPT, effects[0]["outcomeId"])
+                    synthetic = "core-offline-objective-v1"
+                    synthetic_args = (*args[:3], synthetic, *args[4:])
+                    with conn.transaction(force_rollback=True):
+                        conn.execute(old_admission)
+                        conn.execute("UPDATE public.core_governed_decision_links SET consumer=%s WHERE receipt_id=%s",
+                                     (synthetic, RECEIPT))
+                        assert conn.execute(admit_sql, synthetic_args).fetchone()[0] == "admitted"
+                    conn.execute(deny)
+                    with conn.transaction(force_rollback=True):
+                        conn.execute("UPDATE public.core_governed_decision_links SET consumer=%s WHERE receipt_id=%s",
+                                     (synthetic, RECEIPT))
+                        assert conn.execute(admit_sql, synthetic_args).fetchone()[0] == "rejected"
+                        assert conn.execute(admit_sql, args).fetchone()[0] == "rejected"
+                        for table in ("nexus_pending_verified_receipt_evidence", "nexus_measured_evidence_receipt_claims"):
+                            assert conn.execute(f"SELECT count(*) FROM public.{table}").fetchone()[0] == 0
+                    assert conn.execute(admit_sql, args).fetchone()[0] == "admitted"
+                    assert conn.execute(admit_sql, args).fetchone()[0] == "duplicate"
+
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 

@@ -16,6 +16,7 @@ NEXUS_JOINED_EVIDENCE_MIGRATIONS = (
     "20261204103000_nexus_require_exact_causal_measurement.sql",
     "20261204103500_nexus_retained_receipt_replay_claims.sql",
     "20261204104000_nexus_preserve_core_objective_and_retention_order.sql",
+    "20261208051000_deny_offline_objective_learning_admission.sql",
 )
 LATEST_NEXUS_JOINED_EVIDENCE_MIGRATION = NEXUS_JOINED_EVIDENCE_MIGRATIONS[-1]
 
