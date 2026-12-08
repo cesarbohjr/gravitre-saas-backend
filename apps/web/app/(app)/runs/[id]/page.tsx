@@ -6,6 +6,7 @@ import useSWR from "swr"
 import Link from "next/link"
 import { toast } from "@/components/agents/overlays/toast"
 import { approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
+import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { StatusBadge } from "@/components/gravitre/status-badge"
 import { PulseDot } from "@/components/gravitre/visual"
@@ -280,6 +281,14 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     summary: RunCompensationSummary
   } | null>(null)
   const [isResolvingApproval, setIsResolvingApproval] = useState(false)
+  // An approval decision with no answer from Core may have gone through: it is never retried and
+  // no second decision is offered on this run until a reload shows what Core recorded.
+  const unconfirmedDecisions = useUnconfirmedDecisions()
+  const decisionUnconfirmed = unconfirmedDecisions.has(id)
+  const unconfirmedNoticeRef = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => {
+    if (decisionUnconfirmed) unconfirmedNoticeRef.current?.focus()
+  }, [decisionUnconfirmed])
   const [isResuming, setIsResuming] = useState(false)
 
   const { data: runData, error, isLoading, mutate, isValidating } = useSWR<RunDetailResponse>(
@@ -583,6 +592,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
 
   const handleGraphApproval = async (decision: "approved" | "rejected") => {
     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "single") return
+    if (unconfirmedDecisions.has(id)) return
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
@@ -593,6 +603,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       if (!canActInCurrentScope()) return
+      if (unconfirmedDecisions.hold(id, err)) return
       toast.error("Could not resolve approval", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -606,6 +617,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     decisions: Array<{ itemKey: string; decision: "approved" | "rejected"; comment?: string }>,
   ) => {
     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "batch" || !approvalBatch?.batchId) return
+    if (unconfirmedDecisions.has(id)) return
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
@@ -624,6 +636,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       if (!canActInCurrentScope()) return
+      if (unconfirmedDecisions.hold(id, err)) return
       toast.error("Could not submit batch approval", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -634,7 +647,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   }
 
   const handleExecuteApproval = async (decision: "approved" | "rejected") => {
-    if (!canActInCurrentScope() || !canResolveExecuteApproval) return
+    if (!canActInCurrentScope() || !canResolveExecuteApproval || unconfirmedDecisions.has(id)) return
     if (!isAdmin) {
       toast.error("Admin access required to approve execute runs")
       return
@@ -651,6 +664,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       await Promise.allSettled([mutate()])
     } catch (err) {
       if (!canActInCurrentScope()) return
+      if (unconfirmedDecisions.hold(id, err)) return
       toast.error("Approval action failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -1129,10 +1143,21 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       : "Checking how this run must be approved."
                   : "This run is waiting for admin approval before it can execute."}
               </p>
+              {decisionUnconfirmed ? (
+                <p
+                  ref={unconfirmedNoticeRef}
+                  tabIndex={-1}
+                  role="status"
+                  className="mb-4 flex items-start gap-2 text-sm font-medium text-foreground"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+                  {UNCONFIRMED_DECISION_NOTICE}
+                </p>
+              ) : null}
               {approvalBatch ? (
                 <ApprovalBatchPanel
                   batch={approvalBatch}
-                  disabled={!isAdmin || authLoading}
+                  disabled={!isAdmin || authLoading || decisionUnconfirmed}
                   isSubmitting={isResolvingApproval}
                   onSubmit={handleBatchApproval}
                 />
@@ -1150,7 +1175,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <Button
                     size="sm"
                     className="h-8 gap-2"
-                    disabled={!isAdmin || authLoading || isResolvingApproval}
+                    disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
                     onClick={() =>
                       canResolveGraphApproval
                         ? handleGraphApproval("approved")
@@ -1168,7 +1193,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     variant="outline"
                     size="sm"
                     className="h-8 gap-2"
-                    disabled={!isAdmin || authLoading || isResolvingApproval}
+                    disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
                     onClick={() =>
                       canResolveGraphApproval
                         ? handleGraphApproval("rejected")
