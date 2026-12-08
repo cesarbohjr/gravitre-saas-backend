@@ -90,6 +90,27 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
     expect(errors).toEqual([])
   })
 
+  test("several outcomes on one receipt read as one write, not several", async ({ page }, info) => {
+    const base = goalProgress({ attributed: {}, status: "partial" })
+    const ticket = base.linkedRecords.runs.find((r) => r.runId === "run_ticket")!
+    const outcome = ticket.verifiedOutcomes![0]
+    const multi = {
+      ...base,
+      linkedRecords: {
+        ...base.linkedRecords,
+        runs: [{ ...ticket, verifiedOutcomes: ["out_1", "out_2", "out_3"].map((outcomeId) => ({ ...outcome, outcomeId })) }],
+      },
+    }
+    const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: multi } })
+    await expect(entry(page, "1 verified success")).toHaveCount(1)
+    await expect(page.getByRole("link", { name: /3 verified successes/ })).toHaveCount(0)
+    await expect(entry(page, "1 verified success")).toContainText("Its receipt carries 3 outcomes; that is one write, not 3.")
+    await expect(trace(page, "1 verified success").getByRole("listitem").nth(2)).toHaveText(/one write, 3 outcomes on its receipt · receipt rcpt_1/)
+    await entry(page, "1 verified success").scrollIntoViewIfNeeded()
+    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-goal-one-receipt-one-write.png` })
+    expect(errors).toEqual([])
+  })
+
   test("keyboard: the trace adds no tab stops, and each run's link is reachable in order", async ({ page }, info) => {
     await open(page, { ...persona.smbOwner, [PROGRESS]: { body: goalProgress({ attributed: {}, status: "partial" }) } })
     const focusableInTraces = await page.locator("#ledger .gl-trace").evaluateAll(

@@ -96,8 +96,9 @@ function runTitle(run: LedgerRun): string {
   if (run.repeatedReceipt) return "Same result as a newer run"
   switch (run.kind) {
     case "verified": {
-      const ok = run.effects.filter((e) => e.result === "success").length
-      return ok === 1 ? "1 verified success" : `${ok} verified successes`
+      // Counted by receipt: several outcomes on one receipt are one confirmed write.
+      const writes = new Set(run.effects.filter((e) => e.result === "success").map((e) => e.receiptId)).size
+      return writes === 1 ? "1 verified success" : `${writes} verified successes`
     }
     case "verified_failure":
       return "Verified as unsuccessful"
@@ -125,6 +126,10 @@ function runDetail(run: LedgerRun): string {
     const failed = run.effects.filter((e) => e.result === "failure").length
     // A confirmed action is not progress: the number above moves only when Core measures the outcome.
     const measuredNote = "The goal's number moves only when Core measures the outcome."
+    const ok = run.effects.filter((e) => e.result === "success")
+    const writes = new Set(ok.map((e) => e.receiptId)).size
+    if (ok.length > writes && failed === 0)
+      return `Action confirmed in the source system. ${writes === 1 ? "Its receipt carries" : "Their receipts carry"} ${ok.length} outcomes; that is ${writes === 1 ? "one write" : `${writes} writes`}, not ${ok.length}. ${measuredNote}`
     return failed > 0
       ? `Action confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement. ${measuredNote}`
       : `Action confirmed in the source system. ${measuredNote}`

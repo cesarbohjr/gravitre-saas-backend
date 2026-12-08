@@ -102,3 +102,15 @@ describe("Goal → Play → approval → run ledger on Core's real shapes", () =
     expect(row.proofUnknown).toBe(true)
   })
 })
+
+describe("one receipt is one write in the trace (LOCAL FIXTURE)", () => {
+  it("names one write and its outcomes when a receipt carries several", async () => {
+    const { runTrace: buildTrace } = await import("@/lib/goals/outcome-trace")
+    const effects = ["sla_met_pct", "tickets_triaged"].map((outcomeId) => ({ outcomeId, receiptId: "rc1", verifiedAt: "2026-12-08T10:00:00Z", result: "success" as const }))
+    const [row] = buildLedger(available([run("r1", { verifiedOutcomes: effects })]))
+    const step = buildTrace(row).find((s) => s.key === "confirmed")!
+    expect(step.text).toBe("Confirmed by the source system: one write, 2 outcomes on its receipt")
+    const [two] = buildLedger(available([run("r2", { verifiedOutcomes: [effects[0], { ...effects[1], receiptId: "rc2" }] })]))
+    expect(buildTrace(two).find((s) => s.key === "confirmed")!.text).toBe("Confirmed by the source system, 2 results")
+  })
+})

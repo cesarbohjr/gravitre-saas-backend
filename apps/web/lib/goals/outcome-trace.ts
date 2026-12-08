@@ -43,11 +43,19 @@ function confirmed(run: LedgerRun): TraceStep {
     return { ...base, state: "skipped", text: "Same receipt as a newer run listed here: one result, not two", receiptId: first.receiptId, at: first.verifiedAt }
   }
   if (success) {
-    const more = run.effects.filter((e) => e.result === "success").length - 1
+    // One receipt is one confirmed write, however many outcomes (metrics) it carries.
+    const ok = run.effects.filter((e) => e.result === "success")
+    const receipts = new Set(ok.map((e) => e.receiptId)).size
+    const text =
+      receipts > 1
+        ? `Confirmed by the source system, ${receipts} results`
+        : ok.length > 1
+          ? `Confirmed by the source system: one write, ${ok.length} outcomes on its receipt`
+          : "Confirmed by the source system"
     return {
       ...base,
       state: "done",
-      text: more > 0 ? `Confirmed by the source system, ${more + 1} results` : "Confirmed by the source system",
+      text,
       receiptId: success.receiptId,
       at: success.verifiedAt,
     }

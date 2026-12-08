@@ -250,6 +250,29 @@ describe("ledger from linked records", () => {
   })
 })
 
+describe("one receipt is one write (LOCAL FIXTURE, Core's linkedRecords shape)", () => {
+  const ok = (outcomeId: string, receiptId: string) => ({ outcomeId, receiptId, verifiedAt: "2026-12-08T10:00:00Z", result: "success" as const })
+
+  it("several outcomes (metrics) on one receipt read as one write, not several", async () => {
+    mocks.progress.mockResolvedValue(
+      progress({ linkedRecords: { status: "available", truncated: false, runs: [run({ runId: "r-one", verifiedOutcomes: [ok("sla_met_pct", "rc1"), ok("tickets_triaged", "rc1"), ok("first_response_min", "rc1")] })] } }),
+    )
+    await render(<ObjectiveGoalPage id="obj-1" />)
+    expect(text()).toContain("1 verified success")
+    expect(text()).toContain("Its receipt carries 3 outcomes; that is one write, not 3.")
+    expect(text()).not.toContain("3 verified successes")
+  })
+
+  it("control: two receipts are two writes", async () => {
+    mocks.progress.mockResolvedValue(
+      progress({ linkedRecords: { status: "available", truncated: false, runs: [run({ runId: "r-two", verifiedOutcomes: [ok("o1", "rc1"), ok("o2", "rc2")] })] } }),
+    )
+    await render(<ObjectiveGoalPage id="obj-1" />)
+    expect(text()).toContain("2 verified successes")
+    expect(text()).not.toContain("not 2")
+  })
+})
+
 describe("workspace isolation", () => {
   it("reads with the active workspace and refetches on a switch", async () => {
     mocks.progress.mockImplementation(async (_id: string, scope: { orgId: string }) =>

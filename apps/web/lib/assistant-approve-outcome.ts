@@ -10,6 +10,7 @@
 
 import { classifyWriteFailure } from "@/lib/write-outcome"
 import { deriveAiRuntimeState, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
+import { parseLifecycleEnvelope } from "@/lib/lifecycle-envelope"
 
 import type { ChatExecutionResult } from "@/components/gravitre/assistant/chat-execution-panel"
 
@@ -35,6 +36,8 @@ export const APPROVE_UNCONFIRMED_TEXT =
 export const APPROVE_NOT_COMPLETED_TEXT = "This task did not complete."
 export const APPROVE_CANCELLED_TEXT = "This task was cancelled."
 export const APPROVE_PARTIAL_TEXT = "Part of this task did not complete. Check which steps ran."
+export const APPROVE_CANCELLED_UNCERTAIN_TEXT =
+  "This task was cancelled, but part of it may already have run. Check the outcome before trying again."
 export const APPROVE_UNCERTAIN_TEXT =
   "We couldn't confirm whether this task ran. Don't approve it again: check Runs or reload this conversation first."
 
@@ -62,6 +65,9 @@ export function describeApproveAnswer(answer: ApproveAnswer): ApproveOutcome {
   }
   if (state === "partial") {
     return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_PARTIAL_TEXT, fallbackReply: APPROVE_PARTIAL_TEXT }
+  }
+  if (state === "uncertain" && parseLifecycleEnvelope({ lifecycle_envelope: result?.lifecycle_envelope })?.customerStage === "cancelled") {
+    return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_CANCELLED_UNCERTAIN_TEXT, fallbackReply: APPROVE_CANCELLED_UNCERTAIN_TEXT }
   }
   // verifying, uncertain, or a success without a result to check: accepted, not confirmed.
   return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_UNCONFIRMED_TEXT, fallbackReply: APPROVE_UNCONFIRMED_TEXT }
