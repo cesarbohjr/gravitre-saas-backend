@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 /** Admin answers belong to the selected org only (Core's require_admin: owner/admin there, or platform admin). */
 type SwrResult = { data?: unknown; error?: unknown; isLoading: boolean }
-const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" }))
+const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" as string | null }))
 vi.mock("swr", () => ({
   default: (key: string | null) => (key ? mocks.responses[key] ?? { isLoading: true } : { isLoading: false }),
   mutate: vi.fn(),
@@ -84,5 +84,90 @@ describe("useOrgAdmin in the selected workspace", () => {
     answer({ is_admin: false }, { org_id: "org-msp", role: "owner", platformAdmin: false, organizations: [{ id: "org-msp", role: "owner" }] })
     render()
     expect(state()).toMatchObject({ isAdmin: false, isWorkspaceAdmin: false })
+  })
+})
+
+describe("useOrgAdmin fails closed without an exact selected workspace", () => {
+  const owner = (org_id: unknown, extra: Record<string, unknown> = {}) => ({
+    org_id,
+    role: "owner",
+    platformAdmin: false,
+    organizations: [{ id: "org-client", role: "owner" }],
+    ...extra,
+  })
+
+  it("does not enable controls from an auth/me answer with no org_id", () => {
+    answer({ is_admin: false }, owner(null))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("does not enable controls from an auth/me answer that omits org_id", () => {
+    const me = owner(undefined)
+    delete (me as Record<string, unknown>).org_id
+    answer({ is_admin: false }, me)
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("does not enable controls while no workspace is selected", () => {
+    mocks.orgId = null
+    answer({ is_admin: true }, owner("org-client"))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("treats an empty selected workspace id as no selection", () => {
+    mocks.orgId = ""
+    answer({ is_admin: true }, owner(""))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("keeps a platform admin out without a selected workspace, as require_admin needs org context", () => {
+    mocks.orgId = null
+    answer({ is_admin: false }, owner("org-client", { role: null, platformAdmin: true }))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("keeps a platform admin out when auth/me was resolved for another org", () => {
+    answer({ is_admin: false }, owner("org-msp", { role: null, platformAdmin: true }))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("keeps controls off while auth/me is still in flight", () => {
+    mocks.responses = { "/api/settings/lite-membership": { data: { is_admin: true }, isLoading: false } }
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("drops controls on the next answer after a role downgrade", () => {
+    answer({ is_admin: true }, owner("org-client"))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(true)
+    answer({ is_admin: false }, owner("org-client", { role: "member", organizations: [{ id: "org-client", role: "member" }] }))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("drops controls when the workspace switches (same tab or another tab) before auth/me answers for it", () => {
+    answer({ is_admin: true }, owner("org-client"))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(true)
+    mocks.orgId = "org-other"
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+    answer({ is_admin: false }, owner("org-other", { role: "member", organizations: [{ id: "org-other", role: "member" }] }))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(false)
+  })
+
+  it("restores controls once auth/me confirms admin in the newly selected workspace", () => {
+    mocks.orgId = "org-other"
+    answer({ is_admin: true }, owner("org-other", { organizations: [{ id: "org-other", role: "admin" }], role: "admin" }))
+    render()
+    expect(state().isWorkspaceAdmin).toBe(true)
   })
 })

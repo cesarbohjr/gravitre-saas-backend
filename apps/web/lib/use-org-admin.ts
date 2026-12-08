@@ -90,7 +90,10 @@ export function useOrgAdmin(): OrgAdminState {
   const cached = useMemo(() => readCachedOrgAdmin(userId, orgId), [userId, orgId])
 
   // Only the selected org's role counts: being admin of another org grants nothing here.
-  const meIsForSelectedOrg = Boolean(meData) && (!meData?.org_id || !orgId || meData.org_id === orgId)
+  // Fail closed: with no selected workspace, or an auth/me answer that names no org or a
+  // different one, the answer cannot be tied to the workspace a write would go to.
+  // (Core's require_admin also refuses a request without org context, platform admins included.)
+  const meIsForSelectedOrg = Boolean(orgId) && Boolean(meData?.org_id) && meData?.org_id === orgId
   const selectedOrgRole = meIsForSelectedOrg
     ? meData?.role ?? meData?.organizations?.find((org) => org.id === orgId)?.role
     : undefined
