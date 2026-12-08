@@ -5324,6 +5324,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             )
     _write_tool_audit(ctx, action, cid, "tool.invoke.requested")
 
+    reviewed_definition = None
     if _is_write_invoke(action) and ctx.run_id and ctx.client:
         from app.services.canvas_write_gate import load_run_for_write_gate
         from app.services.workflow_approval_scope import block_invoke_by_approval_scope
@@ -5331,6 +5332,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         run_row = approved_authority_run if approved_authority_run is not None else load_run_for_write_gate(ctx.client, ctx.org_id, str(ctx.run_id))
         if run_row is not None:
             definition = run_row.get("definition_snapshot") or run_row.get("definition")
+            reviewed_definition = definition
             params_raw = run_row.get("parameters") if isinstance(run_row.get("parameters"), dict) else {}
             scope_block = block_invoke_by_approval_scope(
                 invoke_action=action,
@@ -5533,15 +5535,27 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     assert_current_workflow_claim_live()
                 except Exception as exc:
                     raise ToolValidationError("Workflow execution ownership was lost; write refused", code="workflow_claim_lost") from exc
+            if isinstance(reviewed_definition, dict) and "_core_objective_binding" in reviewed_definition:
+                if not (idempotency_enabled and run_dispatch_required):
+                    raise ToolValidationError(
+                        "Objective write requires durable dispatch commitment",
+                        code="objective_binding_dispatch_required",
+                    )
             if idempotency_enabled and run_dispatch_required:
                 # Preserve the existing explicit authority check. It is not
                 # dispatch permission: revocation can commit after this read.
                 from app.services.canvas_write_gate import require_approved_authority_run
                 from app.services.write_invoke_idempotency import commit_run_write_dispatch
 
-                require_approved_authority_run(
+                from app.services.workflow_approval_scope import require_unchanged_objective_write_scope
+
+                fresh_run = require_approved_authority_run(
                     client=ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
                     authority_ref=declared_authority.ref,
+                )
+                require_unchanged_objective_write_scope(
+                    original_definition=reviewed_definition, fresh_run=fresh_run,
+                    invoke_action=action, invoke_params={**params, **({"connector_id": cid} if cid else {})},
                 )
                 dispatch = commit_run_write_dispatch(
                     ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,

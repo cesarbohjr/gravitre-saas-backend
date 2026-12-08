@@ -32,7 +32,7 @@ def test_existing_approval_gate_accepts_only_exact_materialized_arguments_and_bi
 
     def block(actual, snapshot=candidate["definition"]):
         return block_invoke_by_approval_scope(
-            invoke_action=ACTION, run_row={"required_approvals": 1},
+            invoke_action=ACTION, run_row={"required_approvals": 1, "approval_status": "approved", "status": "running"},
             run_parameters={"approval_scope": candidate["approval_scope"]}, definition=snapshot, invoke_params=actual,
         )
 
@@ -64,3 +64,34 @@ def test_compiler_refuses_stale_or_ambiguous_inputs(cut):
         }})
     with pytest.raises(CapabilityBindingRequired):
         compile_objective_approval_candidate(scope=SCOPE, prepared_plan=plan, definition=workflow)
+
+@pytest.mark.parametrize("cut", ["none", "pending", "cancelled", "removed", "replaced", "args", "scope"])
+def test_fresh_dispatch_rechecks_the_approved_snapshot(cut):
+    from app.services.tool_types import ToolValidationError
+    from app.services.workflow_approval_scope import require_unchanged_objective_write_scope
+
+    compiled = compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=DEFINITION)
+    original = compiled["definition"]
+    fresh = {"definition_snapshot": deepcopy(original), "parameters": {"approval_scope": compiled["approval_scope"]},
+             "required_approvals": 1, "approval_status": "approved", "status": "running"}
+    args = {"connector_id": CONN, "ticket_id": 42, "status": 4}
+    if cut == "pending":
+        fresh["approval_status"] = "pending"
+    elif cut == "cancelled":
+        fresh["status"] = "cancelled"
+    elif cut == "removed":
+        fresh["definition_snapshot"].pop("_core_objective_binding")
+    elif cut == "replaced":
+        fresh["definition_snapshot"]["_core_objective_binding"]["providerClientId"] = 123
+    elif cut == "args":
+        args["status"] = 3
+    elif cut == "scope":
+        fresh["required_approvals"] = 0
+    def verify():
+        require_unchanged_objective_write_scope(original_definition=original, fresh_run=fresh,
+                                                invoke_action=ACTION, invoke_params=args)
+    if cut == "none":
+        verify()
+    else:
+        with pytest.raises(ToolValidationError):
+            verify()
