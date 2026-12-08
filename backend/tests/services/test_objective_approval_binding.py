@@ -95,3 +95,33 @@ def test_fresh_dispatch_rechecks_the_approved_snapshot(cut):
     else:
         with pytest.raises(ToolValidationError):
             verify()
+
+
+def test_pending_run_insert_contains_exact_compiled_seal_before_follow_up(monkeypatch):
+    from app.routers import workflows
+
+    compiled = compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=DEFINITION)
+    captured = {}
+    stop = RuntimeError("simulated worker loss after pending insert")
+
+    def insert(**payload):
+        captured.update(payload)
+        return {"id": OLD}
+
+    def crash(*_args):
+        raise stop
+
+    monkeypatch.setattr(workflows, "create_execute_run", insert)
+    monkeypatch.setattr(workflows, "_record_workflow_run_usage", crash)
+    caller_input = {"approval_scope": {"forged": True}, "play": {"objective_id": GOAL}}
+    with pytest.raises(RuntimeError) as interrupted:
+        workflows._open_pending_approval_run(
+            client=object(), plan={}, org_id=ORG, environment_name="stage", workflow_id=REV,
+            definition=compiled["definition"], parameters=caller_input, run_hash="hash", actor_id=ACTOR,
+            required_approvals=1, approver_roles=["admin"], approval_floor_applied=False, trigger_type="fixture",
+        )
+    assert interrupted.value is stop
+    assert captured["status"] == "pending_approval"
+    assert captured["definition_snapshot"] == compiled["definition"]
+    assert captured["parameters"]["approval_scope"] == compiled["approval_scope"]
+    assert caller_input["approval_scope"] == {"forged": True}

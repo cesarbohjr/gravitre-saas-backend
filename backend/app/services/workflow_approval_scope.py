@@ -57,6 +57,11 @@ def seal_approval_scope(definition: dict[str, Any] | None) -> dict[str, Any]:
     return definition_write_surface(definition)
 
 
+def pending_approval_parameters(definition: dict[str, Any], parameters: dict[str, Any]) -> dict[str, Any]:
+    """Supply the server seal in the same insert as the pending run."""
+    return {**parameters, APPROVAL_SCOPE_KEY: seal_approval_scope(definition)}
+
+
 def persist_run_approval_scope(client: Any, run_id: str, definition: dict[str, Any] | None) -> None:
     from app.workflows.repository import merge_run_parameters
 

@@ -1888,6 +1888,8 @@ async def _execute_workflow(
             raise HTTPException(status_code=409, detail="Objective Play requires current approval policy")
         parameters["_core_objective_environment"] = objective_environment_id
     if approval_required:
+        from app.services.workflow_approval_scope import pending_approval_parameters
+
         try:
             run = create_execute_run(
                 client=client,
@@ -1895,7 +1897,7 @@ async def _execute_workflow(
                 workflow_id=workflow_id,
                 triggered_by=current_user["user_id"],
                 definition_snapshot=definition,
-                parameters=parameters,
+                parameters=pending_approval_parameters(definition, parameters),
                 run_hash=run_hash,
                 status=RUN_STATUS_PENDING_APPROVAL,
                 approval_status="pending_approval",
@@ -1917,9 +1919,6 @@ async def _execute_workflow(
                 )
             raise
         run_id = str(run["id"])
-        from app.services.workflow_approval_scope import persist_run_approval_scope
-
-        persist_run_approval_scope(client, run_id, definition)
         _record_workflow_run_usage(client, org_id, environment_name, plan)
         if approval_floor_applied:
             write_audit_event(
@@ -2211,6 +2210,8 @@ def _open_pending_approval_run(
     approval record, audit events and the canvas write gate behave the same
     whichever surface started the run.
     """
+    from app.services.workflow_approval_scope import pending_approval_parameters
+
     start = start if start is not None else time.perf_counter()
     try:
         run = create_execute_run(
@@ -2219,7 +2220,7 @@ def _open_pending_approval_run(
             workflow_id=workflow_id,
             triggered_by=actor_id,
             definition_snapshot=definition,
-            parameters=parameters,
+            parameters=pending_approval_parameters(definition, parameters),
             run_hash=run_hash,
             status=RUN_STATUS_PENDING_APPROVAL,
             approval_status="pending_approval",
@@ -2240,9 +2241,6 @@ def _open_pending_approval_run(
             )
         raise
     run_id = str(run["id"])
-    from app.services.workflow_approval_scope import persist_run_approval_scope
-
-    persist_run_approval_scope(client, run_id, definition)
     _record_workflow_run_usage(client, org_id, environment_name, plan)
     if approval_floor_applied:
         write_audit_event(
