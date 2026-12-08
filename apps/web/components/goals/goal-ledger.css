@@ -137,3 +137,21 @@
   .gv-ws .gl-jump a:hover, .gv-ws .gl-jump a:focus-visible { background: var(--gv-card); color: var(--gv-text); }
 }
 .gv-ws .gl-main section[id], .gv-ws .gl-rail[id] { scroll-margin-top: 16px; }
+
+/* One run's trace: proposed, decision, provider confirmation, goal measurement. Text carries the meaning; the dot only echoes it. */
+.gv-ws .gl-entry .gl-trace { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.gv-ws .gl-entry .gl-trace li { display: flex; gap: 8px; align-items: baseline; color: var(--gv-text-2); min-width: 0; }
+.gv-ws .gl-entry .gl-trace li::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--gv-muted); transform: translateY(-1px); }
+.gv-ws .gl-entry .gl-trace li[data-state="done"]::before { background: var(--gv-brand, currentColor); border-color: var(--gv-brand, currentColor); }
+.gv-ws .gl-entry .gl-trace li[data-state="action"]::before { background: var(--gv-text); border-color: var(--gv-text); }
+.gv-ws .gl-entry .gl-trace li[data-state="stopped"]::before { border-color: var(--gv-red); }
+.gv-ws .gl-entry .gl-trace li[data-state="unknown"]::before { border-style: dashed; }
+.gv-ws .gl-entry .gl-trace li[data-state="skipped"] { color: var(--gv-muted); }
+.gv-ws .gl-entry .gl-trace-k { flex: none; min-width: 148px; color: var(--gv-muted); }
+.gv-ws .gl-entry .gl-trace-v { min-width: 0; overflow-wrap: anywhere; }
+.gv-ws .gl-entry .gl-trace code { font-size: 12px; }
+@media (max-width: 599px) {
+  .gv-ws .gl-entry .gl-trace li { flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
+  .gv-ws .gl-entry .gl-trace-k { min-width: 0; }
+}
+.gv-ws .gl-fresh { margin-top: 2px; }

@@ -38,6 +38,10 @@ export type LedgerRun = {
   kind: RunKind
   status: string | null
   pendingApprovalIds: string[]
+  /** Core's decision status for the run (e.g. pending_approval, approved, rejected, not_required). */
+  approvalStatus: string | null
+  /** Listed decisions Core recorded as approved. */
+  approvedCount: number
   approvalsTruncated: boolean
   /** Receipt-attested results, newest first. Empty when Core has none for this run. */
   effects: ObjectiveVerifiedEffect[]
@@ -99,6 +103,8 @@ export function buildLedger(records: ObjectiveLinkedRecords | undefined): Ledger
       kind: runKind(run, effects),
       status: run.status,
       pendingApprovalIds: run.approvals.filter((a) => a.status === "pending").map((a) => a.approvalId),
+      approvalStatus: run.approvalStatus ?? null,
+      approvedCount: run.approvals.filter((a) => a.status === "approved").length,
       approvalsTruncated: Boolean(run.approvalsTruncated),
       effects,
       proofUnknown: run.verifiedOutcomes === null,

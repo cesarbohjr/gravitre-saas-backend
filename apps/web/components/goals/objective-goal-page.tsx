@@ -29,6 +29,7 @@ import {
   type NextAction,
   type RunKind,
 } from "@/lib/goals/outcome-ledger"
+import { lastVerifiedLine, runTrace } from "@/lib/goals/outcome-trace"
 import "@/components/goals/goal-ledger.css"
 
 /** Core measures over a rolling window (PERIOD_RANGE), not a calendar period. */
@@ -235,6 +236,27 @@ function LedgerSection({ runs, available, notes }: { runs: LedgerRun[]; availabl
                       <Link href={href}>{runTitle(run)}</Link>
                     </h3>
                     <p>{runDetail(run)}</p>
+                    <ol className="gl-trace" aria-label="What happened with this run">
+                      {runTrace(run).map((step) => (
+                        <li key={step.key} data-state={step.state}>
+                          <span className="gl-trace-k">{step.label}</span>{" "}
+                          <span className="gl-trace-v">
+                            {step.text}
+                            {step.receiptId ? (
+                              <>
+                                {" · "}receipt <code>{step.receiptId}</code>
+                              </>
+                            ) : null}
+                            {step.at ? (
+                              <>
+                                {" · "}
+                                <time dateTime={step.at}>{whenLabel(step.at)}</time>
+                              </>
+                            ) : null}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
                     {run.kind === "approval" ? (
                       <p>
                         <Link href={run.href}>Open the run</Link>
@@ -340,6 +362,13 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       </p>
                       <p className="gl-measure">
                         {humanizeMetricKey(data.metricKey)}, verified in the source system, {windowLabel}
+                      </p>
+                      <p className="gl-measure gl-fresh">
+                        {primary?.latestVerifiedAt ? (
+                          <time dateTime={primary.latestVerifiedAt}>{lastVerifiedLine(primary.latestVerifiedAt, true)}</time>
+                        ) : (
+                          lastVerifiedLine(null, primary?.status === "verified")
+                        )}
                       </p>
                     </div>
                     <dl className="gl-stats">
