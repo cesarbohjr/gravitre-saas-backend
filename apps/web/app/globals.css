@@ -1726,3 +1726,14 @@ details[open] > .g-disclosure > :first-child::after {
   .mk-voice-ring { opacity: 0; }
 }
 
+
+/*
+ * Toasts sit above the mobile bottom nav (h-14 + safe area, shown below md) instead of under it,
+ * where an error such as a 403 refusal was unreadable. Only while that nav is on screen.
+ */
+@media (max-width: 767.98px) {
+  body:has([data-mobile-bottom-nav]) [data-sonner-toaster][data-y-position="bottom"] {
+    --offset-bottom: calc(3.5rem + 12px + env(safe-area-inset-bottom)) !important;
+    --mobile-offset-bottom: calc(3.5rem + 12px + env(safe-area-inset-bottom)) !important;
+  }
+}
