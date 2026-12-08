@@ -1,0 +1,128 @@
+"""Provider-free trace through the production Voice ownership/turn fences."""
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import chat_turn_cancel_service as stop
+from app.services import voice_barge_in_write as effect
+from app.services.approval_expectation import (
+    approval_mismatch_reason,
+    bind_expected_approval,
+    pending_approval_from_state,
+)
+from app.services.pipecat_voice import voice_connection_recovery as recovery
+from app.services.pipecat_voice.voice_audio_origin import VoicePipelineSession
+from app.services.react_write_gate import WRITE_COMMIT_INTERRUPTED
+from app.services.tool_types import ToolValidationError
+from app.services.turn_cancellation import TurnCancellation, bound_turn_cancellation
+
+
+@pytest.fixture(autouse=True)
+def isolated_connection_registry(monkeypatch):
+    monkeypatch.setattr(recovery, "_redis", lambda _: None)
+    monkeypatch.setattr(stop, "get_redis_client", lambda _: None)
+    recovery.reset_for_tests()
+    stop.reset_local_stops_for_tests()
+    effect.reset_write_effects_for_tests()
+    yield
+    recovery.reset_for_tests()
+    stop.reset_local_stops_for_tests()
+    effect.reset_write_effects_for_tests()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transition", ["correction", "reconnect", "reconnect_before_token_binding"])
+async def test_late_reply_and_uncommitted_approval_cannot_follow_the_new_turn(transition):
+    org, conversation = "org-1", "voice-1"
+    ctx = SimpleNamespace(org_id=org, conversation_id=conversation, settings=None)
+    previous = current = VoicePipelineSession()
+    recovery.claim_conversation(org, conversation, previous)
+    old_reply = previous.begin_reply()
+    previous.bind_audio_context("old-tts-context", old_reply)
+    previous.remember_completed_reply(old_reply, "The Goal already met its SLA.")
+    previous.recovery_settled = True
+    old_turn = TurnCancellation()
+    if transition != "reconnect_before_token_binding":
+        previous.bind_turn_work(old_turn)
+
+    old_worker_ready = asyncio.Event()
+    continue_old_worker = asyncio.Event()
+
+    async def delayed_old_write():
+        with bound_turn_cancellation(old_turn):
+            old_worker_ready.set()
+            await continue_old_worker.wait()
+            with pytest.raises(ToolValidationError) as blocked:
+                await asyncio.to_thread(effect.begin_write_effect, ctx, "gmail.send")
+            assert blocked.value.code == WRITE_COMMIT_INTERRUPTED
+
+    old_worker = asyncio.create_task(delayed_old_write())
+    await old_worker_ready.wait()
+    if transition == "correction":
+        previous.cancel_turn_work("correction")
+        previous.cancel_reply_audio(old_reply)
+    else:
+        current = VoicePipelineSession()
+        assert recovery.claim_conversation(org, conversation, current) == previous.connection_token
+        if transition == "reconnect_before_token_binding":
+            # Replacement can land while the old response-start frame is awaited.
+            previous.bind_turn_work(old_turn)
+
+    # Opening a turn may clear a conversation marker, but not the old token.
+    stop.clear_stop(org, conversation)
+    new_turn = TurnCancellation()
+    current.bind_turn_work(new_turn)
+    new_reply = current.begin_reply()
+    continue_old_worker.set()
+    await old_worker
+    assert [row["status"] for row in effect.write_effects_since(org, conversation, 0)] == [
+        effect.STATUS_BLOCKED,
+    ]
+    late_reply = previous.bind_audio_context("old-tts-context", new_reply)
+    assert late_reply == old_reply
+    assert previous.reply_audio_suppressed(late_reply)
+    assert previous.reserve_reply_recovery(old_reply, previous.connection_token) is None
+    assert not current.reply_audio_suppressed(new_reply)
+
+    # A newly read same-Goal revision is pending, not a verified business result.
+    state = {
+        "goal_id": "goal-14",
+        "pending_task": {
+            "status": "awaiting_confirm",
+            "params": {
+                "approval_action_id": "approval-current",
+                "bound_args_digest": "revision-current",
+                "label": "Resolve the currently selected ticket",
+            },
+        },
+    }
+    with bound_turn_cancellation(new_turn):
+        assert not await asyncio.to_thread(stop.is_stop_requested, org, conversation)
+        recovered = recovery.classify_recovery(state)
+        assert recovered.kind == recovery.PENDING
+        assert not recovered.should_announce
+        current.pending_approval = pending_approval_from_state(state)
+        assert current.pending_approval is not None
+        with bind_expected_approval("approval-stale"):
+            assert approval_mismatch_reason(state["pending_task"]) == "approval_revised"
+        with bind_expected_approval(current.pending_approval.approval_action_id):
+            assert approval_mismatch_reason(state["pending_task"]) is None
+
+
+def test_supersession_does_not_retire_an_already_started_effect():
+    org, conversation = "org-1", "voice-1"
+    ctx = SimpleNamespace(org_id=org, conversation_id=conversation, settings=None)
+    previous, current = VoicePipelineSession(), VoicePipelineSession()
+    recovery.claim_conversation(org, conversation, previous)
+    old_turn = TurnCancellation()
+    previous.bind_turn_work(old_turn)
+    with bound_turn_cancellation(old_turn):
+        committed = effect.begin_write_effect(ctx, "gmail.send")
+        assert committed is not None
+        recovery.claim_conversation(org, conversation, current)
+        assert old_turn.cancelled
+        effect.finish_write_effect(committed, effect.STATUS_COMPLETED)
+    assert [row["status"] for row in effect.write_effects_since(org, conversation, 0)] == [
+        effect.STATUS_COMPLETED,
+    ]

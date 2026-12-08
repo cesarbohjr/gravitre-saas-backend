@@ -84,8 +84,8 @@ class VoicePipelineSession:
     # connection on the same conversation armed.
     connection_token: str = field(default_factory=lambda: uuid.uuid4().hex)
     # Set when a newer connection took over this conversation: this one's
-    # output is obsolete and is not delivered (its work still finishes and is
-    # recorded, and the newer connection recovers the outcome).
+    # output is obsolete and is not delivered. Uncommitted work is fenced;
+    # an already-dispatched effect can still settle for the new owner to read.
     superseded: bool = False
     # False once the client socket disconnected (the work may still be running).
     client_connected: bool = True
@@ -177,6 +177,10 @@ class VoicePipelineSession:
     def bind_turn_work(self, token: Any) -> None:
         """The turn whose work a stop, cancel or correction now cancels."""
         self.turn_cancellation = token
+        # Ownership can move while the response-start frame is awaited, before
+        # the old turn gets a token. Never bind a live token to that connection.
+        if self.superseded:
+            self.cancel_turn_work("connection_superseded")
 
     def cancel_turn_work(self, reason: str) -> bool:
         """Cancel the current turn's work at once (no I/O, safe on the loop).

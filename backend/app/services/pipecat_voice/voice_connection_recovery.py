@@ -7,9 +7,9 @@ Three rules keep that safe:
 
 * Ownership. The newest connection owns the conversation. Claiming it marks
   the older connection in this process ``superseded``: its speech and audio
-  are no longer delivered and its client is told so. Its work still finishes
-  and records its outcome (task_state, write effects), because cutting an
-  approved write off mid-call would leave it neither sent nor safely unsent.
+  are no longer delivered and its client is told so. Its uncommitted turn
+  work is cancelled. This does not cancel a provider call already dispatched
+  or discard records of effects that really occurred.
 * Stop markers carry the connection token (``chat_turn_cancel_service``), so
   the old socket closing cannot clear a "cancel" the new connection armed.
 * Recovery. A turn that reached a write and ended while its connection was
@@ -137,8 +137,13 @@ def claim_conversation(
         if previous is not None and previous.token != token:
             _superseded.setdefault(key, []).append(previous)
             _superseded[key] = _superseded[key][-4:]
-    redis = _redis(settings)
     previous_token = previous.token if previous is not None else None
+    # Fence the old local turn before any Redis round trip. Its provider I/O
+    # may run on a worker thread even while this connection claim is blocked.
+    replaced = previous if previous is not None and previous.token != token else None
+    if replaced is not None:
+        _fence_superseded_turn(replaced)
+    redis = _redis(settings)
     if redis is not None:
         try:
             # One global counter that never expires: a sequence never restarts,
@@ -152,21 +157,27 @@ def claim_conversation(
                 previous_token = _parse_owner(old)[0]
         except Exception as exc:  # noqa: BLE001
             logger.debug("voice_connection_claim_redis_failed error=%s", exc)
-    if previous is not None and previous.token != token:
-        _supersede(previous)
+    if replaced is not None:
+        _notify_superseded(replaced)
     logger.info(
         "voice_connection_claimed conversation_id=%s superseded=%s", cid, bool(previous_token)
     )
     return previous_token
 
 
-def _supersede(holder: _Holder) -> None:
+def _fence_superseded_turn(holder: _Holder) -> None:
     session = holder.session
     if session is not None:
         try:
             session.superseded = True
+            cancel = getattr(session, "cancel_turn_work", None)
+            if callable(cancel):
+                cancel("connection_superseded")
         except Exception:
-            logger.debug("voice_connection_supersede_flag_failed", exc_info=True)
+            logger.debug("voice_connection_supersede_fence_failed", exc_info=True)
+
+
+def _notify_superseded(holder: _Holder) -> None:
     if holder.on_superseded is not None:
         try:
             holder.on_superseded()
