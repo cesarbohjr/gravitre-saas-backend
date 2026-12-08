@@ -1,0 +1,867 @@
+diff --git a/apps/desktop/src/Overlays.tsx b/apps/desktop/src/Overlays.tsx
+index 66685146b..48e8faf2d 100644
+--- a/apps/desktop/src/Overlays.tsx
++++ b/apps/desktop/src/Overlays.tsx
+@@ -271,8 +271,8 @@ export function CommandBar() {
+ }
+ 
+ export function QuickAsk() {
+-  const { api, setOverlay, go, prefs, agents, toast } = useStore()
+-  const agent = identityOf(agents, null, prefs.agentId || null)
++  const { api, setOverlay, go, agentId, agents, toast } = useStore()
++  const agent = identityOf(agents, null, agentId || null)
+   const [draft, setDraft] = useState("")
+   const [turns, setTurns] = useState<{ q: string; a: string; sources: ContextSourcesSummary | null }[]>([])
+   const [status, setStatus] = useState("")
+@@ -306,7 +306,7 @@ export function QuickAsk() {
+     try {
+       if (!conv.current) conv.current = (await api.createConversation(t)).id
+       const res = await api.chat(
+-        { history, message, conversationId: conv.current, agentId: prefs.agentId || null },
++        { history, message, conversationId: conv.current, agentId: agentId || null },
+         { onText: (a) => patch({ a }), onStatus: setStatus },
+         abort.current.signal,
+       )
+diff --git a/apps/desktop/src/__tests__/agent-choice-per-workspace.test.tsx b/apps/desktop/src/__tests__/agent-choice-per-workspace.test.tsx
+new file mode 100644
+index 000000000..536744700
+--- /dev/null
++++ b/apps/desktop/src/__tests__/agent-choice-per-workspace.test.tsx
+@@ -0,0 +1,160 @@
++// @vitest-environment jsdom
++import { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import type { DesktopSession } from "../lib/session"
++import { agentChoiceKey } from "../lib/agent-choice"
++import { loadPrefs } from "../lib/prefs"
++import { StoreProvider, useStore } from "../store"
++import { AgentChip } from "../components/Composer"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++/**
++ * The agent picked for Ask and Voice belongs to one workspace and environment. Driven through the
++ * real store and the real agent picker (AgentChip), with Core answers mocked per x-org-id.
++ */
++const sessionA: DesktopSession = {
++  accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org_a", environment: "production",
++  apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
++}
++const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
++const AGENTS: Record<string, { id: string; name: string }[]> = {
++  org_a: [{ id: "agt_a1", name: "Ava (A)" }, { id: "agt_a2", name: "Ari (A)" }],
++  org_b: [{ id: "agt_b1", name: "Bea (B)" }],
++}
++
++let latest: ReturnType<typeof useStore> | null = null
++function Probe() {
++  latest = useStore()
++  return null
++}
++
++let root: Root
++let host: HTMLDivElement
++let session: DesktopSession
++let hold: Record<string, (() => void) | undefined>
++let held: Set<string>
++let caps: Record<string, string[]>
++
++function render() {
++  root.render(
++    <StoreProvider session={session} onSession={(next) => { if (next) { session = next; render() } }}>
++      <Probe />
++      <AgentChip />
++    </StoreProvider>,
++  )
++}
++
++async function mount(s: DesktopSession = sessionA) {
++  session = s
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++  await act(async () => render())
++}
++
++const picker = () => host.querySelector("#agent-pick") as HTMLSelectElement
++async function pick(value: string) {
++  await act(async () => {
++    picker().value = value
++    picker().dispatchEvent(new Event("change", { bubbles: true }))
++  })
++}
++
++beforeEach(() => {
++  hold = {}
++  held = new Set()
++  caps = { org_a: ["approve_writes"], org_b: [] }
++  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
++    const org = new Headers(init?.headers).get("x-org-id") || ""
++    const key = `${org}:${new URL(url).pathname}`
++    if (held.has(key)) await new Promise<void>((r) => (hold[key] = r))
++    if (url.endsWith("/api/agents")) return json({ agents: AGENTS[org] ?? [] })
++    if (url.endsWith("/api/org/role-permissions")) return json({ my_role: "member", my_capabilities: caps[org] ?? [] })
++    if (url.endsWith("/api/auth/me")) return json({ email: `${org}@example.invalid`, organizations: [] })
++    return json({})
++  }))
++})
++
++afterEach(async () => {
++  await act(async () => root.unmount())
++  host.remove()
++  vi.unstubAllGlobals()
++  localStorage.clear()
++  latest = null
++})
++
++describe("desktop agent choice per workspace", () => {
++  it("keeps each workspace's choice and never carries one into another workspace", async () => {
++    await mount()
++    await vi.waitFor(() => expect(latest!.agents.map((a) => a.id)).toEqual(["agt_a1", "agt_a2"]))
++    await pick("agt_a2")
++    expect(latest!.agentId).toBe("agt_a2")
++    expect(host.textContent).toContain("Ari (A)")
++
++    await act(async () => latest!.switchWorkspace("org_b"))
++    // Immediately after the switch: nothing from A, neither the choice nor A's agents.
++    expect(latest!.agentId).toBe("")
++    expect(latest!.agents.some((a) => a.id.startsWith("agt_a"))).toBe(false)
++    await vi.waitFor(() => expect(latest!.agents.map((a) => a.id)).toEqual(["agt_b1"]))
++    expect(latest!.agentId).toBe("")
++    expect(picker().value).toBe("")
++    await pick("agt_b1")
++    expect(latest!.agentId).toBe("agt_b1")
++
++    await act(async () => latest!.switchWorkspace("org_a"))
++    await vi.waitFor(() => expect(latest!.agents.map((a) => a.id)).toEqual(["agt_a1", "agt_a2"]))
++    expect(latest!.agentId).toBe("agt_a2")
++    expect(localStorage.getItem(agentChoiceKey("org_a", "production"))).toBe("agt_a2")
++    expect(localStorage.getItem(agentChoiceKey("org_b", "production"))).toBe("agt_b1")
++  })
++
++  it("keeps production and staging choices apart in the same workspace", () => {
++    expect(agentChoiceKey("org_a", "production")).not.toBe(agentChoiceKey("org_a", "staging"))
++  })
++
++  it("drops a late agent list, account and role answer from the previous workspace", async () => {
++    held = new Set(["org_a:/api/agents", "org_a:/api/org/role-permissions", "org_a:/api/auth/me"])
++    await mount()
++    await vi.waitFor(() => expect(hold["org_a:/api/agents"]).toBeTypeOf("function"))
++    await act(async () => latest!.switchWorkspace("org_b"))
++    await vi.waitFor(() => expect(latest!.agents.map((a) => a.id)).toEqual(["agt_b1"]))
++    await vi.waitFor(() => expect(latest!.caps).toEqual([]))
++    expect(latest!.canApprove).toBe(false)
++
++    await act(async () => {
++      for (const release of Object.values(hold)) release?.()
++      await new Promise((r) => setTimeout(r, 30))
++    })
++    expect(latest!.agents.map((a) => a.id)).toEqual(["agt_b1"])
++    // A's role answer (approve_writes) must not give B approve controls.
++    expect(latest!.caps).toEqual([])
++    expect(latest!.canApprove).toBe(false)
++    expect(latest!.me?.email ?? "").not.toContain("org_a")
++  })
++
++  it("falls back to the default agent when the stored choice isn't one of this workspace's agents", async () => {
++    localStorage.setItem(agentChoiceKey("org_a", "production"), "agt_deleted")
++    await mount()
++    await vi.waitFor(() => expect(latest!.agents.length).toBe(2))
++    expect(latest!.agentId).toBe("")
++    expect(picker().value).toBe("")
++  })
++
++  it("forgets every workspace's choice at sign-out", async () => {
++    localStorage.setItem(agentChoiceKey("org_b", "staging"), "agt_b1")
++    await mount()
++    await vi.waitFor(() => expect(latest!.agents.length).toBe(2))
++    await pick("agt_a1")
++    await act(async () => latest!.signOut())
++    expect(Object.keys(localStorage).filter((k) => k.startsWith("gravitre.desktop.agent:"))).toEqual([])
++  })
++
++  it("drops the old computer-wide choice instead of assigning it to a workspace", () => {
++    localStorage.setItem("gravitre.desktop.prefs", JSON.stringify({ agentId: "agt_a1", theme: "dark" }))
++    const prefs = loadPrefs() as unknown as Record<string, unknown>
++    expect(prefs.agentId).toBeUndefined()
++    expect(prefs.theme).toBe("dark")
++  })
++})
+diff --git a/apps/desktop/src/components/Composer.tsx b/apps/desktop/src/components/Composer.tsx
+index f4643c515..68746fa63 100644
+--- a/apps/desktop/src/components/Composer.tsx
++++ b/apps/desktop/src/components/Composer.tsx
+@@ -5,8 +5,8 @@ import { AgentAvatar, Icon } from "../ui"
+ 
+ /** The agent chip: who answers. Gravitre (no agent) routes to the right one. */
+ export function AgentChip() {
+-  const { agents, prefs, setPrefs } = useStore()
+-  const id = identityOf(agents, null, prefs.agentId || null)
++  const { agents, agentId, setAgentId } = useStore()
++  const id = identityOf(agents, null, agentId || null)
+   return (
+     <span className="chip" style={{ position: "relative", paddingRight: 8 }}>
+       <AgentAvatar id={id} size={18} />
+@@ -16,8 +16,8 @@ export function AgentChip() {
+       </label>
+       <select
+         id="agent-pick"
+-        value={prefs.agentId}
+-        onChange={(e) => setPrefs({ agentId: e.target.value })}
++        value={agentId}
++        onChange={(e) => setAgentId(e.target.value)}
+         style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }}
+       >
+         <option value="">Gravitre</option>
+diff --git a/apps/desktop/src/lib/agent-choice.ts b/apps/desktop/src/lib/agent-choice.ts
+new file mode 100644
+index 000000000..690040ee4
+--- /dev/null
++++ b/apps/desktop/src/lib/agent-choice.ts
+@@ -0,0 +1,49 @@
++/**
++ * The agent chosen for Ask and Voice, kept per workspace and environment on this computer.
++ * A choice made in one workspace is never used in another: each scope has its own entry, and a
++ * stored id is used only while it is one of that workspace's agents once Core has listed them.
++ */
++const PREFIX = "gravitre.desktop.agent:"
++
++export const agentChoiceKey = (orgId: string, environment: string) => `${PREFIX}${orgId}:${environment || "production"}`
++
++export function readAgentChoice(key: string): string {
++  try {
++    return localStorage.getItem(key) || ""
++  } catch {
++    return ""
++  }
++}
++
++export function saveAgentChoice(key: string, agentId: string) {
++  try {
++    if (agentId) localStorage.setItem(key, agentId)
++    else localStorage.removeItem(key)
++  } catch {
++    /* storage unavailable: the choice lasts for this window only */
++  }
++}
++
++/**
++ * The id to send. Before Core has listed this workspace's agents, the workspace's own stored
++ * choice stands; once listed, a choice that is not among them falls back to the default agent.
++ */
++export function effectiveAgentChoice(stored: string, agents: { id: string }[] | null): string {
++  if (!stored) return ""
++  if (agents === null) return stored
++  return agents.some((a) => a.id === stored) ? stored : ""
++}
++
++/** Forget every workspace's choice. Used at sign-out. */
++export function clearAllAgentChoices() {
++  try {
++    const keys: string[] = []
++    for (let i = 0; i < localStorage.length; i++) {
++      const key = localStorage.key(i)
++      if (key && key.startsWith(PREFIX)) keys.push(key)
++    }
++    for (const key of keys) localStorage.removeItem(key)
++  } catch {
++    /* nothing kept */
++  }
++}
+diff --git a/apps/desktop/src/lib/prefs.ts b/apps/desktop/src/lib/prefs.ts
+index 97757698a..974a5eb25 100644
+--- a/apps/desktop/src/lib/prefs.ts
++++ b/apps/desktop/src/lib/prefs.ts
+@@ -9,7 +9,6 @@ export type Prefs = {
+   notifyFailed: boolean
+   quietHours: boolean
+   micId: string
+-  agentId: string
+   /** Show the tray / menu bar icon. */
+   tray: boolean
+   /** Quiet hours, as hours of the day (0-23); weekends are always quiet. */
+@@ -29,7 +28,6 @@ export const DEFAULT_PREFS: Prefs = {
+   notifyFailed: true,
+   quietHours: false,
+   micId: "",
+-  agentId: "",
+   tray: true,
+   quietFrom: 18,
+   quietTo: 8,
+@@ -39,7 +37,12 @@ export const DEFAULT_PREFS: Prefs = {
+ export function loadPrefs(): Prefs {
+   try {
+     const raw = localStorage.getItem(KEY)
+-    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) } : DEFAULT_PREFS
++    if (!raw) return DEFAULT_PREFS
++    // agentId used to be one value for every workspace on this computer. It is now kept per
++    // workspace (lib/agent-choice); the old value can't be assigned to a workspace, so it is dropped.
++    const { agentId: _legacyAgentId, ...stored } = JSON.parse(raw) as Partial<Prefs> & { agentId?: unknown }
++    void _legacyAgentId
++    return { ...DEFAULT_PREFS, ...stored }
+   } catch {
+     return DEFAULT_PREFS
+   }
+diff --git a/apps/desktop/src/store.tsx b/apps/desktop/src/store.tsx
+index 982622258..b2725578c 100644
+--- a/apps/desktop/src/store.tsx
++++ b/apps/desktop/src/store.tsx
+@@ -4,6 +4,7 @@ import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, typ
+ import { toAssignment, type Assignment } from "./lib/model"
+ import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
+ import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
++import { agentChoiceKey, clearAllAgentChoices, effectiveAgentChoice, readAgentChoice, saveAgentChoice } from "./lib/agent-choice"
+ import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
+ import { clearSession, saveSession, type DesktopSession } from "./lib/session"
+ import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
+@@ -52,6 +53,9 @@ type Store = {
+   activity: Feed<ActivityEvent[]>
+   totals: Feed<{ hoursSaved: number | null; completed: number | null }>
+   agents: Agent[]
++  /** The agent chosen for Ask and Voice in this workspace and environment; "" is the default agent. */
++  agentId: string
++  setAgentId: (agentId: string) => void
+   refresh: (which?: "approvals" | "assignments" | "activity" | "all") => Promise<void>
+   toast: (text: string, tone?: "ok" | "error") => void
+   toasts: Toast[]
+@@ -212,7 +216,8 @@ export function StoreProvider({
+   const [totals, setTotals] = useState<Feed<{ hoursSaved: number | null; completed: number | null }>>(
+     empty({ hoursSaved: null, completed: null }),
+   )
+-  const [agents, setAgents] = useState<Agent[]>([])
++  // Agents as Core listed them for one scope generation; another generation's list is never shown.
++  const [agentsFeed, setAgentsFeed] = useState<{ generation: number; rows: Agent[] } | null>(null)
+ 
+   const generation = scopeGeneration.current
+   useLayoutEffect(() => {
+@@ -353,22 +358,26 @@ export function StoreProvider({
+     setAssignments(empty([]))
+     setActivity(empty([]))
+     setTotals(empty({ hoursSaved: null, completed: null }))
++    // Answers that arrive after a switch or sign-out belong to the previous scope: drop them.
++    const activeScope = scopeCheck()
++    const loadedFor = scopeGeneration.current
+     api
+       .me()
+       .then((m) => {
++        if (!activeScope()) return
+         meRef.current = m
+         setMe(m)
+       })
+-      .catch((err) => !handleError(err) && toast(message(err, "Couldn't load your account"), "error"))
++      .catch((err) => activeScope() && !handleError(err) && toast(message(err, "Couldn't load your account"), "error"))
+     api
+       .agents()
+-      .then(setAgents)
+-      .catch(() => setAgents([]))
++      .then((rows) => activeScope() && setAgentsFeed({ generation: loadedFor, rows }))
++      .catch(() => activeScope() && setAgentsFeed({ generation: loadedFor, rows: [] }))
+     setCaps(null)
+     api
+       .capabilities()
+-      .then((c) => setCaps(c ? c.capabilities : null))
+-      .catch(() => setCaps(null))
++      .then((c) => activeScope() && setCaps(c ? c.capabilities : null))
++      .catch(() => activeScope() && setCaps(null))
+     void refresh("all")
+     const fast = window.setInterval(() => {
+       if (document.visibilityState === "visible" || prefsRef.current.notifyApprovals) {
+@@ -507,6 +516,7 @@ export function StoreProvider({
+     signedOut.current = true
+     scopeGeneration.current++
+     approvalWindow.cancelAll()
++    clearAllAgentChoices()
+     // Nothing from this account stays on the computer for the next person who signs in:
+     // the tray stops showing this workspace's counts, and unconfirmed decisions are forgotten.
+     clearAllUnconfirmed()
+@@ -517,6 +527,17 @@ export function StoreProvider({
+     onSession(null)
+   }, [approvalWindow, onSession])
+ 
++  // Read for the scope as it is now, so a switch never shows or sends the previous workspace's choice.
++  const agentsNow = agentsFeed && agentsFeed.generation === generation ? agentsFeed.rows : null
++  const agentKey = agentChoiceKey(sessionRef.current.orgId, sessionRef.current.environment)
++  const [, setAgentChoiceVersion] = useState(0)
++  const agentId = effectiveAgentChoice(readAgentChoice(agentKey), agentsNow)
++  const setAgentId = useCallback((id: string) => {
++    if (signedOut.current) return
++    saveAgentChoice(agentChoiceKey(sessionRef.current.orgId, sessionRef.current.environment), id)
++    setAgentChoiceVersion((v) => v + 1)
++  }, [])
++
+   const value: Store = {
+     api,
+     session,
+@@ -534,7 +555,9 @@ export function StoreProvider({
+     assignments,
+     activity,
+     totals,
+-    agents,
++    agents: agentsNow ?? [],
++    agentId,
++    setAgentId,
+     refresh,
+     toast,
+     toasts,
+diff --git a/apps/desktop/src/views/Ask.tsx b/apps/desktop/src/views/Ask.tsx
+index dc49e7e32..5b80b438b 100644
+--- a/apps/desktop/src/views/Ask.tsx
++++ b/apps/desktop/src/views/Ask.tsx
+@@ -43,9 +43,9 @@ function startedLine(c: Conversation | undefined): string {
+ }
+ 
+ export function Ask() {
+-  const { api, nav, go, agents, prefs, toast, web, refresh, approvals } = useStore()
++  const { api, nav, go, agents, agentId: chosenAgentId, toast, web, refresh, approvals } = useStore()
+   const agent = useAgentName()
+-  const agentId = identityOf(agents, agent, prefs.agentId || null)
++  const agentId = identityOf(agents, agent, chosenAgentId || null)
+   const [convs, setConvs] = useState<Conversation[]>([])
+   const [convsError, setConvsError] = useState<string | null>(null)
+   const [q, setQ] = useState("")
+@@ -151,7 +151,7 @@ export function Ask() {
+           setConvs((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)])
+         }
+         const result = await api.chat(
+-          { history, message, conversationId: id, agentId: prefs.agentId || null },
++          { history, message, conversationId: id, agentId: chosenAgentId || null },
+           {
+             onText: (sofar) => patch({ text: sofar, thinking: false }),
+             onStatus: (status) => patch({ status }),
+@@ -172,7 +172,7 @@ export function Ask() {
+         setBusy(false)
+       }
+     },
+-    [api, attachments, busy, convId, loadConvs, msgs, prefs.agentId, refresh],
++    [api, attachments, busy, convId, loadConvs, msgs, chosenAgentId, refresh],
+   )
+ 
+   // Asked from Home, the command bar or Quick Ask: start a new conversation with it.
+diff --git a/apps/desktop/src/views/Voice.tsx b/apps/desktop/src/views/Voice.tsx
+index 958ddc0f8..db2735210 100644
+--- a/apps/desktop/src/views/Voice.tsx
++++ b/apps/desktop/src/views/Voice.tsx
+@@ -30,14 +30,14 @@ function orbClass(state: VoiceState, muted: boolean): string {
+ }
+ 
+ export function useAgentName(): string {
+-  const { agents, prefs } = useStore()
+-  return agents.find((a) => a.id === prefs.agentId)?.name || "Gravitre"
++  const { agents, agentId } = useStore()
++  return agents.find((a) => a.id === agentId)?.name || "Gravitre"
+ }
+ 
+ function AgentPill() {
+-  const { agents, prefs } = useStore()
++  const { agents, agentId } = useStore()
+   const name = useAgentName()
+-  const id = identityOf(agents, name, prefs.agentId || null)
++  const id = identityOf(agents, name, agentId || null)
+   return (
+     <span className="chip" style={{ height: 30, padding: "0 10px 0 6px" }}>
+       <AgentAvatar id={id} size={18} />
+@@ -85,9 +85,9 @@ export function VoiceStage({
+   onClose: () => void
+   lastLine: string
+ }) {
+-  const { prefs } = useStore()
++  const { agentId } = useStore()
+   const agent = useAgentName()
+-  const v = useVoice({ conversationId, agentId: prefs.agentId || null, onConversation, onTurn })
++  const v = useVoice({ conversationId, agentId: agentId || null, onConversation, onTurn })
+   const last = v.turns.length ? v.turns[v.turns.length - 1].text : lastLine
+   const close = () => {
+     v.end()
+@@ -126,11 +126,11 @@ export function VoiceStage({
+ }
+ 
+ export function Voice() {
+-  const { nav, prefs, go } = useStore()
++  const { nav, agentId, go } = useStore()
+   const agent = useAgentName()
+   const [conversationId, setConversationId] = useState<string | null>(null)
+   const [transcript, setTranscript] = useState(true)
+-  const v = useVoice({ conversationId, agentId: prefs.agentId || null, onConversation: setConversationId })
++  const v = useVoice({ conversationId, agentId: agentId || null, onConversation: setConversationId })
+ 
+   // Opened by the push-to-talk shortcut: start listening straight away.
+   useEffect(() => {
+diff --git a/apps/web/__tests__/gravitre/m1-consumer-view.test.ts b/apps/web/__tests__/gravitre/m1-consumer-view.test.ts
+new file mode 100644
+index 000000000..6026b9ffa
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/m1-consumer-view.test.ts
+@@ -0,0 +1,132 @@
++import { readFileSync } from "node:fs"
++
++import { describe, expect, it } from "vitest"
++
++import { buildM1View, m1FixtureViolations, type M1Fixture, type M1Stage } from "@/lib/m1-consumer-view"
++
++/**
++ * MOCK evidence. This fixture is Front-made, shaped like Core's CR-3 progress response, the execute
++ * answer and task_state.lifecycle_envelope. It is not execution-produced and proves nothing about
++ * Core. The joined block at the end runs the same rules on Algo's fixture when M1_JOINED_FIXTURE
++ * points at it, and is skipped otherwise.
++ */
++const RUN = "run_m1"
++const GOAL = "goal_sla"
++const OTHER = "goal_other"
++const scope = { orgId: "org_a", environment: "production" }
++
++const run = (over: Record<string, unknown> = {}) => ({
++  runId: RUN,
++  playRunId: "play_run_m1",
++  status: "completed",
++  approvalStatus: "approved",
++  approvals: [{ approvalId: "apr_m1", status: "approved" as const }],
++  approvalsTruncated: false,
++  verifiedOutcomes: [] as { outcomeId: string; receiptId: string; verifiedAt: string; result: "success" | "failure" }[] | null,
++  ...over,
++})
++const progress = (runs: unknown[], total: number | undefined, status: "available" | "partial" | "unavailable" = "available") => ({
++  attributedToObjective: total === undefined ? {} : { sla_met: total },
++  attributionStatus: status,
++  linkedRecords: { status: "available" as const, runs: runs as never, truncated: false },
++})
++const otherGoal = progress([], 7)
++const envelope = (customer_stage: string, execution_verified = false) => ({ lifecycle_envelope: { customer_stage, execution_verified } })
++const receipt = { outcomeId: "out_m1", receiptId: "rcpt_m1", verifiedAt: "2026-12-08T10:00:00Z", result: "success" as const }
++
++const beforeApproval: M1Stage = {
++  label: "before approval",
++  scope, runId: RUN, originatingGoalId: GOAL, metricKey: "sla_met",
++  goals: { [GOAL]: progress([run({ status: "pending_approval", approvalStatus: "pending_approval", approvals: [{ approvalId: "apr_m1", status: "pending" }] })], 4), [OTHER]: otherGoal },
++  pendingTask: { type: "update_ticket", status: "awaiting_confirm" } as never,
++  taskState: envelope("needs_approval"),
++}
++const afterWrite: M1Stage = {
++  label: "after write verification, before SLA measurement",
++  scope, runId: RUN, originatingGoalId: GOAL, metricKey: "sla_met",
++  goals: { [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 4), [OTHER]: otherGoal },
++  executeResponse: { success: true, message: "Ticket updated.", execution_result: { success: true, body: "Ticket updated." } },
++  taskState: envelope("verified", true),
++}
++const afterCredit: M1Stage = {
++  ...afterWrite,
++  label: "after independent SLA credit",
++  goals: { [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 5), [OTHER]: otherGoal },
++}
++const withheld: M1Stage = {
++  ...afterWrite,
++  label: "measurement withheld",
++  goals: { [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 4, "partial"), [OTHER]: otherGoal },
++}
++const mock: M1Fixture = { provenance: "mock", source: "front-made", stages: [beforeApproval, afterWrite, afterCredit] }
++
++describe("M1 consumer view on a MOCK fixture", () => {
++  it("before approval: Approve is offered, nothing is complete, the run waits in its own Goal", () => {
++    const v = buildM1View(beforeApproval)
++    expect(v.approveOffered).toBe(true)
++    expect(v.assistantLabel).toBe("Needs approval")
++    expect(v.announcesCompletion).toBe(false)
++    expect(v.goalsWithRun).toEqual([GOAL])
++    expect(v.goals.find((g) => g.goalId === GOAL)!.runRows).toEqual([{ kind: "approval", label: "Waiting on your approval" }])
++  })
++
++  it("after write verification but before SLA measurement: the write is complete, the Goal total hasn't moved", () => {
++    const v = buildM1View(afterWrite)
++    expect(v.approveOffered).toBe(false)
++    expect(v.assistantLabel).toBe("Complete")
++    expect(v.announcesCompletion).toBe(true)
++    expect(v.goals.find((g) => g.goalId === GOAL)!.runRows[0].label).toBe("Verified success")
++    expect(v.goals.find((g) => g.goalId === GOAL)!.total).toEqual({ state: "measured", value: 4 })
++  })
++
++  it("after independent SLA credit: the originating Goal's total moves once, no other Goal changes", () => {
++    expect(buildM1View(afterCredit).goals.find((g) => g.goalId === GOAL)!.total).toEqual({ state: "measured", value: 5 })
++    expect(buildM1View(afterCredit).goals.find((g) => g.goalId === OTHER)!.total).toEqual({ state: "measured", value: 7 })
++    expect(m1FixtureViolations(mock)).toEqual([])
++  })
++
++  it("when measurement is withheld: the total is marked incomplete, never a new value or zero", () => {
++    const v = buildM1View(withheld)
++    expect(v.goals.find((g) => g.goalId === GOAL)!.total).toEqual({ state: "partial", value: 4 })
++    expect(m1FixtureViolations({ ...mock, stages: [beforeApproval, afterWrite, withheld] })).toEqual([])
++  })
++
++  it("an accepted but unverified write is not announced and not called Complete", () => {
++    const v = buildM1View({ ...afterWrite, taskState: envelope("accepted") })
++    expect(v.announcesCompletion).toBe(false)
++    expect(v.assistantLabel).toBe("Outcome unconfirmed")
++  })
++})
++
++describe("M1 rules catch a wrong result (MOCK negative cases)", () => {
++  it("a result credited to another Goal", () => {
++    const leaked = { ...afterCredit, goals: { ...afterCredit.goals, [OTHER]: progress([], 8) } }
++    expect(m1FixtureViolations({ ...mock, stages: [beforeApproval, afterWrite, leaked] }).join("\n")).toMatch(/not the originating Goal/)
++  })
++  it("the run listed in a second Goal", () => {
++    const listed = { ...afterWrite, goals: { ...afterWrite.goals, [OTHER]: progress([run({ verifiedOutcomes: [receipt] })], 7) } }
++    expect(m1FixtureViolations({ ...mock, stages: [listed] }).join("\n")).toMatch(/outside its originating Goal/)
++  })
++  it("the run listed twice in its Goal is shown once", () => {
++    const twice = { ...afterWrite, goals: { ...afterWrite.goals, [GOAL]: progress([run({ verifiedOutcomes: [receipt] }), run({ verifiedOutcomes: [receipt] })], 4) } }
++    expect(buildM1View(twice).goals.find((g) => g.goalId === GOAL)!.runRows).toHaveLength(1)
++  })
++  it("credit before the run is verified", () => {
++    const early = { ...afterCredit, goals: { ...afterCredit.goals, [GOAL]: progress([run()], 5) } }
++    expect(m1FixtureViolations({ ...mock, stages: [beforeApproval, early] }).join("\n")).toMatch(/before the run was verified/)
++  })
++  it("credit counted twice for one run", () => {
++    const again = { ...afterCredit, label: "second credit", goals: { ...afterCredit.goals, [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 6) } }
++    expect(m1FixtureViolations({ ...mock, stages: [afterWrite, afterCredit, again] }).join("\n")).toMatch(/credited 2 times/)
++  })
++})
++
++const joinedPath = process.env.M1_JOINED_FIXTURE
++describe.skipIf(!joinedPath)("M1 consumer view on Algo's JOINED execution-produced fixture", () => {
++  it("holds every M1 rule on the same run's Core answers", () => {
++    const fixture = JSON.parse(readFileSync(joinedPath!, "utf8")) as M1Fixture
++    expect(fixture.provenance).toBe("joined")
++    expect(new Set(fixture.stages.map((s) => s.runId)).size).toBe(1)
++    expect(m1FixtureViolations(fixture)).toEqual([])
++  })
++})
+diff --git a/apps/web/lib/m1-consumer-view.ts b/apps/web/lib/m1-consumer-view.ts
+new file mode 100644
+index 000000000..f36903e6c
+--- /dev/null
++++ b/apps/web/lib/m1-consumer-view.ts
+@@ -0,0 +1,138 @@
++/**
++ * M1 consumer view: what Goals, the approval UI and the assistant (text and Voice share it) show
++ * for one run, built only from Core's own answers and the same functions the screens use.
++ *
++ * A fixture stage holds, for one workspace and environment:
++ * - `goals`: Core's progress response for each Goal in scope (`GET .../progress`), keyed by Goal id;
++ * - `executeResponse`: Core's answer to Approve (`POST /api/assistant/conversation/{id}/execute`),
++ *   when the stage is after approval;
++ * - `taskState`: Core's conversation `task_state`, including `lifecycle_envelope`.
++ *
++ * Nothing here adds information Core didn't publish: no per-run measurement, no deciding user,
++ * no revoked state. A run's measured value exists only as Core's per-Goal total.
++ */
++import { attributedValue, buildLedger, RUN_LABEL, type AttributedValue, type RunKind } from "@/lib/goals/outcome-ledger"
++import { describeApproveAnswer, type ApproveAnswer } from "@/lib/assistant-approve-outcome"
++import { deriveAiRuntimeState, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
++import { deriveGravitreHelperPresence, GRAVITRE_HELPER_PRESENCE_COPY } from "@/lib/gravitre-ai-presence"
++import type { ObjectiveProgress } from "@/lib/api"
++import type { ChatExecutionResult, ChatPendingTask } from "@/components/gravitre/assistant/chat-execution-panel"
++
++export type M1Stage = {
++  label: string
++  scope: { orgId: string; environment: string }
++  runId: string
++  originatingGoalId: string
++  metricKey: string
++  goals: Record<string, Pick<ObjectiveProgress, "attributedToObjective" | "attributionStatus" | "linkedRecords">>
++  executeResponse?: ApproveAnswer | null
++  taskState?: Record<string, unknown> | null
++  pendingTask?: ChatPendingTask | null
++}
++
++export type M1Fixture = {
++  /** "mock" for Front-made fixtures; "joined" only for Algo's execution-produced fixture. */
++  provenance: "mock" | "joined"
++  source: string
++  stages: M1Stage[]
++}
++
++export type GoalView = {
++  goalId: string
++  runRows: { kind: RunKind; label: string }[]
++  total: AttributedValue
++}
++
++export type M1View = {
++  goals: GoalView[]
++  /** Goals listing the run. */
++  goalsWithRun: string[]
++  approveOffered: boolean
++  runtime: AiRuntimeState
++  /** The badge text the assistant (and Voice, which shares it) shows. */
++  assistantLabel: string
++  /** Success toast and "Task completed" notification: only for a Core-confirmed result. */
++  announcesCompletion: boolean
++}
++
++export function buildM1View(stage: M1Stage): M1View {
++  const goals: GoalView[] = Object.entries(stage.goals).map(([goalId, progress]) => {
++    const rows = buildLedger(progress.linkedRecords).filter((r) => r.runId === stage.runId)
++    return {
++      goalId,
++      runRows: rows.map((r) => ({ kind: r.kind, label: RUN_LABEL[r.kind] })),
++      total: attributedValue(progress, stage.metricKey),
++    }
++  })
++  const envelope = stage.taskState?.lifecycle_envelope as Record<string, unknown> | undefined
++  const executionResult: ChatExecutionResult | null = stage.executeResponse?.execution_result
++    ? { ...(stage.executeResponse.execution_result as ChatExecutionResult), lifecycle_envelope: envelope ?? null }
++    : envelope
++      ? { lifecycle_envelope: envelope }
++      : null
++  const pendingTask = stage.executeResponse ? null : stage.pendingTask ?? null
++  const presence = deriveGravitreHelperPresence({
++    conversation: null,
++    approval: { pendingTask, executionResult, confirmExecuting: false } as never,
++    voice: null,
++  })
++  const runtime = pendingTask
++    ? "needs_approval"
++    : deriveAiRuntimeState({ status: "ready", executionResult })
++  const answer = stage.executeResponse
++    ? describeApproveAnswer({ ...stage.executeResponse, task_state: stage.taskState ?? stage.executeResponse.task_state })
++    : null
++  return {
++    goals,
++    goalsWithRun: goals.filter((g) => g.runRows.length > 0).map((g) => g.goalId),
++    approveOffered: Boolean(pendingTask),
++    runtime,
++    assistantLabel: GRAVITRE_HELPER_PRESENCE_COPY[presence].label,
++    announcesCompletion: answer?.confirmedComplete === true,
++  }
++}
++
++/** The M1 rules that hold at every stage. Returns the broken ones (empty when all hold). */
++export function m1Violations(stage: M1Stage, view: M1View = buildM1View(stage)): string[] {
++  const out: string[] = []
++  if (view.goalsWithRun.some((g) => g !== stage.originatingGoalId))
++    out.push(`run ${stage.runId} is listed outside its originating Goal: ${view.goalsWithRun.join(", ")}`)
++  for (const goal of view.goals) {
++    if (goal.runRows.length > 1) out.push(`run ${stage.runId} appears ${goal.runRows.length} times in ${goal.goalId}`)
++  }
++  return out
++}
++
++const totalKey = (v: AttributedValue) => (v.state === "unknown" ? "unknown" : `${v.state}:${v.value}`)
++
++/**
++ * Rules across the stages of one run: the result is credited once, only to the originating Goal,
++ * only after the run is verified, and nothing else moves.
++ */
++export function m1FixtureViolations(fixture: M1Fixture): string[] {
++  const out: string[] = []
++  const views = fixture.stages.map((stage) => ({ stage, view: buildM1View(stage) }))
++  for (const { stage, view } of views) for (const v of m1Violations(stage, view)) out.push(`${stage.label}: ${v}`)
++  const ids = new Set(fixture.stages.flatMap((s) => Object.keys(s.goals)))
++  for (const goalId of ids) {
++    const totals = views.map(({ stage, view }) => ({
++      stage,
++      total: view.goals.find((g) => g.goalId === goalId)?.total,
++      verified: view.goals.find((g) => g.goalId === goalId)?.runRows.some((r) => r.kind === "verified") ?? false,
++    }))
++    let changes = 0
++    for (let i = 1; i < totals.length; i++) {
++      const before = totals[i - 1].total
++      const after = totals[i].total
++      if (!before || !after || totalKey(before) === totalKey(after)) continue
++      // Withholding a measurement isn't a credit: moving to unknown or partial is reported, not counted.
++      if (after.state !== "measured") continue
++      changes++
++      const stage = totals[i].stage
++      if (goalId !== stage.originatingGoalId) out.push(`${stage.label}: total moved in ${goalId}, which is not the originating Goal`)
++      else if (!totals[i].verified) out.push(`${stage.label}: ${goalId} total moved before the run was verified`)
++    }
++    if (changes > 1) out.push(`${goalId}: total was credited ${changes} times for one run`)
++  }
++  return out
++}
+diff --git a/e2e/front-journey/governed-outcome-journey.spec.ts b/e2e/front-journey/governed-outcome-journey.spec.ts
+index a19ed7889..32912be81 100644
+--- a/e2e/front-journey/governed-outcome-journey.spec.ts
++++ b/e2e/front-journey/governed-outcome-journey.spec.ts
+@@ -38,6 +38,12 @@ async function open(page: Page, path: string, overrides: Overrides) {
+   page.on("close", () => {
+     if (external.size) test.info().annotations.push({ type: "external-host-blocked", description: [...external].join(", ") })
+   })
++  // Vercel's analytics scripts are served by Vercel's edge, not by `next start`: answer them with
++  // an empty script locally and record it, instead of reading their 404s as page errors.
++  await page.route("**/_vercel/**", (route) => {
++    test.info().annotations.push({ type: "vercel-edge-stubbed", description: new URL(route.request().url()).pathname })
++    return route.fulfill({ status: 200, contentType: "text/javascript", body: "" })
++  })
+   await installOverrides(page, overrides)
+   await page.goto(path)
+ }
+diff --git a/e2e/front-journey/responsive-cases.spec.ts b/e2e/front-journey/responsive-cases.spec.ts
+new file mode 100644
+index 000000000..d558faba3
+--- /dev/null
++++ b/e2e/front-journey/responsive-cases.spec.ts
+@@ -0,0 +1,73 @@
++import { expect, test } from "@playwright/test"
++
++/**
++ * Exact local responsive cases (LOCAL FIXTURES, no backend). The customer-facing outcome pages at
++ * fixed widths: the page renders its heading, nothing scrolls sideways, and no script error or
++ * request to another host happens. Runs once, in the desktop project, at the widths below.
++ * Responsive web is not native mobile: FRONT-007 stays postlaunch.
++ */
++const WIDTHS = [
++  { name: "phone-375", width: 375, height: 812 },
++  { name: "tablet-768", width: 768, height: 1024 },
++  { name: "small-laptop-1024", width: 1024, height: 768 },
++  { name: "laptop-1280", width: 1280, height: 800 },
++  { name: "desktop-1440", width: 1440, height: 900 },
++] as const
++
++const PAGES = ["goals", "goal-detail", "approvals", "plays", "play-detail/pipeline_recovery", "run-detail", "ai", "outcome-states"] as const
++
++test.describe("Responsive cases on fixture pages", () => {
++  test.beforeEach(({}, info) => {
++    test.skip(info.project.name !== "desktop-chromium", "viewport set per case; runs once")
++  })
++
++  // The dev server compiles a route on its first request, and that first client render can log
++  // development-only warnings. Compile every page once before any case is measured, so each case
++  // sees the page as it serves it, not the compiler's first pass.
++  test.beforeAll(async ({ browser }, info) => {
++    if (info.project.name !== "desktop-chromium") return
++    test.setTimeout(240_000)
++    const p = await browser.newPage()
++    for (const page of PAGES) {
++      await p.goto(`/e2e/shots/${page}`)
++      await p.waitForLoadState("networkidle")
++    }
++    await p.close()
++  })
++
++  for (const size of WIDTHS) {
++    for (const page of PAGES) {
++      test(`${page} at ${size.name}`, async ({ page: p }) => {
++        const errors: string[] = []
++        const external = new Set<string>()
++        p.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
++        p.on("console", (m) => {
++          if (m.type() === "error") errors.push(m.text())
++        })
++        await p.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => {
++          external.add(new URL(route.request().url()).host)
++          return route.abort("blockedbyclient")
++        })
++        // Vercel's analytics scripts are served by Vercel's edge, not by `next start`. Locally they
++        // 404 and log errors that say nothing about the page, so answer them with an empty script
++        // and record that it happened.
++        await p.route("**/_vercel/**", (route) => {
++          test.info().annotations.push({ type: "vercel-edge-stubbed", description: new URL(route.request().url()).pathname })
++          return route.fulfill({ status: 200, contentType: "text/javascript", body: "" })
++        })
++        await p.setViewportSize({ width: size.width, height: size.height })
++        const res = await p.goto(`/e2e/shots/${page}`)
++        expect(res?.status()).toBe(200)
++        await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
++        await p.waitForLoadState("networkidle")
++        const { scrollWidth, innerWidth } = await p.evaluate(() => ({
++          scrollWidth: document.documentElement.scrollWidth,
++          innerWidth: window.innerWidth,
++        }))
++        expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
++        expect([...external], "no request leaves localhost").toEqual([])
++        expect(errors, "no script errors").toEqual([])
++      })
++    }
++  }
++})

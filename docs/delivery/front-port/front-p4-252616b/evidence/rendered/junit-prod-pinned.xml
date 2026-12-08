@@ -1,0 +1,814 @@
+<testsuites id="" name="" tests="106" failures="0" skipped="43" errors="0" time="122.06206999999999">
+<testsuite name="governed-outcome-journey.spec.ts" timestamp="2026-12-08T09:23:18.979Z" hostname="desktop-chromium" tests="8" failures="0" skipped="1" time="9.112" errors="0">
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement" classname="governed-outcome-journey.spec.ts" time="0.832">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown" classname="governed-outcome-journey.spec.ts" time="0.804">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound" classname="governed-outcome-journey.spec.ts" time="0.771">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › a member can read recommendations but gets no dismiss control" classname="governed-outcome-journey.spec.ts" time="1.533">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry" classname="governed-outcome-journey.spec.ts" time="2.28">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial" classname="governed-outcome-journey.spec.ts" time="0.885">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry" classname="governed-outcome-journey.spec.ts" time="1.927">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav" classname="governed-outcome-journey.spec.ts">
+<properties>
+<property name="skip" value="mobile bottom nav only">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+<testsuite name="responsive-cases.spec.ts" timestamp="2026-12-08T09:23:18.979Z" hostname="desktop-chromium" tests="40" failures="0" skipped="0" time="57.605" errors="0">
+<testcase name="Responsive cases on fixture pages › goals at phone-375" classname="responsive-cases.spec.ts" time="1.447">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at phone-375" classname="responsive-cases.spec.ts" time="1.208">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at phone-375" classname="responsive-cases.spec.ts" time="1.423">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at phone-375" classname="responsive-cases.spec.ts" time="1.485">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375" classname="responsive-cases.spec.ts" time="1.222">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at phone-375" classname="responsive-cases.spec.ts" time="1.422">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at phone-375" classname="responsive-cases.spec.ts" time="1.603">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at phone-375" classname="responsive-cases.spec.ts" time="0.951">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goals at tablet-768" classname="responsive-cases.spec.ts" time="1.526">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at tablet-768" classname="responsive-cases.spec.ts" time="1.451">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at tablet-768" classname="responsive-cases.spec.ts" time="1.405">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at tablet-768" classname="responsive-cases.spec.ts" time="1.759">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768" classname="responsive-cases.spec.ts" time="1.302">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at tablet-768" classname="responsive-cases.spec.ts" time="1.366">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at tablet-768" classname="responsive-cases.spec.ts" time="1.643">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at tablet-768" classname="responsive-cases.spec.ts" time="0.988">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goals at small-laptop-1024" classname="responsive-cases.spec.ts" time="1.652">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at small-laptop-1024" classname="responsive-cases.spec.ts" time="1.306">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at small-laptop-1024" classname="responsive-cases.spec.ts" time="1.481">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at small-laptop-1024" classname="responsive-cases.spec.ts" time="1.635">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024" classname="responsive-cases.spec.ts" time="1.333">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at small-laptop-1024" classname="responsive-cases.spec.ts" time="1.322">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at small-laptop-1024" classname="responsive-cases.spec.ts" time="1.592">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at small-laptop-1024" classname="responsive-cases.spec.ts" time="0.928">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goals at laptop-1280" classname="responsive-cases.spec.ts" time="1.568">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at laptop-1280" classname="responsive-cases.spec.ts" time="1.342">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at laptop-1280" classname="responsive-cases.spec.ts" time="1.56">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at laptop-1280" classname="responsive-cases.spec.ts" time="1.77">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280" classname="responsive-cases.spec.ts" time="1.527">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at laptop-1280" classname="responsive-cases.spec.ts" time="1.409">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at laptop-1280" classname="responsive-cases.spec.ts" time="1.778">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at laptop-1280" classname="responsive-cases.spec.ts" time="0.987">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goals at desktop-1440" classname="responsive-cases.spec.ts" time="1.817">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at desktop-1440" classname="responsive-cases.spec.ts" time="1.36">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at desktop-1440" classname="responsive-cases.spec.ts" time="1.646">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at desktop-1440" classname="responsive-cases.spec.ts" time="1.783">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440" classname="responsive-cases.spec.ts" time="1.397">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at desktop-1440" classname="responsive-cases.spec.ts" time="1.515">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at desktop-1440" classname="responsive-cases.spec.ts" time="1.632">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at desktop-1440" classname="responsive-cases.spec.ts" time="1.064">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+</testsuite>
+<testsuite name="workspace-switch-authority.spec.ts" timestamp="2026-12-08T09:23:18.979Z" hostname="desktop-chromium" tests="5" failures="0" skipped="0" time="15.342" errors="0">
+<testcase name="Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one" classname="workspace-switch-authority.spec.ts" time="4.876">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace" classname="workspace-switch-authority.spec.ts" time="2.762">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here" classname="workspace-switch-authority.spec.ts" time="2.596">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight" classname="workspace-switch-authority.spec.ts" time="3.61">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice" classname="workspace-switch-authority.spec.ts" time="1.498">
+</testcase>
+</testsuite>
+<testsuite name="governed-outcome-journey.spec.ts" timestamp="2026-12-08T09:23:18.979Z" hostname="mobile-chromium" tests="8" failures="0" skipped="0" time="19.786" errors="0">
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement" classname="governed-outcome-journey.spec.ts" time="1.087">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown" classname="governed-outcome-journey.spec.ts" time="0.982">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound" classname="governed-outcome-journey.spec.ts" time="0.947">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › a member can read recommendations but gets no dismiss control" classname="governed-outcome-journey.spec.ts" time="2.439">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry" classname="governed-outcome-journey.spec.ts" time="2.488">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial" classname="governed-outcome-journey.spec.ts" time="0.947">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry" classname="governed-outcome-journey.spec.ts" time="2.096">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav" classname="governed-outcome-journey.spec.ts" time="8.8">
+<properties>
+<property name="vercel-edge-stubbed" value="/_vercel/insights/script.js">
+</property>
+<property name="vercel-edge-stubbed" value="/_vercel/speed-insights/script.js">
+</property>
+</properties>
+</testcase>
+</testsuite>
+<testsuite name="responsive-cases.spec.ts" timestamp="2026-12-08T09:23:18.979Z" hostname="mobile-chromium" tests="40" failures="0" skipped="40" time="0.002" errors="0">
+<testcase name="Responsive cases on fixture pages › goals at phone-375" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at phone-375" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at phone-375" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at phone-375" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at phone-375" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at phone-375" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at phone-375" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goals at tablet-768" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at tablet-768" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at tablet-768" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at tablet-768" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at tablet-768" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at tablet-768" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at tablet-768" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goals at small-laptop-1024" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at small-laptop-1024" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at small-laptop-1024" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at small-laptop-1024" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at small-laptop-1024" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at small-laptop-1024" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at small-laptop-1024" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goals at laptop-1280" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at laptop-1280" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at laptop-1280" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at laptop-1280" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at laptop-1280" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at laptop-1280" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at laptop-1280" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goals at desktop-1440" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › goal-detail at desktop-1440" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › approvals at desktop-1440" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › plays at desktop-1440" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › run-detail at desktop-1440" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › ai at desktop-1440" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Responsive cases on fixture pages › outcome-states at desktop-1440" classname="responsive-cases.spec.ts">
+<properties>
+<property name="skip" value="viewport set per case; runs once">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+<testsuite name="workspace-switch-authority.spec.ts" timestamp="2026-12-08T09:23:18.979Z" hostname="mobile-chromium" tests="5" failures="0" skipped="2" time="10.144" errors="0">
+<testcase name="Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one" classname="workspace-switch-authority.spec.ts" time="4.793">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace" classname="workspace-switch-authority.spec.ts" time="2.713">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here" classname="workspace-switch-authority.spec.ts" time="2.372">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight" classname="workspace-switch-authority.spec.ts">
+<properties>
+<property name="skip" value="the environment control is in the desktop top bar">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice" classname="workspace-switch-authority.spec.ts">
+<properties>
+<property name="skip" value="the environment control is in the desktop top bar">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+</testsuites>

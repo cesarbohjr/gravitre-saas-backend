@@ -1,0 +1,8 @@
+Pinned browser runner qualification (local)
+Lockfile: @playwright/test 1.61.1, playwright-core 1.61.1 (pnpm-lock.yaml)
+Expected browser (playwright-core browsers.json): chromium rev 1228 = Chrome for Testing 149.0.7827.55; headless shell rev 1228
+Installed into a separate PLAYWRIGHT_BROWSERS_PATH: Google Chrome for Testing 149.0.7827.55 ; Google Chrome for Testing 149.0.7827.55; ffmpeg rev 1011
+Previous local runs used the preinstalled Chrome for Testing 158.0.8127.88 via executablePath: NOT the pinned browser.
+Download host cdn.playwright.dev was blocked by the session network policy; allowed by a new personal environment (approved in-session).
+Runner: Ubuntu 24.04.5 LTS, Node v22.23.5, 4 cores, 15 GB
+sha256 chrome binary: 2d18db9d8608b052b6a552ee00ec1e830f93692e928b65ecc67d693bd33fe801

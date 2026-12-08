@@ -1,0 +1,314 @@
+From 621552e7ce5b5edd4eb9175b9611e6499d7e105d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 08:51:40 +0000
+Subject: [PATCH 2/4] Front: check what Goals, Approve and the assistant show
+ for one run
+
+A consumer view builds, from Core's progress, execute answer and
+task_state for one run, what each screen shows: the Goal ledger rows
+and totals, whether Approve is offered, the assistant's badge (shared
+by Voice), and whether completion is announced. It uses the same
+functions as the screens. Rules checked across stages: the run is
+listed once and only in its originating Goal; a total moves once, only
+in that Goal and only after the run is verified; withheld measurement
+reads as incomplete, never as a value or zero; nothing is announced
+complete without Core's confirmation.
+
+The tests run on a fixture marked mock, with broken variants each rule
+must catch. The joined case runs only when M1_JOINED_FIXTURE points at
+Algo's execution-produced fixture, and is skipped otherwise.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../gravitre/m1-consumer-view.test.ts         | 132 +++++++++++++++++
+ apps/web/lib/m1-consumer-view.ts              | 138 ++++++++++++++++++
+ 2 files changed, 270 insertions(+)
+ create mode 100644 apps/web/__tests__/gravitre/m1-consumer-view.test.ts
+ create mode 100644 apps/web/lib/m1-consumer-view.ts
+
+diff --git a/apps/web/__tests__/gravitre/m1-consumer-view.test.ts b/apps/web/__tests__/gravitre/m1-consumer-view.test.ts
+new file mode 100644
+index 000000000..6026b9ffa
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/m1-consumer-view.test.ts
+@@ -0,0 +1,132 @@
++import { readFileSync } from "node:fs"
++
++import { describe, expect, it } from "vitest"
++
++import { buildM1View, m1FixtureViolations, type M1Fixture, type M1Stage } from "@/lib/m1-consumer-view"
++
++/**
++ * MOCK evidence. This fixture is Front-made, shaped like Core's CR-3 progress response, the execute
++ * answer and task_state.lifecycle_envelope. It is not execution-produced and proves nothing about
++ * Core. The joined block at the end runs the same rules on Algo's fixture when M1_JOINED_FIXTURE
++ * points at it, and is skipped otherwise.
++ */
++const RUN = "run_m1"
++const GOAL = "goal_sla"
++const OTHER = "goal_other"
++const scope = { orgId: "org_a", environment: "production" }
++
++const run = (over: Record<string, unknown> = {}) => ({
++  runId: RUN,
++  playRunId: "play_run_m1",
++  status: "completed",
++  approvalStatus: "approved",
++  approvals: [{ approvalId: "apr_m1", status: "approved" as const }],
++  approvalsTruncated: false,
++  verifiedOutcomes: [] as { outcomeId: string; receiptId: string; verifiedAt: string; result: "success" | "failure" }[] | null,
++  ...over,
++})
++const progress = (runs: unknown[], total: number | undefined, status: "available" | "partial" | "unavailable" = "available") => ({
++  attributedToObjective: total === undefined ? {} : { sla_met: total },
++  attributionStatus: status,
++  linkedRecords: { status: "available" as const, runs: runs as never, truncated: false },
++})
++const otherGoal = progress([], 7)
++const envelope = (customer_stage: string, execution_verified = false) => ({ lifecycle_envelope: { customer_stage, execution_verified } })
++const receipt = { outcomeId: "out_m1", receiptId: "rcpt_m1", verifiedAt: "2026-12-08T10:00:00Z", result: "success" as const }
++
++const beforeApproval: M1Stage = {
++  label: "before approval",
++  scope, runId: RUN, originatingGoalId: GOAL, metricKey: "sla_met",
++  goals: { [GOAL]: progress([run({ status: "pending_approval", approvalStatus: "pending_approval", approvals: [{ approvalId: "apr_m1", status: "pending" }] })], 4), [OTHER]: otherGoal },
++  pendingTask: { type: "update_ticket", status: "awaiting_confirm" } as never,
++  taskState: envelope("needs_approval"),
++}
++const afterWrite: M1Stage = {
++  label: "after write verification, before SLA measurement",
++  scope, runId: RUN, originatingGoalId: GOAL, metricKey: "sla_met",
++  goals: { [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 4), [OTHER]: otherGoal },
++  executeResponse: { success: true, message: "Ticket updated.", execution_result: { success: true, body: "Ticket updated." } },
++  taskState: envelope("verified", true),
++}
++const afterCredit: M1Stage = {
++  ...afterWrite,
++  label: "after independent SLA credit",
++  goals: { [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 5), [OTHER]: otherGoal },
++}
++const withheld: M1Stage = {
++  ...afterWrite,
++  label: "measurement withheld",
++  goals: { [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 4, "partial"), [OTHER]: otherGoal },
++}
++const mock: M1Fixture = { provenance: "mock", source: "front-made", stages: [beforeApproval, afterWrite, afterCredit] }
++
++describe("M1 consumer view on a MOCK fixture", () => {
++  it("before approval: Approve is offered, nothing is complete, the run waits in its own Goal", () => {
++    const v = buildM1View(beforeApproval)
++    expect(v.approveOffered).toBe(true)
++    expect(v.assistantLabel).toBe("Needs approval")
++    expect(v.announcesCompletion).toBe(false)
++    expect(v.goalsWithRun).toEqual([GOAL])
++    expect(v.goals.find((g) => g.goalId === GOAL)!.runRows).toEqual([{ kind: "approval", label: "Waiting on your approval" }])
++  })
++
++  it("after write verification but before SLA measurement: the write is complete, the Goal total hasn't moved", () => {
++    const v = buildM1View(afterWrite)
++    expect(v.approveOffered).toBe(false)
++    expect(v.assistantLabel).toBe("Complete")
++    expect(v.announcesCompletion).toBe(true)
++    expect(v.goals.find((g) => g.goalId === GOAL)!.runRows[0].label).toBe("Verified success")
++    expect(v.goals.find((g) => g.goalId === GOAL)!.total).toEqual({ state: "measured", value: 4 })
++  })
++
++  it("after independent SLA credit: the originating Goal's total moves once, no other Goal changes", () => {
++    expect(buildM1View(afterCredit).goals.find((g) => g.goalId === GOAL)!.total).toEqual({ state: "measured", value: 5 })
++    expect(buildM1View(afterCredit).goals.find((g) => g.goalId === OTHER)!.total).toEqual({ state: "measured", value: 7 })
++    expect(m1FixtureViolations(mock)).toEqual([])
++  })
++
++  it("when measurement is withheld: the total is marked incomplete, never a new value or zero", () => {
++    const v = buildM1View(withheld)
++    expect(v.goals.find((g) => g.goalId === GOAL)!.total).toEqual({ state: "partial", value: 4 })
++    expect(m1FixtureViolations({ ...mock, stages: [beforeApproval, afterWrite, withheld] })).toEqual([])
++  })
++
++  it("an accepted but unverified write is not announced and not called Complete", () => {
++    const v = buildM1View({ ...afterWrite, taskState: envelope("accepted") })
++    expect(v.announcesCompletion).toBe(false)
++    expect(v.assistantLabel).toBe("Outcome unconfirmed")
++  })
++})
++
++describe("M1 rules catch a wrong result (MOCK negative cases)", () => {
++  it("a result credited to another Goal", () => {
++    const leaked = { ...afterCredit, goals: { ...afterCredit.goals, [OTHER]: progress([], 8) } }
++    expect(m1FixtureViolations({ ...mock, stages: [beforeApproval, afterWrite, leaked] }).join("\n")).toMatch(/not the originating Goal/)
++  })
++  it("the run listed in a second Goal", () => {
++    const listed = { ...afterWrite, goals: { ...afterWrite.goals, [OTHER]: progress([run({ verifiedOutcomes: [receipt] })], 7) } }
++    expect(m1FixtureViolations({ ...mock, stages: [listed] }).join("\n")).toMatch(/outside its originating Goal/)
++  })
++  it("the run listed twice in its Goal is shown once", () => {
++    const twice = { ...afterWrite, goals: { ...afterWrite.goals, [GOAL]: progress([run({ verifiedOutcomes: [receipt] }), run({ verifiedOutcomes: [receipt] })], 4) } }
++    expect(buildM1View(twice).goals.find((g) => g.goalId === GOAL)!.runRows).toHaveLength(1)
++  })
++  it("credit before the run is verified", () => {
++    const early = { ...afterCredit, goals: { ...afterCredit.goals, [GOAL]: progress([run()], 5) } }
++    expect(m1FixtureViolations({ ...mock, stages: [beforeApproval, early] }).join("\n")).toMatch(/before the run was verified/)
++  })
++  it("credit counted twice for one run", () => {
++    const again = { ...afterCredit, label: "second credit", goals: { ...afterCredit.goals, [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 6) } }
++    expect(m1FixtureViolations({ ...mock, stages: [afterWrite, afterCredit, again] }).join("\n")).toMatch(/credited 2 times/)
++  })
++})
++
++const joinedPath = process.env.M1_JOINED_FIXTURE
++describe.skipIf(!joinedPath)("M1 consumer view on Algo's JOINED execution-produced fixture", () => {
++  it("holds every M1 rule on the same run's Core answers", () => {
++    const fixture = JSON.parse(readFileSync(joinedPath!, "utf8")) as M1Fixture
++    expect(fixture.provenance).toBe("joined")
++    expect(new Set(fixture.stages.map((s) => s.runId)).size).toBe(1)
++    expect(m1FixtureViolations(fixture)).toEqual([])
++  })
++})
+diff --git a/apps/web/lib/m1-consumer-view.ts b/apps/web/lib/m1-consumer-view.ts
+new file mode 100644
+index 000000000..f36903e6c
+--- /dev/null
++++ b/apps/web/lib/m1-consumer-view.ts
+@@ -0,0 +1,138 @@
++/**
++ * M1 consumer view: what Goals, the approval UI and the assistant (text and Voice share it) show
++ * for one run, built only from Core's own answers and the same functions the screens use.
++ *
++ * A fixture stage holds, for one workspace and environment:
++ * - `goals`: Core's progress response for each Goal in scope (`GET .../progress`), keyed by Goal id;
++ * - `executeResponse`: Core's answer to Approve (`POST /api/assistant/conversation/{id}/execute`),
++ *   when the stage is after approval;
++ * - `taskState`: Core's conversation `task_state`, including `lifecycle_envelope`.
++ *
++ * Nothing here adds information Core didn't publish: no per-run measurement, no deciding user,
++ * no revoked state. A run's measured value exists only as Core's per-Goal total.
++ */
++import { attributedValue, buildLedger, RUN_LABEL, type AttributedValue, type RunKind } from "@/lib/goals/outcome-ledger"
++import { describeApproveAnswer, type ApproveAnswer } from "@/lib/assistant-approve-outcome"
++import { deriveAiRuntimeState, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
++import { deriveGravitreHelperPresence, GRAVITRE_HELPER_PRESENCE_COPY } from "@/lib/gravitre-ai-presence"
++import type { ObjectiveProgress } from "@/lib/api"
++import type { ChatExecutionResult, ChatPendingTask } from "@/components/gravitre/assistant/chat-execution-panel"
++
++export type M1Stage = {
++  label: string
++  scope: { orgId: string; environment: string }
++  runId: string
++  originatingGoalId: string
++  metricKey: string
++  goals: Record<string, Pick<ObjectiveProgress, "attributedToObjective" | "attributionStatus" | "linkedRecords">>
++  executeResponse?: ApproveAnswer | null
++  taskState?: Record<string, unknown> | null
++  pendingTask?: ChatPendingTask | null
++}
++
++export type M1Fixture = {
++  /** "mock" for Front-made fixtures; "joined" only for Algo's execution-produced fixture. */
++  provenance: "mock" | "joined"
++  source: string
++  stages: M1Stage[]
++}
++
++export type GoalView = {
++  goalId: string
++  runRows: { kind: RunKind; label: string }[]
++  total: AttributedValue
++}
++
++export type M1View = {
++  goals: GoalView[]
++  /** Goals listing the run. */
++  goalsWithRun: string[]
++  approveOffered: boolean
++  runtime: AiRuntimeState
++  /** The badge text the assistant (and Voice, which shares it) shows. */
++  assistantLabel: string
++  /** Success toast and "Task completed" notification: only for a Core-confirmed result. */
++  announcesCompletion: boolean
++}
++
++export function buildM1View(stage: M1Stage): M1View {
++  const goals: GoalView[] = Object.entries(stage.goals).map(([goalId, progress]) => {
++    const rows = buildLedger(progress.linkedRecords).filter((r) => r.runId === stage.runId)
++    return {
++      goalId,
++      runRows: rows.map((r) => ({ kind: r.kind, label: RUN_LABEL[r.kind] })),
++      total: attributedValue(progress, stage.metricKey),
++    }
++  })
++  const envelope = stage.taskState?.lifecycle_envelope as Record<string, unknown> | undefined
++  const executionResult: ChatExecutionResult | null = stage.executeResponse?.execution_result
++    ? { ...(stage.executeResponse.execution_result as ChatExecutionResult), lifecycle_envelope: envelope ?? null }
++    : envelope
++      ? { lifecycle_envelope: envelope }
++      : null
++  const pendingTask = stage.executeResponse ? null : stage.pendingTask ?? null
++  const presence = deriveGravitreHelperPresence({
++    conversation: null,
++    approval: { pendingTask, executionResult, confirmExecuting: false } as never,
++    voice: null,
++  })
++  const runtime = pendingTask
++    ? "needs_approval"
++    : deriveAiRuntimeState({ status: "ready", executionResult })
++  const answer = stage.executeResponse
++    ? describeApproveAnswer({ ...stage.executeResponse, task_state: stage.taskState ?? stage.executeResponse.task_state })
++    : null
++  return {
++    goals,
++    goalsWithRun: goals.filter((g) => g.runRows.length > 0).map((g) => g.goalId),
++    approveOffered: Boolean(pendingTask),
++    runtime,
++    assistantLabel: GRAVITRE_HELPER_PRESENCE_COPY[presence].label,
++    announcesCompletion: answer?.confirmedComplete === true,
++  }
++}
++
++/** The M1 rules that hold at every stage. Returns the broken ones (empty when all hold). */
++export function m1Violations(stage: M1Stage, view: M1View = buildM1View(stage)): string[] {
++  const out: string[] = []
++  if (view.goalsWithRun.some((g) => g !== stage.originatingGoalId))
++    out.push(`run ${stage.runId} is listed outside its originating Goal: ${view.goalsWithRun.join(", ")}`)
++  for (const goal of view.goals) {
++    if (goal.runRows.length > 1) out.push(`run ${stage.runId} appears ${goal.runRows.length} times in ${goal.goalId}`)
++  }
++  return out
++}
++
++const totalKey = (v: AttributedValue) => (v.state === "unknown" ? "unknown" : `${v.state}:${v.value}`)
++
++/**
++ * Rules across the stages of one run: the result is credited once, only to the originating Goal,
++ * only after the run is verified, and nothing else moves.
++ */
++export function m1FixtureViolations(fixture: M1Fixture): string[] {
++  const out: string[] = []
++  const views = fixture.stages.map((stage) => ({ stage, view: buildM1View(stage) }))
++  for (const { stage, view } of views) for (const v of m1Violations(stage, view)) out.push(`${stage.label}: ${v}`)
++  const ids = new Set(fixture.stages.flatMap((s) => Object.keys(s.goals)))
++  for (const goalId of ids) {
++    const totals = views.map(({ stage, view }) => ({
++      stage,
++      total: view.goals.find((g) => g.goalId === goalId)?.total,
++      verified: view.goals.find((g) => g.goalId === goalId)?.runRows.some((r) => r.kind === "verified") ?? false,
++    }))
++    let changes = 0
++    for (let i = 1; i < totals.length; i++) {
++      const before = totals[i - 1].total
++      const after = totals[i].total
++      if (!before || !after || totalKey(before) === totalKey(after)) continue
++      // Withholding a measurement isn't a credit: moving to unknown or partial is reported, not counted.
++      if (after.state !== "measured") continue
++      changes++
++      const stage = totals[i].stage
++      if (goalId !== stage.originatingGoalId) out.push(`${stage.label}: total moved in ${goalId}, which is not the originating Goal`)
++      else if (!totals[i].verified) out.push(`${stage.label}: ${goalId} total moved before the run was verified`)
++    }
++    if (changes > 1) out.push(`${goalId}: total was credited ${changes} times for one run`)
++  }
++  return out
++}
+-- 
+2.43.0
+
