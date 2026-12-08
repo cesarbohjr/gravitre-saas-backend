@@ -1669,6 +1669,45 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
       },
     ],
   },
+  // A canonical (Core-measured) goal, rendered by the Goal detail shot. Fictional: Northwind.
+  "/api/goals/objectives/goal_overdue/progress": {
+    objectiveId: "goal_overdue",
+    statement: "Collect 40 overdue invoices this quarter",
+    status: "active",
+    metricKey: "invoices_collected",
+    target: 40,
+    period: "quarter",
+    current: 17,
+    currentStatus: "verified",
+    remaining: 23,
+    metrics: [
+      { metricKey: "invoices_collected", status: "verified", value: 17, unit: "count", currency: null, verifiedResultCount: 17, assistedResultCount: 0, reason: null },
+      { metricKey: "cash_collected", status: "verified", value: 48200, unit: "currency", currency: "USD", verifiedResultCount: 17, assistedResultCount: 0, reason: null },
+    ],
+    attributedToObjective: { invoices_collected: 11, cash_collected: 31400 },
+    attributionStatus: "available",
+    actionsAwaitingVerification: 2,
+    plan: [
+      { playKey: "invoice_follow_up", name: "Overdue invoice follow-up", why: "Drafts a reminder for each overdue invoice and routes it for approval.", status: "ready", movesPrimary: true },
+      { playKey: "payment_plan_offer", name: "Payment plan offer", why: "Offers a plan to accounts more than 60 days overdue.", status: "blocked", movesPrimary: false },
+    ],
+    planHistory: [
+      { revision: 2, reason: "provider_unavailable" },
+      { revision: 1, reason: "legacy_promotion" },
+    ],
+    truthRule: "An invoice counts once the accounting system shows it paid.",
+    linkedRecords: {
+      status: "available",
+      truncated: false,
+      runs: [
+        { runId: "run_shot_a", playRunId: "prun_a", status: "awaiting_approval", approvalStatus: "pending", approvals: [{ approvalId: "appr_shot_1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_shot_b", playRunId: "prun_b", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_shot_0", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rc1", verifiedAt: AGO(90), result: "success" }, { outcomeId: "o2", receiptId: "rc2", verifiedAt: AGO(80), result: "success" }] },
+        { runId: "run_shot_c", playRunId: "prun_c", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_shot_d", playRunId: "prun_d", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_shot_e", playRunId: "prun_e", status: "failed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
+      ],
+    },
+  },
   "/api/goals/goal_pipeline/progress": {
     goal: {
       id: "goal_pipeline",
