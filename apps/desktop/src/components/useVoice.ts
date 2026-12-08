@@ -15,7 +15,7 @@ type Options = {
 
 /** Push-to-talk: tap to record, tap again to send; the answer is spoken back. */
 export function useVoice({ conversationId, agentId, onConversation, onTurn }: Options) {
-  const { api, prefs, toast } = useStore()
+  const { api, prefs, toast, scopeCheck } = useStore()
   const [state, setState] = useState<VoiceState>("checking")
   const [reason, setReason] = useState<string | null>(null)
   const [muted, setMuted] = useState(false)
@@ -29,6 +29,9 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
   const historyRef = useRef<{ role: "user" | "assistant"; text: string }[]>([])
   const stateRef = useRef(state)
   stateRef.current = state
+  // Each turn gets a number; ending Voice or closing it moves the number on, so a step that
+  // comes back for an older turn stops there: no next request, no transcript line, no sound.
+  const turnRef = useRef(0)
 
   useEffect(() => {
     let alive = true
@@ -60,7 +63,12 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
 
   useEffect(
     () => () => {
-      recorder.current?.state === "recording" && recorder.current.stop()
+      turnRef.current++
+      // Closing Voice (including by a workspace switch or sign-out) drops the recording unsent.
+      if (recorder.current?.state === "recording") {
+        recorder.current.onstop = () => releaseMic()
+        recorder.current.stop()
+      }
       releaseMic()
       stopAudio()
     },
@@ -77,9 +85,16 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
 
   const answer = useCallback(
     async (blob: Blob) => {
+      const turn = ++turnRef.current
+      const inScope = scopeCheck()
+      // Requests go out with the session current when they are sent: after a switch that is
+      // another workspace, so a stale turn must not take its next step.
+      const live = () => turn === turnRef.current && inScope()
+      if (!live()) return
       setState("thinking")
       try {
         const heard = await api.transcribe(blob, convRef.current)
+        if (!live()) return
         if (!heard) {
           setReason("Didn't catch that. Tap the orb and try again.")
           setState("idle")
@@ -88,6 +103,7 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
         push({ who: "you", text: heard, at: new Date().toISOString() })
         if (!convRef.current) {
           const conv = await api.createConversation(heard)
+          if (!live()) return
           convRef.current = conv.id
           onConversation?.(conv.id)
         }
@@ -98,12 +114,14 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
           agentId,
           spoken: true,
         })
+        if (!live()) return
         historyRef.current = [...historyRef.current, { role: "user" as const, text: heard }, { role: "assistant" as const, text: reply.text }].slice(-20)
         const said = reply.text || "Done."
         push({ who: "agent", text: said, at: new Date().toISOString() })
         setReason(null)
         setState("speaking")
         const sound = await api.speak(said)
+        if (!live()) return
         stopAudio()
         const player = new Audio(URL.createObjectURL(sound))
         audio.current = player
@@ -113,11 +131,12 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
         }
         await player.play()
       } catch (err) {
+        if (!live()) return
         setReason(err instanceof Error ? err.message : "Voice stopped.")
         setState("idle")
       }
     },
-    [agentId, api, onConversation, push],
+    [agentId, api, onConversation, push, scopeCheck],
   )
 
   const start = useCallback(async () => {
@@ -177,6 +196,7 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
   }, [])
 
   const end = useCallback(() => {
+    turnRef.current++
     if (recorder.current?.state === "recording") {
       recorder.current.onstop = () => releaseMic()
       recorder.current.stop()

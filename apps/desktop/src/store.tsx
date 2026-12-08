@@ -79,6 +79,8 @@ type Store = {
   jobUnconfirmed: (id: string) => boolean
   switchWorkspace: (orgId: string) => void
   signOut: () => void
+  /** Call when a multi-step action starts; the returned check turns false after a workspace switch or sign-out. */
+  scopeCheck: () => () => boolean
 }
 
 const Ctx = createContext<Store | null>(null)
@@ -574,6 +576,7 @@ export function StoreProvider({
     jobUnconfirmed,
     switchWorkspace,
     signOut,
+    scopeCheck,
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
