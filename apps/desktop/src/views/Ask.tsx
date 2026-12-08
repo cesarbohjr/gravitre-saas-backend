@@ -43,9 +43,9 @@ function startedLine(c: Conversation | undefined): string {
 }
 
 export function Ask() {
-  const { api, nav, go, agents, prefs, toast, web, refresh, approvals } = useStore()
+  const { api, nav, go, agents, agentId: chosenAgentId, toast, web, refresh, approvals } = useStore()
   const agent = useAgentName()
-  const agentId = identityOf(agents, agent, prefs.agentId || null)
+  const agentId = identityOf(agents, agent, chosenAgentId || null)
   const [convs, setConvs] = useState<Conversation[]>([])
   const [convsError, setConvsError] = useState<string | null>(null)
   const [q, setQ] = useState("")
@@ -151,7 +151,7 @@ export function Ask() {
           setConvs((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)])
         }
         const result = await api.chat(
-          { history, message, conversationId: id, agentId: prefs.agentId || null },
+          { history, message, conversationId: id, agentId: chosenAgentId || null },
           {
             onText: (sofar) => patch({ text: sofar, thinking: false }),
             onStatus: (status) => patch({ status }),
@@ -172,7 +172,7 @@ export function Ask() {
         setBusy(false)
       }
     },
-    [api, attachments, busy, convId, loadConvs, msgs, prefs.agentId, refresh],
+    [api, attachments, busy, convId, loadConvs, msgs, chosenAgentId, refresh],
   )
 
   // Asked from Home, the command bar or Quick Ask: start a new conversation with it.

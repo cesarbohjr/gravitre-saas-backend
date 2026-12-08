@@ -4,6 +4,7 @@ import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, typ
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
 import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
+import { agentChoiceKey, clearAllAgentChoices, effectiveAgentChoice, readAgentChoice, saveAgentChoice } from "./lib/agent-choice"
 import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
 import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
@@ -52,6 +53,9 @@ type Store = {
   activity: Feed<ActivityEvent[]>
   totals: Feed<{ hoursSaved: number | null; completed: number | null }>
   agents: Agent[]
+  /** The agent chosen for Ask and Voice in this workspace and environment; "" is the default agent. */
+  agentId: string
+  setAgentId: (agentId: string) => void
   refresh: (which?: "approvals" | "assignments" | "activity" | "all") => Promise<void>
   toast: (text: string, tone?: "ok" | "error") => void
   toasts: Toast[]
@@ -212,7 +216,8 @@ export function StoreProvider({
   const [totals, setTotals] = useState<Feed<{ hoursSaved: number | null; completed: number | null }>>(
     empty({ hoursSaved: null, completed: null }),
   )
-  const [agents, setAgents] = useState<Agent[]>([])
+  // Agents as Core listed them for one scope generation; another generation's list is never shown.
+  const [agentsFeed, setAgentsFeed] = useState<{ generation: number; rows: Agent[] } | null>(null)
 
   const generation = scopeGeneration.current
   useLayoutEffect(() => {
@@ -353,22 +358,26 @@ export function StoreProvider({
     setAssignments(empty([]))
     setActivity(empty([]))
     setTotals(empty({ hoursSaved: null, completed: null }))
+    // Answers that arrive after a switch or sign-out belong to the previous scope: drop them.
+    const activeScope = scopeCheck()
+    const loadedFor = scopeGeneration.current
     api
       .me()
       .then((m) => {
+        if (!activeScope()) return
         meRef.current = m
         setMe(m)
       })
-      .catch((err) => !handleError(err) && toast(message(err, "Couldn't load your account"), "error"))
+      .catch((err) => activeScope() && !handleError(err) && toast(message(err, "Couldn't load your account"), "error"))
     api
       .agents()
-      .then(setAgents)
-      .catch(() => setAgents([]))
+      .then((rows) => activeScope() && setAgentsFeed({ generation: loadedFor, rows }))
+      .catch(() => activeScope() && setAgentsFeed({ generation: loadedFor, rows: [] }))
     setCaps(null)
     api
       .capabilities()
-      .then((c) => setCaps(c ? c.capabilities : null))
-      .catch(() => setCaps(null))
+      .then((c) => activeScope() && setCaps(c ? c.capabilities : null))
+      .catch(() => activeScope() && setCaps(null))
     void refresh("all")
     const fast = window.setInterval(() => {
       if (document.visibilityState === "visible" || prefsRef.current.notifyApprovals) {
@@ -507,6 +516,7 @@ export function StoreProvider({
     signedOut.current = true
     scopeGeneration.current++
     approvalWindow.cancelAll()
+    clearAllAgentChoices()
     // Nothing from this account stays on the computer for the next person who signs in:
     // the tray stops showing this workspace's counts, and unconfirmed decisions are forgotten.
     clearAllUnconfirmed()
@@ -516,6 +526,17 @@ export function StoreProvider({
     clearSession()
     onSession(null)
   }, [approvalWindow, onSession])
+
+  // Read for the scope as it is now, so a switch never shows or sends the previous workspace's choice.
+  const agentsNow = agentsFeed && agentsFeed.generation === generation ? agentsFeed.rows : null
+  const agentKey = agentChoiceKey(sessionRef.current.orgId, sessionRef.current.environment)
+  const [, setAgentChoiceVersion] = useState(0)
+  const agentId = effectiveAgentChoice(readAgentChoice(agentKey), agentsNow)
+  const setAgentId = useCallback((id: string) => {
+    if (signedOut.current) return
+    saveAgentChoice(agentChoiceKey(sessionRef.current.orgId, sessionRef.current.environment), id)
+    setAgentChoiceVersion((v) => v + 1)
+  }, [])
 
   const value: Store = {
     api,
@@ -534,7 +555,9 @@ export function StoreProvider({
     assignments,
     activity,
     totals,
-    agents,
+    agents: agentsNow ?? [],
+    agentId,
+    setAgentId,
     refresh,
     toast,
     toasts,

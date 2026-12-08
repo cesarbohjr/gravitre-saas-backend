@@ -5,8 +5,8 @@ import { AgentAvatar, Icon } from "../ui"
 
 /** The agent chip: who answers. Gravitre (no agent) routes to the right one. */
 export function AgentChip() {
-  const { agents, prefs, setPrefs } = useStore()
-  const id = identityOf(agents, null, prefs.agentId || null)
+  const { agents, agentId, setAgentId } = useStore()
+  const id = identityOf(agents, null, agentId || null)
   return (
     <span className="chip" style={{ position: "relative", paddingRight: 8 }}>
       <AgentAvatar id={id} size={18} />
@@ -16,8 +16,8 @@ export function AgentChip() {
       </label>
       <select
         id="agent-pick"
-        value={prefs.agentId}
-        onChange={(e) => setPrefs({ agentId: e.target.value })}
+        value={agentId}
+        onChange={(e) => setAgentId(e.target.value)}
         style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }}
       >
         <option value="">Gravitre</option>

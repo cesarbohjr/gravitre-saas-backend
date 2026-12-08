@@ -271,8 +271,8 @@ export function CommandBar() {
 }
 
 export function QuickAsk() {
-  const { api, setOverlay, go, prefs, agents, toast } = useStore()
-  const agent = identityOf(agents, null, prefs.agentId || null)
+  const { api, setOverlay, go, agentId, agents, toast } = useStore()
+  const agent = identityOf(agents, null, agentId || null)
   const [draft, setDraft] = useState("")
   const [turns, setTurns] = useState<{ q: string; a: string; sources: ContextSourcesSummary | null }[]>([])
   const [status, setStatus] = useState("")
@@ -306,7 +306,7 @@ export function QuickAsk() {
     try {
       if (!conv.current) conv.current = (await api.createConversation(t)).id
       const res = await api.chat(
-        { history, message, conversationId: conv.current, agentId: prefs.agentId || null },
+        { history, message, conversationId: conv.current, agentId: agentId || null },
         { onText: (a) => patch({ a }), onStatus: setStatus },
         abort.current.signal,
       )
