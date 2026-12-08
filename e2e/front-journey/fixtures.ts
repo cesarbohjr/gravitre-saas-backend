@@ -179,16 +179,27 @@ export async function noHorizontalOverflow(page: Page): Promise<{ scrollWidth: n
  * isn't shown, -1 when no toast is on screen. Waits until the toast stops moving (entry animation).
  */
 export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
-  return page.evaluate(async () => {
-    const read = () => {
+  // Measure the toast at rest. Sonner slides it up from below the nav; on a slow runner that
+  // motion can stall for over a second, so "unchanged for a while" is not "settled". Wait until
+  // the toast is mounted and none of its CSS transitions or animations is still running, then
+  // require the same position on consecutive frames.
+  await page.waitForFunction(
+    () => {
       const toast = document.querySelector("[data-sonner-toast]")
-      return toast ? toast.getBoundingClientRect() : null
-    }
+      if (!toast || toast.getAttribute("data-mounted") !== "true") return false
+      return toast.getAnimations({ subtree: true }).every((a) => a.playState === "finished" || a.playState === "idle")
+    },
+    null,
+    { timeout: 30_000 },
+  )
+  return page.evaluate(async () => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+    const read = () => document.querySelector("[data-sonner-toast]")?.getBoundingClientRect() ?? null
     let last = read()
-    for (let i = 0; i < 20; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 150))
+    for (let stable = 0, i = 0; stable < 3 && i < 120; i++) {
+      await frame()
       const next = read()
-      if (last && next && Math.abs(next.top - last.top) < 0.5) break
+      stable = last && next && next.top === last.top && next.bottom === last.bottom ? stable + 1 : 0
       last = next
     }
     if (!last) return -1

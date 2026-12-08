@@ -141,6 +141,8 @@ test.describe("Recommendation dismiss follows Core's admin rule (SMB)", () => {
     expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
     await expect(section.getByText(suggestion.title)).toBeVisible()
     await expect(dismiss).toHaveCount(0)
+    // Focus stays in the section instead of falling back to the page.
+    await expect(section.getByRole("heading", { name: "Recommended for you" })).toBeFocused()
     expect(await calls(page, `POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`)).toBe(1)
     await snap(page, "connectors-owner-403-recovered")
     expect(productErrors(page)).toEqual([])
@@ -178,12 +180,40 @@ test.describe("Enterprise command center (MSP and enterprise)", () => {
     await expect(page.getByRole("button", { name: "Scan audit data" })).toHaveCount(0)
     await expect(page.getByRole("button", { name: "Record snapshot" })).toHaveCount(0)
     await expect(recs.getByRole("button", { name: "Dismiss" })).toHaveCount(0)
+    // The refused control is gone; focus moves to the section heading rather than the page.
+    await expect(recs.getByRole("heading", { name: "Recommendations" })).toBeFocused()
     // Reading stays: the recommendation and its Apply action remain.
     await expect(recs.getByText(suggestion.title, { exact: false })).toBeVisible()
     await expect(recs.getByRole("button", { name: "Apply" })).toBeVisible()
     expect(await calls(page, "POST /api/enterprise/integration-suggestions/scan")).toBe(1)
     await expectFits(page)
     await snap(page, "enterprise-admin-403-read-only")
+    expect(productErrors(page)).toEqual([])
+  })
+  test("on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav", async ({ page }, info) => {
+    test.skip(info.project.name !== "mobile-chromium", "mobile bottom nav only")
+    const cdp = await page.context().newCDPSession(page)
+    // A 34 px bottom safe area (home indicator) and a 6x slower CPU, like a loaded CI runner.
+    await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { bottom: 34, bottomMax: 34 } } as never)
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 })
+    await open(page, "/e2e/shots/settings-enterprise?section=command-center", {
+      ...persona.enterpriseAdmin,
+      ...enterpriseReads,
+      "POST /api/enterprise/integration-suggestions/scan": { status: 403, body: { detail: "Admin role required" } },
+    })
+    const scan = page.getByRole("button", { name: "Scan audit data" })
+    await expect(scan).toBeVisible()
+    const navHeight = await page.locator("[data-mobile-bottom-nav]").evaluate((nav) => nav.getBoundingClientRect().height)
+    expect(navHeight, "nav grows by the safe area (57 px + 34 px)").toBe(91)
+    await setReplies(page, { "/api/auth/me": persona.smbMember["/api/auth/me"] })
+    await scan.focus()
+    await page.keyboard.press("Enter")
+    await expect(page.getByText("Only workspace admins can do this. Your access may have changed.")).toBeVisible()
+    expect(await toastOverlapWithBottomNav(page), "settled toast clear of the safe-area nav").toBe(0)
+    const recs = page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
+    await expect(recs.getByRole("heading", { name: "Recommendations" })).toBeFocused()
+    expect(await calls(page, "POST /api/enterprise/integration-suggestions/scan")).toBe(1)
+    await snap(page, "enterprise-admin-403-notched-slow-cpu")
     expect(productErrors(page)).toEqual([])
   })
 })
