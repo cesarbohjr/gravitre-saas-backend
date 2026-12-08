@@ -94,7 +94,7 @@ def test_resolves_only_the_original_approved_and_verified_receipt():
 
 
 @requires_pg
-@pytest.mark.parametrize("recovery_cut", ["none", "terminal", "before_terminal", "wrong_record", "effect_unproven", "fresh_dispatch", "checkpoint_drift", "approval_dispatch"])
+@pytest.mark.parametrize("recovery_cut", ["none", "terminal", "before_terminal", "wrong_record", "effect_unproven", "fresh_dispatch", "checkpoint_drift", "approval_dispatch", "sla_missing", "sla_invalid", "sla_late", "sla_on_time"])
 def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypatch, recovery_cut):
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
@@ -112,6 +112,12 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
     from tests.master_qa.canonical_pg_repository import PgRepositoryClient, PgTable, Response
     from tests.services.test_core_trusted_play_delivery import ORG, RECEIPT, RUN, TEST_ENV, event, settings
 
+    sla = recovery_cut.startswith("sla_")
+    vendor = "freshservice" if sla else "hubspot"
+    action = "freshservice.tickets.update_status" if sla else "hubspot.contacts.create"
+    read_action = "freshservice.tickets.get" if sla else "hubspot.contacts.get"
+    source_id = "42" if sla else "synthetic-contact"
+
     source = (MIGRATIONS / "20261203015800_nexus_trusted_outcome_consent.sql").read_text()
     current_recorder = (MIGRATIONS / "20261204103500_nexus_retained_receipt_replay_claims.sql").read_text()
     replay_state = (MIGRATIONS / "20261203015033_nexus_verified_receipt_evidence.sql").read_text()
@@ -121,7 +127,7 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
         (MIGRATIONS / "20261203003051_core_governed_decision_link.sql").read_text(),
         (MIGRATIONS / "20261203005517_nexus_durable_core_handoff.sql").read_text(),
         (MIGRATIONS / "20261205003800_core_pin_exact_decision_read_to_run.sql").read_text(),
-        SEED.replace("'qa'", "'synthetic'").replace("crm.contacts.create", "hubspot.contacts.create"),
+        SEED.replace("'qa'", "'synthetic'").replace("crm.contacts.create", action),
         SETUP,
         replay_state.split("CREATE FUNCTION public.admit_nexus_verified_receipt_evidence(", 1)[0],
         source.split("-- Explicit, versioned opt-in", 1)[0],
@@ -139,8 +145,8 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
         connector_id = "00000000-0000-0000-0000-000000000030"
         pg.psql(f"""
           INSERT INTO public.connectors VALUES
-            ('{connector_id}','{ORG}','synthetic','hubspot','active',NULL,now()-interval '2 minutes'),
-            ('00000000-0000-0000-0000-000000000031','{ORG}','production','hubspot','active',NULL,now()-interval '2 minutes');
+            ('{connector_id}','{ORG}','synthetic','{vendor}','active',NULL,now()-interval '2 minutes'),
+            ('00000000-0000-0000-0000-000000000031','{ORG}','production','{vendor}','active',NULL,now()-interval '2 minutes');
           UPDATE public.write_invoke_idempotency SET connector_id='{connector_id}',
             recovery_context_bound_at=dispatch_committed_at-interval '1 second';
         """)
@@ -151,6 +157,13 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
           UPDATE public.workflow_runs SET parameters=jsonb_set(parameters,'{play}',parameters->'play' ||
             '{"key":"fixture","version":"1","objective_id":"fixture-objective"}');
         """)
+
+        if sla:
+            pg.psql("""
+              UPDATE public.write_invoke_idempotency SET result='{"success":true,"data":{"id":"42"}}';
+              UPDATE public.workflow_steps SET output_snapshot=output_snapshot ||
+                '{"verification":{"resource_id":"42","read_action":"freshservice.tickets.get"}}';
+            """)
 
         class LocalClient(PgRepositoryClient):
             recovering = False
@@ -294,7 +307,7 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                    '{"status":"completed","consequential":1,"verified":1}');""")
         assert pg.value("SELECT has_function_privilege('authenticated',"
                         "'public.record_core_offline_play_delivery(uuid,uuid,uuid,jsonb)','EXECUTE')::text") == "false"
-        if recovery_cut != "none":
+        if recovery_cut != "none" and not sla:
             before_terminal = recovery_cut in {"before_terminal", "wrong_record", "effect_unproven", "fresh_dispatch", "checkpoint_drift", "approval_dispatch"}
             actor = "00000000-0000-0000-0000-000000000041"
             batch = "00000000-0000-0000-0000-000000000042"
@@ -658,11 +671,22 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
 
         def transport(scope, args):
             assert (scope.org_id, scope.environment_id, scope.run_id, scope.receipt_id) == (ORG, TEST_ENV, RUN, RECEIPT)
-            assert scope.connector_id == connector_id and scope.read_action == "hubspot.contacts.get"
-            assert scope.record_id == "synthetic-contact" and args["contact_id"] == scope.record_id
+            assert scope.connector_id == connector_id and scope.read_action == read_action
+            assert scope.record_id == source_id and args["ticket_id" if sla else "contact_id"] == scope.record_id
             reads.append(scope.record_id)
             if changed:
                 pg.psql(f"UPDATE public.connectors SET status='revoked' WHERE id='{connector_id}'")
+            if sla:
+                assert args["include"] == "stats"
+                actioned_at = datetime.fromisoformat(actioned["created_at"])
+                due = actioned_at + timedelta(minutes=30)
+                ticket = {"id": 42, "status": 4, "due_by": due.isoformat(),
+                          "created_at": (actioned_at - timedelta(hours=1)).isoformat()}
+                if recovery_cut != "sla_missing":
+                    resolved = due + timedelta(minutes=int(recovery_cut == "sla_late"))
+                    ticket["stats"] = {"resolved_at": "not-a-timestamp" if recovery_cut == "sla_invalid"
+                                       else resolved.isoformat()}
+                return {"id": source_id, "data": {"ticket": ticket}}
             return {"id": "wrong-record" if wrong_record else scope.record_id,
                     "data": {"evidence": {"lifecyclestage": "salesqualifiedlead"}}}
 
@@ -693,6 +717,44 @@ def test_trusted_outbox_replay_and_delayed_measurement_remain_separate(monkeypat
                 return measurement.measure_pending_play_results(
                     worker, settings=local, org_id=ORG, now=clock, scoped_fixture_transport=transport,
                 )
+
+            if sla:
+                early = datetime.fromisoformat(actioned["created_at"]) + timedelta(minutes=59)
+                assert run(early)["pending"] > 0 and not reads
+                assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == []
+                result = run(datetime.now(timezone.utc))
+                assert result["errors"] == 0, result["exceptions"]
+                effects = conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0]
+                rescue_ids = {str(row[0]) for row in conn.execute(
+                    """SELECT id FROM public.intelligence_outcome_events
+                       WHERE metadata->>'metric_key'='tickets_rescued'"""
+                )}
+                rescue = [e for e in effects if e["outcomeId"] in rescue_ids]
+                if recovery_cut in {"sla_missing", "sla_invalid"}:
+                    assert rescue == [] and result["pending"] > 0
+                else:
+                    assert len(rescue) == 1
+                    assert rescue[0]["receiptId"] == RECEIPT
+                    assert rescue[0]["result"] == ("success" if recovery_cut == "sla_on_time" else "failure")
+                assert reads == [source_id]
+                run(datetime.now(timezone.utc))
+                assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == effects
+                assert pg.value("SELECT count(*) FROM public.nexus_trusted_play_outcome_links") == "1"
+                if rescue:
+                    if recovery_cut == "sla_on_time":
+                        assert conn.execute("""SELECT metadata->'delta_value'
+                            FROM public.intelligence_outcome_events WHERE id=%s""",
+                            (rescue[0]["outcomeId"],)).fetchone()[0] == 1
+                    with conn.transaction():
+                        conn.execute("""UPDATE public.workflow_runs SET parameters =
+                            jsonb_set(parameters, '{play,objective_id}', '"different-objective"') WHERE id=%s""",
+                            (RUN,))
+                        assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == []
+                        conn.execute("""UPDATE public.workflow_runs SET parameters =
+                            jsonb_set(parameters, '{play,objective_id}', '"fixture-objective"') WHERE id=%s""",
+                            (RUN,))
+                    assert conn.execute(query, (ORG, TEST_ENV, RUN)).fetchone()[0] == effects
+                return
 
             early_clock = datetime.fromisoformat(actioned["created_at"]) + timedelta(hours=23)
             early = run(early_clock)
