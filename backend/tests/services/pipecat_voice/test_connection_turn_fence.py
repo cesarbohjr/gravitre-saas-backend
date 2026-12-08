@@ -126,3 +126,59 @@ def test_supersession_does_not_retire_an_already_started_effect():
     assert [row["status"] for row in effect.write_effects_since(org, conversation, 0)] == [
         effect.STATUS_COMPLETED,
     ]
+
+
+def test_redis_rejected_connection_is_fenced_before_startup(monkeypatch):
+    """Another worker claimed a higher sequence before this connection's EVAL."""
+    org, conversation = "org-1", "voice-1"
+    key = f"voice:conn:{org}:{conversation}"
+    owner = "new-worker@18"
+
+    class ContendedOwner:
+        def incr(self, name):
+            assert name == "voice:conn-seq"
+            return 17
+
+        def eval(self, script, keys, target, attempt, seq, ttl):
+            assert keys == 1 and target == key and seq == 17
+            assert attempt.endswith("@17")
+            assert ttl == recovery.OWNER_TTL_SECONDS
+            return owner.encode()
+
+    shared = ContendedOwner()
+    monkeypatch.setattr(recovery, "_redis", lambda _: shared)
+    events = []
+    session = VoicePipelineSession()
+    work = TurnCancellation()
+    session.bind_turn_work(work)
+    reply_id = session.begin_reply()
+    session.remember_completed_reply(reply_id, "Previous approval result.")
+    session.recovery_settled = True
+
+    assert recovery.claim_conversation(
+        org, conversation, session, on_superseded=lambda: events.append("superseded")
+    ) == "new-worker"
+
+    assert session.superseded, "the rejected claim must not start as a current conversation"
+    assert work.cancelled
+    assert session.reply_audio_suppressed(reply_id)
+    assert session.reserve_reply_recovery(reply_id, session.connection_token) is None
+    assert events == ["superseded"]
+
+    # A confirmed loss must stay closed even if Redis goes away afterwards.
+    monkeypatch.setattr(recovery, "_redis", lambda _: None)
+    assert not recovery.is_current_connection(org, conversation, session.connection_token)
+
+
+def test_redis_accepted_connection_not_fenced_by_an_older_owner(monkeypatch):
+    shared = type("Accepted", (), {
+        "incr": lambda self, key: 18,
+        "eval": lambda self, *args: b"old-worker@17",
+    })()
+    monkeypatch.setattr(recovery, "_redis", lambda _: shared)
+    session = VoicePipelineSession()
+    work = TurnCancellation()
+    session.bind_turn_work(work)
+    assert recovery.claim_conversation("org-1", "voice-1", session) == "old-worker"
+    assert not session.superseded
+    assert not work.cancelled

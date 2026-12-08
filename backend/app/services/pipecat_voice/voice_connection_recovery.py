@@ -123,7 +123,10 @@ def claim_conversation(
     settings: Any | None = None,
     on_superseded: Callable[[], Any] | None = None,
 ) -> str | None:
-    """Make ``session``'s connection the owner. Returns the previous owner's token."""
+    """Claim ownership, or fence this session if a newer shared claim won.
+
+    Returns the previous or winning owner's token, if known.
+    """
     oid = str(org_id or "").strip()
     cid = str(conversation_id or "").strip()
     token = str(getattr(session, "connection_token", "") or "")
@@ -153,8 +156,18 @@ def claim_conversation(
                 _CLAIM_IF_NEWER, 1, _KEY_PREFIX + key, f"{token}@{seq}", seq, OWNER_TTL_SECONDS
             )
             holder.seq = seq
-            if old is not None and previous_token is None:
-                previous_token = _parse_owner(old)[0]
+            if old is not None:
+                shared_owner, shared_seq = _parse_owner(old)
+                if shared_owner != token and shared_seq > seq:
+                    # The Lua script did not install us. A reconnect that
+                    # spent longer in flight must not start recovery or leave
+                    # an active local turn for the newer owner to overtake.
+                    previous_token = shared_owner
+                    if not getattr(session, "superseded", False):
+                        _fence_superseded_turn(holder)
+                        _notify_superseded(holder)
+                elif previous_token is None:
+                    previous_token = shared_owner
         except Exception as exc:  # noqa: BLE001
             logger.debug("voice_connection_claim_redis_failed error=%s", exc)
     if replaced is not None:
@@ -200,7 +213,9 @@ def is_current_connection(
     key = _key(oid, cid)
     with _lock:
         holder = _owners.get(key)
-    if holder is not None and holder.token != token:
+    if holder is not None and (
+        holder.token != token or getattr(holder.session, "superseded", False)
+    ):
         return False
     redis = _redis(settings)
     if redis is not None:
