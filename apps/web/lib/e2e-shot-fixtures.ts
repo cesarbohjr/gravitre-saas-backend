@@ -1627,6 +1627,18 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
   "/api/goals": {
     goals: [
       {
+        id: "goal_overdue",
+        objective: "Collect 40 overdue invoices this quarter",
+        category: "objective",
+        priority: "high",
+        department: "Finance",
+        status: "active",
+        connectedSystems: ["QuickBooks"],
+        successMetrics: { contract: { metricKey: "invoices_collected", metricLabel: "Invoices collected", target: { value: 40, relative: false, period: "quarter" } } },
+        createdAt: T(60 * 24 * 3),
+        updatedAt: T(60 * 24 * 3),
+      },
+      {
         id: "goal_pipeline",
         objective: "Recover $1.2M of stalled Q3 pipeline",
         category: "revenue",
@@ -1666,6 +1678,7 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
         department: "IT",
         status: "draft",
         createdAt: T(60 * 24 * 2),
+        updatedAt: T(60 * 24 * 2),
       },
     ],
   },
@@ -1706,6 +1719,23 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
         { runId: "run_shot_d", playRunId: "prun_d", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
         { runId: "run_shot_e", playRunId: "prun_e", status: "failed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
       ],
+    },
+  },
+  // CR-1 preview for the draft goal (read-only; nothing is promoted in the harness). Fictional.
+  "/api/goals/objectives/resolve/goal_onboard": {
+    status: "preview",
+    objectiveId: null,
+    legacyGoalId: "goal_onboard",
+    brief: {
+      contract: {
+        metricKey: "access_requests_fulfilled",
+        metricLabel: "Access requests fulfilled",
+        unit: "count",
+        target: { value: 120, relative: false, period: "month" },
+        alternatives: [{ metricKey: "tickets_resolved", label: "Tickets resolved", score: 1.1 }],
+      },
+      plan: { steps: [{ playKey: "new_hire_provisioning", name: "New-hire access provisioning" }] },
+      summary: "Fulfil 120 access requests in the last 30 days.",
     },
   },
   "/api/goals/goal_pipeline/progress": {

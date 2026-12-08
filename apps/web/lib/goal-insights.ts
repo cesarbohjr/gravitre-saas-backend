@@ -26,7 +26,7 @@ export const GOAL_STATUS_TABS: Array<{
   heading: string
   hint: string
 }> = [
-  { id: "active", label: "In motion", heading: "In motion", hint: "Every run moves the number, with evidence" },
+  { id: "active", label: "Active", heading: "Active", hint: "Plan approved. Progress counts only results your systems confirm" },
   { id: "draft", label: "Draft", heading: "Drafts", hint: "A draft becomes active once you approve its plan" },
   { id: "paused", label: "Paused", heading: "Paused", hint: "Paused goals keep their plan until you resume them" },
   { id: "completed", label: "Completed", heading: "Completed", hint: "Finished goals and their results" },
@@ -123,7 +123,10 @@ export function goalMetrics(goal: GoalRecord): GoalMetrics {
   return {
     metric: text(sm.metric) ?? text(sm.primary) ?? text(contract.metricLabel) ?? text(contract.metricKey)?.replace(/_/g, " ") ?? null,
     start: finite(sm.start),
-    target: finite(sm.target) ?? finite(contract.target),
+    // Objective contracts store target as { value, requested, relative, period }.
+    // Only `value` is an absolute count; a relative request ("+15%") without a
+    // verified baseline has value null and must stay unset, not become 15.
+    target: finite(sm.target) ?? finite(record(contract.target).value) ?? finite(contract.target),
     dueDate: text(sm.dueDate) ?? text(sm.due_date),
     isObjective,
     ownerName: text(owner.name),
