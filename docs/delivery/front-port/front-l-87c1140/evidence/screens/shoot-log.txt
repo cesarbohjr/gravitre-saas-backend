@@ -1,0 +1,4 @@
+web text: Connect your phone | Uses your gravitre.app sign-in and workspace. Your phone gets its own session, which you can sign out of from the app. | Sign-in code | ABC 234 | Sign in to Gravitre, then come back here to connect your phone. | Authorize this phone | Sign in
+opened: chrome-error://chromewebdata/
+cancel button size: 92x44
+page errors: []

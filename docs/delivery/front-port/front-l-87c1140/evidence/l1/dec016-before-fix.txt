@@ -1,0 +1,7 @@
+   ✓ DEC-016 voice session turn proxy > control: streams NDJSON from the canonical backend with the caller's tenant headers 7ms
+   ✓ DEC-016 voice session turn proxy > control: an upstream refusal keeps its status 1ms
+   ✓ DEC-016 voice session turn proxy > never invents tenant headers the caller didn't send 1ms
+   × DEC-016 voice session turn proxy > an upstream 200 with no stream is not passed on as a success 6ms
+   × DEC-016 voice session turn proxy > an unreachable backend answers 502 instead of throwing 2ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  2 failed | 3 passed (5)

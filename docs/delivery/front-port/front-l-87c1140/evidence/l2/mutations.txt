@@ -1,0 +1,31 @@
+== M1 no hold guard
+   × mobile approval decisions > holds a decision whose answer never came back, and does not send it twice 10ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 22 passed (23)
+== M2 send while offline
+   × mobile approval decisions > sends nothing while offline and queues nothing 14ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 22 passed (23)
+== M3 no read-back
+   × mobile session keeper > never calls the in-memory preview store remembered 7ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 22 passed (23)
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import sys;p=sys.argv[1];s=open(p).read();assert sys.argv[2] in s;open(p,'w').write(s.replace(sys.argv[2],sys.argv[3],1))
+                                                     ^^^^^^^^^^^^^^^^
+AssertionError
+== M4 web-storage fallback
+      Tests  23 passed (23)
+== M5 accept any code
+   × mobile sign-in by code > ignores a link with another code and keeps waiting for the right one 7ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 22 passed (23)
+== M6 no foreground re-read
+   × mobile approvals screen > re-reads Core when the app returns to the foreground, without resending 13ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 22 passed (23)
+== M4 web-storage fallback (rerun with exact text)
+   × mobile session keeper > keeps the session for this launch only when secure storage refuses, and never falls back to web storage 8ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 22 passed (23)

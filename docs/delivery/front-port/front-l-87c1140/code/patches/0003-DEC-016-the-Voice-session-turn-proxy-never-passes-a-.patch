@@ -1,0 +1,116 @@
+From a2c5cec7c01563f20077309b4b23e70ead433aee Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 21:48:15 +0000
+Subject: [PATCH 3/4] DEC-016: the Voice session turn proxy never passes a
+ failure on as a 200
+
+An upstream 200 without a stream was returned as a 200 carrying an error
+body, and an unreachable backend threw an opaque 500. Both now answer
+502 with a named error; refusals keep their status. Tests cover the
+canonical origin, the caller's own authorization, organization and
+environment headers, and no invented tenant headers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../api/dec016-voice-turn-proxy.test.ts       | 60 +++++++++++++++++++
+ apps/web/app/api/voice/session/turn/route.ts  | 18 ++++--
+ 2 files changed, 73 insertions(+), 5 deletions(-)
+ create mode 100644 apps/web/__tests__/api/dec016-voice-turn-proxy.test.ts
+
+diff --git a/apps/web/__tests__/api/dec016-voice-turn-proxy.test.ts b/apps/web/__tests__/api/dec016-voice-turn-proxy.test.ts
+new file mode 100644
+index 000000000..455fcd173
+--- /dev/null
++++ b/apps/web/__tests__/api/dec016-voice-turn-proxy.test.ts
+@@ -0,0 +1,60 @@
++import { afterEach, describe, expect, it, vi } from "vitest"
++import { NextRequest } from "next/server"
++import { POST } from "@/app/api/voice/session/turn/route"
++import { PRODUCTION_BACKEND_URL } from "@/lib/public-urls"
++
++/**
++ * DEC-016: the Voice session turn proxy forwards the caller's own authorization, organization and
++ * environment, streams NDJSON from the canonical backend, and never turns a failure into a 200.
++ */
++afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
++
++const turn = (headers: Record<string, string> = { authorization: "Bearer t", "x-org-id": "org_a", "x-environment": "production" }) =>
++  new NextRequest("https://gravitre.app/api/voice/session/turn", { method: "POST", body: JSON.stringify({ text: "hi" }), headers })
++
++function upstream(make: () => Response | Promise<Response>) {
++  const seen: Array<{ url: string; headers: Headers }> = []
++  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { seen.push({ url, headers: new Headers(init?.headers) }); return make() }))
++  return seen
++}
++
++describe("DEC-016 voice session turn proxy", () => {
++  it("control: streams NDJSON from the canonical backend with the caller's tenant headers", async () => {
++    vi.stubEnv("NODE_ENV", "production"); vi.stubEnv("FASTAPI_BASE_URL", "")
++    const seen = upstream(() => new Response('{"type":"final"}\n', { status: 200, headers: { "content-type": "application/x-ndjson" } }))
++    const res = await POST(turn())
++    expect(res.status).toBe(200)
++    expect(await res.text()).toBe('{"type":"final"}\n')
++    expect(seen[0].url).toBe(`${PRODUCTION_BACKEND_URL}/api/voice/session/turn`)
++    expect(seen[0].headers.get("authorization")).toBe("Bearer t")
++    expect(seen[0].headers.get("x-org-id")).toBe("org_a")
++    expect(seen[0].headers.get("x-environment")).toBe("production")
++    expect(seen[0].headers.get("accept")).toBe("application/x-ndjson")
++  })
++
++  it("control: an upstream refusal keeps its status", async () => {
++    upstream(() => new Response('{"detail":"forbidden"}', { status: 403 }))
++    expect((await POST(turn())).status).toBe(403)
++  })
++
++  it("never invents tenant headers the caller didn't send", async () => {
++    const seen = upstream(() => new Response("{}\n", { status: 200 }))
++    await POST(turn({}))
++    expect(seen[0].headers.get("authorization")).toBeNull()
++    expect(seen[0].headers.get("x-org-id")).toBeNull()
++  })
++
++  it("an upstream 200 with no stream is not passed on as a success", async () => {
++    upstream(() => new Response(null, { status: 200 }))
++    const res = await POST(turn())
++    expect(res.status).toBe(502)
++    expect(await res.json()).toMatchObject({ error: "Voice session turn failed" })
++  })
++
++  it("an unreachable backend answers 502 instead of throwing", async () => {
++    upstream(() => { throw new TypeError("fetch failed") })
++    const res = await POST(turn())
++    expect(res.status).toBe(502)
++    expect(await res.json()).toMatchObject({ error: "Voice service unreachable" })
++  })
++})
+diff --git a/apps/web/app/api/voice/session/turn/route.ts b/apps/web/app/api/voice/session/turn/route.ts
+index 9c8c2e440..2d6bdd3fa 100644
+--- a/apps/web/app/api/voice/session/turn/route.ts
++++ b/apps/web/app/api/voice/session/turn/route.ts
+@@ -7,12 +7,20 @@ export async function POST(request: NextRequest) {
+   const headers = forwardAuthHeaders(request, { accept: "application/x-ndjson" })
+   headers.set("content-type", "application/json")
+   const body = await request.text()
+-  const upstream = await fetch(`${base}/api/voice/session/turn`, {
+-    method: "POST", headers, body, cache: "no-store",
+-  })
++  let upstream: Response
++  try {
++    upstream = await fetch(`${base}/api/voice/session/turn`, {
++      method: "POST", headers, body, cache: "no-store",
++    })
++  } catch {
++    // DEC-016: the backend didn't answer. Say so; don't throw an opaque 500.
++    return NextResponse.json({ error: "Voice service unreachable" }, { status: 502 })
++  }
+   if (!upstream.ok || !upstream.body) {
+-    const detail = await upstream.text()
+-    return NextResponse.json({ error: "Voice session turn failed", detail: detail.slice(0, 800) }, { status: upstream.status })
++    const detail = await upstream.text().catch(() => "")
++    // An "ok" answer without a stream is still a failure for the caller, never a 200.
++    const status = upstream.ok ? 502 : upstream.status
++    return NextResponse.json({ error: "Voice session turn failed", detail: detail.slice(0, 800) }, { status })
+   }
+   return new NextResponse(upstream.body, { status: 200, headers: {
+     "content-type": upstream.headers.get("content-type") || "application/x-ndjson",

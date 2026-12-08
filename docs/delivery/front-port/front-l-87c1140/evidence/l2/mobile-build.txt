@@ -1,0 +1,6 @@
+dist/assets/index-DWsieClv.css     1.28 kB │ gzip:  0.61 kB
+dist/assets/core-BEOw45JP.js       0.20 kB │ gzip:  0.15 kB
+dist/assets/dist-js-DzjvTP6P.js    0.34 kB │ gzip:  0.23 kB
+dist/assets/dist-js-DUGGHiGv.js    1.48 kB │ gzip:  0.69 kB
+dist/assets/index-D9rx6skb.js    252.03 kB │ gzip: 79.54 kB
+✓ built in 1.10s

@@ -1,0 +1,78 @@
+[WebServer] ⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+[WebServer]  We detected multiple lockfiles and selected the directory of /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/pnpm-lock.yaml as the root directory.
+[WebServer]  To silence this warning, set `turbopack.root` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+[WebServer]    See https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack#root-directory for more information.
+[WebServer]  Detected additional lockfiles: 
+[WebServer]    * /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/pnpm-lock.yaml
+[WebServer] 
+[WebServer] ⚠ The Edge Runtime is deprecated. You can use the "nodejs" runtime instead. Learn more: https://nextjs.org/docs/messages/edge-runtime-deprecated
+
+Running 10 tests using 1 worker
+
+  ✓   1 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:54:7 › Assignment: an unconfirmed push stays held until Core settles it › no answer, then reload: still held, Push not offered, nothing sent again (4.0s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   2 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:70:7 › Assignment: an unconfirmed push stays held until Core settles it › released only when Core records a delivery after it (9.8s)
+  ✘   3 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held (37.3s)
+  ✓   4 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:109:7 › Assignment: an unconfirmed push stays held until Core settles it › a 409 Core recorded as outcome_uncertain is held, not called nothing pushed (3.5s)
+  ✓   5 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:122:7 › Assignment: an unconfirmed push stays held until Core settles it › control: a 409 Core blocked the push for is a refusal, and Push stays available after a reload (3.7s)
+  ✓   6 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:54:7 › Assignment: an unconfirmed push stays held until Core settles it › no answer, then reload: still held, Push not offered, nothing sent again (4.8s)
+  ✓   7 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:70:7 › Assignment: an unconfirmed push stays held until Core settles it › released only when Core records a delivery after it (9.5s)
+  ✘   8 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held (37.4s)
+  ✓   9 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:109:7 › Assignment: an unconfirmed push stays held until Core settles it › a 409 Core recorded as outcome_uncertain is held, not called nothing pushed (3.8s)
+  ✓  10 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:122:7 › Assignment: an unconfirmed push stays held until Core settles it › control: a 409 Core blocked the push for is a refusal, and Push stays available after a reload (3.9s)
+
+
+  1) [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held 
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 1
+    Received:   1
+
+    Call Log:
+    - Timeout 30000ms exceeded while waiting on the predicate
+
+      94 |     await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
+      95 |     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    > 96 |     await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(1)
+         |                                                         ^
+      97 |     await expect(pushButton(page)).toBeDisabled()
+      98 |     await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-05T09:00:00+02:00" }) })
+      99 |     await page.waitForTimeout(5500)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-hold.spec.ts:96:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-hold-Assig-91849-ime-from-Core-keeps-it-held-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-hold-Assig-91849-ime-from-Core-keeps-it-held-desktop-chromium/error-context.md
+
+  2) [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held 
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 1
+    Received:   1
+
+    Call Log:
+    - Timeout 30000ms exceeded while waiting on the predicate
+
+      94 |     await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
+      95 |     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    > 96 |     await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(1)
+         |                                                         ^
+      97 |     await expect(pushButton(page)).toBeDisabled()
+      98 |     await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-05T09:00:00+02:00" }) })
+      99 |     await page.waitForTimeout(5500)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-hold.spec.ts:96:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-hold-Assig-91849-ime-from-Core-keeps-it-held-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-hold-Assig-91849-ime-from-Core-keeps-it-held-mobile-chromium/error-context.md
+
+  2 failed
+    [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held 
+    [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held 
+  8 passed (2.1m)

@@ -1,0 +1,195 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop
+
+ ✓ src/__tests__/session-keychain.test.ts (6 tests) 355ms
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > what workspace A heard is not asked in workspace B after a switch
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > ending Voice while the answer is on its way: no transcript line, no sound
+An update to VoiceStage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > ending Voice while the answer is on its way: no transcript line, no sound
+An update to VoiceStage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/__tests__/voice-stops-with-its-workspace.test.tsx (5 tests) 1041ms
+   ✓ Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks  433ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx (11 tests) 1623ms
+   ✓ Ask stops with the workspace it started in > control: a message in one workspace starts a conversation and is asked once  369ms
+ ✓ src/__tests__/assignments-decision-recovery.test.tsx (6 tests) 754ms
+ ✓ src/__tests__/voice-microphone-recovery.test.tsx (4 tests) 323ms
+ ✓ src/__tests__/agent-choice-per-workspace.test.tsx (6 tests) 337ms
+ ✓ src/__tests__/store-approval-recovery.test.tsx (2 tests) 81ms
+ ✓ src/__tests__/store-workspace-switch.test.tsx (1 test) 70ms
+ ✓ src/__tests__/store-sign-out.test.tsx (2 tests) 56ms
+ ✓ src/__tests__/rich-text-links.test.tsx (2 tests) 35ms
+ ✓ src/__tests__/session-recovery.test.ts (13 tests) 131ms
+ ✓ src/__tests__/links-update-recovery.test.ts (19 tests) 17ms
+
+ Test Files  12 passed (12)
+      Tests  77 passed (77)
+   Start at  22:01:53
+   Duration  9.22s (transform 1.58s, setup 0ms, collect 4.80s, tests 4.82s, environment 10.30s, prepare 2.42s)
+

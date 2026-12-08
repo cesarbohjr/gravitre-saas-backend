@@ -1,0 +1,242 @@
+From 41f243aec655b0094d7a953d635b9ac82fd86e52 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 21:47:43 +0000
+Subject: [PATCH 2/4] DEC-017: every server-side backend caller uses one
+ resolver
+
+The shared voice and backend proxies were already kept off localhost in
+a deployed build, but Voice TTS, Voice STT and the public OpenAPI export
+kept private resolvers: deployed without FASTAPI_BASE_URL they called the
+function's own localhost:8000, and the OpenAPI export also followed the
+not-yet-live api.gravitre.app alias. serverBackendOrigin() in
+public-urls.ts is now the only resolver; a guard test fails if any other
+module carries a localhost fallback. Local development keeps localhost.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../api/dec017-every-backend-caller.test.ts   | 77 +++++++++++++++++++
+ .../docs/api/openapi.json/route.ts            |  6 +-
+ apps/web/app/api/voice/stt/route.ts           |  7 +-
+ apps/web/app/api/voice/tts/route.ts           |  7 +-
+ apps/web/lib/backend-proxy.ts                 | 11 +--
+ apps/web/lib/public-urls.ts                   | 14 ++++
+ apps/web/lib/voice-api-proxy.ts               | 13 +---
+ 7 files changed, 106 insertions(+), 29 deletions(-)
+ create mode 100644 apps/web/__tests__/api/dec017-every-backend-caller.test.ts
+
+diff --git a/apps/web/__tests__/api/dec017-every-backend-caller.test.ts b/apps/web/__tests__/api/dec017-every-backend-caller.test.ts
+new file mode 100644
+index 000000000..ef2f98a99
+--- /dev/null
++++ b/apps/web/__tests__/api/dec017-every-backend-caller.test.ts
+@@ -0,0 +1,77 @@
++import { readdirSync, readFileSync, statSync } from "node:fs"
++import path from "node:path"
++import { afterEach, describe, expect, it, vi } from "vitest"
++import { NextRequest } from "next/server"
++import { PRODUCTION_BACKEND_URL } from "@/lib/public-urls"
++
++/**
++ * DEC-017: a deployed build must never send a request to its own localhost because FASTAPI_BASE_URL
++ * is absent. The shared voice and backend proxies were repaired; three routes kept private
++ * resolvers that still fell back to localhost:8000 in production (Voice TTS, Voice STT, the public
++ * OpenAPI export). Every server-side caller now goes through the one resolver.
++ */
++afterEach(() => {
++  vi.unstubAllEnvs()
++  vi.unstubAllGlobals()
++  vi.resetModules()
++})
++
++function captureFetch(reply: () => Response) {
++  const urls: string[] = []
++  vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => { urls.push(String(url)); return reply() }))
++  return urls
++}
++const json = (body: unknown) => () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
++const post = (url: string, body: BodyInit) => new NextRequest(url, { method: "POST", body, headers: { authorization: "Bearer t", "x-org-id": "org", "x-environment": "production", "content-type": "application/json" } })
++
++const callers = [
++  { name: "Voice TTS", run: async () => (await import("@/app/api/voice/tts/route")).POST(post("https://gravitre.app/api/voice/tts", JSON.stringify({ text: "hi" }))), reply: () => new Response(new Blob(["mp3"]), { status: 200, headers: { "content-type": "audio/mpeg" } }) },
++  { name: "Voice STT", run: async () => (await import("@/app/api/voice/stt/route")).POST(post("https://gravitre.app/api/voice/stt", "audio")), reply: json({ transcript: "hi" }) },
++  { name: "OpenAPI export", run: async () => (await import("@/app/(marketing)/docs/api/openapi.json/route")).GET(), reply: json({ openapi: "3.1.0", paths: {} }) },
++]
++
++describe("DEC-017: no server-side caller reaches localhost in a deployed build", () => {
++  for (const caller of callers) {
++    it(`${caller.name}: deployed without FASTAPI_BASE_URL uses the canonical backend`, async () => {
++      vi.stubEnv("NODE_ENV", "production")
++      vi.stubEnv("FASTAPI_BASE_URL", "")
++      const urls = captureFetch(caller.reply)
++      await caller.run()
++      expect(urls).toHaveLength(1)
++      expect(urls[0].startsWith(`${PRODUCTION_BACKEND_URL}/`)).toBe(true)
++    })
++
++    it(`${caller.name}: the not-yet-live api.gravitre.app alias resolves to the canonical backend`, async () => {
++      vi.stubEnv("NODE_ENV", "production")
++      vi.stubEnv("FASTAPI_BASE_URL", "https://api.gravitre.app")
++      const urls = captureFetch(caller.reply)
++      await caller.run()
++      expect(urls[0].startsWith(`${PRODUCTION_BACKEND_URL}/`)).toBe(true)
++    })
++
++    it(`${caller.name}: control, local development without an origin keeps localhost`, async () => {
++      vi.stubEnv("NODE_ENV", "development")
++      vi.stubEnv("FASTAPI_BASE_URL", "")
++      const urls = captureFetch(caller.reply)
++      await caller.run()
++      expect(urls[0].startsWith("http://localhost:8000/")).toBe(true)
++    })
++  }
++
++  it("no module keeps a private localhost fallback outside the shared resolver", () => {
++    const root = path.resolve(__dirname, "../..")
++    const found: string[] = []
++    const walk = (dir: string) => {
++      for (const name of readdirSync(dir)) {
++        if (["node_modules", ".next", "__tests__"].includes(name) || name.startsWith(".")) continue
++        const full = path.join(dir, name)
++        if (statSync(full).isDirectory()) walk(full)
++        else if (/\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name) && /localhost:8000/.test(readFileSync(full, "utf8"))) {
++          found.push(path.relative(root, full).split(path.sep).join("/"))
++        }
++      }
++    }
++    for (const dir of ["app", "lib", "components", "hooks"]) walk(path.join(root, dir))
++    expect(found).toEqual(["lib/public-urls.ts"])
++  })
++})
+diff --git a/apps/web/app/(marketing)/docs/api/openapi.json/route.ts b/apps/web/app/(marketing)/docs/api/openapi.json/route.ts
+index f70d32362..8ed56b7c8 100644
+--- a/apps/web/app/(marketing)/docs/api/openapi.json/route.ts
++++ b/apps/web/app/(marketing)/docs/api/openapi.json/route.ts
+@@ -1,4 +1,5 @@
+ import { NextResponse } from "next/server"
++import { serverBackendOrigin } from "@/lib/public-urls"
+ 
+ const REDACTED_PREFIXES = ["/api/internal", "/api/admin"]
+ 
+@@ -29,9 +30,8 @@ function redactOpenApi(spec: Record<string, unknown>): Record<string, unknown> {
+ }
+ 
+ export async function GET() {
+-  const backendUrl = (process.env.FASTAPI_BASE_URL || "http://localhost:8000")
+-    .trim()
+-    .replace(/\/+$/, "")
++  // One resolver for every server-side caller (DEC-017).
++  const backendUrl = serverBackendOrigin()
+ 
+   try {
+     const response = await fetch(`${backendUrl}/openapi.json`, {
+diff --git a/apps/web/app/api/voice/stt/route.ts b/apps/web/app/api/voice/stt/route.ts
+index abddc7ab5..39c6e2721 100644
+--- a/apps/web/app/api/voice/stt/route.ts
++++ b/apps/web/app/api/voice/stt/route.ts
+@@ -1,10 +1,9 @@
+ import { NextRequest, NextResponse } from "next/server"
+-import { backendBaseUrl } from "@/lib/public-urls"
++import { serverBackendOrigin } from "@/lib/public-urls"
+ 
+ function getFastApiBaseUrl() {
+-  const configured = process.env.FASTAPI_BASE_URL?.trim()
+-  if (configured) return backendBaseUrl()
+-  return "http://localhost:8000"
++  // One resolver for every server-side caller (DEC-017): never this function's own localhost when deployed.
++  return serverBackendOrigin()
+ }
+ 
+ export async function POST(request: NextRequest) {
+diff --git a/apps/web/app/api/voice/tts/route.ts b/apps/web/app/api/voice/tts/route.ts
+index bc7d0522d..2fac2521b 100644
+--- a/apps/web/app/api/voice/tts/route.ts
++++ b/apps/web/app/api/voice/tts/route.ts
+@@ -1,10 +1,9 @@
+ import { NextRequest, NextResponse } from "next/server"
+-import { backendBaseUrl } from "@/lib/public-urls"
++import { serverBackendOrigin } from "@/lib/public-urls"
+ 
+ function getFastApiBaseUrl() {
+-  const configured = process.env.FASTAPI_BASE_URL?.trim()
+-  if (configured) return backendBaseUrl()
+-  return "http://localhost:8000"
++  // One resolver for every server-side caller (DEC-017): never this function's own localhost when deployed.
++  return serverBackendOrigin()
+ }
+ 
+ export async function POST(request: NextRequest) {
+diff --git a/apps/web/lib/backend-proxy.ts b/apps/web/lib/backend-proxy.ts
+index ac4382204..61e7ccbd0 100644
+--- a/apps/web/lib/backend-proxy.ts
++++ b/apps/web/lib/backend-proxy.ts
+@@ -1,17 +1,12 @@
+ import { NextRequest, NextResponse } from "next/server"
+-import { backendBaseUrl } from "@/lib/public-urls"
++import { serverBackendOrigin } from "@/lib/public-urls"
+ 
+ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" } as const
+ const METHODS_WITH_BODY = new Set(["POST", "PUT", "PATCH", "DELETE"])
+ 
+ function getFastApiBaseUrl() {
+-  // Prefer Railway prod when FASTAPI_BASE_URL is unset or still points at api.gravitre.app
+-  // before DNS is live. Local dev falls back to localhost when nothing is configured.
+-  const configured = process.env.FASTAPI_BASE_URL?.trim()
+-  if (configured || process.env.NODE_ENV === "production") {
+-    return backendBaseUrl()
+-  }
+-  return "http://localhost:8000"
++  // One resolver for every server-side caller (DEC-017): never this function's own localhost when deployed.
++  return serverBackendOrigin()
+ }
+ 
+ function buildBackendUrl(baseUrl: string, backendPath: string, request: NextRequest) {
+diff --git a/apps/web/lib/public-urls.ts b/apps/web/lib/public-urls.ts
+index bb37e3bad..2fd7a8f69 100644
+--- a/apps/web/lib/public-urls.ts
++++ b/apps/web/lib/public-urls.ts
+@@ -39,6 +39,20 @@ export function backendBaseUrl(): string {
+   return raw
+ }
+ 
++/** Local FastAPI for `next dev` only. */
++export const LOCAL_DEVELOPMENT_BACKEND_URL = "http://localhost:8000"
++
++/**
++ * The backend origin for every server-side caller (DEC-017). A configured origin, or any production
++ * build, goes through `backendBaseUrl()`, so a deployed function never reaches its own localhost
++ * because FASTAPI_BASE_URL is absent. Only local development without an origin keeps localhost.
++ */
++export function serverBackendOrigin(): string {
++  const configured = process.env.FASTAPI_BASE_URL?.trim()
++  if (configured || process.env.NODE_ENV === "production") return backendBaseUrl().replace(/\/+$/, "")
++  return LOCAL_DEVELOPMENT_BACKEND_URL
++}
++
+ /** User-visible API base (webhooks, docs) — routed through the app domain until api.gravitre.app is live. */
+ export function publicApiUrl(): string {
+   const explicit = trimUrl(process.env.NEXT_PUBLIC_API_URL)
+diff --git a/apps/web/lib/voice-api-proxy.ts b/apps/web/lib/voice-api-proxy.ts
+index b4f452ebe..4d587f51b 100644
+--- a/apps/web/lib/voice-api-proxy.ts
++++ b/apps/web/lib/voice-api-proxy.ts
+@@ -1,16 +1,9 @@
+ import { NextRequest, NextResponse } from "next/server"
+-import { backendBaseUrl } from "@/lib/public-urls"
++import { serverBackendOrigin } from "@/lib/public-urls"
+ 
+ export function voiceFastApiBase(): string {
+-  const configured = process.env.FASTAPI_BASE_URL?.trim()
+-  // In production, the voice proxy must use the same canonical backend
+-  // resolver as all other server-side API routes. Never direct a deployed
+-  // Vercel function at its own localhost just because an env var is absent.
+-  if (configured || process.env.NODE_ENV === "production") {
+-    return backendBaseUrl().replace(/\/+$/, "")
+-  }
+-  // Preserve the local FastAPI development path, without requiring Railway.
+-  return "http://localhost:8000"
++  // Same canonical resolver as every other server-side API route (DEC-017).
++  return serverBackendOrigin()
+ }
+ 
+ export function forwardAuthHeaders(

@@ -1,0 +1,7 @@
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+[31m+   "lib/__tests__/voice-local-cancel-candidate.test.ts",[39m
+[31m+   "lib/__tests__/voice-local-cancel-shadow-probe.test.ts",[39m
+[31m+   "lib/ai-inline-turn-persistence.test.ts",[39m
+[31m+   "lib/voice-api-proxy.audit.test.ts",[39m
+[31m+   "lib/voice-overlap-duck.test.ts",[39m
+      Tests  1 failed (1)

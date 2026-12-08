@@ -1,0 +1,432 @@
+[WebServer] ⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+[WebServer]  We detected multiple lockfiles and selected the directory of /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/pnpm-lock.yaml as the root directory.
+[WebServer]  To silence this warning, set `turbopack.root` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+[WebServer]    See https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack#root-directory for more information.
+[WebServer]  Detected additional lockfiles: 
+[WebServer]    * /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/pnpm-lock.yaml
+[WebServer] 
+[WebServer] ⚠ The Edge Runtime is deprecated. You can use the "nodejs" runtime instead. Learn more: https://nextjs.org/docs/messages/edge-runtime-deprecated
+
+Running 160 tests using 1 worker
+
+  ✓    1 [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry (18.1s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓    2 [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:60:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed (5.3s)
+  ✓    3 [desktop-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:51:7 › Assignment: an unconfirmed decision › no answer from Core: said in the dialog with focus, nothing offered again, page keeps saying so (8.1s)
+  ✓    4 [desktop-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:75:7 › Assignment: an unconfirmed decision › control: a refusal Core answered stays a refusal and the decision stays available (4.5s)
+  ✓    5 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:54:7 › Assignment: an unconfirmed push stays held until Core settles it › no answer, then reload: still held, Push not offered, nothing sent again (4.0s)
+  ✓    6 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:70:7 › Assignment: an unconfirmed push stays held until Core settles it › released only when Core records a delivery after it (9.5s)
+  ✘    7 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held (37.3s)
+  ✓    8 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:109:7 › Assignment: an unconfirmed push stays held until Core settles it › a 409 Core recorded as outcome_uncertain is held, not called nothing pushed (3.5s)
+  ✓    9 [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:122:7 › Assignment: an unconfirmed push stays held until Core settles it › control: a 409 Core blocked the push for is a refusal, and Push stays available after a reload (3.3s)
+  ✓   10 [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:55:7 › Assignment: no push without a saved safeguard › control: working storage saves the safeguard, then sends one push (2.0s)
+  ✓   11 [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus (2.4s)
+  ✓   12 [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus (2.4s)
+  ✓   13 [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place (2.6s)
+  ✓   14 [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried (2.5s)
+  ✓   15 [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available (2.0s)
+  ✓   16 [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment (2.2s)
+  ✓   17 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:72:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (2.0s)
+  ✓   18 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:97:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (2.3s)
+  ✓   19 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:109:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (2.0s)
+  ✓   20 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:121:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (9.6s)
+  ✓   21 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (4.6s)
+  ✓   22 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:159:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (8.7s)
+  ✓   23 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (3.9s)
+  -   24 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:199:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav
+  ✓   25 [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:30:7 › Goal outcome trace (mocked fixtures) › each run shows proposed, decision, provider confirmation and goal measurement, honestly (2.3s)
+  ✓   26 [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said (1.9s)
+  ✓   27 [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several (2.2s)
+  ✓   28 [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:114:7 › Goal outcome trace (mocked fixtures) › keyboard: the trace adds no tab stops, and each run's link is reachable in order (2.1s)
+  ✓   29 [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval (5.8s)
+  ✓   30 [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries (4.6s)
+  ✓   31 [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus (2.5s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   32 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375 (2.3s)
+  ✓   33 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at phone-375 (1.9s)
+  ✓   34 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375 (2.1s)
+  ✓   35 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375 (2.1s)
+  ✓   36 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375 (2.3s)
+  ✓   37 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375 (2.1s)
+  ✓   38 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375 (4.2s)
+  ✓   39 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at phone-375 (2.5s)
+  ✓   40 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768 (2.7s)
+  ✓   41 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at tablet-768 (2.3s)
+  ✓   42 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768 (2.4s)
+  ✓   43 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768 (2.8s)
+  ✓   44 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768 (2.2s)
+  ✓   45 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768 (2.8s)
+  ✓   46 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768 (2.9s)
+  ✓   47 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at tablet-768 (1.6s)
+  ✓   48 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024 (3.0s)
+  ✓   49 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024 (2.0s)
+  ✓   50 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024 (2.1s)
+  ✓   51 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024 (2.2s)
+  ✓   52 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024 (2.0s)
+  ✓   53 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024 (2.3s)
+  ✓   54 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024 (2.5s)
+  ✓   55 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024 (1.5s)
+  ✓   56 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280 (2.5s)
+  ✓   57 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at laptop-1280 (1.9s)
+  ✓   58 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280 (2.5s)
+  ✓   59 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280 (2.2s)
+  ✓   60 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280 (2.0s)
+  ✓   61 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280 (2.7s)
+  ✓   62 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280 (3.2s)
+  ✓   63 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at laptop-1280 (1.5s)
+  ✓   64 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440 (3.5s)
+  ✓   65 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at desktop-1440 (1.9s)
+  ✓   66 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440 (2.1s)
+  ✓   67 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440 (2.2s)
+  ✓   68 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440 (2.1s)
+  ✓   69 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440 (2.4s)
+  ✓   70 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440 (2.3s)
+  ✓   71 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at desktop-1440 (1.4s)
+  ✓   72 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:77:7 › Run page: an unconfirmed approval decision › execute approval: no answer from Core is held, announced and not offered again (3.1s)
+  ✓   73 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:87:7 › Run page: an unconfirmed approval decision › single in-graph approval: no answer from Core is held the same way (2.6s)
+  ✓   74 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again (2.8s)
+  ✓   75 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:118:7 › Run page: an unconfirmed approval decision › control: a refusal Core answered stays a refusal and the decision stays available (1.8s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   76 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (7.1s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   77 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (4.3s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Uncaught Error: Hydration failed because the server rendered HTML didn't match the client. As a result this tree will be regenerated on the client. This can happen if a SSR-ed Client Component used:
+[WebServer] 
+[WebServer] - A server/client branch `if (typeof window !== 'undefined')`.
+[WebServer] - Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.
+[WebServer] - Date formatting in a user's locale which doesn't match the server.
+[WebServer] - External changing data without sending a snapshot of it along with the HTML.
+[WebServer] - Invalid HTML tag nesting.
+[WebServer] 
+[WebServer] It can also happen if the client has a browser extension installed which messes with the HTML before React loaded.
+[WebServer] 
+[WebServer] https://react.dev/link/hydration-mismatch
+[WebServer] 
+[WebServer]   ...
+[WebServer]     <div className="flex min-w...">
+[WebServer]       <div>
+[WebServer]       <div data-gravitre-workspace-panel="" className="relative f...">
+[WebServer]         <main ref={{current:null}} className={"flex min..."}>
+[WebServer]           <SettingsShell activeSection="enterprise" isAdmin={true}>
+[WebServer]             <div className="st5 gv-set...">
+[WebServer]               <div className="gs-wrap">
+[WebServer]                 <aside className="gs-nav hid..." aria-label="Settings">
+[WebServer]                   <div style={{display:"flex", ...}}>
+[WebServer]                     <div>
+[WebServer]                     <SettingsFind>
+[WebServer]                     <nav aria-label="Settings s..." className="gs-nav-groups">
+[WebServer]                       <SettingsNavGroups isAdmin={true} query="" activeSection="enterprise" onSectionChange={undefined}>
+[WebServer]                         <div>
+[WebServer]                         <div className="gs-group">
+[WebServer]                           <span>
+[WebServer]                           <SettingsNavItem>
+[WebServer]                           <SettingsNavItem>
+[WebServer]                           <SettingsNavItem section={{id:"branding", ...}} activeSection="enterprise" ...>
+[WebServer]                             <LinkComponent href="/settings?..." onClick={undefined} className="gs-nav-item" ...>
+[WebServer]                               <a
+[WebServer]                                 className="gs-nav-item"
+[WebServer]                                 aria-current={undefined}
+[WebServer]                                 ref={function}
+[WebServer]                                 onClick={function onClick}
+[WebServer]                                 onMouseEnter={function onMouseEnter}
+[WebServer]                                 onTouchStart={function onTouchStart}
+[WebServer] +                               href="/settings?section=branding"
+[WebServer] -                               href="/settings/security"
+[WebServer]                               >
+[WebServer]                                 <Palette size={17} strokeWidth={1.8} aria-hidden={true}>
+[WebServer]                                   <svg
+[WebServer]                                     ref={null}
+[WebServer]                                     xmlns="http://www.w3.org/2000/svg"
+[WebServer]                                     width={17}
+[WebServer]                                     height={17}
+[WebServer]                                     viewBox="0 0 24 24"
+[WebServer]                                     fill="none"
+[WebServer]                                     stroke="currentColor"
+[WebServer]                                     strokeWidth={1.8}
+[WebServer]                                     strokeLinecap="round"
+[WebServer]                                     strokeLinejoin="round"
+[WebServer] +                                   className="lucide lucide-palette"
+[WebServer] -                                   className="lucide lucide-shield-check"
+[WebServer]                                     aria-hidden={true}
+[WebServer]                                   >
+[WebServer]                                     <path
+[WebServer] +                                     d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4..."
+[WebServer] -                                     d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1..."
+[WebServer]                                     >
+[WebServer] +                                   <circle cx="13.5" cy="6.5" r=".5" fill="currentColor">
+[WebServer] -                                   <path d="m9 12 2 2 4-4">
+[WebServer]                                     ...
+[WebServer]                                 ...
+[WebServer]                           ...
+[WebServer]                         ...
+[WebServer]                 ...
+[WebServer]       ...
+[WebServer] 
+[WebServer]     at <unknown> (https://react.dev/link/hydration-mismatch)
+[WebServer]     at circle (<anonymous>)
+[WebServer]     at Array.map (<anonymous>)
+[WebServer]     at SettingsNavItem (components/settings/settings-shell.tsx:231:22)
+[WebServer]     at <unknown> (components/settings/settings-shell.tsx:85:13)
+[WebServer]     at Array.map (<anonymous>)
+[WebServer]     at <unknown> (components/settings/settings-shell.tsx:84:21)
+[WebServer]     at Array.map (<anonymous>)
+[WebServer]     at SettingsNavGroups (components/settings/settings-shell.tsx:78:15)
+[WebServer]     at SettingsShell (components/settings/settings-shell.tsx:148:15)
+[WebServer]     at EnterprisePageContent (app/(app)/settings/enterprise/page.tsx:92:7)
+[WebServer]     at EnterprisePage (app/(app)/settings/enterprise/page.tsx:53:7)
+[WebServer]     at ShotSurface (app/e2e/shots/shot-view.tsx:108:9)
+[WebServer]     at Page (app/e2e/shots/settings-enterprise/page.tsx:9:7)
+[WebServer]   229 |   const body = (
+[WebServer]   230 |     <>
+[WebServer] > 231 |       {pill ? null : <Icon size={17} strokeWidth={1.8} aria-hidden />}
+[WebServer]       |                      ^
+[WebServer]   232 |       <span className="min-w-0 [overflow-wrap:anywhere]">{section.title}</span>
+[WebServer]   233 |     </>
+[WebServer]   234 |   )
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   78 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (6.1s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   79 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight (5.5s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   80 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice (5.3s)
+  ✓   81 [mobile-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry (3.4s)
+  ✓   82 [mobile-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:60:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed (3.3s)
+  ✓   83 [mobile-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:51:7 › Assignment: an unconfirmed decision › no answer from Core: said in the dialog with focus, nothing offered again, page keeps saying so (5.4s)
+  ✓   84 [mobile-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:75:7 › Assignment: an unconfirmed decision › control: a refusal Core answered stays a refusal and the decision stays available (4.2s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   85 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:54:7 › Assignment: an unconfirmed push stays held until Core settles it › no answer, then reload: still held, Push not offered, nothing sent again (4.7s)
+  ✓   86 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:70:7 › Assignment: an unconfirmed push stays held until Core settles it › released only when Core records a delivery after it (10.1s)
+  ✘   87 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held (37.8s)
+  ✓   88 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:109:7 › Assignment: an unconfirmed push stays held until Core settles it › a 409 Core recorded as outcome_uncertain is held, not called nothing pushed (3.3s)
+  ✓   89 [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:122:7 › Assignment: an unconfirmed push stays held until Core settles it › control: a 409 Core blocked the push for is a refusal, and Push stays available after a reload (4.0s)
+  ✓   90 [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:55:7 › Assignment: no push without a saved safeguard › control: working storage saves the safeguard, then sends one push (2.2s)
+  ✓   91 [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus (2.5s)
+  ✓   92 [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus (2.9s)
+  ✓   93 [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place (3.6s)
+  ✓   94 [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried (2.7s)
+  ✓   95 [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available (2.2s)
+  ✓   96 [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment (2.5s)
+  ✓   97 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:72:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (2.1s)
+  ✓   98 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:97:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (2.0s)
+  ✓   99 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:109:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (1.9s)
+  ✓  100 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:121:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (5.6s)
+  ✓  101 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (4.9s)
+  ✓  102 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:159:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (2.3s)
+  ✓  103 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (3.5s)
+  ✓  104 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:199:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav (23.9s)
+  ✓  105 [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:30:7 › Goal outcome trace (mocked fixtures) › each run shows proposed, decision, provider confirmation and goal measurement, honestly (2.1s)
+  ✓  106 [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said (1.8s)
+  ✓  107 [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several (2.1s)
+  ✓  108 [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:114:7 › Goal outcome trace (mocked fixtures) › keyboard: the trace adds no tab stops, and each run's link is reachable in order (1.9s)
+  ✓  109 [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval (2.2s)
+  ✓  110 [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries (5.0s)
+  ✓  111 [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus (3.9s)
+  -  112 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375
+  -  113 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at phone-375
+  -  114 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375
+  -  115 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375
+  -  116 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375
+  -  117 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375
+  -  118 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375
+  -  119 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at phone-375
+  -  120 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768
+  -  121 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at tablet-768
+  -  122 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768
+  -  123 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768
+  -  124 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768
+  -  125 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768
+  -  126 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768
+  -  127 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at tablet-768
+  -  128 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024
+  -  129 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024
+  -  130 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024
+  -  131 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024
+  -  132 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024
+  -  133 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024
+  -  134 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024
+  -  135 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024
+  -  136 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280
+  -  137 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at laptop-1280
+  -  138 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280
+  -  139 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280
+  -  140 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280
+  -  141 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280
+  -  142 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280
+  -  143 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at laptop-1280
+  -  144 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440
+  -  145 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at desktop-1440
+  -  146 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440
+  -  147 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440
+  -  148 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440
+  -  149 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440
+  -  150 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440
+  -  151 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at desktop-1440
+  ✓  152 [mobile-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:77:7 › Run page: an unconfirmed approval decision › execute approval: no answer from Core is held, announced and not offered again (3.7s)
+  ✓  153 [mobile-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:87:7 › Run page: an unconfirmed approval decision › single in-graph approval: no answer from Core is held the same way (3.8s)
+  ✓  154 [mobile-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again (4.4s)
+  ✓  155 [mobile-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:118:7 › Run page: an unconfirmed approval decision › control: a refusal Core answered stays a refusal and the decision stays available (1.9s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓  156 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (7.4s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓  157 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (4.3s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Uncaught Error: Hydration failed because the server rendered HTML didn't match the client. As a result this tree will be regenerated on the client. This can happen if a SSR-ed Client Component used:
+[WebServer] 
+[WebServer] - A server/client branch `if (typeof window !== 'undefined')`.
+[WebServer] - Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.
+[WebServer] - Date formatting in a user's locale which doesn't match the server.
+[WebServer] - External changing data without sending a snapshot of it along with the HTML.
+[WebServer] - Invalid HTML tag nesting.
+[WebServer] 
+[WebServer] It can also happen if the client has a browser extension installed which messes with the HTML before React loaded.
+[WebServer] 
+[WebServer] https://react.dev/link/hydration-mismatch
+[WebServer] 
+[WebServer]   ...
+[WebServer]     <div className="flex min-w...">
+[WebServer]       <div>
+[WebServer]       <div data-gravitre-workspace-panel="" className="relative f...">
+[WebServer]         <main ref={{current:null}} className={"flex min..."}>
+[WebServer]           <SettingsShell activeSection="enterprise" isAdmin={true}>
+[WebServer]             <div className="st5 gv-set...">
+[WebServer]               <div className="gs-wrap">
+[WebServer]                 <aside className="gs-nav hid..." aria-label="Settings">
+[WebServer]                   <div style={{display:"flex", ...}}>
+[WebServer]                     <div>
+[WebServer]                     <SettingsFind>
+[WebServer]                     <nav aria-label="Settings s..." className="gs-nav-groups">
+[WebServer]                       <SettingsNavGroups isAdmin={true} query="" activeSection="enterprise" onSectionChange={undefined}>
+[WebServer]                         <div>
+[WebServer]                         <div className="gs-group">
+[WebServer]                           <span>
+[WebServer]                           <SettingsNavItem>
+[WebServer]                           <SettingsNavItem>
+[WebServer]                           <SettingsNavItem section={{id:"branding", ...}} activeSection="enterprise" ...>
+[WebServer]                             <LinkComponent href="/settings?..." onClick={undefined} className="gs-nav-item" ...>
+[WebServer]                               <a
+[WebServer]                                 className="gs-nav-item"
+[WebServer]                                 aria-current={undefined}
+[WebServer]                                 ref={function}
+[WebServer]                                 onClick={function onClick}
+[WebServer]                                 onMouseEnter={function onMouseEnter}
+[WebServer]                                 onTouchStart={function onTouchStart}
+[WebServer] +                               href="/settings?section=branding"
+[WebServer] -                               href="/settings/security"
+[WebServer]                               >
+[WebServer]                                 <Palette size={17} strokeWidth={1.8} aria-hidden={true}>
+[WebServer]                                   <svg
+[WebServer]                                     ref={null}
+[WebServer]                                     xmlns="http://www.w3.org/2000/svg"
+[WebServer]                                     width={17}
+[WebServer]                                     height={17}
+[WebServer]                                     viewBox="0 0 24 24"
+[WebServer]                                     fill="none"
+[WebServer]                                     stroke="currentColor"
+[WebServer]                                     strokeWidth={1.8}
+[WebServer]                                     strokeLinecap="round"
+[WebServer]                                     strokeLinejoin="round"
+[WebServer] +                                   className="lucide lucide-palette"
+[WebServer] -                                   className="lucide lucide-shield-check"
+[WebServer]                                     aria-hidden={true}
+[WebServer]                                   >
+[WebServer]                                     <path
+[WebServer] +                                     d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4..."
+[WebServer] -                                     d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1..."
+[WebServer]                                     >
+[WebServer] +                                   <circle cx="13.5" cy="6.5" r=".5" fill="currentColor">
+[WebServer] -                                   <path d="m9 12 2 2 4-4">
+[WebServer]                                     ...
+[WebServer]                                 ...
+[WebServer]                           ...
+[WebServer]                         ...
+[WebServer]                 ...
+[WebServer]       ...
+[WebServer] 
+[WebServer]     at <unknown> (https://react.dev/link/hydration-mismatch)
+[WebServer]     at circle (<anonymous>)
+[WebServer]     at Array.map (<anonymous>)
+[WebServer]     at SettingsNavItem (components/settings/settings-shell.tsx:231:22)
+[WebServer]     at <unknown> (components/settings/settings-shell.tsx:85:13)
+[WebServer]     at Array.map (<anonymous>)
+[WebServer]     at <unknown> (components/settings/settings-shell.tsx:84:21)
+[WebServer]     at Array.map (<anonymous>)
+[WebServer]     at SettingsNavGroups (components/settings/settings-shell.tsx:78:15)
+[WebServer]     at SettingsShell (components/settings/settings-shell.tsx:148:15)
+[WebServer]     at EnterprisePageContent (app/(app)/settings/enterprise/page.tsx:92:7)
+[WebServer]     at EnterprisePage (app/(app)/settings/enterprise/page.tsx:53:7)
+[WebServer]     at ShotSurface (app/e2e/shots/shot-view.tsx:108:9)
+[WebServer]     at Page (app/e2e/shots/settings-enterprise/page.tsx:9:7)
+[WebServer]   229 |   const body = (
+[WebServer]   230 |     <>
+[WebServer] > 231 |       {pill ? null : <Icon size={17} strokeWidth={1.8} aria-hidden />}
+[WebServer]       |                      ^
+[WebServer]   232 |       <span className="min-w-0 [overflow-wrap:anywhere]">{section.title}</span>
+[WebServer]   233 |     </>
+[WebServer]   234 |   )
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓  158 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (6.1s)
+  -  159 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight
+  -  160 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice
+
+
+  1) [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held 
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 1
+    Received:   1
+
+    Call Log:
+    - Timeout 30000ms exceeded while waiting on the predicate
+
+      94 |     await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
+      95 |     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    > 96 |     await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(1)
+         |                                                         ^
+      97 |     await expect(pushButton(page)).toBeDisabled()
+      98 |     await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-05T09:00:00+02:00" }) })
+      99 |     await page.waitForTimeout(5500)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-hold.spec.ts:96:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-hold-Assig-91849-ime-from-Core-keeps-it-held-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-hold-Assig-91849-ime-from-Core-keeps-it-held-desktop-chromium/error-context.md
+
+  2) [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held 
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 1
+    Received:   1
+
+    Call Log:
+    - Timeout 30000ms exceeded while waiting on the predicate
+
+      94 |     await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
+      95 |     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    > 96 |     await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(1)
+         |                                                         ^
+      97 |     await expect(pushButton(page)).toBeDisabled()
+      98 |     await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-05T09:00:00+02:00" }) })
+      99 |     await page.waitForTimeout(5500)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-push-hold.spec.ts:96:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-push-hold-Assig-91849-ime-from-Core-keeps-it-held-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-push-hold-Assig-91849-ime-from-Core-keeps-it-held-mobile-chromium/error-context.md
+
+  2 failed
+    [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held 
+    [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:85:7 › Assignment: an unconfirmed push stays held until Core settles it › an older or equivalent delivery time from Core keeps it held 
+  43 skipped
+  115 passed (9.0m)

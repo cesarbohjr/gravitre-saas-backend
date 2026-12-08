@@ -1,0 +1,84 @@
+From 08c9edbbc08c4beadfddfa16124b126502ae6330 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 21:44:58 +0000
+Subject: [PATCH 1/4] Web tests: collect the five test files that never ran,
+ and keep it that way
+
+vitest only collected __tests__/**, so five test files beside their
+modules in lib/ had never run, including lib/voice-api-proxy.audit.test.ts,
+which the remediation register cites as DEC-016/DEC-017 evidence. They
+are now collected (29 tests, all passing), and a meta test fails when any
+*.test.ts(x) in apps/web sits outside the include globs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../meta/every-test-file-runs.test.ts         | 43 +++++++++++++++++++
+ apps/web/vitest.config.ts                     |  4 +-
+ 2 files changed, 46 insertions(+), 1 deletion(-)
+ create mode 100644 apps/web/__tests__/meta/every-test-file-runs.test.ts
+
+diff --git a/apps/web/__tests__/meta/every-test-file-runs.test.ts b/apps/web/__tests__/meta/every-test-file-runs.test.ts
+new file mode 100644
+index 000000000..0bcdabeb8
+--- /dev/null
++++ b/apps/web/__tests__/meta/every-test-file-runs.test.ts
+@@ -0,0 +1,43 @@
++import { readdirSync, readFileSync, statSync } from "node:fs"
++import path from "node:path"
++import { describe, expect, it } from "vitest"
++
++/**
++ * A test file outside vitest's `include` is never collected, so it can't fail. Five such files
++ * (among them the DEC-016/DEC-017 voice proxy audit the remediation register cites) sat outside
++ * `__tests__/**` and had never run. Every *.test.ts(x) in this app must be matched by `include`.
++ */
++const ROOT = path.resolve(__dirname, "../..")
++const SKIP = new Set(["node_modules", ".next", "dist", "coverage", "playwright-report", "test-results"])
++
++function testFiles(dir: string, out: string[] = []): string[] {
++  for (const name of readdirSync(dir)) {
++    if (SKIP.has(name) || name.startsWith(".")) continue
++    const full = path.join(dir, name)
++    if (statSync(full).isDirectory()) testFiles(full, out)
++    else if (/\.test\.tsx?$/.test(name)) out.push(path.relative(ROOT, full).split(path.sep).join("/"))
++  }
++  return out
++}
++
++function includeGlobs(): RegExp[] {
++  const config = readFileSync(path.join(ROOT, "vitest.config.ts"), "utf8")
++  const list = /include:\s*\[([^\]]*)\]/.exec(config)?.[1] ?? ""
++  return [...list.matchAll(/"([^"]+)"/g)].map(([, glob]) => {
++    const re = glob
++      .replace(/[.+^$()|]/g, "\\$&")
++      .replace(/\{([^}]+)\}/g, (_, alts: string) => `(?:${alts.split(",").join("|")})`)
++      .replace(/\*\*\//g, "(?:.*/)?")
++      .replace(/\*/g, "[^/]*")
++    return new RegExp(`^${re}$`)
++  })
++}
++
++describe("vitest collects every test file in apps/web", () => {
++  it("no *.test.ts(x) sits outside the include globs", () => {
++    const globs = includeGlobs()
++    expect(globs.length).toBeGreaterThan(0)
++    const orphans = testFiles(ROOT).filter((file) => !globs.some((g) => g.test(file)))
++    expect(orphans).toEqual([])
++  })
++})
+diff --git a/apps/web/vitest.config.ts b/apps/web/vitest.config.ts
+index a955a1b6d..206d3f7f0 100644
+--- a/apps/web/vitest.config.ts
++++ b/apps/web/vitest.config.ts
+@@ -7,7 +7,9 @@ export default defineConfig({
+     // `.tsx` was missing, so every component test in __tests__ was collected by
+     // nobody and silently reported nothing -- knowledge-citation-card.test.tsx had
+     // never run once. A test that cannot fail is worse than no test.
+-    include: ["__tests__/**/*.test.{ts,tsx}"],
++    // Tests beside their module (lib/**) were likewise never collected: five, including the
++    // DEC-016/DEC-017 voice proxy audit. __tests__/meta/every-test-file-runs.test.ts keeps this list honest.
++    include: ["__tests__/**/*.test.{ts,tsx}", "lib/**/*.test.{ts,tsx}"],
+     setupFiles: ["./__tests__/setup.ts"],
+   },
+   resolve: {
