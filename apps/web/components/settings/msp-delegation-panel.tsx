@@ -1,13 +1,14 @@
 "use client"
 
 import { confirmDialog } from "@/components/agents/overlays/confirm"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { toast } from "@/components/agents/overlays/toast"
 import { mspDelegationsApi, type MspAuditEvent, type MspGrant } from "@/lib/msp-delegations"
 import { personLabel } from "@/lib/msp-program"
+import { classifyWriteFailure } from "@/lib/write-outcome"
 
 const HEALTH_ACTIONS = ["account.health.read", "billing.summary.read", "usage.aggregate.read"] as const
 
@@ -47,6 +48,24 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
   const grants = data?.grants ?? []
   const audit = data?.audit ?? []
   const memberById = new Map(members.map((member) => [member.user_id, member]))
+  // A grant or removal answered after the person moved to another client says nothing there.
+  const currentOrg = useRef(customerOrgId)
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null)
+  useEffect(() => {
+    currentOrg.current = customerOrgId
+    setUnconfirmed(null)
+  }, [customerOrgId])
+
+  function reportFailure(err: unknown, uncertainText: string, fallback: string) {
+    const failure = classifyWriteFailure(err)
+    if (failure.kind === "uncertain" || failure.kind === "existing") {
+      // Core may have applied it. Re-read instead of calling it a failure that invites a second try.
+      setUnconfirmed(uncertainText)
+      void mutate()
+      return
+    }
+    toast.error(err instanceof Error && err.message ? err.message : fallback)
+  }
 
   async function createGrant() {
     if (!provider || !granteeId) {
@@ -55,7 +74,9 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
     }
     const person = memberById.get(granteeId)
     const span = DURATIONS.find((row) => row.id === duration) ?? DURATIONS[1]
+    const org = customerOrgId
     setBusy(true)
+    setUnconfirmed(null)
     try {
       await mspDelegationsApi.create({
         provider_org_id: provider.id,
@@ -65,11 +86,13 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
         actions: [...HEALTH_ACTIONS],
         expires_at: new Date(Date.now() + span.ms).toISOString(),
       })
+      if (currentOrg.current !== org) return
       setGranteeId("")
       await mutate()
       toast.success(`${personLabel(person ?? {}, "They")} can now see this workspace's health for ${span.label}`)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not give access")
+      if (currentOrg.current !== org) return
+      reportFailure(err, "We couldn't confirm whether access was given. Check who has access below before giving it again.", "Could not give access")
     } finally {
       setBusy(false)
     }
@@ -78,13 +101,17 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
   async function revokeGrant(grant: MspGrant) {
     const who = personLabel({ name: grant.grantee_name, email: grant.grantee_email }, "this person")
     if (!(await confirmDialog({ title: `Remove health access for ${who}?`, description: "It stops on their next request.", confirmLabel: "Remove access" }))) return
+    const org = customerOrgId
     setBusy(true)
+    setUnconfirmed(null)
     try {
-      await mspDelegationsApi.revoke(grant.id, customerOrgId)
+      await mspDelegationsApi.revoke(grant.id, org)
+      if (currentOrg.current !== org) return
       await mutate()
       toast.success("Access removed")
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not remove access")
+      if (currentOrg.current !== org) return
+      reportFailure(err, "We couldn't confirm whether access was removed. Check who has access below before removing it again.", "Could not remove access")
     } finally {
       setBusy(false)
     }
@@ -111,6 +138,11 @@ export function MspDelegationPanel({ customerOrgId }: { customerOrgId: string })
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error instanceof Error ? error.message : "Could not load access"}
+        </p>
+      )}
+      {unconfirmed && (
+        <p role="alert" className="text-xs text-foreground">
+          {unconfirmed}
         </p>
       )}
       {!isLoading && !error && !provider && (
