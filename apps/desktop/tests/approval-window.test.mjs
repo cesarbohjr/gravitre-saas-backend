@@ -8,6 +8,10 @@ const hook = registerHooks({
     if (specifier.startsWith("@web/")) {
       return nextResolve(new URL(`../../web/${specifier.slice(5)}.ts`, import.meta.url).href, context)
     }
+    // Source files import their siblings without an extension, as the bundler allows.
+    if (/^\.\.?\//.test(specifier) && !/\.[cm]?[jt]sx?$/.test(specifier) && context.parentURL?.endsWith(".ts")) {
+      return nextResolve(`${specifier}.ts`, context)
+    }
     return nextResolve(specifier, context)
   },
 })

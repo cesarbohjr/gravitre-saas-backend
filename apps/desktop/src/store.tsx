@@ -3,7 +3,8 @@ import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
-import { approvalFailure, approvalReceipt, errorText } from "./lib/receipt"
+import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
+import { markUnconfirmed, reconcile, reconciledText, scopeKey } from "./lib/recovery"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
 import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
 
@@ -66,6 +67,8 @@ type Store = {
   /** Last successful sync, or null while offline / never loaded. */
   synced: { at: number | null; offline: boolean }
   web: (path?: string) => void
+  /** Keep an approval or rejection Core didn't confirm, so the next load can say what Core recorded. */
+  decisionUnconfirmed: (a: Approval) => void
   switchWorkspace: (orgId: string) => void
   signOut: () => void
 }
@@ -80,12 +83,13 @@ export function useStore(): Store {
 
 const message = errorText
 
-async function nativeNotify(title: string, body: string) {
+async function nativeNotify(title: string, body: string, stillCurrent: () => boolean) {
   try {
     const n = await import("@tauri-apps/plugin-notification")
     let granted = await n.isPermissionGranted()
     if (!granted) granted = (await n.requestPermission()) === "granted"
-    if (granted) n.sendNotification({ title, body })
+    // The permission prompt can outlast a workspace switch or sign-out: never post the old one's news.
+    if (granted && stillCurrent()) n.sendNotification({ title, body })
   } catch {
     /* browser preview */
   }
@@ -178,13 +182,20 @@ export function StoreProvider({
   const [notices, setNotices] = useState<Notice[]>([])
   const dismissNotice = useCallback((id: number) => setNotices((n) => n.filter((x) => x.id !== id)), [])
   /** Native notification when Gravitre is in the background; an in-app card (with its buttons) when it is in front. */
-  const notify = useCallback((n: Omit<Notice, "id" | "time">) => {
+  const meRef = useRef<Me | null>(null)
+  const notify = useCallback((n: Omit<Notice, "id" | "time">, stillCurrent: () => boolean) => {
+    if (!stillCurrent()) return
     if (document.visibilityState === "visible" && document.hasFocus()) {
       const id = Date.now() + Math.random()
       const time = new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
       setNotices((prev) => [...prev.slice(-2), { ...n, id, time }])
       window.setTimeout(() => setNotices((prev) => prev.filter((x) => x.id !== id)), 12_000)
-    } else void nativeNotify(n.title, n.body)
+    } else {
+      // Outside the app, name the workspace when there is more than one, so news is never read as another's.
+      const orgs = meRef.current?.organizations ?? []
+      const here = orgs.length > 1 ? orgs.find((o) => o.id === sessionRef.current.orgId)?.name : null
+      void nativeNotify(here ? `${n.title} · ${here}` : n.title, n.body, stillCurrent)
+    }
   }, [])
   const [caps, setCaps] = useState<string[] | null>(null)
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && navigator.onLine === false)
@@ -232,18 +243,20 @@ export function StoreProvider({
   const loadApprovals = useCallback(async () => {
     const generation = scopeGeneration.current
     const activeScope = () => mounted.current && !signedOut.current && generation === scopeGeneration.current
+    let pending: Approval[] | null = null
     try {
       const rows = await api.approvals()
       if (!activeScope()) return
+      pending = rows
       setApprovals({ data: rows, at: Date.now(), error: null })
       const ids = new Set(rows.map((a) => a.id))
       const seen = seenApprovals.current
       if (seen && prefsRef.current.notifyApprovals && !notificationsHeld(prefsRef.current)) {
         const fresh = rows.filter((a) => !seen.has(a.id))
         if (fresh.length === 1) {
-          notify({ title: "Approval needed", body: `${fresh[0].title} · requested by ${fresh[0].requestedBy}`, open: { view: "appr", select: fresh[0].id }, approval: fresh[0] })
+          notify({ title: "Approval needed", body: `${fresh[0].title} · requested by ${fresh[0].requestedBy}`, open: { view: "appr", select: fresh[0].id }, approval: fresh[0] }, activeScope)
         } else if (fresh.length > 1) {
-          notify({ title: "Approvals needed", body: `${fresh.length} new requests are waiting on you`, open: { view: "appr" } })
+          notify({ title: "Approvals needed", body: `${fresh.length} new requests are waiting on you`, open: { view: "appr" } }, activeScope)
         }
       }
       seenApprovals.current = ids
@@ -251,11 +264,17 @@ export function StoreProvider({
       if (activeScope() && !handleError(err)) setApprovals((f) => ({ ...f, error: message(err, "Couldn't load approvals") }))
     }
     if (!activeScope()) return
+    const recoveryKey = scopeKey(sessionRef.current.orgId, sessionRef.current.environment)
     api
       .approvalHistory()
-      .then((rows) => { if (activeScope()) setHistory({ data: rows, at: Date.now(), error: null }) })
+      .then((rows) => {
+        if (!activeScope()) return
+        setHistory({ data: rows, at: Date.now(), error: null })
+        // Decisions this computer couldn't confirm are settled only by Core's own two lists.
+        if (pending) for (const line of reconciledText(reconcile(recoveryKey, pending, rows))) toast(line)
+      })
       .catch((err) => activeScope() && !handleError(err) && setHistory((f) => ({ ...f, error: message(err, "Couldn't load past decisions") })))
-  }, [api, handleError, notify])
+  }, [api, handleError, notify, toast])
 
   const loadAssignments = useCallback(async () => {
     const activeScope = scopeCheck()
@@ -270,14 +289,14 @@ export function StoreProvider({
           const before = seen.get(a.id)
           if (!before || before === a.status) continue
           if (a.status === "done" && p.notifyDone && !notificationsHeld(p)) {
-            notify({ title: "Assignment finished", body: a.outcome && a.outcome !== "Finished." ? `${a.title} · ${a.outcome.slice(0, 120)}` : a.title, open: { view: "assign", select: a.id } })
+            notify({ title: "Assignment finished", body: a.outcome && a.outcome !== "Finished." ? `${a.title} · ${a.outcome.slice(0, 120)}` : a.title, open: { view: "assign", select: a.id } }, activeScope)
           }
           // Failures still show during quiet hours.
           if (a.status === "failed" && p.notifyFailed) {
-            notify({ title: `Run failed: ${a.title}`, body: a.outcome || "Open Gravitre to see why.", open: { view: "assign", select: a.id } })
+            notify({ title: `Run failed: ${a.title}`, body: a.outcome || "Open Gravitre to see why.", open: { view: "assign", select: a.id } }, activeScope)
           }
           if (a.status === "waiting" && p.notifyApprovals && !notificationsHeld(p)) {
-            notify({ title: "Approval needed", body: `${a.title} · ${a.agent}`, open: { view: "assign", select: a.id } })
+            notify({ title: "Approval needed", body: `${a.title} · ${a.agent}`, open: { view: "assign", select: a.id } }, activeScope)
           }
         }
       }
@@ -330,7 +349,10 @@ export function StoreProvider({
     setTotals(empty({ hoursSaved: null, completed: null }))
     api
       .me()
-      .then(setMe)
+      .then((m) => {
+        meRef.current = m
+        setMe(m)
+      })
       .catch((err) => !handleError(err) && toast(message(err, "Couldn't load your account"), "error"))
     api
       .agents()
@@ -363,7 +385,15 @@ export function StoreProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, generation])
 
-  const web = useCallback((path = "/") => void openWeb(sessionRef.current.appBase, path), [])
+  const web = useCallback((path = "/") => {
+    const { appBase, orgId, environment } = sessionRef.current
+    void openWeb(appBase, path, { orgId, environment }).then((opened) => {
+      if (!opened) toast("That link can't be opened safely, so Gravitre didn't open it.", "error")
+    })
+  }, [toast])
+
+  const recoveryKeyNow = useCallback(() => scopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
+  const decisionUnconfirmed = useCallback((a: Approval) => markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title }), [recoveryKeyNow])
 
   useEffect(() => {
     const on = () => {
@@ -394,6 +424,11 @@ export function StoreProvider({
       const cancelTimer = approvalWindow.schedule(a.id, async () => {
         if (!activeScope()) return
         hideToast()
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          // Not sent at all, so it is safe to say so; it stays in the queue.
+          toast(`You're offline, so the approval for ${a.title} wasn't sent. It's still waiting for you.`, "error")
+          return
+        }
         try {
           const result = await api.approve(a.id, activeScope)
           if (!activeScope()) return
@@ -402,6 +437,7 @@ export function StoreProvider({
           toast(receipt.text, receipt.tone)
         } catch (err) {
           if (activeScope() && !(err instanceof SignedOutError)) {
+            if (approvalOutcomeUnknown(err)) markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title })
             const receipt = approvalFailure(err)
             toast(receipt.text, receipt.tone)
           }
@@ -421,7 +457,7 @@ export function StoreProvider({
       }
       setToasts((t) => [...t.slice(-2), { id, text: `Approval scheduled: ${a.title}`, tone: "ok", undo: { until: Date.now() + APPROVAL_UNDO_MS, cancel } }])
     },
-    [api, approvalWindow, loadApprovals, toast],
+    [api, approvalWindow, loadApprovals, recoveryKeyNow, toast],
   )
 
   // Keep the tray menu's live rows in step with the app.
@@ -492,6 +528,7 @@ export function StoreProvider({
     canApprove: caps == null || caps.includes("approve_writes"),
     synced: { at: approvals.at, offline },
     web,
+    decisionUnconfirmed,
     switchWorkspace,
     signOut,
   }

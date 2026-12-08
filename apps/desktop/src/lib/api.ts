@@ -1,4 +1,5 @@
 import { normalizeApprovals, type Approval } from "@web/components/approvals/decision-queue/model"
+import { safeLink, type LinkScope } from "./links"
 import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
 import type { DesktopSession } from "./session"
 
@@ -483,15 +484,21 @@ export function createApi(store: SessionStore) {
 
 export type Api = ReturnType<typeof createApi>
 
-/** Opens a gravitre.app page (or any https URL) in the default browser. */
-export async function openWeb(appBase: string, path = "/") {
-  const url = /^https?:\/\//.test(path) ? path : `${appBase.replace(/\/$/, "")}/${path.replace(/^\//, "")}`
+/**
+ * Opens a Gravitre page or an https link in the default browser, only after `safeLink` accepts it.
+ * Returns false, opening nothing, for a link it refuses. Pass the signed-in workspace so Gravitre's
+ * own pages know which workspace the link is for.
+ */
+export async function openWeb(appBase: string, path = "/", scope?: LinkScope | null): Promise<boolean> {
+  const link = safeLink(appBase, path, scope)
+  if (!link) return false
   try {
     const { invoke } = await import("@tauri-apps/api/core")
-    await invoke("open_web_deep_link", { path: url })
+    await invoke("open_web_deep_link", { path: link.url })
   } catch {
-    window.open(url, "_blank", "noopener,noreferrer")
+    window.open(link.url, "_blank", "noopener,noreferrer")
   }
+  return true
 }
 
 export type DesktopRelease = {

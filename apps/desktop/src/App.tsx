@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { StoreProvider, useStore, type Toast, type View } from "./store"
 import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
-import { desktopRelease, isNewer, openWeb, type DesktopRelease } from "./lib/api"
+import { desktopRelease, type DesktopRelease } from "./lib/api"
+import { updatePlan } from "./lib/update"
 import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
 import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
 import { SignIn, SignedIn, Unsupported } from "./views/SignIn"
@@ -27,17 +28,19 @@ const COMPACT: View[] = ["ask", "voice"]
 
 /** Links inside answers and pages open in the default browser, never inside the app window. */
 function useExternalLinks(appBase: string) {
+  const { web } = useStore()
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement | null)?.closest?.("a")
       const href = a?.getAttribute("href")
-      if (!a || !href || !/^https?:\/\//.test(href)) return
+      if (!a || !href || href.startsWith("#")) return
+      // Never let a link navigate the app window; `web` opens it only if it is safe.
       e.preventDefault()
-      void openWeb(appBase, href)
+      web(href)
     }
     document.addEventListener("click", onClick)
     return () => document.removeEventListener("click", onClick)
-  }, [appBase])
+  }, [appBase, web])
 }
 
 /** Release info from gravitre.app/desktop/latest.json, the file /download reads. */
@@ -241,19 +244,19 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
     return () => window.removeEventListener("keydown", onKey)
   }, [go, overlay, setOverlay])
 
-  if (version && release?.minimum && isNewer(release.minimum, version)) {
+  const update = updatePlan(version, release, session.appBase)
+  if (update.kind === "required" && release) {
     return <Unsupported release={release} />
   }
   if (welcome) return <SignedIn onDone={onWelcomeDone} />
 
   const view = nav.view
-  const newer = version && release && isNewer(release.version, version) ? release : null
   return (
     <div className="shell">
       <div className="body">
         <Rail />
         <main className="main">
-          {newer ? <UpdateBanner latest={newer.version} notes={newer.notes} /> : null}
+          {update.kind === "available" ? <UpdateBanner latest={update.version} notes={update.notesUrl} /> : null}
           <div className="view" key={`${view}`}>
             {view === "home" ? <Home /> : null}
             {view === "ask" ? <Ask /> : null}
