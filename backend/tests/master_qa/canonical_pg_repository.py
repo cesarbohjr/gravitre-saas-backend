@@ -118,7 +118,7 @@ class PgTable:
             "workflow_runs", "workflow_steps", "run_approvals", "play_runs",
             "workflows", "workflow_defs", "runs", "run_steps",
             "play_installations", "agent_action_outcomes", "audit_logs", "audit_events",
-            "notifications", "intelligence_outcome_events", "write_invoke_idempotency", "agent_execution_interrupts", "agent_jobs", "environments", "org_metric_definitions", "model_calls",
+            "notifications", "intelligence_outcome_events", "write_invoke_idempotency", "agent_execution_interrupts", "agent_jobs", "environments", "goals", "org_metric_definitions", "model_calls",
         }, name
         self.pg = pg
         self.connection = connection
