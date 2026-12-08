@@ -1,0 +1,406 @@
+From 999875209e17dc6dd44793f5b12fa9c4c6bb9405 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 18:21:39 +0000
+Subject: [PATCH 1/2] Trust & Safety: no second decision after an unconfirmed
+ answer
+
+The decision queue now follows the Approvals page rule. When an Approve or
+Reject gets no answer from Core (timeout, lost connection, 5xx), the row
+says it may or may not have gone through, focus moves there, and neither
+Approve nor Reject is offered again until a reload. Nothing is retried. A
+refusal Core answered stays a refusal.
+
+The rule now lives in lib/approvals/unconfirmed-decisions.ts and the
+Approvals page uses it too. It reads live state, so the Approve in an
+earlier new-request toast can't send a second decision either.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ ...trust-safety-unconfirmed-decision.test.tsx | 172 ++++++++++++++++++
+ apps/web/app/(app)/approvals/page.tsx         |  17 +-
+ .../trust-safety/trust-safety-approvals.tsx   |  37 +++-
+ .../lib/approvals/unconfirmed-decisions.ts    |  34 ++++
+ 4 files changed, 245 insertions(+), 15 deletions(-)
+ create mode 100644 apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+ create mode 100644 apps/web/lib/approvals/unconfirmed-decisions.ts
+
+diff --git a/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx b/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+new file mode 100644
+index 000000000..d3be60d0c
+--- /dev/null
++++ b/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+@@ -0,0 +1,172 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++const mocks = vi.hoisted(() => ({
++  swr: {} as Record<string, { data?: unknown; error?: Error }>,
++  queueKeys: [] as string[],
++  admin: { isAdmin: true, loading: false },
++  mutate: vi.fn(),
++  apiFetch: vi.fn(),
++  updateApprovalRules: vi.fn(),
++  toastSuccess: vi.fn(),
++  toastError: vi.fn(),
++  toastWarning: vi.fn(),
++  toastDismiss: vi.fn(),
++  approve: vi.fn(),
++  reject: vi.fn(),
++  toastInfo: vi.fn(),
++  toastApproval: vi.fn(() => "approval-toast"),
++}))
++
++vi.mock("swr", () => ({
++  default: (key: string | readonly unknown[] | null) => {
++    if (Array.isArray(key)) {
++      const scopedKey = String(key[0]) + ":" + String(key[2])
++      mocks.queueKeys.push(scopedKey)
++      return { ...(mocks.swr[scopedKey] ?? mocks.swr[String(key[0])] ?? {}), mutate: mocks.mutate }
++    }
++    return { ...(typeof key === "string" ? mocks.swr[key] ?? {} : {}), mutate: mocks.mutate }
++  },
++  useSWRConfig: () => ({ mutate: vi.fn() }),
++}))
++vi.mock("sonner", () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: mocks.toastWarning, info: mocks.toastInfo, dismiss: mocks.toastDismiss } }))
++vi.mock("@/components/trust-safety/overlays/toast", () => ({
++  toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: mocks.toastWarning, info: mocks.toastInfo, dismiss: mocks.toastDismiss, approval: mocks.toastApproval },
++}))
++vi.mock("@/lib/fetcher", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/fetcher")>()), apiFetch: mocks.apiFetch, fetcher: vi.fn() }))
++vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "u1" } }) }))
++vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => mocks.admin }))
++vi.mock("@/lib/api", () => ({
++  approvalsApi: { approve: mocks.approve, reject: mocks.reject },
++  settingsApi: { updateApprovalRules: mocks.updateApprovalRules },
++}))
++vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
++vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a> }))
++
++import { TrustSafetyApprovals } from "@/components/trust-safety/trust-safety-approvals"
++import { usePolicyState } from "@/components/trust-safety/trust-safety-policies"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const _rules = { customerEmailApproval: true, twoApprovalsHighRisk: false, autoApproveReadOnly: false, escalatePastDue: false, sla: "4h", slaMinutes: 240 }
++
++let root: Root
++let container: HTMLDivElement
++
++function Approvals() {
++  const policy = usePolicyState()
++  return <TrustSafetyApprovals policy={policy} onViewPast={() => {}} onViewPolicies={() => {}} />
++}
++
++beforeEach(() => {
++  vi.clearAllMocks()
++  mocks.queueKeys.length = 0
++  localStorage.removeItem("gravitre:selectedEnvironment")
++  localStorage.setItem("gravitre:selectedOrg", JSON.stringify({ id: "workspace-a", name: "Workspace A" }))
++  mocks.mutate.mockResolvedValue(undefined)
++  mocks.admin = { isAdmin: true, loading: false }
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++  localStorage.removeItem("gravitre:selectedOrg")
++  localStorage.removeItem("gravitre:selectedEnvironment")
++})
++
++
++/**
++ * The Trust & Safety decision queue follows the same rule as the Approvals page: a decision that
++ * got no answer from Core may or may not have gone through. It is said in place, focus moves to
++ * it, no second Approve or Reject is offered and nothing is retried. A refusal Core answered stays
++ * a refusal.
++ */
++const coreError = (status: number, message: string) =>
++  Object.assign(new Error(message), { name: "ApiRequestError", status })
++const lostConnection = () => new TypeError("Failed to fetch")
++
++function rowButtons() {
++  const buttons = [...container.querySelectorAll<HTMLButtonElement>(".ts-sec button")]
++  return {
++    approve: buttons.find((b) => b.textContent?.trim() === "Approve")!,
++    reject: buttons.find((b) => b.textContent?.trim() === "Reject")!,
++  }
++}
++const notice = () =>
++  [...container.querySelectorAll('[role="status"]')].find((n) => n.textContent?.includes("didn't get an answer"))
++
++function renderQueue() {
++  mocks.swr = { "/api/approvals": { data: { approvals: [{ id: "p", title: "Review request", status: "pending" }] } } }
++  act(() => root.render(<Approvals />))
++}
++
++describe("Trust & Safety queue: an unconfirmed decision", () => {
++  it.each([
++    ["a 504", () => coreError(504, "Upstream timed out")],
++    ["a lost connection", lostConnection],
++  ])("after %s on Approve: said in place, focus moved, no second Approve or Reject, no retry", async (_label, failure) => {
++    mocks.approve.mockRejectedValue(failure())
++    renderQueue()
++    await act(async () => rowButtons().approve.click())
++    expect(mocks.approve).toHaveBeenCalledTimes(1)
++
++    const status = notice()
++    expect(status?.textContent).toContain("may or may not have gone through")
++    expect(document.activeElement).toBe(status)
++    expect(rowButtons().approve.disabled).toBe(true)
++    expect(rowButtons().reject.disabled).toBe(true)
++    await act(async () => rowButtons().approve.click())
++    expect(mocks.approve).toHaveBeenCalledTimes(1)
++    // Nothing claims it failed or succeeded.
++    expect(mocks.toastError).not.toHaveBeenCalled()
++    expect(mocks.toastSuccess).not.toHaveBeenCalled()
++  })
++
++  it("after a 504 on Reject: the dialog closes, the same notice shows and nothing is offered again", async () => {
++    mocks.reject.mockRejectedValue(coreError(504, "Upstream timed out"))
++    renderQueue()
++    await act(async () => rowButtons().reject.click())
++    const reason = document.querySelector<HTMLTextAreaElement>("#ts-reject-reason")!
++    await act(async () => {
++      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "Wrong contact")
++      reason.dispatchEvent(new Event("input", { bubbles: true }))
++    })
++    const confirm = [...document.querySelectorAll<HTMLButtonElement>(".tso-btn.danger")].find((b) => b.textContent?.trim() === "Reject")!
++    await act(async () => confirm.click())
++    expect(mocks.reject).toHaveBeenCalledTimes(1)
++    expect(document.querySelector("#ts-reject-reason")).toBeNull()
++    expect(notice()).toBeDefined()
++    expect(rowButtons().approve.disabled).toBe(true)
++    expect(rowButtons().reject.disabled).toBe(true)
++    expect(mocks.toastError).not.toHaveBeenCalled()
++  })
++
++  it("control: a refusal Core answered stays a refusal and the controls stay", async () => {
++    mocks.approve.mockRejectedValue(coreError(403, "You can't approve this request"))
++    renderQueue()
++    await act(async () => rowButtons().approve.click())
++    expect(mocks.toastError).toHaveBeenCalledWith("You can't approve this request")
++    expect(notice()).toBeUndefined()
++    expect(rowButtons().approve.disabled).toBe(false)
++  })
++})
++
++it("the Approve in a new-request toast created before the unconfirmed decision sends nothing", async () => {
++  mocks.swr = { "/api/approvals": { data: { approvals: [] } } }
++  act(() => root.render(<Approvals />))
++  mocks.swr = { "/api/approvals": { data: { approvals: [{ id: "p", title: "Review request", status: "pending" }] } } }
++  act(() => root.render(<Approvals />))
++  const toastAction = mocks.toastApproval.mock.calls.at(-1)?.[1]?.action as { onClick: () => void } | undefined
++  expect(toastAction).toBeDefined()
++
++  mocks.approve.mockRejectedValue(coreError(504, "Upstream timed out"))
++  await act(async () => rowButtons().approve.click())
++  expect(notice()).toBeDefined()
++  await act(async () => toastAction!.onClick())
++  expect(mocks.approve).toHaveBeenCalledTimes(1)
++})
+diff --git a/apps/web/app/(app)/approvals/page.tsx b/apps/web/app/(app)/approvals/page.tsx
+index d1932c1ef..75375750e 100644
+--- a/apps/web/app/(app)/approvals/page.tsx
++++ b/apps/web/app/(app)/approvals/page.tsx
+@@ -15,7 +15,7 @@ import { useApprovalWorkspace, useApprovalWorkspaceQueue, type ApprovalWorkspace
+ import { useOrgAdmin } from "@/lib/use-org-admin"
+ import { useMyCapability } from "@/lib/use-my-capability"
+ import { approvalsApi } from "@/lib/api"
+-import { classifyWriteFailure } from "@/lib/write-outcome"
++import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+ import { resolveProvider } from "@/lib/provider-registry"
+ import { cn } from "@/lib/utils"
+ import { Textarea } from "@/components/ui/textarea"
+@@ -130,12 +130,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+   const [busyId, setBusyId] = useState<string | null>(null)
+   // Decisions sent without an answer from Core: they may or may not have gone through, so they
+   // are not offered again until the person reloads and sees what Core recorded. Never retried.
+-  const [unconfirmedIds, setUnconfirmedIds] = useState<ReadonlySet<string>>(() => new Set())
+-  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
+-    if (classifyWriteFailure(err).kind !== "uncertain") return false
+-    setUnconfirmedIds((prev) => new Set(prev).add(a.id))
+-    return true
+-  }
++  const unconfirmed = useUnconfirmedDecisions()
++  const holdUnconfirmed = (a: Approval, err: unknown): boolean => unconfirmed.hold(a.id, err)
+   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
+   const [rejectReason, setRejectReason] = useState("")
+   const [editTarget, setEditTarget] = useState<Approval | null>(null)
+@@ -255,7 +251,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+   }
+ 
+   const canDecide = (a: Approval) =>
+-    !unconfirmedIds.has(a.id) &&
++    !unconfirmed.has(a.id) &&
+     (adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId))
+ 
+   const nextAfter = (id: string) => {
+@@ -641,7 +637,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+               now={now}
+               busy={busyId === selected.id}
+               canDecide={canDecide(selected)}
+-              unconfirmed={unconfirmedIds.has(selected.id)}
++              unconfirmed={unconfirmed.has(selected.id)}
+               onApprove={() => void approve(selected)}
+               onReject={() => openReject(selected)}
+               onEditApprove={() => setEditTarget(selected)}
+@@ -923,8 +919,7 @@ function DetailPane({
+       {unconfirmed ? (
+         <p ref={unconfirmedRef} tabIndex={-1} role="status" className="ov-alert">
+           <AlertTriangle size={16} aria-hidden />
+-          Gravitre didn&apos;t get an answer about your decision, so it may or may not have gone through. Reload to see
+-          what was recorded before deciding again.
++          {UNCONFIRMED_DECISION_NOTICE}
+         </p>
+       ) : null}
+       <div className="dq-actions">
+diff --git a/apps/web/components/trust-safety/trust-safety-approvals.tsx b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+index bda55d366..4db9882b9 100644
+--- a/apps/web/components/trust-safety/trust-safety-approvals.tsx
++++ b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+@@ -18,6 +18,7 @@ import {
+ } from "@/lib/settings-api/roles"
+ import { approvalsApi } from "@/lib/api"
+ import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
++import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+ import { resolveProvider } from "@/lib/provider-registry"
+ import {
+   formatDuration,
+@@ -199,6 +200,18 @@ function ScopedTrustSafetyApprovals({
+ 
+   const [risk, setRisk] = useState<"all" | RiskLevel>("all")
+   const [busyId, setBusyId] = useState<string | null>(null)
++  // A decision with no answer from Core may have gone through: never retried, never offered again.
++  const unconfirmed = useUnconfirmedDecisions()
++  const [announceId, setAnnounceId] = useState<string | null>(null)
++  const announceRef = useRef<HTMLParagraphElement | null>(null)
++  useEffect(() => {
++    if (announceId) announceRef.current?.focus()
++  }, [announceId])
++  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
++    if (!unconfirmed.hold(a.id, err)) return false
++    setAnnounceId(a.id)
++    return true
++  }
+   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
+   const [rejectReason, setRejectReason] = useState("")
+   const [now, setNow] = useState(() => Date.now())
+@@ -232,7 +245,7 @@ function ScopedTrustSafetyApprovals({
+   const canDecide = (a: Approval) => adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === identity.userId)
+ 
+   const approve = async (a: Approval) => {
+-    if (busyId || !scope || !isCurrent()) return
++    if (busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
+     setBusyId(a.id)
+     try {
+       const result = await approvalsApi.approve(a.id, undefined, scope)
+@@ -244,6 +257,7 @@ function ScopedTrustSafetyApprovals({
+       toast[receipt.tone](receipt.title, { description: receipt.description })
+     } catch (err) {
+       if (!isCurrent()) return
++      if (holdUnconfirmed(a, err)) return
+       const message = err instanceof Error ? err.message : "Could not approve"
+       if (ALREADY_DECIDED.test(message)) {
+         await refresh()
+@@ -258,7 +272,7 @@ function ScopedTrustSafetyApprovals({
+   const reject = async () => {
+     const a = rejectTarget
+     const reason = rejectReason.trim()
+-    if (!a || busyId || !scope || !isCurrent()) return
++    if (!a || busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
+     if (!reason) {
+       toast.error("Add a reason so the requester knows what to change")
+       return
+@@ -273,6 +287,10 @@ function ScopedTrustSafetyApprovals({
+       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
+     } catch (err) {
+       if (!isCurrent()) return
++      if (holdUnconfirmed(a, err)) {
++        setRejectTarget(null)
++        return
++      }
+       const message = err instanceof Error ? err.message : "Could not reject"
+       if (ALREADY_DECIDED.test(message)) {
+         await refresh()
+@@ -393,6 +411,7 @@ function ScopedTrustSafetyApprovals({
+                   requested != null ? `waiting ${formatDuration(now - requested)}` : null,
+                 ].filter(Boolean)
+                 const allowed = canDecide(a)
++                const held = unconfirmed.has(a.id)
+                 return (
+                   <div key={a.id} className="ts-sec">
+                     <span className={tone.ico}><Icon name="agent" /></span>
+@@ -405,13 +424,23 @@ function ScopedTrustSafetyApprovals({
+                         <span className="ts-mono" style={{ fontSize: 12 }}>{a.requestedBy}</span>
+                         {meta.length ? ` · ${meta.join(" · ")}` : ""}
+                       </div>
++                      {held ? (
++                        <p
++                          ref={announceId === a.id ? announceRef : undefined}
++                          tabIndex={-1}
++                          role="status"
++                          style={{ fontSize: 13, color: "#8A5A00", marginTop: 6, lineHeight: 1.45 }}
++                        >
++                          {UNCONFIRMED_DECISION_NOTICE}
++                        </p>
++                      ) : null}
+                     </div>
+                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                       <Link href={`/approvals?id=${encodeURIComponent(a.id)}`} className="ts-btn text sm">Details</Link>
+                       {allowed ? (
+                         <>
+-                          <button type="button" className="ts-btn danger sm" disabled={busyId === a.id} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
+-                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id} onClick={() => void approve(a)}>
++                          <button type="button" className="ts-btn danger sm" disabled={busyId === a.id || held} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
++                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id || held} onClick={() => void approve(a)}>
+                             <Icon name="tick" size={15} width={2} />
+                             Approve
+                           </button>
+diff --git a/apps/web/lib/approvals/unconfirmed-decisions.ts b/apps/web/lib/approvals/unconfirmed-decisions.ts
+new file mode 100644
+index 000000000..51b5663f4
+--- /dev/null
++++ b/apps/web/lib/approvals/unconfirmed-decisions.ts
+@@ -0,0 +1,34 @@
++"use client"
++
++import { useCallback, useRef, useState } from "react"
++import { classifyWriteFailure } from "@/lib/write-outcome"
++
++/**
++ * One rule for every place a person decides an approval (the Approvals page, the Trust & Safety
++ * queue and the run page): a decision that got no answer from Core (timeout, lost connection, a
++ * 5xx, an answer withheld after a workspace switch) may or may not have gone through. It is never
++ * retried, and no second decision is offered on that request until the person reloads and sees
++ * what Core recorded. A refusal Core did answer is not unconfirmed.
++ */
++export const UNCONFIRMED_DECISION_NOTICE =
++  "Gravitre didn't get an answer about your decision, so it may or may not have gone through. Reload to see what was recorded before deciding again."
++
++export function isUnconfirmedDecision(error: unknown): boolean {
++  return classifyWriteFailure(error).kind === "uncertain"
++}
++
++export function useUnconfirmedDecisions() {
++  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set())
++  // Also kept in a ref: a toast action or shortcut created in an earlier render must still see it.
++  const live = useRef<Set<string>>(new Set())
++  /** Records the request as unconfirmed when the failure is uncertain. True when it did. */
++  const hold = useCallback((id: string, error: unknown): boolean => {
++    if (!isUnconfirmedDecision(error)) return false
++    live.current.add(id)
++    setIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
++    return true
++  }, [])
++  // `ids` in the deps re-renders consumers; the ref answers for closures from older renders.
++  const has = useCallback((id: string | null | undefined) => (id ? live.current.has(id) : false), [ids]) // eslint-disable-line react-hooks/exhaustive-deps
++  return { has, hold }
++}
+-- 
+2.43.0
+

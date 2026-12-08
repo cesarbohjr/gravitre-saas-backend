@@ -1,0 +1,630 @@
+diff --git a/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx b/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+new file mode 100644
+index 000000000..d3be60d0c
+--- /dev/null
++++ b/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+@@ -0,0 +1,172 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++const mocks = vi.hoisted(() => ({
++  swr: {} as Record<string, { data?: unknown; error?: Error }>,
++  queueKeys: [] as string[],
++  admin: { isAdmin: true, loading: false },
++  mutate: vi.fn(),
++  apiFetch: vi.fn(),
++  updateApprovalRules: vi.fn(),
++  toastSuccess: vi.fn(),
++  toastError: vi.fn(),
++  toastWarning: vi.fn(),
++  toastDismiss: vi.fn(),
++  approve: vi.fn(),
++  reject: vi.fn(),
++  toastInfo: vi.fn(),
++  toastApproval: vi.fn(() => "approval-toast"),
++}))
++
++vi.mock("swr", () => ({
++  default: (key: string | readonly unknown[] | null) => {
++    if (Array.isArray(key)) {
++      const scopedKey = String(key[0]) + ":" + String(key[2])
++      mocks.queueKeys.push(scopedKey)
++      return { ...(mocks.swr[scopedKey] ?? mocks.swr[String(key[0])] ?? {}), mutate: mocks.mutate }
++    }
++    return { ...(typeof key === "string" ? mocks.swr[key] ?? {} : {}), mutate: mocks.mutate }
++  },
++  useSWRConfig: () => ({ mutate: vi.fn() }),
++}))
++vi.mock("sonner", () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: mocks.toastWarning, info: mocks.toastInfo, dismiss: mocks.toastDismiss } }))
++vi.mock("@/components/trust-safety/overlays/toast", () => ({
++  toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: mocks.toastWarning, info: mocks.toastInfo, dismiss: mocks.toastDismiss, approval: mocks.toastApproval },
++}))
++vi.mock("@/lib/fetcher", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/fetcher")>()), apiFetch: mocks.apiFetch, fetcher: vi.fn() }))
++vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "u1" } }) }))
++vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => mocks.admin }))
++vi.mock("@/lib/api", () => ({
++  approvalsApi: { approve: mocks.approve, reject: mocks.reject },
++  settingsApi: { updateApprovalRules: mocks.updateApprovalRules },
++}))
++vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
++vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a> }))
++
++import { TrustSafetyApprovals } from "@/components/trust-safety/trust-safety-approvals"
++import { usePolicyState } from "@/components/trust-safety/trust-safety-policies"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const _rules = { customerEmailApproval: true, twoApprovalsHighRisk: false, autoApproveReadOnly: false, escalatePastDue: false, sla: "4h", slaMinutes: 240 }
++
++let root: Root
++let container: HTMLDivElement
++
++function Approvals() {
++  const policy = usePolicyState()
++  return <TrustSafetyApprovals policy={policy} onViewPast={() => {}} onViewPolicies={() => {}} />
++}
++
++beforeEach(() => {
++  vi.clearAllMocks()
++  mocks.queueKeys.length = 0
++  localStorage.removeItem("gravitre:selectedEnvironment")
++  localStorage.setItem("gravitre:selectedOrg", JSON.stringify({ id: "workspace-a", name: "Workspace A" }))
++  mocks.mutate.mockResolvedValue(undefined)
++  mocks.admin = { isAdmin: true, loading: false }
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++  localStorage.removeItem("gravitre:selectedOrg")
++  localStorage.removeItem("gravitre:selectedEnvironment")
++})
++
++
++/**
++ * The Trust & Safety decision queue follows the same rule as the Approvals page: a decision that
++ * got no answer from Core may or may not have gone through. It is said in place, focus moves to
++ * it, no second Approve or Reject is offered and nothing is retried. A refusal Core answered stays
++ * a refusal.
++ */
++const coreError = (status: number, message: string) =>
++  Object.assign(new Error(message), { name: "ApiRequestError", status })
++const lostConnection = () => new TypeError("Failed to fetch")
++
++function rowButtons() {
++  const buttons = [...container.querySelectorAll<HTMLButtonElement>(".ts-sec button")]
++  return {
++    approve: buttons.find((b) => b.textContent?.trim() === "Approve")!,
++    reject: buttons.find((b) => b.textContent?.trim() === "Reject")!,
++  }
++}
++const notice = () =>
++  [...container.querySelectorAll('[role="status"]')].find((n) => n.textContent?.includes("didn't get an answer"))
++
++function renderQueue() {
++  mocks.swr = { "/api/approvals": { data: { approvals: [{ id: "p", title: "Review request", status: "pending" }] } } }
++  act(() => root.render(<Approvals />))
++}
++
++describe("Trust & Safety queue: an unconfirmed decision", () => {
++  it.each([
++    ["a 504", () => coreError(504, "Upstream timed out")],
++    ["a lost connection", lostConnection],
++  ])("after %s on Approve: said in place, focus moved, no second Approve or Reject, no retry", async (_label, failure) => {
++    mocks.approve.mockRejectedValue(failure())
++    renderQueue()
++    await act(async () => rowButtons().approve.click())
++    expect(mocks.approve).toHaveBeenCalledTimes(1)
++
++    const status = notice()
++    expect(status?.textContent).toContain("may or may not have gone through")
++    expect(document.activeElement).toBe(status)
++    expect(rowButtons().approve.disabled).toBe(true)
++    expect(rowButtons().reject.disabled).toBe(true)
++    await act(async () => rowButtons().approve.click())
++    expect(mocks.approve).toHaveBeenCalledTimes(1)
++    // Nothing claims it failed or succeeded.
++    expect(mocks.toastError).not.toHaveBeenCalled()
++    expect(mocks.toastSuccess).not.toHaveBeenCalled()
++  })
++
++  it("after a 504 on Reject: the dialog closes, the same notice shows and nothing is offered again", async () => {
++    mocks.reject.mockRejectedValue(coreError(504, "Upstream timed out"))
++    renderQueue()
++    await act(async () => rowButtons().reject.click())
++    const reason = document.querySelector<HTMLTextAreaElement>("#ts-reject-reason")!
++    await act(async () => {
++      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "Wrong contact")
++      reason.dispatchEvent(new Event("input", { bubbles: true }))
++    })
++    const confirm = [...document.querySelectorAll<HTMLButtonElement>(".tso-btn.danger")].find((b) => b.textContent?.trim() === "Reject")!
++    await act(async () => confirm.click())
++    expect(mocks.reject).toHaveBeenCalledTimes(1)
++    expect(document.querySelector("#ts-reject-reason")).toBeNull()
++    expect(notice()).toBeDefined()
++    expect(rowButtons().approve.disabled).toBe(true)
++    expect(rowButtons().reject.disabled).toBe(true)
++    expect(mocks.toastError).not.toHaveBeenCalled()
++  })
++
++  it("control: a refusal Core answered stays a refusal and the controls stay", async () => {
++    mocks.approve.mockRejectedValue(coreError(403, "You can't approve this request"))
++    renderQueue()
++    await act(async () => rowButtons().approve.click())
++    expect(mocks.toastError).toHaveBeenCalledWith("You can't approve this request")
++    expect(notice()).toBeUndefined()
++    expect(rowButtons().approve.disabled).toBe(false)
++  })
++})
++
++it("the Approve in a new-request toast created before the unconfirmed decision sends nothing", async () => {
++  mocks.swr = { "/api/approvals": { data: { approvals: [] } } }
++  act(() => root.render(<Approvals />))
++  mocks.swr = { "/api/approvals": { data: { approvals: [{ id: "p", title: "Review request", status: "pending" }] } } }
++  act(() => root.render(<Approvals />))
++  const toastAction = mocks.toastApproval.mock.calls.at(-1)?.[1]?.action as { onClick: () => void } | undefined
++  expect(toastAction).toBeDefined()
++
++  mocks.approve.mockRejectedValue(coreError(504, "Upstream timed out"))
++  await act(async () => rowButtons().approve.click())
++  expect(notice()).toBeDefined()
++  await act(async () => toastAction!.onClick())
++  expect(mocks.approve).toHaveBeenCalledTimes(1)
++})
+diff --git a/apps/web/app/(app)/approvals/page.tsx b/apps/web/app/(app)/approvals/page.tsx
+index d1932c1ef..75375750e 100644
+--- a/apps/web/app/(app)/approvals/page.tsx
++++ b/apps/web/app/(app)/approvals/page.tsx
+@@ -15,7 +15,7 @@ import { useApprovalWorkspace, useApprovalWorkspaceQueue, type ApprovalWorkspace
+ import { useOrgAdmin } from "@/lib/use-org-admin"
+ import { useMyCapability } from "@/lib/use-my-capability"
+ import { approvalsApi } from "@/lib/api"
+-import { classifyWriteFailure } from "@/lib/write-outcome"
++import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+ import { resolveProvider } from "@/lib/provider-registry"
+ import { cn } from "@/lib/utils"
+ import { Textarea } from "@/components/ui/textarea"
+@@ -130,12 +130,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+   const [busyId, setBusyId] = useState<string | null>(null)
+   // Decisions sent without an answer from Core: they may or may not have gone through, so they
+   // are not offered again until the person reloads and sees what Core recorded. Never retried.
+-  const [unconfirmedIds, setUnconfirmedIds] = useState<ReadonlySet<string>>(() => new Set())
+-  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
+-    if (classifyWriteFailure(err).kind !== "uncertain") return false
+-    setUnconfirmedIds((prev) => new Set(prev).add(a.id))
+-    return true
+-  }
++  const unconfirmed = useUnconfirmedDecisions()
++  const holdUnconfirmed = (a: Approval, err: unknown): boolean => unconfirmed.hold(a.id, err)
+   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
+   const [rejectReason, setRejectReason] = useState("")
+   const [editTarget, setEditTarget] = useState<Approval | null>(null)
+@@ -255,7 +251,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+   }
+ 
+   const canDecide = (a: Approval) =>
+-    !unconfirmedIds.has(a.id) &&
++    !unconfirmed.has(a.id) &&
+     (adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId))
+ 
+   const nextAfter = (id: string) => {
+@@ -641,7 +637,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+               now={now}
+               busy={busyId === selected.id}
+               canDecide={canDecide(selected)}
+-              unconfirmed={unconfirmedIds.has(selected.id)}
++              unconfirmed={unconfirmed.has(selected.id)}
+               onApprove={() => void approve(selected)}
+               onReject={() => openReject(selected)}
+               onEditApprove={() => setEditTarget(selected)}
+@@ -923,8 +919,7 @@ function DetailPane({
+       {unconfirmed ? (
+         <p ref={unconfirmedRef} tabIndex={-1} role="status" className="ov-alert">
+           <AlertTriangle size={16} aria-hidden />
+-          Gravitre didn&apos;t get an answer about your decision, so it may or may not have gone through. Reload to see
+-          what was recorded before deciding again.
++          {UNCONFIRMED_DECISION_NOTICE}
+         </p>
+       ) : null}
+       <div className="dq-actions">
+diff --git a/apps/web/app/(app)/runs/[id]/page.tsx b/apps/web/app/(app)/runs/[id]/page.tsx
+index 7cbbe526b..0f2bdbcec 100644
+--- a/apps/web/app/(app)/runs/[id]/page.tsx
++++ b/apps/web/app/(app)/runs/[id]/page.tsx
+@@ -6,6 +6,7 @@ import useSWR from "swr"
+ import Link from "next/link"
+ import { toast } from "@/components/agents/overlays/toast"
+ import { approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
++import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+ import { AppShell } from "@/components/gravitre/app-shell"
+ import { StatusBadge } from "@/components/gravitre/status-badge"
+ import { PulseDot } from "@/components/gravitre/visual"
+@@ -280,6 +281,14 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+     summary: RunCompensationSummary
+   } | null>(null)
+   const [isResolvingApproval, setIsResolvingApproval] = useState(false)
++  // An approval decision with no answer from Core may have gone through: it is never retried and
++  // no second decision is offered on this run until a reload shows what Core recorded.
++  const unconfirmedDecisions = useUnconfirmedDecisions()
++  const decisionUnconfirmed = unconfirmedDecisions.has(id)
++  const unconfirmedNoticeRef = useRef<HTMLParagraphElement | null>(null)
++  useEffect(() => {
++    if (decisionUnconfirmed) unconfirmedNoticeRef.current?.focus()
++  }, [decisionUnconfirmed])
+   const [isResuming, setIsResuming] = useState(false)
+ 
+   const { data: runData, error, isLoading, mutate, isValidating } = useSWR<RunDetailResponse>(
+@@ -583,6 +592,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+ 
+   const handleGraphApproval = async (decision: "approved" | "rejected") => {
+     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "single") return
++    if (unconfirmedDecisions.has(id)) return
+     if (mutationLock.current) return
+     mutationLock.current = true
+     setIsResolvingApproval(true)
+@@ -593,6 +603,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+       await Promise.allSettled([mutate(), mutateApprovalBatch()])
+     } catch (err) {
+       if (!canActInCurrentScope()) return
++      if (unconfirmedDecisions.hold(id, err)) return
+       toast.error("Could not resolve approval", {
+         description: err instanceof Error ? err.message : "Please try again.",
+       })
+@@ -606,6 +617,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+     decisions: Array<{ itemKey: string; decision: "approved" | "rejected"; comment?: string }>,
+   ) => {
+     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "batch" || !approvalBatch?.batchId) return
++    if (unconfirmedDecisions.has(id)) return
+     if (mutationLock.current) return
+     mutationLock.current = true
+     setIsResolvingApproval(true)
+@@ -624,6 +636,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+       await Promise.allSettled([mutate(), mutateApprovalBatch()])
+     } catch (err) {
+       if (!canActInCurrentScope()) return
++      if (unconfirmedDecisions.hold(id, err)) return
+       toast.error("Could not submit batch approval", {
+         description: err instanceof Error ? err.message : "Please try again.",
+       })
+@@ -634,7 +647,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+   }
+ 
+   const handleExecuteApproval = async (decision: "approved" | "rejected") => {
+-    if (!canActInCurrentScope() || !canResolveExecuteApproval) return
++    if (!canActInCurrentScope() || !canResolveExecuteApproval || unconfirmedDecisions.has(id)) return
+     if (!isAdmin) {
+       toast.error("Admin access required to approve execute runs")
+       return
+@@ -651,6 +664,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+       await Promise.allSettled([mutate()])
+     } catch (err) {
+       if (!canActInCurrentScope()) return
++      if (unconfirmedDecisions.hold(id, err)) return
+       toast.error("Approval action failed", {
+         description: err instanceof Error ? err.message : "Please try again.",
+       })
+@@ -1129,10 +1143,21 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+                       : "Checking how this run must be approved."
+                   : "This run is waiting for admin approval before it can execute."}
+               </p>
++              {decisionUnconfirmed ? (
++                <p
++                  ref={unconfirmedNoticeRef}
++                  tabIndex={-1}
++                  role="status"
++                  className="mb-4 flex items-start gap-2 text-sm font-medium text-foreground"
++                >
++                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
++                  {UNCONFIRMED_DECISION_NOTICE}
++                </p>
++              ) : null}
+               {approvalBatch ? (
+                 <ApprovalBatchPanel
+                   batch={approvalBatch}
+-                  disabled={!isAdmin || authLoading}
++                  disabled={!isAdmin || authLoading || decisionUnconfirmed}
+                   isSubmitting={isResolvingApproval}
+                   onSubmit={handleBatchApproval}
+                 />
+@@ -1150,7 +1175,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+                   <Button
+                     size="sm"
+                     className="h-8 gap-2"
+-                    disabled={!isAdmin || authLoading || isResolvingApproval}
++                    disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
+                     onClick={() =>
+                       canResolveGraphApproval
+                         ? handleGraphApproval("approved")
+@@ -1168,7 +1193,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+                     variant="outline"
+                     size="sm"
+                     className="h-8 gap-2"
+-                    disabled={!isAdmin || authLoading || isResolvingApproval}
++                    disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
+                     onClick={() =>
+                       canResolveGraphApproval
+                         ? handleGraphApproval("rejected")
+diff --git a/apps/web/components/trust-safety/trust-safety-approvals.tsx b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+index bda55d366..4db9882b9 100644
+--- a/apps/web/components/trust-safety/trust-safety-approvals.tsx
++++ b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+@@ -18,6 +18,7 @@ import {
+ } from "@/lib/settings-api/roles"
+ import { approvalsApi } from "@/lib/api"
+ import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
++import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+ import { resolveProvider } from "@/lib/provider-registry"
+ import {
+   formatDuration,
+@@ -199,6 +200,18 @@ function ScopedTrustSafetyApprovals({
+ 
+   const [risk, setRisk] = useState<"all" | RiskLevel>("all")
+   const [busyId, setBusyId] = useState<string | null>(null)
++  // A decision with no answer from Core may have gone through: never retried, never offered again.
++  const unconfirmed = useUnconfirmedDecisions()
++  const [announceId, setAnnounceId] = useState<string | null>(null)
++  const announceRef = useRef<HTMLParagraphElement | null>(null)
++  useEffect(() => {
++    if (announceId) announceRef.current?.focus()
++  }, [announceId])
++  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
++    if (!unconfirmed.hold(a.id, err)) return false
++    setAnnounceId(a.id)
++    return true
++  }
+   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
+   const [rejectReason, setRejectReason] = useState("")
+   const [now, setNow] = useState(() => Date.now())
+@@ -232,7 +245,7 @@ function ScopedTrustSafetyApprovals({
+   const canDecide = (a: Approval) => adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === identity.userId)
+ 
+   const approve = async (a: Approval) => {
+-    if (busyId || !scope || !isCurrent()) return
++    if (busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
+     setBusyId(a.id)
+     try {
+       const result = await approvalsApi.approve(a.id, undefined, scope)
+@@ -244,6 +257,7 @@ function ScopedTrustSafetyApprovals({
+       toast[receipt.tone](receipt.title, { description: receipt.description })
+     } catch (err) {
+       if (!isCurrent()) return
++      if (holdUnconfirmed(a, err)) return
+       const message = err instanceof Error ? err.message : "Could not approve"
+       if (ALREADY_DECIDED.test(message)) {
+         await refresh()
+@@ -258,7 +272,7 @@ function ScopedTrustSafetyApprovals({
+   const reject = async () => {
+     const a = rejectTarget
+     const reason = rejectReason.trim()
+-    if (!a || busyId || !scope || !isCurrent()) return
++    if (!a || busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
+     if (!reason) {
+       toast.error("Add a reason so the requester knows what to change")
+       return
+@@ -273,6 +287,10 @@ function ScopedTrustSafetyApprovals({
+       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
+     } catch (err) {
+       if (!isCurrent()) return
++      if (holdUnconfirmed(a, err)) {
++        setRejectTarget(null)
++        return
++      }
+       const message = err instanceof Error ? err.message : "Could not reject"
+       if (ALREADY_DECIDED.test(message)) {
+         await refresh()
+@@ -393,6 +411,7 @@ function ScopedTrustSafetyApprovals({
+                   requested != null ? `waiting ${formatDuration(now - requested)}` : null,
+                 ].filter(Boolean)
+                 const allowed = canDecide(a)
++                const held = unconfirmed.has(a.id)
+                 return (
+                   <div key={a.id} className="ts-sec">
+                     <span className={tone.ico}><Icon name="agent" /></span>
+@@ -405,13 +424,23 @@ function ScopedTrustSafetyApprovals({
+                         <span className="ts-mono" style={{ fontSize: 12 }}>{a.requestedBy}</span>
+                         {meta.length ? ` · ${meta.join(" · ")}` : ""}
+                       </div>
++                      {held ? (
++                        <p
++                          ref={announceId === a.id ? announceRef : undefined}
++                          tabIndex={-1}
++                          role="status"
++                          style={{ fontSize: 13, color: "#8A5A00", marginTop: 6, lineHeight: 1.45 }}
++                        >
++                          {UNCONFIRMED_DECISION_NOTICE}
++                        </p>
++                      ) : null}
+                     </div>
+                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                       <Link href={`/approvals?id=${encodeURIComponent(a.id)}`} className="ts-btn text sm">Details</Link>
+                       {allowed ? (
+                         <>
+-                          <button type="button" className="ts-btn danger sm" disabled={busyId === a.id} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
+-                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id} onClick={() => void approve(a)}>
++                          <button type="button" className="ts-btn danger sm" disabled={busyId === a.id || held} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
++                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id || held} onClick={() => void approve(a)}>
+                             <Icon name="tick" size={15} width={2} />
+                             Approve
+                           </button>
+diff --git a/apps/web/lib/approvals/unconfirmed-decisions.ts b/apps/web/lib/approvals/unconfirmed-decisions.ts
+new file mode 100644
+index 000000000..51b5663f4
+--- /dev/null
++++ b/apps/web/lib/approvals/unconfirmed-decisions.ts
+@@ -0,0 +1,34 @@
++"use client"
++
++import { useCallback, useRef, useState } from "react"
++import { classifyWriteFailure } from "@/lib/write-outcome"
++
++/**
++ * One rule for every place a person decides an approval (the Approvals page, the Trust & Safety
++ * queue and the run page): a decision that got no answer from Core (timeout, lost connection, a
++ * 5xx, an answer withheld after a workspace switch) may or may not have gone through. It is never
++ * retried, and no second decision is offered on that request until the person reloads and sees
++ * what Core recorded. A refusal Core did answer is not unconfirmed.
++ */
++export const UNCONFIRMED_DECISION_NOTICE =
++  "Gravitre didn't get an answer about your decision, so it may or may not have gone through. Reload to see what was recorded before deciding again."
++
++export function isUnconfirmedDecision(error: unknown): boolean {
++  return classifyWriteFailure(error).kind === "uncertain"
++}
++
++export function useUnconfirmedDecisions() {
++  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set())
++  // Also kept in a ref: a toast action or shortcut created in an earlier render must still see it.
++  const live = useRef<Set<string>>(new Set())
++  /** Records the request as unconfirmed when the failure is uncertain. True when it did. */
++  const hold = useCallback((id: string, error: unknown): boolean => {
++    if (!isUnconfirmedDecision(error)) return false
++    live.current.add(id)
++    setIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
++    return true
++  }, [])
++  // `ids` in the deps re-renders consumers; the ref answers for closures from older renders.
++  const has = useCallback((id: string | null | undefined) => (id ? live.current.has(id) : false), [ids]) // eslint-disable-line react-hooks/exhaustive-deps
++  return { has, hold }
++}
+diff --git a/e2e/front-journey/run-approval-unconfirmed.spec.ts b/e2e/front-journey/run-approval-unconfirmed.spec.ts
+new file mode 100644
+index 000000000..7ad48b5f1
+--- /dev/null
++++ b/e2e/front-journey/run-approval-unconfirmed.spec.ts
+@@ -0,0 +1,131 @@
++import { expect, test, type Page } from "@playwright/test"
++import { calls, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
++
++/**
++ * The same M1 rule on the run page, ISOLATED LOCAL FIXTURES (no Core): an approval decision that
++ * gets no answer from Core may or may not have gone through. Whichever way the run is approved
++ * (execute approval, a single in-graph approval, or a batch), the page says so in place, moves
++ * focus there, offers no second decision and never retries. A refusal Core answered stays one.
++ */
++const RUN = "run_support_4821"
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
++const TIMEOUT = { status: 504, body: { detail: "Upstream timed out" } }
++
++function runAt(status: string) {
++  return {
++    run: {
++      id: RUN,
++      workflow_id: "wf_support_routing",
++      workflow_name: "Support escalation routing",
++      status,
++      environment: "production",
++      triggered_by: "Schedule · hourly",
++      created_by: "dana.whitfield@northwind.example",
++      started_at: "2026-12-08T07:00:00Z",
++    },
++    steps: [
++      { id: "stp_1", name: "Fetch open escalations", stepType: "source", status: "completed", orderIndex: 0 },
++      { id: "stp_3", name: "Approve P1 reassignment", stepType: "approval", status: "running", orderIndex: 1 },
++    ],
++  }
++}
++
++const batch = {
++  batchId: "batch_1",
++  runId: RUN,
++  nodeId: "node_review",
++  status: "pending",
++  items: [
++    { itemKey: "item_a", label: "Reassign ticket #88213", status: "pending" },
++    { itemKey: "item_b", label: "Reassign ticket #88214", status: "pending" },
++  ],
++}
++
++async function open(page: Page, overrides: Overrides) {
++  const errors: string[] = []
++  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
++  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
++  await installOverrides(page, { ...persona.smbOwner, ...overrides })
++  await page.goto("/e2e/shots/run-detail")
++  return errors
++}
++
++/** The approval card: the heading sits in the card's first row. */
++const panel = (page: Page) => page.getByRole("heading", { level: 2, name: /approval required/ }).locator("xpath=../..")
++const notice = (page: Page) => page.getByRole("status").filter({ hasText: "didn't get an answer" })
++
++async function expectHeld(page: Page, decisionCall: string) {
++  await expect.poll(() => calls(page, decisionCall)).toBe(1)
++  await expect(notice(page)).toBeVisible()
++  await expect(notice(page)).toContainText("may or may not have gone through")
++  await expect(notice(page)).toBeFocused()
++  for (const b of await panel(page).getByRole("button", { name: /^(Approve|Reject|Submit batch decisions)$/ }).all()) {
++    await expect(b, "a decision offered again after an unconfirmed one").toBeDisabled()
++  }
++  // Nothing says it failed or succeeded.
++  await expect(page.getByText("Upstream timed out")).toHaveCount(0)
++  await page.waitForTimeout(400)
++  expect(await calls(page, decisionCall)).toBe(1)
++  const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++  expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
++}
++
++test.describe("Run page: an unconfirmed approval decision", () => {
++  test("execute approval: no answer from Core is held, announced and not offered again", async ({ page }, info) => {
++    const call = `POST /api/approvals/${RUN}/approve`
++    const errors = await open(page, { [`/api/runs/${RUN}`]: { body: runAt("pending_approval") }, [call]: TIMEOUT })
++    await expect(page.getByRole("heading", { level: 2, name: "Execute approval required" })).toBeVisible()
++    await panel(page).getByRole("button", { name: "Approve" }).click()
++    await expectHeld(page, call)
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-run-approval-unconfirmed.png` })
++    expect(errors).toEqual([])
++  })
++
++  test("single in-graph approval: no answer from Core is held the same way", async ({ page }) => {
++    const call = `POST /api/workflows/runs/${RUN}/resume`
++    const errors = await open(page, {
++      [`/api/runs/${RUN}`]: { body: runAt("awaiting_approval") },
++      [`/api/workflows/runs/${RUN}/approval-batch`]: { body: { batch: null } },
++      [call]: TIMEOUT,
++    })
++    await expect(page.getByRole("heading", { level: 2, name: "In-graph approval required" })).toBeVisible()
++    const reject = panel(page).getByRole("button", { name: "Reject" })
++    await reject.focus()
++    await page.keyboard.press("Enter")
++    await expectHeld(page, call)
++    expect(errors).toEqual([])
++  })
++
++  test("batch approval: no answer from Core is held and the batch is not offered again", async ({ page }) => {
++    const call = `POST /api/workflows/runs/${RUN}/approval-batch/decide`
++    const errors = await open(page, {
++      [`/api/runs/${RUN}`]: { body: runAt("awaiting_approval") },
++      [`/api/workflows/runs/${RUN}/approval-batch`]: { body: { batch } },
++      [call]: TIMEOUT,
++    })
++    await expect(page.getByText("Batch review (2 items)")).toBeVisible()
++    for (const label of ["Reassign ticket #88213", "Reassign ticket #88214"]) {
++      await panel(page).getByText(label).locator("xpath=ancestor::*[.//button][1]").getByRole("button", { name: "Approve" }).click()
++    }
++    await panel(page).getByRole("button", { name: "Submit batch decisions" }).click()
++    await expectHeld(page, call)
++    expect(errors).toEqual([])
++  })
++
++  test("control: a refusal Core answered stays a refusal and the decision stays available", async ({ page }) => {
++    const call = `POST /api/approvals/${RUN}/approve`
++    const errors = await open(page, {
++      [`/api/runs/${RUN}`]: { body: runAt("pending_approval") },
++      [call]: { status: 403, body: { detail: "You can't approve this run" } },
++    })
++    await panel(page).getByRole("button", { name: "Approve" }).click()
++    await expect(page.getByText("You can't approve this run")).toBeVisible()
++    await expect(notice(page)).toHaveCount(0)
++    await expect(panel(page).getByRole("button", { name: "Approve" })).toBeEnabled()
++    expect(await calls(page, call)).toBe(1)
++    expect(errors).toEqual([])
++  })
++})

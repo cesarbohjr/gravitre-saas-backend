@@ -1,0 +1,23 @@
+# Rendered run-page spec before the fix (dev server, desktop project).
+# First run: execute and single in-graph fail for the right reason (no notice); batch failed on a test locator, fixed next.
+  ✘  1 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:77:7 › Run page: an unconfirmed approval decision › execute approval: no answer from Core is held, announced and not offered again (32.4s)
+  ✘  2 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:87:7 › Run page: an unconfirmed approval decision › single in-graph approval: no answer from Core is held the same way (32.7s)
+  ✘  3 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again (2.0s)
+  ✓  4 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:118:7 › Run page: an unconfirmed approval decision › control: a refusal Core answered stays a refusal and the decision stays available (2.1s)
+    Error: expect(locator).toBeVisible() failed
+    Error: element(s) not found
+    e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-51a13-unced-and-not-offered-again-desktop-chromium/test-failed-1.png
+    Error: expect(locator).toBeVisible() failed
+    Error: element(s) not found
+    e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-68fdd-m-Core-is-held-the-same-way-desktop-chromium/test-failed-1.png
+    Error: locator.click: Error: strict mode violation: getByRole('heading', { name: /approval required/, level: 2 }).locator('../..').getByText('Reassign ticket #88213').locator('xpath=ancestor::div[.//button][1]').getByRole('button', { name: 'Approve' }) resolved to 2 elements:
+    e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-16db3--batch-is-not-offered-again-desktop-chromium/test-failed-1.png
+  3 failed
+  1 passed (1.2m)
+
+# Batch rerun with the corrected locator, still before the fix: the decide call went out once, no notice.
+  ✘  1 [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again (30.1s)
+    Error: expect(locator).toBeVisible() failed
+    Error: element(s) not found
+    e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-16db3--batch-is-not-offered-again-desktop-chromium/test-failed-1.png
+  1 failed
