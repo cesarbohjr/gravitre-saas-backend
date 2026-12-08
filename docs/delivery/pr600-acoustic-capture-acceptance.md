@@ -24,7 +24,11 @@ billing, customer-data capture, deployment or release promotion.
   local JSON and optional audio, verifies the SHA-256 recorded by new browser
   captures, and rejects a mismatched recording. Older manifests without an
   audio digest remain readable and are labelled unlinked. This check verifies
-  file pairing, not physical provenance. The script produces tentative failure signatures. It never uploads material.
+  file pairing, not physical provenance. Clock readings must fit the capture
+  window and may not regress. Truncated logs report prefix-only maxima, never
+  full-session maxima. A duck still open at the last trustworthy boundary
+  reports only a minimum observed duration. The script produces tentative
+  failure signatures and never uploads material.
 - The existing `scripts/voice_paired_live.py` captures *received* PCM from
   actual provider-side sessions only when the separately authorized isolated
   acceptance environment and paid-provider credentials are supplied. That
