@@ -1,0 +1,123 @@
+From a99f524e0996cc151f626ba835d1a589f2591128 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 00:56:05 +0000
+Subject: [PATCH] fix(goals): overview never counts an incomplete total as
+ moved
+
+An incomplete signed total can still change sign or return to zero, so the
+"Moved by verified results" count takes only complete totals and names the
+rest ("N incomplete or unknown, not counted"). The screenshot harness goal
+now shows an incomplete total, a verified failure and unreadable evidence.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/__tests__/goals/goal-promotion.test.tsx    | 9 +++++++++
+ apps/web/__tests__/gravitre/goals-redesign.test.tsx | 2 +-
+ apps/web/app/(app)/goals/page.tsx                   | 2 +-
+ apps/web/lib/e2e-shot-fixtures.ts                   | 5 ++++-
+ apps/web/lib/goals/goals-overview.ts                | 7 ++++---
+ 5 files changed, 19 insertions(+), 6 deletions(-)
+
+diff --git a/apps/web/__tests__/goals/goal-promotion.test.tsx b/apps/web/__tests__/goals/goal-promotion.test.tsx
+index 775f559888a64288a95905b8f2447b75b69df61b..e78afe9a22069fe4f4e95eccb8b59eb90b33133b 100644
+--- a/apps/web/__tests__/goals/goal-promotion.test.tsx
++++ b/apps/web/__tests__/goals/goal-promotion.test.tsx
+@@ -98,6 +98,15 @@ describe("overview counts", () => {
+     expect(overviewStats(["a", "b", "c", "d"].map(goal), reads)).toEqual({ measured: 4, movedByVerified: 1, awaiting: 3, needANumber: 0, unknown: 2 })
+   })
+ 
++  it("never counts an incomplete signed total as moved", () => {
++    const reads: Record<string, ProgressRead> = {
++      a: { state: "loaded", progress: progress({ attributionStatus: "partial", attributedToObjective: { m: 3 } }) },
++      b: { state: "loaded", progress: progress({ attributionStatus: "partial", attributedToObjective: { m: -2 } }) },
++      c: { state: "loaded", progress: progress({ attributedToObjective: { m: 0 } }) },
++    }
++    expect(overviewStats(["a", "b", "c"].map(goal), reads)).toMatchObject({ movedByVerified: 0, unknown: 2 })
++  })
++
+   it("shows nothing rather than zero before any progress is read", () => {
+     expect(overviewStats([goal("a")], {})).toMatchObject({ movedByVerified: null, awaiting: null })
+   })
+diff --git a/apps/web/__tests__/gravitre/goals-redesign.test.tsx b/apps/web/__tests__/gravitre/goals-redesign.test.tsx
+index cfd0916ec3d956dcbfc360abbd793ceeed510529..7a89b9a0f7f10822815dba9a990498a3603f1e83 100644
+--- a/apps/web/__tests__/gravitre/goals-redesign.test.tsx
++++ b/apps/web/__tests__/gravitre/goals-redesign.test.tsx
+@@ -294,7 +294,7 @@ describe("Goals page", () => {
+     render(<GoalsPage />)
+     const stats = [...host.querySelectorAll(".go-stats > div")].map((d) => d.querySelector("dt")?.textContent + "=" + d.querySelector("dd")?.firstChild?.textContent)
+     expect(stats).toEqual(["Measured goals=3", "Moved by verified results=1", "Awaiting confirmation=5", "Need a number=1"])
+-    expect(host.querySelector(".go-stats")?.textContent).toContain("1 not known yet, not counted")
++    expect(host.querySelector(".go-stats")?.textContent).toContain("1 incomplete or unknown, not counted")
+     const unmeasured = [...host.querySelectorAll(".go-row")].find((r) => r.querySelector(`a[href="/goals/${active.id}"]`))!
+     expect(unmeasured.textContent).toContain("Needs a number")
+     // Core can't make an active legacy goal measurable: no promise of it.
+diff --git a/apps/web/app/(app)/goals/page.tsx b/apps/web/app/(app)/goals/page.tsx
+index 7372182e4c94bcbfb9ea3c04fa8c4bc8cdb4fd1e..464849f6c9fba63d73fb673fe64aa870e69614bf 100644
+--- a/apps/web/app/(app)/goals/page.tsx
++++ b/apps/web/app/(app)/goals/page.tsx
+@@ -278,7 +278,7 @@ export default function GoalsPage() {
+               <dt>Moved by verified results</dt>
+               <dd>
+                 {stats.movedByVerified ?? "–"}
+-                <small>{stats.unknown > 0 ? `${stats.unknown} not known yet, not counted` : "Goals whose own Plays verified a change"}</small>
++                <small>{stats.unknown > 0 ? `${stats.unknown} incomplete or unknown, not counted` : "Goals whose own Plays verified a change"}</small>
+               </dd>
+             </div>
+             <div>
+diff --git a/apps/web/lib/e2e-shot-fixtures.ts b/apps/web/lib/e2e-shot-fixtures.ts
+index 546668c8b5b6fe86ed57f36a269df49bea5e7a14..3962ea7adc57acf261c1060b702401c255bb3bb4 100644
+--- a/apps/web/lib/e2e-shot-fixtures.ts
++++ b/apps/web/lib/e2e-shot-fixtures.ts
+@@ -1698,7 +1698,8 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
+       { metricKey: "cash_collected", status: "verified", value: 48200, unit: "currency", currency: "USD", verifiedResultCount: 17, assistedResultCount: 0, reason: null },
+     ],
+     attributedToObjective: { invoices_collected: 11, cash_collected: 31400 },
+-    attributionStatus: "available",
++    // Partial: one run's proof couldn't be read, so Core's signed total is incomplete.
++    attributionStatus: "partial",
+     actionsAwaitingVerification: 2,
+     plan: [
+       { playKey: "invoice_follow_up", name: "Overdue invoice follow-up", why: "Drafts a reminder for each overdue invoice and routes it for approval.", status: "ready", movesPrimary: true },
+@@ -1717,6 +1718,8 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
+         { runId: "run_shot_b", playRunId: "prun_b", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_shot_0", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rc1", verifiedAt: AGO(90), result: "success" }, { outcomeId: "o2", receiptId: "rc2", verifiedAt: AGO(80), result: "success" }] },
+         { runId: "run_shot_c", playRunId: "prun_c", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+         { runId: "run_shot_d", playRunId: "prun_d", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_shot_f", playRunId: "prun_f", status: "completed", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o3", receiptId: "rc3", verifiedAt: AGO(60 * 26), result: "failure" }] },
++        { runId: "run_shot_g", playRunId: "prun_g", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
+         { runId: "run_shot_e", playRunId: "prun_e", status: "failed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
+       ],
+     },
+diff --git a/apps/web/lib/goals/goals-overview.ts b/apps/web/lib/goals/goals-overview.ts
+index 8cedac9de1abb0b8f02153864b85a1300e3c1cd5..2c30e3135f852a6910f82b2276e7393347f7c3b9 100644
+--- a/apps/web/lib/goals/goals-overview.ts
++++ b/apps/web/lib/goals/goals-overview.ts
+@@ -46,13 +46,13 @@ const OPEN = new Set(["draft", "active", "paused"])
+ export type OverviewStats = {
+   /** Open Goals Core measures. */
+   measured: number
+-  /** Measured Goals with a known, non-zero verified total from their own Plays. Null until known. */
++  /** Measured Goals with a complete, non-zero verified total from their own Plays. Null until known. */
+   movedByVerified: number | null
+   /** Done for measured Goals, not yet confirmed by the source system. Not progress. */
+   awaiting: number | null
+   /** Open Goals with no measure yet: Gravitre can't count results for them. */
+   needANumber: number
+-  /** Measured Goals whose progress or verified total isn't known; left out, never zeroed. */
++  /** Measured Goals whose verified total is incomplete or unknown; left out, never zeroed. */
+   unknown: number
+ }
+ 
+@@ -73,7 +73,8 @@ export function overviewStats(goals: GoalRecord[], reads: Record<string, Progres
+     loaded += 1
+     const p = r.progress
+     const total = attributedValue(p, p.metricKey)
+-    if (total.state === "unknown") unknown += 1
++    // An incomplete signed total can still change sign or return to zero: not counted either way.
++    if (total.state !== "measured") unknown += 1
+     else if (total.value !== 0) moved += 1
+     awaiting += Number.isFinite(p.actionsAwaitingVerification) ? p.actionsAwaitingVerification : 0
+   }
+-- 
+2.43.0
+

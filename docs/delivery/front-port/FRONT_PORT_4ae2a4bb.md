@@ -150,6 +150,112 @@ The first rendered run found one real contrast failure, which is now fixed: the 
 
 Same named blockers as increment 1: authenticated gravitre.app UI and production acceptance (nothing deployed, not authorized); backend pytest and integration smoke (no Core file changed; Algo's CI).
 
+## Ledger acceptance repair (port step 4)
+
+Algo's acceptance of candidate `fee2a2b` found two ways the Gen 2 ledger misrepresented Core's evidence:
+
+- It called an incomplete signed total a lower bound ("At least N").
+- It could call an unsuccessful result "no change".
+
+Both are fixed.
+
+Core's `delta_value` is signed, so results that aren't measured or listed yet can raise or lower the total. A verified failure, and a run with no verified outcome, carry no measurement at all; they are not zero.
+
+### Base, head and replay
+
+`fee2a2b` is not reachable from this session. So commit A is delivered as a source-verified patch, with its pre-images given as explicit replay dependencies.
+
+| | SHA |
+|---|---|
+| Integrated base (what Algo took) | `435365902988fd819d9c48b0a4e69ca8fd0578a9` |
+| Port head before repair | `1e37848898872cf68ef099a700eff5582f441823` |
+| Commit A — ledger repair | `01082023cb4062d91b57737f3143fb3282120fac` (tree `27540dd36b3eccf285a4665cb3b9520e3067ac89`) |
+| Commit B — overview and harness follow-up | `a99f524e0996cc151f626ba835d1a589f2591128` (tree `cb3a68d11c31df9083355904148d93a1c1ee318f`) |
+
+**Commit A** (`ledger-repair/0001-ledger-signed-incomplete-totals.patch`)
+- Front-only, 5 files, `--full-index`.
+- Replays onto `fee2a2b` if its five files match the pre-image hashes in `ledger-repair/files.sha256`. Those pre-images are identical at `435365902` and `1e3784889`.
+- Verified: `git apply --check` is clean on a worktree at `435365902`, and every applied post-image matches commit A byte for byte.
+
+**Commit B** (`ledger-repair/0002-overview-incomplete-not-moved.patch`)
+- Applies to the Goals overview from increment 2, so it needs increment 2 (`1e3784889`) first.
+- Apply it only if the candidate carries the increment-2 overview.
+
+**Full chain:** `front-gen2-port-step4.bundle`, built from `4ae2a4bb..front/gen2-port`. Fetched into the clean replay, it reproduces head `a99f524e0` and tree `cb3a68d1`.
+
+Artifact sha256:
+
+| File | sha256 |
+|---|---|
+| `front-gen2-port-step4.bundle` (63,679 bytes) | `5509c43b1a3edb40a8441d056d6f5660e157e1682a2a08a005085f0a3fe76712` |
+| `ledger-repair/0001-ledger-signed-incomplete-totals.patch` | `11499925920280ef47d1249ecf222a8c3fdc861ffe653066c53d17803023c70e` |
+| `ledger-repair/0002-overview-incomplete-not-moved.patch` | `1db0352a206a8dc8a723e0c482b23bc44db8370bd7e632d3e53da81fc11d4be7` |
+
+`ledger-repair/files.sha256` lists the pre- and post-image hash of all ten changed files.
+
+### Exact wording changes
+
+| Where | Before | After |
+|---|---|---|
+| Confirmed total, Core status `partial` or records truncated | `At least 3` | `3 · Incomplete` (also `-2 · Incomplete`) |
+| Note under a partial total | Lower-bound wording | "The confirmed total is incomplete: some results aren't measured or listed yet. Measurements can be positive or negative, so the rest may raise or lower it." |
+| Run with only failure outcomes: title | "no change" wording | "Verified as unsuccessful" |
+| Run with only failure outcomes: badge | "no change" wording | "Unsuccessful" |
+| Run with only failure outcomes: detail | "no change" wording | "The source system confirmed the action didn't succeed. It carries no measurement and isn't counted." |
+| Effect label | Success / failure | "Verified success" / "Verified · unsuccessful" |
+| Run with successes and failures | Successes only | Adds "N more verified as unsuccessful; those carry no measurement." |
+| Finished run, `verifiedOutcomes: null` (proof unreadable) | Shared the generic finished state | Title "Run finished · evidence unavailable", badge "Evidence unavailable", detail "Gravitre couldn't read proof for this run. That isn't a result or a failure; it's unknown." |
+| Finished run, `verifiedOutcomes: []` | — | Title "Run finished with no verified outcome", badge "No verified outcome" |
+| Supporting results | — | "Confirmed from this goal: {value}" |
+| Goals overview stat | `N not counted` | `N incomplete or unknown, not counted`. "Moved by verified results" now counts only complete, non-zero totals. |
+
+**Unchanged:**
+- A measured zero still reads `0`.
+- A metric Core didn't attribute still reads "Unknown".
+- Per-run values are never shown, because Core doesn't attribute per run.
+
+### What is preserved
+
+- The `linkedRecords` contract and its 50-run truncation note.
+- Receipt-backed attribution only.
+- Workspace and environment scope on every key, read and write.
+- The CR-7 idempotency key policy.
+- The approval and desktop safeguards.
+- The Gen 2 design: the new badges reuse the neutral style.
+
+No route, Core file or evidence store was added.
+
+### Tests and checks
+
+All in the port worktree at `a99f524e0`:
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit` | 0 errors |
+| ESLint, changed files | clean |
+| Vitest, full web suite | 343 files, 2,230 tests pass. 3 files / 4 tests are skipped; those skips were already there. |
+| `outcome-ledger` unit tests | 19 pass |
+| Goal detail and overview tests | 33 pass |
+| Rendered `/e2e/shots/goal-detail` (fictional Northwind), 1440 and 390 px, light and dark | axe WCAG 2.2 AA: 0 violations. No horizontal overflow. No page errors. No text matching `at least`, `minimum` or `no change`. |
+
+The required cases are covered by both unit and rendered tests:
+- positive incomplete total (`3 · Incomplete`);
+- negative incomplete total (`-2 · Incomplete`);
+- a signed total crossing zero (`2 · Incomplete`, then `-1` after a refetch);
+- verified zero (`0`);
+- unknown or unavailable total ("Unknown");
+- truncated linked records (`7 · Incomplete` plus the 50-run note);
+- failed outcome without a delta ("Verified as unsuccessful", not counted);
+- completed run without verified attribution: "No verified outcome" for `[]`, "Evidence unavailable" for `null`.
+
+Evidence is in `evidence/ledger-repair/`: the four full-page screenshots, a hero crop showing "11 · Incomplete", and the check script.
+
+### NOT RUN
+
+- **Candidate `fee2a2b` itself:** not reachable here. Replay is proven against `435365902` by pre-image hashes and `git apply --check`.
+- **Authenticated gravitre.app UI and production acceptance:** nothing deployed, and none is authorized.
+- **Backend pytest and integration smoke:** no Core file changed; these run in Algo's CI.
+
 ## Next increments (in order)
 
 3. **My plays,** on the candidate Plays page and its scoped `PlayRunControl`. Latest results are labelled as Play history, never as goal results.
