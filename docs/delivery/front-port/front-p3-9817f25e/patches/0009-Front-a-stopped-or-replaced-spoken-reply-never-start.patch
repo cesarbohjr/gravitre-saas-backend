@@ -1,0 +1,191 @@
+From 3fca782b696ebd3b4ca8e4078fa0d79814779925 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:59:21 +0000
+Subject: [PATCH 09/12] Front: a stopped or replaced spoken reply never starts
+ playing
+
+speak() awaited synthesis, audio unlock and decoding without checking
+whether Stop, barge-in, text mode or a newer reply had superseded it, so
+an old reply could still play. Each speak() now takes a ticket that
+stop() and any newer speak() invalidate, and returns without playing
+once its ticket is stale.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../agent-voice-playback-stop-fence.test.tsx  | 109 ++++++++++++++++++
+ apps/web/hooks/use-agent-voice-playback.ts    |  11 ++
+ 2 files changed, 120 insertions(+)
+ create mode 100644 apps/web/__tests__/hooks/agent-voice-playback-stop-fence.test.tsx
+
+diff --git a/apps/web/__tests__/hooks/agent-voice-playback-stop-fence.test.tsx b/apps/web/__tests__/hooks/agent-voice-playback-stop-fence.test.tsx
+new file mode 100644
+index 000000000..197b4d956
+--- /dev/null
++++ b/apps/web/__tests__/hooks/agent-voice-playback-stop-fence.test.tsx
+@@ -0,0 +1,109 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/** A reply that was stopped or replaced while its audio was being synthesized must never start playing. */
++const mocks = vi.hoisted(() => ({
++  pending: [] as Array<(value: unknown) => void>,
++  plays: 0,
++}))
++vi.mock("@/lib/tier1-voice-client", async (importOriginal) => ({
++  ...(await importOriginal<Record<string, unknown>>()),
++  synthesizeViaElevenLabsDetailed: () => new Promise((resolve) => mocks.pending.push(resolve)),
++}))
++// No running AudioContext: playback goes through the HTMLAudio path.
++vi.mock("@/lib/voice-playback-unlock", () => ({ unlockVoicePlayback: async () => null }))
++
++import { useAgentVoicePlayback, type AgentVoicePlayback } from "@/hooks/use-agent-voice-playback"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++class FakeAudio {
++  src: string
++  onended: (() => void) | null = null
++  onerror: (() => void) | null = null
++  constructor(src: string) {
++    this.src = src
++  }
++  play() {
++    mocks.plays += 1
++    return Promise.resolve()
++  }
++  pause() {}
++}
++
++let api: AgentVoicePlayback
++function Probe() {
++  api = useAgentVoicePlayback()
++  return null
++}
++let root: Root
++let container: HTMLDivElement
++const ok = () => ({ ok: true, blob: new Blob(["audio"], { type: "audio/mpeg" }) })
++
++beforeEach(() => {
++  mocks.pending = []
++  mocks.plays = 0
++  vi.stubGlobal("Audio", FakeAudio)
++  URL.createObjectURL = vi.fn(() => "blob:reply")
++  URL.revokeObjectURL = vi.fn()
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++  act(() => root.render(<Probe />))
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++  vi.unstubAllGlobals()
++})
++
++describe("useAgentVoicePlayback stop fence", () => {
++  it("plays a reply that nobody stopped", async () => {
++    let done!: Promise<void>
++    act(() => {
++      done = api.speak("The run is waiting for approval.", { messageId: "m1" })
++    })
++    await act(async () => {
++      mocks.pending[0](ok())
++      await done
++    })
++    expect(mocks.plays).toBe(1)
++  })
++
++  it("does not play a reply stopped while it was being synthesized", async () => {
++    let done!: Promise<void>
++    act(() => {
++      done = api.speak("Done, the contact was created.", { messageId: "m1" })
++    })
++    act(() => api.stop())
++    await act(async () => {
++      mocks.pending[0](ok())
++      await done
++    })
++    expect(mocks.plays).toBe(0)
++    expect(api.isSpeaking).toBe(false)
++  })
++
++  it("does not play an older reply once a newer one has started", async () => {
++    let first!: Promise<void>
++    let second!: Promise<void>
++    act(() => {
++      first = api.speak("Old reply from the previous turn.", { messageId: "m1" })
++    })
++    act(() => {
++      second = api.speak("New reply.", { messageId: "m2" })
++    })
++    await act(async () => {
++      mocks.pending[0](ok())
++      await first
++    })
++    expect(mocks.plays).toBe(0)
++    await act(async () => {
++      mocks.pending[1](ok())
++      await second
++    })
++    expect(mocks.plays).toBe(1)
++  })
++})
+diff --git a/apps/web/hooks/use-agent-voice-playback.ts b/apps/web/hooks/use-agent-voice-playback.ts
+index 22946fd5a..64e03968f 100644
+--- a/apps/web/hooks/use-agent-voice-playback.ts
++++ b/apps/web/hooks/use-agent-voice-playback.ts
+@@ -55,6 +55,9 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
+   const audioRef = useRef<HTMLAudioElement | null>(null)
+   const objectUrlRef = useRef<string | null>(null)
+   const messageIdRef = useRef<string | null>(null)
++  // Bumped by every stop() and every new speak(): a speak() whose ticket is no longer current was
++  // stopped or superseded while synthesis/decoding was in flight, and must not start audio.
++  const speakTicketRef = useRef(0)
+   const playbackBlockedRef = useRef(false)
+   const webAudioSourceRef = useRef<AudioBufferSourceNode | null>(null)
+ 
+@@ -89,6 +92,7 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
+       activeStop = null
+     }
+     messageIdRef.current = null
++    speakTicketRef.current += 1
+     setIsSpeaking(false)
+   }, [])
+ 
+@@ -131,12 +135,17 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
+       // Fresh attempt — clear prior amber until this call confirms billing again.
+       clearErrors()
+       messageIdRef.current = options.messageId
++      const ticket = ++speakTicketRef.current
++      const superseded = () => speakTicketRef.current !== ticket
+ 
+       const result = await synthesizeViaElevenLabsDetailed(spokenText, {
+         agentId: options.agentId,
+         qaForceError: options.qaForceError,
+       })
+ 
++      // Stopped (Stop, barge-in, text mode, conversation switch) or replaced while synthesizing.
++      if (superseded()) return
++
+       if (!result.ok) {
+         // Disabled provider: no amber billing; leave presence to mic/stream.
+         if (result.disabled) return
+@@ -154,10 +163,12 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
+       // expired. Decoding the same blob into the shared output context keeps
+       // recovery on the physical path unlocked by the Talk gesture.
+       const outputCtx = await unlockVoicePlayback()
++      if (superseded()) return
+       if (outputCtx?.state === "running") {
+         try {
+           const encoded = await result.blob.arrayBuffer()
+           const buffer = await outputCtx.decodeAudioData(encoded.slice(0))
++          if (superseded()) return
+           const source = outputCtx.createBufferSource()
+           source.buffer = buffer
+           source.connect(outputCtx.destination)
+-- 
+2.43.0
+

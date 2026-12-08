@@ -1,0 +1,1 @@
+desktop tsc exit 0

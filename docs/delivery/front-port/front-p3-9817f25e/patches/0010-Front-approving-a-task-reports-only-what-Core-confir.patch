@@ -1,0 +1,532 @@
+From 280f9274372e04df7ed5e3050da3889be3d2bca1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 08:04:54 +0000
+Subject: [PATCH 10/12] Front: approving a task reports only what Core
+ confirmed
+
+The assistant's Approve path now follows Core's answer and lifecycle
+envelope. Success toasts and "Task completed" notifications appear only
+for a verified result. An accepted, failed, cancelled or partial task
+says so, and a failure never falls back to "Done.". A timeout, lost
+connection or 5xx says the result is unconfirmed and removes the Approve
+control so the task is not sent twice. A Core refusal shows Core's
+reason and leaves Approve available. An answer that arrives after the
+person switched conversations is not written into the new thread.
+
+Voice: speaking over a recovery reply stops it, the live session ends
+on a conversation switch, a turn from a conversation the person left
+stays out of the open thread, and Core's task state is reloaded after
+each voice turn.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../ai-workspace-voice-interruption.test.ts   |  58 ++++++++
+ .../lib/assistant-approve-outcome.test.ts     | 131 ++++++++++++++++++
+ .../app/(app)/ai/_components/ai-workspace.tsx |  72 ++++++++--
+ apps/web/lib/assistant-approve-outcome.ts     |  94 +++++++++++++
+ apps/web/lib/voice-turn-routing.ts            |  12 ++
+ 5 files changed, 359 insertions(+), 8 deletions(-)
+ create mode 100644 apps/web/__tests__/gravitre/ai-workspace-voice-interruption.test.ts
+ create mode 100644 apps/web/__tests__/lib/assistant-approve-outcome.test.ts
+ create mode 100644 apps/web/lib/assistant-approve-outcome.ts
+ create mode 100644 apps/web/lib/voice-turn-routing.ts
+
+diff --git a/apps/web/__tests__/gravitre/ai-workspace-voice-interruption.test.ts b/apps/web/__tests__/gravitre/ai-workspace-voice-interruption.test.ts
+new file mode 100644
+index 000000000..73acab854
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/ai-workspace-voice-interruption.test.ts
+@@ -0,0 +1,58 @@
++import { readFileSync } from "node:fs"
++import path from "node:path"
++
++import { describe, expect, it } from "vitest"
++
++import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
++
++describe("voiceTurnBelongsToActiveConversation", () => {
++  it("keeps a turn in the conversation it ran in", () => {
++    expect(voiceTurnBelongsToActiveConversation("c1", "c1")).toBe(true)
++  })
++  it("refuses a turn from a conversation the person has left", () => {
++    expect(voiceTurnBelongsToActiveConversation("c1", "c2")).toBe(false)
++  })
++  it("accepts a first turn that creates the conversation", () => {
++    expect(voiceTurnBelongsToActiveConversation("c1", null)).toBe(true)
++    expect(voiceTurnBelongsToActiveConversation(null, "c1")).toBe(true)
++  })
++})
++
++/**
++ * Static guard on the workspace wiring (the workspace is not rendered here). It fails if the
++ * interruption or conversation-switch hooks are removed.
++ */
++describe("ai-workspace voice interruption wiring (static)", () => {
++  const source = readFileSync(path.join(__dirname, "../../app/(app)/ai/_components/ai-workspace.tsx"), "utf8")
++  const voiceOptions = source.slice(source.indexOf("useVoiceDuplexSession({"), source.indexOf("onAudioMissing:"))
++
++  it("silences recovery speech when the person interrupts or speaks again", () => {
++    expect(voiceOptions).toMatch(/onSpeechInterrupted:\s*\(\)\s*=>\s*\{\s*if \(voiceAudioRecoveryOwnsTurnRef\.current\) stopAgentVoice\(\)/)
++    expect(voiceOptions).toMatch(/onSpeechStopped:\s*\(\)\s*=>\s*\{\s*if \(voiceAudioRecoveryOwnsTurnRef\.current\) stopAgentVoice\(\)/)
++    expect(voiceOptions).toMatch(/onUserFinal:[\s\S]*if \(voiceAudioRecoveryOwnsTurnRef\.current\) stopAgentVoice\(\)/)
++  })
++
++  it("does not write a turn from another conversation into the open thread", () => {
++    expect(voiceOptions).toMatch(/onTurnComplete:[\s\S]*voiceTurnBelongsToActiveConversation\(result\.conversationId, activeConversationIdRef\.current\)[\s\S]*return/)
++  })
++
++  it("asks Core for the task state after a voice turn", () => {
++    expect(voiceOptions).toMatch(/mutateSwrKey\(`ai-conversation-state-\$\{stateConversationId\}`\)/)
++  })
++
++  it("ends the live voice session before switching or starting a conversation", () => {
++    const select = source.slice(source.indexOf("const handleSelectConversation = useCallback("), source.indexOf("// Only a turn that is actually running"))
++    const fresh = source.slice(source.indexOf("const handleNewConversation = useCallback("), source.indexOf("messagesLoadGenerationRef.current += 1", source.indexOf("const handleNewConversation")))
++    expect(select).toContain("stopVoiceForSwitchRef.current?.()")
++    expect(fresh).toContain("stopVoiceForSwitchRef.current?.()")
++    expect(source).toMatch(/stopVoiceForSwitchRef\.current = \(\) => \{[\s\S]*stopAgentVoice\(\)[\s\S]*if \(duplexIsActive\) stopDuplex\(\)/)
++  })
++
++  it("routes approve answers and failures through Core's outcome", () => {
++    const approve = source.slice(source.indexOf("const handleConfirmExecution"), source.indexOf("const notifyInlineTaskComplete"))
++    expect(approve).toContain("describeApproveAnswer(result)")
++    expect(approve).toContain("describeApproveFailure(error")
++    expect(approve).toContain("outcome.confirmedComplete && notifications")
++    expect(approve).not.toMatch(/"Done\."/)
++  })
++})
+diff --git a/apps/web/__tests__/lib/assistant-approve-outcome.test.ts b/apps/web/__tests__/lib/assistant-approve-outcome.test.ts
+new file mode 100644
+index 000000000..761beeaab
+--- /dev/null
++++ b/apps/web/__tests__/lib/assistant-approve-outcome.test.ts
+@@ -0,0 +1,131 @@
++import { describe, expect, it } from "vitest"
++
++import {
++  APPROVE_CANCELLED_TEXT,
++  APPROVE_NOT_COMPLETED_TEXT,
++  APPROVE_UNCERTAIN_TEXT,
++  APPROVE_UNCONFIRMED_TEXT,
++  describeApproveAnswer,
++  describeApproveFailure,
++} from "@/lib/assistant-approve-outcome"
++import { ApiRequestError } from "@/lib/api"
++import { RequestTimeoutError } from "@/lib/fetcher"
++
++const envelope = (customer_stage: string, execution_verified = false) => ({
++  lifecycle_envelope: { customer_stage, execution_verified },
++})
++
++const refused = (detail?: string) => `refused:${detail ?? ""}`
++
++describe("describeApproveAnswer: Core's answer decides the words", () => {
++  it("says done and notifies only when Core verified the result", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      message: "Contact updated.",
++      execution_result: { success: true, body: "Updated." },
++      task_state: envelope("verified", true),
++    })
++    expect(outcome.state).toBe("completed")
++    expect(outcome.confirmedComplete).toBe(true)
++    expect(outcome.toastTone).toBe("success")
++  })
++
++  it("does not call an accepted task complete when Core says success but the lifecycle is still accepted", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      message: "Task completed.",
++      execution_result: { success: true, body: "Sent." },
++      task_state: envelope("accepted"),
++    })
++    expect(outcome.confirmedComplete).toBe(false)
++    expect(outcome.toastTone).toBe("info")
++    expect(outcome.toastText).toBe(APPROVE_UNCONFIRMED_TEXT)
++    expect(outcome.fallbackReply).not.toBe("Done.")
++  })
++
++  it("does not call a verified-but-unproven lifecycle complete", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      execution_result: { success: true },
++      task_state: envelope("verified", false),
++    })
++    expect(outcome.state).toBe("verifying")
++    expect(outcome.confirmedComplete).toBe(false)
++  })
++
++  it("reports a failed lifecycle as not completed even when the response says success", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      message: "Task completed.",
++      execution_result: { success: true },
++      task_state: envelope("failed"),
++    })
++    expect(outcome.state).toBe("failed")
++    expect(outcome.confirmedComplete).toBe(false)
++    expect(outcome.toastTone).toBe("error")
++  })
++
++  it("never falls back to 'Done.' when Core reports a failure without text", () => {
++    const outcome = describeApproveAnswer({ success: false, execution_result: { success: false } })
++    expect(outcome.fallbackReply).toBe(APPROVE_NOT_COMPLETED_TEXT)
++    expect(outcome.toastTone).toBe("error")
++  })
++
++  it("keeps cancelled distinct from failed", () => {
++    const outcome = describeApproveAnswer({
++      success: false,
++      execution_result: { success: false },
++      task_state: envelope("cancelled"),
++    })
++    expect(outcome.state).toBe("cancelled")
++    expect(outcome.toastText).toBe(APPROVE_CANCELLED_TEXT)
++    expect(outcome.toastTone).toBe("info")
++  })
++
++  it("treats a success with no result to check as submitted, not done", () => {
++    const outcome = describeApproveAnswer({ success: true, message: "OK" })
++    expect(outcome.confirmedComplete).toBe(false)
++    expect(outcome.toastText).toBe(APPROVE_UNCONFIRMED_TEXT)
++  })
++
++  it("reads an uncertain lifecycle as unconfirmed", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      execution_result: { success: true },
++      task_state: envelope("uncertain"),
++    })
++    expect(outcome.state).toBe("uncertain")
++    expect(outcome.confirmedComplete).toBe(false)
++  })
++})
++
++describe("describeApproveFailure: no answer is never a refusal", () => {
++  it("a timeout is uncertain and does not offer Approve again", () => {
++    const failure = describeApproveFailure(new RequestTimeoutError(30_000), refused)
++    expect(failure.offerApproveAgain).toBe(false)
++    expect(failure.message).toBe(APPROVE_UNCERTAIN_TEXT)
++  })
++
++  it("a 5xx is uncertain and does not offer Approve again", () => {
++    const failure = describeApproveFailure(new ApiRequestError("Bad gateway", 502, null), refused)
++    expect(failure.offerApproveAgain).toBe(false)
++    expect(failure.message).toBe(APPROVE_UNCERTAIN_TEXT)
++  })
++
++  it("a network failure is uncertain", () => {
++    const failure = describeApproveFailure(new TypeError("Failed to fetch"), refused)
++    expect(failure.offerApproveAgain).toBe(false)
++  })
++
++  it("a Core refusal shows Core's reason and leaves Approve available", () => {
++    const failure = describeApproveFailure(new ApiRequestError("Approver role required", 403, null), refused)
++    expect(failure.offerApproveAgain).toBe(true)
++    expect(failure.message).toBe("refused:Approver role required")
++  })
++
++  it("a 409 points at the existing request instead of offering another approval", () => {
++    const failure = describeApproveFailure(new ApiRequestError("exists", 409, null), refused)
++    expect(failure.offerApproveAgain).toBe(false)
++    expect(failure.message).toMatch(/already has a request/)
++  })
++})
+diff --git a/apps/web/app/(app)/ai/_components/ai-workspace.tsx b/apps/web/app/(app)/ai/_components/ai-workspace.tsx
+index a90ea9dc3..8a5d457b0 100644
+--- a/apps/web/app/(app)/ai/_components/ai-workspace.tsx
++++ b/apps/web/app/(app)/ai/_components/ai-workspace.tsx
+@@ -12,7 +12,7 @@ import { createPortal } from "react-dom"
+ import { usePathname, useSearchParams } from "next/navigation"
+ import { useChat } from "@ai-sdk/react"
+ import { DefaultChatTransport, type UIMessage } from "ai"
+-import useSWR from "swr"
++import useSWR, { useSWRConfig } from "swr"
+ import {
+   ArrowUp,
+   Info,
+@@ -41,6 +41,8 @@ import {
+ } from "@/lib/department-context"
+ import { resolveOperatorActiveContext } from "@/lib/operator-context"
+ import { parseChatError } from "@/lib/chat-errors"
++import { describeApproveAnswer, describeApproveFailure } from "@/lib/assistant-approve-outcome"
++import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
+ import { lifecycleStatusLabel, mergeTaskStateMonotonic } from "@/lib/lifecycle-envelope"
+ import { isUserChatAbort, recoverCompletedChatTurn, writeLastEventId } from "@/lib/chat-replay"
+ import { stopChatTurn } from "@/lib/chat-stop"
+@@ -486,6 +488,8 @@ export function AiWorkspace({
+   const messagesEndRef = useRef<HTMLDivElement>(null)
+   const inputRef = useRef<HTMLTextAreaElement>(null)
+   const activeConversationIdRef = useRef<string | null>(activeConversationId)
++  const stopVoiceForSwitchRef = useRef<(() => void) | null>(null)
++  const { mutate: mutateSwrKey } = useSWRConfig()
+   const conversationTitleRef = useRef(conversationTitle)
+   const submitLockRef = useRef(false)
+   const pendingConversationRef = useRef<Promise<string | null> | null>(null)
+@@ -852,7 +856,16 @@ export function AiWorkspace({
+     setConfirmExecuting(true)
+     try {
+       const result = await assistantApi.executeConversationTask(conversationId)
+-      if (result.execution_result) {
++      // Core answered, but the person has moved to another conversation: don't write this
++      // answer into the thread they are looking at. The history reload shows it where it belongs.
++      const stillActive = activeConversationIdRef.current === conversationId
++      const outcome = describeApproveAnswer(result)
++      if (stillActive && result.task_state) {
++        setTaskState((prev) =>
++          mergeTaskStateMonotonic(prev as Record<string, unknown> | null, result.task_state as Record<string, unknown>) as typeof prev,
++        )
++      }
++      if (result.execution_result && stillActive) {
+         setExecutionResult(result.execution_result)
+         setDialogueMode("answer")
+         setPendingTask(null)
+@@ -861,7 +874,7 @@ export function AiWorkspace({
+           result.persisted_assistant_text ||
+           result.execution_result.body ||
+           result.message ||
+-          "Done."
++          outcome.fallbackReply
+         const stamp = Date.now()
+         setMessages((prev) => [
+           ...prev,
+@@ -878,11 +891,13 @@ export function AiWorkspace({
+             createdAt: new Date(stamp + 1),
+           } as (typeof prev)[number],
+         ])
++      }
++      if (result.execution_result) {
+         void mutateConversations()
+         if (result.history_persisted === false) {
+           toast.error("Action ran, but chat history failed to save. Refresh and verify the outcome card.")
+         }
+-        if (result.execution_result.success && notifications) {
++        if (outcome.confirmedComplete && notifications) {
+           const resultUrl = result.execution_result.result_url ?? undefined
+           notifications.addNotification({
+             type: "task_complete",
+@@ -892,13 +907,24 @@ export function AiWorkspace({
+           })
+         }
+       }
+-      if (result.success) {
+-        toast.success(result.message)
++      if (outcome.toastTone === "success") {
++        toast.success(outcome.toastText)
++      } else if (outcome.toastTone === "error") {
++        toast.error(outcome.toastText)
+       } else {
+-        toast.error(result.message)
++        toast.info(outcome.toastText)
+       }
+     } catch (error) {
+-      toast.error(parseChatError(error instanceof Error ? error : new Error(String(error))))
++      const failure = describeApproveFailure(error, (detail) =>
++        `Gravitre refused this approval, so nothing ran.${detail ? ` Reason: ${detail.replace(/[.\s]+$/, "")}.` : ""}`,
++      )
++      if (!failure.offerApproveAgain && activeConversationIdRef.current === conversationId) {
++        // The task may already be running. Remove the Approve control so it is not sent twice;
++        // reloading the conversation shows Core's current state.
++        setPendingTask(null)
++        setDialogueMode("answer")
++      }
++      toast.error(failure.message)
+     } finally {
+       setConfirmExecuting(false)
+     }
+@@ -1833,6 +1859,9 @@ export function AiWorkspace({
+         return
+       }
+       setOrgReady(true)
++      // A live voice session is bound to the conversation it started in: end it before
++      // switching, so a reply from the old thread is never spoken or shown in the new one.
++      stopVoiceForSwitchRef.current?.()
+ 
+       // Only a turn that is actually running needs a server-side Stop. Sending one
+       // on every switch left a stop flag behind that cancelled the next message
+@@ -1893,6 +1922,8 @@ export function AiWorkspace({
+   )
+ 
+   const handleNewConversation = useCallback(() => {
++    // A live voice session is bound to the conversation it started in.
++    stopVoiceForSwitchRef.current?.()
+     messagesLoadGenerationRef.current += 1
+     if (activeConversationId) clearCachedConversationMessages(activeConversationId)
+     setMessages([])
+@@ -2036,8 +2067,17 @@ export function AiWorkspace({
+       modalityRef.current = "voice"
+       setModality("voice")
+       setDuplexVoiceError(undefined)
++      // The person spoke over a reply the HTTP recovery path is reading aloud: that audio is
++      // outside the live session, so the session's own barge-in can't silence it.
++      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
+       voiceAudioRecoveryOwnsTurnRef.current = false
+     },
++    onSpeechInterrupted: () => {
++      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
++    },
++    onSpeechStopped: () => {
++      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
++    },
+     onConversationId: (id) => {
+       if (!id) return
+       if (!activeConversationIdRef.current) {
+@@ -2047,6 +2087,12 @@ export function AiWorkspace({
+     },
+     onTurnComplete: (result) => {
+       if (result.cancelled && !result.assistantText.trim()) return
++      if (!voiceTurnBelongsToActiveConversation(result.conversationId, activeConversationIdRef.current)) {
++        // This turn ran in a conversation the person has left. Its reply belongs there, not in
++        // the thread on screen; the history reload shows it in the right place.
++        void mutateConversations()
++        return
++      }
+       setDuplexVoiceError(undefined)
+       const stamp = Date.now()
+       const spokeDuringTurn = result.latency?.browser_audio_playback_started === true
+@@ -2109,6 +2155,10 @@ export function AiWorkspace({
+         return next
+       })
+       void mutateConversations()
++      // A spoken request can change the task (approval needed, run started, outcome recorded).
++      // Ask Core for the current state instead of leaving the last text-mode state on screen.
++      const stateConversationId = result.conversationId || activeConversationIdRef.current
++      if (stateConversationId) void mutateSwrKey(`ai-conversation-state-${stateConversationId}`)
+       if (result.latency?.e2e_speech_end_to_audio_start_ms != null) {
+         console.info("voice.duplex.latency", result.latency)
+       }
+@@ -2183,6 +2233,12 @@ export function AiWorkspace({
+ 
+   const stopDuplex = voiceDuplex.stop
+   const duplexIsActive = voiceDuplex.isActive
++  stopVoiceForSwitchRef.current = () => {
++    stopAgentVoice()
++    voiceAudioRecoveryOwnsTurnRef.current = false
++    voiceReplyClaimRef.current = null
++    if (duplexIsActive) stopDuplex()
++  }
+   useEffect(() => {
+     if (modality !== "voice") {
+       stopAgentVoice()
+diff --git a/apps/web/lib/assistant-approve-outcome.ts b/apps/web/lib/assistant-approve-outcome.ts
+new file mode 100644
+index 000000000..7590d1f70
+--- /dev/null
++++ b/apps/web/lib/assistant-approve-outcome.ts
+@@ -0,0 +1,94 @@
++/**
++ * What the assistant may say after someone approves a pending task.
++ *
++ * Core is the authority on whether the task ran. The words, the toast tone and the "Task
++ * completed" notification all follow the runtime state derived from Core's answer, including
++ * the lifecycle envelope Core returns in `task_state`. A request with no answer is never
++ * described as a success or as a failure, and the Approve control is not offered again for it,
++ * because the task may already be running.
++ */
++
++import { classifyWriteFailure } from "@/lib/write-outcome"
++import { deriveAiRuntimeState, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
++
++import type { ChatExecutionResult } from "@/components/gravitre/assistant/chat-execution-panel"
++
++export type ApproveAnswer = {
++  success: boolean
++  message?: string
++  execution_result?: Record<string, unknown> | null
++  task_state?: Record<string, unknown> | null
++}
++
++export type ApproveOutcome = {
++  state: AiRuntimeState
++  /** Core confirmed the task finished: the only case for a success toast or notification. */
++  confirmedComplete: boolean
++  toastTone: "success" | "info" | "error"
++  toastText: string
++  /** Reply text to use only when Core sent none. */
++  fallbackReply: string
++}
++
++export const APPROVE_UNCONFIRMED_TEXT =
++  "Submitted. Gravitre hasn't confirmed the result yet, so check the outcome before acting on it."
++export const APPROVE_NOT_COMPLETED_TEXT = "This task did not complete."
++export const APPROVE_CANCELLED_TEXT = "This task was cancelled."
++export const APPROVE_PARTIAL_TEXT = "Part of this task did not complete. Check which steps ran."
++export const APPROVE_UNCERTAIN_TEXT =
++  "We couldn't confirm whether this task ran. Don't approve it again: check Runs or reload this conversation first."
++
++/** The execution result as the status line sees it, with Core's lifecycle envelope attached. */
++export function approveResultWithLifecycle(answer: ApproveAnswer): ChatExecutionResult | null {
++  const result = answer.execution_result
++  if (!result) return null
++  const envelope = answer.task_state?.lifecycle_envelope ?? (result as { lifecycle_envelope?: unknown }).lifecycle_envelope
++  return { ...(result as ChatExecutionResult), lifecycle_envelope: envelope as Record<string, unknown> | undefined }
++}
++
++export function describeApproveAnswer(answer: ApproveAnswer): ApproveOutcome {
++  const result = approveResultWithLifecycle(answer)
++  const state = result ? deriveAiRuntimeState({ status: "ready", executionResult: result }) : "idle"
++  const confirmedComplete = state === "completed" && answer.success === true
++  if (confirmedComplete) {
++    return { state, confirmedComplete, toastTone: "success", toastText: answer.message || "Done.", fallbackReply: "Done." }
++  }
++  if (state === "failed" || (answer.success === false && state !== "cancelled" && state !== "uncertain")) {
++    const text = answer.message || APPROVE_NOT_COMPLETED_TEXT
++    return { state: "failed", confirmedComplete, toastTone: "error", toastText: text, fallbackReply: APPROVE_NOT_COMPLETED_TEXT }
++  }
++  if (state === "cancelled") {
++    return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_CANCELLED_TEXT, fallbackReply: APPROVE_CANCELLED_TEXT }
++  }
++  if (state === "partial") {
++    return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_PARTIAL_TEXT, fallbackReply: APPROVE_PARTIAL_TEXT }
++  }
++  // verifying, uncertain, or a success without a result to check: accepted, not confirmed.
++  return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_UNCONFIRMED_TEXT, fallbackReply: APPROVE_UNCONFIRMED_TEXT }
++}
++
++export type ApproveFailure = {
++  message: string
++  /** Offer Approve again only when Core refused or nothing was sent. */
++  offerApproveAgain: boolean
++}
++
++export function describeApproveFailure(error: unknown, refusedText: (detail?: string) => string): ApproveFailure {
++  const failure = classifyWriteFailure(error)
++  switch (failure.kind) {
++    case "not_sent":
++      return {
++        message: "Nothing was sent, because your workspace or environment changed. Reopen this conversation in the workspace it belongs to.",
++        offerApproveAgain: true,
++      }
++    case "refused":
++      return { message: refusedText(failure.detail), offerApproveAgain: true }
++    case "existing":
++      return {
++        message: "Gravitre already has a request for this task. Check its status in Runs instead of approving again.",
++        offerApproveAgain: false,
++      }
++    case "uncertain":
++      return { message: APPROVE_UNCERTAIN_TEXT, offerApproveAgain: false }
++  }
++}
+diff --git a/apps/web/lib/voice-turn-routing.ts b/apps/web/lib/voice-turn-routing.ts
+new file mode 100644
+index 000000000..35e110034
+--- /dev/null
++++ b/apps/web/lib/voice-turn-routing.ts
+@@ -0,0 +1,12 @@
++/**
++ * Where a finished voice turn may be shown. A live voice turn runs in the conversation it
++ * started in; if the person has since opened another conversation, the reply must not be
++ * written into the thread on screen.
++ */
++export function voiceTurnBelongsToActiveConversation(
++  turnConversationId: string | null | undefined,
++  activeConversationId: string | null | undefined,
++): boolean {
++  if (!turnConversationId || !activeConversationId) return true
++  return turnConversationId === activeConversationId
++}
+-- 
+2.43.0
+

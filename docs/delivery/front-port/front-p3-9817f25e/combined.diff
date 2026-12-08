@@ -1,0 +1,2023 @@
+diff --git a/apps/desktop/src/__tests__/assignments-decision-recovery.test.tsx b/apps/desktop/src/__tests__/assignments-decision-recovery.test.tsx
+new file mode 100644
+index 000000000..d5d825292
+--- /dev/null
++++ b/apps/desktop/src/__tests__/assignments-decision-recovery.test.tsx
+@@ -0,0 +1,139 @@
++// @vitest-environment jsdom
++import { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import type { DesktopSession } from "../lib/session"
++import { APPROVAL_UNCONFIRMED } from "../lib/receipt"
++import { jobScopeKey, listUnconfirmed } from "../lib/recovery"
++import { StoreProvider, useStore } from "../store"
++import { Assignments } from "../views/Assignments"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const session: DesktopSession = {
++  accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org_a", environment: "production",
++  apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
++}
++const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
++const job = (status: string, waiting: boolean) => ({
++  jobId: "job_1",
++  kind: "agent",
++  status,
++  error: null,
++  createdAt: new Date().toISOString(),
++  finishedAt: null,
++  result: { action_title: "Update the renewal quote", requires_approval: waiting },
++})
++
++let latest: ReturnType<typeof useStore> | null = null
++function Probe() {
++  latest = useStore()
++  return null
++}
++
++let root: Root
++let host: HTMLDivElement
++let state: { jobs: unknown[]; decide: () => Promise<Response> }
++let decideCalls: string[] = []
++
++async function mount() {
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++  await act(async () =>
++    root.render(
++      <StoreProvider session={session} onSession={() => {}}>
++        <Probe />
++        <Assignments />
++      </StoreProvider>,
++    ),
++  )
++  await vi.waitFor(() => expect(latest!.assignments.data.length).toBe(1))
++}
++
++const toastTexts = () => latest!.toasts.map((t) => t.text)
++const button = (name: string) =>
++  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined
++
++async function click(name: string) {
++  const b = button(name)
++  expect(b, `button ${name}`).toBeTruthy()
++  await act(async () => b!.click())
++}
++
++beforeEach(() => {
++  decideCalls = []
++  state = { jobs: [job("completed", true)], decide: async () => json({ ok: true }) }
++  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
++    if (/\/api\/agent-jobs\/[^/]+\/(approve|reject|pause)/.test(url)) {
++      decideCalls.push(url.split("/").pop() || "")
++      return state.decide()
++    }
++    if (url.includes("/api/agent-jobs")) return json({ jobs: state.jobs })
++    return json({})
++  }))
++})
++
++afterEach(async () => {
++  await act(async () => root.unmount())
++  host.remove()
++  vi.unstubAllGlobals()
++  vi.restoreAllMocks()
++  localStorage.clear()
++  latest = null
++})
++
++describe("desktop assignment decisions without a confirmed answer", () => {
++  it("doesn't send an approval while offline, and says nothing changed", async () => {
++    await mount()
++    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
++    await click("Approve")
++    expect(decideCalls).toEqual([])
++    expect(toastTexts()).toContain("You're offline, so the approval for Update the renewal quote wasn't sent. Nothing changed.")
++    expect(listUnconfirmed(jobScopeKey("org_a", "production"))).toEqual([])
++  })
++
++  it("keeps a timed-out approval as unconfirmed, sends it once, and doesn't call it done or failed", async () => {
++    await mount()
++    state.decide = async () => json({ detail: "upstream timeout" }, 504)
++    await click("Approve")
++    await vi.waitFor(() => expect(toastTexts()).toContain(APPROVAL_UNCONFIRMED))
++    expect(decideCalls).toEqual(["approve"])
++    expect(toastTexts().some((t) => t.startsWith("Approved:"))).toBe(false)
++    expect(listUnconfirmed(jobScopeKey("org_a", "production")).map((e) => e.id)).toEqual(["job_1"])
++    // Core's list after the attempt still shows it waiting: said once, and the decision is not resent.
++    await vi.waitFor(() =>
++      expect(toastTexts()).toContain(
++        "Update the renewal quote still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.",
++      ),
++    )
++    expect(host.textContent).toContain("Gravitre couldn't confirm your earlier decision. Check this assignment before deciding again.")
++    expect(decideCalls).toEqual(["approve"])
++  })
++
++  it("settles an unconfirmed decision from Core's list, reporting Core's status rather than claiming it", async () => {
++    await mount()
++    state.decide = async () => {
++      throw new TypeError("Failed to fetch")
++    }
++    await click("Approve")
++    await vi.waitFor(() => expect(toastTexts()).toContain(APPROVAL_UNCONFIRMED))
++    state.jobs = [job("running", false)]
++    await act(async () => latest!.refresh("assignments"))
++    expect(toastTexts()).toContain("Update the renewal quote is no longer waiting for a decision: Core shows it as running.")
++    expect(listUnconfirmed(jobScopeKey("org_a", "production"))).toEqual([])
++  })
++
++  it("shows Core's refusal and records nothing as unconfirmed", async () => {
++    await mount()
++    state.decide = async () => json({ detail: "Approver role required" }, 403)
++    await click("Approve")
++    await vi.waitFor(() => expect(toastTexts().some((t) => t.includes("Approver role required"))).toBe(true))
++    expect(listUnconfirmed(jobScopeKey("org_a", "production"))).toEqual([])
++  })
++
++  it("keeps assignment and approval recovery separate per workspace", () => {
++    expect(jobScopeKey("org_a", "production")).not.toBe(jobScopeKey("org_b", "production"))
++    expect(jobScopeKey("org_a", "production")).not.toBe(jobScopeKey("org_a", "staging"))
++  })
++})
+diff --git a/apps/desktop/src/__tests__/store-sign-out.test.tsx b/apps/desktop/src/__tests__/store-sign-out.test.tsx
+index 6ab086d95..83d390ba4 100644
+--- a/apps/desktop/src/__tests__/store-sign-out.test.tsx
++++ b/apps/desktop/src/__tests__/store-sign-out.test.tsx
+@@ -5,6 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ import type { DesktopSession } from "../lib/session"
+ import { StoreProvider, useStore } from "../store"
+ import { APPROVAL_UNDO_MS } from "../lib/approval-window"
++import { jobScopeKey, listUnconfirmed, markUnconfirmed, scopeKey } from "../lib/recovery"
++
++const invoked: Array<{ cmd: string; args: unknown }> = []
++vi.mock("@tauri-apps/api/core", () => ({
++  invoke: vi.fn(async (cmd: string, args: unknown) => {
++    invoked.push({ cmd, args })
++    return null
++  }),
++}))
+ 
+ ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+ 
+@@ -87,4 +96,24 @@ describe("desktop sign-out", () => {
+     // Nothing tried again after sign-out.
+     expect(approveCalls).toBe(0)
+   })
++
++  it("leaves nothing from this account for the next person: tray counts and unconfirmed decisions are cleared", async () => {
++    markUnconfirmed(scopeKey("org_a", "production"), { id: "apr_9", title: "Refund order" })
++    markUnconfirmed(jobScopeKey("org_b", "staging"), { id: "job_9", title: "Close the ticket" })
++    localStorage.setItem("gravitre.desktop.prefs", JSON.stringify({ tray: true }))
++    root = createRoot(document.createElement("div"))
++    await act(async () =>
++      root.render(<StoreProvider session={session} onSession={(next) => sessions.push(next)}><Probe /></StoreProvider>))
++    await vi.waitFor(() => expect(latest!.approvals.data.map((a) => a.id)).toEqual(["apr_1"]))
++    await vi.waitFor(() =>
++      expect(invoked.some((c) => c.cmd === "set_tray_status" && (c.args as { approvals: number }).approvals === 1)).toBe(true))
++    invoked.length = 0
++
++    await act(async () => latest!.signOut())
++    await vi.waitFor(() => expect(invoked.some((c) => c.cmd === "set_tray_status")).toBe(true))
++    expect(invoked.filter((c) => c.cmd === "set_tray_status").at(-1)!.args).toMatchObject({ approvals: 0, running: null, progress: null })
++    expect(listUnconfirmed(scopeKey("org_a", "production"))).toEqual([])
++    expect(listUnconfirmed(jobScopeKey("org_b", "staging"))).toEqual([])
++    expect(Object.keys(localStorage).filter((k) => k.startsWith("gravitre.desktop.unconfirmed:"))).toEqual([])
++  })
+ })
+diff --git a/apps/desktop/src/lib/recovery.ts b/apps/desktop/src/lib/recovery.ts
+index c93a4ea23..ebd1a1798 100644
+--- a/apps/desktop/src/lib/recovery.ts
++++ b/apps/desktop/src/lib/recovery.ts
+@@ -91,3 +91,62 @@ export function reconciledText(r: Reconciled): string[] {
+     ...r.waiting.map((w) => `${w.title} still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.`),
+   ]
+ }
++
++/**
++ * Decisions on agent assignments (approve or reject a run waiting for a person) that this
++ * computer could not confirm. Same rules as approvals: kept per workspace, settled only by Core's
++ * own assignment list, never retried. Core's list doesn't say who decided, so a settled entry is
++ * reported as Core's current status, not as "your decision".
++ */
++export const jobScopeKey = (orgId: string, environment: string) => `${scopeKey(orgId, environment)}:jobs`
++
++export type JobRow = { id: string; title: string; status: string }
++
++const STATUS_WORDS: Record<string, string> = {
++  running: "running",
++  queued: "queued",
++  paused: "paused",
++  done: "done",
++  failed: "failed",
++}
++
++export function reconcileJobs(key: string, rows: JobRow[], now = Date.now()): string[] {
++  const lines: string[] = []
++  const keep: Unconfirmed[] = []
++  for (const entry of listUnconfirmed(key, now)) {
++    const row = rows.find((r) => r.id === entry.id)
++    if (row && row.status !== "waiting") {
++      lines.push(`${entry.title} is no longer waiting for a decision: Core shows it as ${STATUS_WORDS[row.status] ?? row.status}.`)
++      continue
++    }
++    if (row && !entry.toldWaiting) {
++      lines.push(`${entry.title} still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.`)
++      keep.push({ ...entry, toldWaiting: true })
++      continue
++    }
++    keep.push(entry)
++  }
++  write(key, keep)
++  return lines
++}
++
++export function isUnconfirmed(key: string, id: string, now = Date.now()): boolean {
++  return listUnconfirmed(key, now).some((e) => e.id === id)
++}
++
++/**
++ * Forget every unconfirmed decision on this computer. Used at sign-out: the next person to sign
++ * in must not be told about "your earlier decision" made under someone else's account.
++ */
++export function clearAllUnconfirmed() {
++  try {
++    const keys: string[] = []
++    for (let i = 0; i < localStorage.length; i++) {
++      const key = localStorage.key(i)
++      if (key && key.startsWith(PREFIX)) keys.push(key)
++    }
++    for (const key of keys) localStorage.removeItem(key)
++  } catch {
++    /* storage unavailable: nothing was kept */
++  }
++}
+diff --git a/apps/desktop/src/store.tsx b/apps/desktop/src/store.tsx
+index c9ddaa976..982622258 100644
+--- a/apps/desktop/src/store.tsx
++++ b/apps/desktop/src/store.tsx
+@@ -4,7 +4,7 @@ import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, typ
+ import { toAssignment, type Assignment } from "./lib/model"
+ import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
+ import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
+-import { markUnconfirmed, reconcile, reconciledText, scopeKey } from "./lib/recovery"
++import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
+ import { clearSession, saveSession, type DesktopSession } from "./lib/session"
+ import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
+ 
+@@ -69,6 +69,10 @@ type Store = {
+   web: (path?: string) => void
+   /** Keep an approval or rejection Core didn't confirm, so the next load can say what Core recorded. */
+   decisionUnconfirmed: (a: Approval) => void
++  /** Same, for a decision on an assignment waiting for a person. */
++  jobDecisionUnconfirmed: (a: { id: string; title: string }) => void
++  /** True while a decision on this assignment is unconfirmed and Core hasn't settled it. */
++  jobUnconfirmed: (id: string) => boolean
+   switchWorkspace: (orgId: string) => void
+   signOut: () => void
+ }
+@@ -282,6 +286,8 @@ export function StoreProvider({
+       const rows = (await api.jobs()).map(toAssignment)
+       if (!activeScope()) return
+       setAssignments({ data: rows, at: Date.now(), error: null })
++      // Assignment decisions this computer couldn't confirm are settled only by Core's list.
++      for (const line of reconcileJobs(jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), rows)) toast(line)
+       const seen = seenJobs.current
+       if (seen) {
+         const p = prefsRef.current
+@@ -304,7 +310,7 @@ export function StoreProvider({
+     } catch (err) {
+       if (activeScope() && !handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
+     }
+-  }, [api, handleError, notify, scopeCheck])
++  }, [api, handleError, notify, scopeCheck, toast])
+ 
+   const loadActivity = useCallback(async () => {
+     const activeScope = scopeCheck()
+@@ -394,6 +400,12 @@ export function StoreProvider({
+ 
+   const recoveryKeyNow = useCallback(() => scopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
+   const decisionUnconfirmed = useCallback((a: Approval) => markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title }), [recoveryKeyNow])
++  const jobKeyNow = useCallback(() => jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
++  const jobDecisionUnconfirmed = useCallback(
++    (a: { id: string; title: string }) => markUnconfirmed(jobKeyNow(), { id: a.id, title: a.title }),
++    [jobKeyNow],
++  )
++  const jobUnconfirmed = useCallback((id: string) => isUnconfirmed(jobKeyNow(), id), [jobKeyNow])
+ 
+   useEffect(() => {
+     const on = () => {
+@@ -495,6 +507,12 @@ export function StoreProvider({
+     signedOut.current = true
+     scopeGeneration.current++
+     approvalWindow.cancelAll()
++    // Nothing from this account stays on the computer for the next person who signs in:
++    // the tray stops showing this workspace's counts, and unconfirmed decisions are forgotten.
++    clearAllUnconfirmed()
++    void import("@tauri-apps/api/core")
++      .then(({ invoke }) => invoke("set_tray_status", { approvals: 0, running: null, progress: null, visible: prefsRef.current.tray }))
++      .catch(() => {})
+     clearSession()
+     onSession(null)
+   }, [approvalWindow, onSession])
+@@ -529,6 +547,8 @@ export function StoreProvider({
+     synced: { at: approvals.at, offline },
+     web,
+     decisionUnconfirmed,
++    jobDecisionUnconfirmed,
++    jobUnconfirmed,
+     switchWorkspace,
+     signOut,
+   }
+diff --git a/apps/desktop/src/views/Assignments.tsx b/apps/desktop/src/views/Assignments.tsx
+index f5e3c1e65..c168edba4 100644
+--- a/apps/desktop/src/views/Assignments.tsx
++++ b/apps/desktop/src/views/Assignments.tsx
+@@ -4,7 +4,7 @@ import { useStore } from "../store"
+ import { AgentAvatar, Empty, ErrorLine, Icon, Logo, StatusPill, StepDot } from "../ui"
+ import { clock, dayLabel, progressLine, type Assignment, type Status } from "../lib/model"
+ import { identityOf } from "../lib/identity"
+-import { errorText } from "../lib/receipt"
++import { approvalFailure, approvalOutcomeUnknown, errorText } from "../lib/receipt"
+ 
+ type Filter = "all" | "running" | "waiting" | "done" | "failed"
+ 
+@@ -33,7 +33,7 @@ function when(iso: string): string {
+ }
+ 
+ export function Assignments() {
+-  const { assignments, nav, api, toast, refresh, web, agents, canApprove } = useStore()
++  const { assignments, nav, api, toast, refresh, web, agents, canApprove, jobDecisionUnconfirmed, jobUnconfirmed } = useStore()
+   const [filter, setFilter] = useState<Filter>("all")
+   const [selected, setSelected] = useState<string | null>(nav.select ?? null)
+   const [busy, setBusy] = useState(false)
+@@ -52,18 +52,46 @@ export function Assignments() {
+   const sel = rows.find((a) => a.id === selected) || rows[0] || null
+   const doneN = sel ? sel.steps.filter((s) => s.state === "done").length : 0
+ 
+-  const act = async (fn: () => Promise<void>, ok: string) => {
++  type Action = "pause" | "approve" | "reject"
++  const NOT_SENT: Record<Action, string> = {
++    pause: "pause request",
++    approve: "approval",
++    reject: "rejection",
++  }
++
++  /**
++   * One attempt, never retried. Offline, nothing is sent. With no answer from Core (timeout,
++   * lost connection, 5xx) the decision is kept as unconfirmed until Core's assignment list
++   * settles it, and nothing here says it worked or failed.
++   */
++  const act = async (action: Action, target: { id: string; title: string }, fn: () => Promise<void>, ok: string) => {
+     if (busy) return
++    if (typeof navigator !== "undefined" && navigator.onLine === false) {
++      toast(`You're offline, so the ${NOT_SENT[action]} for ${target.title} wasn't sent. Nothing changed.`, "error")
++      return
++    }
+     setBusy(true)
+     try {
+       await fn()
+       toast(ok)
+       setRejecting(false)
+       setReason("")
+-      await refresh("assignments")
+     } catch (err) {
+-      toast(errorText(err, "That didn't work"), "error")
++      if (action === "pause") {
++        toast(
++          approvalOutcomeUnknown(err)
++            ? `Gravitre couldn't confirm the pause for ${target.title}. Check this assignment before asking again.`
++            : errorText(err, "That didn't work"),
++          "error",
++        )
++      } else {
++        if (approvalOutcomeUnknown(err)) jobDecisionUnconfirmed({ id: target.id, title: target.title })
++        const receipt = approvalFailure(err, action === "approve" ? "That approval didn't go through" : "That rejection didn't go through")
++        toast(receipt.text, receipt.tone)
++      }
+     } finally {
++      // Core's list decides what the screen shows next, success or not.
++      await refresh("assignments")
+       setBusy(false)
+     }
+   }
+@@ -137,7 +165,7 @@ export function Assignments() {
+                   Started {dayLabel(sel.createdAt) === "Today" ? clock(sel.createdAt) : `${dayLabel(sel.createdAt)} ${clock(sel.createdAt)}`}
+                 </span>
+                 {sel.status === "running" ? (
+-                  <button className="btn btn-sm" disabled={busy} onClick={() => void act(() => api.pauseJob(sel.id), "Pause requested")}>
++                  <button className="btn btn-sm" disabled={busy} onClick={() => void act("pause", sel, () => api.pauseJob(sel.id), "Pause requested")}>
+                     <Icon name="pause" size={13} /> Pause
+                   </button>
+                 ) : null}
+@@ -199,15 +227,19 @@ export function Assignments() {
+                             </div>
+                           ) : null}
+                           <div style={{ padding: rejecting ? "8px 12px" : 0, display: "flex", gap: 8, alignItems: "center", borderTop: rejecting ? "1px solid var(--bs)" : 0 }}>
+-                            <span className="sub" style={{ flex: 1 }}>
+-                              {canApprove ? "" : "Your role can't approve changes. An admin can."}
++                            <span className="sub" style={{ flex: 1 }} role={jobUnconfirmed(sel.id) ? "status" : undefined}>
++                              {!canApprove
++                                ? "Your role can't approve changes. An admin can."
++                                : jobUnconfirmed(sel.id)
++                                  ? "Gravitre couldn't confirm your earlier decision. Check this assignment before deciding again."
++                                  : ""}
+                             </span>
+                             {rejecting ? (
+                               <>
+                                 <button className="btn btn-q btn-sm" onClick={() => setRejecting(false)}>
+                                   Cancel
+                                 </button>
+-                                <button className="btn btn-dp btn-sm" disabled={busy} onClick={() => void act(() => api.rejectJob(sel.id, reason.trim()), `Rejected: ${sel.title}`)}>
++                                <button className="btn btn-dp btn-sm" disabled={busy} onClick={() => void act("reject", sel, () => api.rejectJob(sel.id, reason.trim()), `Rejected: ${sel.title}`)}>
+                                   Reject
+                                 </button>
+                               </>
+@@ -216,7 +248,7 @@ export function Assignments() {
+                                 <button className="btn btn-d btn-sm" disabled={!canApprove} onClick={() => setRejecting(true)}>
+                                   Reject
+                                 </button>
+-                                <button className="btn btn-p btn-sm" disabled={busy || !canApprove} onClick={() => void act(() => api.approveJob(sel.id), `Approved: ${sel.title}`)}>
++                                <button className="btn btn-p btn-sm" disabled={busy || !canApprove} onClick={() => void act("approve", sel, () => api.approveJob(sel.id), `Approved: ${sel.title}`)}>
+                                   Approve
+                                 </button>
+                               </>
+diff --git a/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx b/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx
+new file mode 100644
+index 000000000..e6444938f
+--- /dev/null
++++ b/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx
+@@ -0,0 +1,38 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/** Provider cards must not ask a third-party favicon service about the providers this workspace views. */
++vi.mock("swr", () => ({ default: () => ({ data: undefined, mutate: vi.fn() }) }))
++vi.mock("@/lib/api", () => ({ connectorsApi: { managedCatalog: vi.fn() } }))
++vi.mock("@/lib/managed-connector-auth", () => ({ managedProviderAvailable: () => false, openManagedConnector: vi.fn() }))
++vi.mock("@/components/connectors/overlays/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
++
++import { OutboundProviderCards } from "@/components/connectors/outbound-provider-cards"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++let root: Root
++let container: HTMLDivElement
++beforeEach(() => {
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++})
++
++describe("OutboundProviderCards", () => {
++  it("renders every provider with a bundled logo and no off-site image source", () => {
++    act(() => root.render(<OutboundProviderCards />))
++    expect(container.querySelectorAll("article[data-provider]")).toHaveLength(5)
++    const sources = [...container.querySelectorAll("img, source, image")].flatMap((el) =>
++      ["src", "srcset", "href", "xlink:href"].map((attr) => el.getAttribute(attr) ?? "").filter(Boolean),
++    )
++    expect(sources.filter((src) => /^(https?:)?\/\//.test(src))).toEqual([])
++    expect(container.innerHTML).not.toContain("google.com")
++  })
++})
+diff --git a/apps/web/__tests__/gravitre/ai-workspace-voice-interruption.test.ts b/apps/web/__tests__/gravitre/ai-workspace-voice-interruption.test.ts
+new file mode 100644
+index 000000000..73acab854
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/ai-workspace-voice-interruption.test.ts
+@@ -0,0 +1,58 @@
++import { readFileSync } from "node:fs"
++import path from "node:path"
++
++import { describe, expect, it } from "vitest"
++
++import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
++
++describe("voiceTurnBelongsToActiveConversation", () => {
++  it("keeps a turn in the conversation it ran in", () => {
++    expect(voiceTurnBelongsToActiveConversation("c1", "c1")).toBe(true)
++  })
++  it("refuses a turn from a conversation the person has left", () => {
++    expect(voiceTurnBelongsToActiveConversation("c1", "c2")).toBe(false)
++  })
++  it("accepts a first turn that creates the conversation", () => {
++    expect(voiceTurnBelongsToActiveConversation("c1", null)).toBe(true)
++    expect(voiceTurnBelongsToActiveConversation(null, "c1")).toBe(true)
++  })
++})
++
++/**
++ * Static guard on the workspace wiring (the workspace is not rendered here). It fails if the
++ * interruption or conversation-switch hooks are removed.
++ */
++describe("ai-workspace voice interruption wiring (static)", () => {
++  const source = readFileSync(path.join(__dirname, "../../app/(app)/ai/_components/ai-workspace.tsx"), "utf8")
++  const voiceOptions = source.slice(source.indexOf("useVoiceDuplexSession({"), source.indexOf("onAudioMissing:"))
++
++  it("silences recovery speech when the person interrupts or speaks again", () => {
++    expect(voiceOptions).toMatch(/onSpeechInterrupted:\s*\(\)\s*=>\s*\{\s*if \(voiceAudioRecoveryOwnsTurnRef\.current\) stopAgentVoice\(\)/)
++    expect(voiceOptions).toMatch(/onSpeechStopped:\s*\(\)\s*=>\s*\{\s*if \(voiceAudioRecoveryOwnsTurnRef\.current\) stopAgentVoice\(\)/)
++    expect(voiceOptions).toMatch(/onUserFinal:[\s\S]*if \(voiceAudioRecoveryOwnsTurnRef\.current\) stopAgentVoice\(\)/)
++  })
++
++  it("does not write a turn from another conversation into the open thread", () => {
++    expect(voiceOptions).toMatch(/onTurnComplete:[\s\S]*voiceTurnBelongsToActiveConversation\(result\.conversationId, activeConversationIdRef\.current\)[\s\S]*return/)
++  })
++
++  it("asks Core for the task state after a voice turn", () => {
++    expect(voiceOptions).toMatch(/mutateSwrKey\(`ai-conversation-state-\$\{stateConversationId\}`\)/)
++  })
++
++  it("ends the live voice session before switching or starting a conversation", () => {
++    const select = source.slice(source.indexOf("const handleSelectConversation = useCallback("), source.indexOf("// Only a turn that is actually running"))
++    const fresh = source.slice(source.indexOf("const handleNewConversation = useCallback("), source.indexOf("messagesLoadGenerationRef.current += 1", source.indexOf("const handleNewConversation")))
++    expect(select).toContain("stopVoiceForSwitchRef.current?.()")
++    expect(fresh).toContain("stopVoiceForSwitchRef.current?.()")
++    expect(source).toMatch(/stopVoiceForSwitchRef\.current = \(\) => \{[\s\S]*stopAgentVoice\(\)[\s\S]*if \(duplexIsActive\) stopDuplex\(\)/)
++  })
++
++  it("routes approve answers and failures through Core's outcome", () => {
++    const approve = source.slice(source.indexOf("const handleConfirmExecution"), source.indexOf("const notifyInlineTaskComplete"))
++    expect(approve).toContain("describeApproveAnswer(result)")
++    expect(approve).toContain("describeApproveFailure(error")
++    expect(approve).toContain("outcome.confirmedComplete && notifications")
++    expect(approve).not.toMatch(/"Done\."/)
++  })
++})
+diff --git a/apps/web/__tests__/gravitre/gravitre-ai-presence.test.ts b/apps/web/__tests__/gravitre/gravitre-ai-presence.test.ts
+index 67b76f0fe..a5e17f10f 100644
+--- a/apps/web/__tests__/gravitre/gravitre-ai-presence.test.ts
++++ b/apps/web/__tests__/gravitre/gravitre-ai-presence.test.ts
+@@ -118,6 +118,29 @@ describe("deriveGravitreHelperPresence", () => {
+     ).toBe("complete")
+   })
+ 
++  it("never says 'complete' for a result Core has not confirmed", () => {
++    const presenceFor = (executionResult: unknown) =>
++      deriveGravitreHelperPresence({
++        conversation: baseConversation,
++        approval: { ...baseApproval, executionResult: executionResult as never },
++        voice: baseVoice,
++      })
++    expect(presenceFor({ success: false })).toBe("not_completed")
++    expect(
++      presenceFor({ success: true, lifecycle_envelope: { customer_stage: "uncertain", semantic_stage: "OUTCOME_UNCERTAIN" } }),
++    ).toBe("unconfirmed")
++    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "verifying", semantic_stage: "VERIFYING" } })).toBe(
++      "unconfirmed",
++    )
++    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "accepted", semantic_stage: "ACCEPTED" } })).toBe(
++      "unconfirmed",
++    )
++    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "cancelled", semantic_stage: "CANCELLED" } })).toBe(
++      "cancelled",
++    )
++    expect(presenceFor({ success: true, structured: { verification: { required: true, verified: false } } })).toBe("unconfirmed")
++  })
++
+   it("prioritizes 'error' over a stale executionResult", () => {
+     expect(
+       deriveGravitreHelperPresence({
+diff --git a/apps/web/__tests__/hooks/agent-voice-playback-stop-fence.test.tsx b/apps/web/__tests__/hooks/agent-voice-playback-stop-fence.test.tsx
+new file mode 100644
+index 000000000..5b4039912
+--- /dev/null
++++ b/apps/web/__tests__/hooks/agent-voice-playback-stop-fence.test.tsx
+@@ -0,0 +1,112 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/** A reply that was stopped or replaced while its audio was being synthesized must never start playing. */
++const mocks = vi.hoisted(() => ({
++  pending: [] as Array<(value: unknown) => void>,
++  plays: 0,
++}))
++vi.mock("@/lib/tier1-voice-client", async (importOriginal) => ({
++  ...(await importOriginal<Record<string, unknown>>()),
++  synthesizeViaElevenLabsDetailed: () => new Promise((resolve) => mocks.pending.push(resolve)),
++}))
++// No running AudioContext: playback goes through the HTMLAudio path.
++vi.mock("@/lib/voice-playback-unlock", () => ({ unlockVoicePlayback: async () => null }))
++
++import { useAgentVoicePlayback, type AgentVoicePlayback } from "@/hooks/use-agent-voice-playback"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++class FakeAudio {
++  src: string
++  onended: (() => void) | null = null
++  onerror: (() => void) | null = null
++  constructor(src: string) {
++    this.src = src
++  }
++  play() {
++    mocks.plays += 1
++    return Promise.resolve()
++  }
++  pause() {}
++}
++
++let api: AgentVoicePlayback
++function Probe({ onValue }: { onValue: (value: AgentVoicePlayback) => void }) {
++  onValue(useAgentVoicePlayback())
++  return null
++}
++const capture = (value: AgentVoicePlayback) => {
++  api = value
++}
++let root: Root
++let container: HTMLDivElement
++const ok = () => ({ ok: true, blob: new Blob(["audio"], { type: "audio/mpeg" }) })
++
++beforeEach(() => {
++  mocks.pending = []
++  mocks.plays = 0
++  vi.stubGlobal("Audio", FakeAudio)
++  URL.createObjectURL = vi.fn(() => "blob:reply")
++  URL.revokeObjectURL = vi.fn()
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++  act(() => root.render(<Probe onValue={capture} />))
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++  vi.unstubAllGlobals()
++})
++
++describe("useAgentVoicePlayback stop fence", () => {
++  it("plays a reply that nobody stopped", async () => {
++    let done!: Promise<void>
++    act(() => {
++      done = api.speak("The run is waiting for approval.", { messageId: "m1" })
++    })
++    await act(async () => {
++      mocks.pending[0](ok())
++      await done
++    })
++    expect(mocks.plays).toBe(1)
++  })
++
++  it("does not play a reply stopped while it was being synthesized", async () => {
++    let done!: Promise<void>
++    act(() => {
++      done = api.speak("Done, the contact was created.", { messageId: "m1" })
++    })
++    act(() => api.stop())
++    await act(async () => {
++      mocks.pending[0](ok())
++      await done
++    })
++    expect(mocks.plays).toBe(0)
++    expect(api.isSpeaking).toBe(false)
++  })
++
++  it("does not play an older reply once a newer one has started", async () => {
++    let first!: Promise<void>
++    let second!: Promise<void>
++    act(() => {
++      first = api.speak("Old reply from the previous turn.", { messageId: "m1" })
++    })
++    act(() => {
++      second = api.speak("New reply.", { messageId: "m2" })
++    })
++    await act(async () => {
++      mocks.pending[0](ok())
++      await first
++    })
++    expect(mocks.plays).toBe(0)
++    await act(async () => {
++      mocks.pending[1](ok())
++      await second
++    })
++    expect(mocks.plays).toBe(1)
++  })
++})
+diff --git a/apps/web/__tests__/intelligence/training-permission-dialog.test.tsx b/apps/web/__tests__/intelligence/training-permission-dialog.test.tsx
+index f3307deff..e0b20fc19 100644
+--- a/apps/web/__tests__/intelligence/training-permission-dialog.test.tsx
++++ b/apps/web/__tests__/intelligence/training-permission-dialog.test.tsx
+@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ 
+ const state = vi.hoisted(() => ({ isAdmin: true, models: [] as Array<Record<string, unknown>>, update: vi.fn(), mutate: vi.fn() }))
+ vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: state.isAdmin }) }))
+-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => "org-a" }))
++vi.mock("@/lib/org-context", () => ({
++  getQuickOrgId: () => "org-a",
++  getSelectedOrgFromStorage: () => ({ id: "org-a", name: "Org A" }),
++  invalidateOrgCache: () => {},
++  ORG_STORAGE_KEY: "gravitre:selectedOrg",
++}))
+ vi.mock("@/lib/api", () => ({ mlAdminApi: { trainingPermissions: vi.fn(), updateTrainingPermission: state.update } }))
+ vi.mock("swr", () => ({ default: () => ({ data: { models: state.models }, mutate: state.mutate }) }))
+ import { TrainingPermissionDialog } from "@/components/intelligence/training-permission-dialog"
+diff --git a/apps/web/__tests__/lib/assistant-approve-outcome.test.ts b/apps/web/__tests__/lib/assistant-approve-outcome.test.ts
+new file mode 100644
+index 000000000..761beeaab
+--- /dev/null
++++ b/apps/web/__tests__/lib/assistant-approve-outcome.test.ts
+@@ -0,0 +1,131 @@
++import { describe, expect, it } from "vitest"
++
++import {
++  APPROVE_CANCELLED_TEXT,
++  APPROVE_NOT_COMPLETED_TEXT,
++  APPROVE_UNCERTAIN_TEXT,
++  APPROVE_UNCONFIRMED_TEXT,
++  describeApproveAnswer,
++  describeApproveFailure,
++} from "@/lib/assistant-approve-outcome"
++import { ApiRequestError } from "@/lib/api"
++import { RequestTimeoutError } from "@/lib/fetcher"
++
++const envelope = (customer_stage: string, execution_verified = false) => ({
++  lifecycle_envelope: { customer_stage, execution_verified },
++})
++
++const refused = (detail?: string) => `refused:${detail ?? ""}`
++
++describe("describeApproveAnswer: Core's answer decides the words", () => {
++  it("says done and notifies only when Core verified the result", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      message: "Contact updated.",
++      execution_result: { success: true, body: "Updated." },
++      task_state: envelope("verified", true),
++    })
++    expect(outcome.state).toBe("completed")
++    expect(outcome.confirmedComplete).toBe(true)
++    expect(outcome.toastTone).toBe("success")
++  })
++
++  it("does not call an accepted task complete when Core says success but the lifecycle is still accepted", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      message: "Task completed.",
++      execution_result: { success: true, body: "Sent." },
++      task_state: envelope("accepted"),
++    })
++    expect(outcome.confirmedComplete).toBe(false)
++    expect(outcome.toastTone).toBe("info")
++    expect(outcome.toastText).toBe(APPROVE_UNCONFIRMED_TEXT)
++    expect(outcome.fallbackReply).not.toBe("Done.")
++  })
++
++  it("does not call a verified-but-unproven lifecycle complete", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      execution_result: { success: true },
++      task_state: envelope("verified", false),
++    })
++    expect(outcome.state).toBe("verifying")
++    expect(outcome.confirmedComplete).toBe(false)
++  })
++
++  it("reports a failed lifecycle as not completed even when the response says success", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      message: "Task completed.",
++      execution_result: { success: true },
++      task_state: envelope("failed"),
++    })
++    expect(outcome.state).toBe("failed")
++    expect(outcome.confirmedComplete).toBe(false)
++    expect(outcome.toastTone).toBe("error")
++  })
++
++  it("never falls back to 'Done.' when Core reports a failure without text", () => {
++    const outcome = describeApproveAnswer({ success: false, execution_result: { success: false } })
++    expect(outcome.fallbackReply).toBe(APPROVE_NOT_COMPLETED_TEXT)
++    expect(outcome.toastTone).toBe("error")
++  })
++
++  it("keeps cancelled distinct from failed", () => {
++    const outcome = describeApproveAnswer({
++      success: false,
++      execution_result: { success: false },
++      task_state: envelope("cancelled"),
++    })
++    expect(outcome.state).toBe("cancelled")
++    expect(outcome.toastText).toBe(APPROVE_CANCELLED_TEXT)
++    expect(outcome.toastTone).toBe("info")
++  })
++
++  it("treats a success with no result to check as submitted, not done", () => {
++    const outcome = describeApproveAnswer({ success: true, message: "OK" })
++    expect(outcome.confirmedComplete).toBe(false)
++    expect(outcome.toastText).toBe(APPROVE_UNCONFIRMED_TEXT)
++  })
++
++  it("reads an uncertain lifecycle as unconfirmed", () => {
++    const outcome = describeApproveAnswer({
++      success: true,
++      execution_result: { success: true },
++      task_state: envelope("uncertain"),
++    })
++    expect(outcome.state).toBe("uncertain")
++    expect(outcome.confirmedComplete).toBe(false)
++  })
++})
++
++describe("describeApproveFailure: no answer is never a refusal", () => {
++  it("a timeout is uncertain and does not offer Approve again", () => {
++    const failure = describeApproveFailure(new RequestTimeoutError(30_000), refused)
++    expect(failure.offerApproveAgain).toBe(false)
++    expect(failure.message).toBe(APPROVE_UNCERTAIN_TEXT)
++  })
++
++  it("a 5xx is uncertain and does not offer Approve again", () => {
++    const failure = describeApproveFailure(new ApiRequestError("Bad gateway", 502, null), refused)
++    expect(failure.offerApproveAgain).toBe(false)
++    expect(failure.message).toBe(APPROVE_UNCERTAIN_TEXT)
++  })
++
++  it("a network failure is uncertain", () => {
++    const failure = describeApproveFailure(new TypeError("Failed to fetch"), refused)
++    expect(failure.offerApproveAgain).toBe(false)
++  })
++
++  it("a Core refusal shows Core's reason and leaves Approve available", () => {
++    const failure = describeApproveFailure(new ApiRequestError("Approver role required", 403, null), refused)
++    expect(failure.offerApproveAgain).toBe(true)
++    expect(failure.message).toBe("refused:Approver role required")
++  })
++
++  it("a 409 points at the existing request instead of offering another approval", () => {
++    const failure = describeApproveFailure(new ApiRequestError("exists", 409, null), refused)
++    expect(failure.offerApproveAgain).toBe(false)
++    expect(failure.message).toMatch(/already has a request/)
++  })
++})
+diff --git a/apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx b/apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx
+index 26ab93300..916fd04a9 100644
+--- a/apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx
++++ b/apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx
+@@ -12,7 +12,12 @@ vi.mock("swr", () => ({
+ }))
+ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
+ vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
+-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => "org-1" }))
++vi.mock("@/lib/org-context", () => ({
++  getQuickOrgId: () => "org-1",
++  getSelectedOrgFromStorage: () => ({ id: "org-1", name: "Org 1" }),
++  invalidateOrgCache: () => {},
++  ORG_STORAGE_KEY: "gravitre:selectedOrg",
++}))
+ 
+ import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
+ import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
+diff --git a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+index 3d5381a5c..b7eb00c6e 100644
+--- a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
++++ b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+@@ -5,16 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ 
+ /** Admin answers belong to the selected org only (Core's require_admin: owner/admin there, or platform admin). */
+ type SwrResult = { data?: unknown; error?: unknown; isLoading: boolean }
+-const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" }))
++const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" as string | null }))
+ vi.mock("swr", () => ({
+   default: (key: string | null) => (key ? mocks.responses[key] ?? { isLoading: true } : { isLoading: false }),
+   mutate: vi.fn(),
+ }))
+ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
+ vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
+-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => mocks.orgId }))
++vi.mock("@/lib/org-context", () => ({
++  getQuickOrgId: () => mocks.orgId,
++  getSelectedOrgFromStorage: () => (mocks.orgId === null ? null : { id: mocks.orgId, name: "Selected" }),
++  invalidateOrgCache: vi.fn(),
++  ORG_STORAGE_KEY: "gravitre:selectedOrg",
++}))
+ 
+ import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
++import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
+ 
+ ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+ 
+@@ -86,3 +92,119 @@ describe("useOrgAdmin in the selected workspace", () => {
+     expect(state()).toMatchObject({ isAdmin: false, isWorkspaceAdmin: false })
+   })
+ })
++
++describe("useOrgAdmin fails closed without an exact selected workspace", () => {
++  const owner = (org_id: unknown, extra: Record<string, unknown> = {}) => ({
++    org_id,
++    role: "owner",
++    platformAdmin: false,
++    organizations: [{ id: "org-client", role: "owner" }],
++    ...extra,
++  })
++
++  it("does not enable controls from an auth/me answer with no org_id", () => {
++    answer({ is_admin: false }, owner(null))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("does not enable controls from an auth/me answer that omits org_id", () => {
++    const me = owner(undefined)
++    delete (me as Record<string, unknown>).org_id
++    answer({ is_admin: false }, me)
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("does not enable controls while no workspace is selected", () => {
++    mocks.orgId = null
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("treats an empty selected workspace id as no selection", () => {
++    mocks.orgId = ""
++    answer({ is_admin: true }, owner(""))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps a platform admin out without a selected workspace, as require_admin needs org context", () => {
++    mocks.orgId = null
++    answer({ is_admin: false }, owner("org-client", { role: null, platformAdmin: true }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps a platform admin out when auth/me was resolved for another org", () => {
++    answer({ is_admin: false }, owner("org-msp", { role: null, platformAdmin: true }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps controls off while auth/me is still in flight", () => {
++    mocks.responses = { "/api/settings/lite-membership": { data: { is_admin: true }, isLoading: false } }
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("drops controls on the next answer after a role downgrade", () => {
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    answer({ is_admin: false }, owner("org-client", { role: "member", organizations: [{ id: "org-client", role: "member" }] }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("drops controls when the workspace switches (same tab or another tab) before auth/me answers for it", () => {
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    mocks.orgId = "org-other"
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++    answer({ is_admin: false }, owner("org-other", { role: "member", organizations: [{ id: "org-other", role: "member" }] }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("restores controls once auth/me confirms admin in the newly selected workspace", () => {
++    mocks.orgId = "org-other"
++    answer({ is_admin: true }, owner("org-other", { organizations: [{ id: "org-other", role: "admin" }], role: "admin" }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++})
++
++describe("useOrgAdmin follows the selected workspace as it changes", () => {
++  const meFor = (org: string, role: string) => ({ org_id: org, role, platformAdmin: false, organizations: [{ id: org, role }] })
++
++  it("enables controls once a selection that was briefly empty is restored, without another render", () => {
++    mocks.orgId = null
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++    mocks.orgId = "org-client"
++    act(() => window.dispatchEvent(new Event(WORKSPACE_SCOPE_CHANGED)))
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++
++  it("drops controls when another tab selects a different workspace", () => {
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    mocks.orgId = "org-other"
++    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "gravitre:selectedOrg" })))
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("ignores storage events for unrelated keys", () => {
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    mocks.orgId = "org-other"
++    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" })))
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++})
+diff --git a/apps/web/app/(app)/ai/_components/ai-workspace.tsx b/apps/web/app/(app)/ai/_components/ai-workspace.tsx
+index a90ea9dc3..8a5d457b0 100644
+--- a/apps/web/app/(app)/ai/_components/ai-workspace.tsx
++++ b/apps/web/app/(app)/ai/_components/ai-workspace.tsx
+@@ -12,7 +12,7 @@ import { createPortal } from "react-dom"
+ import { usePathname, useSearchParams } from "next/navigation"
+ import { useChat } from "@ai-sdk/react"
+ import { DefaultChatTransport, type UIMessage } from "ai"
+-import useSWR from "swr"
++import useSWR, { useSWRConfig } from "swr"
+ import {
+   ArrowUp,
+   Info,
+@@ -41,6 +41,8 @@ import {
+ } from "@/lib/department-context"
+ import { resolveOperatorActiveContext } from "@/lib/operator-context"
+ import { parseChatError } from "@/lib/chat-errors"
++import { describeApproveAnswer, describeApproveFailure } from "@/lib/assistant-approve-outcome"
++import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
+ import { lifecycleStatusLabel, mergeTaskStateMonotonic } from "@/lib/lifecycle-envelope"
+ import { isUserChatAbort, recoverCompletedChatTurn, writeLastEventId } from "@/lib/chat-replay"
+ import { stopChatTurn } from "@/lib/chat-stop"
+@@ -486,6 +488,8 @@ export function AiWorkspace({
+   const messagesEndRef = useRef<HTMLDivElement>(null)
+   const inputRef = useRef<HTMLTextAreaElement>(null)
+   const activeConversationIdRef = useRef<string | null>(activeConversationId)
++  const stopVoiceForSwitchRef = useRef<(() => void) | null>(null)
++  const { mutate: mutateSwrKey } = useSWRConfig()
+   const conversationTitleRef = useRef(conversationTitle)
+   const submitLockRef = useRef(false)
+   const pendingConversationRef = useRef<Promise<string | null> | null>(null)
+@@ -852,7 +856,16 @@ export function AiWorkspace({
+     setConfirmExecuting(true)
+     try {
+       const result = await assistantApi.executeConversationTask(conversationId)
+-      if (result.execution_result) {
++      // Core answered, but the person has moved to another conversation: don't write this
++      // answer into the thread they are looking at. The history reload shows it where it belongs.
++      const stillActive = activeConversationIdRef.current === conversationId
++      const outcome = describeApproveAnswer(result)
++      if (stillActive && result.task_state) {
++        setTaskState((prev) =>
++          mergeTaskStateMonotonic(prev as Record<string, unknown> | null, result.task_state as Record<string, unknown>) as typeof prev,
++        )
++      }
++      if (result.execution_result && stillActive) {
+         setExecutionResult(result.execution_result)
+         setDialogueMode("answer")
+         setPendingTask(null)
+@@ -861,7 +874,7 @@ export function AiWorkspace({
+           result.persisted_assistant_text ||
+           result.execution_result.body ||
+           result.message ||
+-          "Done."
++          outcome.fallbackReply
+         const stamp = Date.now()
+         setMessages((prev) => [
+           ...prev,
+@@ -878,11 +891,13 @@ export function AiWorkspace({
+             createdAt: new Date(stamp + 1),
+           } as (typeof prev)[number],
+         ])
++      }
++      if (result.execution_result) {
+         void mutateConversations()
+         if (result.history_persisted === false) {
+           toast.error("Action ran, but chat history failed to save. Refresh and verify the outcome card.")
+         }
+-        if (result.execution_result.success && notifications) {
++        if (outcome.confirmedComplete && notifications) {
+           const resultUrl = result.execution_result.result_url ?? undefined
+           notifications.addNotification({
+             type: "task_complete",
+@@ -892,13 +907,24 @@ export function AiWorkspace({
+           })
+         }
+       }
+-      if (result.success) {
+-        toast.success(result.message)
++      if (outcome.toastTone === "success") {
++        toast.success(outcome.toastText)
++      } else if (outcome.toastTone === "error") {
++        toast.error(outcome.toastText)
+       } else {
+-        toast.error(result.message)
++        toast.info(outcome.toastText)
+       }
+     } catch (error) {
+-      toast.error(parseChatError(error instanceof Error ? error : new Error(String(error))))
++      const failure = describeApproveFailure(error, (detail) =>
++        `Gravitre refused this approval, so nothing ran.${detail ? ` Reason: ${detail.replace(/[.\s]+$/, "")}.` : ""}`,
++      )
++      if (!failure.offerApproveAgain && activeConversationIdRef.current === conversationId) {
++        // The task may already be running. Remove the Approve control so it is not sent twice;
++        // reloading the conversation shows Core's current state.
++        setPendingTask(null)
++        setDialogueMode("answer")
++      }
++      toast.error(failure.message)
+     } finally {
+       setConfirmExecuting(false)
+     }
+@@ -1833,6 +1859,9 @@ export function AiWorkspace({
+         return
+       }
+       setOrgReady(true)
++      // A live voice session is bound to the conversation it started in: end it before
++      // switching, so a reply from the old thread is never spoken or shown in the new one.
++      stopVoiceForSwitchRef.current?.()
+ 
+       // Only a turn that is actually running needs a server-side Stop. Sending one
+       // on every switch left a stop flag behind that cancelled the next message
+@@ -1893,6 +1922,8 @@ export function AiWorkspace({
+   )
+ 
+   const handleNewConversation = useCallback(() => {
++    // A live voice session is bound to the conversation it started in.
++    stopVoiceForSwitchRef.current?.()
+     messagesLoadGenerationRef.current += 1
+     if (activeConversationId) clearCachedConversationMessages(activeConversationId)
+     setMessages([])
+@@ -2036,8 +2067,17 @@ export function AiWorkspace({
+       modalityRef.current = "voice"
+       setModality("voice")
+       setDuplexVoiceError(undefined)
++      // The person spoke over a reply the HTTP recovery path is reading aloud: that audio is
++      // outside the live session, so the session's own barge-in can't silence it.
++      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
+       voiceAudioRecoveryOwnsTurnRef.current = false
+     },
++    onSpeechInterrupted: () => {
++      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
++    },
++    onSpeechStopped: () => {
++      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
++    },
+     onConversationId: (id) => {
+       if (!id) return
+       if (!activeConversationIdRef.current) {
+@@ -2047,6 +2087,12 @@ export function AiWorkspace({
+     },
+     onTurnComplete: (result) => {
+       if (result.cancelled && !result.assistantText.trim()) return
++      if (!voiceTurnBelongsToActiveConversation(result.conversationId, activeConversationIdRef.current)) {
++        // This turn ran in a conversation the person has left. Its reply belongs there, not in
++        // the thread on screen; the history reload shows it in the right place.
++        void mutateConversations()
++        return
++      }
+       setDuplexVoiceError(undefined)
+       const stamp = Date.now()
+       const spokeDuringTurn = result.latency?.browser_audio_playback_started === true
+@@ -2109,6 +2155,10 @@ export function AiWorkspace({
+         return next
+       })
+       void mutateConversations()
++      // A spoken request can change the task (approval needed, run started, outcome recorded).
++      // Ask Core for the current state instead of leaving the last text-mode state on screen.
++      const stateConversationId = result.conversationId || activeConversationIdRef.current
++      if (stateConversationId) void mutateSwrKey(`ai-conversation-state-${stateConversationId}`)
+       if (result.latency?.e2e_speech_end_to_audio_start_ms != null) {
+         console.info("voice.duplex.latency", result.latency)
+       }
+@@ -2183,6 +2233,12 @@ export function AiWorkspace({
+ 
+   const stopDuplex = voiceDuplex.stop
+   const duplexIsActive = voiceDuplex.isActive
++  stopVoiceForSwitchRef.current = () => {
++    stopAgentVoice()
++    voiceAudioRecoveryOwnsTurnRef.current = false
++    voiceReplyClaimRef.current = null
++    if (duplexIsActive) stopDuplex()
++  }
+   useEffect(() => {
+     if (modality !== "voice") {
+       stopAgentVoice()
+diff --git a/apps/web/components/connectors/connector-recommendations.tsx b/apps/web/components/connectors/connector-recommendations.tsx
+index 989c10d6a..da9b15b2e 100644
+--- a/apps/web/components/connectors/connector-recommendations.tsx
++++ b/apps/web/components/connectors/connector-recommendations.tsx
+@@ -1,5 +1,6 @@
+ "use client"
+ 
++import { useRef } from "react"
+ import useSWR from "swr"
+ import { motion } from "framer-motion"
+ import { Plug, Loader2 } from "lucide-react"
+@@ -45,6 +46,14 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+     .sort((a, b) => b.confidence - a.confidence || a.priority - b.priority)
+     .slice(0, 4)
+ 
++  // The dismissed card (and the button that had focus) leaves the page at once; keep keyboard and
++  // screen-reader users in this section rather than dropping focus to the document.
++  const headingRef = useRef<HTMLHeadingElement>(null)
++  const keepFocusInSection = () => {
++    const active = document.activeElement
++    if (!active || active === document.body || !active.isConnected) headingRef.current?.focus()
++  }
++
+   const dismiss = async (id: string) => {
+     // Optimistic removal, then persist.
+     await mutate(
+@@ -54,6 +63,7 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+           : current,
+       { revalidate: false },
+     )
++    keepFocusInSection()
+     try {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+     } catch (error) {
+@@ -64,7 +74,8 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+       } else {
+         toast.error("Could not dismiss the recommendation")
+       }
+-      mutate()
++      await mutate()
++      keepFocusInSection()
+     }
+   }
+ 
+@@ -91,7 +102,7 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+         <div className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/15 ring-1 ring-primary/25">
+           <NucleoIntelligence size={14} className="text-primary" />
+         </div>
+-        <h2 className="text-sm font-semibold text-foreground">Recommended for you</h2>
++        <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-foreground">Recommended for you</h2>
+         <span className="text-xs text-muted-foreground">Based on how your team works</span>
+       </div>
+ 
+diff --git a/apps/web/components/connectors/outbound-provider-cards.tsx b/apps/web/components/connectors/outbound-provider-cards.tsx
+index 4b1d4c74f..2493f734c 100644
+--- a/apps/web/components/connectors/outbound-provider-cards.tsx
++++ b/apps/web/components/connectors/outbound-provider-cards.tsx
+@@ -1,7 +1,6 @@
+ "use client"
+ 
+ import { useState } from "react"
+-import Image from "next/image"
+ import useSWR from "swr"
+ import { toast } from "@/components/connectors/overlays/toast"
+ import { Mail, ShieldCheck, PlugZap } from "lucide-react"
+@@ -10,12 +9,14 @@ import { connectorsApi } from "@/lib/api"
+ import { managedProviderAvailable, openManagedConnector } from "@/lib/managed-connector-auth"
+ import { ProviderLogo } from "@/components/gravitre/provider-logo"
+ 
++// Logos come from the bundled provider registry (or its local glyph): no third-party favicon
++// service learns which providers this workspace looks at.
+ const SOURCES = [
+-  { key:"smartlead", name:"Smartlead",  description:"Campaigns, mailboxes and reply tracking", kind:"Cold email", phase:"Read-only integration", href:"https://www.smartlead.ai/", icon:"https://www.google.com/s2/favicons?domain=smartlead.ai&sz=128" },
+-  { key:"instantly", name:"Instantly",  description:"Cold outreach sequences and inbox workflows", kind:"Cold email", phase:"Nango setup pending", href:"https://instantly.ai/", icon:null },
+-  { key:"quickmail", name:"QuickMail",  description:"Multichannel email sequencing for teams", kind:"Cold email", phase:"Nango setup pending", href:"https://quickmail.io/", icon:"https://www.google.com/s2/favicons?domain=quickmail.io&sz=128" },
+-  { key:"hunter", name:"Hunter",  description:"Find and verify emails; email sequences", kind:"Prospecting", phase:"Nango setup pending", href:"https://hunter.io/", icon:"https://www.google.com/s2/favicons?domain=hunter.io&sz=128" },
+-  { key:"snov", name:"Snov.io",  description:"Lead discovery and email campaigns", kind:"Prospecting", phase:"Nango setup pending", href:"https://snov.io/", icon:"https://www.google.com/s2/favicons?domain=snov.io&sz=128" },
++  { key:"smartlead", name:"Smartlead",  description:"Campaigns, mailboxes and reply tracking", kind:"Cold email", phase:"Read-only integration", href:"https://www.smartlead.ai/" },
++  { key:"instantly", name:"Instantly",  description:"Cold outreach sequences and inbox workflows", kind:"Cold email", phase:"Nango setup pending", href:"https://instantly.ai/" },
++  { key:"quickmail", name:"QuickMail",  description:"Multichannel email sequencing for teams", kind:"Cold email", phase:"Nango setup pending", href:"https://quickmail.io/" },
++  { key:"hunter", name:"Hunter",  description:"Find and verify emails; email sequences", kind:"Prospecting", phase:"Nango setup pending", href:"https://hunter.io/" },
++  { key:"snov", name:"Snov.io",  description:"Lead discovery and email campaigns", kind:"Prospecting", phase:"Nango setup pending", href:"https://snov.io/" },
+ ] as const
+ 
+ export function OutboundProviderCards() {
+@@ -52,7 +53,7 @@ export function OutboundProviderCards() {
+           <article key={provider.key} className="flex min-w-0 flex-col gap-3 rounded-[12px] border border-divide bg-[color:var(--g-surface-1)] p-3" data-provider={provider.key}>
+             <div className="flex items-start gap-3">
+               <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-divide bg-[color:var(--g-surface-2)] text-sm font-semibold" aria-label={provider.name + " icon"}>
+-                {provider.icon ? <Image src={provider.icon} alt={provider.name + " logo"} width={32} height={32} unoptimized className="size-8 object-contain" /> : <ProviderLogo provider={provider.key} label={provider.name} size="lg" />}
++                <ProviderLogo provider={provider.key} label={provider.name} size="lg" />
+               </span>
+               <div className="min-w-0 flex-1">
+                 <h3 className="text-[13px] font-semibold">{provider.name}</h3>
+diff --git a/apps/web/components/settings/enterprise-command-center.tsx b/apps/web/components/settings/enterprise-command-center.tsx
+index e8f5407a7..4ff532074 100644
+--- a/apps/web/components/settings/enterprise-command-center.tsx
++++ b/apps/web/components/settings/enterprise-command-center.tsx
+@@ -6,7 +6,7 @@
+  * /integration-suggestions, plus the existing score history, active risks and
+  * workflow failure predictions. Nothing here is sample data.
+  */
+-import { useCallback, useState } from "react"
++import { useCallback, useEffect, useRef, useState } from "react"
+ import Link from "next/link"
+ import { useRouter } from "next/navigation"
+ import useSWR from "swr"
+@@ -60,13 +60,14 @@ function HealthRing({ health }: { health: IntegrationHealthScore }) {
+ }
+ 
+ /** Core refused because the caller is not an admin here (any more): say so and re-read the role. */
+-function reportAdminRefusal(error: unknown, fallback: string): void {
++function reportAdminRefusal(error: unknown, fallback: string): boolean {
+   if (error instanceof ApiRequestError && error.status === 403) {
+     toast.error("Only workspace admins can do this. Your access may have changed.")
+     void revalidateOrgRole()
+-    return
++    return true
+   }
+   toast.error(fallback)
++  return false
+ }
+ 
+ export function EnterpriseCommandCenter({ canMaintain = false }: {
+@@ -83,6 +84,18 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+   const [applyResult, setApplyResult] = useState<IntegrationSuggestionApplyResponse | null>(null)
+   const [applyOpen, setApplyOpen] = useState(false)
+   const [dismissingFailure, setDismissingFailure] = useState<string | null>(null)
++  // After Core refuses (403) and the re-read role removes the control that had focus, keep
++  // keyboard and screen-reader users where they were instead of dropping focus to the page.
++  const refreshRef = useRef<HTMLButtonElement>(null)
++  const recommendationsHeadingRef = useRef<HTMLHeadingElement>(null)
++  const [refusedFrom, setRefusedFrom] = useState<"snapshot" | "recommendations" | null>(null)
++  useEffect(() => {
++    if (!refusedFrom || canMaintain) return
++    const target = refusedFrom === "snapshot" ? refreshRef.current : recommendationsHeadingRef.current
++    const active = document.activeElement
++    if (target && (!active || active === document.body || !active.isConnected)) target.focus()
++    setRefusedFrom(null)
++  }, [refusedFrom, canMaintain])
+ 
+   const health = useSWR("enterprise-integration-health", () => enterpriseApi.getIntegrationHealth(LOOKBACK_DAYS), {
+     revalidateOnFocus: false,
+@@ -115,7 +128,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await Promise.all([health.mutate(), history.mutate()])
+       toast.success("Health snapshot recorded")
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not record a snapshot")
++      if (reportAdminRefusal(error, "Could not record a snapshot")) setRefusedFrom("snapshot")
+     } finally {
+       setBusy(null)
+     }
+@@ -128,7 +141,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await suggestions.mutate()
+       toast.success("Recommendations updated from audit data")
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not scan audit data")
++      if (reportAdminRefusal(error, "Could not scan audit data")) setRefusedFrom("recommendations")
+     } finally {
+       setBusy(null)
+     }
+@@ -154,7 +167,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+       await suggestions.mutate()
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not dismiss the recommendation")
++      if (reportAdminRefusal(error, "Could not dismiss the recommendation")) setRefusedFrom("recommendations")
+     } finally {
+       setBusy(null)
+     }
+@@ -231,7 +244,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       <div className="ent-intro">
+         <p>Customer success view of integration health, recommendations and workflow risk.</p>
+         <div className="ent-actions">
+-          <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
++          <button ref={refreshRef} type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
+             <RefreshCw size={15} className={busy === "refresh" ? "animate-spin" : undefined} aria-hidden />
+             Refresh
+           </button>
+@@ -308,7 +321,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+             <div className="ent-title">
+               <Lightbulb size={17} aria-hidden />
+-              <h3>Recommendations</h3>
++              <h3 ref={recommendationsHeadingRef} tabIndex={-1}>Recommendations</h3>
+             </div>
+             {canMaintain ? (
+               <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
+diff --git a/apps/web/hooks/use-agent-voice-playback.ts b/apps/web/hooks/use-agent-voice-playback.ts
+index 22946fd5a..64e03968f 100644
+--- a/apps/web/hooks/use-agent-voice-playback.ts
++++ b/apps/web/hooks/use-agent-voice-playback.ts
+@@ -55,6 +55,9 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
+   const audioRef = useRef<HTMLAudioElement | null>(null)
+   const objectUrlRef = useRef<string | null>(null)
+   const messageIdRef = useRef<string | null>(null)
++  // Bumped by every stop() and every new speak(): a speak() whose ticket is no longer current was
++  // stopped or superseded while synthesis/decoding was in flight, and must not start audio.
++  const speakTicketRef = useRef(0)
+   const playbackBlockedRef = useRef(false)
+   const webAudioSourceRef = useRef<AudioBufferSourceNode | null>(null)
+ 
+@@ -89,6 +92,7 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
+       activeStop = null
+     }
+     messageIdRef.current = null
++    speakTicketRef.current += 1
+     setIsSpeaking(false)
+   }, [])
+ 
+@@ -131,12 +135,17 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
+       // Fresh attempt — clear prior amber until this call confirms billing again.
+       clearErrors()
+       messageIdRef.current = options.messageId
++      const ticket = ++speakTicketRef.current
++      const superseded = () => speakTicketRef.current !== ticket
+ 
+       const result = await synthesizeViaElevenLabsDetailed(spokenText, {
+         agentId: options.agentId,
+         qaForceError: options.qaForceError,
+       })
+ 
++      // Stopped (Stop, barge-in, text mode, conversation switch) or replaced while synthesizing.
++      if (superseded()) return
++
+       if (!result.ok) {
+         // Disabled provider: no amber billing; leave presence to mic/stream.
+         if (result.disabled) return
+@@ -154,10 +163,12 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
+       // expired. Decoding the same blob into the shared output context keeps
+       // recovery on the physical path unlocked by the Talk gesture.
+       const outputCtx = await unlockVoicePlayback()
++      if (superseded()) return
+       if (outputCtx?.state === "running") {
+         try {
+           const encoded = await result.blob.arrayBuffer()
+           const buffer = await outputCtx.decodeAudioData(encoded.slice(0))
++          if (superseded()) return
+           const source = outputCtx.createBufferSource()
+           source.buffer = buffer
+           source.connect(outputCtx.destination)
+diff --git a/apps/web/lib/assistant-approve-outcome.ts b/apps/web/lib/assistant-approve-outcome.ts
+new file mode 100644
+index 000000000..7590d1f70
+--- /dev/null
++++ b/apps/web/lib/assistant-approve-outcome.ts
+@@ -0,0 +1,94 @@
++/**
++ * What the assistant may say after someone approves a pending task.
++ *
++ * Core is the authority on whether the task ran. The words, the toast tone and the "Task
++ * completed" notification all follow the runtime state derived from Core's answer, including
++ * the lifecycle envelope Core returns in `task_state`. A request with no answer is never
++ * described as a success or as a failure, and the Approve control is not offered again for it,
++ * because the task may already be running.
++ */
++
++import { classifyWriteFailure } from "@/lib/write-outcome"
++import { deriveAiRuntimeState, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
++
++import type { ChatExecutionResult } from "@/components/gravitre/assistant/chat-execution-panel"
++
++export type ApproveAnswer = {
++  success: boolean
++  message?: string
++  execution_result?: Record<string, unknown> | null
++  task_state?: Record<string, unknown> | null
++}
++
++export type ApproveOutcome = {
++  state: AiRuntimeState
++  /** Core confirmed the task finished: the only case for a success toast or notification. */
++  confirmedComplete: boolean
++  toastTone: "success" | "info" | "error"
++  toastText: string
++  /** Reply text to use only when Core sent none. */
++  fallbackReply: string
++}
++
++export const APPROVE_UNCONFIRMED_TEXT =
++  "Submitted. Gravitre hasn't confirmed the result yet, so check the outcome before acting on it."
++export const APPROVE_NOT_COMPLETED_TEXT = "This task did not complete."
++export const APPROVE_CANCELLED_TEXT = "This task was cancelled."
++export const APPROVE_PARTIAL_TEXT = "Part of this task did not complete. Check which steps ran."
++export const APPROVE_UNCERTAIN_TEXT =
++  "We couldn't confirm whether this task ran. Don't approve it again: check Runs or reload this conversation first."
++
++/** The execution result as the status line sees it, with Core's lifecycle envelope attached. */
++export function approveResultWithLifecycle(answer: ApproveAnswer): ChatExecutionResult | null {
++  const result = answer.execution_result
++  if (!result) return null
++  const envelope = answer.task_state?.lifecycle_envelope ?? (result as { lifecycle_envelope?: unknown }).lifecycle_envelope
++  return { ...(result as ChatExecutionResult), lifecycle_envelope: envelope as Record<string, unknown> | undefined }
++}
++
++export function describeApproveAnswer(answer: ApproveAnswer): ApproveOutcome {
++  const result = approveResultWithLifecycle(answer)
++  const state = result ? deriveAiRuntimeState({ status: "ready", executionResult: result }) : "idle"
++  const confirmedComplete = state === "completed" && answer.success === true
++  if (confirmedComplete) {
++    return { state, confirmedComplete, toastTone: "success", toastText: answer.message || "Done.", fallbackReply: "Done." }
++  }
++  if (state === "failed" || (answer.success === false && state !== "cancelled" && state !== "uncertain")) {
++    const text = answer.message || APPROVE_NOT_COMPLETED_TEXT
++    return { state: "failed", confirmedComplete, toastTone: "error", toastText: text, fallbackReply: APPROVE_NOT_COMPLETED_TEXT }
++  }
++  if (state === "cancelled") {
++    return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_CANCELLED_TEXT, fallbackReply: APPROVE_CANCELLED_TEXT }
++  }
++  if (state === "partial") {
++    return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_PARTIAL_TEXT, fallbackReply: APPROVE_PARTIAL_TEXT }
++  }
++  // verifying, uncertain, or a success without a result to check: accepted, not confirmed.
++  return { state, confirmedComplete, toastTone: "info", toastText: APPROVE_UNCONFIRMED_TEXT, fallbackReply: APPROVE_UNCONFIRMED_TEXT }
++}
++
++export type ApproveFailure = {
++  message: string
++  /** Offer Approve again only when Core refused or nothing was sent. */
++  offerApproveAgain: boolean
++}
++
++export function describeApproveFailure(error: unknown, refusedText: (detail?: string) => string): ApproveFailure {
++  const failure = classifyWriteFailure(error)
++  switch (failure.kind) {
++    case "not_sent":
++      return {
++        message: "Nothing was sent, because your workspace or environment changed. Reopen this conversation in the workspace it belongs to.",
++        offerApproveAgain: true,
++      }
++    case "refused":
++      return { message: refusedText(failure.detail), offerApproveAgain: true }
++    case "existing":
++      return {
++        message: "Gravitre already has a request for this task. Check its status in Runs instead of approving again.",
++        offerApproveAgain: false,
++      }
++    case "uncertain":
++      return { message: APPROVE_UNCERTAIN_TEXT, offerApproveAgain: false }
++  }
++}
+diff --git a/apps/web/lib/gravitre-ai-presence.ts b/apps/web/lib/gravitre-ai-presence.ts
+index 32a165298..27a25ebee 100644
+--- a/apps/web/lib/gravitre-ai-presence.ts
++++ b/apps/web/lib/gravitre-ai-presence.ts
+@@ -13,6 +13,7 @@
+  * Deliberately a pure function, independent of React, so it is testable
+  * without jsdom/react-dom.
+  */
++import { deriveAiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
+ import type {
+   GravitreAIApprovalSnapshot,
+   GravitreAIConversationSnapshot,
+@@ -32,6 +33,10 @@ export type GravitreHelperPresence =
+   | "executing"
+   | "needs_approval"
+   | "complete"
++  | "unconfirmed"
++  | "partial"
++  | "not_completed"
++  | "cancelled"
+   | "error"
+ 
+ export interface GravitreHelperPresenceInput {
+@@ -73,7 +78,22 @@ export function deriveGravitreHelperPresence({
+     return "thinking"
+   }
+ 
+-  if (approval?.executionResult) return "complete"
++  if (approval?.executionResult) {
++    // Same reading of Core's lifecycle and proof as the runtime status line: a result object alone
++    // is not a completed action.
++    switch (deriveAiRuntimeState({ status: "ready", executionResult: approval.executionResult })) {
++      case "completed":
++        return "complete"
++      case "partial":
++        return "partial"
++      case "failed":
++        return "not_completed"
++      case "cancelled":
++        return "cancelled"
++      default:
++        return "unconfirmed"
++    }
++  }
+ 
+   return "ready"
+ }
+@@ -85,6 +105,10 @@ export const GRAVITRE_HELPER_PRESENCE_COPY: Record<GravitreHelperPresence, { lab
+   executing: { label: "Running the action", tone: "text-[color:var(--g-signal)]" },
+   needs_approval: { label: "Needs approval", tone: "text-[color:var(--g-approval)]" },
+   complete: { label: "Complete", tone: "text-[color:var(--g-brand)]" },
++  unconfirmed: { label: "Outcome unconfirmed", tone: "text-[color:var(--g-approval)]" },
++  partial: { label: "Partially complete", tone: "text-[color:var(--g-approval)]" },
++  not_completed: { label: "Did not complete", tone: "text-[color:var(--g-danger)]" },
++  cancelled: { label: "Cancelled", tone: "text-[color:var(--g-text-muted)]" },
+   error: { label: "Error", tone: "text-[color:var(--g-danger)]" },
+ }
+ 
+@@ -95,5 +119,9 @@ export const GRAVITRE_HELPER_PRESENCE_DOT: Record<GravitreHelperPresence, string
+   executing: "bg-[color:var(--g-signal)]",
+   needs_approval: "bg-[color:var(--g-approval)]",
+   complete: "bg-[color:var(--g-brand)]",
++  unconfirmed: "bg-[color:var(--g-approval)]",
++  partial: "bg-[color:var(--g-approval)]",
++  not_completed: "bg-[color:var(--g-danger)]",
++  cancelled: "bg-[color:var(--g-text-muted)]",
+   error: "bg-[color:var(--g-danger)]",
+ }
+diff --git a/apps/web/lib/use-org-admin.ts b/apps/web/lib/use-org-admin.ts
+index 29fda27e9..ca75543f4 100644
+--- a/apps/web/lib/use-org-admin.ts
++++ b/apps/web/lib/use-org-admin.ts
+@@ -1,10 +1,11 @@
+ "use client"
+ 
+-import { useEffect, useMemo } from "react"
++import { useEffect, useMemo, useSyncExternalStore } from "react"
+ import useSWR, { mutate as mutateGlobal } from "swr"
+ import { fetcher as apiFetcher } from "@/lib/fetcher"
+ import { useAuth } from "@/lib/auth-context"
+-import { getQuickOrgId } from "@/lib/org-context"
++import { getSelectedOrgFromStorage, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
++import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
+ import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
+ 
+ type AuthMeResponse = {
+@@ -64,6 +65,28 @@ export interface OrgAdminState {
+   pending: boolean
+ }
+ 
++/**
++ * The selected org, re-read whenever it changes (in this tab, or in another one through
++ * storage), so the fail-closed check below never keeps a stale or briefly empty selection.
++ */
++function subscribeToSelectedOrg(onChange: () => void): () => void {
++  const fromOtherTab = (event: StorageEvent) => {
++    if (event.key !== null && event.key !== ORG_STORAGE_KEY) return
++    // The in-memory copy belongs to this tab's old selection; read storage again.
++    invalidateOrgCache()
++    onChange()
++  }
++  window.addEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
++  window.addEventListener("storage", fromOtherTab)
++  return () => {
++    window.removeEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
++    window.removeEventListener("storage", fromOtherTab)
++  }
++}
++// The same source the fetcher uses for x-org-id, so the role is judged for the org requests go to.
++const readSelectedOrg = (): string | null => getSelectedOrgFromStorage()?.id || null
++const noSelectedOrgOnServer = (): string | null => null
++
+ /**
+  * Org-scoped admin (owner/admin in organization_members) — not Supabase session metadata.
+  *
+@@ -74,7 +97,7 @@ export interface OrgAdminState {
+ export function useOrgAdmin(): OrgAdminState {
+   const { user, loading: authLoading } = useAuth()
+   const userId = user?.id ?? null
+-  const orgId = typeof window === "undefined" ? null : getQuickOrgId()
++  const orgId = useSyncExternalStore(subscribeToSelectedOrg, readSelectedOrg, noSelectedOrgOnServer)
+ 
+   const { data: membership, error: membershipError, isLoading: membershipLoading } = useSWR<LiteMembershipResponse>(
+     user ? LITE_MEMBERSHIP_KEY : null,
+@@ -90,7 +113,10 @@ export function useOrgAdmin(): OrgAdminState {
+   const cached = useMemo(() => readCachedOrgAdmin(userId, orgId), [userId, orgId])
+ 
+   // Only the selected org's role counts: being admin of another org grants nothing here.
+-  const meIsForSelectedOrg = Boolean(meData) && (!meData?.org_id || !orgId || meData.org_id === orgId)
++  // Fail closed: with no selected workspace, or an auth/me answer that names no org or a
++  // different one, the answer cannot be tied to the workspace a write would go to.
++  // (Core's require_admin also refuses a request without org context, platform admins included.)
++  const meIsForSelectedOrg = Boolean(orgId) && Boolean(meData?.org_id) && meData?.org_id === orgId
+   const selectedOrgRole = meIsForSelectedOrg
+     ? meData?.role ?? meData?.organizations?.find((org) => org.id === orgId)?.role
+     : undefined
+diff --git a/apps/web/lib/voice-turn-routing.ts b/apps/web/lib/voice-turn-routing.ts
+new file mode 100644
+index 000000000..35e110034
+--- /dev/null
++++ b/apps/web/lib/voice-turn-routing.ts
+@@ -0,0 +1,12 @@
++/**
++ * Where a finished voice turn may be shown. A live voice turn runs in the conversation it
++ * started in; if the person has since opened another conversation, the reply must not be
++ * written into the thread on screen.
++ */
++export function voiceTurnBelongsToActiveConversation(
++  turnConversationId: string | null | undefined,
++  activeConversationId: string | null | undefined,
++): boolean {
++  if (!turnConversationId || !activeConversationId) return true
++  return turnConversationId === activeConversationId
++}
+diff --git a/e2e/front-journey/fixtures.ts b/e2e/front-journey/fixtures.ts
+index 87df340d6..2fc28d780 100644
+--- a/e2e/front-journey/fixtures.ts
++++ b/e2e/front-journey/fixtures.ts
+@@ -9,13 +9,16 @@ import type { Page } from "@playwright/test"
+ export const ORG = "00000000-0000-0000-0000-000000000001" // the harness's selected org
+ export const MSP_ORG = "00000000-0000-0000-0000-0000000000aa"
+ 
+-export type Reply = { status?: number; body: unknown }
++export type Reply = { status?: number; body: unknown; /** Answer late, e.g. after a workspace switch. */ delayMs?: number }
+ export type Overrides = Record<string, Reply>
+ 
+-export function me(role: string | null, opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }> } = {}) {
++export function me(
++  role: string | null,
++  opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }>; orgId?: string | null } = {},
++) {
+   return {
+     user_id: "shot-user",
+-    org_id: ORG,
++    org_id: opts.orgId === undefined ? ORG : opts.orgId,
+     role,
+     platformAdmin: opts.platformAdmin ?? false,
+     organizations: opts.organizations ?? [{ id: ORG, name: "Northwind Logistics", role: role ?? "member" }],
+@@ -117,10 +120,12 @@ export async function installOverrides(page: Page, overrides: Overrides) {
+     const w = window as unknown as {
+       __FJ: Overrides
+       __FJ_CALLS: string[]
++      __FJ_SCOPES: Array<{ call: string; org: string | null; env: string | null }>
+       fetch: typeof fetch
+     }
+     w.__FJ = initial
+     w.__FJ_CALLS = []
++    w.__FJ_SCOPES = []
+     const native = window.fetch.bind(window)
+     let inner: typeof fetch | null = null
+     let depth = 0
+@@ -133,12 +138,19 @@ export async function installOverrides(page: Page, overrides: Overrides) {
+         // keep url
+       }
+       const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
+-      if (path.startsWith("/api/")) w.__FJ_CALLS.push(`${method} ${path}`)
++      if (path.startsWith("/api/")) {
++        w.__FJ_CALLS.push(`${method} ${path}`)
++        // The workspace scope each request was sent with (the headers Core resolves org/env from).
++        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
++        w.__FJ_SCOPES.push({ call: `${method} ${path}`, org: headers.get("x-org-id"), env: headers.get("x-environment") })
++      }
+       const hit = w.__FJ[`${method} ${path}`] ?? (method === "GET" ? w.__FJ[path] : undefined)
+       if (hit) {
+-        return Promise.resolve(
+-          new Response(JSON.stringify(hit.body), { status: hit.status ?? 200, headers: { "content-type": "application/json" } }),
+-        )
++        // Snapshot the reply now: a later setReplies must not change an answer already in flight.
++        const status = hit.status ?? 200
++        const body = JSON.stringify(hit.body)
++        const respond = () => new Response(body, { status, headers: { "content-type": "application/json" } })
++        return hit.delayMs ? new Promise((resolve) => setTimeout(() => resolve(respond()), hit.delayMs)) : Promise.resolve(respond())
+       }
+       if (!inner || depth > 0) return native(input, init)
+       depth += 1
+@@ -179,16 +191,27 @@ export async function noHorizontalOverflow(page: Page): Promise<{ scrollWidth: n
+  * isn't shown, -1 when no toast is on screen. Waits until the toast stops moving (entry animation).
+  */
+ export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
+-  return page.evaluate(async () => {
+-    const read = () => {
++  // Measure the toast at rest. Sonner slides it up from below the nav; on a slow runner that
++  // motion can stall for over a second, so "unchanged for a while" is not "settled". Wait until
++  // the toast is mounted and none of its CSS transitions or animations is still running, then
++  // require the same position on consecutive frames.
++  await page.waitForFunction(
++    () => {
+       const toast = document.querySelector("[data-sonner-toast]")
+-      return toast ? toast.getBoundingClientRect() : null
+-    }
++      if (!toast || toast.getAttribute("data-mounted") !== "true") return false
++      return toast.getAnimations({ subtree: true }).every((a) => a.playState === "finished" || a.playState === "idle")
++    },
++    null,
++    { timeout: 30_000 },
++  )
++  return page.evaluate(async () => {
++    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
++    const read = () => document.querySelector("[data-sonner-toast]")?.getBoundingClientRect() ?? null
+     let last = read()
+-    for (let i = 0; i < 20; i++) {
+-      await new Promise((resolve) => setTimeout(resolve, 150))
++    for (let stable = 0, i = 0; stable < 3 && i < 120; i++) {
++      await frame()
+       const next = read()
+-      if (last && next && Math.abs(next.top - last.top) < 0.5) break
++      stable = last && next && next.top === last.top && next.bottom === last.bottom ? stable + 1 : 0
+       last = next
+     }
+     if (!last) return -1
+@@ -197,3 +220,22 @@ export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
+     return Math.max(0, Math.round(last.bottom - nav.getBoundingClientRect().top))
+   })
+ }
++
++/** The org/environment headers each matching request was sent with, in order. */
++export async function scopes(page: Page, call: string): Promise<Array<{ org: string | null; env: string | null }>> {
++  return page.evaluate(
++    (c) =>
++      (window as unknown as { __FJ_SCOPES: Array<{ call: string; org: string | null; env: string | null }> }).__FJ_SCOPES
++        .filter((s) => s.call === c)
++        .map(({ org, env }) => ({ org, env })),
++    call,
++  )
++}
++
++/** Select a workspace the way the app does in this tab: storage, then the scope-changed event. */
++export async function selectWorkspaceInThisTab(page: Page, org: { id: string; name: string }) {
++  await page.evaluate((next) => {
++    localStorage.setItem("gravitre:selectedOrg", JSON.stringify(next))
++    window.dispatchEvent(new Event("gravitre:workspace-scope-changed"))
++  }, org)
++}
+diff --git a/e2e/front-journey/governed-outcome-journey.spec.ts b/e2e/front-journey/governed-outcome-journey.spec.ts
+index b6443a071..a19ed7889 100644
+--- a/e2e/front-journey/governed-outcome-journey.spec.ts
++++ b/e2e/front-journey/governed-outcome-journey.spec.ts
+@@ -141,6 +141,8 @@ test.describe("Recommendation dismiss follows Core's admin rule (SMB)", () => {
+     expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
+     await expect(section.getByText(suggestion.title)).toBeVisible()
+     await expect(dismiss).toHaveCount(0)
++    // Focus stays in the section instead of falling back to the page.
++    await expect(section.getByRole("heading", { name: "Recommended for you" })).toBeFocused()
+     expect(await calls(page, `POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`)).toBe(1)
+     await snap(page, "connectors-owner-403-recovered")
+     expect(productErrors(page)).toEqual([])
+@@ -178,6 +180,8 @@ test.describe("Enterprise command center (MSP and enterprise)", () => {
+     await expect(page.getByRole("button", { name: "Scan audit data" })).toHaveCount(0)
+     await expect(page.getByRole("button", { name: "Record snapshot" })).toHaveCount(0)
+     await expect(recs.getByRole("button", { name: "Dismiss" })).toHaveCount(0)
++    // The refused control is gone; focus moves to the section heading rather than the page.
++    await expect(recs.getByRole("heading", { name: "Recommendations" })).toBeFocused()
+     // Reading stays: the recommendation and its Apply action remain.
+     await expect(recs.getByText(suggestion.title, { exact: false })).toBeVisible()
+     await expect(recs.getByRole("button", { name: "Apply" })).toBeVisible()
+@@ -186,4 +190,30 @@ test.describe("Enterprise command center (MSP and enterprise)", () => {
+     await snap(page, "enterprise-admin-403-read-only")
+     expect(productErrors(page)).toEqual([])
+   })
++  test("on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav", async ({ page }, info) => {
++    test.skip(info.project.name !== "mobile-chromium", "mobile bottom nav only")
++    const cdp = await page.context().newCDPSession(page)
++    // A 34 px bottom safe area (home indicator) and a 6x slower CPU, like a loaded CI runner.
++    await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { bottom: 34, bottomMax: 34 } } as never)
++    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 })
++    await open(page, "/e2e/shots/settings-enterprise?section=command-center", {
++      ...persona.enterpriseAdmin,
++      ...enterpriseReads,
++      "POST /api/enterprise/integration-suggestions/scan": { status: 403, body: { detail: "Admin role required" } },
++    })
++    const scan = page.getByRole("button", { name: "Scan audit data" })
++    await expect(scan).toBeVisible()
++    const navHeight = await page.locator("[data-mobile-bottom-nav]").evaluate((nav) => nav.getBoundingClientRect().height)
++    expect(navHeight, "nav grows by the safe area (57 px + 34 px)").toBe(91)
++    await setReplies(page, { "/api/auth/me": persona.smbMember["/api/auth/me"] })
++    await scan.focus()
++    await page.keyboard.press("Enter")
++    await expect(page.getByText("Only workspace admins can do this. Your access may have changed.")).toBeVisible()
++    expect(await toastOverlapWithBottomNav(page), "settled toast clear of the safe-area nav").toBe(0)
++    const recs = page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
++    await expect(recs.getByRole("heading", { name: "Recommendations" })).toBeFocused()
++    expect(await calls(page, "POST /api/enterprise/integration-suggestions/scan")).toBe(1)
++    await snap(page, "enterprise-admin-403-notched-slow-cpu")
++    expect(productErrors(page)).toEqual([])
++  })
+ })
+diff --git a/e2e/front-journey/workspace-switch-authority.spec.ts b/e2e/front-journey/workspace-switch-authority.spec.ts
+new file mode 100644
+index 000000000..1b3218240
+--- /dev/null
++++ b/e2e/front-journey/workspace-switch-authority.spec.ts
+@@ -0,0 +1,145 @@
++import { expect, test, type Page } from "@playwright/test"
++import {
++  calls,
++  enterpriseReads,
++  installOverrides,
++  me,
++  MSP_ORG,
++  ORG,
++  persona,
++  scopes,
++  selectWorkspaceInThisTab,
++  setReplies,
++  suggestion,
++  type Overrides,
++} from "./fixtures"
++
++/**
++ * Admin controls follow the SELECTED workspace across switches, on ISOLATED LOCAL FIXTURES.
++ * "Stale" answers are simulated by an auth/me reply for the previous org (or one that arrives late):
++ * Core is not running here, and Core still authorizes every write. This proves the Front grants no
++ * control from an answer that does not match the selected workspace, and keeps read access.
++ */
++const PAGE = "/e2e/shots/settings-enterprise?section=command-center"
++const MSP = { id: MSP_ORG, name: "Harbor MSP" }
++
++async function open(page: Page, overrides: Overrides) {
++  const errors: string[] = []
++  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await installOverrides(page, overrides)
++  await page.goto(PAGE)
++  return errors
++}
++
++const admin: Overrides = { ...persona.enterpriseAdmin, ...enterpriseReads }
++/** Admin in the MSP org, member in Northwind; with both listed the app selects the MSP org. */
++const NORTHWIND = { id: ORG, name: "Northwind Logistics" }
++const adminInMsp: Overrides = {
++  ...enterpriseReads,
++  "/api/settings/lite-membership": { body: { is_admin: true } },
++  "/api/auth/me": {
++    body: me("admin", { orgId: MSP_ORG, organizations: [{ id: MSP_ORG, role: "admin" }, { id: ORG, role: "member" }] }),
++  },
++  "/api/organizations": {
++    body: {
++      organizations: [
++        { id: MSP_ORG, name: MSP.name, role: "admin" },
++        { id: ORG, name: NORTHWIND.name, role: "member" },
++      ],
++    },
++  },
++}
++
++/** Switch environment through the app's own top-bar control. */
++async function switchEnvironment(page: Page, to: "Staging" | "Production") {
++  await page.getByRole("button", { name: /^Environment: .*Switch environment$/ }).click()
++  await page.getByRole("menuitem", { name: new RegExp(to) }).click()
++}
++const scan = (page: Page) => page.getByRole("button", { name: "Scan audit data" })
++const snapshot = (page: Page) => page.getByRole("button", { name: "Record snapshot" })
++const recs = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
++
++async function expectReadOnly(page: Page) {
++  await expect(scan(page)).toHaveCount(0)
++  await expect(snapshot(page)).toHaveCount(0)
++  await expect(recs(page).getByRole("button", { name: "Dismiss" })).toHaveCount(0)
++  // Reading stays open: the recommendation and its Apply action are still there.
++  await expect(recs(page).getByText(suggestion.title, { exact: false })).toBeVisible()
++  await expect(recs(page).getByRole("button", { name: "Apply" })).toBeVisible()
++}
++
++test.describe("Admin controls follow the selected workspace (fixtures)", () => {
++  test("same tab: a late answer for the previous workspace grants nothing in the new one", async ({ page }) => {
++    const errors = await open(page, admin)
++    await expect(scan(page)).toBeVisible()
++    // The next auth/me answer is for the OLD org (stale scope) and arrives 2.5 s late.
++    await setReplies(page, { "/api/auth/me": { body: me("owner"), delayMs: 2500 } })
++    await selectWorkspaceInThisTab(page, MSP)
++    await expectReadOnly(page)
++    await page.waitForTimeout(3500) // let the late answer land
++    await expectReadOnly(page)
++    const sent = await scopes(page, "GET /api/auth/me")
++    expect(sent.at(-1)?.org, "the role was asked for the newly selected org").toBe(MSP_ORG)
++    expect(await calls(page, "POST /api/enterprise/integration-suggestions/scan")).toBe(0)
++    expect(errors).toEqual([])
++  })
++
++  test("same tab: controls return only when Core answers admin for the newly selected workspace", async ({ page }) => {
++    const errors = await open(page, admin)
++    await expect(scan(page)).toBeVisible()
++    await setReplies(page, {
++      "/api/auth/me": { body: me("admin", { orgId: MSP_ORG, organizations: [{ id: MSP_ORG, role: "admin" }] }), delayMs: 1500 },
++    })
++    await selectWorkspaceInThisTab(page, MSP)
++    // While that answer is in flight nothing is granted.
++    await expect(scan(page)).toHaveCount(0)
++    await expect(scan(page)).toBeVisible()
++    expect((await scopes(page, "GET /api/auth/me")).at(-1)?.org).toBe(MSP_ORG)
++    expect(errors).toEqual([])
++  })
++
++  test("another tab: switching the workspace there removes controls here", async ({ page, context }) => {
++    const errors = await open(page, adminInMsp)
++    // Granted because Core's answer names the org this tab selected (the MSP org).
++    await expect(scan(page)).toBeVisible()
++    // From here on, this tab's role answers are still the MSP-org answer (stale for any other org).
++    const other = await context.newPage()
++    await other.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++    await installOverrides(other, adminInMsp)
++    await other.goto(PAGE)
++    await expect(scan(other)).toBeVisible()
++    await selectWorkspaceInThisTab(other, NORTHWIND)
++    // This tab only hears the storage event.
++    await expectReadOnly(page)
++    await expect.poll(async () => (await scopes(page, "GET /api/auth/me")).at(-1)?.org).toBe(ORG)
++    await other.close()
++    expect(errors).toEqual([])
++  })
++
++  test("environment switch: no control from the previous environment while the new answer is in flight", async ({ page }, info) => {
++    test.skip(info.project.name === "mobile-chromium", "the environment control is in the desktop top bar")
++    const errors = await open(page, admin)
++    await expect(scan(page)).toBeVisible()
++    await setReplies(page, { "/api/auth/me": { body: me("admin"), delayMs: 1500 } })
++    await switchEnvironment(page, "Staging")
++    await expect(scan(page)).toHaveCount(0)
++    await expect(scan(page)).toBeVisible()
++    expect((await scopes(page, "GET /api/auth/me")).at(-1), "the role was asked for the new environment").toEqual({ org: ORG, env: "staging" })
++    expect(errors).toEqual([])
++  })
++
++  test("environment switch: a member answer in the new environment removes the admin page, with a notice", async ({ page }, info) => {
++    test.skip(info.project.name === "mobile-chromium", "the environment control is in the desktop top bar")
++    const errors = await open(page, admin)
++    await expect(scan(page)).toBeVisible()
++    await setReplies(page, persona.smbMember)
++    await switchEnvironment(page, "Staging")
++    await expect(scan(page)).toHaveCount(0)
++    await expect(snapshot(page)).toHaveCount(0)
++    // This page is admin-only: a member gets the page's accessible notice, not a broken screen.
++    await expect(page.getByText("Enterprise settings are only available to workspace owners and admins.", { exact: false })).toBeVisible()
++    expect((await scopes(page, "GET /api/auth/me")).at(-1)).toEqual({ org: ORG, env: "staging" })
++    expect(errors).toEqual([])
++  })
++})

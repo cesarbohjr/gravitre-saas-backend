@@ -1,0 +1,95 @@
+From 3fb6b4ccd8ea2eb1b354a1bb68aac8f1cb2c9412 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:57:29 +0000
+Subject: [PATCH 06/12] Front: judge admin controls against the org requests
+ are sent to
+
+The admin check read the selected org through the in-memory cache,
+while the fetcher sends x-org-id from storage. After a same-tab switch
+the two could disagree, and an answer for the previous org kept the
+controls on. The check now reads the same stored selection as the
+request headers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../intelligence/training-permission-dialog.test.tsx       | 7 ++++++-
+ apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx   | 7 ++++++-
+ .../lib/use-org-admin-selected-workspace.test.tsx          | 1 +
+ apps/web/lib/use-org-admin.ts                              | 5 +++--
+ 4 files changed, 16 insertions(+), 4 deletions(-)
+
+diff --git a/apps/web/__tests__/intelligence/training-permission-dialog.test.tsx b/apps/web/__tests__/intelligence/training-permission-dialog.test.tsx
+index f3307deff..e0b20fc19 100644
+--- a/apps/web/__tests__/intelligence/training-permission-dialog.test.tsx
++++ b/apps/web/__tests__/intelligence/training-permission-dialog.test.tsx
+@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ 
+ const state = vi.hoisted(() => ({ isAdmin: true, models: [] as Array<Record<string, unknown>>, update: vi.fn(), mutate: vi.fn() }))
+ vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: state.isAdmin }) }))
+-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => "org-a" }))
++vi.mock("@/lib/org-context", () => ({
++  getQuickOrgId: () => "org-a",
++  getSelectedOrgFromStorage: () => ({ id: "org-a", name: "Org A" }),
++  invalidateOrgCache: () => {},
++  ORG_STORAGE_KEY: "gravitre:selectedOrg",
++}))
+ vi.mock("@/lib/api", () => ({ mlAdminApi: { trainingPermissions: vi.fn(), updateTrainingPermission: state.update } }))
+ vi.mock("swr", () => ({ default: () => ({ data: { models: state.models }, mutate: state.mutate }) }))
+ import { TrainingPermissionDialog } from "@/components/intelligence/training-permission-dialog"
+diff --git a/apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx b/apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx
+index 26ab93300..916fd04a9 100644
+--- a/apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx
++++ b/apps/web/__tests__/lib/use-org-admin-optimistic.test.tsx
+@@ -12,7 +12,12 @@ vi.mock("swr", () => ({
+ }))
+ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
+ vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
+-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => "org-1" }))
++vi.mock("@/lib/org-context", () => ({
++  getQuickOrgId: () => "org-1",
++  getSelectedOrgFromStorage: () => ({ id: "org-1", name: "Org 1" }),
++  invalidateOrgCache: () => {},
++  ORG_STORAGE_KEY: "gravitre:selectedOrg",
++}))
+ 
+ import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
+ import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
+diff --git a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+index b09559bc9..b7eb00c6e 100644
+--- a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
++++ b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+@@ -14,6 +14,7 @@ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" },
+ vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
+ vi.mock("@/lib/org-context", () => ({
+   getQuickOrgId: () => mocks.orgId,
++  getSelectedOrgFromStorage: () => (mocks.orgId === null ? null : { id: mocks.orgId, name: "Selected" }),
+   invalidateOrgCache: vi.fn(),
+   ORG_STORAGE_KEY: "gravitre:selectedOrg",
+ }))
+diff --git a/apps/web/lib/use-org-admin.ts b/apps/web/lib/use-org-admin.ts
+index ccd97caa7..ca75543f4 100644
+--- a/apps/web/lib/use-org-admin.ts
++++ b/apps/web/lib/use-org-admin.ts
+@@ -4,7 +4,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react"
+ import useSWR, { mutate as mutateGlobal } from "swr"
+ import { fetcher as apiFetcher } from "@/lib/fetcher"
+ import { useAuth } from "@/lib/auth-context"
+-import { getQuickOrgId, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
++import { getSelectedOrgFromStorage, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
+ import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
+ import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
+ 
+@@ -83,7 +83,8 @@ function subscribeToSelectedOrg(onChange: () => void): () => void {
+     window.removeEventListener("storage", fromOtherTab)
+   }
+ }
+-const readSelectedOrg = (): string | null => getQuickOrgId() || null
++// The same source the fetcher uses for x-org-id, so the role is judged for the org requests go to.
++const readSelectedOrg = (): string | null => getSelectedOrgFromStorage()?.id || null
+ const noSelectedOrgOnServer = (): string | null => null
+ 
+ /**
+-- 
+2.43.0
+

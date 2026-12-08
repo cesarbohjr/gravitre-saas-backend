@@ -1,0 +1,132 @@
+From 4fd6fc9b2aad88d98777ab0e70c1d962504ffe38 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:25:21 +0000
+Subject: [PATCH 02/12] Front: re-read the selected workspace when it changes
+ in the admin check
+
+The fail-closed check read the selected org once per render. When the
+selection was briefly cleared and restored (or changed in another tab),
+nothing re-rendered and a real admin lost the controls until the next
+navigation. The hook now subscribes to workspace-scope and storage
+changes, dropping this tab's cached org id on a cross-tab change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../use-org-admin-selected-workspace.test.tsx | 38 ++++++++++++++++++-
+ apps/web/lib/use-org-admin.ts                 | 28 ++++++++++++--
+ 2 files changed, 62 insertions(+), 4 deletions(-)
+
+diff --git a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+index 6c64d0d00..b09559bc9 100644
+--- a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
++++ b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+@@ -12,9 +12,14 @@ vi.mock("swr", () => ({
+ }))
+ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
+ vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
+-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => mocks.orgId }))
++vi.mock("@/lib/org-context", () => ({
++  getQuickOrgId: () => mocks.orgId,
++  invalidateOrgCache: vi.fn(),
++  ORG_STORAGE_KEY: "gravitre:selectedOrg",
++}))
+ 
+ import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
++import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
+ 
+ ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+ 
+@@ -171,3 +176,34 @@ describe("useOrgAdmin fails closed without an exact selected workspace", () => {
+     expect(state().isWorkspaceAdmin).toBe(true)
+   })
+ })
++
++describe("useOrgAdmin follows the selected workspace as it changes", () => {
++  const meFor = (org: string, role: string) => ({ org_id: org, role, platformAdmin: false, organizations: [{ id: org, role }] })
++
++  it("enables controls once a selection that was briefly empty is restored, without another render", () => {
++    mocks.orgId = null
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++    mocks.orgId = "org-client"
++    act(() => window.dispatchEvent(new Event(WORKSPACE_SCOPE_CHANGED)))
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++
++  it("drops controls when another tab selects a different workspace", () => {
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    mocks.orgId = "org-other"
++    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "gravitre:selectedOrg" })))
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("ignores storage events for unrelated keys", () => {
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    mocks.orgId = "org-other"
++    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" })))
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++})
+diff --git a/apps/web/lib/use-org-admin.ts b/apps/web/lib/use-org-admin.ts
+index bd09c939f..ccd97caa7 100644
+--- a/apps/web/lib/use-org-admin.ts
++++ b/apps/web/lib/use-org-admin.ts
+@@ -1,10 +1,11 @@
+ "use client"
+ 
+-import { useEffect, useMemo } from "react"
++import { useEffect, useMemo, useSyncExternalStore } from "react"
+ import useSWR, { mutate as mutateGlobal } from "swr"
+ import { fetcher as apiFetcher } from "@/lib/fetcher"
+ import { useAuth } from "@/lib/auth-context"
+-import { getQuickOrgId } from "@/lib/org-context"
++import { getQuickOrgId, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
++import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
+ import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
+ 
+ type AuthMeResponse = {
+@@ -64,6 +65,27 @@ export interface OrgAdminState {
+   pending: boolean
+ }
+ 
++/**
++ * The selected org, re-read whenever it changes (in this tab, or in another one through
++ * storage), so the fail-closed check below never keeps a stale or briefly empty selection.
++ */
++function subscribeToSelectedOrg(onChange: () => void): () => void {
++  const fromOtherTab = (event: StorageEvent) => {
++    if (event.key !== null && event.key !== ORG_STORAGE_KEY) return
++    // The in-memory copy belongs to this tab's old selection; read storage again.
++    invalidateOrgCache()
++    onChange()
++  }
++  window.addEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
++  window.addEventListener("storage", fromOtherTab)
++  return () => {
++    window.removeEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
++    window.removeEventListener("storage", fromOtherTab)
++  }
++}
++const readSelectedOrg = (): string | null => getQuickOrgId() || null
++const noSelectedOrgOnServer = (): string | null => null
++
+ /**
+  * Org-scoped admin (owner/admin in organization_members) — not Supabase session metadata.
+  *
+@@ -74,7 +96,7 @@ export interface OrgAdminState {
+ export function useOrgAdmin(): OrgAdminState {
+   const { user, loading: authLoading } = useAuth()
+   const userId = user?.id ?? null
+-  const orgId = typeof window === "undefined" ? null : getQuickOrgId()
++  const orgId = useSyncExternalStore(subscribeToSelectedOrg, readSelectedOrg, noSelectedOrgOnServer)
+ 
+   const { data: membership, error: membershipError, isLoading: membershipLoading } = useSWR<LiteMembershipResponse>(
+     user ? LITE_MEMBERSHIP_KEY : null,
+-- 
+2.43.0
+

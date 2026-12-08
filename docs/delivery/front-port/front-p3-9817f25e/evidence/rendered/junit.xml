@@ -1,0 +1,80 @@
+<testsuites id="" name="" tests="26" failures="0" skipped="3" errors="0" time="108.04612399999999">
+<testsuite name="governed-outcome-journey.spec.ts" timestamp="2026-12-08T08:11:25.697Z" hostname="desktop-chromium" tests="8" failures="0" skipped="1" time="32.22" errors="0">
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement" classname="governed-outcome-journey.spec.ts" time="1.642">
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown" classname="governed-outcome-journey.spec.ts" time="1.442">
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound" classname="governed-outcome-journey.spec.ts" time="1.603">
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › a member can read recommendations but gets no dismiss control" classname="governed-outcome-journey.spec.ts" time="12.671">
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry" classname="governed-outcome-journey.spec.ts" time="4.562">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial" classname="governed-outcome-journey.spec.ts" time="7.491">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry" classname="governed-outcome-journey.spec.ts" time="2.699">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav" classname="governed-outcome-journey.spec.ts">
+<properties>
+<property name="skip" value="mobile bottom nav only">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+<testsuite name="workspace-switch-authority.spec.ts" timestamp="2026-12-08T08:11:25.697Z" hostname="desktop-chromium" tests="5" failures="0" skipped="0" time="21.906" errors="0">
+<testcase name="Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one" classname="workspace-switch-authority.spec.ts" time="5.796">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace" classname="workspace-switch-authority.spec.ts" time="4.422">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here" classname="workspace-switch-authority.spec.ts" time="4.612">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight" classname="workspace-switch-authority.spec.ts" time="4.245">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice" classname="workspace-switch-authority.spec.ts" time="2.831">
+</testcase>
+</testsuite>
+<testsuite name="governed-outcome-journey.spec.ts" timestamp="2026-12-08T08:11:25.697Z" hostname="mobile-chromium" tests="8" failures="0" skipped="0" time="34.025" errors="0">
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement" classname="governed-outcome-journey.spec.ts" time="1.861">
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown" classname="governed-outcome-journey.spec.ts" time="1.737">
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound" classname="governed-outcome-journey.spec.ts" time="1.625">
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › a member can read recommendations but gets no dismiss control" classname="governed-outcome-journey.spec.ts" time="3.788">
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry" classname="governed-outcome-journey.spec.ts" time="4.424">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial" classname="governed-outcome-journey.spec.ts" time="2.003">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry" classname="governed-outcome-journey.spec.ts" time="3.249">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav" classname="governed-outcome-journey.spec.ts" time="15.338">
+</testcase>
+</testsuite>
+<testsuite name="workspace-switch-authority.spec.ts" timestamp="2026-12-08T08:11:25.697Z" hostname="mobile-chromium" tests="5" failures="0" skipped="2" time="14.902" errors="0">
+<testcase name="Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one" classname="workspace-switch-authority.spec.ts" time="6.275">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace" classname="workspace-switch-authority.spec.ts" time="4.018">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here" classname="workspace-switch-authority.spec.ts" time="4.292">
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight" classname="workspace-switch-authority.spec.ts">
+<properties>
+<property name="skip" value="the environment control is in the desktop top bar">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice" classname="workspace-switch-authority.spec.ts">
+<properties>
+<property name="skip" value="the environment control is in the desktop top bar">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+</testsuites>

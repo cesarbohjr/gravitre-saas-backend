@@ -1,0 +1,27 @@
+   ✓ describeApproveAnswer: Core's answer decides the words > says done and notifies only when Core verified the result 1ms
+   × describeApproveAnswer: Core's answer decides the words > does not call an accepted task complete when Core says success but the lifecycle is still accepted 8ms
+   × describeApproveAnswer: Core's answer decides the words > does not call a verified-but-unproven lifecycle complete 2ms
+   × describeApproveAnswer: Core's answer decides the words > reports a failed lifecycle as not completed even when the response says success 1ms
+   × describeApproveAnswer: Core's answer decides the words > never falls back to 'Done.' when Core reports a failure without text 1ms
+   × describeApproveAnswer: Core's answer decides the words > keeps cancelled distinct from failed 1ms
+   × describeApproveAnswer: Core's answer decides the words > treats a success with no result to check as submitted, not done 1ms
+   × describeApproveAnswer: Core's answer decides the words > reads an uncertain lifecycle as unconfirmed 1ms
+   × describeApproveFailure: no answer is never a refusal > a timeout is uncertain and does not offer Approve again 1ms
+   × describeApproveFailure: no answer is never a refusal > a 5xx is uncertain and does not offer Approve again 1ms
+   × describeApproveFailure: no answer is never a refusal > a network failure is uncertain 0ms
+   × describeApproveFailure: no answer is never a refusal > a Core refusal shows Core's reason and leaves Approve available 0ms
+   × describeApproveFailure: no answer is never a refusal > a 409 points at the existing request instead of offering another approval 1ms
+⎯⎯⎯⎯⎯⎯ Failed Tests 12 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveAnswer: Core's answer decides the words > does not call an accepted task complete when Core says success but the lifecycle is still accepted
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveAnswer: Core's answer decides the words > does not call a verified-but-unproven lifecycle complete
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveAnswer: Core's answer decides the words > reports a failed lifecycle as not completed even when the response says success
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveAnswer: Core's answer decides the words > never falls back to 'Done.' when Core reports a failure without text
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveAnswer: Core's answer decides the words > keeps cancelled distinct from failed
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveAnswer: Core's answer decides the words > treats a success with no result to check as submitted, not done
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveAnswer: Core's answer decides the words > reads an uncertain lifecycle as unconfirmed
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveFailure: no answer is never a refusal > a timeout is uncertain and does not offer Approve again
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveFailure: no answer is never a refusal > a 5xx is uncertain and does not offer Approve again
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveFailure: no answer is never a refusal > a network failure is uncertain
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveFailure: no answer is never a refusal > a Core refusal shows Core's reason and leaves Approve available
+ FAIL  __tests__/lib/assistant-approve-outcome.test.ts > describeApproveFailure: no answer is never a refusal > a 409 points at the existing request instead of offering another approval
+      Tests  12 failed | 1 passed (13)

@@ -1,0 +1,10 @@
+   ✓ voiceTurnBelongsToActiveConversation > keeps a turn in the conversation it ran in 1ms
+   ✓ voiceTurnBelongsToActiveConversation > refuses a turn from a conversation the person has left 0ms
+   ✓ voiceTurnBelongsToActiveConversation > accepts a first turn that creates the conversation 0ms
+   × ai-workspace voice interruption wiring (static) > silences recovery speech when the person interrupts or speaks again 6ms
+   × ai-workspace voice interruption wiring (static) > does not write a turn from another conversation into the open thread 1ms
+   × ai-workspace voice interruption wiring (static) > asks Core for the task state after a voice turn 1ms
+   × ai-workspace voice interruption wiring (static) > ends the live voice session before switching or starting a conversation 6ms
+   × ai-workspace voice interruption wiring (static) > routes approve answers and failures through Core's outcome 4ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  5 failed | 3 passed (8)

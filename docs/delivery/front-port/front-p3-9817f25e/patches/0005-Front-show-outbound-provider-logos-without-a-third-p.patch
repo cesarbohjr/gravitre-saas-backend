@@ -1,0 +1,107 @@
+From 628be58800c47611b7db1aff576e47040ae78552 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:26:11 +0000
+Subject: [PATCH 05/12] Front: show outbound provider logos without a
+ third-party favicon service
+
+The outbound and prospecting cards loaded four logos from Google's s2
+favicon service, telling a third party which providers a workspace was
+viewing and failing offline. Every card now uses the bundled provider
+logo or its local glyph, as Instantly already did.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ ...und-provider-cards-no-third-party.test.tsx | 38 +++++++++++++++++++
+ .../connectors/outbound-provider-cards.tsx    | 15 ++++----
+ 2 files changed, 46 insertions(+), 7 deletions(-)
+ create mode 100644 apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx
+
+diff --git a/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx b/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx
+new file mode 100644
+index 000000000..e6444938f
+--- /dev/null
++++ b/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx
+@@ -0,0 +1,38 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/** Provider cards must not ask a third-party favicon service about the providers this workspace views. */
++vi.mock("swr", () => ({ default: () => ({ data: undefined, mutate: vi.fn() }) }))
++vi.mock("@/lib/api", () => ({ connectorsApi: { managedCatalog: vi.fn() } }))
++vi.mock("@/lib/managed-connector-auth", () => ({ managedProviderAvailable: () => false, openManagedConnector: vi.fn() }))
++vi.mock("@/components/connectors/overlays/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
++
++import { OutboundProviderCards } from "@/components/connectors/outbound-provider-cards"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++let root: Root
++let container: HTMLDivElement
++beforeEach(() => {
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++})
++
++describe("OutboundProviderCards", () => {
++  it("renders every provider with a bundled logo and no off-site image source", () => {
++    act(() => root.render(<OutboundProviderCards />))
++    expect(container.querySelectorAll("article[data-provider]")).toHaveLength(5)
++    const sources = [...container.querySelectorAll("img, source, image")].flatMap((el) =>
++      ["src", "srcset", "href", "xlink:href"].map((attr) => el.getAttribute(attr) ?? "").filter(Boolean),
++    )
++    expect(sources.filter((src) => /^(https?:)?\/\//.test(src))).toEqual([])
++    expect(container.innerHTML).not.toContain("google.com")
++  })
++})
+diff --git a/apps/web/components/connectors/outbound-provider-cards.tsx b/apps/web/components/connectors/outbound-provider-cards.tsx
+index 4b1d4c74f..2493f734c 100644
+--- a/apps/web/components/connectors/outbound-provider-cards.tsx
++++ b/apps/web/components/connectors/outbound-provider-cards.tsx
+@@ -1,7 +1,6 @@
+ "use client"
+ 
+ import { useState } from "react"
+-import Image from "next/image"
+ import useSWR from "swr"
+ import { toast } from "@/components/connectors/overlays/toast"
+ import { Mail, ShieldCheck, PlugZap } from "lucide-react"
+@@ -10,12 +9,14 @@ import { connectorsApi } from "@/lib/api"
+ import { managedProviderAvailable, openManagedConnector } from "@/lib/managed-connector-auth"
+ import { ProviderLogo } from "@/components/gravitre/provider-logo"
+ 
++// Logos come from the bundled provider registry (or its local glyph): no third-party favicon
++// service learns which providers this workspace looks at.
+ const SOURCES = [
+-  { key:"smartlead", name:"Smartlead",  description:"Campaigns, mailboxes and reply tracking", kind:"Cold email", phase:"Read-only integration", href:"https://www.smartlead.ai/", icon:"https://www.google.com/s2/favicons?domain=smartlead.ai&sz=128" },
+-  { key:"instantly", name:"Instantly",  description:"Cold outreach sequences and inbox workflows", kind:"Cold email", phase:"Nango setup pending", href:"https://instantly.ai/", icon:null },
+-  { key:"quickmail", name:"QuickMail",  description:"Multichannel email sequencing for teams", kind:"Cold email", phase:"Nango setup pending", href:"https://quickmail.io/", icon:"https://www.google.com/s2/favicons?domain=quickmail.io&sz=128" },
+-  { key:"hunter", name:"Hunter",  description:"Find and verify emails; email sequences", kind:"Prospecting", phase:"Nango setup pending", href:"https://hunter.io/", icon:"https://www.google.com/s2/favicons?domain=hunter.io&sz=128" },
+-  { key:"snov", name:"Snov.io",  description:"Lead discovery and email campaigns", kind:"Prospecting", phase:"Nango setup pending", href:"https://snov.io/", icon:"https://www.google.com/s2/favicons?domain=snov.io&sz=128" },
++  { key:"smartlead", name:"Smartlead",  description:"Campaigns, mailboxes and reply tracking", kind:"Cold email", phase:"Read-only integration", href:"https://www.smartlead.ai/" },
++  { key:"instantly", name:"Instantly",  description:"Cold outreach sequences and inbox workflows", kind:"Cold email", phase:"Nango setup pending", href:"https://instantly.ai/" },
++  { key:"quickmail", name:"QuickMail",  description:"Multichannel email sequencing for teams", kind:"Cold email", phase:"Nango setup pending", href:"https://quickmail.io/" },
++  { key:"hunter", name:"Hunter",  description:"Find and verify emails; email sequences", kind:"Prospecting", phase:"Nango setup pending", href:"https://hunter.io/" },
++  { key:"snov", name:"Snov.io",  description:"Lead discovery and email campaigns", kind:"Prospecting", phase:"Nango setup pending", href:"https://snov.io/" },
+ ] as const
+ 
+ export function OutboundProviderCards() {
+@@ -52,7 +53,7 @@ export function OutboundProviderCards() {
+           <article key={provider.key} className="flex min-w-0 flex-col gap-3 rounded-[12px] border border-divide bg-[color:var(--g-surface-1)] p-3" data-provider={provider.key}>
+             <div className="flex items-start gap-3">
+               <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-divide bg-[color:var(--g-surface-2)] text-sm font-semibold" aria-label={provider.name + " icon"}>
+-                {provider.icon ? <Image src={provider.icon} alt={provider.name + " logo"} width={32} height={32} unoptimized className="size-8 object-contain" /> : <ProviderLogo provider={provider.key} label={provider.name} size="lg" />}
++                <ProviderLogo provider={provider.key} label={provider.name} size="lg" />
+               </span>
+               <div className="min-w-0 flex-1">
+                 <h3 className="text-[13px] font-semibold">{provider.name}</h3>
+-- 
+2.43.0
+

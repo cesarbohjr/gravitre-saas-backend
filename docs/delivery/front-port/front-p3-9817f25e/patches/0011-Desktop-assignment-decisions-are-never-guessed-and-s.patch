@@ -1,0 +1,481 @@
+From e8c941895480f474ecc546a2141efeade3ae6c1a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 08:08:11 +0000
+Subject: [PATCH 11/12] Desktop: assignment decisions are never guessed, and
+ sign-out leaves nothing behind
+
+Approving, rejecting or pausing an assignment now follows the rules the
+Approvals view already uses. Offline, nothing is sent and the person is
+told so. With no answer from Core (timeout, lost connection, 5xx), the
+decision is kept as unconfirmed for that workspace and environment,
+never retried, and settled only by Core's assignment list on a later
+load. A settled entry is reported as Core's current status, not as the
+person's decision. The detail panel says when an earlier decision is
+unconfirmed. A Core refusal shows Core's reason. Every attempt ends with
+a reload of Core's list.
+
+Sign-out now clears every unconfirmed decision on the computer and
+resets the tray counts, so the next person to sign in isn't shown the
+previous account's state.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../assignments-decision-recovery.test.tsx    | 139 ++++++++++++++++++
+ .../src/__tests__/store-sign-out.test.tsx     |  29 ++++
+ apps/desktop/src/lib/recovery.ts              |  59 ++++++++
+ apps/desktop/src/store.tsx                    |  24 ++-
+ apps/desktop/src/views/Assignments.tsx        |  52 +++++--
+ 5 files changed, 291 insertions(+), 12 deletions(-)
+ create mode 100644 apps/desktop/src/__tests__/assignments-decision-recovery.test.tsx
+
+diff --git a/apps/desktop/src/__tests__/assignments-decision-recovery.test.tsx b/apps/desktop/src/__tests__/assignments-decision-recovery.test.tsx
+new file mode 100644
+index 000000000..d5d825292
+--- /dev/null
++++ b/apps/desktop/src/__tests__/assignments-decision-recovery.test.tsx
+@@ -0,0 +1,139 @@
++// @vitest-environment jsdom
++import { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import type { DesktopSession } from "../lib/session"
++import { APPROVAL_UNCONFIRMED } from "../lib/receipt"
++import { jobScopeKey, listUnconfirmed } from "../lib/recovery"
++import { StoreProvider, useStore } from "../store"
++import { Assignments } from "../views/Assignments"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const session: DesktopSession = {
++  accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org_a", environment: "production",
++  apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
++}
++const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
++const job = (status: string, waiting: boolean) => ({
++  jobId: "job_1",
++  kind: "agent",
++  status,
++  error: null,
++  createdAt: new Date().toISOString(),
++  finishedAt: null,
++  result: { action_title: "Update the renewal quote", requires_approval: waiting },
++})
++
++let latest: ReturnType<typeof useStore> | null = null
++function Probe() {
++  latest = useStore()
++  return null
++}
++
++let root: Root
++let host: HTMLDivElement
++let state: { jobs: unknown[]; decide: () => Promise<Response> }
++let decideCalls: string[] = []
++
++async function mount() {
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++  await act(async () =>
++    root.render(
++      <StoreProvider session={session} onSession={() => {}}>
++        <Probe />
++        <Assignments />
++      </StoreProvider>,
++    ),
++  )
++  await vi.waitFor(() => expect(latest!.assignments.data.length).toBe(1))
++}
++
++const toastTexts = () => latest!.toasts.map((t) => t.text)
++const button = (name: string) =>
++  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined
++
++async function click(name: string) {
++  const b = button(name)
++  expect(b, `button ${name}`).toBeTruthy()
++  await act(async () => b!.click())
++}
++
++beforeEach(() => {
++  decideCalls = []
++  state = { jobs: [job("completed", true)], decide: async () => json({ ok: true }) }
++  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
++    if (/\/api\/agent-jobs\/[^/]+\/(approve|reject|pause)/.test(url)) {
++      decideCalls.push(url.split("/").pop() || "")
++      return state.decide()
++    }
++    if (url.includes("/api/agent-jobs")) return json({ jobs: state.jobs })
++    return json({})
++  }))
++})
++
++afterEach(async () => {
++  await act(async () => root.unmount())
++  host.remove()
++  vi.unstubAllGlobals()
++  vi.restoreAllMocks()
++  localStorage.clear()
++  latest = null
++})
++
++describe("desktop assignment decisions without a confirmed answer", () => {
++  it("doesn't send an approval while offline, and says nothing changed", async () => {
++    await mount()
++    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
++    await click("Approve")
++    expect(decideCalls).toEqual([])
++    expect(toastTexts()).toContain("You're offline, so the approval for Update the renewal quote wasn't sent. Nothing changed.")
++    expect(listUnconfirmed(jobScopeKey("org_a", "production"))).toEqual([])
++  })
++
++  it("keeps a timed-out approval as unconfirmed, sends it once, and doesn't call it done or failed", async () => {
++    await mount()
++    state.decide = async () => json({ detail: "upstream timeout" }, 504)
++    await click("Approve")
++    await vi.waitFor(() => expect(toastTexts()).toContain(APPROVAL_UNCONFIRMED))
++    expect(decideCalls).toEqual(["approve"])
++    expect(toastTexts().some((t) => t.startsWith("Approved:"))).toBe(false)
++    expect(listUnconfirmed(jobScopeKey("org_a", "production")).map((e) => e.id)).toEqual(["job_1"])
++    // Core's list after the attempt still shows it waiting: said once, and the decision is not resent.
++    await vi.waitFor(() =>
++      expect(toastTexts()).toContain(
++        "Update the renewal quote still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.",
++      ),
++    )
++    expect(host.textContent).toContain("Gravitre couldn't confirm your earlier decision. Check this assignment before deciding again.")
++    expect(decideCalls).toEqual(["approve"])
++  })
++
++  it("settles an unconfirmed decision from Core's list, reporting Core's status rather than claiming it", async () => {
++    await mount()
++    state.decide = async () => {
++      throw new TypeError("Failed to fetch")
++    }
++    await click("Approve")
++    await vi.waitFor(() => expect(toastTexts()).toContain(APPROVAL_UNCONFIRMED))
++    state.jobs = [job("running", false)]
++    await act(async () => latest!.refresh("assignments"))
++    expect(toastTexts()).toContain("Update the renewal quote is no longer waiting for a decision: Core shows it as running.")
++    expect(listUnconfirmed(jobScopeKey("org_a", "production"))).toEqual([])
++  })
++
++  it("shows Core's refusal and records nothing as unconfirmed", async () => {
++    await mount()
++    state.decide = async () => json({ detail: "Approver role required" }, 403)
++    await click("Approve")
++    await vi.waitFor(() => expect(toastTexts().some((t) => t.includes("Approver role required"))).toBe(true))
++    expect(listUnconfirmed(jobScopeKey("org_a", "production"))).toEqual([])
++  })
++
++  it("keeps assignment and approval recovery separate per workspace", () => {
++    expect(jobScopeKey("org_a", "production")).not.toBe(jobScopeKey("org_b", "production"))
++    expect(jobScopeKey("org_a", "production")).not.toBe(jobScopeKey("org_a", "staging"))
++  })
++})
+diff --git a/apps/desktop/src/__tests__/store-sign-out.test.tsx b/apps/desktop/src/__tests__/store-sign-out.test.tsx
+index 6ab086d95..83d390ba4 100644
+--- a/apps/desktop/src/__tests__/store-sign-out.test.tsx
++++ b/apps/desktop/src/__tests__/store-sign-out.test.tsx
+@@ -5,6 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ import type { DesktopSession } from "../lib/session"
+ import { StoreProvider, useStore } from "../store"
+ import { APPROVAL_UNDO_MS } from "../lib/approval-window"
++import { jobScopeKey, listUnconfirmed, markUnconfirmed, scopeKey } from "../lib/recovery"
++
++const invoked: Array<{ cmd: string; args: unknown }> = []
++vi.mock("@tauri-apps/api/core", () => ({
++  invoke: vi.fn(async (cmd: string, args: unknown) => {
++    invoked.push({ cmd, args })
++    return null
++  }),
++}))
+ 
+ ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+ 
+@@ -87,4 +96,24 @@ describe("desktop sign-out", () => {
+     // Nothing tried again after sign-out.
+     expect(approveCalls).toBe(0)
+   })
++
++  it("leaves nothing from this account for the next person: tray counts and unconfirmed decisions are cleared", async () => {
++    markUnconfirmed(scopeKey("org_a", "production"), { id: "apr_9", title: "Refund order" })
++    markUnconfirmed(jobScopeKey("org_b", "staging"), { id: "job_9", title: "Close the ticket" })
++    localStorage.setItem("gravitre.desktop.prefs", JSON.stringify({ tray: true }))
++    root = createRoot(document.createElement("div"))
++    await act(async () =>
++      root.render(<StoreProvider session={session} onSession={(next) => sessions.push(next)}><Probe /></StoreProvider>))
++    await vi.waitFor(() => expect(latest!.approvals.data.map((a) => a.id)).toEqual(["apr_1"]))
++    await vi.waitFor(() =>
++      expect(invoked.some((c) => c.cmd === "set_tray_status" && (c.args as { approvals: number }).approvals === 1)).toBe(true))
++    invoked.length = 0
++
++    await act(async () => latest!.signOut())
++    await vi.waitFor(() => expect(invoked.some((c) => c.cmd === "set_tray_status")).toBe(true))
++    expect(invoked.filter((c) => c.cmd === "set_tray_status").at(-1)!.args).toMatchObject({ approvals: 0, running: null, progress: null })
++    expect(listUnconfirmed(scopeKey("org_a", "production"))).toEqual([])
++    expect(listUnconfirmed(jobScopeKey("org_b", "staging"))).toEqual([])
++    expect(Object.keys(localStorage).filter((k) => k.startsWith("gravitre.desktop.unconfirmed:"))).toEqual([])
++  })
+ })
+diff --git a/apps/desktop/src/lib/recovery.ts b/apps/desktop/src/lib/recovery.ts
+index c93a4ea23..ebd1a1798 100644
+--- a/apps/desktop/src/lib/recovery.ts
++++ b/apps/desktop/src/lib/recovery.ts
+@@ -91,3 +91,62 @@ export function reconciledText(r: Reconciled): string[] {
+     ...r.waiting.map((w) => `${w.title} still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.`),
+   ]
+ }
++
++/**
++ * Decisions on agent assignments (approve or reject a run waiting for a person) that this
++ * computer could not confirm. Same rules as approvals: kept per workspace, settled only by Core's
++ * own assignment list, never retried. Core's list doesn't say who decided, so a settled entry is
++ * reported as Core's current status, not as "your decision".
++ */
++export const jobScopeKey = (orgId: string, environment: string) => `${scopeKey(orgId, environment)}:jobs`
++
++export type JobRow = { id: string; title: string; status: string }
++
++const STATUS_WORDS: Record<string, string> = {
++  running: "running",
++  queued: "queued",
++  paused: "paused",
++  done: "done",
++  failed: "failed",
++}
++
++export function reconcileJobs(key: string, rows: JobRow[], now = Date.now()): string[] {
++  const lines: string[] = []
++  const keep: Unconfirmed[] = []
++  for (const entry of listUnconfirmed(key, now)) {
++    const row = rows.find((r) => r.id === entry.id)
++    if (row && row.status !== "waiting") {
++      lines.push(`${entry.title} is no longer waiting for a decision: Core shows it as ${STATUS_WORDS[row.status] ?? row.status}.`)
++      continue
++    }
++    if (row && !entry.toldWaiting) {
++      lines.push(`${entry.title} still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.`)
++      keep.push({ ...entry, toldWaiting: true })
++      continue
++    }
++    keep.push(entry)
++  }
++  write(key, keep)
++  return lines
++}
++
++export function isUnconfirmed(key: string, id: string, now = Date.now()): boolean {
++  return listUnconfirmed(key, now).some((e) => e.id === id)
++}
++
++/**
++ * Forget every unconfirmed decision on this computer. Used at sign-out: the next person to sign
++ * in must not be told about "your earlier decision" made under someone else's account.
++ */
++export function clearAllUnconfirmed() {
++  try {
++    const keys: string[] = []
++    for (let i = 0; i < localStorage.length; i++) {
++      const key = localStorage.key(i)
++      if (key && key.startsWith(PREFIX)) keys.push(key)
++    }
++    for (const key of keys) localStorage.removeItem(key)
++  } catch {
++    /* storage unavailable: nothing was kept */
++  }
++}
+diff --git a/apps/desktop/src/store.tsx b/apps/desktop/src/store.tsx
+index c9ddaa976..982622258 100644
+--- a/apps/desktop/src/store.tsx
++++ b/apps/desktop/src/store.tsx
+@@ -4,7 +4,7 @@ import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, typ
+ import { toAssignment, type Assignment } from "./lib/model"
+ import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
+ import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
+-import { markUnconfirmed, reconcile, reconciledText, scopeKey } from "./lib/recovery"
++import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
+ import { clearSession, saveSession, type DesktopSession } from "./lib/session"
+ import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
+ 
+@@ -69,6 +69,10 @@ type Store = {
+   web: (path?: string) => void
+   /** Keep an approval or rejection Core didn't confirm, so the next load can say what Core recorded. */
+   decisionUnconfirmed: (a: Approval) => void
++  /** Same, for a decision on an assignment waiting for a person. */
++  jobDecisionUnconfirmed: (a: { id: string; title: string }) => void
++  /** True while a decision on this assignment is unconfirmed and Core hasn't settled it. */
++  jobUnconfirmed: (id: string) => boolean
+   switchWorkspace: (orgId: string) => void
+   signOut: () => void
+ }
+@@ -282,6 +286,8 @@ export function StoreProvider({
+       const rows = (await api.jobs()).map(toAssignment)
+       if (!activeScope()) return
+       setAssignments({ data: rows, at: Date.now(), error: null })
++      // Assignment decisions this computer couldn't confirm are settled only by Core's list.
++      for (const line of reconcileJobs(jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), rows)) toast(line)
+       const seen = seenJobs.current
+       if (seen) {
+         const p = prefsRef.current
+@@ -304,7 +310,7 @@ export function StoreProvider({
+     } catch (err) {
+       if (activeScope() && !handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
+     }
+-  }, [api, handleError, notify, scopeCheck])
++  }, [api, handleError, notify, scopeCheck, toast])
+ 
+   const loadActivity = useCallback(async () => {
+     const activeScope = scopeCheck()
+@@ -394,6 +400,12 @@ export function StoreProvider({
+ 
+   const recoveryKeyNow = useCallback(() => scopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
+   const decisionUnconfirmed = useCallback((a: Approval) => markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title }), [recoveryKeyNow])
++  const jobKeyNow = useCallback(() => jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
++  const jobDecisionUnconfirmed = useCallback(
++    (a: { id: string; title: string }) => markUnconfirmed(jobKeyNow(), { id: a.id, title: a.title }),
++    [jobKeyNow],
++  )
++  const jobUnconfirmed = useCallback((id: string) => isUnconfirmed(jobKeyNow(), id), [jobKeyNow])
+ 
+   useEffect(() => {
+     const on = () => {
+@@ -495,6 +507,12 @@ export function StoreProvider({
+     signedOut.current = true
+     scopeGeneration.current++
+     approvalWindow.cancelAll()
++    // Nothing from this account stays on the computer for the next person who signs in:
++    // the tray stops showing this workspace's counts, and unconfirmed decisions are forgotten.
++    clearAllUnconfirmed()
++    void import("@tauri-apps/api/core")
++      .then(({ invoke }) => invoke("set_tray_status", { approvals: 0, running: null, progress: null, visible: prefsRef.current.tray }))
++      .catch(() => {})
+     clearSession()
+     onSession(null)
+   }, [approvalWindow, onSession])
+@@ -529,6 +547,8 @@ export function StoreProvider({
+     synced: { at: approvals.at, offline },
+     web,
+     decisionUnconfirmed,
++    jobDecisionUnconfirmed,
++    jobUnconfirmed,
+     switchWorkspace,
+     signOut,
+   }
+diff --git a/apps/desktop/src/views/Assignments.tsx b/apps/desktop/src/views/Assignments.tsx
+index f5e3c1e65..c168edba4 100644
+--- a/apps/desktop/src/views/Assignments.tsx
++++ b/apps/desktop/src/views/Assignments.tsx
+@@ -4,7 +4,7 @@ import { useStore } from "../store"
+ import { AgentAvatar, Empty, ErrorLine, Icon, Logo, StatusPill, StepDot } from "../ui"
+ import { clock, dayLabel, progressLine, type Assignment, type Status } from "../lib/model"
+ import { identityOf } from "../lib/identity"
+-import { errorText } from "../lib/receipt"
++import { approvalFailure, approvalOutcomeUnknown, errorText } from "../lib/receipt"
+ 
+ type Filter = "all" | "running" | "waiting" | "done" | "failed"
+ 
+@@ -33,7 +33,7 @@ function when(iso: string): string {
+ }
+ 
+ export function Assignments() {
+-  const { assignments, nav, api, toast, refresh, web, agents, canApprove } = useStore()
++  const { assignments, nav, api, toast, refresh, web, agents, canApprove, jobDecisionUnconfirmed, jobUnconfirmed } = useStore()
+   const [filter, setFilter] = useState<Filter>("all")
+   const [selected, setSelected] = useState<string | null>(nav.select ?? null)
+   const [busy, setBusy] = useState(false)
+@@ -52,18 +52,46 @@ export function Assignments() {
+   const sel = rows.find((a) => a.id === selected) || rows[0] || null
+   const doneN = sel ? sel.steps.filter((s) => s.state === "done").length : 0
+ 
+-  const act = async (fn: () => Promise<void>, ok: string) => {
++  type Action = "pause" | "approve" | "reject"
++  const NOT_SENT: Record<Action, string> = {
++    pause: "pause request",
++    approve: "approval",
++    reject: "rejection",
++  }
++
++  /**
++   * One attempt, never retried. Offline, nothing is sent. With no answer from Core (timeout,
++   * lost connection, 5xx) the decision is kept as unconfirmed until Core's assignment list
++   * settles it, and nothing here says it worked or failed.
++   */
++  const act = async (action: Action, target: { id: string; title: string }, fn: () => Promise<void>, ok: string) => {
+     if (busy) return
++    if (typeof navigator !== "undefined" && navigator.onLine === false) {
++      toast(`You're offline, so the ${NOT_SENT[action]} for ${target.title} wasn't sent. Nothing changed.`, "error")
++      return
++    }
+     setBusy(true)
+     try {
+       await fn()
+       toast(ok)
+       setRejecting(false)
+       setReason("")
+-      await refresh("assignments")
+     } catch (err) {
+-      toast(errorText(err, "That didn't work"), "error")
++      if (action === "pause") {
++        toast(
++          approvalOutcomeUnknown(err)
++            ? `Gravitre couldn't confirm the pause for ${target.title}. Check this assignment before asking again.`
++            : errorText(err, "That didn't work"),
++          "error",
++        )
++      } else {
++        if (approvalOutcomeUnknown(err)) jobDecisionUnconfirmed({ id: target.id, title: target.title })
++        const receipt = approvalFailure(err, action === "approve" ? "That approval didn't go through" : "That rejection didn't go through")
++        toast(receipt.text, receipt.tone)
++      }
+     } finally {
++      // Core's list decides what the screen shows next, success or not.
++      await refresh("assignments")
+       setBusy(false)
+     }
+   }
+@@ -137,7 +165,7 @@ export function Assignments() {
+                   Started {dayLabel(sel.createdAt) === "Today" ? clock(sel.createdAt) : `${dayLabel(sel.createdAt)} ${clock(sel.createdAt)}`}
+                 </span>
+                 {sel.status === "running" ? (
+-                  <button className="btn btn-sm" disabled={busy} onClick={() => void act(() => api.pauseJob(sel.id), "Pause requested")}>
++                  <button className="btn btn-sm" disabled={busy} onClick={() => void act("pause", sel, () => api.pauseJob(sel.id), "Pause requested")}>
+                     <Icon name="pause" size={13} /> Pause
+                   </button>
+                 ) : null}
+@@ -199,15 +227,19 @@ export function Assignments() {
+                             </div>
+                           ) : null}
+                           <div style={{ padding: rejecting ? "8px 12px" : 0, display: "flex", gap: 8, alignItems: "center", borderTop: rejecting ? "1px solid var(--bs)" : 0 }}>
+-                            <span className="sub" style={{ flex: 1 }}>
+-                              {canApprove ? "" : "Your role can't approve changes. An admin can."}
++                            <span className="sub" style={{ flex: 1 }} role={jobUnconfirmed(sel.id) ? "status" : undefined}>
++                              {!canApprove
++                                ? "Your role can't approve changes. An admin can."
++                                : jobUnconfirmed(sel.id)
++                                  ? "Gravitre couldn't confirm your earlier decision. Check this assignment before deciding again."
++                                  : ""}
+                             </span>
+                             {rejecting ? (
+                               <>
+                                 <button className="btn btn-q btn-sm" onClick={() => setRejecting(false)}>
+                                   Cancel
+                                 </button>
+-                                <button className="btn btn-dp btn-sm" disabled={busy} onClick={() => void act(() => api.rejectJob(sel.id, reason.trim()), `Rejected: ${sel.title}`)}>
++                                <button className="btn btn-dp btn-sm" disabled={busy} onClick={() => void act("reject", sel, () => api.rejectJob(sel.id, reason.trim()), `Rejected: ${sel.title}`)}>
+                                   Reject
+                                 </button>
+                               </>
+@@ -216,7 +248,7 @@ export function Assignments() {
+                                 <button className="btn btn-d btn-sm" disabled={!canApprove} onClick={() => setRejecting(true)}>
+                                   Reject
+                                 </button>
+-                                <button className="btn btn-p btn-sm" disabled={busy || !canApprove} onClick={() => void act(() => api.approveJob(sel.id), `Approved: ${sel.title}`)}>
++                                <button className="btn btn-p btn-sm" disabled={busy || !canApprove} onClick={() => void act("approve", sel, () => api.approveJob(sel.id), `Approved: ${sel.title}`)}>
+                                   Approve
+                                 </button>
+                               </>
+-- 
+2.43.0
+

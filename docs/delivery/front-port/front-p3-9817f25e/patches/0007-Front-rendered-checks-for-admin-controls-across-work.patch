@@ -1,0 +1,259 @@
+From cf87bd20c69f745db00e4fbe9eeeeb113b8a86de Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:57:29 +0000
+Subject: [PATCH 07/12] Front: rendered checks for admin controls across
+ workspace switches
+
+On isolated fixtures, desktop and mobile: a late or stale role answer
+for the previous org after a same-tab switch, controls returning only
+for an admin answer in the new org, a switch made in another tab, and
+environment switches through the top-bar control (role answer in flight,
+and a member answer). The harness now records each request's x-org-id
+and x-environment and can delay a reply.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ e2e/front-journey/fixtures.ts                 |  45 +++++-
+ .../workspace-switch-authority.spec.ts        | 145 ++++++++++++++++++
+ 2 files changed, 183 insertions(+), 7 deletions(-)
+ create mode 100644 e2e/front-journey/workspace-switch-authority.spec.ts
+
+diff --git a/e2e/front-journey/fixtures.ts b/e2e/front-journey/fixtures.ts
+index 99d6819e1..2fc28d780 100644
+--- a/e2e/front-journey/fixtures.ts
++++ b/e2e/front-journey/fixtures.ts
+@@ -9,13 +9,16 @@ import type { Page } from "@playwright/test"
+ export const ORG = "00000000-0000-0000-0000-000000000001" // the harness's selected org
+ export const MSP_ORG = "00000000-0000-0000-0000-0000000000aa"
+ 
+-export type Reply = { status?: number; body: unknown }
++export type Reply = { status?: number; body: unknown; /** Answer late, e.g. after a workspace switch. */ delayMs?: number }
+ export type Overrides = Record<string, Reply>
+ 
+-export function me(role: string | null, opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }> } = {}) {
++export function me(
++  role: string | null,
++  opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }>; orgId?: string | null } = {},
++) {
+   return {
+     user_id: "shot-user",
+-    org_id: ORG,
++    org_id: opts.orgId === undefined ? ORG : opts.orgId,
+     role,
+     platformAdmin: opts.platformAdmin ?? false,
+     organizations: opts.organizations ?? [{ id: ORG, name: "Northwind Logistics", role: role ?? "member" }],
+@@ -117,10 +120,12 @@ export async function installOverrides(page: Page, overrides: Overrides) {
+     const w = window as unknown as {
+       __FJ: Overrides
+       __FJ_CALLS: string[]
++      __FJ_SCOPES: Array<{ call: string; org: string | null; env: string | null }>
+       fetch: typeof fetch
+     }
+     w.__FJ = initial
+     w.__FJ_CALLS = []
++    w.__FJ_SCOPES = []
+     const native = window.fetch.bind(window)
+     let inner: typeof fetch | null = null
+     let depth = 0
+@@ -133,12 +138,19 @@ export async function installOverrides(page: Page, overrides: Overrides) {
+         // keep url
+       }
+       const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
+-      if (path.startsWith("/api/")) w.__FJ_CALLS.push(`${method} ${path}`)
++      if (path.startsWith("/api/")) {
++        w.__FJ_CALLS.push(`${method} ${path}`)
++        // The workspace scope each request was sent with (the headers Core resolves org/env from).
++        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
++        w.__FJ_SCOPES.push({ call: `${method} ${path}`, org: headers.get("x-org-id"), env: headers.get("x-environment") })
++      }
+       const hit = w.__FJ[`${method} ${path}`] ?? (method === "GET" ? w.__FJ[path] : undefined)
+       if (hit) {
+-        return Promise.resolve(
+-          new Response(JSON.stringify(hit.body), { status: hit.status ?? 200, headers: { "content-type": "application/json" } }),
+-        )
++        // Snapshot the reply now: a later setReplies must not change an answer already in flight.
++        const status = hit.status ?? 200
++        const body = JSON.stringify(hit.body)
++        const respond = () => new Response(body, { status, headers: { "content-type": "application/json" } })
++        return hit.delayMs ? new Promise((resolve) => setTimeout(() => resolve(respond()), hit.delayMs)) : Promise.resolve(respond())
+       }
+       if (!inner || depth > 0) return native(input, init)
+       depth += 1
+@@ -208,3 +220,22 @@ export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
+     return Math.max(0, Math.round(last.bottom - nav.getBoundingClientRect().top))
+   })
+ }
++
++/** The org/environment headers each matching request was sent with, in order. */
++export async function scopes(page: Page, call: string): Promise<Array<{ org: string | null; env: string | null }>> {
++  return page.evaluate(
++    (c) =>
++      (window as unknown as { __FJ_SCOPES: Array<{ call: string; org: string | null; env: string | null }> }).__FJ_SCOPES
++        .filter((s) => s.call === c)
++        .map(({ org, env }) => ({ org, env })),
++    call,
++  )
++}
++
++/** Select a workspace the way the app does in this tab: storage, then the scope-changed event. */
++export async function selectWorkspaceInThisTab(page: Page, org: { id: string; name: string }) {
++  await page.evaluate((next) => {
++    localStorage.setItem("gravitre:selectedOrg", JSON.stringify(next))
++    window.dispatchEvent(new Event("gravitre:workspace-scope-changed"))
++  }, org)
++}
+diff --git a/e2e/front-journey/workspace-switch-authority.spec.ts b/e2e/front-journey/workspace-switch-authority.spec.ts
+new file mode 100644
+index 000000000..1b3218240
+--- /dev/null
++++ b/e2e/front-journey/workspace-switch-authority.spec.ts
+@@ -0,0 +1,145 @@
++import { expect, test, type Page } from "@playwright/test"
++import {
++  calls,
++  enterpriseReads,
++  installOverrides,
++  me,
++  MSP_ORG,
++  ORG,
++  persona,
++  scopes,
++  selectWorkspaceInThisTab,
++  setReplies,
++  suggestion,
++  type Overrides,
++} from "./fixtures"
++
++/**
++ * Admin controls follow the SELECTED workspace across switches, on ISOLATED LOCAL FIXTURES.
++ * "Stale" answers are simulated by an auth/me reply for the previous org (or one that arrives late):
++ * Core is not running here, and Core still authorizes every write. This proves the Front grants no
++ * control from an answer that does not match the selected workspace, and keeps read access.
++ */
++const PAGE = "/e2e/shots/settings-enterprise?section=command-center"
++const MSP = { id: MSP_ORG, name: "Harbor MSP" }
++
++async function open(page: Page, overrides: Overrides) {
++  const errors: string[] = []
++  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await installOverrides(page, overrides)
++  await page.goto(PAGE)
++  return errors
++}
++
++const admin: Overrides = { ...persona.enterpriseAdmin, ...enterpriseReads }
++/** Admin in the MSP org, member in Northwind; with both listed the app selects the MSP org. */
++const NORTHWIND = { id: ORG, name: "Northwind Logistics" }
++const adminInMsp: Overrides = {
++  ...enterpriseReads,
++  "/api/settings/lite-membership": { body: { is_admin: true } },
++  "/api/auth/me": {
++    body: me("admin", { orgId: MSP_ORG, organizations: [{ id: MSP_ORG, role: "admin" }, { id: ORG, role: "member" }] }),
++  },
++  "/api/organizations": {
++    body: {
++      organizations: [
++        { id: MSP_ORG, name: MSP.name, role: "admin" },
++        { id: ORG, name: NORTHWIND.name, role: "member" },
++      ],
++    },
++  },
++}
++
++/** Switch environment through the app's own top-bar control. */
++async function switchEnvironment(page: Page, to: "Staging" | "Production") {
++  await page.getByRole("button", { name: /^Environment: .*Switch environment$/ }).click()
++  await page.getByRole("menuitem", { name: new RegExp(to) }).click()
++}
++const scan = (page: Page) => page.getByRole("button", { name: "Scan audit data" })
++const snapshot = (page: Page) => page.getByRole("button", { name: "Record snapshot" })
++const recs = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
++
++async function expectReadOnly(page: Page) {
++  await expect(scan(page)).toHaveCount(0)
++  await expect(snapshot(page)).toHaveCount(0)
++  await expect(recs(page).getByRole("button", { name: "Dismiss" })).toHaveCount(0)
++  // Reading stays open: the recommendation and its Apply action are still there.
++  await expect(recs(page).getByText(suggestion.title, { exact: false })).toBeVisible()
++  await expect(recs(page).getByRole("button", { name: "Apply" })).toBeVisible()
++}
++
++test.describe("Admin controls follow the selected workspace (fixtures)", () => {
++  test("same tab: a late answer for the previous workspace grants nothing in the new one", async ({ page }) => {
++    const errors = await open(page, admin)
++    await expect(scan(page)).toBeVisible()
++    // The next auth/me answer is for the OLD org (stale scope) and arrives 2.5 s late.
++    await setReplies(page, { "/api/auth/me": { body: me("owner"), delayMs: 2500 } })
++    await selectWorkspaceInThisTab(page, MSP)
++    await expectReadOnly(page)
++    await page.waitForTimeout(3500) // let the late answer land
++    await expectReadOnly(page)
++    const sent = await scopes(page, "GET /api/auth/me")
++    expect(sent.at(-1)?.org, "the role was asked for the newly selected org").toBe(MSP_ORG)
++    expect(await calls(page, "POST /api/enterprise/integration-suggestions/scan")).toBe(0)
++    expect(errors).toEqual([])
++  })
++
++  test("same tab: controls return only when Core answers admin for the newly selected workspace", async ({ page }) => {
++    const errors = await open(page, admin)
++    await expect(scan(page)).toBeVisible()
++    await setReplies(page, {
++      "/api/auth/me": { body: me("admin", { orgId: MSP_ORG, organizations: [{ id: MSP_ORG, role: "admin" }] }), delayMs: 1500 },
++    })
++    await selectWorkspaceInThisTab(page, MSP)
++    // While that answer is in flight nothing is granted.
++    await expect(scan(page)).toHaveCount(0)
++    await expect(scan(page)).toBeVisible()
++    expect((await scopes(page, "GET /api/auth/me")).at(-1)?.org).toBe(MSP_ORG)
++    expect(errors).toEqual([])
++  })
++
++  test("another tab: switching the workspace there removes controls here", async ({ page, context }) => {
++    const errors = await open(page, adminInMsp)
++    // Granted because Core's answer names the org this tab selected (the MSP org).
++    await expect(scan(page)).toBeVisible()
++    // From here on, this tab's role answers are still the MSP-org answer (stale for any other org).
++    const other = await context.newPage()
++    await other.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++    await installOverrides(other, adminInMsp)
++    await other.goto(PAGE)
++    await expect(scan(other)).toBeVisible()
++    await selectWorkspaceInThisTab(other, NORTHWIND)
++    // This tab only hears the storage event.
++    await expectReadOnly(page)
++    await expect.poll(async () => (await scopes(page, "GET /api/auth/me")).at(-1)?.org).toBe(ORG)
++    await other.close()
++    expect(errors).toEqual([])
++  })
++
++  test("environment switch: no control from the previous environment while the new answer is in flight", async ({ page }, info) => {
++    test.skip(info.project.name === "mobile-chromium", "the environment control is in the desktop top bar")
++    const errors = await open(page, admin)
++    await expect(scan(page)).toBeVisible()
++    await setReplies(page, { "/api/auth/me": { body: me("admin"), delayMs: 1500 } })
++    await switchEnvironment(page, "Staging")
++    await expect(scan(page)).toHaveCount(0)
++    await expect(scan(page)).toBeVisible()
++    expect((await scopes(page, "GET /api/auth/me")).at(-1), "the role was asked for the new environment").toEqual({ org: ORG, env: "staging" })
++    expect(errors).toEqual([])
++  })
++
++  test("environment switch: a member answer in the new environment removes the admin page, with a notice", async ({ page }, info) => {
++    test.skip(info.project.name === "mobile-chromium", "the environment control is in the desktop top bar")
++    const errors = await open(page, admin)
++    await expect(scan(page)).toBeVisible()
++    await setReplies(page, persona.smbMember)
++    await switchEnvironment(page, "Staging")
++    await expect(scan(page)).toHaveCount(0)
++    await expect(snapshot(page)).toHaveCount(0)
++    // This page is admin-only: a member gets the page's accessible notice, not a broken screen.
++    await expect(page.getByText("Enterprise settings are only available to workspace owners and admins.", { exact: false })).toBeVisible()
++    expect((await scopes(page, "GET /api/auth/me")).at(-1)).toEqual({ org: ORG, env: "staging" })
++    expect(errors).toEqual([])
++  })
++})
+-- 
+2.43.0
+

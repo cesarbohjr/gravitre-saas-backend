@@ -1,0 +1,7 @@
+   × desktop assignment decisions without a confirmed answer > doesn't send an approval while offline, and says nothing changed 95ms
+   × desktop assignment decisions without a confirmed answer > keeps a timed-out approval as unconfirmed, sends it once, and doesn't call it done or failed 1028ms
+   × desktop assignment decisions without a confirmed answer > settles an unconfirmed decision from Core's list, reporting Core's status rather than claiming it 1060ms
+   ✓ desktop assignment decisions without a confirmed answer > shows Core's refusal and records nothing as unconfirmed 18ms
+   ✓ desktop assignment decisions without a confirmed answer > keeps assignment and approval recovery separate per workspace 1ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  3 failed | 2 passed (5)

@@ -1,0 +1,125 @@
+From f7ae165f092bbb02d122d541785b8a88ea0073b1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:59:21 +0000
+Subject: [PATCH 08/12] Front: the assistant badge says Complete only for a
+ confirmed result
+
+The helper presence badge (float, shell, mobile header and Voice) said
+Complete for any execution result, including failed ones and results
+Core reports as uncertain or still verifying. It now reads the same
+lifecycle and proof as the runtime status line: Outcome unconfirmed,
+Partially complete, Did not complete or Cancelled unless Core confirmed
+completion.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../gravitre/gravitre-ai-presence.test.ts     | 23 ++++++++++++++
+ apps/web/lib/gravitre-ai-presence.ts          | 30 ++++++++++++++++++-
+ 2 files changed, 52 insertions(+), 1 deletion(-)
+
+diff --git a/apps/web/__tests__/gravitre/gravitre-ai-presence.test.ts b/apps/web/__tests__/gravitre/gravitre-ai-presence.test.ts
+index 67b76f0fe..a5e17f10f 100644
+--- a/apps/web/__tests__/gravitre/gravitre-ai-presence.test.ts
++++ b/apps/web/__tests__/gravitre/gravitre-ai-presence.test.ts
+@@ -118,6 +118,29 @@ describe("deriveGravitreHelperPresence", () => {
+     ).toBe("complete")
+   })
+ 
++  it("never says 'complete' for a result Core has not confirmed", () => {
++    const presenceFor = (executionResult: unknown) =>
++      deriveGravitreHelperPresence({
++        conversation: baseConversation,
++        approval: { ...baseApproval, executionResult: executionResult as never },
++        voice: baseVoice,
++      })
++    expect(presenceFor({ success: false })).toBe("not_completed")
++    expect(
++      presenceFor({ success: true, lifecycle_envelope: { customer_stage: "uncertain", semantic_stage: "OUTCOME_UNCERTAIN" } }),
++    ).toBe("unconfirmed")
++    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "verifying", semantic_stage: "VERIFYING" } })).toBe(
++      "unconfirmed",
++    )
++    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "accepted", semantic_stage: "ACCEPTED" } })).toBe(
++      "unconfirmed",
++    )
++    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "cancelled", semantic_stage: "CANCELLED" } })).toBe(
++      "cancelled",
++    )
++    expect(presenceFor({ success: true, structured: { verification: { required: true, verified: false } } })).toBe("unconfirmed")
++  })
++
+   it("prioritizes 'error' over a stale executionResult", () => {
+     expect(
+       deriveGravitreHelperPresence({
+diff --git a/apps/web/lib/gravitre-ai-presence.ts b/apps/web/lib/gravitre-ai-presence.ts
+index 32a165298..27a25ebee 100644
+--- a/apps/web/lib/gravitre-ai-presence.ts
++++ b/apps/web/lib/gravitre-ai-presence.ts
+@@ -13,6 +13,7 @@
+  * Deliberately a pure function, independent of React, so it is testable
+  * without jsdom/react-dom.
+  */
++import { deriveAiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
+ import type {
+   GravitreAIApprovalSnapshot,
+   GravitreAIConversationSnapshot,
+@@ -32,6 +33,10 @@ export type GravitreHelperPresence =
+   | "executing"
+   | "needs_approval"
+   | "complete"
++  | "unconfirmed"
++  | "partial"
++  | "not_completed"
++  | "cancelled"
+   | "error"
+ 
+ export interface GravitreHelperPresenceInput {
+@@ -73,7 +78,22 @@ export function deriveGravitreHelperPresence({
+     return "thinking"
+   }
+ 
+-  if (approval?.executionResult) return "complete"
++  if (approval?.executionResult) {
++    // Same reading of Core's lifecycle and proof as the runtime status line: a result object alone
++    // is not a completed action.
++    switch (deriveAiRuntimeState({ status: "ready", executionResult: approval.executionResult })) {
++      case "completed":
++        return "complete"
++      case "partial":
++        return "partial"
++      case "failed":
++        return "not_completed"
++      case "cancelled":
++        return "cancelled"
++      default:
++        return "unconfirmed"
++    }
++  }
+ 
+   return "ready"
+ }
+@@ -85,6 +105,10 @@ export const GRAVITRE_HELPER_PRESENCE_COPY: Record<GravitreHelperPresence, { lab
+   executing: { label: "Running the action", tone: "text-[color:var(--g-signal)]" },
+   needs_approval: { label: "Needs approval", tone: "text-[color:var(--g-approval)]" },
+   complete: { label: "Complete", tone: "text-[color:var(--g-brand)]" },
++  unconfirmed: { label: "Outcome unconfirmed", tone: "text-[color:var(--g-approval)]" },
++  partial: { label: "Partially complete", tone: "text-[color:var(--g-approval)]" },
++  not_completed: { label: "Did not complete", tone: "text-[color:var(--g-danger)]" },
++  cancelled: { label: "Cancelled", tone: "text-[color:var(--g-text-muted)]" },
+   error: { label: "Error", tone: "text-[color:var(--g-danger)]" },
+ }
+ 
+@@ -95,5 +119,9 @@ export const GRAVITRE_HELPER_PRESENCE_DOT: Record<GravitreHelperPresence, string
+   executing: "bg-[color:var(--g-signal)]",
+   needs_approval: "bg-[color:var(--g-approval)]",
+   complete: "bg-[color:var(--g-brand)]",
++  unconfirmed: "bg-[color:var(--g-approval)]",
++  partial: "bg-[color:var(--g-approval)]",
++  not_completed: "bg-[color:var(--g-danger)]",
++  cancelled: "bg-[color:var(--g-text-muted)]",
+   error: "bg-[color:var(--g-danger)]",
+ }
+-- 
+2.43.0
+
