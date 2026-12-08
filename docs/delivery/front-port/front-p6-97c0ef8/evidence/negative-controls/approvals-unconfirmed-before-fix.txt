@@ -1,0 +1,79 @@
+
+Running 4 tests using 1 worker
+
+  ✘  1 [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry (32.3s)
+  ✓  2 [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:58:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed (3.6s)
+  ✘  3 [mobile-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry (32.3s)
+  ✓  4 [mobile-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:58:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed (2.7s)
+
+
+  1) [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry 
+
+    Error: Approve offered again after an unconfirmed submission
+
+    expect(locator).toBeDisabled() failed
+
+    Locator:  locator('[data-review-cta="approve"]:visible').first()
+    Expected: disabled
+    Received: enabled
+    Timeout:  30000ms
+
+    Call log:
+      - Approve offered again after an unconfirmed submission with timeout 30000ms
+      - waiting for locator('[data-review-cta="approve"]:visible').first()
+        63 × locator resolved to <button type="button" class="gv-btn primary" data-review-cta="approve">…</button>
+           - unexpected value "enabled"
+
+
+      39 |
+      40 |     // No Approve is offered again for this request, by button or by shortcut.
+    > 41 |     for (const b of await approveButtons(page).all()) await expect(b, "Approve offered again after an unconfirmed submission").toBeDisabled()
+         |                                                                                                                                ^
+      42 |     await expect(page.getByTestId("approval-mobile-actions")).toHaveCount(0)
+      43 |     const notice = page.getByRole("status").filter({ hasText: "didn't get an answer" })
+      44 |     await expect(notice).toBeVisible()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/approval-unconfirmed.spec.ts:41:128
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/approval-unconfirmed-Appro-1ca93--no-second-Approve-no-retry-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/approval-unconfirmed-Appro-1ca93--no-second-Approve-no-retry-desktop-chromium/error-context.md
+
+  2) [mobile-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry 
+
+    Error: Approve offered again after an unconfirmed submission
+
+    expect(locator).toBeDisabled() failed
+
+    Locator:  locator('[data-review-cta="approve"]:visible').first()
+    Expected: disabled
+    Received: enabled
+    Timeout:  30000ms
+
+    Call log:
+      - Approve offered again after an unconfirmed submission with timeout 30000ms
+      - waiting for locator('[data-review-cta="approve"]:visible').first()
+        63 × locator resolved to <button type="button" class="gv-btn primary" data-review-cta="approve">…</button>
+           - unexpected value "enabled"
+
+
+      39 |
+      40 |     // No Approve is offered again for this request, by button or by shortcut.
+    > 41 |     for (const b of await approveButtons(page).all()) await expect(b, "Approve offered again after an unconfirmed submission").toBeDisabled()
+         |                                                                                                                                ^
+      42 |     await expect(page.getByTestId("approval-mobile-actions")).toHaveCount(0)
+      43 |     const notice = page.getByRole("status").filter({ hasText: "didn't get an answer" })
+      44 |     await expect(notice).toBeVisible()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/approval-unconfirmed.spec.ts:41:128
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/approval-unconfirmed-Appro-1ca93--no-second-Approve-no-retry-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/approval-unconfirmed-Appro-1ca93--no-second-Approve-no-retry-mobile-chromium/error-context.md
+
+  2 failed
+    [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry 
+    [mobile-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry 
+  2 passed (1.2m)

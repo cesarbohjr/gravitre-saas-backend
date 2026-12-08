@@ -1,0 +1,478 @@
+diff --git a/apps/desktop/src/Overlays.tsx b/apps/desktop/src/Overlays.tsx
+index 48e8faf2d..29f18a20a 100644
+--- a/apps/desktop/src/Overlays.tsx
++++ b/apps/desktop/src/Overlays.tsx
+@@ -271,7 +271,7 @@ export function CommandBar() {
+ }
+ 
+ export function QuickAsk() {
+-  const { api, setOverlay, go, agentId, agents, toast } = useStore()
++  const { api, setOverlay, go, agentId, agents, toast, scopeCheck } = useStore()
+   const agent = identityOf(agents, null, agentId || null)
+   const [draft, setDraft] = useState("")
+   const [turns, setTurns] = useState<{ q: string; a: string; sources: ContextSourcesSummary | null }[]>([])
+@@ -303,8 +303,14 @@ export function QuickAsk() {
+     const patch = (p: { a?: string; sources?: ContextSourcesSummary | null }) =>
+       setTurns((prev) => prev.map((x, i) => (i === prev.length - 1 ? { ...x, ...p } : x)))
+     abort.current = new AbortController()
++    // After a switch or sign-out, a message whose conversation was still being started stays unsent.
++    const inScope = scopeCheck()
+     try {
+-      if (!conv.current) conv.current = (await api.createConversation(t)).id
++      if (!conv.current) {
++        const id = (await api.createConversation(t)).id
++        if (!inScope()) return
++        conv.current = id
++      }
+       const res = await api.chat(
+         { history, message, conversationId: conv.current, agentId: agentId || null },
+         { onText: (a) => patch({ a }), onStatus: setStatus },
+@@ -362,8 +368,8 @@ export function QuickAsk() {
+                     <b>{agent.name}</b> <span className="sub">{agent.dept.id !== "general" ? agent.dept.label : ""}</span>
+                   </span>
+                   {busy && i === turns.length - 1 && !x.a ? (
+-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--sig)" }}>
+-                      <span className="typing">
++                    <span role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--sig)" }}>
++                      <span className="typing" aria-hidden="true">
+                         <span />
+                         <span />
+                         <span />
+@@ -392,7 +398,11 @@ export function QuickAsk() {
+               </div>
+             </div>
+           ))}
+-          {error ? <span style={{ fontSize: 13, color: "var(--dgk)" }}>{error}</span> : null}
++          {error ? (
++            <span role="alert" style={{ fontSize: 13, color: "var(--dgk)" }}>
++              {error}
++            </span>
++          ) : null}
+         </div>
+         <div style={{ padding: "8px 10px 10px" }}>
+           <Composer
+diff --git a/apps/desktop/src/__tests__/ask-stops-with-its-workspace.test.tsx b/apps/desktop/src/__tests__/ask-stops-with-its-workspace.test.tsx
+new file mode 100644
+index 000000000..f4cd5b933
+--- /dev/null
++++ b/apps/desktop/src/__tests__/ask-stops-with-its-workspace.test.tsx
+@@ -0,0 +1,193 @@
++// @vitest-environment jsdom
++import { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import type { DesktopSession } from "../lib/session"
++import { StoreProvider, useStore } from "../store"
++import { Ask } from "../views/Ask"
++import { QuickAsk } from "../Overlays"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++/**
++ * Ask and Quick Ask send in two steps: start a conversation, then ask in it. Each request goes out
++ * with the session current when it is sent. A message whose first step comes back after a
++ * workspace switch or sign-out is unsent: it must stay unsent. A message already asked is sent:
++ * it is neither cancelled nor asked again, and its answer never shows in the next workspace.
++ */
++
++const sessionA: DesktopSession = {
++  accessToken: "t",
++  refreshToken: "r",
++  expiresAt: null,
++  orgId: "org_a",
++  environment: "production",
++  apiBase: "https://api.gravitre.app",
++  appBase: "https://gravitre.app",
++}
++
++const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
++
++type Call = { path: string; method: string; org: string | null }
++let calls: Call[]
++let hold: Record<string, (() => void) | undefined>
++let gate: Set<string>
++let failChat: boolean
++
++beforeEach(() => {
++  calls = []
++  hold = {}
++  gate = new Set()
++  failChat = false
++  Element.prototype.scrollTo = () => {}
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(async (url: string, init?: RequestInit) => {
++      const path = new URL(url).pathname
++      const method = (init?.method || "GET").toUpperCase()
++      const org = new Headers(init?.headers).get("x-org-id")
++      calls.push({ path, method, org })
++      const key = `${method} ${path}`
++      if (gate.has(key)) await new Promise<void>((r) => (hold[key] = r))
++      if (key === "POST /api/conversations") return json({ id: `conv_${org}`, title: "Renewal" })
++      if (key === "POST /api/assistant/chat") {
++        if (failChat) return new Response(JSON.stringify({ detail: "Assistant is busy" }), { status: 503, headers: { "content-type": "application/json" } })
++        return json({ reply: `Answer from ${org}` })
++      }
++      if (path === "/api/conversations") return json({ conversations: [] })
++      if (path === "/api/agents") return json({ agents: [] })
++      if (path === "/api/approvals") return json({ approvals: [] })
++      return json({})
++    }),
++  )
++})
++
++afterEach(() => {
++  vi.unstubAllGlobals()
++  localStorage.clear()
++  document.body.innerHTML = ""
++})
++
++let store: ReturnType<typeof useStore> | null = null
++function Shell() {
++  store = useStore()
++  // As in the app: a switch goes home and closes overlays; sign-out removes the signed-in shell.
++  return (
++    <>
++      {store.nav.view === "ask" ? <Ask /> : null}
++      {store.overlay === "quick" ? <QuickAsk /> : null}
++    </>
++  )
++}
++
++async function mount(surface: "ask" | "quick") {
++  const host = document.createElement("div")
++  document.body.appendChild(host)
++  const root: Root = createRoot(host)
++  let session: DesktopSession | null = sessionA
++  const render = () =>
++    root.render(
++      session ? (
++        <StoreProvider
++          session={session}
++          onSession={(next) => {
++            session = next
++            render()
++          }}
++        >
++          <Shell />
++        </StoreProvider>
++      ) : null,
++    )
++  await act(async () => render())
++  await act(async () => (surface === "ask" ? store!.go("ask") : store!.setOverlay("quick")))
++  return { host, root }
++}
++
++async function typeAndSend(host: HTMLElement, text: string) {
++  const ta = host.querySelector<HTMLTextAreaElement>("textarea")!
++  await act(async () => {
++    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
++    setter.call(ta, text)
++    ta.dispatchEvent(new Event("input", { bubbles: true }))
++  })
++  await act(async () => void ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })))
++}
++
++const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 30))))
++const chats = () => calls.filter((c) => c.method === "POST" && c.path === "/api/assistant/chat")
++
++for (const surface of ["ask", "quick"] as const) {
++  const name = surface === "ask" ? "Ask" : "Quick Ask"
++  describe(`${name} stops with the workspace it started in`, () => {
++    it("control: a message in one workspace starts a conversation and is asked once", async () => {
++      const { host, root } = await mount(surface)
++      await typeAndSend(host, "Move the renewal to Friday")
++      await vi.waitFor(() => expect(host.textContent).toContain("Answer from org_a"))
++      expect(chats().map((c) => c.org)).toEqual(["org_a"])
++      await act(async () => root.unmount())
++    })
++
++    it("unsent: the conversation comes back after a switch, so the message is not asked in B", async () => {
++      gate.add("POST /api/conversations")
++      const { host, root } = await mount(surface)
++      await typeAndSend(host, "Move the renewal to Friday")
++      await vi.waitFor(() => expect(hold["POST /api/conversations"]).toBeTypeOf("function"))
++      await act(async () => store!.switchWorkspace("org_b"))
++      await act(async () => hold["POST /api/conversations"]!())
++      await settle()
++      expect(chats()).toEqual([])
++      await act(async () => root.unmount())
++    })
++
++    it("unsent: the conversation comes back after sign-out, so nothing is asked", async () => {
++      gate.add("POST /api/conversations")
++      const { host, root } = await mount(surface)
++      await typeAndSend(host, "Move the renewal to Friday")
++      await vi.waitFor(() => expect(hold["POST /api/conversations"]).toBeTypeOf("function"))
++      await act(async () => store!.signOut())
++      await act(async () => hold["POST /api/conversations"]!())
++      await settle()
++      expect(chats()).toEqual([])
++      await act(async () => root.unmount())
++    })
++
++    it("sent: a question asked in A before the switch is asked once, not again, and its answer stays out of B", async () => {
++      gate.add("POST /api/assistant/chat")
++      const { host, root } = await mount(surface)
++      await typeAndSend(host, "Move the renewal to Friday")
++      await vi.waitFor(() => expect(hold["POST /api/assistant/chat"]).toBeTypeOf("function"))
++      await act(async () => store!.switchWorkspace("org_b"))
++      await act(async () => hold["POST /api/assistant/chat"]!())
++      await settle()
++      expect(chats().map((c) => c.org)).toEqual(["org_a"])
++      expect(host.textContent).not.toContain("Answer from org_a")
++      await act(async () => root.unmount())
++    })
++
++    it("a failed answer is announced, and is not asked again", async () => {
++      failChat = true
++      const { host, root } = await mount(surface)
++      await typeAndSend(host, "Move the renewal to Friday")
++      await vi.waitFor(() => expect(host.querySelector("[role='alert']")?.textContent).toContain("Assistant is busy"))
++      await settle()
++      expect(chats()).toHaveLength(1)
++      await act(async () => root.unmount())
++    })
++  })
++}
++
++describe("Quick Ask status is announced", () => {
++  it("the waiting line sits in a polite status region, and focus starts in the composer", async () => {
++    gate.add("POST /api/assistant/chat")
++    const { host, root } = await mount("quick")
++    expect(document.activeElement).toBe(host.querySelector("textarea#qa"))
++    await typeAndSend(host, "Move the renewal to Friday")
++    await vi.waitFor(() => expect(hold["POST /api/assistant/chat"]).toBeTypeOf("function"))
++    const status = host.querySelector("[role='status']")
++    expect(status?.getAttribute("aria-live")).toBe("polite")
++    expect(status?.textContent).toMatch(/\S/)
++    await act(async () => hold["POST /api/assistant/chat"]!())
++    await act(async () => root.unmount())
++  })
++})
+diff --git a/apps/desktop/src/views/Ask.tsx b/apps/desktop/src/views/Ask.tsx
+index 5b80b438b..2faf3539e 100644
+--- a/apps/desktop/src/views/Ask.tsx
++++ b/apps/desktop/src/views/Ask.tsx
+@@ -43,7 +43,7 @@ function startedLine(c: Conversation | undefined): string {
+ }
+ 
+ export function Ask() {
+-  const { api, nav, go, agents, agentId: chosenAgentId, toast, web, refresh, approvals } = useStore()
++  const { api, nav, go, agents, agentId: chosenAgentId, toast, web, refresh, approvals, scopeCheck } = useStore()
+   const agent = useAgentName()
+   const agentId = identityOf(agents, agent, chosenAgentId || null)
+   const [convs, setConvs] = useState<Conversation[]>([])
+@@ -143,9 +143,13 @@ export function Ask() {
+       const patch = (p: Partial<Msg>) => setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, ...p } : m)))
+       const ctl = new AbortController()
+       abort.current = ctl
++      // Requests go out with the session current when sent: after a switch, a message whose
++      // conversation was still being started stays unsent rather than being asked in the next workspace.
++      const inScope = scopeCheck()
+       try {
+         if (!id) {
+           const conv = await api.createConversation(t)
++          if (!inScope()) return
+           id = conv.id
+           setConvId(conv.id)
+           setConvs((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)])
+@@ -172,7 +176,7 @@ export function Ask() {
+         setBusy(false)
+       }
+     },
+-    [api, attachments, busy, convId, loadConvs, msgs, chosenAgentId, refresh],
++    [api, attachments, busy, convId, loadConvs, msgs, chosenAgentId, refresh, scopeCheck],
+   )
+ 
+   // Asked from Home, the command bar or Quick Ask: start a new conversation with it.
+diff --git a/apps/web/app/(app)/approvals/page.tsx b/apps/web/app/(app)/approvals/page.tsx
+index 790220191..d1932c1ef 100644
+--- a/apps/web/app/(app)/approvals/page.tsx
++++ b/apps/web/app/(app)/approvals/page.tsx
+@@ -15,6 +15,7 @@ import { useApprovalWorkspace, useApprovalWorkspaceQueue, type ApprovalWorkspace
+ import { useOrgAdmin } from "@/lib/use-org-admin"
+ import { useMyCapability } from "@/lib/use-my-capability"
+ import { approvalsApi } from "@/lib/api"
++import { classifyWriteFailure } from "@/lib/write-outcome"
+ import { resolveProvider } from "@/lib/provider-registry"
+ import { cn } from "@/lib/utils"
+ import { Textarea } from "@/components/ui/textarea"
+@@ -127,6 +128,14 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+   const [risk, setRisk] = useState<RiskLevel | "all">("all")
+   const [selectedId, setSelectedId] = useState<string | null>(null)
+   const [busyId, setBusyId] = useState<string | null>(null)
++  // Decisions sent without an answer from Core: they may or may not have gone through, so they
++  // are not offered again until the person reloads and sees what Core recorded. Never retried.
++  const [unconfirmedIds, setUnconfirmedIds] = useState<ReadonlySet<string>>(() => new Set())
++  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
++    if (classifyWriteFailure(err).kind !== "uncertain") return false
++    setUnconfirmedIds((prev) => new Set(prev).add(a.id))
++    return true
++  }
+   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
+   const [rejectReason, setRejectReason] = useState("")
+   const [editTarget, setEditTarget] = useState<Approval | null>(null)
+@@ -246,7 +255,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+   }
+ 
+   const canDecide = (a: Approval) =>
+-    adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId)
++    !unconfirmedIds.has(a.id) &&
++    (adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId))
+ 
+   const nextAfter = (id: string) => {
+     const idx = visible.findIndex((a) => a.id === id)
+@@ -273,6 +283,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+       })
+     } catch (err) {
+       if (!isCurrent()) return
++      if (holdUnconfirmed(a, err)) return
+       const message = err instanceof Error ? err.message : "Could not approve"
+       if (ALREADY_DECIDED.test(message)) {
+         await refresh()
+@@ -373,6 +384,10 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
+     } catch (err) {
+       if (!isCurrent()) return
++      if (holdUnconfirmed(a, err)) {
++        setRejectTarget(null)
++        return
++      }
+       const message = err instanceof Error ? err.message : "Could not reject"
+       if (ALREADY_DECIDED.test(message)) {
+         await refresh()
+@@ -626,6 +641,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+               now={now}
+               busy={busyId === selected.id}
+               canDecide={canDecide(selected)}
++              unconfirmed={unconfirmedIds.has(selected.id)}
+               onApprove={() => void approve(selected)}
+               onReject={() => openReject(selected)}
+               onEditApprove={() => setEditTarget(selected)}
+@@ -792,6 +808,7 @@ function DetailPane({
+   now,
+   busy,
+   canDecide,
++  unconfirmed,
+   onApprove,
+   onReject,
+   onEditApprove,
+@@ -806,6 +823,7 @@ function DetailPane({
+   now: number
+   busy: boolean
+   canDecide: boolean
++  unconfirmed: boolean
+   onApprove: () => void
+   onReject: () => void
+   onEditApprove: () => void
+@@ -817,6 +835,11 @@ function DetailPane({
+   onHistory: () => void
+ }) {
+   const snoozedNow = isSnoozed(a, now)
++  const unconfirmedRef = useRef<HTMLParagraphElement | null>(null)
++  // The control that was pressed is now disabled or gone: move focus to the notice that explains why.
++  useEffect(() => {
++    if (unconfirmed) unconfirmedRef.current?.focus()
++  }, [unconfirmed])
+   const handedToMe = Boolean(meId && a.delegatedToId === meId)
+   const pending = a.status === "pending"
+   const pastSla = isPastSla(a, now)
+@@ -897,6 +920,13 @@ function DetailPane({
+         />
+       </div>
+ 
++      {unconfirmed ? (
++        <p ref={unconfirmedRef} tabIndex={-1} role="status" className="ov-alert">
++          <AlertTriangle size={16} aria-hidden />
++          Gravitre didn&apos;t get an answer about your decision, so it may or may not have gone through. Reload to see
++          what was recorded before deciding again.
++        </p>
++      ) : null}
+       <div className="dq-actions">
+         {pending ? (
+           <>
+@@ -968,7 +998,7 @@ function DetailPane({
+         {pending ? (
+           <p className="dq-lock">
+             <Lock size={14} aria-hidden />
+-            {canDecide ? lockNote(a) : "Only workspace admins can decide this request."}
++            {canDecide || unconfirmed ? lockNote(a) : "Only workspace admins can decide this request."}
+             {a.editableParameters == null && a.editBlockedReason && canDecide ? ` ${a.editBlockedReason}` : ""}
+           </p>
+         ) : null}
+diff --git a/e2e/front-journey/approval-unconfirmed.spec.ts b/e2e/front-journey/approval-unconfirmed.spec.ts
+new file mode 100644
+index 000000000..90d4d1944
+--- /dev/null
++++ b/e2e/front-journey/approval-unconfirmed.spec.ts
+@@ -0,0 +1,69 @@
++import { expect, test, type Page } from "@playwright/test"
++import { calls, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
++
++/**
++ * M1 approval rule on the web Approvals page, ISOLATED LOCAL FIXTURES (no Core):
++ * an Approve that gets no answer from Core (timeout, lost connection, 5xx) may or may not have
++ * run. The page says so where the person is, keeps focus there, and offers no second Approve
++ * (button, mobile dock or the A shortcut). It never retries by itself. A refusal Core did answer
++ * stays a refusal. Runs on the desktop and phone projects.
++ */
++const ID = "apr_01hq9d4k2m"
++const APPROVE = `POST /api/approvals/${ID}/approve`
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
++
++async function open(page: Page, overrides: Overrides) {
++  const errors: string[] = []
++  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
++  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
++  await installOverrides(page, overrides)
++  await page.goto(`/e2e/shots/approvals?id=${ID}`)
++  await expect(page.getByRole("heading", { level: 2, name: "Create HubSpot contact for Priya Raman" })).toBeVisible()
++  return errors
++}
++
++/** The Approve control the person can reach at this size: the detail pane, or the phone's action dock. */
++const approveButtons = (page: Page) => page.locator('[data-review-cta="approve"]:visible')
++
++test.describe("Approvals: an unconfirmed Approve", () => {
++  test("no answer from Core: announced in place, focus kept, no second Approve, no retry", async ({ page }, info) => {
++    const errors = await open(page, { ...persona.smbOwner, [APPROVE]: { status: 504, body: { detail: "Upstream timed out" } } })
++    const approve = approveButtons(page).last()
++    await approve.focus()
++    await page.keyboard.press("Enter")
++    await expect.poll(() => calls(page, APPROVE)).toBe(1)
++    await expect(page.getByText("Working...")).toHaveCount(0)
++
++    // No Approve is offered again for this request, by button or by shortcut.
++    for (const b of await approveButtons(page).all()) await expect(b, "Approve offered again after an unconfirmed submission").toBeDisabled()
++    await expect(page.getByTestId("approval-mobile-actions")).toHaveCount(0)
++    const notice = page.getByRole("status").filter({ hasText: "didn't get an answer" })
++    await expect(notice).toBeVisible()
++    await expect(notice).toContainText("may or may not have gone through")
++    await expect(notice).toBeFocused()
++    // The person's role did not change: the page must not say they lack it.
++    await expect(page.getByText("Only workspace admins can decide this request.")).toHaveCount(0)
++    await page.keyboard.press("a")
++    await page.waitForTimeout(400)
++    expect(await calls(page, APPROVE)).toBe(1)
++    // The request is still listed as waiting: nothing claims it ran or failed.
++    await expect(page.locator(".dq-card .gv-pill", { hasText: "Waiting on you" })).toBeVisible()
++    const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++    expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-approval-unconfirmed.png` })
++    expect(errors).toEqual([])
++  })
++
++  test("control: a refusal Core answered stays a refusal and is not called unconfirmed", async ({ page }) => {
++    const errors = await open(page, { ...persona.smbOwner, [APPROVE]: { status: 403, body: { detail: "You can't approve this request" } } })
++    await approveButtons(page).last().click()
++    await expect(page.getByText("You can't approve this request")).toBeVisible()
++    await expect(page.getByRole("status").filter({ hasText: "didn't get an answer" })).toHaveCount(0)
++    await page.waitForTimeout(400)
++    expect(await calls(page, APPROVE)).toBe(1)
++    expect(errors).toEqual([])
++  })
++})

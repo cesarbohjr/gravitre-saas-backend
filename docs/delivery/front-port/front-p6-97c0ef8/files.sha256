@@ -1,0 +1,6 @@
+# pre-image-sha256 post-image-sha256 path  (- = absent)
+1dbbd74a57f5119fd5fddefbfc69d3a18372d6608a4f4b4e0ca634ec8f3b9e45 adf354c1090bc5a96c36aa3f25d48b1e30f48a2163f39b74502b88df713c0776 apps/desktop/src/Overlays.tsx
+- 3b4508c3642c27a6cad5c7f15eca6e5a2789358cf588683c3b8a213393cfbd9f apps/desktop/src/__tests__/ask-stops-with-its-workspace.test.tsx
+f9dbff641ba5e6c64edc09bd9319b676f9c2be61c51da57b52e642ca9ddaa86b 89e826fc47f4c2a88326659c99e506ac8d1330d433b7ea6c985feb852ab881e2 apps/desktop/src/views/Ask.tsx
+c6ca22a72278e6c4487e172379d431f6485c19d2af005d4a338d3e79c96f056c 302ab59c311ff43ad2cffdf1cf4a6d87318186afe85dddeb258da97b1c7555a2 apps/web/app/(app)/approvals/page.tsx
+- 09fd18eb24b4b8ceafad94cee98fc9d20043bb62a44f97c776156e4fe1ed2af3 e2e/front-journey/approval-unconfirmed.spec.ts
