@@ -1,0 +1,237 @@
+From 42eff6a7d9f34346d39d6ca5ab3be08de14f7954 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 05:20:27 +0000
+Subject: [PATCH 2/7] Front: drop a late plan-required 402 from another
+ workspace
+
+apiFetch and fetcher acted on a 402 plan_required whenever it arrived.
+After a switch (same tab, another tab, or environment) the old
+workspace's answer was stored under the new selection and opened the
+upgrade modal there. Each response now records the org and environment
+it was sent for, and the answer is neither stored nor shown unless that
+is still the selected workspace. The caller still receives the error.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../lib/billing-late-402-scope.test.ts        | 121 ++++++++++++++++++
+ apps/web/lib/billing-plan-required.ts         |  21 ++-
+ apps/web/lib/fetcher.ts                       |  12 +-
+ 3 files changed, 150 insertions(+), 4 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/billing-late-402-scope.test.ts
+
+diff --git a/apps/web/__tests__/lib/billing-late-402-scope.test.ts b/apps/web/__tests__/lib/billing-late-402-scope.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..022a88261d5edd0f4d56f8024dbbef3e7022c2e7
+--- /dev/null
++++ b/apps/web/__tests__/lib/billing-late-402-scope.test.ts
+@@ -0,0 +1,121 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++vi.mock("@/lib/auth-context", () => ({ getAccessToken: vi.fn(async () => "token") }))
++vi.mock("@/lib/supabaseClient", () => ({ supabaseClient: { auth: { signOut: vi.fn() } } }))
++
++import { fetcher, PlanRequiredApiError } from "@/lib/fetcher"
++import { PLAN_REQUIRED_EVENT, persistPlanRequired, readStoredPlanRequired } from "@/lib/billing-plan-required"
++import { invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
++import { ENVIRONMENT_STORAGE_KEY, invalidateEnvironmentCache } from "@/lib/environment-context"
++
++/**
++ * Core answers billing per org and environment. A 402 plan_required that arrives after the
++ * workspace changed belongs to the old workspace: it must not block, upsell or be stored for
++ * the new one. Local fixture only; no route or field beyond the existing 402 contract.
++ */
++const expired = {
++  error: "plan_required",
++  subscription_status: "trial_expired",
++  message: "Your 7-day trial has ended.",
++  upgrade_url: "/settings/billing",
++}
++
++function select(orgId: string, environment = "production") {
++  window.localStorage.setItem(ORG_STORAGE_KEY, JSON.stringify({ id: orgId, name: orgId }))
++  window.localStorage.setItem(ENVIRONMENT_STORAGE_KEY, environment)
++  invalidateOrgCache()
++  invalidateEnvironmentCache()
++}
++
++/** Another tab changed the selection: only localStorage and a storage event reach this tab. */
++function selectFromOtherTab(key: string, value: string) {
++  const oldValue = window.localStorage.getItem(key)
++  window.localStorage.setItem(key, value)
++  invalidateOrgCache()
++  invalidateEnvironmentCache()
++  window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue: value }))
++}
++
++let release: (() => void) | null = null
++let sentHeaders: Headers | null = null
++const events: unknown[] = []
++const onPlanRequired = (event: Event) => events.push((event as CustomEvent).detail)
++
++beforeEach(() => {
++  window.localStorage.clear()
++  window.sessionStorage.clear()
++  events.length = 0
++  sentHeaders = null
++  window.addEventListener(PLAN_REQUIRED_EVENT, onPlanRequired)
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((_url: string, init: RequestInit) => {
++      sentHeaders = new Headers(init.headers)
++      return new Promise<Response>((resolve) => {
++        release = () =>
++          resolve(new Response(JSON.stringify(expired), { status: 402, headers: { "content-type": "application/json" } }))
++      })
++    }),
++  )
++})
++afterEach(() => {
++  window.removeEventListener(PLAN_REQUIRED_EVENT, onPlanRequired)
++  vi.unstubAllGlobals()
++  release = null
++})
++
++async function lateAnswer(switchWorkspace: () => void) {
++  const pending = fetcher("/api/billing/status").catch((error) => error)
++  await vi.waitFor(() => expect(sentHeaders).not.toBeNull())
++  switchWorkspace()
++  release!()
++  return pending
++}
++
++describe("late 402 plan_required across workspace switches", () => {
++  it("applies to the workspace it was sent for when nothing changed", async () => {
++    select("org-a")
++    const error = await lateAnswer(() => {})
++    expect(sentHeaders!.get("x-org-id")).toBe("org-a")
++    expect(error).toBeInstanceOf(PlanRequiredApiError)
++    expect(events.length).toBeGreaterThan(0)
++    expect(readStoredPlanRequired()).toEqual(expired)
++  })
++
++  it("is dropped after a switch in this tab", async () => {
++    select("org-a")
++    const error = await lateAnswer(() => select("org-b"))
++    expect(error).toBeInstanceOf(PlanRequiredApiError)
++    expect(events).toEqual([])
++    expect(readStoredPlanRequired()).toBeNull()
++    expect(window.sessionStorage.length).toBe(0)
++  })
++
++  it("is dropped after a switch made in another tab", async () => {
++    select("org-a")
++    await lateAnswer(() => selectFromOtherTab(ORG_STORAGE_KEY, JSON.stringify({ id: "org-b", name: "org-b" })))
++    expect(events).toEqual([])
++    expect(readStoredPlanRequired()).toBeNull()
++  })
++
++  it("is dropped after an environment switch in the same org", async () => {
++    select("org-a", "production")
++    const error = await lateAnswer(() => select("org-a", "staging"))
++    expect(sentHeaders!.get("x-environment")).toBe("production")
++    expect(error).toBeInstanceOf(PlanRequiredApiError)
++    expect(events).toEqual([])
++    expect(readStoredPlanRequired()).toBeNull()
++  })
++
++  it("does not overwrite the new workspace's own stored answer", async () => {
++    select("org-a")
++    const ownAnswer = { ...expired, subscription_status: "past_due", message: "org-b is past due" }
++    await lateAnswer(() => {
++      select("org-b")
++      persistPlanRequired(ownAnswer)
++    })
++    expect(readStoredPlanRequired()).toEqual(ownAnswer)
++    expect(events).toEqual([])
++  })
++})
+diff --git a/apps/web/lib/billing-plan-required.ts b/apps/web/lib/billing-plan-required.ts
+index 8818ad91bb6d058430f16fdac549c0e549759a6b..1f2b4d054a2b1d4819166cc259450f75219d50e8 100644
+--- a/apps/web/lib/billing-plan-required.ts
++++ b/apps/web/lib/billing-plan-required.ts
+@@ -12,6 +12,23 @@ export type PlanRequiredDetail = {
+ 
+ const STORAGE_KEY = "gravitre-plan-required"
+ 
++/** The org and environment a request was sent for (its `x-org-id` and `x-environment`). */
++export type PlanRequiredOrigin = { orgId: string | null; environment: string | null }
++
++/**
++ * Whether an answer about `origin` still describes the selected workspace. A 402 that
++ * arrives after a switch (in this tab or another) is about the old workspace only.
++ */
++export function isCurrentPlanOrigin(origin: PlanRequiredOrigin): boolean {
++  try {
++    const orgId = getSelectedOrgFromStorage()?.id ?? null
++    if (origin.orgId !== orgId) return false
++    return origin.environment === null || origin.environment === getSelectedEnvironmentFromStorage()
++  } catch {
++    return false
++  }
++}
++
+ /** Core answers billing per org and environment: a plan-required answer belongs to the workspace it came from. */
+ function currentWorkspace(): string | null {
+   try {
+@@ -31,9 +48,11 @@ export function persistPlanRequired(detail: PlanRequiredDetail) {
+ 
+ export function emitPlanRequired(
+   detail: PlanRequiredDetail,
+-  options?: { dispatchEvent?: boolean },
++  options?: { dispatchEvent?: boolean; origin?: PlanRequiredOrigin },
+ ) {
+   if (typeof window === "undefined") return
++  // Neither stored nor shown: it would block or upsell the workspace now selected.
++  if (options?.origin && !isCurrentPlanOrigin(options.origin)) return
+   persistPlanRequired(detail)
+   if (options?.dispatchEvent !== false) {
+     window.dispatchEvent(new CustomEvent(PLAN_REQUIRED_EVENT, { detail }))
+diff --git a/apps/web/lib/fetcher.ts b/apps/web/lib/fetcher.ts
+index 00f943677070e81ce883290145f737b279ff1917..36bb7e2b6eabec6e2bc1bb80ab930514c9695497 100644
+--- a/apps/web/lib/fetcher.ts
++++ b/apps/web/lib/fetcher.ts
+@@ -6,7 +6,10 @@ import { getEnvironmentHeader } from "@/lib/environment-context"
+ import { getDepartmentHeader } from "@/lib/department-context"
+ import { getAccessToken } from "@/lib/auth-context"
+ import { clearAuthTransition } from "@/lib/auth-transition"
+-import { emitPlanRequired, type PlanRequiredDetail } from "@/lib/billing-plan-required"
++import { emitPlanRequired, type PlanRequiredDetail, type PlanRequiredOrigin } from "@/lib/billing-plan-required"
++
++/** The workspace each response's request was sent for, so a late answer is never applied to another. */
++const responseOrigins = new WeakMap<Response, PlanRequiredOrigin>()
+ import { supabaseClient } from "@/lib/supabaseClient"
+ 
+ /** Default ceiling for browser API calls — prevents infinite spinners on hung backends. */
+@@ -158,6 +161,9 @@ export async function apiFetch(
+   // The request reached the server, so its effect is unknown here: never report it as not sent.
+   if (typeof window !== "undefined") requireCurrentScope(true)
+ 
++  const origin: PlanRequiredOrigin = { orgId: headers.get("x-org-id"), environment: headers.get("x-environment") }
++  responseOrigins.set(response, origin)
++
+   if (response.ok && typeof window !== "undefined") {
+     window.sessionStorage.removeItem("gravitre_auth_login_redirect")
+   }
+@@ -169,7 +175,7 @@ export async function apiFetch(
+     try {
+       const payload = (await response.clone().json()) as PlanRequiredDetail
+       if (payload?.error === "plan_required") {
+-        emitPlanRequired(payload)
++        emitPlanRequired(payload, { origin })
+       }
+     } catch {
+       // ignore parse errors
+@@ -326,7 +332,7 @@ export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
+         (payload as PlanRequiredDetail).error === "plan_required"
+       ) {
+         const planDetail = payload as PlanRequiredDetail
+-        emitPlanRequired(planDetail)
++        emitPlanRequired(planDetail, { origin: responseOrigins.get(response) })
+         throw new PlanRequiredApiError(planDetail)
+       }
+     } catch (parseError) {
+-- 
+2.43.0
+

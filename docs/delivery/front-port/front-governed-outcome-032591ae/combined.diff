@@ -1,0 +1,1722 @@
+diff --git a/apps/desktop/src/__tests__/store-sign-out.test.tsx b/apps/desktop/src/__tests__/store-sign-out.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ab086d95ccbee17837294b2526b6962069dd839
+--- /dev/null
++++ b/apps/desktop/src/__tests__/store-sign-out.test.tsx
+@@ -0,0 +1,90 @@
++// @vitest-environment jsdom
++import { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import type { DesktopSession } from "../lib/session"
++import { StoreProvider, useStore } from "../store"
++import { APPROVAL_UNDO_MS } from "../lib/approval-window"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++/** Sign-out ends everything the session started: no queued approval is sent, no late answer lands. */
++const session: DesktopSession = {
++  accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org_a", environment: "production",
++  apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
++}
++const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
++const row = (id: string) => ({ id, title: "Send invoice", status: "pending", type: "workflow", created_at: new Date().toISOString() })
++
++let latest: ReturnType<typeof useStore> | null = null
++function Probe() {
++  latest = useStore()
++  return null
++}
++
++let root: Root
++let approveCalls = 0
++let slowPoll: (() => void) | null = null
++let polls = 0
++const sessions: Array<DesktopSession | null> = []
++
++beforeEach(() => {
++  approveCalls = 0
++  polls = 0
++  slowPoll = null
++  sessions.length = 0
++  localStorage.setItem("gravitre.desktop.session", JSON.stringify(session))
++  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
++    if (url.includes("/approve")) {
++      approveCalls++
++      return json({ status: "approved" })
++    }
++    if (url.endsWith("/api/approvals")) {
++      polls++
++      if (polls === 1) return json({ approvals: [row("apr_1")] })
++      await new Promise<void>((resolve) => (slowPoll = resolve))
++      return json({ approvals: [row("apr_1"), row("apr_2")] })
++    }
++    return json({})
++  }))
++})
++
++afterEach(async () => {
++  await act(async () => root.unmount())
++  vi.unstubAllGlobals()
++  vi.useRealTimers()
++  localStorage.clear()
++  latest = null
++})
++
++describe("desktop sign-out", () => {
++  it("never sends an approval still in its undo window, clears the stored session, and ignores late answers", async () => {
++    root = createRoot(document.createElement("div"))
++    await act(async () =>
++      root.render(<StoreProvider session={session} onSession={(next) => sessions.push(next)}><Probe /></StoreProvider>))
++    await vi.waitFor(() => expect(latest!.approvals.data.map((a) => a.id)).toEqual(["apr_1"]))
++
++    vi.useFakeTimers({ shouldAdvanceTime: true })
++    await act(async () => latest!.approveWithUndo(latest!.approvals.data[0]))
++    // A background poll is in flight when the person signs out.
++    const pollDone = act(async () => { void latest!.refresh("approvals") })
++    await pollDone
++    await act(async () => latest!.signOut())
++    expect(sessions).toEqual([null])
++    expect(localStorage.getItem("gravitre.desktop.session")).toBeNull()
++
++    await act(async () => { await vi.advanceTimersByTimeAsync(APPROVAL_UNDO_MS + 50) })
++    expect(approveCalls).toBe(0)
++
++    expect(slowPoll, "the late poll was really in flight").toBeTypeOf("function")
++    const before = latest!.approvals.data.map((a) => a.id)
++    await act(async () => {
++      slowPoll?.()
++      await vi.advanceTimersByTimeAsync(20)
++    })
++    expect(latest!.approvals.data.map((a) => a.id)).toEqual(before)
++    expect(latest!.notices).toEqual([])
++    // Nothing tried again after sign-out.
++    expect(approveCalls).toBe(0)
++  })
++})
+diff --git a/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx b/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fa31ee367740fd0c46e2641999ec7ac5abd0666
+--- /dev/null
++++ b/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
+@@ -0,0 +1,128 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { SWRConfig } from "swr"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++const mocks = vi.hoisted(() => ({
++  getIntegrationSuggestions: vi.fn(),
++  dismissIntegrationSuggestion: vi.fn(),
++  toastError: vi.fn(),
++  revalidateOrgRole: vi.fn(async () => undefined),
++}))
++
++vi.mock("framer-motion", () => ({
++  motion: { div: ({ children, className }: { children: React.ReactNode; className?: string }) => <div className={className}>{children}</div> },
++}))
++vi.mock("@/lib/use-org-admin", () => ({ revalidateOrgRole: mocks.revalidateOrgRole }))
++vi.mock("@/lib/api", () => ({
++  ApiRequestError: class ApiRequestError extends Error {
++    constructor(message: string, public status: number, public payload: unknown) {
++      super(message)
++    }
++  },
++  enterpriseApi: {
++    getIntegrationSuggestions: mocks.getIntegrationSuggestions,
++    dismissIntegrationSuggestion: mocks.dismissIntegrationSuggestion,
++  },
++}))
++vi.mock("@/components/agents/overlays/toast", () => ({
++  toast: { error: mocks.toastError, success: vi.fn(), message: vi.fn() },
++}))
++
++import { ConnectorRecommendations } from "@/components/connectors/connector-recommendations"
++import { ApiRequestError } from "@/lib/api"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const suggestion = {
++  id: "sug-1",
++  suggestionType: "connect_connector",
++  connectorType: "slack",
++  title: "Connect Slack",
++  message: "Your team mentions Slack often.",
++  confidence: 0.8,
++  priority: 1,
++}
++
++let root: Root | null = null
++let host: HTMLDivElement | null = null
++
++async function flush() {
++  for (let i = 0; i < 5; i++) {
++    await act(async () => {
++      await new Promise((r) => setTimeout(r, 0))
++    })
++  }
++}
++
++async function mount(canDismiss?: boolean) {
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++  await act(async () => {
++    root!.render(
++      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
++        <ConnectorRecommendations canDismiss={canDismiss} />
++      </SWRConfig>,
++    )
++  })
++  await flush()
++  return host
++}
++
++const dismissButton = () => host?.querySelector('button[aria-label="Dismiss Connect Slack"]') as HTMLButtonElement | null
++
++describe("ConnectorRecommendations dismiss (admin only in Core)", () => {
++  beforeEach(() => {
++    vi.clearAllMocks()
++    mocks.getIntegrationSuggestions.mockResolvedValue({ suggestions: [suggestion] })
++  })
++  afterEach(() => {
++    act(() => root?.unmount())
++    host?.remove()
++    root = null
++    host = null
++  })
++
++  it("does not offer dismiss to members", async () => {
++    const el = await mount()
++    expect(el.textContent).toContain("Connect Slack")
++    expect(dismissButton()).toBeNull()
++    expect(mocks.dismissIntegrationSuggestion).not.toHaveBeenCalled()
++  })
++
++  it("lets admins dismiss", async () => {
++    mocks.dismissIntegrationSuggestion.mockResolvedValue({ suggestion: { ...suggestion, status: "dismissed" } })
++    const el = await mount(true)
++    await act(async () => dismissButton()!.click())
++    await flush()
++    expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledWith("sug-1")
++    expect(el.textContent).not.toContain("Connect Slack")
++    expect(mocks.toastError).not.toHaveBeenCalled()
++  })
++
++  it("says so and restores the card when the dismiss fails", async () => {
++    mocks.dismissIntegrationSuggestion.mockRejectedValue(new ApiRequestError("Server error", 500, {}))
++    const el = await mount(true)
++    await act(async () => dismissButton()!.click())
++    await flush()
++    expect(mocks.toastError).toHaveBeenCalledWith("Could not dismiss the recommendation")
++    expect(el.textContent).toContain("Connect Slack")
++    expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledTimes(1)
++    expect(mocks.revalidateOrgRole).not.toHaveBeenCalled()
++  })
++
++  it("names a lost admin role when Core refuses with 403, re-reads the role and does not retry", async () => {
++    mocks.dismissIntegrationSuggestion.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
++    const el = await mount(true)
++    await act(async () => dismissButton()!.click())
++    await flush()
++    expect(mocks.toastError).toHaveBeenCalledWith(
++      "Only workspace admins can dismiss recommendations. Your access may have changed.",
++    )
++    expect(mocks.revalidateOrgRole).toHaveBeenCalledTimes(1)
++    expect(el.textContent).toContain("Connect Slack")
++    expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledTimes(1)
++  })
++})
+diff --git a/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts b/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e0afc19713f6fdcb3eabe7bddcfe90fa32e5d8c
+--- /dev/null
++++ b/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts
+@@ -0,0 +1,104 @@
++import { describe, expect, it } from "vitest"
++import type { ObjectiveLinkedRun, ObjectiveProgress } from "@/lib/api"
++import { attributedValue, buildLedger, countBy, ledgerNotes, nextAction, RUN_LABEL } from "@/lib/goals/outcome-ledger"
++
++/**
++ * LOCAL FIXTURE, not Codex's joined proof. Shapes copy what Core writes today
++ * (032591ae: backend/app/services/objective_execution_scope.py and routers/workflows.py):
++ * - a rejected decision cancels the run: status "cancelled", approval_status "rejected";
++ * - CR-3 lists approvals only as approved | rejected | pending, at most 50 per run;
++ * - verifiedOutcomes is null when no durable proof could be read;
++ * - attributedToObjective holds only core_measurement_attested deltas.
++ * No route, field, receipt or successful result is invented here.
++ */
++const run = (id: string, over: Partial<ObjectiveLinkedRun> = {}): ObjectiveLinkedRun => ({
++  runId: id,
++  playRunId: `play_${id}`,
++  status: "completed",
++  approvalStatus: "not_required",
++  approvals: [],
++  approvalsTruncated: false,
++  verifiedOutcomes: [],
++  ...over,
++})
++const available = (runs: ObjectiveLinkedRun[], truncated = false) => ({ status: "available" as const, runs, truncated })
++const progress = (over: Partial<ObjectiveProgress>): ObjectiveProgress =>
++  ({
++    target: 95,
++    current: 90,
++    remaining: 5,
++    plan: [],
++    actionsAwaitingVerification: 0,
++    attributedToObjective: {},
++    attributionStatus: "unavailable",
++    linkedRecords: available([]),
++    ...over,
++  }) as ObjectiveProgress
++
++describe("Goal → Play → approval → run ledger on Core's real shapes", () => {
++  it("shows a rejected decision as declined, not cancelled", () => {
++    const [row] = buildLedger(
++      available([run("r1", { status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "ap1", status: "rejected" }] })]),
++    )
++    expect(row.kind).toBe("declined")
++    expect(RUN_LABEL[row.kind]).toBe("Declined")
++  })
++
++  it("uses the run's own approval status when the rejected decision is beyond the listed 50", () => {
++    const [row] = buildLedger(
++      available([run("r2", { status: "cancelled", approvalStatus: "rejected", approvals: [], approvalsTruncated: true })]),
++    )
++    expect(row.kind).toBe("declined")
++  })
++
++  it("keeps a run waiting on an unlisted decision in Waiting, with no invented approval link", () => {
++    const runs = buildLedger(
++      available([run("r3", { status: "pending", approvalStatus: "pending_approval", approvals: [], approvalsTruncated: true, verifiedOutcomes: null })]),
++    )
++    expect(runs[0].kind).toBe("approval")
++    expect(runs[0].pendingApprovalIds).toEqual([])
++    expect(countBy(runs).waiting).toBe(1)
++    // Only a listed id gets a "Review decision" link.
++    expect(nextAction({ progress: progress({ linkedRecords: available([]) }), runs }).kind).not.toBe("approve")
++  })
++
++  it("a plain cancellation (no rejection) stays cancelled", () => {
++    expect(buildLedger(available([run("c1", { status: "cancelled", approvalStatus: "approved" })]))[0].kind).toBe("cancelled")
++  })
++
++  it("a completed run or a verified ticket action moves no number until Core measures it", () => {
++    const linked = available([
++      run("done", { status: "completed", verifiedOutcomes: [] }),
++      run("ticket", {
++        status: "completed",
++        verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rcpt1", verifiedAt: "2026-12-08T09:00:00Z", result: "success" }],
++      }),
++    ])
++    const runs = buildLedger(linked)
++    expect(runs.map((r) => r.kind)).toEqual(["run_finished", "verified"])
++    // Receipt present, but no attested measurement yet: Core reports nothing for the metric.
++    const p = progress({ linkedRecords: linked, attributedToObjective: {}, attributionStatus: "partial" })
++    expect(attributedValue(p, "sla_met_pct")).toEqual({ state: "unknown" })
++  })
++
++  it("keeps measured zero, unknown and signed incomplete totals apart", () => {
++    const linked = available([run("a")])
++    expect(attributedValue(progress({ linkedRecords: linked, attributedToObjective: { sla_met_pct: 0 }, attributionStatus: "available" }), "sla_met_pct")).toEqual({ state: "measured", value: 0 })
++    expect(attributedValue(progress({ linkedRecords: linked, attributedToObjective: {}, attributionStatus: "available" }), "sla_met_pct")).toEqual({ state: "unknown" })
++    expect(attributedValue(progress({ linkedRecords: linked, attributedToObjective: { sla_met_pct: -2 }, attributionStatus: "partial" }), "sla_met_pct")).toEqual({ state: "partial", value: -2 })
++    expect(ledgerNotes(progress({ linkedRecords: linked, attributionStatus: "partial" }), buildLedger(linked)).join(" ")).toMatch(/raise or lower/)
++  })
++
++  it("a replayed request shows Core's one original run once", () => {
++    const original = run("orig", { status: "running", approvalStatus: "approved", verifiedOutcomes: null })
++    const rows = buildLedger(available([original, { ...original }]))
++    expect(rows).toHaveLength(1)
++    expect(rows[0].runId).toBe("orig")
++  })
++
++  it("an uncertain (unreadable) proof is unknown, never a failure or a result", () => {
++    const [row] = buildLedger(available([run("u", { status: "completed", verifiedOutcomes: null })]))
++    expect(row.kind).toBe("evidence_unavailable")
++    expect(row.proofUnknown).toBe(true)
++  })
++})
+diff --git a/apps/web/__tests__/lib/billing-late-402-scope.test.ts b/apps/web/__tests__/lib/billing-late-402-scope.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..022a88261d5edd0f4d56f8024dbbef3e7022c2e7
+--- /dev/null
++++ b/apps/web/__tests__/lib/billing-late-402-scope.test.ts
+@@ -0,0 +1,121 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++vi.mock("@/lib/auth-context", () => ({ getAccessToken: vi.fn(async () => "token") }))
++vi.mock("@/lib/supabaseClient", () => ({ supabaseClient: { auth: { signOut: vi.fn() } } }))
++
++import { fetcher, PlanRequiredApiError } from "@/lib/fetcher"
++import { PLAN_REQUIRED_EVENT, persistPlanRequired, readStoredPlanRequired } from "@/lib/billing-plan-required"
++import { invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
++import { ENVIRONMENT_STORAGE_KEY, invalidateEnvironmentCache } from "@/lib/environment-context"
++
++/**
++ * Core answers billing per org and environment. A 402 plan_required that arrives after the
++ * workspace changed belongs to the old workspace: it must not block, upsell or be stored for
++ * the new one. Local fixture only; no route or field beyond the existing 402 contract.
++ */
++const expired = {
++  error: "plan_required",
++  subscription_status: "trial_expired",
++  message: "Your 7-day trial has ended.",
++  upgrade_url: "/settings/billing",
++}
++
++function select(orgId: string, environment = "production") {
++  window.localStorage.setItem(ORG_STORAGE_KEY, JSON.stringify({ id: orgId, name: orgId }))
++  window.localStorage.setItem(ENVIRONMENT_STORAGE_KEY, environment)
++  invalidateOrgCache()
++  invalidateEnvironmentCache()
++}
++
++/** Another tab changed the selection: only localStorage and a storage event reach this tab. */
++function selectFromOtherTab(key: string, value: string) {
++  const oldValue = window.localStorage.getItem(key)
++  window.localStorage.setItem(key, value)
++  invalidateOrgCache()
++  invalidateEnvironmentCache()
++  window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue: value }))
++}
++
++let release: (() => void) | null = null
++let sentHeaders: Headers | null = null
++const events: unknown[] = []
++const onPlanRequired = (event: Event) => events.push((event as CustomEvent).detail)
++
++beforeEach(() => {
++  window.localStorage.clear()
++  window.sessionStorage.clear()
++  events.length = 0
++  sentHeaders = null
++  window.addEventListener(PLAN_REQUIRED_EVENT, onPlanRequired)
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((_url: string, init: RequestInit) => {
++      sentHeaders = new Headers(init.headers)
++      return new Promise<Response>((resolve) => {
++        release = () =>
++          resolve(new Response(JSON.stringify(expired), { status: 402, headers: { "content-type": "application/json" } }))
++      })
++    }),
++  )
++})
++afterEach(() => {
++  window.removeEventListener(PLAN_REQUIRED_EVENT, onPlanRequired)
++  vi.unstubAllGlobals()
++  release = null
++})
++
++async function lateAnswer(switchWorkspace: () => void) {
++  const pending = fetcher("/api/billing/status").catch((error) => error)
++  await vi.waitFor(() => expect(sentHeaders).not.toBeNull())
++  switchWorkspace()
++  release!()
++  return pending
++}
++
++describe("late 402 plan_required across workspace switches", () => {
++  it("applies to the workspace it was sent for when nothing changed", async () => {
++    select("org-a")
++    const error = await lateAnswer(() => {})
++    expect(sentHeaders!.get("x-org-id")).toBe("org-a")
++    expect(error).toBeInstanceOf(PlanRequiredApiError)
++    expect(events.length).toBeGreaterThan(0)
++    expect(readStoredPlanRequired()).toEqual(expired)
++  })
++
++  it("is dropped after a switch in this tab", async () => {
++    select("org-a")
++    const error = await lateAnswer(() => select("org-b"))
++    expect(error).toBeInstanceOf(PlanRequiredApiError)
++    expect(events).toEqual([])
++    expect(readStoredPlanRequired()).toBeNull()
++    expect(window.sessionStorage.length).toBe(0)
++  })
++
++  it("is dropped after a switch made in another tab", async () => {
++    select("org-a")
++    await lateAnswer(() => selectFromOtherTab(ORG_STORAGE_KEY, JSON.stringify({ id: "org-b", name: "org-b" })))
++    expect(events).toEqual([])
++    expect(readStoredPlanRequired()).toBeNull()
++  })
++
++  it("is dropped after an environment switch in the same org", async () => {
++    select("org-a", "production")
++    const error = await lateAnswer(() => select("org-a", "staging"))
++    expect(sentHeaders!.get("x-environment")).toBe("production")
++    expect(error).toBeInstanceOf(PlanRequiredApiError)
++    expect(events).toEqual([])
++    expect(readStoredPlanRequired()).toBeNull()
++  })
++
++  it("does not overwrite the new workspace's own stored answer", async () => {
++    select("org-a")
++    const ownAnswer = { ...expired, subscription_status: "past_due", message: "org-b is past due" }
++    await lateAnswer(() => {
++      select("org-b")
++      persistPlanRequired(ownAnswer)
++    })
++    expect(readStoredPlanRequired()).toEqual(ownAnswer)
++    expect(events).toEqual([])
++  })
++})
+diff --git a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d5381a5cf806f74100ccc17d964ec1b771af98b
+--- /dev/null
++++ b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+@@ -0,0 +1,88 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/** Admin answers belong to the selected org only (Core's require_admin: owner/admin there, or platform admin). */
++type SwrResult = { data?: unknown; error?: unknown; isLoading: boolean }
++const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" }))
++vi.mock("swr", () => ({
++  default: (key: string | null) => (key ? mocks.responses[key] ?? { isLoading: true } : { isLoading: false }),
++  mutate: vi.fn(),
++}))
++vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
++vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
++vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => mocks.orgId }))
++
++import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++function Probe() {
++  return <pre>{JSON.stringify(useOrgAdmin())}</pre>
++}
++let root: Root
++let container: HTMLDivElement
++const render = () => act(() => root.render(<Probe />))
++const state = (): OrgAdminState => JSON.parse(container.querySelector("pre")!.textContent!)
++const answer = (lite: unknown, me: unknown) => {
++  mocks.responses = {
++    "/api/settings/lite-membership": { data: lite, isLoading: false },
++    "/api/auth/me": { data: me, isLoading: false },
++  }
++}
++
++beforeEach(() => {
++  window.localStorage.clear()
++  mocks.orgId = "org-client"
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++})
++
++describe("useOrgAdmin in the selected workspace", () => {
++  it("does not treat admin of another org (an MSP's own org) as admin of the selected client org", () => {
++    answer(
++      { is_admin: false },
++      {
++        org_id: "org-client",
++        role: "member",
++        platformAdmin: false,
++        organizations: [
++          { id: "org-msp", role: "owner" },
++          { id: "org-client", role: "member" },
++        ],
++      },
++    )
++    render()
++    expect(state()).toMatchObject({ isAdmin: false, isWorkspaceAdmin: false, confirmed: true })
++  })
++
++  it("grants workspace admin for owner/admin of the selected org", () => {
++    answer({ is_admin: true }, { org_id: "org-client", role: "admin", organizations: [{ id: "org-client", role: "admin" }] })
++    render()
++    expect(state()).toMatchObject({ isAdmin: true, isWorkspaceAdmin: true })
++  })
++
++  it("grants workspace admin to a platform admin, as require_admin does", () => {
++    answer({ is_admin: false }, { org_id: "org-client", role: null, platformAdmin: true, organizations: [] })
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++
++  it("keeps a department manager out of require_admin controls", () => {
++    answer({ is_admin: true }, { org_id: "org-client", role: "member", platformAdmin: false, organizations: [{ id: "org-client", role: "member" }] })
++    render()
++    expect(state()).toMatchObject({ isAdmin: true, isWorkspaceAdmin: false })
++  })
++
++  it("ignores an auth/me answer resolved for a different org", () => {
++    answer({ is_admin: false }, { org_id: "org-msp", role: "owner", platformAdmin: false, organizations: [{ id: "org-msp", role: "owner" }] })
++    render()
++    expect(state()).toMatchObject({ isAdmin: false, isWorkspaceAdmin: false })
++  })
++})
+diff --git a/apps/web/__tests__/settings/enterprise-command-center-admin.test.tsx b/apps/web/__tests__/settings/enterprise-command-center-admin.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..25828def904292c1f1842b47003be0adffd75d76
+--- /dev/null
++++ b/apps/web/__tests__/settings/enterprise-command-center-admin.test.tsx
+@@ -0,0 +1,121 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/**
++ * Core (032591ae) requires `require_admin` (org owner/admin or platform admin) for scan, dismiss
++ * and health snapshots. Reading the command center stays open. Local fixture data only.
++ */
++const mocks = vi.hoisted(() => ({
++  toastError: vi.fn(),
++  toastSuccess: vi.fn(),
++  revalidateOrgRole: vi.fn(async () => undefined),
++  scan: vi.fn(),
++  snapshot: vi.fn(),
++  dismiss: vi.fn(),
++}))
++vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
++vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }))
++vi.mock("@/components/agents/overlays/toast", () => ({
++  toast: { success: mocks.toastSuccess, error: mocks.toastError, message: vi.fn() },
++}))
++vi.mock("@/lib/use-org-admin", () => ({ revalidateOrgRole: mocks.revalidateOrgRole }))
++vi.mock("@/lib/api", () => ({
++  ApiRequestError: class ApiRequestError extends Error {
++    constructor(message: string, public status: number, public payload: unknown) {
++      super(message)
++    }
++  },
++  enterpriseApi: {
++    scanIntegrationSuggestions: mocks.scan,
++    recordIntegrationHealthSnapshot: mocks.snapshot,
++    dismissIntegrationSuggestion: mocks.dismiss,
++  },
++  workflowsApi: {},
++}))
++vi.mock("@/components/enterprise/apply-suggestion-result-sheet", () => ({ ApplySuggestionResultSheet: () => null }))
++vi.mock("swr", () => ({
++  default: (key: string) => {
++    const mutate = vi.fn(async () => undefined)
++    if (key === "enterprise-integration-health") return { data: undefined, isLoading: true, mutate }
++    if (key === "enterprise-integration-health-history") return { data: { snapshots: [] }, mutate }
++    if (key === "enterprise-integration-suggestions") {
++      return {
++        data: {
++          suggestions: [
++            { id: "rec-1", title: "Connect your helpdesk", message: "Tickets mention it.", priority: 1, suggestionType: "connect_connector", connectorType: "zendesk" },
++          ],
++        },
++        mutate,
++      }
++    }
++    return { data: { alerts: [] }, mutate }
++  },
++}))
++
++import { EnterpriseCommandCenter } from "@/components/settings/enterprise-command-center"
++import { ApiRequestError } from "@/lib/api"
++
++Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
++let root: Root | undefined
++let container: HTMLDivElement
++beforeEach(() => vi.clearAllMocks())
++afterEach(async () => {
++  if (root) await act(async () => root?.unmount())
++  root = undefined
++  container?.remove()
++})
++async function render(canMaintain?: boolean) {
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++  await act(async () => root?.render(<EnterpriseCommandCenter canMaintain={canMaintain} />))
++}
++const button = (label: string) =>
++  [...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === label) ?? null
++
++describe("enterprise command center admin-only maintenance", () => {
++  it("lets members read but offers no scan, dismiss or snapshot", async () => {
++    await render()
++    expect(container.textContent).toContain("Connect your helpdesk")
++    expect(button("Apply")).not.toBeNull()
++    expect(button("Record snapshot")).toBeNull()
++    expect(button("Scan audit data")).toBeNull()
++    expect(button("Dismiss")).toBeNull()
++  })
++
++  it("offers the three controls to a server-confirmed workspace admin", async () => {
++    await render(true)
++    expect(button("Record snapshot")).not.toBeNull()
++    expect(button("Scan audit data")).not.toBeNull()
++    expect(button("Dismiss")).not.toBeNull()
++  })
++
++  it("reports a 403 as lost admin access, re-reads the role, and never retries", async () => {
++    mocks.scan.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
++    mocks.snapshot.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
++    mocks.dismiss.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
++    await render(true)
++    for (const label of ["Scan audit data", "Record snapshot", "Dismiss"]) {
++      await act(async () => button(label)!.click())
++    }
++    expect(mocks.toastError).toHaveBeenCalledTimes(3)
++    for (const call of mocks.toastError.mock.calls) {
++      expect(call[0]).toBe("Only workspace admins can do this. Your access may have changed.")
++    }
++    expect(mocks.revalidateOrgRole).toHaveBeenCalledTimes(3)
++    expect(mocks.scan).toHaveBeenCalledTimes(1)
++    expect(mocks.snapshot).toHaveBeenCalledTimes(1)
++    expect(mocks.dismiss).toHaveBeenCalledTimes(1)
++    expect(mocks.toastSuccess).not.toHaveBeenCalled()
++  })
++
++  it("keeps the general message for other failures", async () => {
++    mocks.scan.mockRejectedValue(new ApiRequestError("Server error", 500, {}))
++    await render(true)
++    await act(async () => button("Scan audit data")!.click())
++    expect(mocks.toastError).toHaveBeenCalledWith("Could not scan audit data")
++    expect(mocks.revalidateOrgRole).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/web/app/(app)/connectors/page.tsx b/apps/web/app/(app)/connectors/page.tsx
+index 1aca8e88306a6cc7f3a68472394bcecfc3de2fcf..c580513950cb301d937e9f96d47de56112b219a9 100644
+--- a/apps/web/app/(app)/connectors/page.tsx
++++ b/apps/web/app/(app)/connectors/page.tsx
+@@ -2483,7 +2483,7 @@ function GoogleAdsCustomerPickerModal({
+ 
+ function ConnectorsPageContent() {
+   const { user } = useAuth()
+-  const { isAdmin: orgIsAdmin } = useOrgAdmin()
++  const { isAdmin: orgIsAdmin, isWorkspaceAdmin } = useOrgAdmin()
+   const router = useRouter()
+   const searchParams = useSearchParams()
+   const consumedConnectPreset = useRef<string | null>(null)
+@@ -3076,7 +3076,7 @@ function ConnectorsPageContent() {
+             ) : null}
+             {connectors.length > 0 ? (
+               <div data-testid="connectors-discovery">
+-                <ConnectorRecommendations onConnect={(type) => openAddModal(type)} />
++                <ConnectorRecommendations canDismiss={isWorkspaceAdmin} onConnect={(type) => openAddModal(type)} />
+                 <AvailableConnectorsStrip
+                   entries={availableToConnect}
+                   onBrowseAll={() => openAddModal()}
+diff --git a/apps/web/app/(app)/settings/enterprise/page.tsx b/apps/web/app/(app)/settings/enterprise/page.tsx
+index a91ed351c7b1df0210d5fcaec49d4ea3ce0e2354..b1bc924666efeb36baa306a6af576fbaa9bb85eb 100644
+--- a/apps/web/app/(app)/settings/enterprise/page.tsx
++++ b/apps/web/app/(app)/settings/enterprise/page.tsx
+@@ -68,7 +68,7 @@ function EnterprisePageContent() {
+   const { user, loading } = useAuth()
+   const { data: me } = useSWR(user ? "/api/auth/me" : null, fetcher)
+   const isPlatformAdmin = Boolean((me as { platformAdmin?: boolean } | undefined)?.platformAdmin)
+-  const { isAdmin, showAdmin, pending } = useOrgAdmin()
++  const { isAdmin, isWorkspaceAdmin, showAdmin, pending } = useOrgAdmin()
+   const canAct = isAdmin || isPlatformAdmin
+   const canSee = showAdmin || isPlatformAdmin
+   // File storage shows only for entitled orgs with the feature switched on.
+@@ -126,7 +126,7 @@ function EnterprisePageContent() {
+               })}
+             </nav>
+             <div className="ent-body">
+-              {active === "command-center" && <EnterpriseCommandCenter />}
++              {active === "command-center" && <EnterpriseCommandCenter canMaintain={isWorkspaceAdmin} />}
+               {active === "workforce" && <EnterpriseWorkforce />}
+               {active === "cost" && <EnterpriseCost />}
+               {active === "agent-roi" && <EnterpriseRoi isAdmin={canAct} />}
+diff --git a/apps/web/app/e2e/shots/settings-enterprise/page.tsx b/apps/web/app/e2e/shots/settings-enterprise/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..7da8afad6b17d1f23f2f26ddf50cc970a96edbd6
+--- /dev/null
++++ b/apps/web/app/e2e/shots/settings-enterprise/page.tsx
+@@ -0,0 +1,12 @@
++import { Suspense } from "react"
++
++import { ShotSurface } from "../shot-view"
++
++/** Settings > Enterprise (command center) under the fixture harness; reads `?section=` like the app. */
++export default function Page() {
++  return (
++    <Suspense fallback={null}>
++      <ShotSurface name="settings-enterprise" />
++    </Suspense>
++  )
++}
+diff --git a/apps/web/app/e2e/shots/shot-view.tsx b/apps/web/app/e2e/shots/shot-view.tsx
+index 142561e679ed1a9887d1f47b6debfdb2b9acdf0e..76fb036be0168d327fd3dc5fd54820ee2cb706e9 100644
+--- a/apps/web/app/e2e/shots/shot-view.tsx
++++ b/apps/web/app/e2e/shots/shot-view.tsx
+@@ -24,6 +24,7 @@ import ModelStudioPage from "@/app/(app)/intelligence/model-studio/page"
+ import GoalsPage from "@/app/(app)/goals/page"
+ import PlaysPage from "@/app/(app)/plays/page"
+ import SettingsPage from "@/app/(app)/settings/page"
++import EnterpriseSettingsPage from "@/app/(app)/settings/enterprise/page"
+ import TrustSafetyPage from "@/app/(app)/trust-safety/page"
+ import SecuritySettingsPage from "@/app/(app)/settings/security/page"
+ import RolesSettingsPage from "@/app/(app)/settings/roles/page"
+@@ -72,6 +73,7 @@ export const SHOT_SURFACES = {
+   goals: GoalsPage,
+   plays: PlaysPage,
+   settings: SettingsPage,
++  "settings-enterprise": EnterpriseSettingsPage,
+   audit: TrustSafetyPage,
+   "settings-security": SecuritySettingsPage,
+   "settings-roles": RolesSettingsPage,
+diff --git a/apps/web/app/globals.css b/apps/web/app/globals.css
+index 004cdca8c9cd3b14102c19d8f67cb35e0505ee51..f7c5c80e890fa9052994440154959aaa2a6e3c98 100644
+--- a/apps/web/app/globals.css
++++ b/apps/web/app/globals.css
+@@ -1726,3 +1726,14 @@ details[open] > .g-disclosure > :first-child::after {
+   .mk-voice-ring { opacity: 0; }
+ }
+ 
++
++/*
++ * Toasts sit above the mobile bottom nav (h-14 + safe area, shown below md) instead of under it,
++ * where an error such as a 403 refusal was unreadable. Only while that nav is on screen.
++ */
++@media (max-width: 767.98px) {
++  body:has([data-mobile-bottom-nav]) [data-sonner-toaster][data-y-position="bottom"] {
++    --offset-bottom: calc(3.5rem + 12px + env(safe-area-inset-bottom)) !important;
++    --mobile-offset-bottom: calc(3.5rem + 12px + env(safe-area-inset-bottom)) !important;
++  }
++}
+diff --git a/apps/web/components/connectors/connector-recommendations.tsx b/apps/web/components/connectors/connector-recommendations.tsx
+index 752b969ba29b705ca747daa2ef6409cd9abbf5dd..989c10d6a3e40634f0341643372cf7406e19c588 100644
+--- a/apps/web/components/connectors/connector-recommendations.tsx
++++ b/apps/web/components/connectors/connector-recommendations.tsx
+@@ -3,13 +3,15 @@
+ import useSWR from "swr"
+ import { motion } from "framer-motion"
+ import { Plug, Loader2 } from "lucide-react"
++import { toast } from "@/components/agents/overlays/toast"
+ import { Button } from "@/components/ui/button"
+ import {
+   NucleoArrowRight,
+   NucleoClose,
+   NucleoIntelligence,
+ } from "@/components/icons/nucleo/semantic"
+-import { enterpriseApi } from "@/lib/api"
++import { ApiRequestError, enterpriseApi } from "@/lib/api"
++import { revalidateOrgRole } from "@/lib/use-org-admin"
+ import { ESTIMATED_CONFIDENCE_SHORT } from "@/lib/outcome-labels"
+ import { cn } from "@/lib/utils"
+ import type { IntegrationSuggestion } from "@/types/api"
+@@ -17,6 +19,11 @@ import type { IntegrationSuggestion } from "@/types/api"
+ interface ConnectorRecommendationsProps {
+   /** Called when a recommendation is acted on so the parent can open the add-connector modal pre-filtered. */
+   onConnect?: (connectorType: string | null) => void
++  /**
++   * Server-confirmed admin in the selected workspace (`useOrgAdmin().isWorkspaceAdmin`).
++   * Core only lets admins dismiss recommendations, so the control is hidden for everyone else.
++   */
++  canDismiss?: boolean
+ }
+ 
+ const CONFIDENCE_TONE = (c: number) => {
+@@ -25,7 +32,7 @@ const CONFIDENCE_TONE = (c: number) => {
+   return "text-muted-foreground bg-muted/40 border-border"
+ }
+ 
+-export function ConnectorRecommendations({ onConnect }: ConnectorRecommendationsProps) {
++export function ConnectorRecommendations({ onConnect, canDismiss = false }: ConnectorRecommendationsProps) {
+   const { data, error, isLoading, mutate } = useSWR(
+     "integration-suggestions:connect",
+     () => enterpriseApi.getIntegrationSuggestions({ status: "open" }),
+@@ -49,7 +56,14 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
+     )
+     try {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+-    } catch {
++    } catch (error) {
++      // Not dismissed: show it again and say so rather than letting it silently return.
++      if (error instanceof ApiRequestError && error.status === 403) {
++        toast.error("Only workspace admins can dismiss recommendations. Your access may have changed.")
++        void revalidateOrgRole()
++      } else {
++        toast.error("Could not dismiss the recommendation")
++      }
+       mutate()
+     }
+   }
+@@ -88,7 +102,7 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
+             suggestion={s}
+             index={i}
+             onConnect={() => onConnect?.(s.connectorType ?? null)}
+-            onDismiss={() => dismiss(s.id)}
++            onDismiss={canDismiss ? () => dismiss(s.id) : undefined}
+           />
+         ))}
+       </div>
+@@ -105,7 +119,7 @@ function RecommendationCard({
+   suggestion: IntegrationSuggestion
+   index: number
+   onConnect: () => void
+-  onDismiss: () => void
++  onDismiss?: () => void
+ }) {
+   const confidencePct = Math.round(suggestion.confidence * 100)
+ 
+@@ -116,14 +130,16 @@ function RecommendationCard({
+       transition={{ duration: 0.25, delay: index * 0.05 }}
+       className="group relative flex flex-col rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40"
+     >
+-      <button
+-        type="button"
+-        onClick={onDismiss}
+-        aria-label={`Dismiss ${suggestion.title}`}
+-        className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
+-      >
+-        <NucleoClose size={14} />
+-      </button>
++      {onDismiss ? (
++        <button
++          type="button"
++          onClick={onDismiss}
++          aria-label={`Dismiss ${suggestion.title}`}
++          className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
++        >
++          <NucleoClose size={14} />
++        </button>
++      ) : null}
+ 
+       <div className="mb-2 flex items-center gap-2">
+         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary ring-1 ring-border">
+diff --git a/apps/web/components/goals/objective-goal-page.tsx b/apps/web/components/goals/objective-goal-page.tsx
+index 45b4dbd7fb6b1730c2bfa2ae69f659bc489a4ad9..c1c5abe5a3072d2b93b6677b4773442487e366a4 100644
+--- a/apps/web/components/goals/objective-goal-page.tsx
++++ b/apps/web/components/goals/objective-goal-page.tsx
+@@ -121,9 +121,11 @@ function runTitle(run: LedgerRun): string {
+ function runDetail(run: LedgerRun): string {
+   if (run.kind === "verified") {
+     const failed = run.effects.filter((e) => e.result === "failure").length
++    // A confirmed action is not progress: the number above moves only when Core measures the outcome.
++    const measuredNote = "The goal's number moves only when Core measures the outcome."
+     return failed > 0
+-      ? `Confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement.`
+-      : "Confirmed in the source system."
++      ? `Action confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement. ${measuredNote}`
++      : `Action confirmed in the source system. ${measuredNote}`
+   }
+   if (run.kind === "verified_failure")
+     return "The source system confirmed the action didn't succeed. It carries no measurement and isn't counted."
+@@ -132,7 +134,9 @@ function runDetail(run: LedgerRun): string {
+   if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
+   if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
+   if (run.proofUnknown) return "No proof could be read for this run yet."
+-  if (run.kind === "approval") return "Nothing changes until you approve."
++  if (run.kind === "approval")
++    return run.pendingApprovalIds.length > 0 ? "Nothing changes until you approve." : "Nothing changes until it's approved. Open the run to see the decision."
++  if (run.kind === "declined") return "Nothing more runs. A declined decision is never retried."
+   return "Not counted until the source system confirms a change."
+ }
+ 
+diff --git a/apps/web/components/settings/enterprise-command-center.tsx b/apps/web/components/settings/enterprise-command-center.tsx
+index 8fabcb17688fc277d1444dd73e44aed46b0f1c83..e8f5407a738a06e45681a228e67aea73c1ca5bd7 100644
+--- a/apps/web/components/settings/enterprise-command-center.tsx
++++ b/apps/web/components/settings/enterprise-command-center.tsx
+@@ -12,7 +12,8 @@ import { useRouter } from "next/navigation"
+ import useSWR from "swr"
+ import { toast } from "@/components/agents/overlays/toast"
+ import { Activity, AlertTriangle, Camera, Gauge, Lightbulb, RefreshCw, ShieldAlert, Sparkles, TrendingUp } from "lucide-react"
+-import { enterpriseApi, workflowsApi } from "@/lib/api"
++import { ApiRequestError, enterpriseApi, workflowsApi } from "@/lib/api"
++import { revalidateOrgRole } from "@/lib/use-org-admin"
+ import type { IntegrationHealthScore, IntegrationSuggestionApplyResponse } from "@/types/api"
+ import {
+   DIMENSION_LABELS,
+@@ -58,7 +59,23 @@ function HealthRing({ health }: { health: IntegrationHealthScore }) {
+   )
+ }
+ 
+-export function EnterpriseCommandCenter() {
++/** Core refused because the caller is not an admin here (any more): say so and re-read the role. */
++function reportAdminRefusal(error: unknown, fallback: string): void {
++  if (error instanceof ApiRequestError && error.status === 403) {
++    toast.error("Only workspace admins can do this. Your access may have changed.")
++    void revalidateOrgRole()
++    return
++  }
++  toast.error(fallback)
++}
++
++export function EnterpriseCommandCenter({ canMaintain = false }: {
++  /**
++   * Server-confirmed admin in the selected workspace (`useOrgAdmin().isWorkspaceAdmin`). Core
++   * requires it for scan, dismiss and health snapshots; reading stays open to everyone here.
++   */
++  canMaintain?: boolean
++}) {
+   const router = useRouter()
+   const [busy, setBusy] = useState<string | null>(null)
+   const [applyingId, setApplyingId] = useState<string | null>(null)
+@@ -97,8 +114,8 @@ export function EnterpriseCommandCenter() {
+       await enterpriseApi.recordIntegrationHealthSnapshot(LOOKBACK_DAYS)
+       await Promise.all([health.mutate(), history.mutate()])
+       toast.success("Health snapshot recorded")
+-    } catch {
+-      toast.error("Could not record a snapshot")
++    } catch (error) {
++      reportAdminRefusal(error, "Could not record a snapshot")
+     } finally {
+       setBusy(null)
+     }
+@@ -110,8 +127,8 @@ export function EnterpriseCommandCenter() {
+       await enterpriseApi.scanIntegrationSuggestions(LOOKBACK_DAYS)
+       await suggestions.mutate()
+       toast.success("Recommendations updated from audit data")
+-    } catch {
+-      toast.error("Could not scan audit data")
++    } catch (error) {
++      reportAdminRefusal(error, "Could not scan audit data")
+     } finally {
+       setBusy(null)
+     }
+@@ -136,8 +153,8 @@ export function EnterpriseCommandCenter() {
+     try {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+       await suggestions.mutate()
+-    } catch {
+-      toast.error("Could not dismiss the recommendation")
++    } catch (error) {
++      reportAdminRefusal(error, "Could not dismiss the recommendation")
+     } finally {
+       setBusy(null)
+     }
+@@ -218,10 +235,12 @@ export function EnterpriseCommandCenter() {
+             <RefreshCw size={15} className={busy === "refresh" ? "animate-spin" : undefined} aria-hidden />
+             Refresh
+           </button>
++          {canMaintain ? (
+           <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void recordSnapshot()}>
+             <Camera size={15} aria-hidden />
+             {busy === "snapshot" ? "Recording…" : "Record snapshot"}
+           </button>
++          ) : null}
+         </div>
+       </div>
+ 
+@@ -291,10 +310,12 @@ export function EnterpriseCommandCenter() {
+               <Lightbulb size={17} aria-hidden />
+               <h3>Recommendations</h3>
+             </div>
+-            <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
+-              <Sparkles size={14} aria-hidden />
+-              {busy === "scan" ? "Scanning…" : "Scan audit data"}
+-            </button>
++            {canMaintain ? (
++              <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
++                <Sparkles size={14} aria-hidden />
++                {busy === "scan" ? "Scanning…" : "Scan audit data"}
++              </button>
++            ) : null}
+           </div>
+           <p className="ent-card-sub">Suggested fixes for reviews and QBRs</p>
+           {suggestions.error && !suggestions.data ? (
+@@ -304,7 +325,11 @@ export function EnterpriseCommandCenter() {
+           ) : recs.length === 0 ? (
+             <div className="gs-empty" style={{ padding: "18px 8px" }}>
+               <b>None yet</b>
+-              <p>Scan audit data after agents and people use connectors to get tailored next steps.</p>
++              <p>
++                {canMaintain
++                  ? "Scan audit data after agents and people use connectors to get tailored next steps."
++                  : "A workspace admin can scan audit data for tailored next steps."}
++              </p>
+             </div>
+           ) : (
+             recs.map((rec) => {
+@@ -339,14 +364,16 @@ export function EnterpriseCommandCenter() {
+                           Open connectors
+                         </Link>
+                       ) : null}
+-                      <button
+-                        type="button"
+-                        className="gs-btn text sm"
+-                        disabled={busy === rec.id}
+-                        onClick={() => void dismissSuggestion(rec.id)}
+-                      >
+-                        {busy === rec.id ? "Dismissing…" : "Dismiss"}
+-                      </button>
++                      {canMaintain ? (
++                        <button
++                          type="button"
++                          className="gs-btn text sm"
++                          disabled={busy === rec.id}
++                          onClick={() => void dismissSuggestion(rec.id)}
++                        >
++                          {busy === rec.id ? "Dismissing…" : "Dismiss"}
++                        </button>
++                      ) : null}
+                     </div>
+                   </div>
+                 </div>
+diff --git a/apps/web/lib/billing-plan-required.ts b/apps/web/lib/billing-plan-required.ts
+index 8818ad91bb6d058430f16fdac549c0e549759a6b..1f2b4d054a2b1d4819166cc259450f75219d50e8 100644
+--- a/apps/web/lib/billing-plan-required.ts
++++ b/apps/web/lib/billing-plan-required.ts
+@@ -12,6 +12,23 @@ export type PlanRequiredDetail = {
+ 
+ const STORAGE_KEY = "gravitre-plan-required"
+ 
++/** The org and environment a request was sent for (its `x-org-id` and `x-environment`). */
++export type PlanRequiredOrigin = { orgId: string | null; environment: string | null }
++
++/**
++ * Whether an answer about `origin` still describes the selected workspace. A 402 that
++ * arrives after a switch (in this tab or another) is about the old workspace only.
++ */
++export function isCurrentPlanOrigin(origin: PlanRequiredOrigin): boolean {
++  try {
++    const orgId = getSelectedOrgFromStorage()?.id ?? null
++    if (origin.orgId !== orgId) return false
++    return origin.environment === null || origin.environment === getSelectedEnvironmentFromStorage()
++  } catch {
++    return false
++  }
++}
++
+ /** Core answers billing per org and environment: a plan-required answer belongs to the workspace it came from. */
+ function currentWorkspace(): string | null {
+   try {
+@@ -31,9 +48,11 @@ export function persistPlanRequired(detail: PlanRequiredDetail) {
+ 
+ export function emitPlanRequired(
+   detail: PlanRequiredDetail,
+-  options?: { dispatchEvent?: boolean },
++  options?: { dispatchEvent?: boolean; origin?: PlanRequiredOrigin },
+ ) {
+   if (typeof window === "undefined") return
++  // Neither stored nor shown: it would block or upsell the workspace now selected.
++  if (options?.origin && !isCurrentPlanOrigin(options.origin)) return
+   persistPlanRequired(detail)
+   if (options?.dispatchEvent !== false) {
+     window.dispatchEvent(new CustomEvent(PLAN_REQUIRED_EVENT, { detail }))
+diff --git a/apps/web/lib/fetcher.ts b/apps/web/lib/fetcher.ts
+index 00f943677070e81ce883290145f737b279ff1917..36bb7e2b6eabec6e2bc1bb80ab930514c9695497 100644
+--- a/apps/web/lib/fetcher.ts
++++ b/apps/web/lib/fetcher.ts
+@@ -6,7 +6,10 @@ import { getEnvironmentHeader } from "@/lib/environment-context"
+ import { getDepartmentHeader } from "@/lib/department-context"
+ import { getAccessToken } from "@/lib/auth-context"
+ import { clearAuthTransition } from "@/lib/auth-transition"
+-import { emitPlanRequired, type PlanRequiredDetail } from "@/lib/billing-plan-required"
++import { emitPlanRequired, type PlanRequiredDetail, type PlanRequiredOrigin } from "@/lib/billing-plan-required"
++
++/** The workspace each response's request was sent for, so a late answer is never applied to another. */
++const responseOrigins = new WeakMap<Response, PlanRequiredOrigin>()
+ import { supabaseClient } from "@/lib/supabaseClient"
+ 
+ /** Default ceiling for browser API calls — prevents infinite spinners on hung backends. */
+@@ -158,6 +161,9 @@ export async function apiFetch(
+   // The request reached the server, so its effect is unknown here: never report it as not sent.
+   if (typeof window !== "undefined") requireCurrentScope(true)
+ 
++  const origin: PlanRequiredOrigin = { orgId: headers.get("x-org-id"), environment: headers.get("x-environment") }
++  responseOrigins.set(response, origin)
++
+   if (response.ok && typeof window !== "undefined") {
+     window.sessionStorage.removeItem("gravitre_auth_login_redirect")
+   }
+@@ -169,7 +175,7 @@ export async function apiFetch(
+     try {
+       const payload = (await response.clone().json()) as PlanRequiredDetail
+       if (payload?.error === "plan_required") {
+-        emitPlanRequired(payload)
++        emitPlanRequired(payload, { origin })
+       }
+     } catch {
+       // ignore parse errors
+@@ -326,7 +332,7 @@ export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
+         (payload as PlanRequiredDetail).error === "plan_required"
+       ) {
+         const planDetail = payload as PlanRequiredDetail
+-        emitPlanRequired(planDetail)
++        emitPlanRequired(planDetail, { origin: responseOrigins.get(response) })
+         throw new PlanRequiredApiError(planDetail)
+       }
+     } catch (parseError) {
+diff --git a/apps/web/lib/goals/outcome-ledger.ts b/apps/web/lib/goals/outcome-ledger.ts
+index 2826e8bbc182ee4bbb9f08987394f493d3ff797b..9acdd14a19df2bc1267e3a19ef00233df573f58d 100644
+--- a/apps/web/lib/goals/outcome-ledger.ts
++++ b/apps/web/lib/goals/outcome-ledger.ts
+@@ -65,13 +65,19 @@ const CANCELLED = new Set(["cancelled", "canceled", "revoked"])
+ 
+ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
+   const status = String(run.status ?? "").toLowerCase()
++  const approvalStatus = String(run.approvalStatus ?? "").toLowerCase()
+   if (run.approvals.some((a) => a.status === "pending")) return "approval"
+   if (effects.some((e) => e.result === "success")) return "verified"
+   if (effects.length) return "verified_failure"
+   if (status === "verifying") return "awaiting"
++  // Core cancels the run when a person rejects its decision (status "cancelled", approval_status
++  // "rejected"): that is a decline, not a cancellation. The run's own approval status counts even
++  // when the rejected decision is beyond the listed ones.
++  if (approvalStatus === "rejected" || run.approvals.some((a) => a.status === "rejected")) return "declined"
+   if (FAILED.has(status)) return "failed"
+   if (CANCELLED.has(status)) return "cancelled"
+-  if (run.approvals.some((a) => a.status === "rejected")) return "declined"
++  // Still waiting on a decision Core didn't list (more than 50 on the run).
++  if (approvalStatus === "pending_approval" && !DONE.has(status)) return "approval"
+   if (DONE.has(status)) return run.verifiedOutcomes === null ? "evidence_unavailable" : "run_finished"
+   return "in_progress"
+ }
+diff --git a/apps/web/lib/use-org-admin.ts b/apps/web/lib/use-org-admin.ts
+index 5f3a6ada5deda82708a585f9ca73e318c2e1a57b..29fda27e9fee76dae9ea12faf41813a37a86f3d1 100644
+--- a/apps/web/lib/use-org-admin.ts
++++ b/apps/web/lib/use-org-admin.ts
+@@ -1,17 +1,32 @@
+ "use client"
+ 
+ import { useEffect, useMemo } from "react"
+-import useSWR from "swr"
++import useSWR, { mutate as mutateGlobal } from "swr"
+ import { fetcher as apiFetcher } from "@/lib/fetcher"
+ import { useAuth } from "@/lib/auth-context"
+ import { getQuickOrgId } from "@/lib/org-context"
+ import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
+ 
+ type AuthMeResponse = {
++  /** The org Core resolved this answer for (the selected org, from the request's org context). */
++  org_id?: string | null
++  /** Membership role in `org_id`. */
+   role?: string
++  platformAdmin?: boolean
+   organizations?: Array<{ id?: string; role?: string }>
+ }
+ 
++const LITE_MEMBERSHIP_KEY = "/api/settings/lite-membership"
++const AUTH_ME_KEY = "/api/auth/me"
++
++/**
++ * Ask Core again for the role in the selected workspace, e.g. after Core refused an
++ * admin-only write with 403. Controls follow the fresh answer; nothing is retried.
++ */
++export function revalidateOrgRole(): Promise<unknown> {
++  return Promise.all([mutateGlobal(LITE_MEMBERSHIP_KEY), mutateGlobal(AUTH_ME_KEY)])
++}
++
+ type LiteMembershipResponse = {
+   is_admin?: boolean
+ }
+@@ -28,6 +43,12 @@ export interface OrgAdminState {
+    * the role regardless.
+    */
+   isAdmin: boolean
++  /**
++   * Server-confirmed owner/admin of the selected org, or platform admin: the rule Core's
++   * `require_admin` applies. Unlike `isAdmin`, a department manager does not qualify.
++   * Gate controls whose routes use `require_admin` on this; Core still enforces it.
++   */
++  isWorkspaceAdmin: boolean
+   /**
+    * Best current answer, for deciding what to *show* (e.g. admin nav entries
+    * and admin sections): the server's answer once it arrives, otherwise the
+@@ -56,22 +77,25 @@ export function useOrgAdmin(): OrgAdminState {
+   const orgId = typeof window === "undefined" ? null : getQuickOrgId()
+ 
+   const { data: membership, error: membershipError, isLoading: membershipLoading } = useSWR<LiteMembershipResponse>(
+-    user ? "/api/settings/lite-membership" : null,
++    user ? LITE_MEMBERSHIP_KEY : null,
+     apiFetcher,
+     { revalidateOnFocus: false },
+   )
+   const { data: meData, error: meError, isLoading: meLoading } = useSWR<AuthMeResponse>(
+-    user ? "/api/auth/me" : null,
++    user ? AUTH_ME_KEY : null,
+     apiFetcher,
+     { revalidateOnFocus: false },
+   )
+ 
+   const cached = useMemo(() => readCachedOrgAdmin(userId, orgId), [userId, orgId])
+ 
+-  const freshPositive =
+-    membership?.is_admin === true ||
+-    isAdminRole(meData?.role) ||
+-    (meData?.organizations ?? []).some((org) => isAdminRole(org.role))
++  // Only the selected org's role counts: being admin of another org grants nothing here.
++  const meIsForSelectedOrg = Boolean(meData) && (!meData?.org_id || !orgId || meData.org_id === orgId)
++  const selectedOrgRole = meIsForSelectedOrg
++    ? meData?.role ?? meData?.organizations?.find((org) => org.id === orgId)?.role
++    : undefined
++  const isWorkspaceAdmin = meIsForSelectedOrg && (meData?.platformAdmin === true || isAdminRole(selectedOrgRole))
++  const freshPositive = membership?.is_admin === true || isAdminRole(selectedOrgRole)
+   const membershipSettled = membership !== undefined || membershipError !== undefined
+   const meSettled = meData !== undefined || meError !== undefined
+   const settled = Boolean(user) && !membershipLoading && !meLoading && membershipSettled && meSettled
+@@ -89,6 +113,7 @@ export function useOrgAdmin(): OrgAdminState {
+ 
+   return {
+     isAdmin: freshPositive,
++    isWorkspaceAdmin,
+     showAdmin: confirmed ? freshPositive : cached === true,
+     confirmed,
+     loading: authLoading || membershipLoading || meLoading,
+diff --git a/e2e/front-journey/.gitignore b/e2e/front-journey/.gitignore
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbca22537997fac50f623ee6eb31f9bb2bb30799
+--- /dev/null
++++ b/e2e/front-journey/.gitignore
+@@ -0,0 +1 @@
++results/
+diff --git a/e2e/front-journey/fixtures.ts b/e2e/front-journey/fixtures.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..87df340d6181746e46df4bdb9a1863893535e30e
+--- /dev/null
++++ b/e2e/front-journey/fixtures.ts
+@@ -0,0 +1,199 @@
++import type { Page } from "@playwright/test"
++
++/**
++ * ISOLATED LOCAL FIXTURES. Not Codex's joined proof, not production data. Shapes follow the
++ * contracts in source 032591ae (CR-3 objective_execution_scope.py, /api/auth/me _compute_me,
++ * /api/settings/lite-membership, enterprise routes with require_admin). Nothing here invents a
++ * route, field, receipt or successful result: every success shown is one the fixture states.
++ */
++export const ORG = "00000000-0000-0000-0000-000000000001" // the harness's selected org
++export const MSP_ORG = "00000000-0000-0000-0000-0000000000aa"
++
++export type Reply = { status?: number; body: unknown }
++export type Overrides = Record<string, Reply>
++
++export function me(role: string | null, opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }> } = {}) {
++  return {
++    user_id: "shot-user",
++    org_id: ORG,
++    role,
++    platformAdmin: opts.platformAdmin ?? false,
++    organizations: opts.organizations ?? [{ id: ORG, name: "Northwind Logistics", role: role ?? "member" }],
++    current_org: { id: ORG, name: "Northwind Logistics" },
++    billing: { can_access_app: true, billing_status: "active", plan: "control" },
++  }
++}
++
++export const persona = {
++  smbMember: { "/api/auth/me": { body: me("member") }, "/api/settings/lite-membership": { body: { is_admin: false } } },
++  smbOwner: { "/api/auth/me": { body: me("owner") }, "/api/settings/lite-membership": { body: { is_admin: true } } },
++  /** Owner of the MSP's own org, member of the selected client org. */
++  mspOperatorInClient: {
++    "/api/auth/me": {
++      body: me("member", {
++        organizations: [
++          { id: MSP_ORG, role: "owner" },
++          { id: ORG, role: "member" },
++        ],
++      }),
++    },
++    "/api/settings/lite-membership": { body: { is_admin: false } },
++  },
++  enterpriseAdmin: { "/api/auth/me": { body: me("admin") }, "/api/settings/lite-membership": { body: { is_admin: true } } },
++} satisfies Record<string, Overrides>
++
++export const suggestion = {
++  id: "sug-fixture-1",
++  suggestionType: "connect_connector",
++  connectorType: "zendesk",
++  title: "Connect your helpdesk",
++  message: "Your team mentions helpdesk tickets in 14 runs this month.",
++  evidence: {},
++  confidence: 0.82,
++  priority: 90,
++  status: "open",
++}
++
++export const health = {
++  score: 72,
++  grade: "at_risk",
++  dimensions: {
++    connectorsLive: { score: 80, label: "Connector health", summary: "4 of 5 connectors live" },
++    workflowSuccessRate: { score: 64, label: "Workflow success", summary: "64% of runs succeeded" },
++  },
++  risks: [],
++  weights: { connectorsLive: 0.5, workflowSuccessRate: 0.5 },
++  lookbackDays: 30,
++  computedAt: "2026-12-08T08:00:00Z",
++}
++
++export const enterpriseReads: Overrides = {
++  "/api/enterprise/integration-health": { body: health },
++  "/api/enterprise/integration-health/history": { body: { snapshots: [], count: 0 } },
++  "/api/enterprise/integration-suggestions": { body: { suggestions: [suggestion], count: 1 } },
++}
++
++/** A Goal's CR-3 progress with the run states Core writes today. */
++export function goalProgress(over: { attributed?: Record<string, number>; status?: "available" | "partial" | "unavailable" }) {
++  return {
++    objectiveId: "goal_overdue",
++    statement: "Resolve 95% of priority tickets within SLA this month",
++    status: "active",
++    metricKey: "sla_met_pct",
++    target: 95,
++    period: "month",
++    current: 88,
++    currentStatus: "verified",
++    remaining: 7,
++    metrics: [{ metricKey: "sla_met_pct", status: "verified", value: 88, unit: "percent", currency: null, verifiedResultCount: 3, assistedResultCount: 0, reason: null }],
++    attributedToObjective: over.attributed ?? {},
++    attributionStatus: over.status ?? "unavailable",
++    actionsAwaitingVerification: 1,
++    plan: [{ playKey: "ticket_triage", name: "Priority ticket triage", why: "Routes priority tickets for approval.", status: "ready", movesPrimary: true }],
++    planHistory: [{ revision: 1, reason: "legacy_promotion" }],
++    truthRule: "A ticket counts once the helpdesk shows it resolved inside its SLA.",
++    linkedRecords: {
++      status: "available",
++      truncated: false,
++      runs: [
++        { runId: "run_pending", playRunId: "prun_1", status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "appr_1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_rejected", playRunId: "prun_2", status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "appr_2", status: "rejected" }], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_ticket", playRunId: "prun_3", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_3", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "out_1", receiptId: "rcpt_1", verifiedAt: "2026-12-08T07:30:00Z", result: "success" }] },
++        { runId: "run_done", playRunId: "prun_4", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_verifying", playRunId: "prun_5", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_unknown", playRunId: "prun_6", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
++      ],
++    },
++  }
++}
++
++/**
++ * Layers per-test replies over the /e2e/shots harness. The harness patches window.fetch during
++ * HTML parse; this wraps whatever it installs, answers listed "METHOD /path" or "/path" first,
++ * and records every request so tests can prove nothing was retried.
++ */
++export async function installOverrides(page: Page, overrides: Overrides) {
++  await page.addInitScript((initial: Overrides) => {
++    const w = window as unknown as {
++      __FJ: Overrides
++      __FJ_CALLS: string[]
++      fetch: typeof fetch
++    }
++    w.__FJ = initial
++    w.__FJ_CALLS = []
++    const native = window.fetch.bind(window)
++    let inner: typeof fetch | null = null
++    let depth = 0
++    const wrapped: typeof fetch = (input, init) => {
++      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
++      let path = url
++      try {
++        path = new URL(url, window.location.origin).pathname
++      } catch {
++        // keep url
++      }
++      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
++      if (path.startsWith("/api/")) w.__FJ_CALLS.push(`${method} ${path}`)
++      const hit = w.__FJ[`${method} ${path}`] ?? (method === "GET" ? w.__FJ[path] : undefined)
++      if (hit) {
++        return Promise.resolve(
++          new Response(JSON.stringify(hit.body), { status: hit.status ?? 200, headers: { "content-type": "application/json" } }),
++        )
++      }
++      if (!inner || depth > 0) return native(input, init)
++      depth += 1
++      try {
++        return inner(input, init)
++      } finally {
++        depth -= 1
++      }
++    }
++    Object.defineProperty(window, "fetch", {
++      configurable: true,
++      get: () => wrapped,
++      set: (value: typeof fetch) => {
++        inner = value
++      },
++    })
++  }, overrides)
++}
++
++export async function setReplies(page: Page, overrides: Overrides) {
++  await page.evaluate((next) => {
++    const w = window as unknown as { __FJ: Record<string, unknown> }
++    Object.assign(w.__FJ, next)
++  }, overrides)
++}
++
++export async function calls(page: Page, entry: string): Promise<number> {
++  return page.evaluate((e) => (window as unknown as { __FJ_CALLS: string[] }).__FJ_CALLS.filter((c) => c === e).length, entry)
++}
++
++/** No horizontal scroll at this viewport. */
++export async function noHorizontalOverflow(page: Page): Promise<{ scrollWidth: number; innerWidth: number }> {
++  return page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }))
++}
++
++/**
++ * Pixels by which the settled toast overlaps the mobile bottom nav: 0 when clear or when the nav
++ * isn't shown, -1 when no toast is on screen. Waits until the toast stops moving (entry animation).
++ */
++export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
++  return page.evaluate(async () => {
++    const read = () => {
++      const toast = document.querySelector("[data-sonner-toast]")
++      return toast ? toast.getBoundingClientRect() : null
++    }
++    let last = read()
++    for (let i = 0; i < 20; i++) {
++      await new Promise((resolve) => setTimeout(resolve, 150))
++      const next = read()
++      if (last && next && Math.abs(next.top - last.top) < 0.5) break
++      last = next
++    }
++    if (!last) return -1
++    const nav = document.querySelector("[data-mobile-bottom-nav]")
++    if (!nav || getComputedStyle(nav).display === "none") return 0
++    return Math.max(0, Math.round(last.bottom - nav.getBoundingClientRect().top))
++  })
++}
+diff --git a/e2e/front-journey/governed-outcome-journey.spec.ts b/e2e/front-journey/governed-outcome-journey.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6443a07180ebb5c248957f3c4c6a86e7d36e90c
+--- /dev/null
++++ b/e2e/front-journey/governed-outcome-journey.spec.ts
+@@ -0,0 +1,189 @@
++import { expect, test, type Page } from "@playwright/test"
++import {
++  calls,
++  enterpriseReads,
++  goalProgress,
++  installOverrides,
++  noHorizontalOverflow,
++  persona,
++  setReplies,
++  suggestion,
++  toastOverlapWithBottomNav,
++  type Overrides,
++} from "./fixtures"
++
++/**
++ * FRONT-005 rendered journey on ISOLATED LOCAL FIXTURES (source 032591ae + Front correction).
++ * Personas: SMB member and owner, MSP operator inside a client org, enterprise admin whose
++ * authority changes. Core enforcement is not exercised here (no backend): this proves what the
++ * Front shows and asks for. Authenticated isolated acceptance is still required.
++ */
++const SHOTS = "test-results-front-journey"
++
++const consoleErrors = new WeakMap<Page, string[]>()
++
++async function open(page: Page, path: string, overrides: Overrides) {
++  const errors: string[] = []
++  consoleErrors.set(page, errors)
++  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`))
++  page.on("console", (msg) => {
++    if (msg.type() === "error") errors.push(msg.text())
++  })
++  // Isolation: nothing leaves localhost. Blocked hosts are recorded on the test, not hidden.
++  const external = new Set<string>()
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => {
++    external.add(new URL(route.request().url()).host)
++    return route.abort("blockedbyclient")
++  })
++  page.on("close", () => {
++    if (external.size) test.info().annotations.push({ type: "external-host-blocked", description: [...external].join(", ") })
++  })
++  await installOverrides(page, overrides)
++  await page.goto(path)
++}
++
++async function snap(page: Page, name: string) {
++  const project = test.info().project.name
++  await page.screenshot({ path: `e2e/front-journey/results/${project}-${name}.png`, fullPage: false })
++}
++
++async function expectFits(page: Page) {
++  const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(innerWidth + 1)
++}
++
++/**
++ * Errors that are product defects. Excluded, and listed in the handoff: dev-server noise, and
++ * React's dev warning about the /e2e/shots layout's own inline bootstrap <script> (harness only).
++ */
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource: net::ERR_CONNECTION_REFUSED|Encountered a script tag while rendering React component/
++function productErrors(page: Page): string[] {
++  return (consoleErrors.get(page) ?? []).filter((text) => !HARNESS_NOISE.test(text))
++}
++
++test.describe("Goal ledger: pending, declined, uncertain and measured states (SMB owner)", () => {
++  test("a completed run or confirmed ticket action shows no SLA progress before measurement", async ({ page }) => {
++    await open(page, "/e2e/shots/goal-detail", {
++      ...persona.smbOwner,
++      "/api/goals/objectives/goal_overdue/progress": { body: goalProgress({ attributed: {}, status: "partial" }) },
++    })
++    await expect(page.getByRole("heading", { level: 1, name: /Resolve 95% of priority tickets/ })).toBeVisible()
++    // Core's measured current is shown as Core's; nothing from runs is added to it.
++    const stats = page.locator(".gl-stats")
++    await expect(stats.getByText("Confirmed from this goal’s Plays")).toBeVisible()
++    await expect(stats.locator("dd").nth(1)).toHaveText("Unknown")
++    await expect(stats.locator("dd").nth(2)).toHaveText("1")
++    const ledger = page.locator("#ledger")
++    await expect(ledger.getByText("A decision is waiting on you")).toBeVisible()
++    await expect(ledger.getByText("A decision was declined")).toBeVisible()
++    await expect(ledger.getByText("Run cancelled")).toHaveCount(0)
++    await expect(ledger.getByText(/Action confirmed in the source system\. The goal's number moves only when Core measures the outcome\./)).toBeVisible()
++    await expect(ledger.getByText("Run finished with no verified outcome")).toBeVisible()
++    await expect(ledger.getByText("Done, waiting for the source system to confirm")).toBeVisible()
++    await expect(ledger.getByText("Run finished · evidence unavailable")).toBeVisible()
++    await expect(page.getByRole("link", { name: "Review decision" })).toHaveAttribute("href", "/approvals?id=appr_1")
++    await expectFits(page)
++    await snap(page, "goal-ledger-unmeasured")
++    expect(productErrors(page)).toEqual([])
++  })
++
++  test("a measured zero is shown as zero, not unknown", async ({ page }) => {
++    await open(page, "/e2e/shots/goal-detail", {
++      ...persona.smbOwner,
++      "/api/goals/objectives/goal_overdue/progress": { body: goalProgress({ attributed: { sla_met_pct: 0 }, status: "available" }) },
++    })
++    const confirmed = page.locator(".gl-stats dd").nth(1)
++    await expect(confirmed).toHaveText(/^0/)
++    await expect(confirmed).not.toHaveText(/Unknown|Incomplete/)
++    await snap(page, "goal-ledger-measured-zero")
++    expect(productErrors(page)).toEqual([])
++  })
++
++  test("a signed incomplete total is marked incomplete and not a bound", async ({ page }) => {
++    await open(page, "/e2e/shots/goal-detail", {
++      ...persona.smbOwner,
++      "/api/goals/objectives/goal_overdue/progress": { body: goalProgress({ attributed: { sla_met_pct: -2 }, status: "partial" }) },
++    })
++    await expect(page.locator(".gl-stats dd").nth(1)).toHaveText(/-2.*Incomplete|−2.*Incomplete/)
++    await expect(page.getByText(/may raise or lower it/)).toBeVisible()
++    await snap(page, "goal-ledger-signed-incomplete")
++  })
++})
++
++test.describe("Recommendation dismiss follows Core's admin rule (SMB)", () => {
++  test("a member can read recommendations but gets no dismiss control", async ({ page }) => {
++    await open(page, "/e2e/shots/connectors", {
++      ...persona.smbMember,
++      "/api/enterprise/integration-suggestions": { body: { suggestions: [suggestion], count: 1 } },
++    })
++    const section = page.getByRole("region", { name: "Recommended connectors" })
++    await expect(section.getByText(suggestion.title)).toBeVisible()
++    await expect(section.getByRole("button", { name: `Dismiss ${suggestion.title}` })).toHaveCount(0)
++    await expectFits(page)
++    await snap(page, "connectors-member-no-dismiss")
++  })
++
++  test("an owner whose role is withdrawn sees the refusal, the card back, and no retry", async ({ page }) => {
++    await open(page, "/e2e/shots/connectors", {
++      ...persona.smbOwner,
++      "/api/enterprise/integration-suggestions": { body: { suggestions: [suggestion], count: 1 } },
++      [`POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`]: { status: 403, body: { detail: "Admin role required" } },
++    })
++    const section = page.getByRole("region", { name: "Recommended connectors" })
++    const dismiss = section.getByRole("button", { name: `Dismiss ${suggestion.title}` })
++    await expect(dismiss).toHaveCount(1)
++    // Authority changes in Core before the click; the next role read returns member.
++    await setReplies(page, persona.smbMember)
++    await dismiss.focus()
++    await page.keyboard.press("Enter")
++    await expect(page.getByText("Only workspace admins can dismiss recommendations. Your access may have changed.")).toBeVisible()
++    expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
++    await expect(section.getByText(suggestion.title)).toBeVisible()
++    await expect(dismiss).toHaveCount(0)
++    expect(await calls(page, `POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`)).toBe(1)
++    await snap(page, "connectors-owner-403-recovered")
++    expect(productErrors(page)).toEqual([])
++  })
++})
++
++test.describe("Enterprise command center (MSP and enterprise)", () => {
++  test("an MSP owner inside a client org where they are a member gets an accessible denial", async ({ page }) => {
++    await open(page, "/e2e/shots/settings-enterprise?section=command-center", { ...persona.mspOperatorInClient, ...enterpriseReads })
++    await expect(page.getByText("Enterprise settings are only available to workspace owners and admins.", { exact: false })).toBeVisible()
++    await expect(page.getByRole("button", { name: "Scan audit data" })).toHaveCount(0)
++    await expect(page.getByRole("button", { name: "Record snapshot" })).toHaveCount(0)
++    await expectFits(page)
++    await snap(page, "enterprise-msp-client-denied")
++  })
++
++  test("an admin keeps read access after a 403 removes the maintenance controls, with no retry", async ({ page }) => {
++    await open(page, "/e2e/shots/settings-enterprise?section=command-center", {
++      ...persona.enterpriseAdmin,
++      ...enterpriseReads,
++      "POST /api/enterprise/integration-suggestions/scan": { status: 403, body: { detail: "Admin role required" } },
++    })
++    await expect(page.getByRole("heading", { name: "Recommendations" })).toBeVisible()
++    const recs = page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
++    const scan = page.getByRole("button", { name: "Scan audit data" })
++    await expect(scan).toBeVisible()
++    await expect(page.getByRole("button", { name: "Record snapshot" })).toBeVisible()
++    await expect(recs.getByRole("button", { name: "Dismiss" })).toBeVisible()
++    await snap(page, "enterprise-admin-controls")
++    // Core withdraws the role: lite-membership still says admin (department manager), auth/me says member.
++    await setReplies(page, { "/api/auth/me": persona.smbMember["/api/auth/me"] })
++    await scan.click()
++    await expect(page.getByText("Only workspace admins can do this. Your access may have changed.")).toBeVisible()
++    expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
++    await expect(page.getByRole("button", { name: "Scan audit data" })).toHaveCount(0)
++    await expect(page.getByRole("button", { name: "Record snapshot" })).toHaveCount(0)
++    await expect(recs.getByRole("button", { name: "Dismiss" })).toHaveCount(0)
++    // Reading stays: the recommendation and its Apply action remain.
++    await expect(recs.getByText(suggestion.title, { exact: false })).toBeVisible()
++    await expect(recs.getByRole("button", { name: "Apply" })).toBeVisible()
++    expect(await calls(page, "POST /api/enterprise/integration-suggestions/scan")).toBe(1)
++    await expectFits(page)
++    await snap(page, "enterprise-admin-403-read-only")
++    expect(productErrors(page)).toEqual([])
++  })
++})
+diff --git a/playwright.front-journey.config.ts b/playwright.front-journey.config.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e716c3138e78f2cc465410f3715299268e019a2e
+--- /dev/null
++++ b/playwright.front-journey.config.ts
+@@ -0,0 +1,49 @@
++import { defineConfig, devices } from "@playwright/test"
++
++/**
++ * FRONT-005/004 rendered journey on isolated local fixtures (see e2e/front-journey/).
++ * No backend, no Supabase project, no live provider: the web app runs with the existing
++ * /e2e/shots fixture harness and placeholder Supabase values that point at localhost only.
++ * This is local evidence, not authenticated acceptance.
++ */
++const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3001"
++const port = new URL(baseURL).port || "3001"
++
++export default defineConfig({
++  testDir: "./e2e/front-journey",
++  testMatch: "**/*.spec.ts",
++  fullyParallel: false,
++  workers: 1,
++  retries: 0,
++  timeout: 120_000,
++  expect: { timeout: 30_000 },
++  reporter: [["list"], ["junit", { outputFile: "e2e/front-journey/results/junit.xml" }]],
++  outputDir: "e2e/front-journey/results/artifacts",
++  use: {
++    baseURL,
++    trace: "retain-on-failure",
++    screenshot: "only-on-failure",
++    // Optional: a preinstalled Chromium when the pinned Playwright's own browser isn't installed.
++    launchOptions: process.env.PW_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PW_CHROMIUM_EXECUTABLE } : {},
++  },
++  projects: [
++    { name: "desktop-chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } } },
++    { name: "mobile-chromium", use: { ...devices["Pixel 7"] } },
++  ],
++  webServer: {
++    command: `pnpm exec next dev --port ${port}`,
++    cwd: "apps/web",
++    url: `${baseURL}/e2e/shots/goal-detail`,
++    reuseExistingServer: true,
++    timeout: 240_000,
++    env: {
++      NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
++      NEXT_PUBLIC_SUPABASE_ANON_KEY: "local-fixture-anon",
++      NEXT_PUBLIC_APP_URL: baseURL,
++      FASTAPI_BASE_URL: "http://127.0.0.1:9",
++      PLAYWRIGHT_E2E: "1",
++      NEXT_PUBLIC_PLAYWRIGHT_E2E: "1",
++      NEXT_TELEMETRY_DISABLED: "1",
++    },
++  },
++})

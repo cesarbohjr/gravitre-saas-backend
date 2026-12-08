@@ -1,0 +1,634 @@
+From 75dfc46935292b93cb08d4583b61c845c4629b0e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 05:20:27 +0000
+Subject: [PATCH 3/7] Front: match enterprise maintenance controls to Core's
+ require_admin
+
+useOrgAdmin treated admin of any org in auth/me as admin of the
+selected one, so an MSP owner looked like an admin in a client org
+where they are a member. Only the selected org's role counts now.
+
+Adds isWorkspaceAdmin (owner/admin of the selected org, or platform
+admin), the rule Core's require_admin applies, and gates scan, dismiss
+and health snapshot on it in the command center and on Connectors.
+Reading stays open. A 403 says access may have changed and re-reads
+the role; nothing is retried.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ ...connector-recommendations-dismiss.test.tsx |  26 +++-
+ .../use-org-admin-selected-workspace.test.tsx |  88 +++++++++++++
+ .../enterprise-command-center-admin.test.tsx  | 121 ++++++++++++++++++
+ apps/web/app/(app)/connectors/page.tsx        |   4 +-
+ .../app/(app)/settings/enterprise/page.tsx    |   4 +-
+ .../connectors/connector-recommendations.tsx  |  16 ++-
+ .../settings/enterprise-command-center.tsx    |  69 +++++++---
+ apps/web/lib/use-org-admin.ts                 |  39 +++++-
+ 8 files changed, 328 insertions(+), 39 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+ create mode 100644 apps/web/__tests__/settings/enterprise-command-center-admin.test.tsx
+
+diff --git a/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx b/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
+index 56df26ecd8eee3ee24b2988bfbe095106832a34a..1fa31ee367740fd0c46e2641999ec7ac5abd0666 100644
+--- a/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
++++ b/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
+@@ -8,12 +8,19 @@ const mocks = vi.hoisted(() => ({
+   getIntegrationSuggestions: vi.fn(),
+   dismissIntegrationSuggestion: vi.fn(),
+   toastError: vi.fn(),
++  revalidateOrgRole: vi.fn(async () => undefined),
+ }))
+ 
+ vi.mock("framer-motion", () => ({
+   motion: { div: ({ children, className }: { children: React.ReactNode; className?: string }) => <div className={className}>{children}</div> },
+ }))
++vi.mock("@/lib/use-org-admin", () => ({ revalidateOrgRole: mocks.revalidateOrgRole }))
+ vi.mock("@/lib/api", () => ({
++  ApiRequestError: class ApiRequestError extends Error {
++    constructor(message: string, public status: number, public payload: unknown) {
++      super(message)
++    }
++  },
+   enterpriseApi: {
+     getIntegrationSuggestions: mocks.getIntegrationSuggestions,
+     dismissIntegrationSuggestion: mocks.dismissIntegrationSuggestion,
+@@ -24,6 +31,7 @@ vi.mock("@/components/agents/overlays/toast", () => ({
+ }))
+ 
+ import { ConnectorRecommendations } from "@/components/connectors/connector-recommendations"
++import { ApiRequestError } from "@/lib/api"
+ 
+ ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+ 
+@@ -94,13 +102,27 @@ describe("ConnectorRecommendations dismiss (admin only in Core)", () => {
+     expect(mocks.toastError).not.toHaveBeenCalled()
+   })
+ 
+-  it("says so and restores the card when Core refuses the dismiss", async () => {
+-    mocks.dismissIntegrationSuggestion.mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }))
++  it("says so and restores the card when the dismiss fails", async () => {
++    mocks.dismissIntegrationSuggestion.mockRejectedValue(new ApiRequestError("Server error", 500, {}))
+     const el = await mount(true)
+     await act(async () => dismissButton()!.click())
+     await flush()
+     expect(mocks.toastError).toHaveBeenCalledWith("Could not dismiss the recommendation")
+     expect(el.textContent).toContain("Connect Slack")
+     expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledTimes(1)
++    expect(mocks.revalidateOrgRole).not.toHaveBeenCalled()
++  })
++
++  it("names a lost admin role when Core refuses with 403, re-reads the role and does not retry", async () => {
++    mocks.dismissIntegrationSuggestion.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
++    const el = await mount(true)
++    await act(async () => dismissButton()!.click())
++    await flush()
++    expect(mocks.toastError).toHaveBeenCalledWith(
++      "Only workspace admins can dismiss recommendations. Your access may have changed.",
++    )
++    expect(mocks.revalidateOrgRole).toHaveBeenCalledTimes(1)
++    expect(el.textContent).toContain("Connect Slack")
++    expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledTimes(1)
+   })
+ })
+diff --git a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d5381a5cf806f74100ccc17d964ec1b771af98b
+--- /dev/null
++++ b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+@@ -0,0 +1,88 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/** Admin answers belong to the selected org only (Core's require_admin: owner/admin there, or platform admin). */
++type SwrResult = { data?: unknown; error?: unknown; isLoading: boolean }
++const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" }))
++vi.mock("swr", () => ({
++  default: (key: string | null) => (key ? mocks.responses[key] ?? { isLoading: true } : { isLoading: false }),
++  mutate: vi.fn(),
++}))
++vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
++vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
++vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => mocks.orgId }))
++
++import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++function Probe() {
++  return <pre>{JSON.stringify(useOrgAdmin())}</pre>
++}
++let root: Root
++let container: HTMLDivElement
++const render = () => act(() => root.render(<Probe />))
++const state = (): OrgAdminState => JSON.parse(container.querySelector("pre")!.textContent!)
++const answer = (lite: unknown, me: unknown) => {
++  mocks.responses = {
++    "/api/settings/lite-membership": { data: lite, isLoading: false },
++    "/api/auth/me": { data: me, isLoading: false },
++  }
++}
++
++beforeEach(() => {
++  window.localStorage.clear()
++  mocks.orgId = "org-client"
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++})
++
++describe("useOrgAdmin in the selected workspace", () => {
++  it("does not treat admin of another org (an MSP's own org) as admin of the selected client org", () => {
++    answer(
++      { is_admin: false },
++      {
++        org_id: "org-client",
++        role: "member",
++        platformAdmin: false,
++        organizations: [
++          { id: "org-msp", role: "owner" },
++          { id: "org-client", role: "member" },
++        ],
++      },
++    )
++    render()
++    expect(state()).toMatchObject({ isAdmin: false, isWorkspaceAdmin: false, confirmed: true })
++  })
++
++  it("grants workspace admin for owner/admin of the selected org", () => {
++    answer({ is_admin: true }, { org_id: "org-client", role: "admin", organizations: [{ id: "org-client", role: "admin" }] })
++    render()
++    expect(state()).toMatchObject({ isAdmin: true, isWorkspaceAdmin: true })
++  })
++
++  it("grants workspace admin to a platform admin, as require_admin does", () => {
++    answer({ is_admin: false }, { org_id: "org-client", role: null, platformAdmin: true, organizations: [] })
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++
++  it("keeps a department manager out of require_admin controls", () => {
++    answer({ is_admin: true }, { org_id: "org-client", role: "member", platformAdmin: false, organizations: [{ id: "org-client", role: "member" }] })
++    render()
++    expect(state()).toMatchObject({ isAdmin: true, isWorkspaceAdmin: false })
++  })
++
++  it("ignores an auth/me answer resolved for a different org", () => {
++    answer({ is_admin: false }, { org_id: "org-msp", role: "owner", platformAdmin: false, organizations: [{ id: "org-msp", role: "owner" }] })
++    render()
++    expect(state()).toMatchObject({ isAdmin: false, isWorkspaceAdmin: false })
++  })
++})
+diff --git a/apps/web/__tests__/settings/enterprise-command-center-admin.test.tsx b/apps/web/__tests__/settings/enterprise-command-center-admin.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..25828def904292c1f1842b47003be0adffd75d76
+--- /dev/null
++++ b/apps/web/__tests__/settings/enterprise-command-center-admin.test.tsx
+@@ -0,0 +1,121 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/**
++ * Core (032591ae) requires `require_admin` (org owner/admin or platform admin) for scan, dismiss
++ * and health snapshots. Reading the command center stays open. Local fixture data only.
++ */
++const mocks = vi.hoisted(() => ({
++  toastError: vi.fn(),
++  toastSuccess: vi.fn(),
++  revalidateOrgRole: vi.fn(async () => undefined),
++  scan: vi.fn(),
++  snapshot: vi.fn(),
++  dismiss: vi.fn(),
++}))
++vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
++vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }))
++vi.mock("@/components/agents/overlays/toast", () => ({
++  toast: { success: mocks.toastSuccess, error: mocks.toastError, message: vi.fn() },
++}))
++vi.mock("@/lib/use-org-admin", () => ({ revalidateOrgRole: mocks.revalidateOrgRole }))
++vi.mock("@/lib/api", () => ({
++  ApiRequestError: class ApiRequestError extends Error {
++    constructor(message: string, public status: number, public payload: unknown) {
++      super(message)
++    }
++  },
++  enterpriseApi: {
++    scanIntegrationSuggestions: mocks.scan,
++    recordIntegrationHealthSnapshot: mocks.snapshot,
++    dismissIntegrationSuggestion: mocks.dismiss,
++  },
++  workflowsApi: {},
++}))
++vi.mock("@/components/enterprise/apply-suggestion-result-sheet", () => ({ ApplySuggestionResultSheet: () => null }))
++vi.mock("swr", () => ({
++  default: (key: string) => {
++    const mutate = vi.fn(async () => undefined)
++    if (key === "enterprise-integration-health") return { data: undefined, isLoading: true, mutate }
++    if (key === "enterprise-integration-health-history") return { data: { snapshots: [] }, mutate }
++    if (key === "enterprise-integration-suggestions") {
++      return {
++        data: {
++          suggestions: [
++            { id: "rec-1", title: "Connect your helpdesk", message: "Tickets mention it.", priority: 1, suggestionType: "connect_connector", connectorType: "zendesk" },
++          ],
++        },
++        mutate,
++      }
++    }
++    return { data: { alerts: [] }, mutate }
++  },
++}))
++
++import { EnterpriseCommandCenter } from "@/components/settings/enterprise-command-center"
++import { ApiRequestError } from "@/lib/api"
++
++Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
++let root: Root | undefined
++let container: HTMLDivElement
++beforeEach(() => vi.clearAllMocks())
++afterEach(async () => {
++  if (root) await act(async () => root?.unmount())
++  root = undefined
++  container?.remove()
++})
++async function render(canMaintain?: boolean) {
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++  await act(async () => root?.render(<EnterpriseCommandCenter canMaintain={canMaintain} />))
++}
++const button = (label: string) =>
++  [...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === label) ?? null
++
++describe("enterprise command center admin-only maintenance", () => {
++  it("lets members read but offers no scan, dismiss or snapshot", async () => {
++    await render()
++    expect(container.textContent).toContain("Connect your helpdesk")
++    expect(button("Apply")).not.toBeNull()
++    expect(button("Record snapshot")).toBeNull()
++    expect(button("Scan audit data")).toBeNull()
++    expect(button("Dismiss")).toBeNull()
++  })
++
++  it("offers the three controls to a server-confirmed workspace admin", async () => {
++    await render(true)
++    expect(button("Record snapshot")).not.toBeNull()
++    expect(button("Scan audit data")).not.toBeNull()
++    expect(button("Dismiss")).not.toBeNull()
++  })
++
++  it("reports a 403 as lost admin access, re-reads the role, and never retries", async () => {
++    mocks.scan.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
++    mocks.snapshot.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
++    mocks.dismiss.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
++    await render(true)
++    for (const label of ["Scan audit data", "Record snapshot", "Dismiss"]) {
++      await act(async () => button(label)!.click())
++    }
++    expect(mocks.toastError).toHaveBeenCalledTimes(3)
++    for (const call of mocks.toastError.mock.calls) {
++      expect(call[0]).toBe("Only workspace admins can do this. Your access may have changed.")
++    }
++    expect(mocks.revalidateOrgRole).toHaveBeenCalledTimes(3)
++    expect(mocks.scan).toHaveBeenCalledTimes(1)
++    expect(mocks.snapshot).toHaveBeenCalledTimes(1)
++    expect(mocks.dismiss).toHaveBeenCalledTimes(1)
++    expect(mocks.toastSuccess).not.toHaveBeenCalled()
++  })
++
++  it("keeps the general message for other failures", async () => {
++    mocks.scan.mockRejectedValue(new ApiRequestError("Server error", 500, {}))
++    await render(true)
++    await act(async () => button("Scan audit data")!.click())
++    expect(mocks.toastError).toHaveBeenCalledWith("Could not scan audit data")
++    expect(mocks.revalidateOrgRole).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/web/app/(app)/connectors/page.tsx b/apps/web/app/(app)/connectors/page.tsx
+index b998e40129f1eba604d7ae14d30703a12edb5b42..c580513950cb301d937e9f96d47de56112b219a9 100644
+--- a/apps/web/app/(app)/connectors/page.tsx
++++ b/apps/web/app/(app)/connectors/page.tsx
+@@ -2483,7 +2483,7 @@ function GoogleAdsCustomerPickerModal({
+ 
+ function ConnectorsPageContent() {
+   const { user } = useAuth()
+-  const { isAdmin: orgIsAdmin } = useOrgAdmin()
++  const { isAdmin: orgIsAdmin, isWorkspaceAdmin } = useOrgAdmin()
+   const router = useRouter()
+   const searchParams = useSearchParams()
+   const consumedConnectPreset = useRef<string | null>(null)
+@@ -3076,7 +3076,7 @@ function ConnectorsPageContent() {
+             ) : null}
+             {connectors.length > 0 ? (
+               <div data-testid="connectors-discovery">
+-                <ConnectorRecommendations canDismiss={isAdmin} onConnect={(type) => openAddModal(type)} />
++                <ConnectorRecommendations canDismiss={isWorkspaceAdmin} onConnect={(type) => openAddModal(type)} />
+                 <AvailableConnectorsStrip
+                   entries={availableToConnect}
+                   onBrowseAll={() => openAddModal()}
+diff --git a/apps/web/app/(app)/settings/enterprise/page.tsx b/apps/web/app/(app)/settings/enterprise/page.tsx
+index a91ed351c7b1df0210d5fcaec49d4ea3ce0e2354..b1bc924666efeb36baa306a6af576fbaa9bb85eb 100644
+--- a/apps/web/app/(app)/settings/enterprise/page.tsx
++++ b/apps/web/app/(app)/settings/enterprise/page.tsx
+@@ -68,7 +68,7 @@ function EnterprisePageContent() {
+   const { user, loading } = useAuth()
+   const { data: me } = useSWR(user ? "/api/auth/me" : null, fetcher)
+   const isPlatformAdmin = Boolean((me as { platformAdmin?: boolean } | undefined)?.platformAdmin)
+-  const { isAdmin, showAdmin, pending } = useOrgAdmin()
++  const { isAdmin, isWorkspaceAdmin, showAdmin, pending } = useOrgAdmin()
+   const canAct = isAdmin || isPlatformAdmin
+   const canSee = showAdmin || isPlatformAdmin
+   // File storage shows only for entitled orgs with the feature switched on.
+@@ -126,7 +126,7 @@ function EnterprisePageContent() {
+               })}
+             </nav>
+             <div className="ent-body">
+-              {active === "command-center" && <EnterpriseCommandCenter />}
++              {active === "command-center" && <EnterpriseCommandCenter canMaintain={isWorkspaceAdmin} />}
+               {active === "workforce" && <EnterpriseWorkforce />}
+               {active === "cost" && <EnterpriseCost />}
+               {active === "agent-roi" && <EnterpriseRoi isAdmin={canAct} />}
+diff --git a/apps/web/components/connectors/connector-recommendations.tsx b/apps/web/components/connectors/connector-recommendations.tsx
+index e2392c9bbc72ec18e7e795b86d3a65c2906e4a62..989c10d6a3e40634f0341643372cf7406e19c588 100644
+--- a/apps/web/components/connectors/connector-recommendations.tsx
++++ b/apps/web/components/connectors/connector-recommendations.tsx
+@@ -10,7 +10,8 @@ import {
+   NucleoClose,
+   NucleoIntelligence,
+ } from "@/components/icons/nucleo/semantic"
+-import { enterpriseApi } from "@/lib/api"
++import { ApiRequestError, enterpriseApi } from "@/lib/api"
++import { revalidateOrgRole } from "@/lib/use-org-admin"
+ import { ESTIMATED_CONFIDENCE_SHORT } from "@/lib/outcome-labels"
+ import { cn } from "@/lib/utils"
+ import type { IntegrationSuggestion } from "@/types/api"
+@@ -19,8 +20,8 @@ interface ConnectorRecommendationsProps {
+   /** Called when a recommendation is acted on so the parent can open the add-connector modal pre-filtered. */
+   onConnect?: (connectorType: string | null) => void
+   /**
+-   * Server-confirmed org admin. Core only lets admins dismiss recommendations,
+-   * so the dismiss control is hidden for everyone else.
++   * Server-confirmed admin in the selected workspace (`useOrgAdmin().isWorkspaceAdmin`).
++   * Core only lets admins dismiss recommendations, so the control is hidden for everyone else.
+    */
+   canDismiss?: boolean
+ }
+@@ -55,9 +56,14 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+     )
+     try {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+-    } catch {
++    } catch (error) {
+       // Not dismissed: show it again and say so rather than letting it silently return.
+-      toast.error("Could not dismiss the recommendation")
++      if (error instanceof ApiRequestError && error.status === 403) {
++        toast.error("Only workspace admins can dismiss recommendations. Your access may have changed.")
++        void revalidateOrgRole()
++      } else {
++        toast.error("Could not dismiss the recommendation")
++      }
+       mutate()
+     }
+   }
+diff --git a/apps/web/components/settings/enterprise-command-center.tsx b/apps/web/components/settings/enterprise-command-center.tsx
+index 8fabcb17688fc277d1444dd73e44aed46b0f1c83..e8f5407a738a06e45681a228e67aea73c1ca5bd7 100644
+--- a/apps/web/components/settings/enterprise-command-center.tsx
++++ b/apps/web/components/settings/enterprise-command-center.tsx
+@@ -12,7 +12,8 @@ import { useRouter } from "next/navigation"
+ import useSWR from "swr"
+ import { toast } from "@/components/agents/overlays/toast"
+ import { Activity, AlertTriangle, Camera, Gauge, Lightbulb, RefreshCw, ShieldAlert, Sparkles, TrendingUp } from "lucide-react"
+-import { enterpriseApi, workflowsApi } from "@/lib/api"
++import { ApiRequestError, enterpriseApi, workflowsApi } from "@/lib/api"
++import { revalidateOrgRole } from "@/lib/use-org-admin"
+ import type { IntegrationHealthScore, IntegrationSuggestionApplyResponse } from "@/types/api"
+ import {
+   DIMENSION_LABELS,
+@@ -58,7 +59,23 @@ function HealthRing({ health }: { health: IntegrationHealthScore }) {
+   )
+ }
+ 
+-export function EnterpriseCommandCenter() {
++/** Core refused because the caller is not an admin here (any more): say so and re-read the role. */
++function reportAdminRefusal(error: unknown, fallback: string): void {
++  if (error instanceof ApiRequestError && error.status === 403) {
++    toast.error("Only workspace admins can do this. Your access may have changed.")
++    void revalidateOrgRole()
++    return
++  }
++  toast.error(fallback)
++}
++
++export function EnterpriseCommandCenter({ canMaintain = false }: {
++  /**
++   * Server-confirmed admin in the selected workspace (`useOrgAdmin().isWorkspaceAdmin`). Core
++   * requires it for scan, dismiss and health snapshots; reading stays open to everyone here.
++   */
++  canMaintain?: boolean
++}) {
+   const router = useRouter()
+   const [busy, setBusy] = useState<string | null>(null)
+   const [applyingId, setApplyingId] = useState<string | null>(null)
+@@ -97,8 +114,8 @@ export function EnterpriseCommandCenter() {
+       await enterpriseApi.recordIntegrationHealthSnapshot(LOOKBACK_DAYS)
+       await Promise.all([health.mutate(), history.mutate()])
+       toast.success("Health snapshot recorded")
+-    } catch {
+-      toast.error("Could not record a snapshot")
++    } catch (error) {
++      reportAdminRefusal(error, "Could not record a snapshot")
+     } finally {
+       setBusy(null)
+     }
+@@ -110,8 +127,8 @@ export function EnterpriseCommandCenter() {
+       await enterpriseApi.scanIntegrationSuggestions(LOOKBACK_DAYS)
+       await suggestions.mutate()
+       toast.success("Recommendations updated from audit data")
+-    } catch {
+-      toast.error("Could not scan audit data")
++    } catch (error) {
++      reportAdminRefusal(error, "Could not scan audit data")
+     } finally {
+       setBusy(null)
+     }
+@@ -136,8 +153,8 @@ export function EnterpriseCommandCenter() {
+     try {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+       await suggestions.mutate()
+-    } catch {
+-      toast.error("Could not dismiss the recommendation")
++    } catch (error) {
++      reportAdminRefusal(error, "Could not dismiss the recommendation")
+     } finally {
+       setBusy(null)
+     }
+@@ -218,10 +235,12 @@ export function EnterpriseCommandCenter() {
+             <RefreshCw size={15} className={busy === "refresh" ? "animate-spin" : undefined} aria-hidden />
+             Refresh
+           </button>
++          {canMaintain ? (
+           <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void recordSnapshot()}>
+             <Camera size={15} aria-hidden />
+             {busy === "snapshot" ? "Recording…" : "Record snapshot"}
+           </button>
++          ) : null}
+         </div>
+       </div>
+ 
+@@ -291,10 +310,12 @@ export function EnterpriseCommandCenter() {
+               <Lightbulb size={17} aria-hidden />
+               <h3>Recommendations</h3>
+             </div>
+-            <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
+-              <Sparkles size={14} aria-hidden />
+-              {busy === "scan" ? "Scanning…" : "Scan audit data"}
+-            </button>
++            {canMaintain ? (
++              <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
++                <Sparkles size={14} aria-hidden />
++                {busy === "scan" ? "Scanning…" : "Scan audit data"}
++              </button>
++            ) : null}
+           </div>
+           <p className="ent-card-sub">Suggested fixes for reviews and QBRs</p>
+           {suggestions.error && !suggestions.data ? (
+@@ -304,7 +325,11 @@ export function EnterpriseCommandCenter() {
+           ) : recs.length === 0 ? (
+             <div className="gs-empty" style={{ padding: "18px 8px" }}>
+               <b>None yet</b>
+-              <p>Scan audit data after agents and people use connectors to get tailored next steps.</p>
++              <p>
++                {canMaintain
++                  ? "Scan audit data after agents and people use connectors to get tailored next steps."
++                  : "A workspace admin can scan audit data for tailored next steps."}
++              </p>
+             </div>
+           ) : (
+             recs.map((rec) => {
+@@ -339,14 +364,16 @@ export function EnterpriseCommandCenter() {
+                           Open connectors
+                         </Link>
+                       ) : null}
+-                      <button
+-                        type="button"
+-                        className="gs-btn text sm"
+-                        disabled={busy === rec.id}
+-                        onClick={() => void dismissSuggestion(rec.id)}
+-                      >
+-                        {busy === rec.id ? "Dismissing…" : "Dismiss"}
+-                      </button>
++                      {canMaintain ? (
++                        <button
++                          type="button"
++                          className="gs-btn text sm"
++                          disabled={busy === rec.id}
++                          onClick={() => void dismissSuggestion(rec.id)}
++                        >
++                          {busy === rec.id ? "Dismissing…" : "Dismiss"}
++                        </button>
++                      ) : null}
+                     </div>
+                   </div>
+                 </div>
+diff --git a/apps/web/lib/use-org-admin.ts b/apps/web/lib/use-org-admin.ts
+index 5f3a6ada5deda82708a585f9ca73e318c2e1a57b..29fda27e9fee76dae9ea12faf41813a37a86f3d1 100644
+--- a/apps/web/lib/use-org-admin.ts
++++ b/apps/web/lib/use-org-admin.ts
+@@ -1,17 +1,32 @@
+ "use client"
+ 
+ import { useEffect, useMemo } from "react"
+-import useSWR from "swr"
++import useSWR, { mutate as mutateGlobal } from "swr"
+ import { fetcher as apiFetcher } from "@/lib/fetcher"
+ import { useAuth } from "@/lib/auth-context"
+ import { getQuickOrgId } from "@/lib/org-context"
+ import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
+ 
+ type AuthMeResponse = {
++  /** The org Core resolved this answer for (the selected org, from the request's org context). */
++  org_id?: string | null
++  /** Membership role in `org_id`. */
+   role?: string
++  platformAdmin?: boolean
+   organizations?: Array<{ id?: string; role?: string }>
+ }
+ 
++const LITE_MEMBERSHIP_KEY = "/api/settings/lite-membership"
++const AUTH_ME_KEY = "/api/auth/me"
++
++/**
++ * Ask Core again for the role in the selected workspace, e.g. after Core refused an
++ * admin-only write with 403. Controls follow the fresh answer; nothing is retried.
++ */
++export function revalidateOrgRole(): Promise<unknown> {
++  return Promise.all([mutateGlobal(LITE_MEMBERSHIP_KEY), mutateGlobal(AUTH_ME_KEY)])
++}
++
+ type LiteMembershipResponse = {
+   is_admin?: boolean
+ }
+@@ -28,6 +43,12 @@ export interface OrgAdminState {
+    * the role regardless.
+    */
+   isAdmin: boolean
++  /**
++   * Server-confirmed owner/admin of the selected org, or platform admin: the rule Core's
++   * `require_admin` applies. Unlike `isAdmin`, a department manager does not qualify.
++   * Gate controls whose routes use `require_admin` on this; Core still enforces it.
++   */
++  isWorkspaceAdmin: boolean
+   /**
+    * Best current answer, for deciding what to *show* (e.g. admin nav entries
+    * and admin sections): the server's answer once it arrives, otherwise the
+@@ -56,22 +77,25 @@ export function useOrgAdmin(): OrgAdminState {
+   const orgId = typeof window === "undefined" ? null : getQuickOrgId()
+ 
+   const { data: membership, error: membershipError, isLoading: membershipLoading } = useSWR<LiteMembershipResponse>(
+-    user ? "/api/settings/lite-membership" : null,
++    user ? LITE_MEMBERSHIP_KEY : null,
+     apiFetcher,
+     { revalidateOnFocus: false },
+   )
+   const { data: meData, error: meError, isLoading: meLoading } = useSWR<AuthMeResponse>(
+-    user ? "/api/auth/me" : null,
++    user ? AUTH_ME_KEY : null,
+     apiFetcher,
+     { revalidateOnFocus: false },
+   )
+ 
+   const cached = useMemo(() => readCachedOrgAdmin(userId, orgId), [userId, orgId])
+ 
+-  const freshPositive =
+-    membership?.is_admin === true ||
+-    isAdminRole(meData?.role) ||
+-    (meData?.organizations ?? []).some((org) => isAdminRole(org.role))
++  // Only the selected org's role counts: being admin of another org grants nothing here.
++  const meIsForSelectedOrg = Boolean(meData) && (!meData?.org_id || !orgId || meData.org_id === orgId)
++  const selectedOrgRole = meIsForSelectedOrg
++    ? meData?.role ?? meData?.organizations?.find((org) => org.id === orgId)?.role
++    : undefined
++  const isWorkspaceAdmin = meIsForSelectedOrg && (meData?.platformAdmin === true || isAdminRole(selectedOrgRole))
++  const freshPositive = membership?.is_admin === true || isAdminRole(selectedOrgRole)
+   const membershipSettled = membership !== undefined || membershipError !== undefined
+   const meSettled = meData !== undefined || meError !== undefined
+   const settled = Boolean(user) && !membershipLoading && !meLoading && membershipSettled && meSettled
+@@ -89,6 +113,7 @@ export function useOrgAdmin(): OrgAdminState {
+ 
+   return {
+     isAdmin: freshPositive,
++    isWorkspaceAdmin,
+     showAdmin: confirmed ? freshPositive : cached === true,
+     confirmed,
+     loading: authLoading || membershipLoading || meLoading,
+-- 
+2.43.0
+

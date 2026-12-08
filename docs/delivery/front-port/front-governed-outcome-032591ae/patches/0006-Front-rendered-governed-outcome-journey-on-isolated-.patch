@@ -1,0 +1,535 @@
+From abe44471ca090e41e506e7adb7a853f8448d6fc4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 05:32:11 +0000
+Subject: [PATCH 6/7] Front: rendered governed-outcome journey on isolated
+ fixtures
+
+Playwright journey (desktop and Pixel 7) over the existing /e2e/shots
+harness with no backend and no live provider: Goal ledger states
+(pending, declined, confirmed but unmeasured, uncertain proof, measured
+zero, signed incomplete), recommendation dismiss for SMB member and
+owner, MSP operator denied in a client org, enterprise admin losing
+authority after a 403 while reads stay. Checks no retry, no horizontal
+scroll, product console errors, and toasts clear of the bottom nav.
+Non-localhost requests are blocked and recorded. Adds a Settings >
+Enterprise shot surface.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../e2e/shots/settings-enterprise/page.tsx    |  12 ++
+ apps/web/app/e2e/shots/shot-view.tsx          |   2 +
+ e2e/front-journey/.gitignore                  |   1 +
+ e2e/front-journey/fixtures.ts                 | 199 ++++++++++++++++++
+ .../governed-outcome-journey.spec.ts          | 189 +++++++++++++++++
+ playwright.front-journey.config.ts            |  49 +++++
+ 6 files changed, 452 insertions(+)
+ create mode 100644 apps/web/app/e2e/shots/settings-enterprise/page.tsx
+ create mode 100644 e2e/front-journey/.gitignore
+ create mode 100644 e2e/front-journey/fixtures.ts
+ create mode 100644 e2e/front-journey/governed-outcome-journey.spec.ts
+ create mode 100644 playwright.front-journey.config.ts
+
+diff --git a/apps/web/app/e2e/shots/settings-enterprise/page.tsx b/apps/web/app/e2e/shots/settings-enterprise/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..7da8afad6b17d1f23f2f26ddf50cc970a96edbd6
+--- /dev/null
++++ b/apps/web/app/e2e/shots/settings-enterprise/page.tsx
+@@ -0,0 +1,12 @@
++import { Suspense } from "react"
++
++import { ShotSurface } from "../shot-view"
++
++/** Settings > Enterprise (command center) under the fixture harness; reads `?section=` like the app. */
++export default function Page() {
++  return (
++    <Suspense fallback={null}>
++      <ShotSurface name="settings-enterprise" />
++    </Suspense>
++  )
++}
+diff --git a/apps/web/app/e2e/shots/shot-view.tsx b/apps/web/app/e2e/shots/shot-view.tsx
+index 142561e679ed1a9887d1f47b6debfdb2b9acdf0e..76fb036be0168d327fd3dc5fd54820ee2cb706e9 100644
+--- a/apps/web/app/e2e/shots/shot-view.tsx
++++ b/apps/web/app/e2e/shots/shot-view.tsx
+@@ -24,6 +24,7 @@ import ModelStudioPage from "@/app/(app)/intelligence/model-studio/page"
+ import GoalsPage from "@/app/(app)/goals/page"
+ import PlaysPage from "@/app/(app)/plays/page"
+ import SettingsPage from "@/app/(app)/settings/page"
++import EnterpriseSettingsPage from "@/app/(app)/settings/enterprise/page"
+ import TrustSafetyPage from "@/app/(app)/trust-safety/page"
+ import SecuritySettingsPage from "@/app/(app)/settings/security/page"
+ import RolesSettingsPage from "@/app/(app)/settings/roles/page"
+@@ -72,6 +73,7 @@ export const SHOT_SURFACES = {
+   goals: GoalsPage,
+   plays: PlaysPage,
+   settings: SettingsPage,
++  "settings-enterprise": EnterpriseSettingsPage,
+   audit: TrustSafetyPage,
+   "settings-security": SecuritySettingsPage,
+   "settings-roles": RolesSettingsPage,
+diff --git a/e2e/front-journey/.gitignore b/e2e/front-journey/.gitignore
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbca22537997fac50f623ee6eb31f9bb2bb30799
+--- /dev/null
++++ b/e2e/front-journey/.gitignore
+@@ -0,0 +1 @@
++results/
+diff --git a/e2e/front-journey/fixtures.ts b/e2e/front-journey/fixtures.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..87df340d6181746e46df4bdb9a1863893535e30e
+--- /dev/null
++++ b/e2e/front-journey/fixtures.ts
+@@ -0,0 +1,199 @@
++import type { Page } from "@playwright/test"
++
++/**
++ * ISOLATED LOCAL FIXTURES. Not Codex's joined proof, not production data. Shapes follow the
++ * contracts in source 032591ae (CR-3 objective_execution_scope.py, /api/auth/me _compute_me,
++ * /api/settings/lite-membership, enterprise routes with require_admin). Nothing here invents a
++ * route, field, receipt or successful result: every success shown is one the fixture states.
++ */
++export const ORG = "00000000-0000-0000-0000-000000000001" // the harness's selected org
++export const MSP_ORG = "00000000-0000-0000-0000-0000000000aa"
++
++export type Reply = { status?: number; body: unknown }
++export type Overrides = Record<string, Reply>
++
++export function me(role: string | null, opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }> } = {}) {
++  return {
++    user_id: "shot-user",
++    org_id: ORG,
++    role,
++    platformAdmin: opts.platformAdmin ?? false,
++    organizations: opts.organizations ?? [{ id: ORG, name: "Northwind Logistics", role: role ?? "member" }],
++    current_org: { id: ORG, name: "Northwind Logistics" },
++    billing: { can_access_app: true, billing_status: "active", plan: "control" },
++  }
++}
++
++export const persona = {
++  smbMember: { "/api/auth/me": { body: me("member") }, "/api/settings/lite-membership": { body: { is_admin: false } } },
++  smbOwner: { "/api/auth/me": { body: me("owner") }, "/api/settings/lite-membership": { body: { is_admin: true } } },
++  /** Owner of the MSP's own org, member of the selected client org. */
++  mspOperatorInClient: {
++    "/api/auth/me": {
++      body: me("member", {
++        organizations: [
++          { id: MSP_ORG, role: "owner" },
++          { id: ORG, role: "member" },
++        ],
++      }),
++    },
++    "/api/settings/lite-membership": { body: { is_admin: false } },
++  },
++  enterpriseAdmin: { "/api/auth/me": { body: me("admin") }, "/api/settings/lite-membership": { body: { is_admin: true } } },
++} satisfies Record<string, Overrides>
++
++export const suggestion = {
++  id: "sug-fixture-1",
++  suggestionType: "connect_connector",
++  connectorType: "zendesk",
++  title: "Connect your helpdesk",
++  message: "Your team mentions helpdesk tickets in 14 runs this month.",
++  evidence: {},
++  confidence: 0.82,
++  priority: 90,
++  status: "open",
++}
++
++export const health = {
++  score: 72,
++  grade: "at_risk",
++  dimensions: {
++    connectorsLive: { score: 80, label: "Connector health", summary: "4 of 5 connectors live" },
++    workflowSuccessRate: { score: 64, label: "Workflow success", summary: "64% of runs succeeded" },
++  },
++  risks: [],
++  weights: { connectorsLive: 0.5, workflowSuccessRate: 0.5 },
++  lookbackDays: 30,
++  computedAt: "2026-12-08T08:00:00Z",
++}
++
++export const enterpriseReads: Overrides = {
++  "/api/enterprise/integration-health": { body: health },
++  "/api/enterprise/integration-health/history": { body: { snapshots: [], count: 0 } },
++  "/api/enterprise/integration-suggestions": { body: { suggestions: [suggestion], count: 1 } },
++}
++
++/** A Goal's CR-3 progress with the run states Core writes today. */
++export function goalProgress(over: { attributed?: Record<string, number>; status?: "available" | "partial" | "unavailable" }) {
++  return {
++    objectiveId: "goal_overdue",
++    statement: "Resolve 95% of priority tickets within SLA this month",
++    status: "active",
++    metricKey: "sla_met_pct",
++    target: 95,
++    period: "month",
++    current: 88,
++    currentStatus: "verified",
++    remaining: 7,
++    metrics: [{ metricKey: "sla_met_pct", status: "verified", value: 88, unit: "percent", currency: null, verifiedResultCount: 3, assistedResultCount: 0, reason: null }],
++    attributedToObjective: over.attributed ?? {},
++    attributionStatus: over.status ?? "unavailable",
++    actionsAwaitingVerification: 1,
++    plan: [{ playKey: "ticket_triage", name: "Priority ticket triage", why: "Routes priority tickets for approval.", status: "ready", movesPrimary: true }],
++    planHistory: [{ revision: 1, reason: "legacy_promotion" }],
++    truthRule: "A ticket counts once the helpdesk shows it resolved inside its SLA.",
++    linkedRecords: {
++      status: "available",
++      truncated: false,
++      runs: [
++        { runId: "run_pending", playRunId: "prun_1", status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "appr_1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_rejected", playRunId: "prun_2", status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "appr_2", status: "rejected" }], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_ticket", playRunId: "prun_3", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_3", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "out_1", receiptId: "rcpt_1", verifiedAt: "2026-12-08T07:30:00Z", result: "success" }] },
++        { runId: "run_done", playRunId: "prun_4", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_verifying", playRunId: "prun_5", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_unknown", playRunId: "prun_6", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
++      ],
++    },
++  }
++}
++
++/**
++ * Layers per-test replies over the /e2e/shots harness. The harness patches window.fetch during
++ * HTML parse; this wraps whatever it installs, answers listed "METHOD /path" or "/path" first,
++ * and records every request so tests can prove nothing was retried.
++ */
++export async function installOverrides(page: Page, overrides: Overrides) {
++  await page.addInitScript((initial: Overrides) => {
++    const w = window as unknown as {
++      __FJ: Overrides
++      __FJ_CALLS: string[]
++      fetch: typeof fetch
++    }
++    w.__FJ = initial
++    w.__FJ_CALLS = []
++    const native = window.fetch.bind(window)
++    let inner: typeof fetch | null = null
++    let depth = 0
++    const wrapped: typeof fetch = (input, init) => {
++      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
++      let path = url
++      try {
++        path = new URL(url, window.location.origin).pathname
++      } catch {
++        // keep url
++      }
++      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
++      if (path.startsWith("/api/")) w.__FJ_CALLS.push(`${method} ${path}`)
++      const hit = w.__FJ[`${method} ${path}`] ?? (method === "GET" ? w.__FJ[path] : undefined)
++      if (hit) {
++        return Promise.resolve(
++          new Response(JSON.stringify(hit.body), { status: hit.status ?? 200, headers: { "content-type": "application/json" } }),
++        )
++      }
++      if (!inner || depth > 0) return native(input, init)
++      depth += 1
++      try {
++        return inner(input, init)
++      } finally {
++        depth -= 1
++      }
++    }
++    Object.defineProperty(window, "fetch", {
++      configurable: true,
++      get: () => wrapped,
++      set: (value: typeof fetch) => {
++        inner = value
++      },
++    })
++  }, overrides)
++}
++
++export async function setReplies(page: Page, overrides: Overrides) {
++  await page.evaluate((next) => {
++    const w = window as unknown as { __FJ: Record<string, unknown> }
++    Object.assign(w.__FJ, next)
++  }, overrides)
++}
++
++export async function calls(page: Page, entry: string): Promise<number> {
++  return page.evaluate((e) => (window as unknown as { __FJ_CALLS: string[] }).__FJ_CALLS.filter((c) => c === e).length, entry)
++}
++
++/** No horizontal scroll at this viewport. */
++export async function noHorizontalOverflow(page: Page): Promise<{ scrollWidth: number; innerWidth: number }> {
++  return page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }))
++}
++
++/**
++ * Pixels by which the settled toast overlaps the mobile bottom nav: 0 when clear or when the nav
++ * isn't shown, -1 when no toast is on screen. Waits until the toast stops moving (entry animation).
++ */
++export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
++  return page.evaluate(async () => {
++    const read = () => {
++      const toast = document.querySelector("[data-sonner-toast]")
++      return toast ? toast.getBoundingClientRect() : null
++    }
++    let last = read()
++    for (let i = 0; i < 20; i++) {
++      await new Promise((resolve) => setTimeout(resolve, 150))
++      const next = read()
++      if (last && next && Math.abs(next.top - last.top) < 0.5) break
++      last = next
++    }
++    if (!last) return -1
++    const nav = document.querySelector("[data-mobile-bottom-nav]")
++    if (!nav || getComputedStyle(nav).display === "none") return 0
++    return Math.max(0, Math.round(last.bottom - nav.getBoundingClientRect().top))
++  })
++}
+diff --git a/e2e/front-journey/governed-outcome-journey.spec.ts b/e2e/front-journey/governed-outcome-journey.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6443a07180ebb5c248957f3c4c6a86e7d36e90c
+--- /dev/null
++++ b/e2e/front-journey/governed-outcome-journey.spec.ts
+@@ -0,0 +1,189 @@
++import { expect, test, type Page } from "@playwright/test"
++import {
++  calls,
++  enterpriseReads,
++  goalProgress,
++  installOverrides,
++  noHorizontalOverflow,
++  persona,
++  setReplies,
++  suggestion,
++  toastOverlapWithBottomNav,
++  type Overrides,
++} from "./fixtures"
++
++/**
++ * FRONT-005 rendered journey on ISOLATED LOCAL FIXTURES (source 032591ae + Front correction).
++ * Personas: SMB member and owner, MSP operator inside a client org, enterprise admin whose
++ * authority changes. Core enforcement is not exercised here (no backend): this proves what the
++ * Front shows and asks for. Authenticated isolated acceptance is still required.
++ */
++const SHOTS = "test-results-front-journey"
++
++const consoleErrors = new WeakMap<Page, string[]>()
++
++async function open(page: Page, path: string, overrides: Overrides) {
++  const errors: string[] = []
++  consoleErrors.set(page, errors)
++  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`))
++  page.on("console", (msg) => {
++    if (msg.type() === "error") errors.push(msg.text())
++  })
++  // Isolation: nothing leaves localhost. Blocked hosts are recorded on the test, not hidden.
++  const external = new Set<string>()
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => {
++    external.add(new URL(route.request().url()).host)
++    return route.abort("blockedbyclient")
++  })
++  page.on("close", () => {
++    if (external.size) test.info().annotations.push({ type: "external-host-blocked", description: [...external].join(", ") })
++  })
++  await installOverrides(page, overrides)
++  await page.goto(path)
++}
++
++async function snap(page: Page, name: string) {
++  const project = test.info().project.name
++  await page.screenshot({ path: `e2e/front-journey/results/${project}-${name}.png`, fullPage: false })
++}
++
++async function expectFits(page: Page) {
++  const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(innerWidth + 1)
++}
++
++/**
++ * Errors that are product defects. Excluded, and listed in the handoff: dev-server noise, and
++ * React's dev warning about the /e2e/shots layout's own inline bootstrap <script> (harness only).
++ */
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource: net::ERR_CONNECTION_REFUSED|Encountered a script tag while rendering React component/
++function productErrors(page: Page): string[] {
++  return (consoleErrors.get(page) ?? []).filter((text) => !HARNESS_NOISE.test(text))
++}
++
++test.describe("Goal ledger: pending, declined, uncertain and measured states (SMB owner)", () => {
++  test("a completed run or confirmed ticket action shows no SLA progress before measurement", async ({ page }) => {
++    await open(page, "/e2e/shots/goal-detail", {
++      ...persona.smbOwner,
++      "/api/goals/objectives/goal_overdue/progress": { body: goalProgress({ attributed: {}, status: "partial" }) },
++    })
++    await expect(page.getByRole("heading", { level: 1, name: /Resolve 95% of priority tickets/ })).toBeVisible()
++    // Core's measured current is shown as Core's; nothing from runs is added to it.
++    const stats = page.locator(".gl-stats")
++    await expect(stats.getByText("Confirmed from this goal’s Plays")).toBeVisible()
++    await expect(stats.locator("dd").nth(1)).toHaveText("Unknown")
++    await expect(stats.locator("dd").nth(2)).toHaveText("1")
++    const ledger = page.locator("#ledger")
++    await expect(ledger.getByText("A decision is waiting on you")).toBeVisible()
++    await expect(ledger.getByText("A decision was declined")).toBeVisible()
++    await expect(ledger.getByText("Run cancelled")).toHaveCount(0)
++    await expect(ledger.getByText(/Action confirmed in the source system\. The goal's number moves only when Core measures the outcome\./)).toBeVisible()
++    await expect(ledger.getByText("Run finished with no verified outcome")).toBeVisible()
++    await expect(ledger.getByText("Done, waiting for the source system to confirm")).toBeVisible()
++    await expect(ledger.getByText("Run finished · evidence unavailable")).toBeVisible()
++    await expect(page.getByRole("link", { name: "Review decision" })).toHaveAttribute("href", "/approvals?id=appr_1")
++    await expectFits(page)
++    await snap(page, "goal-ledger-unmeasured")
++    expect(productErrors(page)).toEqual([])
++  })
++
++  test("a measured zero is shown as zero, not unknown", async ({ page }) => {
++    await open(page, "/e2e/shots/goal-detail", {
++      ...persona.smbOwner,
++      "/api/goals/objectives/goal_overdue/progress": { body: goalProgress({ attributed: { sla_met_pct: 0 }, status: "available" }) },
++    })
++    const confirmed = page.locator(".gl-stats dd").nth(1)
++    await expect(confirmed).toHaveText(/^0/)
++    await expect(confirmed).not.toHaveText(/Unknown|Incomplete/)
++    await snap(page, "goal-ledger-measured-zero")
++    expect(productErrors(page)).toEqual([])
++  })
++
++  test("a signed incomplete total is marked incomplete and not a bound", async ({ page }) => {
++    await open(page, "/e2e/shots/goal-detail", {
++      ...persona.smbOwner,
++      "/api/goals/objectives/goal_overdue/progress": { body: goalProgress({ attributed: { sla_met_pct: -2 }, status: "partial" }) },
++    })
++    await expect(page.locator(".gl-stats dd").nth(1)).toHaveText(/-2.*Incomplete|−2.*Incomplete/)
++    await expect(page.getByText(/may raise or lower it/)).toBeVisible()
++    await snap(page, "goal-ledger-signed-incomplete")
++  })
++})
++
++test.describe("Recommendation dismiss follows Core's admin rule (SMB)", () => {
++  test("a member can read recommendations but gets no dismiss control", async ({ page }) => {
++    await open(page, "/e2e/shots/connectors", {
++      ...persona.smbMember,
++      "/api/enterprise/integration-suggestions": { body: { suggestions: [suggestion], count: 1 } },
++    })
++    const section = page.getByRole("region", { name: "Recommended connectors" })
++    await expect(section.getByText(suggestion.title)).toBeVisible()
++    await expect(section.getByRole("button", { name: `Dismiss ${suggestion.title}` })).toHaveCount(0)
++    await expectFits(page)
++    await snap(page, "connectors-member-no-dismiss")
++  })
++
++  test("an owner whose role is withdrawn sees the refusal, the card back, and no retry", async ({ page }) => {
++    await open(page, "/e2e/shots/connectors", {
++      ...persona.smbOwner,
++      "/api/enterprise/integration-suggestions": { body: { suggestions: [suggestion], count: 1 } },
++      [`POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`]: { status: 403, body: { detail: "Admin role required" } },
++    })
++    const section = page.getByRole("region", { name: "Recommended connectors" })
++    const dismiss = section.getByRole("button", { name: `Dismiss ${suggestion.title}` })
++    await expect(dismiss).toHaveCount(1)
++    // Authority changes in Core before the click; the next role read returns member.
++    await setReplies(page, persona.smbMember)
++    await dismiss.focus()
++    await page.keyboard.press("Enter")
++    await expect(page.getByText("Only workspace admins can dismiss recommendations. Your access may have changed.")).toBeVisible()
++    expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
++    await expect(section.getByText(suggestion.title)).toBeVisible()
++    await expect(dismiss).toHaveCount(0)
++    expect(await calls(page, `POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`)).toBe(1)
++    await snap(page, "connectors-owner-403-recovered")
++    expect(productErrors(page)).toEqual([])
++  })
++})
++
++test.describe("Enterprise command center (MSP and enterprise)", () => {
++  test("an MSP owner inside a client org where they are a member gets an accessible denial", async ({ page }) => {
++    await open(page, "/e2e/shots/settings-enterprise?section=command-center", { ...persona.mspOperatorInClient, ...enterpriseReads })
++    await expect(page.getByText("Enterprise settings are only available to workspace owners and admins.", { exact: false })).toBeVisible()
++    await expect(page.getByRole("button", { name: "Scan audit data" })).toHaveCount(0)
++    await expect(page.getByRole("button", { name: "Record snapshot" })).toHaveCount(0)
++    await expectFits(page)
++    await snap(page, "enterprise-msp-client-denied")
++  })
++
++  test("an admin keeps read access after a 403 removes the maintenance controls, with no retry", async ({ page }) => {
++    await open(page, "/e2e/shots/settings-enterprise?section=command-center", {
++      ...persona.enterpriseAdmin,
++      ...enterpriseReads,
++      "POST /api/enterprise/integration-suggestions/scan": { status: 403, body: { detail: "Admin role required" } },
++    })
++    await expect(page.getByRole("heading", { name: "Recommendations" })).toBeVisible()
++    const recs = page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
++    const scan = page.getByRole("button", { name: "Scan audit data" })
++    await expect(scan).toBeVisible()
++    await expect(page.getByRole("button", { name: "Record snapshot" })).toBeVisible()
++    await expect(recs.getByRole("button", { name: "Dismiss" })).toBeVisible()
++    await snap(page, "enterprise-admin-controls")
++    // Core withdraws the role: lite-membership still says admin (department manager), auth/me says member.
++    await setReplies(page, { "/api/auth/me": persona.smbMember["/api/auth/me"] })
++    await scan.click()
++    await expect(page.getByText("Only workspace admins can do this. Your access may have changed.")).toBeVisible()
++    expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
++    await expect(page.getByRole("button", { name: "Scan audit data" })).toHaveCount(0)
++    await expect(page.getByRole("button", { name: "Record snapshot" })).toHaveCount(0)
++    await expect(recs.getByRole("button", { name: "Dismiss" })).toHaveCount(0)
++    // Reading stays: the recommendation and its Apply action remain.
++    await expect(recs.getByText(suggestion.title, { exact: false })).toBeVisible()
++    await expect(recs.getByRole("button", { name: "Apply" })).toBeVisible()
++    expect(await calls(page, "POST /api/enterprise/integration-suggestions/scan")).toBe(1)
++    await expectFits(page)
++    await snap(page, "enterprise-admin-403-read-only")
++    expect(productErrors(page)).toEqual([])
++  })
++})
+diff --git a/playwright.front-journey.config.ts b/playwright.front-journey.config.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e716c3138e78f2cc465410f3715299268e019a2e
+--- /dev/null
++++ b/playwright.front-journey.config.ts
+@@ -0,0 +1,49 @@
++import { defineConfig, devices } from "@playwright/test"
++
++/**
++ * FRONT-005/004 rendered journey on isolated local fixtures (see e2e/front-journey/).
++ * No backend, no Supabase project, no live provider: the web app runs with the existing
++ * /e2e/shots fixture harness and placeholder Supabase values that point at localhost only.
++ * This is local evidence, not authenticated acceptance.
++ */
++const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3001"
++const port = new URL(baseURL).port || "3001"
++
++export default defineConfig({
++  testDir: "./e2e/front-journey",
++  testMatch: "**/*.spec.ts",
++  fullyParallel: false,
++  workers: 1,
++  retries: 0,
++  timeout: 120_000,
++  expect: { timeout: 30_000 },
++  reporter: [["list"], ["junit", { outputFile: "e2e/front-journey/results/junit.xml" }]],
++  outputDir: "e2e/front-journey/results/artifacts",
++  use: {
++    baseURL,
++    trace: "retain-on-failure",
++    screenshot: "only-on-failure",
++    // Optional: a preinstalled Chromium when the pinned Playwright's own browser isn't installed.
++    launchOptions: process.env.PW_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PW_CHROMIUM_EXECUTABLE } : {},
++  },
++  projects: [
++    { name: "desktop-chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } } },
++    { name: "mobile-chromium", use: { ...devices["Pixel 7"] } },
++  ],
++  webServer: {
++    command: `pnpm exec next dev --port ${port}`,
++    cwd: "apps/web",
++    url: `${baseURL}/e2e/shots/goal-detail`,
++    reuseExistingServer: true,
++    timeout: 240_000,
++    env: {
++      NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
++      NEXT_PUBLIC_SUPABASE_ANON_KEY: "local-fixture-anon",
++      NEXT_PUBLIC_APP_URL: baseURL,
++      FASTAPI_BASE_URL: "http://127.0.0.1:9",
++      PLAYWRIGHT_E2E: "1",
++      NEXT_PUBLIC_PLAYWRIGHT_E2E: "1",
++      NEXT_TELEMETRY_DISABLED: "1",
++    },
++  },
++})
+-- 
+2.43.0
+

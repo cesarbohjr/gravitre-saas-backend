@@ -1,0 +1,37 @@
+From 02b02d7584dc0dc81dea75e6ee1851763e34e6a0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 05:32:11 +0000
+Subject: [PATCH 5/7] Front: keep toasts above the mobile bottom nav
+
+Below md the bottom nav (h-14 plus safe area) covered the lower part of
+a toast, so a refusal such as a 403 was unreadable on phones. While the
+nav is on screen, toasts now sit 12px above it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/app/globals.css | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/apps/web/app/globals.css b/apps/web/app/globals.css
+index 004cdca8c9cd3b14102c19d8f67cb35e0505ee51..f7c5c80e890fa9052994440154959aaa2a6e3c98 100644
+--- a/apps/web/app/globals.css
++++ b/apps/web/app/globals.css
+@@ -1726,3 +1726,14 @@ details[open] > .g-disclosure > :first-child::after {
+   .mk-voice-ring { opacity: 0; }
+ }
+ 
++
++/*
++ * Toasts sit above the mobile bottom nav (h-14 + safe area, shown below md) instead of under it,
++ * where an error such as a 403 refusal was unreadable. Only while that nav is on screen.
++ */
++@media (max-width: 767.98px) {
++  body:has([data-mobile-bottom-nav]) [data-sonner-toaster][data-y-position="bottom"] {
++    --offset-bottom: calc(3.5rem + 12px + env(safe-area-inset-bottom)) !important;
++    --mobile-offset-bottom: calc(3.5rem + 12px + env(safe-area-inset-bottom)) !important;
++  }
++}
+-- 
+2.43.0
+

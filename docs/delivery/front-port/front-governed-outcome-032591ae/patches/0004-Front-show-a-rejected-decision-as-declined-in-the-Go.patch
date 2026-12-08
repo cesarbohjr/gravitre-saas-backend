@@ -1,0 +1,189 @@
+From b9cde03aa7cd5fdbd7d179ee4ecfc31a7d075949 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 05:20:27 +0000
+Subject: [PATCH 4/7] Front: show a rejected decision as declined in the Goal
+ ledger
+
+Core cancels a run when its decision is rejected (status cancelled,
+approval_status rejected). The ledger checked cancelled first and showed
+Cancelled. It now reads the run's approval status, also when the
+decision is beyond the 50 listed, and keeps a run waiting on an unlisted
+decision under Waiting. A confirmed action's detail now says the goal's
+number moves only when Core measures the outcome.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../goals/goal-ledger-core-shapes.test.ts     | 104 ++++++++++++++++++
+ .../components/goals/objective-goal-page.tsx  |  10 +-
+ apps/web/lib/goals/outcome-ledger.ts          |   8 +-
+ 3 files changed, 118 insertions(+), 4 deletions(-)
+ create mode 100644 apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts
+
+diff --git a/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts b/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e0afc19713f6fdcb3eabe7bddcfe90fa32e5d8c
+--- /dev/null
++++ b/apps/web/__tests__/goals/goal-ledger-core-shapes.test.ts
+@@ -0,0 +1,104 @@
++import { describe, expect, it } from "vitest"
++import type { ObjectiveLinkedRun, ObjectiveProgress } from "@/lib/api"
++import { attributedValue, buildLedger, countBy, ledgerNotes, nextAction, RUN_LABEL } from "@/lib/goals/outcome-ledger"
++
++/**
++ * LOCAL FIXTURE, not Codex's joined proof. Shapes copy what Core writes today
++ * (032591ae: backend/app/services/objective_execution_scope.py and routers/workflows.py):
++ * - a rejected decision cancels the run: status "cancelled", approval_status "rejected";
++ * - CR-3 lists approvals only as approved | rejected | pending, at most 50 per run;
++ * - verifiedOutcomes is null when no durable proof could be read;
++ * - attributedToObjective holds only core_measurement_attested deltas.
++ * No route, field, receipt or successful result is invented here.
++ */
++const run = (id: string, over: Partial<ObjectiveLinkedRun> = {}): ObjectiveLinkedRun => ({
++  runId: id,
++  playRunId: `play_${id}`,
++  status: "completed",
++  approvalStatus: "not_required",
++  approvals: [],
++  approvalsTruncated: false,
++  verifiedOutcomes: [],
++  ...over,
++})
++const available = (runs: ObjectiveLinkedRun[], truncated = false) => ({ status: "available" as const, runs, truncated })
++const progress = (over: Partial<ObjectiveProgress>): ObjectiveProgress =>
++  ({
++    target: 95,
++    current: 90,
++    remaining: 5,
++    plan: [],
++    actionsAwaitingVerification: 0,
++    attributedToObjective: {},
++    attributionStatus: "unavailable",
++    linkedRecords: available([]),
++    ...over,
++  }) as ObjectiveProgress
++
++describe("Goal → Play → approval → run ledger on Core's real shapes", () => {
++  it("shows a rejected decision as declined, not cancelled", () => {
++    const [row] = buildLedger(
++      available([run("r1", { status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "ap1", status: "rejected" }] })]),
++    )
++    expect(row.kind).toBe("declined")
++    expect(RUN_LABEL[row.kind]).toBe("Declined")
++  })
++
++  it("uses the run's own approval status when the rejected decision is beyond the listed 50", () => {
++    const [row] = buildLedger(
++      available([run("r2", { status: "cancelled", approvalStatus: "rejected", approvals: [], approvalsTruncated: true })]),
++    )
++    expect(row.kind).toBe("declined")
++  })
++
++  it("keeps a run waiting on an unlisted decision in Waiting, with no invented approval link", () => {
++    const runs = buildLedger(
++      available([run("r3", { status: "pending", approvalStatus: "pending_approval", approvals: [], approvalsTruncated: true, verifiedOutcomes: null })]),
++    )
++    expect(runs[0].kind).toBe("approval")
++    expect(runs[0].pendingApprovalIds).toEqual([])
++    expect(countBy(runs).waiting).toBe(1)
++    // Only a listed id gets a "Review decision" link.
++    expect(nextAction({ progress: progress({ linkedRecords: available([]) }), runs }).kind).not.toBe("approve")
++  })
++
++  it("a plain cancellation (no rejection) stays cancelled", () => {
++    expect(buildLedger(available([run("c1", { status: "cancelled", approvalStatus: "approved" })]))[0].kind).toBe("cancelled")
++  })
++
++  it("a completed run or a verified ticket action moves no number until Core measures it", () => {
++    const linked = available([
++      run("done", { status: "completed", verifiedOutcomes: [] }),
++      run("ticket", {
++        status: "completed",
++        verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rcpt1", verifiedAt: "2026-12-08T09:00:00Z", result: "success" }],
++      }),
++    ])
++    const runs = buildLedger(linked)
++    expect(runs.map((r) => r.kind)).toEqual(["run_finished", "verified"])
++    // Receipt present, but no attested measurement yet: Core reports nothing for the metric.
++    const p = progress({ linkedRecords: linked, attributedToObjective: {}, attributionStatus: "partial" })
++    expect(attributedValue(p, "sla_met_pct")).toEqual({ state: "unknown" })
++  })
++
++  it("keeps measured zero, unknown and signed incomplete totals apart", () => {
++    const linked = available([run("a")])
++    expect(attributedValue(progress({ linkedRecords: linked, attributedToObjective: { sla_met_pct: 0 }, attributionStatus: "available" }), "sla_met_pct")).toEqual({ state: "measured", value: 0 })
++    expect(attributedValue(progress({ linkedRecords: linked, attributedToObjective: {}, attributionStatus: "available" }), "sla_met_pct")).toEqual({ state: "unknown" })
++    expect(attributedValue(progress({ linkedRecords: linked, attributedToObjective: { sla_met_pct: -2 }, attributionStatus: "partial" }), "sla_met_pct")).toEqual({ state: "partial", value: -2 })
++    expect(ledgerNotes(progress({ linkedRecords: linked, attributionStatus: "partial" }), buildLedger(linked)).join(" ")).toMatch(/raise or lower/)
++  })
++
++  it("a replayed request shows Core's one original run once", () => {
++    const original = run("orig", { status: "running", approvalStatus: "approved", verifiedOutcomes: null })
++    const rows = buildLedger(available([original, { ...original }]))
++    expect(rows).toHaveLength(1)
++    expect(rows[0].runId).toBe("orig")
++  })
++
++  it("an uncertain (unreadable) proof is unknown, never a failure or a result", () => {
++    const [row] = buildLedger(available([run("u", { status: "completed", verifiedOutcomes: null })]))
++    expect(row.kind).toBe("evidence_unavailable")
++    expect(row.proofUnknown).toBe(true)
++  })
++})
+diff --git a/apps/web/components/goals/objective-goal-page.tsx b/apps/web/components/goals/objective-goal-page.tsx
+index 45b4dbd7fb6b1730c2bfa2ae69f659bc489a4ad9..c1c5abe5a3072d2b93b6677b4773442487e366a4 100644
+--- a/apps/web/components/goals/objective-goal-page.tsx
++++ b/apps/web/components/goals/objective-goal-page.tsx
+@@ -121,9 +121,11 @@ function runTitle(run: LedgerRun): string {
+ function runDetail(run: LedgerRun): string {
+   if (run.kind === "verified") {
+     const failed = run.effects.filter((e) => e.result === "failure").length
++    // A confirmed action is not progress: the number above moves only when Core measures the outcome.
++    const measuredNote = "The goal's number moves only when Core measures the outcome."
+     return failed > 0
+-      ? `Confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement.`
+-      : "Confirmed in the source system."
++      ? `Action confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement. ${measuredNote}`
++      : `Action confirmed in the source system. ${measuredNote}`
+   }
+   if (run.kind === "verified_failure")
+     return "The source system confirmed the action didn't succeed. It carries no measurement and isn't counted."
+@@ -132,7 +134,9 @@ function runDetail(run: LedgerRun): string {
+   if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
+   if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
+   if (run.proofUnknown) return "No proof could be read for this run yet."
+-  if (run.kind === "approval") return "Nothing changes until you approve."
++  if (run.kind === "approval")
++    return run.pendingApprovalIds.length > 0 ? "Nothing changes until you approve." : "Nothing changes until it's approved. Open the run to see the decision."
++  if (run.kind === "declined") return "Nothing more runs. A declined decision is never retried."
+   return "Not counted until the source system confirms a change."
+ }
+ 
+diff --git a/apps/web/lib/goals/outcome-ledger.ts b/apps/web/lib/goals/outcome-ledger.ts
+index 2826e8bbc182ee4bbb9f08987394f493d3ff797b..9acdd14a19df2bc1267e3a19ef00233df573f58d 100644
+--- a/apps/web/lib/goals/outcome-ledger.ts
++++ b/apps/web/lib/goals/outcome-ledger.ts
+@@ -65,13 +65,19 @@ const CANCELLED = new Set(["cancelled", "canceled", "revoked"])
+ 
+ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
+   const status = String(run.status ?? "").toLowerCase()
++  const approvalStatus = String(run.approvalStatus ?? "").toLowerCase()
+   if (run.approvals.some((a) => a.status === "pending")) return "approval"
+   if (effects.some((e) => e.result === "success")) return "verified"
+   if (effects.length) return "verified_failure"
+   if (status === "verifying") return "awaiting"
++  // Core cancels the run when a person rejects its decision (status "cancelled", approval_status
++  // "rejected"): that is a decline, not a cancellation. The run's own approval status counts even
++  // when the rejected decision is beyond the listed ones.
++  if (approvalStatus === "rejected" || run.approvals.some((a) => a.status === "rejected")) return "declined"
+   if (FAILED.has(status)) return "failed"
+   if (CANCELLED.has(status)) return "cancelled"
+-  if (run.approvals.some((a) => a.status === "rejected")) return "declined"
++  // Still waiting on a decision Core didn't list (more than 50 on the run).
++  if (approvalStatus === "pending_approval" && !DONE.has(status)) return "approval"
+   if (DONE.has(status)) return run.verifiedOutcomes === null ? "evidence_unavailable" : "run_finished"
+   return "in_progress"
+ }
+-- 
+2.43.0
+
