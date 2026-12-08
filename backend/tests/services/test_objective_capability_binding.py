@@ -25,7 +25,7 @@ def scenario(monkeypatch):
     connector = {"id": CONN, "org_id": ORG, "environment": "stage", "type": "custom",
                  "vendor": "freshservice", "status": "connected", "created_at": STAMP, "updated_at": STAMP,
                  "config": {"auth_provider": "managed", "freshservice_workspace_id": 7, "freshservice_client_id": 9}}
-    ticket = {"id": 22, "workspace_id": 7, "client_id": 9, "status": 2, "description": "private canary"}
+    ticket = {"id": 22, "workspace_id": 7, "client_id": 9, "status": 2, "due_by": "2026-12-08T04:00:00.1234567890-08:00", "description": "private canary"}
     state = SimpleNamespace(actor=actor, env=env, connector=connector, ticket=ticket,
                             readers=[], goal=goal, after=lambda: None)
 
@@ -60,6 +60,7 @@ def test_exact_confirmed_inputs_create_metadata_only_approval_candidate(scenario
     seal = candidate.seal()
     assert seal["scope"]["revision_id"] == REV
     assert seal["provider_client_id"] == 9 and seal["observed_status"] == 2
+    assert seal["due_by"] == "2026-12-08T12:00:00.123456789Z"
     assert "private canary" not in repr(seal)
     assert seal["digest"] != replace(candidate, target_status=3).seal()["digest"]
 

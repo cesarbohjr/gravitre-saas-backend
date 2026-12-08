@@ -6,7 +6,8 @@ revision/approval persistence, not an execution permit or a provider receipt.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timezone
+import re
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +22,25 @@ from app.services.tool_types import ToolContext, ToolError
 
 class CapabilityBindingRequired(ValueError):
     """No eligible input proof is available for this plan revision."""
+
+
+_DEADLINE = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})"
+    r"(?:\.([0-9]+))?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
+
+
+def canonical_sla_deadline(value: Any) -> str:
+    """Normalize the offset without rounding the provider's fractional seconds."""
+    match = _DEADLINE.fullmatch(value) if isinstance(value, str) else None
+    if match is None or match[3] == "-00:00":
+        raise CapabilityBindingRequired("Freshservice deadline is missing or invalid")
+    try:
+        seconds = datetime.fromisoformat(match[1] + match[3]).astimezone(timezone.utc)
+    except (ValueError, OverflowError) as exc:
+        raise CapabilityBindingRequired("Freshservice deadline is invalid") from exc
+    fraction = (match[2] or "").rstrip("0")
+    return seconds.isoformat(timespec="seconds")[:-6] + ("." + fraction if fraction else "") + "Z"
 
 
 @dataclass(frozen=True)
@@ -52,6 +72,7 @@ class CapabilityInputBinding:
     record_id: int
     observed_status: int
     target_status: int
+    due_by: str
 
     def seal(self) -> dict[str, Any]:
         """Serialisable metadata without source content or provider credentials."""
@@ -173,13 +194,14 @@ def bind_freshservice_ticket_input(
             or _provider_id(ticket.get("workspace_id")) != pin.workspace_id
             or _provider_id(ticket.get("client_id")) != pin.client_id):
         raise CapabilityBindingRequired("Freshservice did not confirm the ticket workspace or client")
+    deadline = canonical_sla_deadline(ticket.get("due_by"))
     observed = _provider_id(ticket.get("status"))
     if observed == selected.target_status:
         raise CapabilityBindingRequired("The selected ticket already has the target status")
     if _scope_for_freshservice(client, scope, connector_id) != pin:
         raise CapabilityBindingRequired("Connector authority changed during verification")
     return CapabilityInputBinding(scope, "freshservice.tickets.update_status", connector_id, pin.revision,
-                                  pin.workspace_id, pin.client_id, ticket_id, observed, selected.target_status)
+                                  pin.workspace_id, pin.client_id, ticket_id, observed, selected.target_status, deadline)
 
 def persist_confirmed_binding(
     client: Any, *, scope: BindingScope, selected: FreshserviceTicketInput,
@@ -240,6 +262,7 @@ def compile_objective_approval_candidate(
     record = _provider_id(binding.get("record_id"))
     status = binding.get("target_status")
     observed_status = _provider_id(binding.get("observed_status"))
+    due_by = canonical_sla_deadline(binding.get("due_by"))
     if type(status) is not int or status not in STATUS_NAMES or status == observed_status:
         raise CapabilityBindingRequired("Prepared binding has no valid target transition")
     args = {"connector_id": _uuid(binding.get("connector_id")), "ticket_id": record, "status": status}
@@ -296,7 +319,7 @@ def compile_objective_approval_candidate(
         "version": 1, "scope": asdict(scope), "parentRevisionId": bound_scope["revision_id"],
         "action": action, "connectorRevision": binding["connector_revision"],
         "providerWorkspaceId": workspace, "providerClientId": provider_client,
-        "observedStatus": observed_status, "arguments": args,
+        "observedStatus": observed_status, "dueBy": due_by, "arguments": args,
     }
     approval_scope = seal_approval_scope(compiled)
     fingerprint = write_target_fingerprint(invoke_action=action, payload=args)
@@ -362,6 +385,8 @@ def _verify_bound_freshservice_state(
         expected_status = status if after_write else _provider_id(marker["observedStatus"])
         if _provider_id(ticket.get("status")) != expected_status:
             return unverified("field_value_mismatch", attempted=True)
+        if not after_write and canonical_sla_deadline(ticket.get("due_by")) != canonical_sla_deadline(marker.get("dueBy")):
+            return unverified("deadline_changed", attempted=True)
         if check_authority() != expected:
             return unverified("scope_changed", attempted=True)
     except Exception:

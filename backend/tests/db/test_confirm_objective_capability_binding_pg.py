@@ -23,7 +23,7 @@ VALUES ('{PLAN}','{ORG}','{GOAL}',
 """
 BINDING = {
     "connector_id": CONN, "connector_revision": STAMP, "provider_workspace_id": 7,
-    "provider_client_id": 9, "record_id": 42, "target_status": 4, "observed_status": 2,
+    "provider_client_id": 9, "record_id": 42, "target_status": 4, "observed_status": 2, "due_by": "2026-12-08T12:00:00.123456789Z",
     "action": "freshservice.tickets.update_status", "source_payload_canary": "must not persist",
     "scope": {"org_id": ORG, "actor_id": ACTOR, "environment_id": ENV, "environment_name": "stage",
               "objective_id": GOAL, "revision_id": PLAN, "play_key": "eligible", "raw": "must not persist"},
@@ -38,10 +38,12 @@ def confirm(db, *, actor=ACTOR, selection="a"*64, binding=BINDING):
 @requires_pg
 def test_confirmation_is_concurrent_idempotent_and_rejects_connector_revision_drift():
     migration = (MIGRATIONS / "20261207052000_confirm_objective_capability_binding.sql").read_text()
-    with pg_cluster(SCHEMA, EXTRA, migration) as pg:
+    deadline_migration = (MIGRATIONS / "20261208051500_seal_freshservice_sla_deadline.sql").read_text()
+    with pg_cluster(SCHEMA, EXTRA, migration, deadline_migration) as pg:
         with connect(pg) as db:
             assert confirm(db, actor=OTHER) is None
             assert confirm(db, binding=BINDING | {"provider_client_id": 10}) is None
+            assert confirm(db, binding=BINDING | {"due_by": None}) is None
             assert confirm(db, binding=None) is None
 
         def run(_):
@@ -57,6 +59,7 @@ def test_confirmation_is_concurrent_idempotent_and_rejects_connector_revision_dr
             assert confirm(db, selection="b"*64) is None
             impact = db.execute("SELECT estimated_impact FROM goal_plans WHERE id=%s", (results[0]["revisionId"],)).fetchone()[0]
             assert impact["bindingDispatchable"] is False and impact["revision"] == 2
+            assert impact["capabilityInputBinding"]["due_by"] == BINDING["due_by"]
             assert impact["capabilityInputBinding"]["record_id"] == 42
             assert "must not persist" not in repr(impact)
             assert db.execute("SELECT count(*) FROM audit_events").fetchone()[0] == 1
