@@ -26,6 +26,9 @@ describe("explicit local acoustic acceptance capture", () => {
       addEventListener(type: string, callback: () => void) {
         ;(this.listeners[type] ??= []).push(callback)
       }
+      removeEventListener(type: string, callback: () => void) {
+        this.listeners[type] = (this.listeners[type] ?? []).filter((item) => item !== callback)
+      }
       stop() {
         this.state = "inactive"
         this.ondataavailable?.({ data: new Blob(["acoustic fixture"]) })
@@ -69,5 +72,77 @@ describe("explicit local acoustic acceptance capture", () => {
     capture.start()
     expect(() => capture.start()).toThrow("already started")
     capture.dispose()
+  })
+})
+
+describe("acoustic capture evidence lifecycle", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  function interruptedRecorder() {
+    const instances: Recorder[] = []
+    class Recorder extends EventTarget {
+      static isTypeSupported = () => true
+      state: RecordingState = "inactive"
+      mimeType = "audio/webm"
+      ondataavailable: ((event: { data: Blob }) => void) | null = null
+      constructor() { super(); instances.push(this) }
+      start() { this.state = "recording" }
+      stop() { this.state = "inactive" }
+    }
+    vi.stubGlobal("MediaRecorder", Recorder)
+    const ctx = {
+      sampleRate: 48000, state: "running", currentTime: 0,
+      createMediaStreamDestination: () => ({ stream: { getTracks: () => [] } }),
+      addEventListener() {}, removeEventListener() {},
+    } as unknown as AudioContext
+    return { capture: createAcousticAcceptanceCapture(ctx), instances }
+  }
+
+  it("clears an errored recording before the next explicit capture", async () => {
+    const { capture, instances } = interruptedRecorder()
+    capture.start()
+    const firstStop = capture.stop()
+    instances[0].dispatchEvent(new Event("error"))
+    await expect(firstStop).rejects.toThrow("recording failed")
+    expect(() => capture.start()).not.toThrow()
+    const next = capture.stop()
+    instances[1].ondataavailable?.({ data: new Blob(["new capture"]) })
+    instances[1].dispatchEvent(new Event("stop"))
+    expect((await next).audio.size).toBe(11)
+    capture.dispose()
+  })
+
+  it("fails closed when the browser never finalizes the recording", async () => {
+    vi.useFakeTimers()
+    const { capture } = interruptedRecorder()
+    capture.start()
+    const result = expect(capture.stop()).rejects.toThrow("finalization timed out")
+    await vi.advanceTimersByTimeAsync(5000)
+    await result
+    expect(() => capture.start()).not.toThrow()
+    capture.dispose()
+  })
+
+  it("does not export empty audio or let a second stop replace the first", async () => {
+    const { capture, instances } = interruptedRecorder()
+    capture.start()
+    const result = expect(capture.stop()).rejects.toThrow("contains no audio")
+    instances[0].dispatchEvent(new Event("stop"))
+    await expect(capture.stop()).rejects.toThrow("already stopping")
+    await result
+    expect(() => capture.start()).not.toThrow()
+    capture.dispose()
+  })
+
+  it("cancels the outstanding stop if the session is disposed", async () => {
+    const { capture } = interruptedRecorder()
+    capture.start()
+    const result = expect(capture.stop()).rejects.toThrow("capture disposed")
+    capture.dispose()
+    await result
+    expect(() => capture.start()).toThrow("capture disposed")
   })
 })
