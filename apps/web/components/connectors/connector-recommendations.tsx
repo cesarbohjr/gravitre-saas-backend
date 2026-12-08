@@ -1,5 +1,6 @@
 "use client"
 
+import { useRef } from "react"
 import useSWR from "swr"
 import { motion } from "framer-motion"
 import { Plug, Loader2 } from "lucide-react"
@@ -45,6 +46,14 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
     .sort((a, b) => b.confidence - a.confidence || a.priority - b.priority)
     .slice(0, 4)
 
+  // The dismissed card (and the button that had focus) leaves the page at once; keep keyboard and
+  // screen-reader users in this section rather than dropping focus to the document.
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const keepFocusInSection = () => {
+    const active = document.activeElement
+    if (!active || active === document.body || !active.isConnected) headingRef.current?.focus()
+  }
+
   const dismiss = async (id: string) => {
     // Optimistic removal, then persist.
     await mutate(
@@ -54,6 +63,7 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
           : current,
       { revalidate: false },
     )
+    keepFocusInSection()
     try {
       await enterpriseApi.dismissIntegrationSuggestion(id)
     } catch (error) {
@@ -64,7 +74,8 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
       } else {
         toast.error("Could not dismiss the recommendation")
       }
-      mutate()
+      await mutate()
+      keepFocusInSection()
     }
   }
 
@@ -91,7 +102,7 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
         <div className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/15 ring-1 ring-primary/25">
           <NucleoIntelligence size={14} className="text-primary" />
         </div>
-        <h2 className="text-sm font-semibold text-foreground">Recommended for you</h2>
+        <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-foreground">Recommended for you</h2>
         <span className="text-xs text-muted-foreground">Based on how your team works</span>
       </div>
 

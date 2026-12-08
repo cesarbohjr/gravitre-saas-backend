@@ -6,7 +6,7 @@
  * /integration-suggestions, plus the existing score history, active risks and
  * workflow failure predictions. Nothing here is sample data.
  */
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import useSWR from "swr"
@@ -60,13 +60,14 @@ function HealthRing({ health }: { health: IntegrationHealthScore }) {
 }
 
 /** Core refused because the caller is not an admin here (any more): say so and re-read the role. */
-function reportAdminRefusal(error: unknown, fallback: string): void {
+function reportAdminRefusal(error: unknown, fallback: string): boolean {
   if (error instanceof ApiRequestError && error.status === 403) {
     toast.error("Only workspace admins can do this. Your access may have changed.")
     void revalidateOrgRole()
-    return
+    return true
   }
   toast.error(fallback)
+  return false
 }
 
 export function EnterpriseCommandCenter({ canMaintain = false }: {
@@ -83,6 +84,18 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
   const [applyResult, setApplyResult] = useState<IntegrationSuggestionApplyResponse | null>(null)
   const [applyOpen, setApplyOpen] = useState(false)
   const [dismissingFailure, setDismissingFailure] = useState<string | null>(null)
+  // After Core refuses (403) and the re-read role removes the control that had focus, keep
+  // keyboard and screen-reader users where they were instead of dropping focus to the page.
+  const refreshRef = useRef<HTMLButtonElement>(null)
+  const recommendationsHeadingRef = useRef<HTMLHeadingElement>(null)
+  const [refusedFrom, setRefusedFrom] = useState<"snapshot" | "recommendations" | null>(null)
+  useEffect(() => {
+    if (!refusedFrom || canMaintain) return
+    const target = refusedFrom === "snapshot" ? refreshRef.current : recommendationsHeadingRef.current
+    const active = document.activeElement
+    if (target && (!active || active === document.body || !active.isConnected)) target.focus()
+    setRefusedFrom(null)
+  }, [refusedFrom, canMaintain])
 
   const health = useSWR("enterprise-integration-health", () => enterpriseApi.getIntegrationHealth(LOOKBACK_DAYS), {
     revalidateOnFocus: false,
@@ -115,7 +128,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
       await Promise.all([health.mutate(), history.mutate()])
       toast.success("Health snapshot recorded")
     } catch (error) {
-      reportAdminRefusal(error, "Could not record a snapshot")
+      if (reportAdminRefusal(error, "Could not record a snapshot")) setRefusedFrom("snapshot")
     } finally {
       setBusy(null)
     }
@@ -128,7 +141,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
       await suggestions.mutate()
       toast.success("Recommendations updated from audit data")
     } catch (error) {
-      reportAdminRefusal(error, "Could not scan audit data")
+      if (reportAdminRefusal(error, "Could not scan audit data")) setRefusedFrom("recommendations")
     } finally {
       setBusy(null)
     }
@@ -154,7 +167,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
       await enterpriseApi.dismissIntegrationSuggestion(id)
       await suggestions.mutate()
     } catch (error) {
-      reportAdminRefusal(error, "Could not dismiss the recommendation")
+      if (reportAdminRefusal(error, "Could not dismiss the recommendation")) setRefusedFrom("recommendations")
     } finally {
       setBusy(null)
     }
@@ -231,7 +244,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
       <div className="ent-intro">
         <p>Customer success view of integration health, recommendations and workflow risk.</p>
         <div className="ent-actions">
-          <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
+          <button ref={refreshRef} type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
             <RefreshCw size={15} className={busy === "refresh" ? "animate-spin" : undefined} aria-hidden />
             Refresh
           </button>
@@ -308,7 +321,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <div className="ent-title">
               <Lightbulb size={17} aria-hidden />
-              <h3>Recommendations</h3>
+              <h3 ref={recommendationsHeadingRef} tabIndex={-1}>Recommendations</h3>
             </div>
             {canMaintain ? (
               <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
