@@ -1,0 +1,8 @@
+/**
+ * The scheme /desktop/connect hands the desktop sign-in back on. It is set per deployment, never
+ * per link, so a crafted URL can't send a session to another app: a QA deployment sets
+ * NEXT_PUBLIC_DESKTOP_CALLBACK_SCHEME=gravitre-qa, and anything else is the production app's.
+ */
+export function desktopCallbackScheme(configured: string | undefined): "gravitre" | "gravitre-qa" {
+  return configured?.trim() === "gravitre-qa" ? "gravitre-qa" : "gravitre"
+}

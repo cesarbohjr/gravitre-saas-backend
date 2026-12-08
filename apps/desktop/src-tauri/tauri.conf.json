@@ -46,7 +46,9 @@
     "shortDescription": "Gravitre for desktop",
     "longDescription": "Ask, talk to your agents, follow assignments and approve what they ask to do, from your desktop.",
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "11.0",
+      "entitlements": "Entitlements.plist",
+      "hardenedRuntime": true
     },
     "windows": {
       "digestAlgorithm": "sha256",

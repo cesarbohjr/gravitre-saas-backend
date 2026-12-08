@@ -1,3 +1,5 @@
+import { PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
+
 export type DesktopSession = {
   accessToken: string
   /** Renews the session through /api/auth/companion-refresh. Empty for sessions from older web builds. */
@@ -187,13 +189,15 @@ function allowedBase(value: string, fallback: string): string {
 export type AuthDeepLink = { session: DesktopSession; code: string }
 
 /**
- * gravitre://auth?access_token&refresh_token&expires_at&org_id&code&api_base&app_base
+ * gravitre://auth (gravitre-qa://auth in a QA build)?access_token&refresh_token&expires_at&org_id&code&api_base&app_base
  * The caller must check `code` against the sign-in it started.
  */
-export function parseAuthDeepLink(url: string): AuthDeepLink | null {
+export function parseAuthDeepLink(url: string, profile: DesktopProfile = PRODUCTION_PROFILE): AuthDeepLink | null {
   try {
     const parsed = new URL(url)
-    if (parsed.protocol !== "gravitre:") return null
+    // Each build answers only its own callback scheme: a QA link never signs in production, and
+    // a production link never signs in QA.
+    if (parsed.protocol !== `${profile.scheme}:`) return null
     const host = parsed.hostname || parsed.pathname.replace(/^\/*/, "").split("/")[0]
     if (host !== "auth") return null
     const q = parsed.searchParams
@@ -209,8 +213,9 @@ export function parseAuthDeepLink(url: string): AuthDeepLink | null {
         expiresAt: Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
         orgId,
         environment: q.get("environment") || "production",
-        apiBase: allowedBase(q.get("api_base") || "", "https://gravitre-saas-backend-production.up.railway.app"),
-        appBase: allowedBase(q.get("app_base") || "", "https://gravitre.app"),
+        // A QA build keeps its own origins whatever the link says.
+        apiBase: profile.name === "qa" ? profile.apiBase : allowedBase(q.get("api_base") || "", profile.apiBase),
+        appBase: profile.name === "qa" ? profile.appBase : allowedBase(q.get("app_base") || "", profile.appBase),
       },
     }
   } catch {

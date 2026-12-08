@@ -2,6 +2,7 @@ import { normalizeApprovals, type Approval } from "@web/components/approvals/dec
 import { safeLink, type LinkScope } from "./links"
 import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
 import type { DesktopSession } from "./session"
+import { BUILD_PROFILE } from "./profile"
 
 export class ApiError extends Error {
   status: number
@@ -509,12 +510,10 @@ export type DesktopRelease = {
   minimum: string | null
 }
 
-const RELEASE_FEED = "https://gravitre.app/desktop/latest.json"
-
-/** The published desktop release, from the same file the /download page reads. */
-export async function desktopRelease(): Promise<DesktopRelease | null> {
+/** The published desktop release, from the same file the /download page reads (this build's own feed). */
+export async function desktopRelease(feed: string = releaseFeed()): Promise<DesktopRelease | null> {
   try {
-    const res = await fetch(RELEASE_FEED, { cache: "no-store" })
+    const res = await fetch(feed, { cache: "no-store" })
     if (!res.ok) return null
     const body = (await res.json()) as { version?: unknown; releaseUrl?: unknown; minimumSupported?: unknown }
     const version = str(body.version)
@@ -532,4 +531,8 @@ export function isNewer(latest: string, current: string): boolean {
     if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
   }
   return false
+}
+
+function releaseFeed(): string {
+  return "error" in BUILD_PROFILE ? "about:blank" : BUILD_PROFILE.releaseFeed
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { StoreProvider, useStore, type Toast, type View } from "./store"
 import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
 import { desktopRelease, type DesktopRelease } from "./lib/api"
+import { BUILD_PROFILE } from "./lib/profile"
 import { updatePlan } from "./lib/update"
 import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
 import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
@@ -330,7 +331,7 @@ export default function App() {
   useEffect(() => {
     const handle = (urls: string[]) => {
       for (const url of urls) {
-        const link = parseAuthDeepLink(url)
+        const link = "error" in BUILD_PROFILE ? null : parseAuthDeepLink(url, BUILD_PROFILE)
         if (!link) continue
         const expected = loadPendingSignIn()
         if (!expected || expected.expired || link.code !== expected.code) {
