@@ -1,0 +1,283 @@
+From 7dc89272097a5ae03d3525c8db43d3cd44b6cf4d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 04:47:17 +0000
+Subject: [PATCH] fix(billing): keep cached billing state in the workspace it
+ came from
+
+Core answers GET /api/billing/status per org and environment, but the Front
+kept two copies of billing state per user or per tab only:
+
+- the app shell's last-known billing status (localStorage, keyed by user);
+- the plan-required / trial-expired answer (sessionStorage, unkeyed).
+
+After a workspace switch the remounted shell read the previous workspace's
+copy, so one workspace's trial banner, upgrade state or block could show in
+another until the fresh status arrived, and indefinitely if that read came
+back degraded. Both are now stored with the user's selected org and
+environment and ignored anywhere else. With no workspace selected nothing is
+stored. Entries saved before this change are ignored, and the old billing
+entry is removed on the next write. The backend still enforces access; this
+only stops stale state from being shown.
+
+Tests fail on the old code (6 of 7) and pass now.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../lib/billing-plan-required-scope.test.ts   | 47 ++++++++++++++++
+ .../lib/billing-status-cache.test.ts          | 55 +++++++++++++++++++
+ apps/web/lib/billing-plan-required.ts         | 29 ++++++++--
+ apps/web/lib/billing-status-cache.ts          | 39 ++++++++++---
+ 4 files changed, 159 insertions(+), 11 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/billing-plan-required-scope.test.ts
+ create mode 100644 apps/web/__tests__/lib/billing-status-cache.test.ts
+
+diff --git a/apps/web/__tests__/lib/billing-plan-required-scope.test.ts b/apps/web/__tests__/lib/billing-plan-required-scope.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8d03ceb4f2613be31002df16b76d097f2389b198
+--- /dev/null
++++ b/apps/web/__tests__/lib/billing-plan-required-scope.test.ts
+@@ -0,0 +1,47 @@
++// @vitest-environment jsdom
++import { beforeEach, describe, expect, it } from "vitest"
++import { clearStoredPlanRequired, persistPlanRequired, readStoredPlanRequired } from "@/lib/billing-plan-required"
++import { ORG_STORAGE_KEY } from "@/lib/org-context"
++import { ENVIRONMENT_STORAGE_KEY } from "@/lib/environment-context"
++
++/** A plan-required answer comes from Core for one org and environment; another workspace must not inherit it. */
++function select(orgId: string | null, environment = "production") {
++  if (orgId) window.localStorage.setItem(ORG_STORAGE_KEY, JSON.stringify({ id: orgId, name: orgId }))
++  else window.localStorage.removeItem(ORG_STORAGE_KEY)
++  window.localStorage.setItem(ENVIRONMENT_STORAGE_KEY, environment)
++}
++
++const expired = { error: "plan_required", subscription_status: "trial_expired", upgrade_url: "/settings/billing" }
++
++describe("stored plan-required answer", () => {
++  beforeEach(() => {
++    window.localStorage.clear()
++    window.sessionStorage.clear()
++  })
++
++  it("applies only in the workspace that received it", () => {
++    select("org-a")
++    persistPlanRequired(expired)
++    expect(readStoredPlanRequired()).toEqual(expired)
++    select("org-b")
++    expect(readStoredPlanRequired()).toBeNull()
++    select("org-a", "staging")
++    expect(readStoredPlanRequired()).toBeNull()
++    select("org-a")
++    expect(readStoredPlanRequired()).toEqual(expired)
++    clearStoredPlanRequired()
++    expect(readStoredPlanRequired()).toBeNull()
++  })
++
++  it("ignores an answer stored before answers were scoped", () => {
++    window.sessionStorage.setItem("gravitre-plan-required", JSON.stringify(expired))
++    select("org-a")
++    expect(readStoredPlanRequired()).toBeNull()
++  })
++
++  it("stores nothing without a selected workspace", () => {
++    select(null)
++    persistPlanRequired(expired)
++    expect(window.sessionStorage.getItem("gravitre-plan-required")).toBeNull()
++  })
++})
+diff --git a/apps/web/__tests__/lib/billing-status-cache.test.ts b/apps/web/__tests__/lib/billing-status-cache.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c1cde3ee4be4b02da02f7c4c3189e784ea283dc
+--- /dev/null
++++ b/apps/web/__tests__/lib/billing-status-cache.test.ts
+@@ -0,0 +1,55 @@
++// @vitest-environment jsdom
++import { beforeEach, describe, expect, it } from "vitest"
++import { clearCachedBillingStatus, readCachedBillingStatus, writeCachedBillingStatus } from "@/lib/billing-status-cache"
++import { ORG_STORAGE_KEY } from "@/lib/org-context"
++import { ENVIRONMENT_STORAGE_KEY } from "@/lib/environment-context"
++
++/** Core answers billing status per org and environment; the shell's cache must not cross workspaces. */
++function select(orgId: string | null, environment = "production") {
++  if (orgId) window.localStorage.setItem(ORG_STORAGE_KEY, JSON.stringify({ id: orgId, name: orgId }))
++  else window.localStorage.removeItem(ORG_STORAGE_KEY)
++  window.localStorage.setItem(ENVIRONMENT_STORAGE_KEY, environment)
++}
++
++const paid = { canAccessApp: true, billingStatus: "active", trialEndsAt: null }
++
++describe("billing status cache", () => {
++  beforeEach(() => window.localStorage.clear())
++
++  it("returns the cached status only in the workspace it was saved for", () => {
++    select("org-a")
++    writeCachedBillingStatus("user-1", paid)
++    expect(readCachedBillingStatus("user-1")).toEqual(paid)
++
++    select("org-b")
++    expect(readCachedBillingStatus("user-1")).toBeUndefined()
++
++    select("org-a", "staging")
++    expect(readCachedBillingStatus("user-1")).toBeUndefined()
++
++    select("org-a")
++    expect(readCachedBillingStatus("user-2")).toBeUndefined()
++  })
++
++  it("caches nothing without a selected workspace", () => {
++    select(null)
++    writeCachedBillingStatus("user-1", paid)
++    expect(readCachedBillingStatus("user-1")).toBeUndefined()
++    expect(Object.keys(window.localStorage).some((k) => k.startsWith("gravitre-billing-status:"))).toBe(false)
++  })
++
++  it("never serves the unscoped per-user entry from before, and removes it", () => {
++    window.localStorage.setItem("gravitre-billing-status:user-1", JSON.stringify({ savedAt: Date.now(), value: paid }))
++    select("org-a")
++    expect(readCachedBillingStatus("user-1")).toBeUndefined()
++    writeCachedBillingStatus("user-1", paid)
++    expect(window.localStorage.getItem("gravitre-billing-status:user-1")).toBeNull()
++  })
++
++  it("clears the current workspace's entry", () => {
++    select("org-a")
++    writeCachedBillingStatus("user-1", paid)
++    clearCachedBillingStatus("user-1")
++    expect(readCachedBillingStatus("user-1")).toBeUndefined()
++  })
++})
+diff --git a/apps/web/lib/billing-plan-required.ts b/apps/web/lib/billing-plan-required.ts
+index 5a55087ef7f882e30491056132ff47cee9e39883..8818ad91bb6d058430f16fdac549c0e549759a6b 100644
+--- a/apps/web/lib/billing-plan-required.ts
++++ b/apps/web/lib/billing-plan-required.ts
+@@ -1,3 +1,6 @@
++import { getSelectedEnvironmentFromStorage } from "@/lib/environment-context"
++import { getSelectedOrgFromStorage } from "@/lib/org-context"
++
+ export const PLAN_REQUIRED_EVENT = "gravitre:plan-required"
+ 
+ export type PlanRequiredDetail = {
+@@ -7,9 +10,23 @@ export type PlanRequiredDetail = {
+   upgrade_url?: string
+ }
+ 
++const STORAGE_KEY = "gravitre-plan-required"
++
++/** Core answers billing per org and environment: a plan-required answer belongs to the workspace it came from. */
++function currentWorkspace(): string | null {
++  try {
++    const orgId = getSelectedOrgFromStorage()?.id
++    return orgId ? JSON.stringify([orgId, getSelectedEnvironmentFromStorage()]) : null
++  } catch {
++    return null
++  }
++}
++
+ export function persistPlanRequired(detail: PlanRequiredDetail) {
+   if (typeof window === "undefined") return
+-  window.sessionStorage.setItem("gravitre-plan-required", JSON.stringify(detail))
++  const workspace = currentWorkspace()
++  if (!workspace) return
++  window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ workspace, detail }))
+ }
+ 
+ export function emitPlanRequired(
+@@ -25,10 +42,14 @@ export function emitPlanRequired(
+ 
+ export function readStoredPlanRequired(): PlanRequiredDetail | null {
+   if (typeof window === "undefined") return null
+-  const raw = window.sessionStorage.getItem("gravitre-plan-required")
++  const raw = window.sessionStorage.getItem(STORAGE_KEY)
+   if (!raw) return null
+   try {
+-    return JSON.parse(raw) as PlanRequiredDetail
++    const stored = JSON.parse(raw) as { workspace?: unknown; detail?: PlanRequiredDetail } | null
++    // Another workspace's answer, or one saved before answers were scoped, says nothing about this one.
++    const workspace = currentWorkspace()
++    if (!stored || !workspace || stored.workspace !== workspace || !stored.detail) return null
++    return stored.detail
+   } catch {
+     return null
+   }
+@@ -36,5 +57,5 @@ export function readStoredPlanRequired(): PlanRequiredDetail | null {
+ 
+ export function clearStoredPlanRequired() {
+   if (typeof window === "undefined") return
+-  window.sessionStorage.removeItem("gravitre-plan-required")
++  window.sessionStorage.removeItem(STORAGE_KEY)
+ }
+diff --git a/apps/web/lib/billing-status-cache.ts b/apps/web/lib/billing-status-cache.ts
+index ab3633ca9b9842ac7f4a740031a0c8c887a87cd8..ec0c43b119e9e795fed62468e6da70323fa58031 100644
+--- a/apps/web/lib/billing-status-cache.ts
++++ b/apps/web/lib/billing-status-cache.ts
+@@ -1,7 +1,15 @@
++import { getSelectedEnvironmentFromStorage } from "@/lib/environment-context"
++import { getSelectedOrgFromStorage } from "@/lib/org-context"
++
+ /**
+- * Last-known /api/billing/status per user, so the app shell can render on
+- * repeat visits instead of holding a full-screen loader for the billing round
+- * trip (production p75 ~1.4s) before any page content mounts.
++ * Last-known /api/billing/status per user and workspace, so the app shell can
++ * render on repeat visits instead of holding a full-screen loader for the
++ * billing round trip (production p75 ~1.4s) before any page content mounts.
++ *
++ * Core answers billing status per organization and environment, so the cached
++ * value is kept under the same scope: after a switch, one workspace's trial or
++ * plan state is never shown in another. With no workspace selected nothing is
++ * cached and the shell waits for the network.
+  *
+  * The cached value is only a starting point: the shell still revalidates on
+  * every load and redirects or shows the expired-trial banner as soon as the
+@@ -10,10 +18,22 @@
+ const KEY_PREFIX = "gravitre-billing-status:"
+ const MAX_AGE_MS = 24 * 60 * 60 * 1000
+ 
++function cacheKey(userId: string | undefined | null): string | null {
++  if (!userId || typeof window === "undefined") return null
++  try {
++    const orgId = getSelectedOrgFromStorage()?.id
++    if (!orgId) return null
++    return `${KEY_PREFIX}${JSON.stringify([userId, orgId, getSelectedEnvironmentFromStorage()])}`
++  } catch {
++    return null
++  }
++}
++
+ export function readCachedBillingStatus<T>(userId: string | undefined | null): T | undefined {
+-  if (!userId || typeof window === "undefined") return undefined
++  const key = cacheKey(userId)
++  if (!key) return undefined
+   try {
+-    const raw = window.localStorage.getItem(KEY_PREFIX + userId)
++    const raw = window.localStorage.getItem(key)
+     if (!raw) return undefined
+     const parsed = JSON.parse(raw) as { savedAt?: number; value?: T }
+     if (!parsed?.savedAt || Date.now() - parsed.savedAt > MAX_AGE_MS) return undefined
+@@ -24,9 +44,12 @@ export function readCachedBillingStatus<T>(userId: string | undefined | null): T
+ }
+ 
+ export function writeCachedBillingStatus(userId: string | undefined | null, value: unknown): void {
+-  if (!userId || typeof window === "undefined" || value === undefined) return
++  const key = cacheKey(userId)
++  if (!key || value === undefined) return
+   try {
+-    window.localStorage.setItem(KEY_PREFIX + userId, JSON.stringify({ savedAt: Date.now(), value }))
++    // The entry from before this cache was scoped belongs to no known workspace.
++    window.localStorage.removeItem(KEY_PREFIX + userId)
++    window.localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), value }))
+   } catch {
+     // Storage full or blocked: the shell just waits for the network as before.
+   }
+@@ -36,6 +59,8 @@ export function clearCachedBillingStatus(userId: string | undefined | null): voi
+   if (!userId || typeof window === "undefined") return
+   try {
+     window.localStorage.removeItem(KEY_PREFIX + userId)
++    const key = cacheKey(userId)
++    if (key) window.localStorage.removeItem(key)
+   } catch {
+     // ignore
+   }
+-- 
+2.43.0
+

@@ -1,0 +1,35 @@
+Front correction 7dc892720 on joined source eae511046 — test evidence (2026-12-08T04:47:26Z)
+
+--- red/green on the two changed modules
+old code: billing-status-cache.test.ts 3 failed, 1 passed; billing-plan-required-scope.test.ts 3 failed
+fixed:    7 passed
+
+--- web
+== web tsc
+0 errors
+== web eslint (changed files)
+0 problems
+== focused (billing, isolation, boundary, write-outcome, goals, plays, promotion)
+ Test Files  19 passed (19)
+      Tests  179 passed (179)
+== web vitest (full)
+ Test Files  355 passed | 3 skipped (358)
+      Tests  2318 passed | 4 skipped (2322)
+--- desktop
+== desktop tsc
+0 errors
+== desktop vitest
+ Test Files  6 passed (6)
+      Tests  43 passed (43)
+== desktop node
+# pass 5
+# fail 0
+--- cargo
+test links::tests::refuses_everything_else ... ok
+test links::tests::never_trusts_an_unsafe_configured_base ... ok
+test links::tests::opens_paths_on_the_web_app ... ok
+test links::tests::opens_https_links ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+--- on eae511046 itself (before the correction), same environment
+web vitest: 353 files passed, 3 skipped; 2,311 tests passed, 4 skipped. web tsc 0 errors. desktop tsc 0, vitest 43 passed, node 5 passed. Rust links 4 passed.
