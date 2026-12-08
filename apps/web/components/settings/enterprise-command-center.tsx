@@ -395,7 +395,7 @@ export function EnterpriseCommandCenter() {
           </div>
           <p className="ent-card-sub">Dimensions scoring below 70</p>
           {!data ? (
-            <SetSkeleton rows={2} />
+            health.error ? <p className="gs-sub">No risks until health loads.</p> : <SetSkeleton rows={2} />
           ) : risks.length === 0 ? (
             <p className="gs-sub">None right now.</p>
           ) : (
