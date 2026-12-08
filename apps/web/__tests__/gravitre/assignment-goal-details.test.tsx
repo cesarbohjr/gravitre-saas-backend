@@ -136,8 +136,11 @@ it("does not report a successful push when the destination returns ok:false", as
   state.push.mockResolvedValue({ ok: false })
   act(() => root.render(<AssignmentDetailPage params={params} />))
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Push")!.click())
-  expect(state.push).toHaveBeenCalledExactlyOnceWith("assignment")
-  expect(toast.error).toHaveBeenCalledWith("Push failed", { description: "The destination did not confirm delivery" })
+  expect(state.push).toHaveBeenCalledExactlyOnceWith("assignment", expect.objectContaining({ orgId: "org", environment: "production" }))
+  // Core answered that the destination didn't confirm: it may have been delivered, so it is held, not called failed.
+  expect(container.textContent).toContain("may or may not have been delivered")
+  expect([...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Push")!.disabled).toBe(true)
+  expect(toast.error).not.toHaveBeenCalled()
   expect(toast.success).not.toHaveBeenCalled()
 })
 

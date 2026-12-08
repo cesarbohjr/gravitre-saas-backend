@@ -17,7 +17,7 @@ const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 const scope = { orgId: "org-a", environment: "production", isCurrent: () => true }
 
-beforeEach(() => mocks.apiFetch.mockReset())
+beforeEach(() => { mocks.apiFetch.mockReset() })
 
 describe("assignment decisions keep Core's answer", () => {
   it("a 403 from Core is a refusal with Core's reason", async () => {

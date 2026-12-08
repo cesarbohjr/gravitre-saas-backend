@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, use, useMemo, useRef, type FormEvent, type ReactNode } from "react"
+import { useState, use, useEffect, useMemo, useRef, type FormEvent, type ReactNode } from "react"
 import { DepartmentIcon } from "@/components/agents/department-icon"
 import { useAgentDepartments } from "@/lib/use-agent-departments"
 import Link from "next/link"
@@ -43,7 +43,8 @@ import { DeliverableEditorDialog } from "@/components/assignments/deliverable-ed
 import { formatAssignmentOutput } from "@/lib/plain-english"
 import type { AgentJob } from "@/hooks/use-async-job"
 import { assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
-import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+import { UNCONFIRMED_DECISION_NOTICE, isUnconfirmedDecision, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
 import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
 import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
 import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
@@ -104,6 +105,11 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const [editOpen, setEditOpen] = useState(false)
   const [isSavingEdit, setIsSavingEdit] = useState(false)
   const [isPushing, setIsPushing] = useState(false)
+  const [pushUnconfirmed, setPushUnconfirmed] = useState(false)
+  const pushNoticeRef = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => {
+    if (pushUnconfirmed) pushNoticeRef.current?.focus()
+  }, [pushUnconfirmed])
   const [jobAction, setJobAction] = useState<null | "retry" | "cancel" | "rerun" | "retry-failed" | "goal">(null)
   const [goalPick, setGoalPick] = useState("")
   const [activeTab, setActiveTab] = useState<"deliverable" | "actions" | "steps">("deliverable")
@@ -114,9 +120,13 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const actionsRef = useRef<HTMLElement | null>(null)
   const stepsRef = useRef<HTMLElement | null>(null)
 
-  const { data: job, error: loadError, isLoading, mutate } = useSWR(
-    id ? `agent-job-${id}` : null,
-    () => fetchAssignmentJob(id),
+  // Read, decide, edit and push in the workspace this page was opened in. The cache key carries
+  // the workspace, so another workspace's copy of this assignment is never shown here.
+  const { identity } = useApprovalWorkspace()
+  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
+  const { data: job, error: loadError, mutate } = useSWR(
+    id && identity && scope ? (["agent-job", id, identity.workspace] as const) : null,
+    () => fetchAssignmentJob(id, scope),
     {
       // Poll while the agent is still working; stop once the job settles.
       refreshInterval: (latest) => (latest && ACTIVE.includes(latest.status) ? 2000 : 0),
@@ -126,9 +136,6 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
 
   const goalId = job?.goalId ?? null
   const goalLinks = job?.goalLinksEnabled === true
-  // Same workspace-bound key and scoped read as the Goals page.
-  const { identity } = useApprovalWorkspace()
-  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
   // A decision Core didn't answer may have gone through: never retried, never offered again here.
   const unconfirmedDecisions = useUnconfirmedDecisions()
   const decisionUnconfirmed = unconfirmedDecisions.has(id)
@@ -244,29 +251,48 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   // Errors are rethrown so the editor keeps the draft open and shows them inline.
   const handleSaveEdit = async (content: string) => {
     if (isSavingEdit) return
+    if (!scope || !isCurrent()) throw new Error("Nothing was sent, because your workspace or environment changed.")
     setIsSavingEdit(true)
+    let updated: AgentJob
     try {
-      const updated = await updateAssignmentDeliverable(id, content)
-      await mutate(updated as AgentJob, { revalidate: true })
-      setEditOpen(false)
-      toast.success("Deliverable updated")
+      updated = await updateAssignmentDeliverable(id, content, scope)
+    } catch (err) {
+      // Only a refusal Core answered means nothing changed; otherwise reload before saving again.
+      throw new Error(saveFailureMessage(err, "Gravitre refused this edit").message)
     } finally {
       setIsSavingEdit(false)
     }
+    if (!isCurrent()) return
+    setEditOpen(false)
+    toast.success("Deliverable updated")
+    await mutate(updated, { revalidate: true })
   }
 
+  // A push writes outside Gravitre. When Core doesn't answer, or answers that the destination
+  // didn't confirm, it may have been delivered: say so, and never push again from here.
   const handlePush = async () => {
-    if (isPushing) return
+    if (isPushing || pushUnconfirmed || !scope || !isCurrent()) return
     setIsPushing(true)
+    let result: { ok: boolean; destination?: string }
     try {
-      const result = await pushAssignmentDeliverable(id)
-      if (!result.ok) throw new Error("The destination did not confirm delivery")
-      toast.success(result.destination ? `Pushed to ${result.destination}` : "Deliverable pushed to destination")
+      result = await pushAssignmentDeliverable(id, scope)
     } catch (err) {
-      toast.error("Push failed", { description: err instanceof Error ? err.message : "Configure a destination on this assignment." })
+      if (!isCurrent()) return
+      if (isUnconfirmedDecision(err)) {
+        setPushUnconfirmed(true)
+        return
+      }
+      toast.error("Nothing was pushed", { description: err instanceof Error && err.message ? err.message : "Gravitre refused this push." })
+      return
     } finally {
       setIsPushing(false)
     }
+    if (!isCurrent()) return
+    if (!result.ok) {
+      setPushUnconfirmed(true)
+      return
+    }
+    toast.success(result.destination ? `Pushed to ${result.destination}` : "Deliverable pushed to destination")
   }
 
   const handleExport = () => {
@@ -405,7 +431,14 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
       return next
     })
 
-  if (isLoading && !job) {
+  // Core's answer to the read decides what is shown. A refusal (403) or "not found" (404) replaces
+  // the page, cached copy included, so nothing stays on screen that Core no longer shows this
+  // person here. No answer at all keeps the last retrieved copy, marked as such (below).
+  const readFailure = loadError ? classifyWriteFailure(loadError) : null
+  const readDenied = readFailure?.kind === "refused" && readFailure.status === 403
+  const readMissing = readFailure?.kind === "refused" && readFailure.status === 404
+
+  if (!job && !loadError) {
     return (
       <DetailShell>
         <Crumbs />
@@ -417,18 +450,35 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     )
   }
 
-  if (!job) {
+  if (!job || readDenied || readMissing) {
+    const unanswered = !readDenied && !readMissing && readFailure?.kind !== "refused"
     return (
       <DetailShell>
         <Crumbs />
-        <div className="asgd-notfound">
+        <div className="asgd-notfound" role="alert">
           {/* eslint-disable-next-line @next/next/no-img-element -- static library illustration */}
           <img src="/illustrations/moment-error.svg" alt="" data-illustration="moment-error" />
-          <h1 className="gv-h2">Assignment not found</h1>
-          <p className="gv-hint">{loadError instanceof Error ? loadError.message : "This assignment could not be loaded."}</p>
-          <button type="button" className="gv-btn outline" onClick={() => void mutate()}>
-            Retry
-          </button>
+          <h1 className="gv-h2">
+            {readDenied ? "No access" : readMissing ? "Assignment not found" : "Couldn't load this assignment"}
+          </h1>
+          <p className="gv-hint">
+            {readDenied
+              ? "You don't have access to this assignment in this workspace."
+              : readMissing
+                ? "It may belong to another workspace, or it was removed."
+                : unanswered
+                  ? "Gravitre didn't answer. Check your connection, then retry."
+                  : readFailure?.detail ?? "Gravitre refused this request."}
+          </p>
+          {readDenied || readMissing ? (
+            <Link href="/assignments" className="gv-btn outline">
+              Back to assignments
+            </Link>
+          ) : (
+            <button type="button" className="gv-btn outline" onClick={() => void mutate()}>
+              Retry
+            </button>
+          )}
         </div>
       </DetailShell>
     )
@@ -820,7 +870,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                     type="button"
                     className="gv-btn outline sm"
                     onClick={() => void handlePush()}
-                    disabled={!canPush || isPushing}
+                    disabled={!canPush || isPushing || pushUnconfirmed}
                     title={canPush ? undefined : (pushNote ?? undefined)}
                   >
                     {isPushing ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Send size={14} aria-hidden />}
@@ -832,7 +882,13 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
             {deliverable ? (
               <>
                 <div className="asgd-deliverable">{report}</div>
-                {pushNote ? <p className="asgd-note">{pushNote}</p> : null}
+                {pushUnconfirmed ? (
+                  <p ref={pushNoticeRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500, color: "var(--gv-amber-text)" }}>
+                    {typeof destination === "string" && destination && destination !== "export"
+                      ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} before pushing again.`
+                      : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Reload to see what was recorded before pushing again."}
+                  </p>
+                ) : pushNote ? <p className="asgd-note">{pushNote}</p> : null}
                 <div className="asgd-original">
                   <OriginalDataDisclosure parsed={deliverable} />
                 </div>
