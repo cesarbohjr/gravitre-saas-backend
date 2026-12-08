@@ -1,0 +1,13 @@
+checksums: OK
+base d6ddf0bb5 and its tree: OK
+/tmp/claude-0/s/189057212450/scratchpad/pkg-p8/front-p8/gravitre-front-d6ddf0b-to-1f11e5b.bundle is okay
+bundle prerequisite: OK
+bundle head: OK
+bundle tree: OK
+one commit: OK
+commit order: OK
+only Front paths change: OK
+pre-images: 5 OK
+patch tree: OK
+post-images: 5 OK
+Delivery verified. Integrate with: git -C /tmp/claude-0/s/189057212450/scratchpad/pkg-p8/verify-clone merge --ff-only refs/front-delivery/p8-1f11e5b (or git am patches/*.patch).

@@ -1,0 +1,67 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/lib/outcome-replay.test.ts (4 tests | 2 failed) 19ms
+   × the same receipt on replay counts once > one run listing the same outcome twice shows one verified result 14ms
+     → expected [ { outcomeId: 'o1', …(3) }, …(1) ] to have a length of 1 but got 2
+   ✓ the same receipt on replay counts once > two distinct outcomes in one run stay two 0ms
+   × the same receipt on replay counts once > a receipt already shown on a newer run is marked on the older one and not counted again 3ms
+     → expected [ [ 'r2', undefined ], …(1) ] to deeply equal [ [ 'r2', false ], [ 'r1', true ] ]
+   ✓ the same receipt on replay counts once > the M1 view shows a replayed run once, with no violation 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/lib/outcome-replay.test.ts > the same receipt on replay counts once > one run listing the same outcome twice shows one verified result
+AssertionError: expected [ { outcomeId: 'o1', …(3) }, …(1) ] to have a length of 1 but got 2
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 2[39m
+
+ ❯ __tests__/lib/outcome-replay.test.ts:27:25
+     25|   it("one run listing the same outcome twice shows one verified result…
+     26|     const [row] = buildLedger(records([run("r1", [ok("o1", "rcpt_1"), …
+     27|     expect(row.effects).toHaveLength(1)
+       |                         ^
+     28|     expect(runTrace(row)[2].text).toBe("Confirmed by the source system…
+     29|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  __tests__/lib/outcome-replay.test.ts > the same receipt on replay counts once > a receipt already shown on a newer run is marked on the older one and not counted again
+AssertionError: expected [ [ 'r2', undefined ], …(1) ] to deeply equal [ [ 'r2', false ], [ 'r1', true ] ]
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[2m    [[22m
+[2m      "r2",[22m
+[32m-     false,[39m
+[31m+     undefined,[39m
+[2m    ],[22m
+[2m    [[22m
+[2m      "r1",[22m
+[32m-     true,[39m
+[31m+     undefined,[39m
+[2m    ],[22m
+[2m  ][22m
+
+ ❯ __tests__/lib/outcome-replay.test.ts:38:59
+     36|   it("a receipt already shown on a newer run is marked on the older on…
+     37|     const rows = buildLedger(records([run("r2", [ok("o1", "rcpt_1")]),…
+     38|     expect(rows.map((r) => [r.runId, r.repeatedReceipt])).toEqual([
+       |                                                           ^
+     39|       ["r2", false],
+     40|       ["r1", true],
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 2 passed (4)
+   Start at  16:33:46
+   Duration  657ms (transform 217ms, setup 46ms, collect 317ms, tests 19ms, environment 0ms, prepare 101ms)
+

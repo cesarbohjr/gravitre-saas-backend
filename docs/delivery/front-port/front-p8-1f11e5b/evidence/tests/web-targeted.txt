@@ -1,0 +1,29 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ✓ __tests__/lib/outcome-ledger.test.ts (19 tests) 21ms
+ ✓ __tests__/lib/outcome-trace.test.ts (9 tests) 20ms
+ ✓ __tests__/gravitre/phase-3-product-ia.test.ts (13 tests) 15ms
+ ✓ __tests__/lib/outcome-replay.test.ts (4 tests) 21ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts (11 tests | 1 skipped) 7ms
+ ✓ __tests__/goals/goal-ledger-core-shapes.test.ts (8 tests) 16ms
+ ✓ __tests__/gravitre/backend-frontend-reconciliation.test.ts (3 tests) 8ms
+stderr | __tests__/goals/goal-promotion.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/goals/objective-goal-page.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/goals/goal-promotion.test.tsx (15 tests) 474ms
+ ✓ __tests__/gravitre/goals-redesign.test.tsx (16 tests) 698ms
+stderr | __tests__/gravitre/approval-local-review.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/goals/objective-goal-page.test.tsx (19 tests) 616ms
+ ✓ __tests__/gravitre/approval-local-review.test.tsx (2 tests) 422ms
+
+ Test Files  11 passed (11)
+      Tests  118 passed | 1 skipped (119)
+   Start at  16:38:23
+   Duration  4.57s (transform 2.29s, setup 349ms, collect 4.87s, tests 2.32s, environment 1.63s, prepare 895ms)
+

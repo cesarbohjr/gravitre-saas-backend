@@ -1,0 +1,72 @@
+
+Running 2 tests using 1 worker
+
+  ✘  1 [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said (32.0s)
+  ✘  2 [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said (31.9s)
+
+
+  1) [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  getByRole('link', { name: /verified successes/ })
+    Expected: 0
+    Received: 1
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toHaveCount" with timeout 30000ms
+      - waiting for getByRole('link', { name: /verified successes/ })
+        63 × locator resolved to 1 element
+           - unexpected value "1"
+
+
+      82 |     const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: replayed } })
+      83 |     await expect(entry(page, "1 verified success")).toHaveCount(1)
+    > 84 |     await expect(page.getByRole("link", { name: /verified successes/ })).toHaveCount(0)
+         |                                                                          ^
+      85 |     const repeat = trace(page, "Same result as a newer run").getByRole("listitem")
+      86 |     await expect(repeat.nth(2)).toHaveText(/Same receipt as a newer run listed here: one result, not two · receipt rcpt_1/)
+      87 |     await expect(repeat.nth(3)).toHaveText(/Not counted again/)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/outcome-trace.spec.ts:84:74
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/outcome-trace-Goal-outcome-25091-once-and-the-repeat-is-said-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/outcome-trace-Goal-outcome-25091-once-and-the-repeat-is-said-desktop-chromium/error-context.md
+
+  2) [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  getByRole('link', { name: /verified successes/ })
+    Expected: 0
+    Received: 1
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toHaveCount" with timeout 30000ms
+      - waiting for getByRole('link', { name: /verified successes/ })
+        63 × locator resolved to 1 element
+           - unexpected value "1"
+
+
+      82 |     const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: replayed } })
+      83 |     await expect(entry(page, "1 verified success")).toHaveCount(1)
+    > 84 |     await expect(page.getByRole("link", { name: /verified successes/ })).toHaveCount(0)
+         |                                                                          ^
+      85 |     const repeat = trace(page, "Same result as a newer run").getByRole("listitem")
+      86 |     await expect(repeat.nth(2)).toHaveText(/Same receipt as a newer run listed here: one result, not two · receipt rcpt_1/)
+      87 |     await expect(repeat.nth(3)).toHaveText(/Not counted again/)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/outcome-trace.spec.ts:84:74
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/outcome-trace-Goal-outcome-25091-once-and-the-repeat-is-said-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/outcome-trace-Goal-outcome-25091-once-and-the-repeat-is-said-mobile-chromium/error-context.md
+
+  2 failed
+    [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said 
+    [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said 

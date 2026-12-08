@@ -1,0 +1,237 @@
+From 1f11e5b427e8d0c63a5e1ca1d8dd523dcc0bf3be Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 16:34:59 +0000
+Subject: [PATCH] Goals: the same receipt on replay is one result
+
+A replayed response could list the same outcome twice on a run, which the
+ledger showed as "2 verified successes", and a second linked run carrying
+the same receipt counted again under Verified.
+
+Outcomes are now de-duplicated by outcome and receipt within a run. An
+older run whose receipts are all already on a newer listed run is kept
+(Core linked it) but titled "Same result as a newer run": its trace says
+it is the same receipt and is not counted again, the Verified filter
+leaves it out, and a ledger note says a receipt appears on more than one
+run. Core's totals are untouched.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/__tests__/lib/outcome-replay.test.ts | 66 +++++++++++++++++++
+ .../components/goals/objective-goal-page.tsx  |  1 +
+ apps/web/lib/goals/outcome-ledger.ts          | 20 ++++--
+ apps/web/lib/goals/outcome-trace.ts           |  5 ++
+ e2e/front-journey/outcome-trace.spec.ts       | 26 ++++++++
+ 5 files changed, 114 insertions(+), 4 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/outcome-replay.test.ts
+
+diff --git a/apps/web/__tests__/lib/outcome-replay.test.ts b/apps/web/__tests__/lib/outcome-replay.test.ts
+new file mode 100644
+index 000000000..7e5d3d713
+--- /dev/null
++++ b/apps/web/__tests__/lib/outcome-replay.test.ts
+@@ -0,0 +1,66 @@
++import { describe, expect, it } from "vitest"
++import type { ObjectiveLinkedRun } from "@/lib/api"
++import { buildLedger, countBy, ledgerNotes } from "@/lib/goals/outcome-ledger"
++import { runTrace } from "@/lib/goals/outcome-trace"
++import { m1Violations, type M1Stage } from "@/lib/m1-consumer-view"
++
++/**
++ * A replayed response can carry the same receipt again: inside one run (the same outcome listed
++ * twice) or on a second run Core linked to the goal. One receipt is one result. It is shown once,
++ * counted once, and the repeat is said out loud rather than hidden.
++ */
++const ok = (outcomeId: string, receiptId: string, at = "2026-12-08T07:30:00Z") => ({ outcomeId, receiptId, verifiedAt: at, result: "success" as const })
++const run = (runId: string, outcomes: ReturnType<typeof ok>[]): ObjectiveLinkedRun => ({
++  runId,
++  playRunId: `p_${runId}`,
++  status: "completed",
++  approvalStatus: "approved",
++  approvals: [],
++  approvalsTruncated: false,
++  verifiedOutcomes: outcomes,
++})
++const records = (runs: ObjectiveLinkedRun[]) => ({ status: "available" as const, truncated: false, runs })
++
++describe("the same receipt on replay counts once", () => {
++  it("one run listing the same outcome twice shows one verified result", () => {
++    const [row] = buildLedger(records([run("r1", [ok("o1", "rcpt_1"), ok("o1", "rcpt_1")])]))
++    expect(row.effects).toHaveLength(1)
++    expect(runTrace(row)[2].text).toBe("Confirmed by the source system")
++  })
++
++  it("two distinct outcomes in one run stay two", () => {
++    const [row] = buildLedger(records([run("r1", [ok("o1", "rcpt_1"), ok("o2", "rcpt_2")])]))
++    expect(row.effects).toHaveLength(2)
++  })
++
++  it("a receipt already shown on a newer run is marked on the older one and not counted again", () => {
++    const rows = buildLedger(records([run("r2", [ok("o1", "rcpt_1")]), run("r1", [ok("o1", "rcpt_1")])]))
++    expect(rows.map((r) => [r.runId, r.repeatedReceipt])).toEqual([
++      ["r2", false],
++      ["r1", true],
++    ])
++    expect(runTrace(rows[1])[2].text).toBe("Same receipt as a newer run listed here: one result, not two")
++    expect(countBy(rows).verified).toBe(1)
++    expect(ledgerNotes({ linkedRecords: records([]), attributionStatus: "available" }, rows)).toContain(
++      "A receipt appears on more than one run. It's one result, and it's counted once here.",
++    )
++  })
++
++  it("the M1 view shows a replayed run once, with no violation", () => {
++    const stage: M1Stage = {
++      label: "replay",
++      scope: { orgId: "org", environment: "production" },
++      runId: "r1",
++      originatingGoalId: "g1",
++      metricKey: "sla_met_pct",
++      goals: {
++        g1: {
++          attributedToObjective: { sla_met_pct: 1 },
++          attributionStatus: "available",
++          linkedRecords: records([run("r1", [ok("o1", "rcpt_1"), ok("o1", "rcpt_1")])]),
++        } as never,
++      },
++    }
++    expect(m1Violations(stage)).toEqual([])
++  })
++})
+diff --git a/apps/web/components/goals/objective-goal-page.tsx b/apps/web/components/goals/objective-goal-page.tsx
+index 1decbbeea..855ad3f8e 100644
+--- a/apps/web/components/goals/objective-goal-page.tsx
++++ b/apps/web/components/goals/objective-goal-page.tsx
+@@ -93,6 +93,7 @@ const BADGE: Record<RunKind, string> = {
+ }
+ 
+ function runTitle(run: LedgerRun): string {
++  if (run.repeatedReceipt) return "Same result as a newer run"
+   switch (run.kind) {
+     case "verified": {
+       const ok = run.effects.filter((e) => e.result === "success").length
+diff --git a/apps/web/lib/goals/outcome-ledger.ts b/apps/web/lib/goals/outcome-ledger.ts
+index 7b3c6df61..ffbb251a3 100644
+--- a/apps/web/lib/goals/outcome-ledger.ts
++++ b/apps/web/lib/goals/outcome-ledger.ts
+@@ -47,6 +47,8 @@ export type LedgerRun = {
+   effects: ObjectiveVerifiedEffect[]
+   /** Core couldn't read a durable proof record for this run (unknown, not a failure). */
+   proofUnknown: boolean
++  /** Every receipt on this run is already on a newer run listed here (a replay): one result, not two. */
++  repeatedReceipt: boolean
+   href: string
+ }
+ 
+@@ -90,13 +92,20 @@ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): R
+ export function buildLedger(records: ObjectiveLinkedRecords | undefined): LedgerRun[] {
+   if (!records || records.status !== "available") return []
+   const seen = new Set<string>()
++  // Receipts already shown on a newer run. A replayed response can repeat them; one receipt is one result.
++  const shownReceipts = new Set<string>()
+   const out: LedgerRun[] = []
+   for (const run of records.runs ?? []) {
+     if (!run?.runId || seen.has(run.runId)) continue
+     seen.add(run.runId)
+-    const effects = Array.isArray(run.verifiedOutcomes)
+-      ? [...run.verifiedOutcomes].sort((a, b) => (b.verifiedAt ?? "").localeCompare(a.verifiedAt ?? ""))
+-      : []
++    const distinct = new Map<string, ObjectiveVerifiedEffect>()
++    for (const e of Array.isArray(run.verifiedOutcomes) ? run.verifiedOutcomes : []) {
++      const key = `${e.outcomeId}|${e.receiptId}`
++      if (!distinct.has(key)) distinct.set(key, e)
++    }
++    const effects = [...distinct.values()].sort((a, b) => (b.verifiedAt ?? "").localeCompare(a.verifiedAt ?? ""))
++    const repeatedReceipt = effects.length > 0 && effects.every((e) => shownReceipts.has(e.receiptId))
++    for (const e of effects) shownReceipts.add(e.receiptId)
+     out.push({
+       runId: run.runId,
+       playRunId: run.playRunId,
+@@ -108,6 +117,7 @@ export function buildLedger(records: ObjectiveLinkedRecords | undefined): Ledger
+       approvalsTruncated: Boolean(run.approvalsTruncated),
+       effects,
+       proofUnknown: run.verifiedOutcomes === null,
++      repeatedReceipt,
+       href: `/runs/${encodeURIComponent(run.runId)}`,
+     })
+   }
+@@ -126,7 +136,8 @@ const WAITING: RunKind[] = ["approval", "awaiting", "in_progress"]
+ const PROBLEMS: RunKind[] = ["failed", "declined"]
+ 
+ export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
+-  if (filter === "verified") return runs.filter((r) => r.kind === "verified" || r.kind === "verified_failure")
++  // A run that only repeats a newer run's receipt is the same result: listed under All, not counted again.
++  if (filter === "verified") return runs.filter((r) => (r.kind === "verified" || r.kind === "verified_failure") && !r.repeatedReceipt)
+   if (filter === "waiting") return runs.filter((r) => WAITING.includes(r.kind))
+   if (filter === "problems") return runs.filter((r) => PROBLEMS.includes(r.kind))
+   return runs
+@@ -186,6 +197,7 @@ export function ledgerNotes(progress: Pick<ObjectiveProgress, "linkedRecords" |
+   }
+   if (records.truncated) notes.push("Showing the newest 50 runs. Older runs aren't listed here and may hold more results.")
+   if (runs.some((r) => r.approvalsTruncated)) notes.push("Some runs have more decisions than are listed. Open the run to see them all.")
++  if (runs.some((r) => r.repeatedReceipt)) notes.push("A receipt appears on more than one run. It's one result, and it's counted once here.")
+   if (progress.attributionStatus === "partial" || (records.truncated && progress.attributionStatus === "available"))
+     notes.push("The confirmed total is incomplete: some results aren't measured or listed yet. Measurements can be positive or negative, so the rest may raise or lower it.")
+   return notes
+diff --git a/apps/web/lib/goals/outcome-trace.ts b/apps/web/lib/goals/outcome-trace.ts
+index b341d1c44..20885a859 100644
+--- a/apps/web/lib/goals/outcome-trace.ts
++++ b/apps/web/lib/goals/outcome-trace.ts
+@@ -38,6 +38,10 @@ function decision(run: LedgerRun): TraceStep {
+ function confirmed(run: LedgerRun): TraceStep {
+   const base = { key: "confirmed" as const, label: "Provider confirmation" }
+   const success = run.effects.find((e) => e.result === "success")
++  if (run.repeatedReceipt) {
++    const first = run.effects[0]
++    return { ...base, state: "skipped", text: "Same receipt as a newer run listed here: one result, not two", receiptId: first.receiptId, at: first.verifiedAt }
++  }
+   if (success) {
+     const more = run.effects.filter((e) => e.result === "success").length - 1
+     return {
+@@ -69,6 +73,7 @@ function confirmed(run: LedgerRun): TraceStep {
+ 
+ function measured(run: LedgerRun, confirmation: TraceStep): TraceStep {
+   const base = { key: "measured" as const, label: "Goal measurement" }
++  if (run.repeatedReceipt) return { ...base, state: "skipped", text: "Not counted again" }
+   if (confirmation.state === "done")
+     return { ...base, state: "waiting", text: "Counts only when Core measures the goal. Core reports the goal's total, not each run's share" }
+   if (run.kind === "awaiting" || run.kind === "approval" || run.kind === "in_progress")
+diff --git a/e2e/front-journey/outcome-trace.spec.ts b/e2e/front-journey/outcome-trace.spec.ts
+index 18077e9ac..24618e232 100644
+--- a/e2e/front-journey/outcome-trace.spec.ts
++++ b/e2e/front-journey/outcome-trace.spec.ts
+@@ -64,6 +64,32 @@ test.describe("Goal outcome trace (mocked fixtures)", () => {
+     expect(errors).toEqual([])
+   })
+ 
++  test("replay: the same receipt is shown once, counted once, and the repeat is said", async ({ page }) => {
++    const base = goalProgress({ attributed: {}, status: "partial" })
++    const ticket = base.linkedRecords.runs.find((r) => r.runId === "run_ticket")!
++    const replayed = {
++      ...base,
++      linkedRecords: {
++        ...base.linkedRecords,
++        runs: [
++          // The replayed response lists the same outcome twice on the run...
++          { ...ticket, verifiedOutcomes: [...ticket.verifiedOutcomes, ...ticket.verifiedOutcomes] },
++          // ...and Core also linked an older run carrying the same receipt.
++          { ...ticket, runId: "run_ticket_replay", playRunId: "prun_3b" },
++        ],
++      },
++    }
++    const errors = await open(page, { ...persona.smbOwner, [PROGRESS]: { body: replayed } })
++    await expect(entry(page, "1 verified success")).toHaveCount(1)
++    await expect(page.getByRole("link", { name: /verified successes/ })).toHaveCount(0)
++    const repeat = trace(page, "Same result as a newer run").getByRole("listitem")
++    await expect(repeat.nth(2)).toHaveText(/Same receipt as a newer run listed here: one result, not two · receipt rcpt_1/)
++    await expect(repeat.nth(3)).toHaveText(/Not counted again/)
++    await expect(page.getByRole("button", { name: /^Verified/ })).toContainText("1")
++    await expect(page.getByRole("note").filter({ hasText: "A receipt appears on more than one run" })).toBeVisible()
++    expect(errors).toEqual([])
++  })
++
+   test("keyboard: the trace adds no tab stops, and each run's link is reachable in order", async ({ page }, info) => {
+     await open(page, { ...persona.smbOwner, [PROGRESS]: { body: goalProgress({ attributed: {}, status: "partial" }) } })
+     const focusableInTraces = await page.locator("#ledger .gl-trace").evaluateAll(
+-- 
+2.43.0
+
