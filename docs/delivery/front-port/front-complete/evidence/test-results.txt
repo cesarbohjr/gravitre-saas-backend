@@ -1,0 +1,30 @@
+## web tsc
+errors: 0
+## web eslint (files changed since 4ae2a4bb)
+✖ 4 problems (0 errors, 4 warnings)
+
+## web vitest
+ Test Files  350 passed | 3 skipped (353)
+      Tests  2301 passed | 4 skipped (2305)
+## focused regression files
+ ✓ __tests__/gravitre/workspace-boundary.test.tsx (5 tests) 91ms
+ ✓ __tests__/lib/ai-conversation-storage-purge.test.ts (10 tests) 6ms
+ ✓ __tests__/settings/trust-safety-roles-audit.test.tsx (7 tests) 439ms
+ ✓ __tests__/lib/write-outcome.test.ts (12 tests) 16ms
+ ✓ __tests__/intelligence-evidence-api.test.ts (3 tests) 6ms
+ ✓ __tests__/workspace-isolation.test.tsx (6 tests) 183ms
+ Test Files  6 passed (6)
+      Tests  43 passed (43)
+## desktop tsc
+errors: 0
+## desktop vitest
+ ✓ src/__tests__/session-keychain.test.ts (6 tests) 290ms
+ ✓ src/__tests__/store-approval-recovery.test.tsx (2 tests) 51ms
+ ✓ src/__tests__/store-workspace-switch.test.tsx (1 test) 75ms
+ ✓ src/__tests__/session-recovery.test.ts (13 tests) 121ms
+ ✓ src/__tests__/links-update-recovery.test.ts (19 tests) 14ms
+ Test Files  5 passed (5)
+      Tests  41 passed (41)
+## desktop node tests
+# pass 5
+# fail 0

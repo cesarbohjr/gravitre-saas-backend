@@ -1,0 +1,570 @@
+From 018dff4d55f86efe2eec637c8dedb8f94c7bf5db Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 7 Dec 2026 23:55:53 +0000
+Subject: [PATCH 02/12] feat(goals): CR-1/CR-3/CR-7 client contracts and a
+ ledger built on Core's linked records
+
+- objectivesApi: progress, resolve, promote, replan and execute, each bound to the workspace
+  (org + environment) it was loaded in; execute sends one Idempotency-Key per attempt.
+- Types for linkedRecords, attributionStatus, verified effects and CR-7 step states
+  (existing_execution / not_replayed). No 'replayed' field.
+- Ledger rows are Core's linked runs in Core's order; values only from Core's per-metric totals;
+  a missing metric is unknown, partial is a floor, truncation and clipped decisions are said.
+- playsApi.outcomes takes a limit and workspace scope and is documented as Play history only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/__tests__/lib/outcome-ledger.test.ts | 126 +++++++++
+ apps/web/lib/api.ts                           | 126 ++++++++-
+ apps/web/lib/goals/outcome-ledger.ts          | 258 ++++++++++++++++++
+ 3 files changed, 507 insertions(+), 3 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/outcome-ledger.test.ts
+ create mode 100644 apps/web/lib/goals/outcome-ledger.ts
+
+diff --git a/apps/web/__tests__/lib/outcome-ledger.test.ts b/apps/web/__tests__/lib/outcome-ledger.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..21fbef8c47508c7a239378caa92d9ff8442435e6
+--- /dev/null
++++ b/apps/web/__tests__/lib/outcome-ledger.test.ts
+@@ -0,0 +1,126 @@
++import { describe, expect, it } from "vitest"
++import type { ObjectiveLinkedRun, ObjectiveProgress } from "@/lib/api"
++import {
++  attributedValue,
++  buildLedger,
++  countBy,
++  currentShare,
++  directionOf,
++  filterLedger,
++  ledgerNotes,
++  nextAction,
++} from "@/lib/goals/outcome-ledger"
++
++const run = (id: string, over: Partial<ObjectiveLinkedRun> = {}): ObjectiveLinkedRun => ({
++  runId: id,
++  playRunId: `p_${id}`,
++  status: "completed",
++  approvalStatus: null,
++  approvals: [],
++  approvalsTruncated: false,
++  verifiedOutcomes: null,
++  ...over,
++})
++const effect = (id: string, result: "success" | "failure", at = "2026-12-06T09:00:00Z") => ({ outcomeId: id, receiptId: `r_${id}`, verifiedAt: at, result })
++const records = (runs: ObjectiveLinkedRun[], truncated = false) => ({ status: "available" as const, runs, truncated })
++
++describe("ledger rows come only from Core's linked runs", () => {
++  it("a finished run with no attested result is not a result", () => {
++    const [row] = buildLedger(records([run("a")]))
++    expect(row.kind).toBe("run_finished")
++    expect(row.proofUnknown).toBe(true)
++  })
++  it("a run with attested results is verified, newest result first", () => {
++    const [row] = buildLedger(records([run("a", { verifiedOutcomes: [effect("o1", "failure", "2026-12-01T00:00:00Z"), effect("o2", "success")] })]))
++    expect(row.kind).toBe("verified")
++    expect(row.effects.map((e) => e.outcomeId)).toEqual(["o2", "o1"])
++  })
++  it("a pending decision outranks everything else on the run", () => {
++    const [row] = buildLedger(records([run("a", { status: "running", approvals: [{ approvalId: "ap1", status: "pending" }] })]))
++    expect([row.kind, row.pendingApprovalIds]).toEqual(["approval", ["ap1"]])
++  })
++  it("maps Core run states without inventing an outcome", () => {
++    const kinds = buildLedger(
++      records([
++        run("v", { status: "verifying" }),
++        run("f", { status: "failed" }),
++        run("c", { status: "cancelled" }),
++        run("d", { status: "completed", approvals: [{ approvalId: "x", status: "rejected" }] }),
++        run("r", { status: "running" }),
++      ]),
++    ).map((r) => r.kind)
++    expect(kinds).toEqual(["awaiting", "failed", "cancelled", "declined", "in_progress"])
++  })
++  it("keeps Core's order, drops duplicates, and shows nothing when records are unavailable", () => {
++    expect(buildLedger(records([run("b"), run("a"), run("b")])).map((r) => r.runId)).toEqual(["b", "a"])
++    expect(buildLedger({ status: "unavailable", runs: [run("a")], truncated: false })).toEqual([])
++    expect(buildLedger(undefined)).toEqual([])
++  })
++  it("filters and counts", () => {
++    const rows = buildLedger(records([run("a", { verifiedOutcomes: [effect("o", "success")] }), run("b", { status: "failed" }), run("c", { status: "verifying" })]))
++    expect(countBy(rows)).toEqual({ all: 3, verified: 1, waiting: 1, problems: 1 })
++    expect(filterLedger(rows, "problems").map((r) => r.runId)).toEqual(["b"])
++  })
++})
++
++describe("values are Core's totals, never a client sum", () => {
++  const base = { attributedToObjective: { meetings: 4, revenue: 0 } }
++  it("available: measured, including an explicit measured zero", () => {
++    expect(attributedValue({ ...base, attributionStatus: "available" }, "meetings")).toEqual({ state: "measured", value: 4 })
++    expect(attributedValue({ ...base, attributionStatus: "available" }, "revenue")).toEqual({ state: "measured", value: 0 })
++  })
++  it("partial: a floor, not a complete total", () => {
++    expect(attributedValue({ ...base, attributionStatus: "partial" }, "meetings")).toEqual({ state: "partial", value: 4 })
++  })
++  it("a missing metric, an unavailable status or an older Core is unknown, not zero", () => {
++    expect(attributedValue({ ...base, attributionStatus: "available" }, "pipeline")).toEqual({ state: "unknown" })
++    expect(attributedValue({ ...base, attributionStatus: "unavailable" }, "meetings")).toEqual({ state: "unknown" })
++    expect(attributedValue(base, "meetings")).toEqual({ state: "unknown" })
++  })
++})
++
++describe("the ledger says what it can't show", () => {
++  it("truncation, clipped decisions and partial attribution each get a note", () => {
++    const linked = records([run("a", { approvalsTruncated: true })], true)
++    const notes = ledgerNotes({ linkedRecords: linked, attributionStatus: "partial" }, buildLedger(linked))
++    expect(notes.join(" ")).toMatch(/newest 50 runs/)
++    expect(notes.join(" ")).toMatch(/more decisions than are listed/)
++    expect(notes.join(" ")).toMatch(/minimum/)
++  })
++  it("unavailable records never read as 'nothing happened'", () => {
++    expect(ledgerNotes({ linkedRecords: undefined }, [])[0]).toMatch(/Nothing here means nothing happened/)
++  })
++  it("a complete record has no notes", () => {
++    const linked = records([run("a")])
++    expect(ledgerNotes({ linkedRecords: linked, attributionStatus: "available" }, buildLedger(linked))).toEqual([])
++  })
++})
++
++describe("next step", () => {
++  const progress = (over: Partial<ObjectiveProgress> = {}) =>
++    ({ target: 40, current: 10, remaining: 30, plan: [{ playKey: "p", name: "Follow up", why: "", status: "ready", movesPrimary: true }], actionsAwaitingVerification: 0, ...over }) as ObjectiveProgress
++  it("one pending decision links to that approval by Core's id", () => {
++    const runs = buildLedger(records([run("a", { approvals: [{ approvalId: "ap 1", status: "pending" }] })]))
++    expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "approve", href: "/approvals?id=ap%201" })
++  })
++  it("a failed run links to the run, with no retry offered", () => {
++    const runs = buildLedger(records([run("a", { status: "failed" })]))
++    expect(nextAction({ progress: progress(), runs })).toMatchObject({ kind: "problem", href: "/runs/a" })
++  })
++  it("define, reached, connect, wait, start", () => {
++    expect(nextAction({ progress: progress({ target: null }), runs: [] }).kind).toBe("define")
++    expect(nextAction({ progress: progress({ remaining: 0, current: 40 }), runs: [] }).kind).toBe("reached")
++    expect(nextAction({ progress: progress({ plan: [{ playKey: "p", name: "X", why: "", status: "blocked", movesPrimary: true }] }), runs: [] }).kind).toBe("connect")
++    expect(nextAction({ progress: progress({ actionsAwaitingVerification: 2 }), runs: [] }).kind).toBe("wait")
++    expect(nextAction({ progress: progress(), runs: [] }).kind).toBe("start")
++  })
++})
++
++describe("direction", () => {
++  it("reads direction from Core's remaining and draws a bar only for increase", () => {
++    expect(directionOf({ target: 40, current: 10, remaining: 30 })).toBe("increase")
++    expect(directionOf({ target: 5, current: 9, remaining: 4 })).toBe("decrease")
++    expect(currentShare({ target: 40, current: 10, remaining: 30 })).toBe(0.25)
++    expect(currentShare({ target: 5, current: 9, remaining: 4 })).toBeNull()
++  })
++})
+diff --git a/apps/web/lib/api.ts b/apps/web/lib/api.ts
+index 5d54a80ec5ffa443bbc9517be1727acd1ed7d556..313b78fd8fdb4191d71a653fe1547ec17703d531 100644
+--- a/apps/web/lib/api.ts
++++ b/apps/web/lib/api.ts
+@@ -2842,7 +2842,12 @@ export const playsApi = {
+     }>(apiUrl("/api/plays")),
+   impact: (range?: BusinessMetricRange) =>
+     fetcher<PlayImpactSummary>(apiUrl(`/api/plays/impact${range ? `?range=${range}` : ""}`)),
+-  outcomes: (playKey: string) => fetcher<{ playKey: string; outcomes: Array<Record<string, unknown>>; count: number; truthRule: string }>(apiUrl(`/api/plays/${encodeURIComponent(playKey)}/outcomes`)),
++  /** A Play's own result history (Play-scoped). Never a goal's attribution: that is CR-3 `linkedRecords`. */
++  outcomes: (playKey: string, opts?: { limit?: number; workspaceScope?: RequestWorkspaceScope }) =>
++    fetcher<{ playKey: string; outcomes: Array<Record<string, unknown>>; count: number; truthRule: string }>(
++      apiUrl(`/api/plays/${encodeURIComponent(playKey)}/outcomes${opts?.limit ? `?limit=${Math.min(200, Math.max(1, Math.floor(opts.limit)))}` : ""}`),
++      { workspaceScope: opts?.workspaceScope },
++    ),
+ }
+ 
+ // ============ Objectives (objective-first plans on verified metrics) ============
+@@ -2862,11 +2867,126 @@ export type ObjectiveProgress = {
+   plan: Array<{ playKey: string; name: string; why: string; status: string; movesPrimary: boolean }>
+   planHistory: Array<{ revision: number | null; reason: string | null }>
+   truthRule: string
++  /**
++   * CR-3. Core says how complete the verified totals above are. Missing means an older Core:
++   * treat it as "unavailable", never as a complete or zero total.
++   */
++  attributionStatus?: ObjectiveAttributionStatus
++  /** CR-3. Runs Core itself linked to this goal, in this workspace and environment. */
++  linkedRecords?: ObjectiveLinkedRecords
++}
++
++export type ObjectiveAttributionStatus = "available" | "partial" | "unavailable"
++
++/** One receipt-attested result of a run. It carries no value: values are only Core's per-metric totals. */
++export type ObjectiveVerifiedEffect = {
++  outcomeId: string
++  receiptId: string
++  verifiedAt: string
++  result: "success" | "failure"
++}
++
++export type ObjectiveLinkedRun = {
++  runId: string
++  playRunId: string
++  status: string | null
++  approvalStatus: string | null
++  approvals: Array<{ approvalId: string; status: "approved" | "rejected" | "pending" }>
++  approvalsTruncated: boolean
++  /** `null`: Core has no durable proof for this run (unknown, not a failure). */
++  verifiedOutcomes: ObjectiveVerifiedEffect[] | null
++}
++
++/** The newest 50 linked runs at most. `truncated`: older runs exist and are not listed. No cursor. */
++export type ObjectiveLinkedRecords = {
++  status: "available" | "unavailable"
++  runs: ObjectiveLinkedRun[]
++  truncated: boolean
++}
++
++export type ObjectivePeriod = "week" | "month" | "quarter" | "year"
++
++/** POST /api/goals/objectives/resolve/{goalId}: read-only. A preview is not a promotion. */
++export type ObjectiveResolution =
++  | { status: "resolved"; objectiveId: string }
++  | { status: "preview"; objectiveId: null; legacyGoalId: string; brief: Record<string, unknown> }
++  | { status: "clarification_required"; objectiveId: null; legacyGoalId: string; summary?: string; brief?: Record<string, unknown> }
++
++export type ObjectivePromotionRequest = {
++  /** The legacy goal's `updatedAt` when the person reviewed it. A different value is a 409. */
++  expectedUpdatedAt: string
++  metricKey: string
++  target: number
++  period: ObjectivePeriod
++  confirmed: true
+ }
+ 
++/** The goal keeps its id. `resolved`: the same request had already promoted it. */
++export type ObjectivePromotion = { objectiveId: string; status: "promoted" | "resolved" }
++
++/**
++ * CR-7 step states. A confirmed retry of the same attempt answers `existing_execution` with the
++ * original run, and the steps after it `not_replayed`; nothing new starts. The guarantee is scoped
++ * to this person: another person's attempt is not deduplicated.
++ */
++export type ObjectiveStepState =
++  | "runnable"
++  | "started"
++  | "existing_execution"
++  | "not_replayed"
++  | "not_started"
++  | "needs_setup"
++  | "needs_action_mode"
++  | "clarification_required"
++
++export type ObjectiveExecutionStep = {
++  playKey?: string
++  name?: string
++  state: ObjectiveStepState | string
++  playRunId?: string
++  runStatus?: string
++  reason?: { code?: string; message?: string } | string | null
++  missingInputs?: unknown
++}
++
++export type ObjectiveExecution = { objectiveId: string; started: string[]; steps: ObjectiveExecutionStep[] }
++
++const objectivePath = (id: string, tail = "") => apiUrl(`/api/goals/objectives/${encodeURIComponent(id)}${tail}`)
++
++/**
++ * Every call takes the workspace it was loaded in. A write is never re-aimed at whatever
++ * workspace is selected when it is sent (see `mayRecoverWorkspaceRequest`).
++ */
+ export const objectivesApi = {
+-  progress: (objectiveId: string) =>
+-    fetcher<ObjectiveProgress>(apiUrl(`/api/goals/objectives/${encodeURIComponent(objectiveId)}/progress`)),
++  progress: (objectiveId: string, workspaceScope?: RequestWorkspaceScope) =>
++    fetcher<ObjectiveProgress>(objectivePath(objectiveId, "/progress"), { workspaceScope }),
++  resolve: (
++    goalId: string,
++    body: { metricKey?: string; target?: number; period?: ObjectivePeriod },
++    workspaceScope: RequestWorkspaceScope,
++  ) => postJson<ObjectiveResolution>(apiUrl(`/api/goals/objectives/resolve/${encodeURIComponent(goalId)}`), body, workspaceScope),
++  promote: (goalId: string, body: ObjectivePromotionRequest, workspaceScope: RequestWorkspaceScope) =>
++    postJson<ObjectivePromotion>(apiUrl(`/api/goals/objectives/promote/${encodeURIComponent(goalId)}`), body, workspaceScope),
++  replan: (objectiveId: string, workspaceScope: RequestWorkspaceScope) =>
++    postJson<Record<string, unknown> & { objectiveId: string; changed?: boolean; revision?: number }>(
++      objectivePath(objectiveId, "/replan"),
++      {},
++      workspaceScope,
++    ),
++  /** `idempotencyKey` names one start attempt; send the same key only to retry that attempt. */
++  execute: async (objectiveId: string, workspaceScope: RequestWorkspaceScope, idempotencyKey: string) => {
++    const response = await apiFetch(objectivePath(objectiveId, "/execute"), {
++      method: "POST",
++      headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
++      body: "{}",
++      workspaceScope,
++    })
++    if (!response.ok) {
++      const error = await response.json().catch(() => ({}))
++      throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
++    }
++    return (await response.json()) as ObjectiveExecution
++  },
+ }
+ 
+ // ============ Business metrics (verified outcomes from source systems) ============
+diff --git a/apps/web/lib/goals/outcome-ledger.ts b/apps/web/lib/goals/outcome-ledger.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..34e7b1ede368c2b847bdfe8896aa4bf616a14490
+--- /dev/null
++++ b/apps/web/lib/goals/outcome-ledger.ts
+@@ -0,0 +1,258 @@
++/**
++ * The Goal ledger, built only from Core's CR-3 records on the progress response:
++ *
++ * - `linkedRecords.runs`: the runs Core itself linked to this goal in this workspace and
++ *   environment (newest first, at most 50, `truncated` when older ones exist; no cursor).
++ * - `verifiedOutcomes` on a run: receipt-attested results. They carry no value.
++ * - `attributedToObjective` + `attributionStatus`: Core's per-metric totals of attested results.
++ *
++ * Rules kept here: a finished run is never a result; a value appears only as Core's total; a
++ * metric Core didn't report is unknown, not zero; a partial or truncated record says so. There is
++ * no per-Play fallback: Play result history is org-wide and is not a goal boundary.
++ */
++import type {
++  ObjectiveAttributionStatus,
++  ObjectiveLinkedRecords,
++  ObjectiveLinkedRun,
++  ObjectiveProgress,
++  ObjectiveVerifiedEffect,
++} from "@/lib/api"
++
++export type RunKind =
++  | "approval" // a decision is waiting on a person
++  | "declined" // a person rejected a decision
++  | "awaiting" // done, waiting for the source system to confirm
++  | "verified" // has receipt-attested results
++  | "run_finished" // finished with no attested result: not a result
++  | "failed"
++  | "in_progress"
++  | "cancelled"
++
++export type LedgerRun = {
++  runId: string
++  playRunId: string
++  kind: RunKind
++  status: string | null
++  pendingApprovalIds: string[]
++  approvalsTruncated: boolean
++  /** Receipt-attested results, newest first. Empty when Core has none for this run. */
++  effects: ObjectiveVerifiedEffect[]
++  /** Core had no durable proof to read for this run (unknown, not a failure). */
++  proofUnknown: boolean
++  href: string
++}
++
++export const RUN_LABEL: Record<RunKind, string> = {
++  approval: "Waiting on your approval",
++  declined: "Declined",
++  awaiting: "Awaiting confirmation",
++  verified: "Verified",
++  run_finished: "Run finished · not a result",
++  failed: "Failed · not retried",
++  in_progress: "Running",
++  cancelled: "Cancelled",
++}
++
++const FAILED = new Set(["failed", "error", "errored", "timed_out", "timeout"])
++const DONE = new Set(["completed", "succeeded", "success", "done"])
++const CANCELLED = new Set(["cancelled", "canceled", "revoked"])
++
++function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
++  const status = String(run.status ?? "").toLowerCase()
++  if (run.approvals.some((a) => a.status === "pending")) return "approval"
++  if (effects.length) return "verified"
++  if (status === "verifying") return "awaiting"
++  if (FAILED.has(status)) return "failed"
++  if (CANCELLED.has(status)) return "cancelled"
++  if (run.approvals.some((a) => a.status === "rejected")) return "declined"
++  if (DONE.has(status)) return "run_finished"
++  return "in_progress"
++}
++
++/** Core's linked runs as ledger rows, in Core's order (newest first). */
++export function buildLedger(records: ObjectiveLinkedRecords | undefined): LedgerRun[] {
++  if (!records || records.status !== "available") return []
++  const seen = new Set<string>()
++  const out: LedgerRun[] = []
++  for (const run of records.runs ?? []) {
++    if (!run?.runId || seen.has(run.runId)) continue
++    seen.add(run.runId)
++    const effects = Array.isArray(run.verifiedOutcomes)
++      ? [...run.verifiedOutcomes].sort((a, b) => (b.verifiedAt ?? "").localeCompare(a.verifiedAt ?? ""))
++      : []
++    out.push({
++      runId: run.runId,
++      playRunId: run.playRunId,
++      kind: runKind(run, effects),
++      status: run.status,
++      pendingApprovalIds: run.approvals.filter((a) => a.status === "pending").map((a) => a.approvalId),
++      approvalsTruncated: Boolean(run.approvalsTruncated),
++      effects,
++      proofUnknown: run.verifiedOutcomes === null,
++      href: `/runs/${encodeURIComponent(run.runId)}`,
++    })
++  }
++  return out
++}
++
++export const LEDGER_FILTERS = {
++  all: "All",
++  verified: "Verified",
++  waiting: "Waiting",
++  problems: "Problems",
++} as const
++export type LedgerFilter = keyof typeof LEDGER_FILTERS
++
++const WAITING: RunKind[] = ["approval", "awaiting", "in_progress"]
++const PROBLEMS: RunKind[] = ["failed", "declined"]
++
++export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
++  if (filter === "verified") return runs.filter((r) => r.kind === "verified")
++  if (filter === "waiting") return runs.filter((r) => WAITING.includes(r.kind))
++  if (filter === "problems") return runs.filter((r) => PROBLEMS.includes(r.kind))
++  return runs
++}
++
++export function countBy(runs: LedgerRun[]): Record<LedgerFilter, number> {
++  return {
++    all: runs.length,
++    verified: filterLedger(runs, "verified").length,
++    waiting: filterLedger(runs, "waiting").length,
++    problems: filterLedger(runs, "problems").length,
++  }
++}
++
++/** A verified result is "moved" or "didn't move": the effect has no value of its own. */
++export function effectLabel(effect: ObjectiveVerifiedEffect): string {
++  return effect.result === "success" ? "Verified result" : "Verified · no change"
++}
++
++export type AttributedValue =
++  /** Core reported a total for this metric and every linked result was matched. */
++  | { state: "measured"; value: number }
++  /** Core reported a total, but some results weren't matched or older runs aren't listed: a floor. */
++  | { state: "partial"; value: number }
++  /** No total for this metric: unknown. Never shown as zero. */
++  | { state: "unknown" }
++
++/** Core's verified total for one metric, with how far it can be trusted. */
++export function attributedValue(
++  progress: Pick<ObjectiveProgress, "attributedToObjective" | "attributionStatus">,
++  metricKey: string,
++): AttributedValue {
++  const status: ObjectiveAttributionStatus = progress.attributionStatus ?? "unavailable"
++  const raw = progress.attributedToObjective?.[metricKey]
++  if (status === "unavailable" || typeof raw !== "number" || !Number.isFinite(raw)) return { state: "unknown" }
++  return status === "available" ? { state: "measured", value: raw } : { state: "partial", value: raw }
++}
++
++/** Plain notes on what the ledger can't show. Empty when the record is complete. */
++export function ledgerNotes(progress: Pick<ObjectiveProgress, "linkedRecords" | "attributionStatus">, runs: LedgerRun[]): string[] {
++  const notes: string[] = []
++  const records = progress.linkedRecords
++  if (!records || records.status !== "available") {
++    notes.push("Gravitre can't read this goal's runs right now. Nothing here means nothing happened.")
++    return notes
++  }
++  if (records.truncated) notes.push("Showing the newest 50 runs. Older runs aren't listed here and may hold more results.")
++  if (runs.some((r) => r.approvalsTruncated)) notes.push("Some runs have more decisions than are listed. Open the run to see them all.")
++  if (progress.attributionStatus === "partial")
++    notes.push("Some results couldn't be matched to a confirmed measurement yet, so the confirmed total is a minimum.")
++  return notes
++}
++
++/**
++ * Which way the metric should move, read from Core's own numbers. Core computes `remaining` as
++ * `target - current` for increase and `current - target` for decrease; anything else is unknown.
++ */
++export function directionOf(p: Pick<ObjectiveProgress, "target" | "current" | "remaining">): "increase" | "decrease" | null {
++  const { target, current, remaining } = p
++  if (typeof target !== "number" || typeof current !== "number" || typeof remaining !== "number") return null
++  if (remaining === 0) return current > target ? "increase" : current < target ? "decrease" : null
++  if (Math.abs(remaining - (target - current)) < 1e-6) return "increase"
++  if (Math.abs(remaining - (current - target)) < 1e-6) return "decrease"
++  return null
++}
++
++/** How far toward the target the current value is, 0–1, or null when it can't be drawn honestly. */
++export function currentShare(p: Pick<ObjectiveProgress, "target" | "current" | "remaining">): number | null {
++  if (typeof p.target !== "number" || typeof p.current !== "number" || p.target <= 0) return null
++  if (p.remaining === 0) return 1
++  if (directionOf(p) !== "increase") return null
++  return Math.min(1, Math.max(0, p.current / p.target))
++}
++
++export type NextAction =
++  | { kind: "approve"; title: string; detail: string; href: string; cta: string }
++  | { kind: "problem"; title: string; detail: string; href: string; cta: string }
++  | { kind: "connect"; title: string; detail: string; href: string; cta: string }
++  | { kind: "start"; title: string; detail: string }
++  | { kind: "wait"; title: string; detail: string }
++  | { kind: "reached"; title: string; detail: string }
++  | { kind: "define"; title: string; detail: string }
++
++/** The single most useful next step, from what Core reports. Never invents work. */
++export function nextAction(input: {
++  progress: Pick<ObjectiveProgress, "target" | "current" | "remaining" | "plan" | "actionsAwaitingVerification">
++  runs: LedgerRun[]
++}): NextAction {
++  const { progress, runs } = input
++  const pending = runs.flatMap((r) => r.pendingApprovalIds)
++  if (pending.length > 0)
++    return {
++      kind: "approve",
++      title: pending.length === 1 ? "1 decision is waiting on you" : `${pending.length} decisions are waiting on you`,
++      detail: "Each change is shown before it's made. Nothing changes until you approve.",
++      href: pending.length === 1 ? `/approvals?id=${encodeURIComponent(pending[0])}` : "/approvals",
++      cta: pending.length === 1 ? "Review decision" : "Review decisions",
++    }
++  const failed = runs.find((r) => r.kind === "failed")
++  if (failed)
++    return {
++      kind: "problem",
++      title: "A run failed",
++      detail: "Gravitre doesn't retry a failed run on its own. Check what went wrong, then run it again if it's safe.",
++      href: failed.href,
++      cta: "See what happened",
++    }
++  if (typeof progress.target !== "number") return { kind: "define", title: "Set a target", detail: "Without a target, Gravitre can't say how far there is to go." }
++  if (progress.remaining === 0 && typeof progress.current === "number")
++    return { kind: "reached", title: "The current value has reached the target", detail: "Keep the plan running to hold it, or set a new target." }
++  const plan = progress.plan ?? []
++  const blocked = plan.filter((s) => s.status === "blocked")
++  const runnable = plan.filter((s) => s.status !== "blocked")
++  if (runnable.length === 0 && blocked.length > 0)
++    return {
++      kind: "connect",
++      title: blocked.length === 1 ? `${blocked[0].name} needs a connection` : `${blocked.length} steps need a connection`,
++      detail: "Connect what the plan needs, then re-check the plan.",
++      href: "/connectors",
++      cta: "Open connectors",
++    }
++  if (progress.actionsAwaitingVerification > 0)
++    return {
++      kind: "wait",
++      title:
++        progress.actionsAwaitingVerification === 1
++          ? "1 action is waiting to be confirmed"
++          : `${progress.actionsAwaitingVerification} actions are waiting to be confirmed`,
++      detail: "They count only once the source system confirms the change. Nothing to do yet.",
++    }
++  return {
++    kind: "start",
++    title: runnable.length ? "Start the plan" : "No plan steps yet",
++    detail: runnable.length ? "Writes still pause for your approval." : "Gravitre found no Play that can move this number with your current connections.",
++  }
++}
++
++/** "Today 09:12", "Yesterday", "Nov 3" or "Nov 3, 2025". Null time reads "Time not recorded". */
++export function whenLabel(iso: string | null | undefined, now: Date = new Date()): string {
++  if (!iso) return "Time not recorded"
++  const d = new Date(iso)
++  if (Number.isNaN(d.getTime())) return "Time not recorded"
++  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
++  const diff = Math.round((day(now) - day(d)) / 86_400_000)
++  if (diff === 0) return `Today ${d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false })}`
++  if (diff === 1) return "Yesterday"
++  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) })
++}
+-- 
+2.43.0
+

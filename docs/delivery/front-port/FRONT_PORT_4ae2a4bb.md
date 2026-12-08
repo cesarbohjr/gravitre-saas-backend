@@ -444,6 +444,30 @@ These are outside this step's surface, so I left them for an architectural decis
 - There is no global SWR cache reset on `WORKSPACE_SCOPE_CHANGED`. An environment switch or a cross-tab change doesn't reload the page, so an unscoped read can show the previous workspace's data. Proposed systemic fix: clear the SWR cache on that event.
 - The overview drawer's default error, "The play was not started. Nothing was changed.", may be untrue after an unknown failure, for example a timeout after the server accepted the request. Not changed here.
 
+## Complete Front delivery (port step 9)
+
+`front-complete/` is the whole Front delivery from `4ae2a4bb`. It is also packed as `gravitre-front-delivery-8e63d8b3a.tar.gz` (sha256 `37e66fd80c70ea76850214efe38addae043873627e9126dbd536bd7ce2d4a7b9`).
+
+| | |
+|---|---|
+| Head | `8e63d8b3a6176cd5befced8a489bec64de4470bc` |
+| Tree | `894b543a8603b16dc158aecea674bb4dd1af4895` |
+| Commits | 12 |
+| Files | 75, all under `apps/web` and `apps/desktop` |
+
+It adds three commits after step 6:
+- **Uncertain-execution repair** (`de7f401a1`).
+- **App-wide workspace boundary** (`bb7618c96`).
+- **Desktop safe links, offline decisions and recovery** (`8e63d8b3a`).
+
+`front-complete/MANIFEST.md` has:
+- replay steps;
+- every hash;
+- the regression evidence;
+- the remaining Core dependencies.
+
+`front-complete/verify.sh` checks the whole replay. It passed on a clean `4ae2a4bb` clone.
+
 ## Next increments (in order)
 
 5. **Desktop `links.ts`,** rebased onto the existing scoped credential and uncertain-approval recovery store.

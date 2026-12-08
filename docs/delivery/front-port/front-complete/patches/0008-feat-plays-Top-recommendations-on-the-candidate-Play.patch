@@ -1,0 +1,1540 @@
+From f9b1a8ad33867147072d5bf03b8524f09c513123 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 01:23:38 +0000
+Subject: [PATCH 08/12] feat(plays): Top recommendations on the candidate Plays
+ page, scoped, with a label audit
+
+- A "Top recommendations" tab beside My plays (My plays stays the default;
+  ?tab=recommended links to it). The hero's stats open My plays.
+- Recommendations join only what Core says: each active Core-measured goal's
+  plan, Intelligence evidence recommendations and the Play catalog. No score
+  is invented. Goals, plans and evidence are read with the active workspace
+  and keyed by it; nothing is read without one.
+- Label audit: no internal "Nexus" name (the product says Intelligence and
+  "evidence in your systems"); "Act granted" instead of "Can act", since the
+  act tier includes approval-gated modes; "Not on" for a play not switched
+  on; periods read as Core's windows ("last 90 days"), not "per quarter";
+  "Verified so far"; impact says "No impact estimate" and that no causal
+  claim is made; the empty state links to Goals (the old /goals/new link is
+  gone from the candidate).
+- The evidence type gains the optional `finding` and `causal_claim` fields
+  Core already sends, and an optional workspace scope on its read.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../__tests__/lib/top-recommendations.test.ts | 251 ++++++++++
+ apps/web/__tests__/plays/my-plays.test.tsx    |  24 +
+ .../plays/top-recommendations.test.tsx        | 159 +++++++
+ apps/web/app/(app)/plays/page.tsx             |  46 +-
+ .../components/plays/top-recommendations.css  |  89 ++++
+ .../components/plays/top-recommendations.tsx  | 339 ++++++++++++++
+ apps/web/lib/intelligence-evidence-api.ts     |   9 +-
+ apps/web/lib/plays/top-recommendations.ts     | 440 ++++++++++++++++++
+ 8 files changed, 1351 insertions(+), 6 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/top-recommendations.test.ts
+ create mode 100644 apps/web/__tests__/plays/top-recommendations.test.tsx
+ create mode 100644 apps/web/components/plays/top-recommendations.css
+ create mode 100644 apps/web/components/plays/top-recommendations.tsx
+ create mode 100644 apps/web/lib/plays/top-recommendations.ts
+
+diff --git a/apps/web/__tests__/lib/top-recommendations.test.ts b/apps/web/__tests__/lib/top-recommendations.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f22b56da421890bbe81d52d89a630aff1c8cea4d
+--- /dev/null
++++ b/apps/web/__tests__/lib/top-recommendations.test.ts
+@@ -0,0 +1,251 @@
++import { describe, expect, it, vi } from "vitest"
++import type { ObjectiveProgress, PlayListItem } from "@/lib/api"
++import {
++  buildTopRecommendations,
++  canActOf,
++  connectedOf,
++  installedOf,
++  evidenceLine,
++  groupRecommendations,
++  impactLine,
++  librarySuggestions,
++  loadRecommendationSources,
++  measureLine,
++  roleLine,
++  nextStepOf,
++  reasonLine,
++  relevanceOf,
++  sharedSetup,
++  strengthLabel,
++  type TopRecommendation,
++} from "@/lib/plays/top-recommendations"
++
++function play(key: string, opts: { groups?: Array<{ status: string; vendors: string[] }>; mode?: string; status?: string; deps?: string } = {}): PlayListItem {
++  return {
++    play: { key, name: key.replace(/-/g, " "), version: "1", objective: `${key} does work`, executable: true, executionAuthority: "canonical" },
++    readiness: {
++      play_key: key,
++      dependency_status: (opts.deps ?? "AVAILABLE") as PlayListItem["readiness"]["dependency_status"],
++      observe_ready: true,
++      recommend_ready: true,
++      act_with_approval_ready: true,
++      act_within_policy_ready: false,
++      blockers: [],
++      ...(opts.groups ? { connector_groups: opts.groups } : {}),
++    } as PlayListItem["readiness"],
++    workflowBindings: [],
++    workflowBindingCount: 0,
++    installation: opts.mode ? { id: `i-${key}`, playKey: key, playVersion: "1", operatingMode: opts.mode as never, status: opts.status ?? "active" } : null,
++  }
++}
++
++const plays = [
++  play("sla-rescue", { groups: [{ status: "AVAILABLE", vendors: ["freshservice"] }] }),
++  play("ticket-intake", { groups: [{ status: "AVAILABLE", vendors: ["freshservice"] }], mode: "ACT WITH APPROVAL" }),
++  play("containment", { groups: [{ status: "MISSING", vendors: ["okta"] }] }),
++  play("customer-rescue", { mode: "OBSERVE" }),
++  play("paused-play", { mode: "OBSERVE", status: "paused" }),
++]
++
++describe("readiness keeps connected, installed and allowed to act apart", () => {
++  it("connected is about connections only", () => {
++    expect(connectedOf(plays[0])).toEqual({ state: "yes" })
++    expect(connectedOf(plays[2])).toEqual({ state: "no", needs: ["Okta"] })
++    expect(connectedOf(undefined)).toEqual({ state: "unknown" })
++    expect(connectedOf(play("idp", { groups: [{ status: "MISSING", vendors: ["okta", "azure_ad"] }] }))).toEqual({ state: "no", needs: ["Okta or Azure Ad"] })
++  })
++  it("installed is not allowed to act", () => {
++    expect([installedOf(plays[0]), canActOf(plays[0])]).toEqual(["no", "no"])
++    expect([installedOf(plays[3]), canActOf(plays[3])]).toEqual(["yes", "observe"])
++    expect([installedOf(plays[1]), canActOf(plays[1])]).toEqual(["yes", "yes"])
++    expect([installedOf(plays[4]), canActOf(plays[4])]).toEqual(["paused", "no"])
++  })
++  it("offers the one next step in the order it must happen", () => {
++    expect(nextStepOf("x", { state: "no", needs: ["Okta"] }, "no", "no")).toEqual({ label: "Connect Okta", href: "/connectors" })
++    expect(nextStepOf("x", { state: "yes" }, "no", "no").label).toBe("Set up in Observe")
++    expect(nextStepOf("x", { state: "yes" }, "paused", "no").label).toBe("Resume set-up")
++    expect(nextStepOf("x", { state: "yes" }, "yes", "observe").label).toBe("Review its authority")
++    expect(nextStepOf("x", { state: "yes" }, "yes", "yes")).toEqual({ label: "Open", href: "/plays/x" })
++  })
++})
++
++describe("top recommendations", () => {
++  const goals = [
++    {
++      goalId: "g1",
++      statement: "Reduce SLA breaches",
++      plan: [
++        { playKey: "containment", name: "Containment", why: "Helps during incidents", status: "blocked", movesPrimary: false },
++        { playKey: "sla-rescue", name: "SLA Rescue", why: "Warns before breach", status: "ready", movesPrimary: true },
++        { playKey: "ticket-intake", name: "Ticket Intake", why: "", status: "ready", movesPrimary: true },
++      ],
++    },
++  ]
++  const evidence = [
++    { id: "rec-1", title: "Review cross-system customer records", description: "14 records share an identity key.", kind: "x", sources: [], recommended_play_key: "customer-rescue", advisory_only: true, approval_required: true, business_impact: null, outcome_verified: false },
++    { id: "rec-2", title: "Unknown play", description: "d", kind: "x", sources: [], recommended_play_key: "not-in-catalog", advisory_only: true, approval_required: true, business_impact: null, outcome_verified: false },
++  ]
++
++  it("ranks goal movers first, closest to running first, then supporting, then evidence", () => {
++    const items = buildTopRecommendations({ goals, evidence, plays })
++    expect(items.map((i) => i.playKey)).toEqual(["ticket-intake", "sla-rescue", "containment", "customer-rescue", "not-in-catalog"])
++  })
++
++  it("explains why, and never invents readiness for a Play outside the catalog", () => {
++    const items = buildTopRecommendations({ goals, evidence, plays })
++    expect(reasonLine(items[1])).toBe("Moves the main number of “Reduce SLA breaches”.")
++    expect(reasonLine(items[2])).toBe("Supports “Reduce SLA breaches”.")
++    expect(reasonLine(items[3])).toBe("Evidence: Review cross-system customer records. Review before acting.")
++    const unknown = items.at(-1)!
++    expect(unknown.inCatalog).toBe(false)
++    expect(unknown.connected).toEqual({ state: "unknown" })
++  })
++
++  it("merges a Play recommended by several goals into one entry", () => {
++    const two = [...goals, { goalId: "g2", statement: "Faster first response", plan: [{ playKey: "SLA-Rescue", name: "SLA Rescue", why: "x", status: "ready", movesPrimary: false }] }]
++    const items = buildTopRecommendations({ goals: two, evidence: [], plays })
++    const sla = items.find((i) => i.playKey === "sla-rescue")!
++    expect(sla.reasons).toHaveLength(2)
++    expect(reasonLine(sla)).toBe("Moves the main number of “Reduce SLA breaches” and 1 more goal.")
++    expect(reasonLine({ ...sla, reasons: [{ kind: "goal", goalId: "g", statement: "Cut churn.", movesPrimary: false, why: null }] })).toBe("Supports “Cut churn”.")
++  })
++})
++
++describe("what a recommendation rests on", () => {
++  const goals = [
++    { goalId: "g1", statement: "Reduce SLA breaches", measure: { metricKey: "sla_breach_rate", target: 5, period: "month", current: null }, plan: [
++      { playKey: "sla-rescue", name: "SLA Rescue", why: "Warns", status: "ready", movesPrimary: true },
++      { playKey: "customer-rescue", name: "Customer Rescue", why: "", status: "ready", movesPrimary: false },
++    ] },
++    { goalId: "g2", statement: "Faster response", plan: [{ playKey: "sla-rescue", name: "SLA Rescue", why: "", status: "ready", movesPrimary: false }] },
++  ]
++  const confirmed = { id: "e1", title: "Shared customers", description: "d", kind: "x", sources: [{ connector_id: "hubspot", object_type: "contact", external_id: "1" }, { connector_id: "freshservice", object_type: "requester", external_id: "2" }], recommended_play_key: "customer-rescue", advisory_only: true, approval_required: true, business_impact: null, outcome_verified: false, finding: { evidence_strength: "exact_key", record_count: 14 } }
++  const candidate = { ...confirmed, id: "e2", recommended_play_key: "containment", finding: { evidence_strength: "candidate", record_count: 3 }, business_impact: 1200 }
++
++  it("labels the basis and ranks goal plus evidence above a goal alone", () => {
++    const items = buildTopRecommendations({ goals: [goals[0]], evidence: [confirmed, candidate], plays })
++    expect(items.map((i) => [i.playKey, i.basis])).toEqual([
++      ["sla-rescue", "goal"],
++      ["customer-rescue", "goal_and_evidence"],
++      ["containment", "evidence"],
++    ])
++  })
++
++  it("never upgrades a candidate match, and says when no impact was estimated", () => {
++    const items = buildTopRecommendations({ goals: [], evidence: [confirmed, candidate], plays })
++    const [a, b] = items.map((i) => i.reasons[0]) as Array<Extract<(typeof items)[0]["reasons"][0], { kind: "evidence" }>>
++    expect(evidenceLine(a)).toBe("Confirmed match across 14 records in 2 connected systems.")
++    expect(evidenceLine(b)).toBe("Possible match across 3 records in 2 connected systems. Not confirmed yet.")
++    expect(impactLine(a)).toBe("No impact estimate. It doesn’t claim this play will cause a change.")
++    expect(impactLine(b)).toContain("Estimated impact: 1,200.")
++  })
++
++  it("says how the goal is counted, and that unknown is unknown", () => {
++    expect(measureLine(goals[0])).toBe("Counted on SLA breach rate, target 5, last 30 days. No verified value yet.")
++    expect(measureLine(goals[1])).toContain("Measurement not set yet")
++  })
++
++  it("describes each goal once and puts a shared Play under the goal it moves", () => {
++    const items = buildTopRecommendations({ goals, evidence: [candidate], plays })
++    const groups = groupRecommendations(items, goals)
++    expect(groups.map((g) => (g.kind === "goal" ? g.goal.goalId : g.kind))).toEqual(["g1", "evidence"])
++    const g1 = groups[0]
++    expect(g1.items.map((i) => i.playKey)).toEqual(["sla-rescue", "customer-rescue"])
++    expect(roleLine(g1.items[0], "g1")).toBe("Moves the main number. Also in the plan for 1 more goal.")
++    expect(roleLine(g1.items[1], "g1")).toBe("Supports this goal.")
++  })
++
++  it("keeps library picks apart: connected, not installed, not already recommended", () => {
++    const items = buildTopRecommendations({ goals: [goals[0]], evidence: [], plays })
++    const library = librarySuggestions(plays, items)
++    expect(library.map((i) => [i.playKey, i.basis])).toEqual([])
++    const extra = [...plays, play("lead-routing", { groups: [{ status: "AVAILABLE", vendors: ["hubspot"] }] }), play("needs-okta", { groups: [{ status: "MISSING", vendors: ["okta"] }] })]
++    expect(librarySuggestions(extra, items).map((i) => [i.playKey, i.basis, i.reasons.length])).toEqual([["lead-routing", "library", 0]])
++  })
++})
++
++describe("loading the sources", () => {
++  const progress = (plan: ObjectiveProgress["plan"]) => ({ statement: "S", plan }) as ObjectiveProgress
++
++  it("reads plans only for active measurable goals and reports what it could not read", async () => {
++    const read = vi.fn(async (id: string) => {
++      if (id === "bad") throw new Error("500")
++      return progress([{ playKey: "sla-rescue", name: "SLA", why: "", status: "ready", movesPrimary: true }])
++    })
++    const sources = await loadRecommendationSources({
++      listGoals: async () => [
++        { id: "g1", objective: "A", category: "objective", status: "active" },
++        { id: "bad", objective: "B", category: "objective", status: "active" },
++        { id: "draft", objective: "C", category: "objective", status: "draft" },
++        { id: "legacy", objective: "D", category: "growth", status: "active" },
++      ],
++      progress: read,
++      evidence: async () => {
++        throw Object.assign(new Error("forbidden"), { status: 403 })
++      },
++    })
++    expect(read.mock.calls.map((c) => c[0])).toEqual(["g1", "bad"])
++    expect(sources.goals.map((g) => g.goalId)).toEqual(["g1"])
++    expect(sources.goals[0].measure).toBeNull()
++    expect(sources.goalsUnread).toBe(1)
++    expect(sources.evidenceUnavailable).toBe(true)
++    expect(sources.evidence).toEqual([])
++  })
++})
++
++describe("names", () => {
++  it("never shows a Play key as a name", async () => {
++    const { readableName } = await import("@/lib/plays/top-recommendations")
++    expect(readableName("renewal-save")).toBe("Renewal save")
++    expect(readableName("SLA Rescue")).toBe("SLA Rescue")
++  })
++})
++
++describe("group headers, relevance and evidence strength", () => {
++  const rec = (over: Partial<TopRecommendation> = {}): TopRecommendation => ({
++    playKey: "p",
++    name: "P",
++    summary: null,
++    reasons: [],
++    basis: "goal",
++    inCatalog: true,
++    connected: { state: "yes" },
++    installed: "no",
++    canAct: "no",
++    next: { label: "Install", href: "/plays" },
++    ...over,
++  })
++  it("says a shared set-up state once, and only when every row shares it", () => {
++    expect(sharedSetup([rec(), rec({ playKey: "q" })])).toMatch(/^All connected · none installed$/)
++    expect(sharedSetup([rec(), rec({ installed: "yes", canAct: "yes" })])).toBeNull()
++    expect(sharedSetup([rec()])).toBeNull()
++    expect(sharedSetup([rec(), rec({ inCatalog: false })])).toBeNull()
++  })
++  it("keeps goal relevance apart from evidence strength", () => {
++    const r = rec({
++      reasons: [
++        { kind: "goal", goalId: "g1", statement: "Cut SLA breaches.", movesPrimary: false, why: null },
++        { kind: "goal", goalId: "g2", statement: "Grow meetings", movesPrimary: true, why: null },
++        { kind: "evidence", id: "e1", title: "t", description: "d", verified: false, strength: "candidate" },
++        { kind: "evidence", id: "e2", title: "t", description: "d", verified: true, strength: "confirmed" },
++      ],
++    })
++    expect(relevanceOf(r)).toEqual({ goalId: "g2", statement: "Grow meetings", label: "Moves the main number" })
++    expect(strengthLabel(r)).toEqual({ strength: "confirmed", label: "Confirmed match" })
++    expect(relevanceOf(rec())).toBeNull()
++    expect(strengthLabel(rec())).toBeNull()
++    expect(strengthLabel(rec({ reasons: [{ kind: "evidence", id: "e", title: "t", description: "d", verified: false }] }))?.label).toBe("Strength not reported")
++  })
++})
++
++describe("label audit", () => {
++  it("uses the product's words: no internal names, no overstated authority", async () => {
++    const mod = await import("@/lib/plays/top-recommendations")
++    const labels = [...Object.values(mod.BASIS_LABEL), ...Object.values(mod.CAN_ACT_LABEL), ...Object.values(mod.INSTALLED_LABEL)]
++    for (const label of labels) {
++      expect(label).not.toMatch(/nexus/i)
++      expect(label.charAt(0)).toBe(label.charAt(0).toUpperCase())
++    }
++    expect(mod.CAN_ACT_LABEL.yes).toBe("Act granted")
++  })
++})
+diff --git a/apps/web/__tests__/plays/my-plays.test.tsx b/apps/web/__tests__/plays/my-plays.test.tsx
+index 7533f11a79f51b9a0243fb115cf6fd276bd80cd6..6e115fe0e9b339b2c3c1ff37ca7df2fdb1d42434 100644
+--- a/apps/web/__tests__/plays/my-plays.test.tsx
++++ b/apps/web/__tests__/plays/my-plays.test.tsx
+@@ -59,6 +59,7 @@ beforeEach(() => {
+   state.current = true
+   state.identity = IDENTITY
+   state.keys = []
++  window.history.replaceState(null, "", "/plays")
+   window.matchMedia = ((q: string) => ({ matches: state.narrow && q.includes("max-width: 1023px") })) as unknown as typeof window.matchMedia
+   state.entries = {
+     "/api/plays": { data: { plays: plays.plays, count: plays.plays.length } },
+@@ -233,3 +234,26 @@ describe("My plays: Play history", () => {
+     expect(side().querySelector(".pl-latest [role=alert]")?.textContent).toContain("Couldn't read this play's history")
+   })
+ })
++
++describe("Plays tabs", () => {
++  const tab = (name: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("[role=tab].pl-ptab")).find((b) => b.textContent?.trim() === name)!
++
++  it("opens on My plays and keeps Top recommendations one tab away", () => {
++    render()
++    expect(tab("My plays").getAttribute("aria-selected")).toBe("true")
++    expect(host.querySelector("#plays-panel-mine")).not.toBeNull()
++    expect(host.querySelector("#plays-panel-recommended")).toBeNull()
++  })
++
++  it("opens Top recommendations from the URL, scoped to the workspace, and a hero stat returns to My plays", () => {
++    window.history.replaceState(null, "", "/plays?tab=recommended")
++    render()
++    expect(tab("Top recommendations").getAttribute("aria-selected")).toBe("true")
++    expect(host.querySelector("#plays-panel-recommended section.tr")).not.toBeNull()
++    expect(state.keys.filter(Array.isArray).map((k) => [k[0], k[1]])).toContainEqual(["play-recommendations", IDENTITY.key])
++    const acting = Array.from(host.querySelectorAll<HTMLButtonElement>(".ov-stat")).find((b) => b.textContent?.includes("Acting"))!
++    act(() => acting.click())
++    expect(tab("My plays").getAttribute("aria-selected")).toBe("true")
++    expect(window.location.search).toBe("")
++  })
++})
+diff --git a/apps/web/__tests__/plays/top-recommendations.test.tsx b/apps/web/__tests__/plays/top-recommendations.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..2efee9d8de1d977bfcf870a5b0fa2871502726d4
+--- /dev/null
++++ b/apps/web/__tests__/plays/top-recommendations.test.tsx
+@@ -0,0 +1,159 @@
++// @vitest-environment jsdom
++import React, { act, type ReactNode } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, describe, expect, it, vi } from "vitest"
++
++const swr = vi.hoisted(() => ({
++  data: undefined as unknown,
++  error: undefined as unknown,
++  key: null as unknown,
++  load: null as null | (() => Promise<unknown>),
++  isLoading: false,
++}))
++vi.mock("swr", () => ({
++  default: (key: unknown, load: () => Promise<unknown>) => {
++    swr.key = key
++    swr.load = load
++    return { data: swr.data, error: swr.error, isLoading: swr.isLoading, mutate: vi.fn() }
++  },
++}))
++vi.mock("next/link", () => ({ default: ({ children, href, className }: { children: ReactNode; href: string; className?: string }) => <a href={href} className={className}>{children}</a> }))
++const api = vi.hoisted(() => ({ progress: vi.fn(), goals: vi.fn(), evidence: vi.fn() }))
++vi.mock("@/lib/api", () => ({ objectivesApi: { progress: api.progress } }))
++vi.mock("@/lib/goals-list", () => ({ fetchGoalList: api.goals }))
++vi.mock("@/lib/intelligence-evidence-api", () => ({ intelligenceEvidenceApi: { evidenceRecommendations: api.evidence } }))
++
++import type { PlayListItem } from "@/lib/api"
++import { TopRecommendations } from "@/components/plays/top-recommendations"
++
++Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
++let root: Root | undefined
++let host: HTMLDivElement
++afterEach(async () => {
++  if (root) await act(async () => root?.unmount())
++  root = undefined
++  host?.remove()
++  swr.data = undefined
++  swr.error = undefined
++})
++const IDENTITY = { userId: "u1", workspace: JSON.stringify(["org-a", "production"]), key: "u1|org-a" }
++const SCOPE = { orgId: "org-a", environment: "production", isCurrent: () => true }
++async function render(plays: PlayListItem[] | undefined, scope: typeof SCOPE | null = SCOPE) {
++  host = document.createElement("div")
++  document.body.append(host)
++  root = createRoot(host)
++  await act(async () => root?.render(<TopRecommendations plays={plays} identity={IDENTITY} scope={scope ?? undefined} />))
++  return host.textContent ?? ""
++}
++
++const sla: PlayListItem = {
++  play: { key: "sla-rescue", name: "SLA Rescue", version: "1", objective: "Warns before breach", executable: true, executionAuthority: "c" },
++  readiness: { play_key: "sla-rescue", dependency_status: "AVAILABLE", observe_ready: true, recommend_ready: true, act_with_approval_ready: true, act_within_policy_ready: false, blockers: [], connector_groups: [{ status: "AVAILABLE", vendors: ["freshservice"] }] } as PlayListItem["readiness"],
++  workflowBindings: [],
++  workflowBindingCount: 0,
++  installation: null,
++}
++
++describe("Plays → Top recommendations", () => {
++  it("is keyed by the active workspace, and reads nothing without one", async () => {
++    await render([sla])
++    expect(swr.key).toEqual(["play-recommendations", IDENTITY.key])
++    await act(async () => root?.unmount())
++    root = undefined
++    host.remove()
++    await render([sla], null)
++    expect(swr.key).toBeNull()
++  })
++
++  it("reads goals, their plans and the evidence with the active workspace", async () => {
++    api.goals.mockResolvedValue([{ id: "g1", objective: "Grow", category: "objective", status: "active" }, { id: "g2", objective: "Old", category: "legacy", status: "active" }])
++    api.progress.mockResolvedValue({ statement: "Grow", plan: [], metricKey: "revenue", target: 10, period: "month", current: 4 })
++    api.evidence.mockResolvedValue({ recommendations: [] })
++    await render([sla])
++    await swr.load!()
++    expect(api.goals).toHaveBeenCalledWith(SCOPE)
++    expect(api.progress).toHaveBeenCalledTimes(1)
++    expect(api.progress).toHaveBeenCalledWith("g1", SCOPE)
++    expect(api.evidence).toHaveBeenCalledWith(SCOPE)
++  })
++
++  it("shows why, the three readiness states and one next step", async () => {
++    swr.data = { goals: [{ goalId: "g1", statement: "Reduce SLA breaches", plan: [{ playKey: "sla-rescue", name: "SLA Rescue", why: "Warns before breach", status: "ready", movesPrimary: true }] }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
++    const text = await render([sla])
++    expect(text).toContain("Moves the main number of “Reduce SLA breaches”.")
++    expect(text).toContain("Connected")
++    expect(text).toContain("Not installed")
++    expect(text).toContain("Not on")
++    const next = [...host.querySelectorAll("a")].find((a) => a.textContent?.startsWith("Set up in Observe"))
++    expect(next?.getAttribute("href")).toBe("/plays/sla-rescue")
++    expect(next?.textContent).toContain("for SLA Rescue")
++    expect(text).toContain("Advice only")
++  })
++
++  it("is honest when there is nothing to recommend, and when a source could not be read", async () => {
++    swr.data = { goals: [], evidence: [], goalsUnread: 2, evidenceUnavailable: true }
++    const text = await render([sla])
++    expect(text).toContain("No recommendations yet.")
++    expect(host.querySelector('a[href="/goals"]')?.textContent).toBe("Open goals")
++    expect(host.querySelector('a[href="/goals/new"]')).toBeNull()
++    expect(text).toContain("Couldn’t read the plan for 2 goals.")
++    expect(text).toContain("Evidence from your connected systems isn’t available right now")
++  })
++
++  it("features one recommendation, then groups the rest by goal without repeating the goal", async () => {
++    const many = Array.from({ length: 7 }, (_, i) => ({ playKey: `p${i}`, name: `Play ${i}`, why: "", status: "ready", movesPrimary: true }))
++    swr.data = { goals: [{ goalId: "g1", statement: "Grow", plan: many }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
++    const text = await render([sla])
++    expect(host.querySelectorAll(".tr-feature")).toHaveLength(1)
++    const group = host.querySelector('.tr-group[data-kind="goal"]')!
++    expect(group.querySelector("h3")?.textContent).toBe("Grow")
++    expect(group.querySelectorAll(".tr-row")).toHaveLength(3)
++    expect(text.match(/“Grow”/g)?.length ?? 0).toBeLessThanOrEqual(1)
++    const more = [...group.querySelectorAll("button")].find((b) => b.textContent === "Show 3 more")!
++    expect(more.getAttribute("aria-expanded")).toBe("false")
++    await act(async () => more.click())
++    expect(group.querySelectorAll(".tr-row")).toHaveLength(6)
++  })
++
++  it("says a set-up state every row shares once, and the featured card doesn't repeat itself", async () => {
++    const copy = (key: string, name: string): PlayListItem => ({ ...sla, play: { ...sla.play, key, name }, readiness: { ...sla.readiness, play_key: key } })
++    const plan = ["sla-rescue", "a", "b", "c"].map((k) => ({ playKey: k, name: k, why: "", status: "ready", movesPrimary: true }))
++    swr.data = { goals: [{ goalId: "g1", statement: "Grow", plan }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
++    await render([sla, copy("a", "A"), copy("b", "B"), copy("c", "C")])
++    const group = host.querySelector('.tr-group[data-kind="goal"]')!
++    expect(group.querySelector(".tr-shared")?.textContent).toBe("All connected · none installed")
++    expect(group.querySelectorAll(".tr-ready")).toHaveLength(0)
++    const feature = host.querySelector(".tr-feature")!
++    expect(feature.querySelectorAll(".tr-track").length).toBeLessThanOrEqual(1)
++    expect(feature.querySelector("details")).toBeNull()
++  })
++
++  it("labels library picks as general, never as evidence-based advice", async () => {
++    swr.data = { goals: [{ goalId: "g1", statement: "Grow", plan: [{ playKey: "other", name: "Other", why: "", status: "ready", movesPrimary: true }] }], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
++    await render([sla])
++    const library = host.querySelector('.tr-group[data-kind="library"]')!
++    expect(library.textContent).toContain("General suggestions. Not based on your goals or data.")
++    expect(library.textContent).toContain("SLA Rescue")
++    expect(library.textContent).not.toContain("Evidence:")
++  })
++
++  it("shows evidence strength and keeps it apart from goals", async () => {
++    swr.data = {
++      goals: [],
++      evidence: [{ id: "e1", title: "Shared customers", description: "Records share a key.", kind: "x", sources: [{ connector_id: "hubspot", object_type: "c", external_id: "1" }], recommended_play_key: "sla-rescue", advisory_only: true, approval_required: true, business_impact: null, outcome_verified: false, finding: { evidence_strength: "candidate", record_count: 3 } }],
++      goalsUnread: 0,
++      evidenceUnavailable: false,
++    }
++    const text = await render([sla])
++    expect(text).toContain("Evidence in your systems")
++    expect(text).not.toMatch(/nexus/i)
++    expect(text).toContain("Possible match across 3 records in 1 connected system. Not confirmed yet.")
++    expect(text).toContain("Any change it proposes waits for your approval.")
++  })
++
++  it("waits for the Play catalog before ranking", async () => {
++    swr.data = { goals: [], evidence: [], goalsUnread: 0, evidenceUnavailable: false }
++    const text = await render(undefined)
++    expect(text).toContain("Loading recommendations")
++  })
++})
+diff --git a/apps/web/app/(app)/plays/page.tsx b/apps/web/app/(app)/plays/page.tsx
+index eefb4b8b0cb620c4ee65bb7a64ca957b814dec37..190f5296c5c6837a0913c666a98cef4adc854860 100644
+--- a/apps/web/app/(app)/plays/page.tsx
++++ b/apps/web/app/(app)/plays/page.tsx
+@@ -53,12 +53,16 @@ import {
+ } from "@/components/plays/plays-board-model"
+ import { PlaysArt } from "@/components/dashboard/art/dashboard-art"
+ import "@/components/plays/my-plays.css"
++import { TopRecommendations } from "@/components/plays/top-recommendations"
++import "@/components/plays/top-recommendations.css"
+ import "@/components/workspace/ops-v4.css"
+ import "@/components/workspace/automate-v1.css"
+ import "@/components/dashboard/dashboard.css"
+ 
+ type PlaysResponse = { plays: PlayListItem[]; count: number }
+ type View = "cards" | "board" | "table"
++/** Which part of Plays is open; kept in the URL (?tab=recommended) so it can be linked and survives reloads. */
++type PlaysTab = "mine" | "recommended"
+ 
+ const PAGE_SIZE = 10
+ 
+@@ -222,10 +226,25 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
+   const [grantTarget, setGrantTarget] = useState<{ item: PlayListItem; mode: PlayOperatingMode; label: string } | null>(null)
+   const [granting, setGranting] = useState(false)
+ 
++  const [tab, setTab] = useState<PlaysTab>("mine")
+   // A phone gets cards, not a desktop table that scrolls sideways.
+   useEffect(() => {
+     if (window.matchMedia?.("(max-width: 759px)").matches) setView("cards")
++    if (new URLSearchParams(window.location.search).get("tab") === "recommended") setTab("recommended")
+   }, [])
++  const chooseTab = (next: PlaysTab) => {
++    setTab(next)
++    const url = new URL(window.location.href)
++    if (next === "mine") url.searchParams.delete("tab")
++    else url.searchParams.set("tab", next)
++    window.history.replaceState(window.history.state, "", url)
++  }
++  /** The hero's stats filter My plays, so they open it. */
++  const filterMine = (next: PlayFilters) => {
++    setFilters(next)
++    setPage(1)
++    chooseTab("mine")
++  }
+ 
+   // Wide screens keep the list and the selected play side by side. Below 1024px there is no room for
+   // a second column, so a play opens its own page instead of a panel stacked under the list.
+@@ -348,7 +367,7 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
+               <button
+                 type="button"
+                 aria-pressed={showReady}
+-                onClick={() => setFilters(showReady ? EMPTY_FILTERS : { ...EMPTY_FILTERS, readiness: "ready" })}
++                onClick={() => filterMine(showReady ? EMPTY_FILTERS : { ...EMPTY_FILTERS, readiness: "ready" })}
+               >
+                 {showReady ? "Show all" : "Show ready"}
+               </button>
+@@ -383,23 +402,23 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
+               value={loading ? null : summary.readyToTurnOn}
+               label="Ready to turn on"
+               tone="green"
+-              onClick={() => setFilters({ ...EMPTY_FILTERS, readiness: "ready", tier: "off" })}
++              onClick={() => filterMine({ ...EMPTY_FILTERS, readiness: "ready", tier: "off" })}
+             />
+             <StatButton
+               value={loading ? null : summary.tiers.recommend}
+               label="Recommending"
+-              onClick={() => setFilters({ ...EMPTY_FILTERS, tier: "recommend" })}
++              onClick={() => filterMine({ ...EMPTY_FILTERS, tier: "recommend" })}
+             />
+             <StatButton
+               value={loading ? null : summary.tiers.act}
+               label="Acting"
+-              onClick={() => setFilters({ ...EMPTY_FILTERS, tier: "act" })}
++              onClick={() => filterMine({ ...EMPTY_FILTERS, tier: "act" })}
+             />
+             <StatButton
+               value={loading ? null : summary.needsConnector}
+               label="Needs a connector"
+               tone={summary.needsConnector ? "amber" : undefined}
+-              onClick={() => setFilters({ ...EMPTY_FILTERS, readiness: "connector" })}
++              onClick={() => filterMine({ ...EMPTY_FILTERS, readiness: "connector" })}
+             />
+           </div>
+           <div className="ov-actions">
+@@ -429,6 +448,21 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
+         </section>
+       ) : null}
+ 
++      <div role="tablist" aria-label="Plays" className="pl-ptabs">
++        <button type="button" role="tab" id="plays-tab-mine" aria-controls="plays-panel-mine" aria-selected={tab === "mine"} className="pl-ptab" onClick={() => chooseTab("mine")}>
++          My plays
++        </button>
++        <button type="button" role="tab" id="plays-tab-recommended" aria-controls="plays-panel-recommended" aria-selected={tab === "recommended"} className="pl-ptab" onClick={() => chooseTab("recommended")}>
++          Top recommendations
++        </button>
++      </div>
++
++      {tab === "recommended" ? (
++        <div role="tabpanel" id="plays-panel-recommended" aria-labelledby="plays-tab-recommended">
++          <TopRecommendations plays={data?.plays} identity={identity} scope={scope} />
++        </div>
++      ) : (
++      <div role="tabpanel" id="plays-panel-mine" aria-labelledby="plays-tab-mine">
+       {plays.length ? (
+         <details className="pl-howauth">
+           <summary>
+@@ -691,6 +725,8 @@ function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
+           </div>
+         </section>
+       ) : null}
++      </div>
++      )}
+ 
+       <AlertDialog open={Boolean(grantTarget)} onOpenChange={(open) => (!open && !granting ? setGrantTarget(null) : undefined)}>
+         <AlertDialogContent>
+diff --git a/apps/web/components/plays/top-recommendations.css b/apps/web/components/plays/top-recommendations.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..65f307bb4e710371ecf71b0c7a2ba1b38be26ff3
+--- /dev/null
++++ b/apps/web/components/plays/top-recommendations.css
+@@ -0,0 +1,89 @@
++/* Plays → Top recommendations. Uses the workspace --ov-* tokens, so light and dark follow them. */
++.gv-ws .tr-list { list-style: none; margin: 0; padding: 0; }
++.gv-ws .tr-row {
++  display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between;
++  padding: 16px 0; border-top: 1px solid var(--ov-line);
++}
++.gv-ws .tr-row:first-child { border-top: 0; }
++.gv-ws .tr-main { flex: 999 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
++.gv-ws .tr-name { font-weight: 600; font-size: 16px; color: var(--ov-ink); text-decoration: none; }
++.gv-ws .tr-name:hover, .gv-ws .tr-name:focus-visible { text-decoration: underline; }
++.gv-ws .tr-why { margin: 0; font-size: 14px; color: var(--ov-ink-2); }
++.gv-ws .tr-detail { margin: 0; font-size: 13px; color: var(--ov-muted); }
++.gv-ws .tr-side { flex: 1 1 300px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: flex-end; }
++.gv-ws .tr-pills { display: flex; flex-wrap: wrap; gap: 6px; }
++.gv-ws .tr-pill { font-size: 12px; line-height: 1; padding: 6px 8px; border-radius: 6px; background: var(--ov-chip); color: var(--ov-chip-ink); }
++.gv-ws .tr-pill[data-tone="ok"] { background: var(--ov-green-bg); color: var(--ov-green-ink); font-weight: 600; }
++.gv-ws .tr-pill[data-tone="warn"] { background: var(--ov-amber-bg); color: var(--ov-amber-ink); font-weight: 600; }
++.gv-ws .tr-note { margin: 12px 0 0; font-size: 13px; color: var(--ov-muted); }
++.gv-ws .tr-link { background: none; border: 0; padding: 0; font: inherit; color: var(--ov-green-ink); text-decoration: underline; cursor: pointer; }
++.gv-ws .tr-empty { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0; }
++.gv-ws .tr-empty p { margin: 0; font-size: 14px; color: var(--ov-ink-2); max-width: 560px; }
++.gv-ws .pl-ptablist { display: flex; flex-wrap: wrap; gap: 4px; }
++.gv-ws .pl-ptabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: stretch; border-bottom: 1px solid var(--ov-border); margin-bottom: 4px; }
++.gv-ws .pl-ptab {
++  font: inherit; font-size: 15px; min-height: 44px; padding: 10px 14px; border: 0; background: transparent;
++  color: var(--ov-muted); border-bottom: 2px solid transparent; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center;
++}
++.gv-ws .pl-ptab[aria-selected="true"] { color: var(--ov-ink); font-weight: 600; border-bottom-color: var(--ov-green-ink); }
++.gv-ws .pl-ptab:focus-visible { outline: 2px solid var(--ov-green-ink); outline-offset: 2px; }
++.gv-ws .tr > .tr-note, .gv-ws .tr > .tr-empty { margin: 0; padding: 12px 20px 18px; }
++
++/* Layout: one featured recommendation, then one group per goal, evidence and library. */
++.gv-ws .tr-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 20px 20px; }
++.gv-ws .tr-eyebrow { font-size: 12px; font-weight: 600; color: var(--ov-muted); }
++.gv-ws .tr-basis { font-size: 12px; font-weight: 600; line-height: 1; padding: 5px 8px; border-radius: 999px; background: var(--ov-chip); color: var(--ov-chip-ink); white-space: nowrap; }
++.gv-ws .tr-basis[data-basis="goal_and_evidence"], .gv-ws .tr-basis[data-basis="goal"] { background: var(--ov-green-bg); color: var(--ov-green-ink); }
++.gv-ws .tr-basis[data-basis="evidence"] { background: var(--ov-tag); color: var(--ov-ink-2); }
++.gv-ws .tr-measure { margin: 0; font-size: 13px; color: var(--ov-ink-2); }
++.gv-ws .tr-muted { color: var(--ov-muted); }
++
++.gv-ws .tr-feature {
++  display: flex; flex-direction: column; gap: 8px; padding: 20px 22px;
++  border: 1px solid var(--ov-green-line); border-radius: 16px; background: var(--ov-card);
++  box-shadow: inset 4px 0 0 var(--ov-green);
++}
++.gv-ws .tr-feature-top { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
++.gv-ws .tr-feature-name { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; }
++.gv-ws .tr-feature-name a { color: var(--ov-ink); text-decoration: none; }
++.gv-ws .tr-feature-name a:hover, .gv-ws .tr-feature-name a:focus-visible { text-decoration: underline; }
++.gv-ws .tr-feature-why { margin: 0; font-size: 15px; color: var(--ov-ink); }
++.gv-ws .tr-feature-foot { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--ov-line); }
++
++.gv-ws .tr-track { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ov-muted); }
++.gv-ws .tr-track li { display: inline-flex; align-items: center; gap: 6px; }
++.gv-ws .tr-track li[data-tone="ok"] { color: var(--ov-green-ink); font-weight: 600; }
++.gv-ws .tr-track li[data-tone="warn"] { color: var(--ov-amber-ink); font-weight: 600; }
++.gv-ws .tr-dot { width: 8px; height: 8px; border-radius: 999px; border: 1.5px solid currentColor; flex: none; }
++.gv-ws .tr-track li[data-tone="ok"] .tr-dot { background: currentColor; }
++
++.gv-ws .tr-group { padding-top: 18px; }
++.gv-ws .tr-group-head { display: flex; flex-direction: column; gap: 3px; padding-bottom: 6px; }
++.gv-ws .tr-group-head h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--ov-ink); }
++.gv-ws .tr-group-head h3 a { color: inherit; text-decoration: none; }
++.gv-ws .tr-group-head h3 a:hover, .gv-ws .tr-group-head h3 a:focus-visible { text-decoration: underline; }
++.gv-ws .tr-group .tr-list { padding: 0; }
++.gv-ws .tr-group .tr-row:first-child { border-top: 1px solid var(--ov-line); }
++.gv-ws .tr-group[data-kind="library"] .tr-name { font-weight: 500; }
++.gv-ws .tr-name-line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
++.gv-ws .tr-ready { font-size: 13px; color: var(--ov-muted); white-space: nowrap; }
++.gv-ws .tr-ready[data-tone="ok"] { color: var(--ov-green-ink); font-weight: 600; }
++.gv-ws .tr-ready[data-tone="warn"] { color: var(--ov-amber-ink); font-weight: 600; }
++
++.gv-ws .tr-more { margin-top: 2px; }
++.gv-ws .tr-more > summary { cursor: pointer; font-size: 13px; color: var(--ov-green-ink); width: fit-content; min-height: 24px; display: inline-flex; align-items: center; }
++.gv-ws .tr-more > summary:focus-visible { outline: 2px solid var(--ov-green-ink); outline-offset: 2px; border-radius: 4px; }
++.gv-ws .tr-facts { margin: 8px 0 4px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
++.gv-ws .tr-facts dt { font-weight: 600; color: var(--ov-ink); }
++.gv-ws .tr-facts dt a, .gv-ws .tr-facts dd a { color: var(--ov-green-ink); }
++.gv-ws .tr-facts dd { margin: 2px 0 0; color: var(--ov-ink-2); }
++@media (max-width: 640px) {
++  .gv-ws .tr-body { padding: 4px 14px 16px; }
++  .gv-ws .tr-feature { padding: 16px; }
++  .gv-ws .tr-feature-name { font-size: 19px; }
++  .gv-ws .tr-feature-foot .ov-btn { width: 100%; justify-content: center; }
++  .gv-ws .tr-side { justify-content: space-between; }
++}
++
++.gv-ws .tr-shared { margin: 6px 0 0; font-size: 12px; color: var(--ov-muted); }
++.gv-ws .tr-basis[data-strength="candidate"] { border: 1px dashed currentColor; }
+diff --git a/apps/web/components/plays/top-recommendations.tsx b/apps/web/components/plays/top-recommendations.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b3e1d1026c4a3013a4b409ef10ce7fe959c2e84
+--- /dev/null
++++ b/apps/web/components/plays/top-recommendations.tsx
+@@ -0,0 +1,339 @@
++"use client"
++
++import Link from "next/link"
++import { useId, useState } from "react"
++import useSWR from "swr"
++import type { PlayListItem } from "@/lib/api"
++import { objectivesApi } from "@/lib/api"
++import type { ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
++import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
++import { fetchGoalList } from "@/lib/goals-list"
++import { intelligenceEvidenceApi } from "@/lib/intelligence-evidence-api"
++import {
++  BASIS_LABEL,
++  CAN_ACT_LABEL,
++  CONNECTED_LABEL,
++  INSTALLED_LABEL,
++  buildTopRecommendations,
++  evidenceLine,
++  groupRecommendations,
++  impactLine,
++  librarySuggestions,
++  loadRecommendationSources,
++  measureLine,
++  readinessCount,
++  reasonLine,
++  roleLine,
++  sharedSetup,
++  strengthLabel,
++  type GoalPlan,
++  type RecommendationGroup,
++  type RecommendationReason,
++  type TopRecommendation,
++} from "@/lib/plays/top-recommendations"
++
++/** Rows shown per group before "Show more". */
++const GROUP_COUNT = 3
++
++type Props = {
++  /** `/api/plays` as the page already loaded it, for this workspace. */
++  plays: PlayListItem[] | undefined
++  identity: ApprovalWorkspaceIdentity
++  scope: RequestWorkspaceScope | undefined
++}
++
++type GoalReason = Extract<RecommendationReason, { kind: "goal" }>
++type EvidenceReason = Extract<RecommendationReason, { kind: "evidence" }>
++
++const goalReasons = (r: TopRecommendation) => r.reasons.filter((x): x is GoalReason => x.kind === "goal")
++const evidenceReasons = (r: TopRecommendation) => r.reasons.filter((x): x is EvidenceReason => x.kind === "evidence")
++
++function BasisTag({ r }: { r: TopRecommendation }) {
++  return (
++    <span className="tr-basis" data-basis={r.basis}>
++      {BASIS_LABEL[r.basis]}
++    </span>
++  )
++}
++
++/** Connected → installed → allowed to act, as three separate facts. */
++function SetupTrack({ r }: { r: TopRecommendation }) {
++  if (!r.inCatalog) {
++    return <p className="tr-detail">Not in this workspace&rsquo;s Play catalog, so it can&rsquo;t be set up here yet.</p>
++  }
++  const steps: Array<{ label: string; done: boolean; warn?: boolean }> = [
++    { label: CONNECTED_LABEL(r.connected), done: r.connected.state === "yes", warn: r.connected.state === "no" },
++    { label: INSTALLED_LABEL[r.installed], done: r.installed === "yes" },
++    { label: CAN_ACT_LABEL[r.canAct], done: r.canAct === "yes" },
++  ]
++  return (
++    <ol className="tr-track" aria-label="Set-up">
++      {steps.map((s) => (
++        <li key={s.label} data-tone={s.done ? "ok" : s.warn ? "warn" : "off"}>
++          <span aria-hidden className="tr-dot" />
++          {s.label}
++          <span className="ov-sr">{s.done ? " (done)" : " (not yet)"}</span>
++        </li>
++      ))}
++    </ol>
++  )
++}
++
++function NextLink({ r, strong }: { r: TopRecommendation; strong?: boolean }) {
++  if (!r.inCatalog) return null
++  return (
++    <Link href={r.next.href} className={strong ? "ov-btn dark" : "ov-btn sm"}>
++      {r.next.label}
++      <span className="ov-sr"> for {r.name}</span>
++    </Link>
++  )
++}
++
++/** Evidence, impact, approvals and each goal's reason: shown on request, not by default. */
++function Details({
++  r,
++  goals,
++  summary = "Evidence and set-up",
++  shown,
++}: {
++  r: TopRecommendation
++  goals: GoalPlan[]
++  summary?: string
++  /** On the featured card the summary, home goal and set-up are already on screen: don't repeat them. */
++  shown?: { goalId?: string }
++}) {
++  const evidence = evidenceReasons(r)
++  const goal = goalReasons(r).filter((g) => !shown || g.goalId !== shown.goalId)
++  return (
++    <details className="tr-more">
++      <summary>
++        {summary}
++        <span className="ov-sr"> for {r.name}</span>
++      </summary>
++      <dl className="tr-facts">
++        {r.summary && !shown ? (
++          <>
++            <dt>What it does</dt>
++            <dd>{r.summary}</dd>
++          </>
++        ) : null}
++        {goal.map((g) => {
++          const plan = goals.find((x) => x.goalId === g.goalId)
++          return (
++            <div key={g.goalId} className="tr-fact">
++              <dt>
++                {g.movesPrimary ? "Moves the main number of" : "Supports"} <Link href={`/goals/${encodeURIComponent(g.goalId)}`}>{g.statement}</Link>
++              </dt>
++              {g.why && g.why !== r.summary ? <dd>{g.why}</dd> : null}
++              {plan ? <dd className="tr-muted">{measureLine(plan)}</dd> : null}
++            </div>
++          )
++        })}
++        {evidence.map((e) => (
++          <div key={e.id} className="tr-fact">
++            <dt>Evidence: {e.title}</dt>
++            <dd>{e.description}</dd>
++            {shown ? null : <dd className="tr-muted">{evidenceLine(e)}</dd>}
++            <dd className="tr-muted">{impactLine(e)}</dd>
++            {e.approvalRequired ? <dd className="tr-muted">Any change it proposes waits for your approval.</dd> : null}
++            <dd>
++              <Link href="/intelligence">See the evidence in Intelligence</Link>
++            </dd>
++          </div>
++        ))}
++        {r.basis === "library" ? (
++          <div className="tr-fact">
++            <dt>Why it&rsquo;s here</dt>
++            <dd>You could set it up today with what&rsquo;s connected. No goal or evidence points to it, so it isn&rsquo;t a personal recommendation.</dd>
++          </div>
++        ) : null}
++        {shown ? null : (
++          <div className="tr-fact">
++            <dt>Set-up</dt>
++            <dd>
++              <SetupTrack r={r} />
++            </dd>
++          </div>
++        )}
++      </dl>
++    </details>
++  )
++}
++
++/** The single strongest recommendation, with its reason and one clear next step. */
++function Featured({ r, goals }: { r: TopRecommendation; goals: GoalPlan[] }) {
++  const titleId = useId()
++  const goal = goalReasons(r)
++  const home = goal.find((g) => g.movesPrimary) ?? goal[0]
++  const plan = home ? goals.find((g) => g.goalId === home.goalId) : undefined
++  const evidence = evidenceReasons(r)[0]
++  const why = home?.why ?? evidence?.description ?? r.summary
++  return (
++    <article className="tr-feature" aria-labelledby={titleId}>
++      <div className="tr-feature-top">
++        <span className="tr-eyebrow">Start here</span>
++        <BasisTag r={r} />
++      </div>
++      <h3 id={titleId} className="tr-feature-name">
++        <Link href={`/plays/${encodeURIComponent(r.playKey)}`}>{r.name}</Link>
++      </h3>
++      <p className="tr-feature-why">{reasonLine(r)}</p>
++      {why ? <p className="tr-detail">{why}</p> : null}
++      {evidence ? <p className="tr-detail">{evidenceLine(evidence)}</p> : null}
++      {plan ? <p className="tr-measure">{measureLine(plan)}</p> : null}
++      <div className="tr-feature-foot">
++        <SetupTrack r={r} />
++        <NextLink r={r} strong />
++      </div>
++      {goal.length > 1 || evidence ? <Details r={r} goals={goals} summary="More reasons and evidence" shown={{ goalId: home?.goalId }} /> : null}
++    </article>
++  )
++}
++
++function Row({ r, goals, goalId, sharedState }: { r: TopRecommendation; goals: GoalPlan[]; goalId?: string; sharedState: boolean }) {
++  const evidence = evidenceReasons(r)[0]
++  const strength = strengthLabel(r)
++  const line = goalId ? roleLine(r, goalId) : evidence ? evidence.title : (r.summary ?? "")
++  const ready = readinessCount(r)
++  return (
++    <li className="tr-row">
++      <div className="tr-main">
++        <div className="tr-name-line">
++          <Link href={`/plays/${encodeURIComponent(r.playKey)}`} className="tr-name">
++            {r.name}
++          </Link>
++          {strength ? (
++            <span className="tr-basis" data-basis="evidence" data-strength={strength.strength}>
++              {goalId ? `Evidence: ${strength.label.toLowerCase()}` : strength.label}
++            </span>
++          ) : null}
++        </div>
++        <p className="tr-why">{line}</p>
++        <Details r={r} goals={goals} />
++      </div>
++      <div className="tr-side">
++        {sharedState ? null : (
++          <span className="tr-ready" data-tone={!r.inCatalog ? "off" : ready === 3 ? "ok" : r.connected.state === "no" ? "warn" : "off"}>
++            {r.inCatalog ? `${ready} of 3 ready` : "Not in your catalog yet"}
++          </span>
++        )}
++        <NextLink r={r} />
++      </div>
++    </li>
++  )
++}
++
++function Group({ group, goals }: { group: RecommendationGroup; goals: GoalPlan[] }) {
++  const [all, setAll] = useState(false)
++  const headingId = useId()
++  const shown = all ? group.items : group.items.slice(0, GROUP_COUNT)
++  const shared = sharedSetup(group.items)
++  return (
++    <section className="tr-group" aria-labelledby={headingId} data-kind={group.kind}>
++      <header className="tr-group-head">
++        {group.kind === "goal" ? (
++          <>
++            <span className="tr-eyebrow">For your goal</span>
++            <h3 id={headingId}>
++              <Link href={`/goals/${encodeURIComponent(group.goal.goalId)}`}>{group.goal.statement}</Link>
++            </h3>
++            <p className="tr-measure">{measureLine(group.goal)}</p>
++          </>
++        ) : group.kind === "evidence" ? (
++          <>
++            <span className="tr-eyebrow">Found in your data</span>
++            <h3 id={headingId}>From records in your connected systems</h3>
++            <p className="tr-detail">Not tied to a goal yet. Review the evidence before acting; results aren&rsquo;t counted toward a goal.</p>
++          </>
++        ) : (
++          <>
++            <span className="tr-eyebrow">From the library</span>
++            <h3 id={headingId}>Ready to set up with what&rsquo;s connected</h3>
++            <p className="tr-detail">General suggestions. Not based on your goals or data.</p>
++          </>
++        )}
++        {shared ? <p className="tr-shared">{shared}</p> : null}
++      </header>
++      <ol className="tr-list">
++        {shown.map((r) => (
++          <Row key={r.playKey} r={r} goals={goals} goalId={group.kind === "goal" ? group.goal.goalId : undefined} sharedState={Boolean(shared)} />
++        ))}
++      </ol>
++      {group.items.length > GROUP_COUNT ? (
++        <p className="tr-note">
++          <button type="button" className="tr-link" aria-expanded={all} onClick={() => setAll((v) => !v)}>
++            {all ? "Show fewer" : `Show ${group.items.length - GROUP_COUNT} more`}
++          </button>
++        </p>
++      ) : null}
++    </section>
++  )
++}
++
++/**
++ * Plays recommended for this workspace's measured Goals and by evidence in its systems, with general
++ * library picks kept apart. Advice only: nothing here installs, grants or runs anything.
++ */
++export function TopRecommendations({ plays, identity, scope }: Props) {
++  // Goals, their plans and the evidence are all read for the active workspace and keyed by it.
++  const { data, error, mutate, isLoading } = useSWR(
++    scope ? (["play-recommendations", identity.key] as const) : null,
++    () =>
++      loadRecommendationSources({
++        listGoals: () => fetchGoalList(scope),
++        progress: (goalId) => objectivesApi.progress(goalId, scope),
++        evidence: () => intelligenceEvidenceApi.evidenceRecommendations(scope),
++      }),
++    { keepPreviousData: false },
++  )
++  const items = data && plays ? buildTopRecommendations({ goals: data.goals, evidence: data.evidence, plays }) : null
++  const featured = items?.find((r) => r.inCatalog) ?? items?.[0] ?? null
++  const rest = items && featured ? items.filter((r) => r !== featured) : []
++  const library = items && plays ? librarySuggestions(plays, items) : []
++  const groups = data ? groupRecommendations(rest, data.goals, library) : []
++
++  return (
++    <section className="ov-panel tr" aria-labelledby="top-recs">
++      <div className="pl-head">
++        <div>
++          <h2 id="top-recs">Top recommendations</h2>
++          <span className="sub">For your measured goals and what your connected systems show. Advice only: nothing runs until you set it up and approve.</span>
++        </div>
++      </div>
++      {error ? (
++        <p role="alert" className="tr-note">
++          Couldn&rsquo;t load recommendations.{" "}
++          <button type="button" className="tr-link" onClick={() => void mutate()}>
++            Try again
++          </button>
++        </p>
++      ) : isLoading || !items ? (
++        <p role="status" className="tr-note">
++          Loading recommendations…
++        </p>
++      ) : !featured ? (
++        <div className="tr-empty">
++          <p>
++            <b>No recommendations yet.</b> They come from goals Gravitre measures and from evidence in your connected systems.
++          </p>
++          <Link href="/goals" className="ov-btn sm">
++            Open goals
++          </Link>
++        </div>
++      ) : (
++        <div className="tr-body">
++          <Featured r={featured} goals={data?.goals ?? []} />
++          {groups.map((g) => (
++            <Group key={g.kind === "goal" ? `goal:${g.goal.goalId}` : g.kind} group={g} goals={data?.goals ?? []} />
++          ))}
++        </div>
++      )}
++      {data && (data.goalsUnread > 0 || data.evidenceUnavailable) ? (
++        <p className="tr-note">
++          {data.goalsUnread > 0 ? `Couldn’t read the plan for ${data.goalsUnread} ${data.goalsUnread === 1 ? "goal" : "goals"}. ` : ""}
++          {data.evidenceUnavailable ? "Evidence from your connected systems isn’t available right now, so only goal plans are shown." : ""}
++        </p>
++      ) : null}
++    </section>
++  )
++}
+diff --git a/apps/web/lib/intelligence-evidence-api.ts b/apps/web/lib/intelligence-evidence-api.ts
+index e1cb404e8d06faa720e803274aaae537f5b23a68..abbea46e439c4f3915b4d2e2064f9175feaeb7a5 100644
+--- a/apps/web/lib/intelligence-evidence-api.ts
++++ b/apps/web/lib/intelligence-evidence-api.ts
+@@ -1,5 +1,6 @@
+ /** Dedicated Intelligence API additions, isolated from the shared client merge surface. */
+ import { fetcher, apiFetch } from "@/lib/fetcher"
++import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+ 
+ function apiUrl(path: string): string {
+   const base = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/+$/, "")
+@@ -27,6 +28,10 @@ export type EvidenceRecommendation = {
+   approval_required: boolean
+   business_impact: number | null
+   outcome_verified: boolean
++  /** What was matched and how firmly: `exact_key` is a confirmed match, `candidate` is not. */
++  finding?: { shared_identity_kind?: string; record_count?: number; evidence_strength?: "exact_key" | "candidate" | string }
++  /** No claim that the Play will cause a change unless this is true. */
++  causal_claim?: boolean
+ }
+ 
+ export const intelligenceEvidenceApi = {
+@@ -37,9 +42,11 @@ export const intelligenceEvidenceApi = {
+     remaining: number
+     unit: string
+   }>(apiUrl("/api/intelligence/overview/sweep-usage")),
+-  evidenceRecommendations: () =>
++  /** Pass the active workspace so the read is refused, not misattributed, after a switch. */
++  evidenceRecommendations: (workspaceScope?: RequestWorkspaceScope) =>
+     fetcher<{ recommendations: EvidenceRecommendation[]; count: number; advisoryOnly: boolean }>(
+       apiUrl("/api/intelligence/overview/evidence-recommendations"),
++      { workspaceScope },
+     ),
+   evidenceRecommendationHandoffs: (recommendationId: string) =>
+     fetcher<{
+diff --git a/apps/web/lib/plays/top-recommendations.ts b/apps/web/lib/plays/top-recommendations.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..78e9820214fcaf0ea37fee718040f6d03a008333
+--- /dev/null
++++ b/apps/web/lib/plays/top-recommendations.ts
+@@ -0,0 +1,440 @@
++/**
++ * Plays → Top recommendations. Joins what Core already says, and nothing else:
++ *   - the plan of each active Core-measured Goal (objective progress: `plan[]` with `why`),
++ *   - Intelligence evidence recommendations (`recommended_play_key`, advisory only),
++ *   - `/api/plays` readiness and installation for the three states people need apart:
++ *     connected, installed, and allowed to act.
++ * No score is invented: order is "moves a goal's main number", then "supports a goal", then
++ * "evidence only", and within each, closer to running first.
++ *
++ * Every read is made for one workspace by the caller; nothing here fetches.
++ */
++import type { ObjectiveProgress, PlayListItem } from "@/lib/api"
++import type { EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
++import { tierOf } from "@/components/plays/plays-board-model"
++import { humanizeMetricKey } from "@/lib/dashboard/business-kpis"
++import { CANONICAL_GOAL_CATEGORY } from "@/lib/goals/goals-overview"
++import { PROMOTION_PERIODS } from "@/lib/goals/goal-promotion"
++
++/** How a goal's result is counted, as Core reports it. Unknown stays null. */
++export type GoalMeasure = { metricKey: string; target: number | null; period: string | null; current: number | null }
++
++export type GoalPlan = { goalId: string; statement: string; plan: ObjectiveProgress["plan"]; measure?: GoalMeasure | null }
++
++/** How firmly Intelligence matched the records behind a recommendation. */
++export type EvidenceStrength = "confirmed" | "candidate" | "unknown"
++
++export type RecommendationReason =
++  | { kind: "goal"; goalId: string; statement: string; movesPrimary: boolean; why: string | null; stepStatus?: string | null }
++  | {
++      kind: "evidence"
++      id: string
++      title: string
++      description: string
++      verified: boolean
++      strength?: EvidenceStrength
++      recordCount?: number | null
++      /**
++       * Distinct connected systems behind the match. Core sends connection ids, not vendor
++       * names, so only the count is shown (vendor labels are a Core ask).
++       */
++      systemCount?: number
++      /** Intelligence's own estimate; null means none was made, never zero. */
++      impact?: number | null
++      causalClaim?: boolean
++      approvalRequired?: boolean
++    }
++
++/**
++ * What a recommendation rests on, strongest first. "library" is a catalog suggestion that
++ * nothing in this workspace's data points to; it must never read as evidence-based advice.
++ */
++export type RecommendationBasis = "goal_and_evidence" | "goal" | "evidence" | "library"
++
++export type Connected = { state: "yes" } | { state: "no"; needs: string[] } | { state: "unknown" }
++export type Installed = "yes" | "paused" | "no"
++export type CanAct = "yes" | "observe" | "recommend" | "no"
++
++export type NextStep = { label: string; href: string }
++
++export type TopRecommendation = {
++  playKey: string
++  name: string
++  summary: string | null
++  reasons: RecommendationReason[]
++  basis: RecommendationBasis
++  /** Not in this workspace's Play catalog: shown, but readiness is unknown. */
++  inCatalog: boolean
++  connected: Connected
++  installed: Installed
++  canAct: CanAct
++  next: NextStep
++}
++
++const VENDOR_LABEL: Record<string, string> = {
++  freshservice: "Freshservice",
++  freshdesk: "Freshdesk",
++  zendesk: "Zendesk",
++  servicenow: "ServiceNow",
++  hubspot: "HubSpot",
++  salesforce: "Salesforce",
++  okta: "Okta",
++  gmail: "Gmail",
++  stripe: "Stripe",
++  quickbooks: "QuickBooks",
++}
++
++function vendorLabel(vendor: string): string {
++  return VENDOR_LABEL[vendor] ?? vendor.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
++}
++
++export function connectedOf(item: PlayListItem | undefined): Connected {
++  if (!item) return { state: "unknown" }
++  const raw = (item.readiness as { connector_groups?: unknown }).connector_groups
++  const groups = Array.isArray(raw) ? (raw as Array<{ status?: string; vendors?: unknown }>) : []
++  const missing = groups
++    .filter((g) => g && g.status !== "AVAILABLE")
++    .map((g) => (Array.isArray(g.vendors) ? (g.vendors as string[]).map(vendorLabel).join(" or ") : ""))
++    .filter(Boolean)
++  if (missing.length) return { state: "no", needs: missing }
++  if (item.readiness.dependency_status === "MISSING" || item.readiness.dependency_status === "EXTERNAL_CONNECTION_REQUIRED") {
++    return groups.length ? { state: "no", needs: [] } : { state: "unknown" }
++  }
++  return { state: "yes" }
++}
++
++export function installedOf(item: PlayListItem | undefined): Installed {
++  if (!item?.installation) return "no"
++  return tierOf(item) === "off" ? "paused" : "yes"
++}
++
++export function canActOf(item: PlayListItem | undefined): CanAct {
++  if (!item) return "no"
++  const tier = tierOf(item)
++  if (tier === "act") return "yes"
++  if (tier === "observe" || tier === "recommend") return tier
++  return "no"
++}
++
++function playHref(playKey: string): string {
++  return `/plays/${encodeURIComponent(playKey)}`
++}
++
++/** One next step, in the order a person has to do them. */
++export function nextStepOf(playKey: string, connected: Connected, installed: Installed, canAct: CanAct): NextStep {
++  if (connected.state === "no") {
++    return { label: connected.needs.length === 1 ? `Connect ${connected.needs[0]}` : "Connect what it needs", href: "/connectors" }
++  }
++  if (installed === "no") return { label: "Set up in Observe", href: playHref(playKey) }
++  if (installed === "paused") return { label: "Resume set-up", href: playHref(playKey) }
++  if (canAct !== "yes") return { label: "Review its authority", href: playHref(playKey) }
++  return { label: "Open", href: playHref(playKey) }
++}
++
++/** A Play key used as a name (outside the catalog) reads as words, never as a slug. */
++export function readableName(name: string): string {
++  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(name)) return name
++  const words = name.replace(/[-_]+/g, " ")
++  return words.charAt(0).toUpperCase() + words.slice(1)
++}
++
++function basisOf(reasons: RecommendationReason[]): RecommendationBasis {
++  const goal = reasons.some((x) => x.kind === "goal")
++  const evidence = reasons.some((x) => x.kind === "evidence")
++  return goal && evidence ? "goal_and_evidence" : goal ? "goal" : evidence ? "evidence" : "library"
++}
++
++function rank(r: TopRecommendation): number {
++  const goal = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
++  const evidence = r.reasons.some((x) => x.kind === "evidence")
++  if (goal.some((g) => g.movesPrimary)) return evidence ? 0 : 1
++  if (goal.length) return evidence ? 2 : 3
++  return 4
++}
++
++function closeness(r: TopRecommendation): number {
++  if (!r.inCatalog) return 4
++  if (r.connected.state === "no") return 3
++  if (r.installed !== "yes") return 2
++  if (r.canAct !== "yes") return 1
++  return 0
++}
++
++export function buildTopRecommendations(input: {
++  goals: GoalPlan[]
++  evidence: EvidenceRecommendation[]
++  plays: PlayListItem[]
++}): TopRecommendation[] {
++  const catalog = new Map(input.plays.map((item) => [item.play.key.trim().toLowerCase(), item]))
++  const byKey = new Map<string, { name: string; reasons: RecommendationReason[] }>()
++  const add = (playKey: string, name: string, reason: RecommendationReason) => {
++    const key = playKey.trim().toLowerCase()
++    if (!key) return
++    const entry = byKey.get(key) ?? { name, reasons: [] }
++    entry.reasons.push(reason)
++    byKey.set(key, entry)
++  }
++
++  for (const goal of input.goals) {
++    for (const step of goal.plan ?? []) {
++      if (!step?.playKey) continue
++      add(step.playKey, step.name || step.playKey, {
++        kind: "goal",
++        goalId: goal.goalId,
++        statement: goal.statement,
++        movesPrimary: Boolean(step.movesPrimary),
++        why: typeof step.why === "string" && step.why.trim() ? step.why.trim() : null,
++        stepStatus: typeof step.status === "string" ? step.status : null,
++      })
++    }
++  }
++  for (const rec of input.evidence) {
++    if (!rec?.recommended_play_key) continue
++    const strength = rec.finding?.evidence_strength
++    add(rec.recommended_play_key, rec.recommended_play_key, {
++      kind: "evidence",
++      id: rec.id,
++      title: rec.title,
++      description: rec.description,
++      verified: rec.outcome_verified === true,
++      strength: strength === "exact_key" ? "confirmed" : strength === "candidate" ? "candidate" : "unknown",
++      recordCount: typeof rec.finding?.record_count === "number" ? rec.finding.record_count : null,
++      systemCount: new Set((rec.sources ?? []).map((src) => src?.connector_id).filter(Boolean)).size,
++      impact: typeof rec.business_impact === "number" && Number.isFinite(rec.business_impact) ? rec.business_impact : null,
++      causalClaim: rec.causal_claim === true,
++      approvalRequired: rec.approval_required !== false,
++    })
++  }
++
++  return [...byKey.entries()]
++    .map(([key, entry]) => {
++      const item = catalog.get(key)
++      const connected = connectedOf(item)
++      const installed = installedOf(item)
++      const canAct = canActOf(item)
++      const playKey = item?.play.key ?? key
++      return {
++        playKey,
++        name: item?.play.name ?? readableName(entry.name),
++        summary: item?.play.objective ?? null,
++        reasons: entry.reasons,
++        basis: basisOf(entry.reasons),
++        inCatalog: Boolean(item),
++        connected,
++        installed,
++        canAct,
++        next: nextStepOf(playKey, connected, installed, canAct),
++      } satisfies TopRecommendation
++    })
++    .map((r, index) => ({ r, index }))
++    .sort((a, b) => rank(a.r) - rank(b.r) || closeness(a.r) - closeness(b.r) || a.index - b.index)
++    .map(({ r }) => r)
++}
++
++/** The one sentence under a Play: why it is here. */
++export function reasonLine(r: TopRecommendation): string {
++  const goals = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
++  const evidence = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "evidence" }> => x.kind === "evidence")
++  if (goals.length) {
++    const main = goals.find((g) => g.movesPrimary)
++    const first = main ?? goals[0]
++    const statement = first.statement.trim().replace(/[.!?。]+$/u, "")
++    const more = goals.length > 1 ? ` and ${goals.length - 1} more ${goals.length === 2 ? "goal" : "goals"}` : ""
++    return main ? `Moves the main number of “${statement}”${more}.` : `Supports “${statement}”${more}.`
++  }
++  if (evidence.length) return `Evidence: ${evidence[0].title}. Review before acting.`
++  return "Recommended."
++}
++
++export const CONNECTED_LABEL = (c: Connected): string =>
++  c.state === "yes" ? "Connected" : c.state === "no" ? (c.needs.length === 1 ? `Needs ${c.needs[0]}` : "Not connected") : "Connection unknown"
++export const INSTALLED_LABEL: Record<Installed, string> = { yes: "Installed", paused: "Set-up paused", no: "Not installed" }
++export const CAN_ACT_LABEL: Record<CanAct, string> = { yes: "Act granted", observe: "Observe only", recommend: "Recommend only", no: "Not on" }
++
++export type RecommendationSources = {
++  goals: GoalPlan[]
++  evidence: EvidenceRecommendation[]
++  /** Goals whose plan could not be read: said, never silently dropped. */
++  goalsUnread: number
++  /** Evidence could not be read (not served, forbidden or failed). */
++  evidenceUnavailable: boolean
++}
++
++const MAX_GOALS = 6
++
++/** Reads the sources for one workspace (the caller binds the scope). Each failure is reported, and none is filled in. */
++export async function loadRecommendationSources(deps: {
++  listGoals: () => Promise<Array<{ id: string; objective: string; category?: string | null; status: string }>>
++  progress: (goalId: string) => Promise<ObjectiveProgress>
++  evidence: () => Promise<{ recommendations: EvidenceRecommendation[] }>
++}): Promise<RecommendationSources> {
++  const [goalsResult, evidenceResult] = await Promise.allSettled([deps.listGoals(), deps.evidence()])
++  const measurable = goalsResult.status === "fulfilled"
++    ? goalsResult.value.filter((g) => g.category === CANONICAL_GOAL_CATEGORY && g.status === "active").slice(0, MAX_GOALS)
++    : []
++  const plans = await Promise.allSettled(measurable.map((g) => deps.progress(g.id)))
++  const goals: GoalPlan[] = []
++  let goalsUnread = goalsResult.status === "rejected" ? 1 : 0
++  plans.forEach((result, i) => {
++    if (result.status === "fulfilled" && Array.isArray(result.value?.plan)) {
++      const p = result.value
++      goals.push({
++        goalId: measurable[i].id,
++        statement: p.statement || measurable[i].objective,
++        plan: p.plan,
++        measure: p.metricKey
++          ? {
++              metricKey: p.metricKey,
++              target: typeof p.target === "number" ? p.target : null,
++              period: p.period || null,
++              current: typeof p.current === "number" ? p.current : null,
++            }
++          : null,
++      })
++    } else goalsUnread += 1
++  })
++  const evidence = evidenceResult.status === "fulfilled" && Array.isArray(evidenceResult.value?.recommendations) ? evidenceResult.value.recommendations : []
++  return { goals, evidence, goalsUnread, evidenceUnavailable: evidenceResult.status === "rejected" }
++}
++
++/** What the recommendation rests on, in plain words. Library picks say they are not personal. */
++export const BASIS_LABEL: Record<RecommendationBasis, string> = {
++  goal_and_evidence: "Goal plan and evidence",
++  goal: "Goal plan",
++  evidence: "Evidence in your systems",
++  library: "Library suggestion",
++}
++
++/** How firmly the records matched, without upgrading a candidate to a finding. */
++export function evidenceLine(reason: Extract<RecommendationReason, { kind: "evidence" }>): string {
++  const count = reason.recordCount ?? null
++  const n = reason.systemCount ?? 0
++  const systems = n > 0 ? ` in ${n} connected ${n === 1 ? "system" : "systems"}` : ""
++  const records = count != null ? `${count} ${count === 1 ? "record" : "records"}` : "records"
++  if (reason.strength === "confirmed") return `Confirmed match across ${records}${systems}.`
++  if (reason.strength === "candidate") return `Possible match across ${records}${systems}. Not confirmed yet.`
++  return `Based on ${records}${systems}. Match strength not reported.`
++}
++
++/** The impact estimate Core sent, or plainly none. */
++export function impactLine(reason: Extract<RecommendationReason, { kind: "evidence" }>): string {
++  const estimate = reason.impact != null ? `Estimated impact: ${reason.impact.toLocaleString()}.` : "No impact estimate."
++  return reason.causalClaim ? estimate : `${estimate} It doesn’t claim this play will cause a change.`
++}
++
++/** How a goal's result is counted. A finished run is not the goal met. */
++export function measureLine(goal: GoalPlan): string {
++  const m = goal.measure
++  if (!m) return "Measurement not set yet. Runs are recorded, but nothing counts toward this goal until it is."
++  const window = PROMOTION_PERIODS.find((p) => p.id === m.period)?.label.toLowerCase()
++  const target = m.target != null ? `, target ${m.target.toLocaleString()}${window ? `, ${window}` : ""}` : ""
++  const now = m.current != null ? `. Verified so far: ${m.current.toLocaleString()}` : ". No verified value yet"
++  return `Counted on ${humanizeMetricKey(m.metricKey)}${target}${now}.`
++}
++
++/** How many of the three set-up states are done, for a compact row. */
++export function readinessCount(r: TopRecommendation): number {
++  return (r.connected.state === "yes" ? 1 : 0) + (r.installed === "yes" ? 1 : 0) + (r.canAct === "yes" ? 1 : 0)
++}
++
++export type RecommendationGroup =
++  | { kind: "goal"; goal: GoalPlan; items: TopRecommendation[] }
++  | { kind: "evidence"; items: TopRecommendation[] }
++  | { kind: "library"; items: TopRecommendation[] }
++
++/**
++ * One group per goal, so a goal is described once, not on every row. A Play serving several
++ * goals sits under the goal whose main number it moves (else the first), never twice.
++ */
++export function groupRecommendations(items: TopRecommendation[], goals: GoalPlan[], library: TopRecommendation[] = []): RecommendationGroup[] {
++  const byGoal = new Map<string, TopRecommendation[]>()
++  const evidenceOnly: TopRecommendation[] = []
++  for (const r of items) {
++    const goalReasons = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
++    if (!goalReasons.length) {
++      evidenceOnly.push(r)
++      continue
++    }
++    const home = goalReasons.find((g) => g.movesPrimary) ?? goalReasons[0]
++    byGoal.set(home.goalId, [...(byGoal.get(home.goalId) ?? []), r])
++  }
++  const groups: RecommendationGroup[] = goals
++    .filter((g) => byGoal.has(g.goalId))
++    .map((goal) => ({ kind: "goal" as const, goal, items: byGoal.get(goal.goalId)! }))
++  if (evidenceOnly.length) groups.push({ kind: "evidence", items: evidenceOnly })
++  if (library.length) groups.push({ kind: "library", items: library })
++  return groups
++}
++
++/** The reason a row gives inside its goal group, without repeating the goal. */
++export function roleLine(r: TopRecommendation, goalId: string): string {
++  const goals = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
++  const here = goals.find((g) => g.goalId === goalId)
++  const others = goals.length - (here ? 1 : 0)
++  const role = here?.movesPrimary ? "Moves the main number" : "Supports this goal"
++  return others > 0 ? `${role}. Also in the plan for ${others} more ${others === 1 ? "goal" : "goals"}.` : `${role}.`
++}
++
++const LIBRARY_LIMIT = 3
++
++/**
++ * Catalog Plays this workspace could set up today that no goal or evidence points to.
++ * Shown apart and labelled as general, so they are never mistaken for personal advice.
++ */
++export function librarySuggestions(plays: PlayListItem[], recommended: TopRecommendation[], limit = LIBRARY_LIMIT): TopRecommendation[] {
++  const norm = (v: string) => v.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ")
++  const taken = new Set(recommended.flatMap((r) => [norm(r.playKey), norm(r.name)]))
++  const out: TopRecommendation[] = []
++  for (const item of plays) {
++    if (out.length >= limit) break
++    if (taken.has(norm(item.play.key)) || taken.has(norm(item.play.name)) || item.installation) continue
++    const connected = connectedOf(item)
++    if (connected.state !== "yes") continue
++    const installed = installedOf(item)
++    const canAct = canActOf(item)
++    out.push({
++      playKey: item.play.key,
++      name: item.play.name,
++      summary: item.play.objective ?? null,
++      reasons: [],
++      basis: "library",
++      inCatalog: true,
++      connected,
++      installed,
++      canAct,
++      next: nextStepOf(item.play.key, connected, installed, canAct),
++    })
++  }
++  return out
++}
++
++/**
++ * The set-up state every row in a group shares, said once in the group's header so rows only
++ * show what differs. Null when the rows differ or a Play is outside the catalog.
++ */
++export function sharedSetup(items: TopRecommendation[]): string | null {
++  if (items.length < 2 || items.some((r) => !r.inCatalog)) return null
++  const key = (r: TopRecommendation) => `${CONNECTED_LABEL(r.connected)}|${r.installed}|${r.canAct}`
++  const first = key(items[0])
++  if (items.some((r) => key(r) !== first)) return null
++  const r = items[0]
++  const parts = [CONNECTED_LABEL(r.connected), r.installed === "yes" ? (r.canAct === "yes" ? "all can act" : `all installed, ${CAN_ACT_LABEL[r.canAct].toLowerCase()}`) : r.installed === "paused" ? "set-up paused" : "none installed"]
++  return parts.join(" · ").replace(/^Connected/, "All connected")
++}
++
++/** How this Play relates to a goal, as a short tag: the goal's words stay in its group header. */
++export function relevanceOf(r: TopRecommendation): { goalId: string; statement: string; label: string } | null {
++  const goals = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "goal" }> => x.kind === "goal")
++  const home = goals.find((g) => g.movesPrimary) ?? goals[0]
++  if (!home) return null
++  return { goalId: home.goalId, statement: home.statement.trim().replace(/[.!?。]+$/u, ""), label: home.movesPrimary ? "Moves the main number" : "Supports" }
++}
++
++/** The strongest evidence behind an evidence recommendation, as the row shows it. */
++export function strengthLabel(r: TopRecommendation): { strength: EvidenceStrength; label: string } | null {
++  const ev = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "evidence" }> => x.kind === "evidence")
++  if (!ev.length) return null
++  const best = ev.find((e) => e.strength === "confirmed") ?? ev.find((e) => e.strength === "candidate") ?? ev[0]
++  const strength = best.strength ?? "unknown"
++  return { strength, label: strength === "confirmed" ? "Confirmed match" : strength === "candidate" ? "Possible match" : "Strength not reported" }
++}
+-- 
+2.43.0
+

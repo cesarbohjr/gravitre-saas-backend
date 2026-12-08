@@ -1,0 +1,782 @@
+From 8e63d8b3a6176cd5befced8a489bec64de4470bc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 02:04:44 +0000
+Subject: [PATCH 12/12] Desktop: safe links, offline decisions,
+ unconfirmed-approval recovery, update policy
+
+Every link the app opens passes a gate first: paths open on the
+session's web app tagged with its workspace, absolute links must be
+https without credentials, and other schemes are refused with a message.
+An approval or rejection made while offline is not sent and says so. One
+Core didn't confirm is kept per workspace and settled only from Core's
+decision history, never retried. Native notifications are dropped if the
+workspace changed while waiting for permission and name the workspace
+when there is more than one. Update banners come from a version policy
+that validates the release file; nothing is downloaded or installed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/desktop/src/App.tsx                      | 17 ++--
+ .../__tests__/links-update-recovery.test.ts   | 97 +++++++++++++++++++
+ .../store-approval-recovery.test.tsx          | 96 ++++++++++++++++++
+ apps/desktop/src/lib/api.ts                   | 17 +++-
+ apps/desktop/src/lib/links.ts                 | 51 ++++++++++
+ apps/desktop/src/lib/recovery.ts              | 93 ++++++++++++++++++
+ apps/desktop/src/lib/update.ts                | 25 +++++
+ apps/desktop/src/store.tsx                    | 67 ++++++++++---
+ apps/desktop/src/views/Approvals.tsx          | 11 ++-
+ apps/desktop/tests/approval-window.test.mjs   |  4 +
+ 10 files changed, 448 insertions(+), 30 deletions(-)
+ create mode 100644 apps/desktop/src/__tests__/links-update-recovery.test.ts
+ create mode 100644 apps/desktop/src/__tests__/store-approval-recovery.test.tsx
+ create mode 100644 apps/desktop/src/lib/links.ts
+ create mode 100644 apps/desktop/src/lib/recovery.ts
+ create mode 100644 apps/desktop/src/lib/update.ts
+
+diff --git a/apps/desktop/src/App.tsx b/apps/desktop/src/App.tsx
+index dbadf781e80420158eee859716094d04d11f4b43..67c5297f5dea3a53458f0a10587f5ab47b2f3c99 100644
+--- a/apps/desktop/src/App.tsx
++++ b/apps/desktop/src/App.tsx
+@@ -1,7 +1,8 @@
+ import { useCallback, useEffect, useRef, useState } from "react"
+ import { StoreProvider, useStore, type Toast, type View } from "./store"
+ import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
+-import { desktopRelease, isNewer, openWeb, type DesktopRelease } from "./lib/api"
++import { desktopRelease, type DesktopRelease } from "./lib/api"
++import { updatePlan } from "./lib/update"
+ import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
+ import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
+ import { SignIn, SignedIn, Unsupported } from "./views/SignIn"
+@@ -27,17 +28,19 @@ const COMPACT: View[] = ["ask", "voice"]
+ 
+ /** Links inside answers and pages open in the default browser, never inside the app window. */
+ function useExternalLinks(appBase: string) {
++  const { web } = useStore()
+   useEffect(() => {
+     const onClick = (e: MouseEvent) => {
+       const a = (e.target as HTMLElement | null)?.closest?.("a")
+       const href = a?.getAttribute("href")
+-      if (!a || !href || !/^https?:\/\//.test(href)) return
++      if (!a || !href || href.startsWith("#")) return
++      // Never let a link navigate the app window; `web` opens it only if it is safe.
+       e.preventDefault()
+-      void openWeb(appBase, href)
++      web(href)
+     }
+     document.addEventListener("click", onClick)
+     return () => document.removeEventListener("click", onClick)
+-  }, [appBase])
++  }, [appBase, web])
+ }
+ 
+ /** Release info from gravitre.app/desktop/latest.json, the file /download reads. */
+@@ -241,19 +244,19 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
+     return () => window.removeEventListener("keydown", onKey)
+   }, [go, overlay, setOverlay])
+ 
+-  if (version && release?.minimum && isNewer(release.minimum, version)) {
++  const update = updatePlan(version, release, session.appBase)
++  if (update.kind === "required" && release) {
+     return <Unsupported release={release} />
+   }
+   if (welcome) return <SignedIn onDone={onWelcomeDone} />
+ 
+   const view = nav.view
+-  const newer = version && release && isNewer(release.version, version) ? release : null
+   return (
+     <div className="shell">
+       <div className="body">
+         <Rail />
+         <main className="main">
+-          {newer ? <UpdateBanner latest={newer.version} notes={newer.notes} /> : null}
++          {update.kind === "available" ? <UpdateBanner latest={update.version} notes={update.notesUrl} /> : null}
+           <div className="view" key={`${view}`}>
+             {view === "home" ? <Home /> : null}
+             {view === "ask" ? <Ask /> : null}
+diff --git a/apps/desktop/src/__tests__/links-update-recovery.test.ts b/apps/desktop/src/__tests__/links-update-recovery.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..da7b3bdd94939abf5def82be64874e4fd85d50a1
+--- /dev/null
++++ b/apps/desktop/src/__tests__/links-update-recovery.test.ts
+@@ -0,0 +1,97 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it } from "vitest"
++import { safeLink } from "../lib/links"
++import { listUnconfirmed, markUnconfirmed, reconcile, reconciledText, scopeKey, UNCONFIRMED_TTL_MS } from "../lib/recovery"
++import { updatePlan } from "../lib/update"
++import type { Approval } from "@web/components/approvals/decision-queue/model"
++
++const APP = "https://gravitre.app"
++const scope = { orgId: "org_a", environment: "staging" }
++
++describe("safeLink", () => {
++  it("opens Gravitre paths on the session's web app, tagged with its workspace", () => {
++    expect(safeLink(APP, "/runs/r1?tab=steps", scope)?.url).toBe("https://gravitre.app/runs/r1?tab=steps&ws=org_a&env=staging")
++    expect(safeLink(APP, "https://eu.gravitre.app/ai", scope)?.gravitre).toBe(true)
++  })
++
++  it("lets ordinary https links through untagged", () => {
++    expect(safeLink(APP, "https://app.hubspot.com/contacts/1", scope)).toEqual({ url: "https://app.hubspot.com/contacts/1", gravitre: false })
++  })
++
++  it.each([
++    "javascript:alert(1)",
++    "file:///etc/passwd",
++    "data:text/html,<b>x</b>",
++    "gravitre://auth?access_token=x&org_id=y",
++    "http://example.com/plain",
++    "https://user:pass@gravitre.app.evil.example/",
++    "https://gravitre.app@evil.example/",
++    "//evil.example/path",
++    "/runs/\u0000x",
++    "",
++  ])("refuses %s", (target) => {
++    expect(safeLink(APP, target, scope)).toBeNull()
++  })
++
++  it("never resolves a path against an unsafe app base", () => {
++    expect(safeLink("javascript:alert(1)", "/home")?.url).toBe("https://gravitre.app/home")
++    expect(safeLink("http://localhost:3000", "/home")?.url).toBe("http://localhost:3000/home")
++  })
++})
++
++describe("updatePlan", () => {
++  const release = (version: string, minimum: string | null = null, notes: string | null = null) => ({ version, minimum, notes })
++  it("tells available from required from current", () => {
++    expect(updatePlan("0.4.1", release("0.5.0"), APP)).toEqual({ kind: "available", version: "0.5.0", notesUrl: null })
++    expect(updatePlan("0.4.1", release("0.6.0", "0.5.0"), APP)).toMatchObject({ kind: "required", minimum: "0.5.0" })
++    expect(updatePlan("0.5.0", release("0.5.0"), APP)).toEqual({ kind: "current" })
++  })
++  it("says nothing it can't back up", () => {
++    expect(updatePlan(null, release("0.5.0"), APP)).toEqual({ kind: "unknown" })
++    expect(updatePlan("0.4.1", null, APP)).toEqual({ kind: "unknown" })
++    expect(updatePlan("0.4.1", release("latest"), APP)).toEqual({ kind: "unknown" })
++  })
++  it("drops release notes links that aren't safe", () => {
++    expect(updatePlan("0.4.1", release("0.5.0", null, "javascript:alert(1)"), APP)).toMatchObject({ notesUrl: null })
++    expect(updatePlan("0.4.1", release("0.5.0", null, "https://github.com/x/releases/v0.5.0"), APP)).toMatchObject({
++      notesUrl: "https://github.com/x/releases/v0.5.0",
++    })
++  })
++})
++
++describe("unconfirmed decisions", () => {
++  afterEach(() => localStorage.clear())
++  const approval = (id: string, status: Approval["status"], reviewedBy: string | null = null) =>
++    ({ id, title: id, status, reviewedBy }) as unknown as Approval
++
++  it("keeps each workspace's entries apart", () => {
++    markUnconfirmed(scopeKey("org_a", "production"), { id: "apr_1", title: "Send invoice" })
++    expect(listUnconfirmed(scopeKey("org_b", "production"))).toEqual([])
++    expect(listUnconfirmed(scopeKey("org_a", "staging"))).toEqual([])
++    expect(listUnconfirmed(scopeKey("org_a", "production")).map((e) => e.id)).toEqual(["apr_1"])
++  })
++
++  it("settles only from Core's lists, and keeps what Core lists nowhere", () => {
++    const key = scopeKey("org_a", "production")
++    markUnconfirmed(key, { id: "apr_done", title: "Send invoice" })
++    markUnconfirmed(key, { id: "apr_wait", title: "Update deal" })
++    markUnconfirmed(key, { id: "apr_gone", title: "Close ticket" })
++    const result = reconcile(key, [approval("apr_wait", "pending")], [approval("apr_done", "approved", "Dana")])
++    expect(reconciledText(result)).toEqual([
++      "Your earlier decision on Send invoice is confirmed: Core recorded it as approved by Dana.",
++      "Update deal still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.",
++    ])
++    expect(listUnconfirmed(key).map((e) => e.id)).toEqual(["apr_wait", "apr_gone"])
++    // Said once: the next load doesn't repeat it, and the entry stays until history settles it.
++    expect(reconcile(key, [approval("apr_wait", "pending")], [])).toEqual({ decided: [], waiting: [] })
++    expect(reconciledText(reconcile(key, [], [approval("apr_wait", "rejected", "Lee")]))).toEqual([
++      "Update deal was decided in Core: rejected by Lee.",
++    ])
++  })
++
++  it("forgets an entry after a week", () => {
++    const key = scopeKey("org_a", "production")
++    markUnconfirmed(key, { id: "apr_old", title: "Old" }, 0)
++    expect(listUnconfirmed(key, UNCONFIRMED_TTL_MS + 1)).toEqual([])
++  })
++})
+diff --git a/apps/desktop/src/__tests__/store-approval-recovery.test.tsx b/apps/desktop/src/__tests__/store-approval-recovery.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca708f83b3cadd946e6b6bca2200b1c33df8eb7d
+--- /dev/null
++++ b/apps/desktop/src/__tests__/store-approval-recovery.test.tsx
+@@ -0,0 +1,96 @@
++// @vitest-environment jsdom
++import { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import type { DesktopSession } from "../lib/session"
++import { APPROVAL_UNCONFIRMED } from "../lib/receipt"
++import { listUnconfirmed, scopeKey } from "../lib/recovery"
++import { StoreProvider, useStore } from "../store"
++import { APPROVAL_UNDO_MS } from "../lib/approval-window"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const session: DesktopSession = {
++  accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org_a", environment: "production",
++  apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
++}
++const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
++const row = (id: string, status = "pending", reviewed_by_name: string | null = null) =>
++  ({ id, title: "Send invoice", status, reviewed_by_name, type: "workflow", created_at: new Date().toISOString() })
++
++let latest: ReturnType<typeof useStore> | null = null
++function Probe() {
++  latest = useStore()
++  return null
++}
++
++let root: Root
++let state: { pending: unknown[]; history: unknown[]; approve: () => Promise<Response> }
++let approveCalls = 0
++
++async function mount() {
++  root = createRoot(document.createElement("div"))
++  await act(async () => root.render(<StoreProvider session={session} onSession={() => {}}><Probe /></StoreProvider>))
++  await vi.waitFor(() => expect(latest!.approvals.data.length).toBe(1))
++}
++
++const toastTexts = () => latest!.toasts.map((t) => t.text)
++
++beforeEach(() => {
++  approveCalls = 0
++  state = { pending: [row("apr_1")], history: [], approve: async () => json({ status: "approved" }) }
++  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
++    if (url.includes("/approve")) {
++      approveCalls++
++      return state.approve()
++    }
++    if (url.includes("status=history")) return json({ approvals: state.history })
++    if (url.endsWith("/api/approvals")) return json({ approvals: state.pending })
++    return json({})
++  }))
++})
++
++afterEach(async () => {
++  await act(async () => root.unmount())
++  vi.unstubAllGlobals()
++  vi.restoreAllMocks()
++  vi.useRealTimers()
++  localStorage.clear()
++  latest = null
++})
++
++async function approveAndWait() {
++  vi.useFakeTimers({ shouldAdvanceTime: true })
++  await act(async () => latest!.approveWithUndo(latest!.approvals.data[0]))
++  await act(async () => { await vi.advanceTimersByTimeAsync(APPROVAL_UNDO_MS + 50) })
++  vi.useRealTimers()
++}
++
++describe("desktop approvals without a confirmed answer", () => {
++  it("doesn't send an approval while offline, and says it wasn't sent", async () => {
++    await mount()
++    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
++    await approveAndWait()
++    expect(approveCalls).toBe(0)
++    expect(toastTexts()).toContain("You're offline, so the approval for Send invoice wasn't sent. It's still waiting for you.")
++    expect(listUnconfirmed(scopeKey("org_a", "production"))).toEqual([])
++  })
++
++  it("keeps an unconfirmed approval and settles it from Core's history on the next load", async () => {
++    await mount()
++    state.approve = async () => { throw new TypeError("Failed to fetch") }
++    await approveAndWait()
++    await vi.waitFor(() => expect(toastTexts()).toContain(APPROVAL_UNCONFIRMED))
++    expect(approveCalls).toBe(1)
++    expect(listUnconfirmed(scopeKey("org_a", "production")).map((e) => e.id)).toEqual(["apr_1"])
++
++    // Core applied it after all: it now shows in history, decided by this person.
++    state.pending = []
++    state.history = [row("apr_1", "approved", "Dana")]
++    await act(async () => { await latest!.refresh("approvals") })
++    await vi.waitFor(() =>
++      expect(toastTexts()).toContain("Your earlier decision on Send invoice is confirmed: Core recorded it as approved by Dana."))
++    expect(listUnconfirmed(scopeKey("org_a", "production"))).toEqual([])
++    expect(approveCalls).toBe(1)
++  })
++})
+diff --git a/apps/desktop/src/lib/api.ts b/apps/desktop/src/lib/api.ts
+index 30198aa48433b692141e2e963df3ed3a7860335b..f85cfed6bc886583367882e7f57d3ac7068327ed 100644
+--- a/apps/desktop/src/lib/api.ts
++++ b/apps/desktop/src/lib/api.ts
+@@ -1,4 +1,5 @@
+ import { normalizeApprovals, type Approval } from "@web/components/approvals/decision-queue/model"
++import { safeLink, type LinkScope } from "./links"
+ import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
+ import type { DesktopSession } from "./session"
+ 
+@@ -483,15 +484,21 @@ export function createApi(store: SessionStore) {
+ 
+ export type Api = ReturnType<typeof createApi>
+ 
+-/** Opens a gravitre.app page (or any https URL) in the default browser. */
+-export async function openWeb(appBase: string, path = "/") {
+-  const url = /^https?:\/\//.test(path) ? path : `${appBase.replace(/\/$/, "")}/${path.replace(/^\//, "")}`
++/**
++ * Opens a Gravitre page or an https link in the default browser, only after `safeLink` accepts it.
++ * Returns false, opening nothing, for a link it refuses. Pass the signed-in workspace so Gravitre's
++ * own pages know which workspace the link is for.
++ */
++export async function openWeb(appBase: string, path = "/", scope?: LinkScope | null): Promise<boolean> {
++  const link = safeLink(appBase, path, scope)
++  if (!link) return false
+   try {
+     const { invoke } = await import("@tauri-apps/api/core")
+-    await invoke("open_web_deep_link", { path: url })
++    await invoke("open_web_deep_link", { path: link.url })
+   } catch {
+-    window.open(url, "_blank", "noopener,noreferrer")
++    window.open(link.url, "_blank", "noopener,noreferrer")
+   }
++  return true
+ }
+ 
+ export type DesktopRelease = {
+diff --git a/apps/desktop/src/lib/links.ts b/apps/desktop/src/lib/links.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..592049270f170c65c7b735f9abb8edcf523fcf3d
+--- /dev/null
++++ b/apps/desktop/src/lib/links.ts
+@@ -0,0 +1,51 @@
++/**
++ * Every link the desktop app opens goes through here before it reaches the OS. Links come from
++ * Core data (approval context, activity, answers), so they are treated as untrusted:
++ *
++ * - A path ("/runs/123") opens on the Gravitre web app the session belongs to.
++ * - An absolute link must be https (http only for a local development server) and carry no
++ *   username or password, which is how a link can disguise where it really goes.
++ * - Every other scheme (javascript:, file:, data:, custom app schemes, gravitre:) is refused.
++ *
++ * Gravitre's own pages carry the workspace the desktop is signed in to as `ws`, so a browser
++ * signed in to another workspace can tell the link wasn't meant for it.
++ */
++const GRAVITRE_HOST = /(^|\.)gravitre\.app$/
++const LOCAL_HOST = /^(localhost|127\.0\.0\.1)$/
++
++export type LinkScope = { orgId: string; environment: string }
++
++export type SafeLink = { url: string; gravitre: boolean }
++
++export function safeLink(appBase: string, target: string, scope?: LinkScope | null): SafeLink | null {
++  const raw = String(target ?? "").trim()
++  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return null
++  let url: URL
++  try {
++    // Only a path that starts with a single "/" is a path on the web app; "//host" is a host.
++    if (raw.startsWith("/") && !raw.startsWith("//")) url = new URL(raw, base(appBase))
++    else url = new URL(raw)
++  } catch {
++    return null
++  }
++  const local = LOCAL_HOST.test(url.hostname)
++  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null
++  if (url.username || url.password) return null
++  const app = new URL(base(appBase))
++  const gravitre = url.origin === app.origin || GRAVITRE_HOST.test(url.hostname)
++  if (gravitre && scope?.orgId) {
++    url.searchParams.set("ws", scope.orgId)
++    url.searchParams.set("env", scope.environment || "production")
++  }
++  return { url: url.toString(), gravitre }
++}
++
++function base(appBase: string): string {
++  try {
++    const url = new URL(appBase)
++    if (url.protocol === "https:" || (url.protocol === "http:" && LOCAL_HOST.test(url.hostname))) return url.origin
++  } catch {
++    /* fall through */
++  }
++  return "https://gravitre.app"
++}
+diff --git a/apps/desktop/src/lib/recovery.ts b/apps/desktop/src/lib/recovery.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c93a4ea23409e2154ce44fde0cecd2806f4a451a
+--- /dev/null
++++ b/apps/desktop/src/lib/recovery.ts
+@@ -0,0 +1,93 @@
++import type { Approval } from "@web/components/approvals/decision-queue/model"
++
++/**
++ * Approvals this computer sent but could not confirm (no answer, a timeout, a server error).
++ * Core may or may not have applied them, so they are kept, per workspace, until Core's own lists
++ * say what happened: the request shows up decided in history, or still waiting in the queue.
++ * Nothing here retries a decision or decides one.
++ */
++export type Unconfirmed = { id: string; title: string; at: number; toldWaiting?: boolean }
++
++export type Reconciled = {
++  /** Core shows these decided: what it recorded, and by whom when it said. */
++  decided: { id: string; title: string; status: "approved" | "rejected" | "pending"; by: string | null }[]
++  /**
++   * Still listed as waiting. Core may still be working on the earlier request, so this does not
++   * prove it wasn't applied: said once, and kept until history settles it.
++   */
++  waiting: { id: string; title: string }[]
++}
++
++const PREFIX = "gravitre.desktop.unconfirmed:"
++/** After a week, an entry Core never listed again is dropped rather than shown forever. */
++export const UNCONFIRMED_TTL_MS = 7 * 24 * 3600_000
++
++export const scopeKey = (orgId: string, environment: string) => `${PREFIX}${orgId}:${environment || "production"}`
++
++function read(key: string): Unconfirmed[] {
++  try {
++    const raw = localStorage.getItem(key)
++    const parsed = raw ? (JSON.parse(raw) as unknown) : []
++    if (!Array.isArray(parsed)) return []
++    return parsed.filter((e): e is Unconfirmed =>
++      Boolean(e) && typeof e.id === "string" && typeof e.title === "string" && typeof e.at === "number")
++  } catch {
++    return []
++  }
++}
++
++function write(key: string, entries: Unconfirmed[]) {
++  try {
++    if (entries.length) localStorage.setItem(key, JSON.stringify(entries))
++    else localStorage.removeItem(key)
++  } catch {
++    /* storage unavailable: the in-app message still told the person to check */
++  }
++}
++
++export function listUnconfirmed(key: string, now = Date.now()): Unconfirmed[] {
++  return read(key).filter((e) => now - e.at < UNCONFIRMED_TTL_MS)
++}
++
++export function markUnconfirmed(key: string, entry: { id: string; title: string }, now = Date.now()) {
++  const rest = listUnconfirmed(key, now).filter((e) => e.id !== entry.id)
++  write(key, [...rest, { ...entry, at: now }])
++}
++
++/**
++ * Settle entries against Core's pending queue and decision history, both loaded after the entry
++ * was made. Only history settles an entry; one still waiting or listed nowhere stays, since
++ * neither proves what happened to the earlier request.
++ */
++export function reconcile(key: string, pending: Approval[], history: Approval[], now = Date.now()): Reconciled {
++  const entries = listUnconfirmed(key, now)
++  const result: Reconciled = { decided: [], waiting: [] }
++  const keep: Unconfirmed[] = []
++  for (const entry of entries) {
++    const done = history.find((a) => a.id === entry.id)
++    if (done) {
++      result.decided.push({ id: entry.id, title: entry.title, status: done.status, by: done.reviewedBy })
++      continue
++    }
++    if (pending.some((a) => a.id === entry.id) && !entry.toldWaiting) {
++      result.waiting.push({ id: entry.id, title: entry.title })
++      keep.push({ ...entry, toldWaiting: true })
++      continue
++    }
++    keep.push(entry)
++  }
++  write(key, keep)
++  return result
++}
++
++/** Sentence-case wording for what Core settled. */
++export function reconciledText(r: Reconciled): string[] {
++  return [
++    ...r.decided.map((d) => d.status === "approved"
++      ? `Your earlier decision on ${d.title} is confirmed: Core recorded it as approved${d.by ? ` by ${d.by}` : ""}.`
++      : d.status === "rejected"
++        ? `${d.title} was decided in Core: rejected${d.by ? ` by ${d.by}` : ""}.`
++        : `${d.title} is still waiting for another approver.`),
++    ...r.waiting.map((w) => `${w.title} still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.`),
++  ]
++}
+diff --git a/apps/desktop/src/lib/update.ts b/apps/desktop/src/lib/update.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e75392924b77791bebd52965216248bf80f5c327
+--- /dev/null
++++ b/apps/desktop/src/lib/update.ts
+@@ -0,0 +1,25 @@
++import { isNewer, type DesktopRelease } from "./api"
++import { safeLink } from "./links"
++
++/**
++ * What the desktop app tells the person about updates. Preparation only: it reads the published
++ * release file and points to the download page. It never downloads, installs or verifies a build;
++ * that waits for a signed updater, which needs signing keys and a release decision first.
++ */
++export type UpdatePlan =
++  | { kind: "unknown" }
++  | { kind: "current" }
++  | { kind: "available"; version: string; notesUrl: string | null }
++  | { kind: "required"; version: string; minimum: string; notesUrl: string | null }
++
++const VERSION = /^\d+(\.\d+){0,3}$/
++
++export function updatePlan(current: string | null, release: DesktopRelease | null, appBase: string): UpdatePlan {
++  if (!current || !release || !VERSION.test(release.version) || !VERSION.test(current)) return { kind: "unknown" }
++  const notesUrl = release.notes ? safeLink(appBase, release.notes)?.url ?? null : null
++  if (release.minimum && VERSION.test(release.minimum) && isNewer(release.minimum, current)) {
++    return { kind: "required", version: release.version, minimum: release.minimum, notesUrl }
++  }
++  if (isNewer(release.version, current)) return { kind: "available", version: release.version, notesUrl }
++  return { kind: "current" }
++}
+diff --git a/apps/desktop/src/store.tsx b/apps/desktop/src/store.tsx
+index 39fedc924336339b7d2edcd5b009b4fef34f83b3..c9ddaa9769097e37b5b4032851aa27cf6d59cd7c 100644
+--- a/apps/desktop/src/store.tsx
++++ b/apps/desktop/src/store.tsx
+@@ -3,7 +3,8 @@ import type { Approval } from "@web/components/approvals/decision-queue/model"
+ import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
+ import { toAssignment, type Assignment } from "./lib/model"
+ import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
+-import { approvalFailure, approvalReceipt, errorText } from "./lib/receipt"
++import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
++import { markUnconfirmed, reconcile, reconciledText, scopeKey } from "./lib/recovery"
+ import { clearSession, saveSession, type DesktopSession } from "./lib/session"
+ import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
+ 
+@@ -66,6 +67,8 @@ type Store = {
+   /** Last successful sync, or null while offline / never loaded. */
+   synced: { at: number | null; offline: boolean }
+   web: (path?: string) => void
++  /** Keep an approval or rejection Core didn't confirm, so the next load can say what Core recorded. */
++  decisionUnconfirmed: (a: Approval) => void
+   switchWorkspace: (orgId: string) => void
+   signOut: () => void
+ }
+@@ -80,12 +83,13 @@ export function useStore(): Store {
+ 
+ const message = errorText
+ 
+-async function nativeNotify(title: string, body: string) {
++async function nativeNotify(title: string, body: string, stillCurrent: () => boolean) {
+   try {
+     const n = await import("@tauri-apps/plugin-notification")
+     let granted = await n.isPermissionGranted()
+     if (!granted) granted = (await n.requestPermission()) === "granted"
+-    if (granted) n.sendNotification({ title, body })
++    // The permission prompt can outlast a workspace switch or sign-out: never post the old one's news.
++    if (granted && stillCurrent()) n.sendNotification({ title, body })
+   } catch {
+     /* browser preview */
+   }
+@@ -178,13 +182,20 @@ export function StoreProvider({
+   const [notices, setNotices] = useState<Notice[]>([])
+   const dismissNotice = useCallback((id: number) => setNotices((n) => n.filter((x) => x.id !== id)), [])
+   /** Native notification when Gravitre is in the background; an in-app card (with its buttons) when it is in front. */
+-  const notify = useCallback((n: Omit<Notice, "id" | "time">) => {
++  const meRef = useRef<Me | null>(null)
++  const notify = useCallback((n: Omit<Notice, "id" | "time">, stillCurrent: () => boolean) => {
++    if (!stillCurrent()) return
+     if (document.visibilityState === "visible" && document.hasFocus()) {
+       const id = Date.now() + Math.random()
+       const time = new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+       setNotices((prev) => [...prev.slice(-2), { ...n, id, time }])
+       window.setTimeout(() => setNotices((prev) => prev.filter((x) => x.id !== id)), 12_000)
+-    } else void nativeNotify(n.title, n.body)
++    } else {
++      // Outside the app, name the workspace when there is more than one, so news is never read as another's.
++      const orgs = meRef.current?.organizations ?? []
++      const here = orgs.length > 1 ? orgs.find((o) => o.id === sessionRef.current.orgId)?.name : null
++      void nativeNotify(here ? `${n.title} · ${here}` : n.title, n.body, stillCurrent)
++    }
+   }, [])
+   const [caps, setCaps] = useState<string[] | null>(null)
+   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && navigator.onLine === false)
+@@ -232,18 +243,20 @@ export function StoreProvider({
+   const loadApprovals = useCallback(async () => {
+     const generation = scopeGeneration.current
+     const activeScope = () => mounted.current && !signedOut.current && generation === scopeGeneration.current
++    let pending: Approval[] | null = null
+     try {
+       const rows = await api.approvals()
+       if (!activeScope()) return
++      pending = rows
+       setApprovals({ data: rows, at: Date.now(), error: null })
+       const ids = new Set(rows.map((a) => a.id))
+       const seen = seenApprovals.current
+       if (seen && prefsRef.current.notifyApprovals && !notificationsHeld(prefsRef.current)) {
+         const fresh = rows.filter((a) => !seen.has(a.id))
+         if (fresh.length === 1) {
+-          notify({ title: "Approval needed", body: `${fresh[0].title} · requested by ${fresh[0].requestedBy}`, open: { view: "appr", select: fresh[0].id }, approval: fresh[0] })
++          notify({ title: "Approval needed", body: `${fresh[0].title} · requested by ${fresh[0].requestedBy}`, open: { view: "appr", select: fresh[0].id }, approval: fresh[0] }, activeScope)
+         } else if (fresh.length > 1) {
+-          notify({ title: "Approvals needed", body: `${fresh.length} new requests are waiting on you`, open: { view: "appr" } })
++          notify({ title: "Approvals needed", body: `${fresh.length} new requests are waiting on you`, open: { view: "appr" } }, activeScope)
+         }
+       }
+       seenApprovals.current = ids
+@@ -251,11 +264,17 @@ export function StoreProvider({
+       if (activeScope() && !handleError(err)) setApprovals((f) => ({ ...f, error: message(err, "Couldn't load approvals") }))
+     }
+     if (!activeScope()) return
++    const recoveryKey = scopeKey(sessionRef.current.orgId, sessionRef.current.environment)
+     api
+       .approvalHistory()
+-      .then((rows) => { if (activeScope()) setHistory({ data: rows, at: Date.now(), error: null }) })
++      .then((rows) => {
++        if (!activeScope()) return
++        setHistory({ data: rows, at: Date.now(), error: null })
++        // Decisions this computer couldn't confirm are settled only by Core's own two lists.
++        if (pending) for (const line of reconciledText(reconcile(recoveryKey, pending, rows))) toast(line)
++      })
+       .catch((err) => activeScope() && !handleError(err) && setHistory((f) => ({ ...f, error: message(err, "Couldn't load past decisions") })))
+-  }, [api, handleError, notify])
++  }, [api, handleError, notify, toast])
+ 
+   const loadAssignments = useCallback(async () => {
+     const activeScope = scopeCheck()
+@@ -270,14 +289,14 @@ export function StoreProvider({
+           const before = seen.get(a.id)
+           if (!before || before === a.status) continue
+           if (a.status === "done" && p.notifyDone && !notificationsHeld(p)) {
+-            notify({ title: "Assignment finished", body: a.outcome && a.outcome !== "Finished." ? `${a.title} · ${a.outcome.slice(0, 120)}` : a.title, open: { view: "assign", select: a.id } })
++            notify({ title: "Assignment finished", body: a.outcome && a.outcome !== "Finished." ? `${a.title} · ${a.outcome.slice(0, 120)}` : a.title, open: { view: "assign", select: a.id } }, activeScope)
+           }
+           // Failures still show during quiet hours.
+           if (a.status === "failed" && p.notifyFailed) {
+-            notify({ title: `Run failed: ${a.title}`, body: a.outcome || "Open Gravitre to see why.", open: { view: "assign", select: a.id } })
++            notify({ title: `Run failed: ${a.title}`, body: a.outcome || "Open Gravitre to see why.", open: { view: "assign", select: a.id } }, activeScope)
+           }
+           if (a.status === "waiting" && p.notifyApprovals && !notificationsHeld(p)) {
+-            notify({ title: "Approval needed", body: `${a.title} · ${a.agent}`, open: { view: "assign", select: a.id } })
++            notify({ title: "Approval needed", body: `${a.title} · ${a.agent}`, open: { view: "assign", select: a.id } }, activeScope)
+           }
+         }
+       }
+@@ -330,7 +349,10 @@ export function StoreProvider({
+     setTotals(empty({ hoursSaved: null, completed: null }))
+     api
+       .me()
+-      .then(setMe)
++      .then((m) => {
++        meRef.current = m
++        setMe(m)
++      })
+       .catch((err) => !handleError(err) && toast(message(err, "Couldn't load your account"), "error"))
+     api
+       .agents()
+@@ -363,7 +385,15 @@ export function StoreProvider({
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [api, generation])
+ 
+-  const web = useCallback((path = "/") => void openWeb(sessionRef.current.appBase, path), [])
++  const web = useCallback((path = "/") => {
++    const { appBase, orgId, environment } = sessionRef.current
++    void openWeb(appBase, path, { orgId, environment }).then((opened) => {
++      if (!opened) toast("That link can't be opened safely, so Gravitre didn't open it.", "error")
++    })
++  }, [toast])
++
++  const recoveryKeyNow = useCallback(() => scopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
++  const decisionUnconfirmed = useCallback((a: Approval) => markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title }), [recoveryKeyNow])
+ 
+   useEffect(() => {
+     const on = () => {
+@@ -394,6 +424,11 @@ export function StoreProvider({
+       const cancelTimer = approvalWindow.schedule(a.id, async () => {
+         if (!activeScope()) return
+         hideToast()
++        if (typeof navigator !== "undefined" && navigator.onLine === false) {
++          // Not sent at all, so it is safe to say so; it stays in the queue.
++          toast(`You're offline, so the approval for ${a.title} wasn't sent. It's still waiting for you.`, "error")
++          return
++        }
+         try {
+           const result = await api.approve(a.id, activeScope)
+           if (!activeScope()) return
+@@ -402,6 +437,7 @@ export function StoreProvider({
+           toast(receipt.text, receipt.tone)
+         } catch (err) {
+           if (activeScope() && !(err instanceof SignedOutError)) {
++            if (approvalOutcomeUnknown(err)) markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title })
+             const receipt = approvalFailure(err)
+             toast(receipt.text, receipt.tone)
+           }
+@@ -421,7 +457,7 @@ export function StoreProvider({
+       }
+       setToasts((t) => [...t.slice(-2), { id, text: `Approval scheduled: ${a.title}`, tone: "ok", undo: { until: Date.now() + APPROVAL_UNDO_MS, cancel } }])
+     },
+-    [api, approvalWindow, loadApprovals, toast],
++    [api, approvalWindow, loadApprovals, recoveryKeyNow, toast],
+   )
+ 
+   // Keep the tray menu's live rows in step with the app.
+@@ -492,6 +528,7 @@ export function StoreProvider({
+     canApprove: caps == null || caps.includes("approve_writes"),
+     synced: { at: approvals.at, offline },
+     web,
++    decisionUnconfirmed,
+     switchWorkspace,
+     signOut,
+   }
+diff --git a/apps/desktop/src/views/Approvals.tsx b/apps/desktop/src/views/Approvals.tsx
+index 171e620b5f54b60769cafb53755a9814d4b49dca..dcc566202ed569120d5328f2bd3fd1c47667945d 100644
+--- a/apps/desktop/src/views/Approvals.tsx
++++ b/apps/desktop/src/views/Approvals.tsx
+@@ -5,7 +5,7 @@ import { useStore } from "../store"
+ import { AgentAvatar, Empty, ErrorLine, Logo } from "../ui"
+ import { age } from "../lib/model"
+ import { identityOf } from "../lib/identity"
+-import { approvalFailure } from "../lib/receipt"
++import { approvalFailure, approvalOutcomeUnknown } from "../lib/receipt"
+ 
+ type Priority = "all" | "high" | "medium" | "low"
+ 
+@@ -23,7 +23,7 @@ function oldestFirst(a: Approval, b: Approval) {
+ }
+ 
+ export function Approvals() {
+-  const { approvals, nav, api, toast, refresh, go, web, agents, approveWithUndo, canApprove } = useStore()
++  const { approvals, nav, api, toast, refresh, go, web, agents, approveWithUndo, canApprove, decisionUnconfirmed } = useStore()
+   const [priority, setPriority] = useState<Priority>("all")
+   const [selected, setSelected] = useState<string | null>(nav.select ?? null)
+   const [rejecting, setRejecting] = useState(false)
+@@ -74,6 +74,10 @@ export function Approvals() {
+   const reject = useCallback(
+     async (a: Approval) => {
+       if (busy) return
++      if (typeof navigator !== "undefined" && navigator.onLine === false) {
++        toast(`You're offline, so the rejection for ${a.title} wasn't sent. It's still waiting for you.`, "error")
++        return
++      }
+       setBusy(true)
+       try {
+         await api.reject(a.id, reason.trim())
+@@ -83,6 +87,7 @@ export function Approvals() {
+         move(1)
+         await refresh("approvals")
+       } catch (err) {
++        if (approvalOutcomeUnknown(err)) decisionUnconfirmed(a)
+         const receipt = approvalFailure(err, "That rejection didn't go through")
+         toast(receipt.text, receipt.tone)
+         await refresh("approvals")
+@@ -90,7 +95,7 @@ export function Approvals() {
+         setBusy(false)
+       }
+     },
+-    [api, busy, move, reason, refresh, toast],
++    [api, busy, decisionUnconfirmed, move, reason, refresh, toast],
+   )
+ 
+   // J and K move, A approves, R rejects, E expands the change table: like the web queue.
+diff --git a/apps/desktop/tests/approval-window.test.mjs b/apps/desktop/tests/approval-window.test.mjs
+index edb9384e95a04cd7cf74b1e59db6472fc814db7f..646d8cb86cf272551f7f56f5b2a36ae2c846ec72 100644
+--- a/apps/desktop/tests/approval-window.test.mjs
++++ b/apps/desktop/tests/approval-window.test.mjs
+@@ -8,6 +8,10 @@ const hook = registerHooks({
+     if (specifier.startsWith("@web/")) {
+       return nextResolve(new URL(`../../web/${specifier.slice(5)}.ts`, import.meta.url).href, context)
+     }
++    // Source files import their siblings without an extension, as the bundler allows.
++    if (/^\.\.?\//.test(specifier) && !/\.[cm]?[jt]sx?$/.test(specifier) && context.parentURL?.endsWith(".ts")) {
++      return nextResolve(`${specifier}.ts`, context)
++    }
+     return nextResolve(specifier, context)
+   },
+ })
+-- 
+2.43.0
+

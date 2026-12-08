@@ -1,0 +1,45 @@
+From 6d127ae04f3e95c644be829bf375ad3d2b6cc425 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 7 Dec 2026 23:52:21 +0000
+Subject: [PATCH 01/12] fix(web): restore the two failing Front checks on the
+ common source
+
+- 'Check activity' in sentence case (micro-label guard).
+- Approvals reject test accepts the workspace scope argument the candidate added.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/__tests__/gravitre/phase-3-product-ia.test.ts | 2 +-
+ apps/web/components/plays/play-run-control.tsx         | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/apps/web/__tests__/gravitre/phase-3-product-ia.test.ts b/apps/web/__tests__/gravitre/phase-3-product-ia.test.ts
+index 1183a679d553e5680ff2db9ecc8c1daf4b1ea679..acff6a34aecf190ae1ce393e32aa89958b1afc3b 100644
+--- a/apps/web/__tests__/gravitre/phase-3-product-ia.test.ts
++++ b/apps/web/__tests__/gravitre/phase-3-product-ia.test.ts
+@@ -221,7 +221,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
+     expect(src).toMatch(/Waiting on you/)
+     expect(src).toMatch(/Past SLA/)
+     expect(src).toMatch(/Reject with a reason/)
+-    expect(src).toMatch(/approvalsApi\.reject\(a\.id, \{ comment: reason \}\)/)
++    expect(src).toMatch(/approvalsApi\.reject\(a\.id, \{ comment: reason \}(, scope)?\)/)
+     expect(src).not.toMatch(/AI-approved/)
+     expect(src).not.toMatch(/hidden lg:block/)
+     expect(src).toMatch(/data-testid="approval-mobile-actions"/)
+diff --git a/apps/web/components/plays/play-run-control.tsx b/apps/web/components/plays/play-run-control.tsx
+index e94a3d5623b4707796caa7dd8f81a850d01486a1..c6447cd6ac6a78d225c6171546a4aee89562e99d 100644
+--- a/apps/web/components/plays/play-run-control.tsx
++++ b/apps/web/components/plays/play-run-control.tsx
+@@ -80,7 +80,7 @@ export function PlayRunControl({ playKey, installation, readiness, scope, setupB
+       </div>
+       {!canRun ? <p id="play-run-disabled-reason" className="mt-3 text-xs text-muted-foreground">{disabledReason}</p> : null}
+       {unconfirmed ? <p role="alert" className="mt-3 text-xs text-muted-foreground">
+-        The Play start could not be confirmed. <Link className="underline" href="/activity">Check Activity</Link> before trying again.
++        The Play start could not be confirmed. <Link className="underline" href="/activity">Check activity</Link> before trying again.
+       </p> : null}
+       {lastRun ? <div className="mt-3 space-y-2 border-t border-divide pt-3 text-xs text-muted-foreground" aria-live="polite">
+         <p>Play run {lastRun.id.slice(0, 8)} · {lastRun.status.replaceAll("_", " ")}</p>
+-- 
+2.43.0
+

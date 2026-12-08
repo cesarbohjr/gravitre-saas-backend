@@ -1,0 +1,1386 @@
+From 435365902988fd819d9c48b0a4e69ca8fd0578a9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 00:05:30 +0000
+Subject: [PATCH 03/12] feat(goals): Goal detail on Core's linked records for
+ Core-measured goals
+
+/goals/[id] renders the verified Goal page when the goal's category is
+Core's canonical "objective"; other goals keep the existing detail. The
+canonical id stays hidden: no /objectives route is linked.
+
+- Progress and the legacy detail read are keyed by user, workspace and
+  environment and pinned to that scope.
+- Ledger rows come only from linkedRecords; a finished run is never a
+  result; unavailable records say so instead of showing an empty list.
+- The confirmed total is measured, "At least" (partial) or Unknown;
+  an explicit 0 with available attribution renders 0.
+- Starting the plan follows CR-7 step states. One Idempotency-Key per
+  attempt, reused only when the outcome is unknown; a refused send or a
+  4xx starts a new attempt. No auto-retry. Viewer 403 is explained.
+- Screenshot harness gains a fictional goal-detail surface.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../goals/objective-goal-page.test.tsx        | 302 +++++++++++
+ .../gravitre/assignment-goal-details.test.tsx |   4 +
+ apps/web/app/(app)/goals/[id]/page.tsx        |  17 +-
+ apps/web/app/e2e/shots/goal-detail/page.tsx   |  13 +
+ apps/web/components/goals/goal-ledger.css     | 139 +++++
+ .../components/goals/objective-goal-page.tsx  | 481 ++++++++++++++++++
+ .../goals/objective-plan-actions.tsx          | 184 +++++++
+ apps/web/lib/e2e-shot-fixtures.ts             |  39 ++
+ apps/web/lib/goals/execution-steps.ts         |  81 +++
+ 9 files changed, 1259 insertions(+), 1 deletion(-)
+ create mode 100644 apps/web/__tests__/goals/objective-goal-page.test.tsx
+ create mode 100644 apps/web/app/e2e/shots/goal-detail/page.tsx
+ create mode 100644 apps/web/components/goals/goal-ledger.css
+ create mode 100644 apps/web/components/goals/objective-goal-page.tsx
+ create mode 100644 apps/web/components/goals/objective-plan-actions.tsx
+ create mode 100644 apps/web/lib/goals/execution-steps.ts
+
+diff --git a/apps/web/__tests__/goals/objective-goal-page.test.tsx b/apps/web/__tests__/goals/objective-goal-page.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a62441981aaff050491d9862b773ca38e30fe06
+--- /dev/null
++++ b/apps/web/__tests__/goals/objective-goal-page.test.tsx
+@@ -0,0 +1,302 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { SWRConfig } from "swr"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import type { ObjectiveExecution, ObjectiveLinkedRun, ObjectiveProgress } from "@/lib/api"
++
++const mocks = vi.hoisted(() => ({
++  identity: { userId: "u1", workspace: JSON.stringify(["org-a", "production"]), key: "" } as
++    | { userId: string; workspace: string; key: string }
++    | null,
++  progress: vi.fn(),
++  execute: vi.fn(),
++  replan: vi.fn(),
++  legacy: vi.fn(),
++}))
++
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: mocks.identity, loading: false, signedIn: true }),
++  useActiveWorkspaceScope: (identity: { workspace: string } | null) => {
++    if (!identity) return { isCurrent: () => false, scope: undefined }
++    const [orgId, environment] = JSON.parse(identity.workspace) as [string, string]
++    return { isCurrent: () => true, scope: { orgId, environment } }
++  },
++}))
++vi.mock("@/lib/api", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("@/lib/api")>()
++  return { ...actual, objectivesApi: { ...actual.objectivesApi, progress: mocks.progress, execute: mocks.execute, replan: mocks.replan } }
++})
++vi.mock("@/lib/fetcher", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("@/lib/fetcher")>()
++  return { ...actual, fetcher: mocks.legacy }
++})
++vi.mock("@/components/gravitre/app-shell", () => ({
++  AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
++}))
++vi.mock("@/components/gravitre/illustration", () => ({ Illustration: () => null }))
++vi.mock("@/components/gravitre/ai-workspace-provider", () => ({ usePublishGravitreAISelection: () => undefined }))
++vi.mock("@/components/intelligence/ask-gravitre-summon-button", () => ({ AskGravitreSummonButton: () => null }))
++vi.mock("next/navigation", () => ({ useParams: () => ({ id: "goal-1" }), usePathname: () => "/goals/goal-1", useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
++vi.mock("next/link", () => ({
++  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
++    <a href={href} {...rest}>
++      {children}
++    </a>
++  ),
++}))
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
++import GoalDetailPage from "@/app/(app)/goals/[id]/page"
++import { ApiRequestError } from "@/lib/api"
++
++function run(over: Partial<ObjectiveLinkedRun> & { runId: string }): ObjectiveLinkedRun {
++  return { playRunId: `p-${over.runId}`, status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: [], ...over }
++}
++
++function progress(over: Partial<ObjectiveProgress> = {}): ObjectiveProgress {
++  return {
++    objectiveId: "goal-1",
++    statement: "Recover overdue invoices",
++    status: "active",
++    metricKey: "invoices_collected",
++    target: 10,
++    period: "month",
++    current: 4,
++    currentStatus: "verified",
++    remaining: 6,
++    metrics: [
++      { metricKey: "invoices_collected", status: "verified", value: 4, unit: "count", currency: null, verifiedResultCount: 4, assistedResultCount: 0 } as never,
++    ],
++    attributedToObjective: { invoices_collected: 0 },
++    attributionStatus: "available",
++    actionsAwaitingVerification: 0,
++    plan: [{ playKey: "collect", name: "Collect overdue invoices", why: "", status: "ready", movesPrimary: true }],
++    planHistory: [{ revision: 1, reason: "legacy_promotion" }],
++    truthRule: "",
++    linkedRecords: { status: "available", runs: [], truncated: false },
++    ...over,
++  }
++}
++
++let root: Root
++let host: HTMLDivElement
++
++async function render(node: React.ReactNode) {
++  await act(async () => {
++    root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, refreshInterval: 0 }}>{node}</SWRConfig>)
++  })
++  await act(async () => {
++    await new Promise((r) => setTimeout(r, 0))
++  })
++}
++
++const text = () => host.textContent ?? ""
++const stat = (label: string) =>
++  Array.from(host.querySelectorAll(".gl-stats div")).find((d) => d.querySelector("dt")?.textContent?.startsWith(label))?.querySelector("dd")?.textContent
++
++beforeEach(() => {
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++  mocks.identity = { userId: "u1", workspace: JSON.stringify(["org-a", "production"]), key: "k-a" }
++  mocks.progress.mockReset()
++  mocks.execute.mockReset()
++  mocks.replan.mockReset()
++  mocks.legacy.mockReset()
++  Element.prototype.scrollIntoView = vi.fn()
++})
++afterEach(() => {
++  act(() => root.unmount())
++  host.remove()
++  document.body.innerHTML = ""
++})
++
++describe("verified attribution", () => {
++  it("shows a measured zero as zero", async () => {
++    mocks.progress.mockResolvedValue(progress())
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(stat("Confirmed")).toBe("0")
++  })
++
++  it("shows an unavailable total as unknown, never zero", async () => {
++    mocks.progress.mockResolvedValue(progress({ attributionStatus: "unavailable", attributedToObjective: { invoices_collected: 0 } }))
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(stat("Confirmed")).toBe("Unknown")
++  })
++
++  it("shows a partial total as a minimum", async () => {
++    mocks.progress.mockResolvedValue(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 3 } }))
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(stat("Confirmed")).toBe("At least 3")
++    expect(text()).toContain("the confirmed total is a minimum")
++  })
++
++  it("shows a missing metric as unknown", async () => {
++    mocks.progress.mockResolvedValue(progress({ attributedToObjective: {} }))
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(stat("Confirmed")).toBe("Unknown")
++  })
++})
++
++describe("ledger from linked records", () => {
++  it("lists Core's runs with honest labels and links", async () => {
++    mocks.progress.mockResolvedValue(
++      progress({
++        linkedRecords: {
++          status: "available",
++          truncated: true,
++          runs: [
++            run({ runId: "r-approve", status: "awaiting_approval", approvals: [{ approvalId: "ap-1", status: "pending" }] }),
++            run({ runId: "r-ok", verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rc1", verifiedAt: "2026-12-01T10:00:00Z", result: "success" }] }),
++            run({ runId: "r-done" }),
++            run({ runId: "r-fail", status: "failed", verifiedOutcomes: null }),
++          ],
++        },
++      }),
++    )
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    const entries = Array.from(host.querySelectorAll(".gl-entry"))
++    expect(entries.map((e) => e.getAttribute("data-kind"))).toEqual(["approval", "verified", "run_finished", "failed"])
++    expect(entries[0].querySelector("h3 a")?.getAttribute("href")).toBe("/approvals?id=ap-1")
++    expect(entries[1].querySelector("h3 a")?.getAttribute("href")).toBe("/runs/r-ok")
++    expect(entries[2].textContent).toContain("A finished run isn't a result")
++    expect(text()).toContain("Showing the newest 50 runs")
++    // The single next step points at the pending decision.
++    expect(host.querySelector(".gl-next a")?.getAttribute("href")).toBe("/approvals?id=ap-1")
++  })
++
++  it("says the runs can't be read instead of showing an empty ledger", async () => {
++    mocks.progress.mockResolvedValue(progress({ linkedRecords: { status: "unavailable", runs: [], truncated: false } }))
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(text()).toContain("Couldn’t read this goal’s runs right now")
++    expect(text()).not.toContain("No runs for this goal yet")
++  })
++
++  it("filters to problems", async () => {
++    mocks.progress.mockResolvedValue(
++      progress({ linkedRecords: { status: "available", truncated: false, runs: [run({ runId: "a" }), run({ runId: "b", status: "failed" })] } }),
++    )
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    const problems = Array.from(host.querySelectorAll(".gl-filter")).find((b) => b.textContent?.startsWith("Problems")) as HTMLButtonElement
++    await act(async () => problems.click())
++    expect(problems.getAttribute("aria-pressed")).toBe("true")
++    expect(host.querySelectorAll(".gl-entry")).toHaveLength(1)
++  })
++})
++
++describe("workspace isolation", () => {
++  it("reads with the active workspace and refetches on a switch", async () => {
++    mocks.progress.mockImplementation(async (_id: string, scope: { orgId: string }) =>
++      progress({ statement: scope.orgId === "org-a" ? "Goal in A" : "Goal in B" }),
++    )
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(mocks.progress).toHaveBeenLastCalledWith("goal-1", { orgId: "org-a", environment: "production" })
++    expect(host.querySelector("h1")?.textContent).toBe("Goal in A")
++
++    mocks.identity = { userId: "u1", workspace: JSON.stringify(["org-b", "staging"]), key: "k-b" }
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(mocks.progress).toHaveBeenLastCalledWith("goal-1", { orgId: "org-b", environment: "staging" })
++    expect(host.querySelector("h1")?.textContent).toBe("Goal in B")
++  })
++
++  it("reads nothing while signed out", async () => {
++    mocks.identity = null
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(mocks.progress).not.toHaveBeenCalled()
++  })
++})
++
++async function startSteps() {
++  const trigger = Array.from(host.querySelectorAll("button")).find((b) => /start/i.test(b.textContent ?? "") && b.closest("#plan-actions")) as HTMLButtonElement
++  await act(async () => trigger.click())
++  const confirm = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Start steps") as HTMLButtonElement
++  await act(async () => {
++    confirm.click()
++    await new Promise((r) => setTimeout(r, 0))
++  })
++}
++
++describe("starting the plan (CR-7)", () => {
++  it("shows Core's per-step answer, including a plan-level refusal", async () => {
++    mocks.progress.mockResolvedValue(progress())
++    const answer: ObjectiveExecution = {
++      objectiveId: "goal-1",
++      started: [],
++      steps: [{ state: "clarification_required", reason: { code: "binding_awaits_approval_integration", message: "Inputs aren't attached yet." } }],
++    }
++    mocks.execute.mockResolvedValue(answer)
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    await startSteps()
++    const result = host.querySelector("[data-testid=objective-execution]")
++    expect(result?.textContent).toContain("No step started")
++    expect(result?.textContent).toContain("This plan")
++    expect(result?.textContent).toContain("the confirmed inputs can't run yet")
++  })
++
++  it("reports an earlier attempt's runs without claiming a new start", async () => {
++    mocks.progress.mockResolvedValue(progress())
++    mocks.execute.mockResolvedValue({
++      objectiveId: "goal-1",
++      started: [],
++      steps: [
++        { playKey: "collect", name: "Collect overdue invoices", state: "existing_execution", playRunId: "pr1", runStatus: "running" },
++        { playKey: "remind", name: "Send reminders", state: "not_replayed" },
++      ],
++    })
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    await startSteps()
++    expect(text()).toContain("Your earlier attempt already started this plan")
++    expect(text()).not.toMatch(/\d runs? started/)
++  })
++
++  it("reuses the attempt key only when the outcome is unknown", async () => {
++    mocks.progress.mockResolvedValue(progress())
++    mocks.execute.mockRejectedValueOnce(new TypeError("Failed to fetch"))
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    await startSteps()
++    expect(text()).toContain("couldn't confirm whether the steps started")
++    const firstKey = mocks.execute.mock.calls[0][2]
++
++    mocks.execute.mockRejectedValueOnce(new ApiRequestError("Viewer cannot execute objectives", 403, {}))
++    await startSteps()
++    expect(mocks.execute.mock.calls[1][2]).toBe(firstKey)
++    expect(text()).toContain("Your role can't start this plan")
++
++    mocks.execute.mockResolvedValueOnce({ objectiveId: "goal-1", started: ["collect"], steps: [{ playKey: "collect", name: "Collect", state: "started", runStatus: "running" }] })
++    await startSteps()
++    expect(mocks.execute.mock.calls[2][2]).not.toBe(firstKey)
++    expect(text()).toContain("1 run started")
++    expect(mocks.execute).toHaveBeenCalledTimes(3)
++    for (const call of mocks.execute.mock.calls) expect(call[1]).toEqual({ orgId: "org-a", environment: "production" })
++  })
++
++  it("treats a refused send (workspace changed) as nothing started", async () => {
++    mocks.progress.mockResolvedValue(progress())
++    mocks.execute.mockRejectedValueOnce(new Error("Your workspace or environment changed. Review the request again."))
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    await startSteps()
++    expect(text()).toContain("Your workspace or environment changed")
++    expect(text()).not.toContain("couldn't confirm")
++  })
++})
++
++describe("Goal route", () => {
++  it("renders the verified Goal page for a canonical goal, with no objective URL", async () => {
++    mocks.legacy.mockResolvedValue({ goal: { id: "goal-1", objective: "Recover overdue invoices", category: "objective" } })
++    mocks.progress.mockResolvedValue(progress())
++    await render(<GoalDetailPage />)
++    expect(mocks.legacy.mock.calls[0][1]).toEqual({ workspaceScope: { orgId: "org-a", environment: "production" } })
++    expect(host.querySelector("#ledger")).not.toBeNull()
++    expect(host.innerHTML).not.toContain("/objectives/")
++  })
++
++  it("keeps the legacy detail for other goals", async () => {
++    mocks.legacy.mockResolvedValue({ goal: { id: "goal-1", objective: "Write a better onboarding guide", category: "operations" } })
++    await render(<GoalDetailPage />)
++    expect(host.querySelector("#ledger")).toBeNull()
++    expect(mocks.progress).not.toHaveBeenCalled()
++    expect(text()).toContain("Plan milestones")
++  })
++})
+diff --git a/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx b/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
+index 5b5f6d2bc4240ecb6493f5ac189c028c054d7fbc..ec9be41c219484b1357fe7b99d58931f48b96969 100644
+--- a/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
++++ b/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
+@@ -24,6 +24,10 @@ vi.mock("@/components/gravitre/nodus-product", () => ({
+ }))
+ vi.mock("@/lib/demo-assignments", () => ({ fetchAssignmentJob: vi.fn(), approveAssignment: state.approve, rejectAssignment: vi.fn(), pushAssignmentDeliverable: state.push, updateAssignmentDeliverable: vi.fn() }))
+ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: { userId: "u", workspace: '["org","production"]', key: "k" }, loading: false, signedIn: true }),
++  useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org", environment: "production" } }),
++}))
+ ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+ let root: Root
+ let container: HTMLDivElement
+diff --git a/apps/web/app/(app)/goals/[id]/page.tsx b/apps/web/app/(app)/goals/[id]/page.tsx
+index 5e1ac1f4bcb926b6cbb7309c2b4efd2d7638fb7d..542a9483722f6ea0a37f9a0eeea82ff862b30e67 100644
+--- a/apps/web/app/(app)/goals/[id]/page.tsx
++++ b/apps/web/app/(app)/goals/[id]/page.tsx
+@@ -15,7 +15,12 @@ import { Badge } from "@/components/ui/badge"
+ import { ArrowLeft, Target } from "lucide-react"
+ import { GoalProgressSummary, MilestoneTrack } from "@/components/goals/goal-progress"
+ import { GoalLinkedProgress } from "@/components/goals/goal-linked-progress"
++import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
+ import { fetcher } from "@/lib/fetcher"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
++
++/** Core `GOAL_CATEGORY`: a goal with a canonical, source-verified measure. */
++const CANONICAL_CATEGORY = "objective"
+ 
+ interface GoalProgressPayload {
+   goal: { id: string; objective: string; status?: string; category?: string | null; department?: string | null }
+@@ -25,12 +30,22 @@ interface GoalProgressPayload {
+ 
+ export default function GoalDetailPage() {
+   const { id: goalId } = useParams<{ id: string }>()
+-  const { data, error, isLoading, mutate } = useSWR<GoalProgressPayload>(goalId ? `/api/goals/${goalId}/progress` : null, fetcher)
++  // Keyed by user, workspace and environment: switching never shows one workspace's goal in another.
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const { data, error, isLoading, mutate } = useSWR<GoalProgressPayload>(
++    goalId && identity && scope ? ([`/api/goals/${goalId}/progress`, identity.userId, identity.workspace] as const) : null,
++    ([url]: readonly [string, string, string]) => fetcher<GoalProgressPayload>(url, { workspaceScope: scope }),
++    { keepPreviousData: false },
++  )
+   usePublishGravitreAISelection(data?.goal ? { kind: "goal", id: data.goal.id, label: data.goal.objective } : null)
+   const reported = data?.completionPercentage
+   const progress = typeof reported === "number" && Number.isFinite(reported) ? Math.min(100, Math.max(0, reported)) : null
+   const milestones = data?.milestoneStatus
+ 
++  // A canonical goal is measured by Core: show the verified ledger on the same Goal route.
++  if (goalId && data?.goal?.category === CANONICAL_CATEGORY) return <ObjectiveGoalPage goalId={goalId} />
++
+   return (
+     <AppShell title={data?.goal?.objective ?? "Goal"}>
+       <div className="mx-auto max-w-4xl space-y-6 pb-[calc(80px+env(safe-area-inset-bottom))]" data-composition="operate">
+diff --git a/apps/web/app/e2e/shots/goal-detail/page.tsx b/apps/web/app/e2e/shots/goal-detail/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8d1e40d886216d619ee034cfe1ad7bf8e0d021f
+--- /dev/null
++++ b/apps/web/app/e2e/shots/goal-detail/page.tsx
+@@ -0,0 +1,13 @@
++"use client"
++
++import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
++import { ShotAuthProvider } from "../shot-auth"
++
++/** A Core-measured Goal on the Goal detail surface (fixture: goal_overdue). */
++export default function Page() {
++  return (
++    <ShotAuthProvider>
++      <ObjectiveGoalPage goalId="goal_overdue" />
++    </ShotAuthProvider>
++  )
++}
+diff --git a/apps/web/components/goals/goal-ledger.css b/apps/web/components/goals/goal-ledger.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..166bad481fc8e031a06aa8b045e6164aa24f2600
+--- /dev/null
++++ b/apps/web/components/goals/goal-ledger.css
+@@ -0,0 +1,139 @@
++/* Goal detail, Gen 2 "Outcome Ledger". Scoped under .gv-ws (workspace.css tokens, light and dark). */
++
++.gv-ws .gl { padding-bottom: 40px; }
++@media (max-width: 767px) {
++  /* Room for the bottom nav and the Ask Gravitre button, so neither covers the last content. */
++  .gv-ws .gl { padding-bottom: calc(56px + env(safe-area-inset-bottom) + 88px); }
++}
++
++.gv-ws .gl-crumb { display: flex; gap: 6px; align-items: center; font-size: 14px; color: var(--gv-muted); }
++.gv-ws .gl-crumb a { color: var(--gv-muted); text-decoration: none; }
++.gv-ws .gl-crumb a:hover { color: var(--gv-brand-text); text-decoration: underline; }
++.gv-ws .gl-title { margin: 6px 0 0; font-size: clamp(24px, 3.2vw, 32px); line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; color: var(--gv-text); overflow-wrap: anywhere; }
++.gv-ws .gl-status { margin: 8px 0 0; font-size: 14px; color: var(--gv-text-2); }
++
++.gv-ws .gl-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 20px; align-items: start; }
++@media (min-width: 1024px) {
++  .gv-ws .gl-grid { grid-template-columns: minmax(0, 1fr) 336px; }
++}
++.gv-ws .gl-main { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
++.gv-ws .gl-rail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
++@media (min-width: 1024px) {
++  .gv-ws .gl-rail { position: sticky; top: 16px; }
++}
++
++/* Hero: the verified number, the target and the gap. */
++.gv-ws .gl-hero { padding: 24px; }
++.gv-ws .gl-hero-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px; }
++.gv-ws .gl-num { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
++.gv-ws .gl-num strong { font-size: clamp(44px, 6vw, 64px); line-height: 1; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: var(--gv-text); }
++.gv-ws .gl-num span { font-size: 18px; color: var(--gv-text-2); }
++.gv-ws .gl-measure { margin: 8px 0 0; font-size: 14px; color: var(--gv-muted); }
++.gv-ws .gl-stats { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); gap: 4px 28px; margin: 0; }
++.gv-ws .gl-stats div { min-width: 0; }
++.gv-ws .gl-stats dt { font-size: 13px; color: var(--gv-muted); }
++.gv-ws .gl-stats dd { margin: 4px 0 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gv-text); }
++@media (max-width: 599px) {
++  /* Stacked label/value rows: no squeezed columns. */
++  .gv-ws .gl-stats { grid-template-columns: minmax(0, 1fr); gap: 0; width: 100%; border-top: 1px solid var(--gv-border); }
++  .gv-ws .gl-stats div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--gv-border); }
++  .gv-ws .gl-stats dt { font-size: 14px; }
++  .gv-ws .gl-stats dd { margin: 0; font-size: 18px; }
++}
++.gv-ws .gl-bar { position: relative; height: 12px; margin-top: 20px; border-radius: 999px; background: var(--gv-subtle); overflow: hidden; }
++.gv-ws .gl-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--gv-brand); }
++.gv-ws .gl-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--gv-text-2); }
++.gv-ws .gl-legend li { display: inline-flex; align-items: center; gap: 6px; }
++.gv-ws .gl-sw { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; background: var(--gv-brand); }
++.gv-ws .gl-sw[data-kind="awaiting"] { background: repeating-linear-gradient(135deg, var(--gv-amber) 0 2px, transparent 2px 4px); border: 1px solid var(--gv-amber); }
++.gv-ws .gl-hint { margin: 12px 0 0; font-size: 13px; color: var(--gv-muted); }
++
++/* Section heads */
++.gv-ws .gl-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 10px; }
++.gv-ws .gl-sec-head h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--gv-text); }
++.gv-ws .gl-sec-head p { margin: 0; font-size: 13px; color: var(--gv-muted); }
++
++/* Ledger filters */
++.gv-ws .gl-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
++.gv-ws .gl-filter { border: 1px solid var(--gv-border); background: var(--gv-card); color: var(--gv-text-2); font: inherit; font-size: 13px; font-weight: 500; min-height: 36px; padding: 0 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
++.gv-ws .gl-filter[aria-pressed="true"] { background: var(--gv-text); border-color: var(--gv-text); color: var(--gv-canvas); }
++.gv-ws .gl-filter .n { font-variant-numeric: tabular-nums; opacity: 0.85; }
++.gv-ws .gl-filter:focus-visible, .gv-ws .gl-more:focus-visible { outline: 3px solid var(--gv-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--gv-brand); }
++
++/* Ledger list */
++.gv-ws .gl-list { list-style: none; margin: 0; padding: 0; }
++.gv-ws .gl-entry { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; gap: 4px 16px; align-items: start; padding: 14px 18px; border-top: 1px solid var(--gv-border); }
++.gv-ws .gl-entry:first-child { border-top: 0; }
++.gv-ws .gl-entry time, .gv-ws .gl-when { font-size: 13px; color: var(--gv-muted); font-variant-numeric: tabular-nums; padding-top: 2px; }
++.gv-ws .gl-entry h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--gv-text); }
++.gv-ws .gl-entry h3 a { color: inherit; text-decoration: none; }
++.gv-ws .gl-entry h3 a:hover { color: var(--gv-brand-text); text-decoration: underline; }
++.gv-ws .gl-entry p { margin: 2px 0 0; font-size: 13px; color: var(--gv-text-2); }
++.gv-ws .gl-entry p a { color: var(--gv-brand-text); text-decoration: underline; text-underline-offset: 3px; }
++.gv-ws .gl-entry[data-kind="verified"] { background: linear-gradient(90deg, var(--gv-brand-surface), transparent 40%); }
++.gv-ws .gl-entry[data-kind="approval"], .gv-ws .gl-entry[data-kind="failed"] { box-shadow: inset 3px 0 0 var(--gv-text); }
++.gv-ws .gl-entry[data-kind="failed"] { box-shadow: inset 3px 0 0 var(--gv-red); }
++@media (max-width: 599px) {
++  .gv-ws .gl-entry { grid-template-columns: minmax(0, 1fr) auto; padding: 14px 14px; }
++  .gv-ws .gl-entry time, .gv-ws .gl-entry .gl-when { grid-column: 2; grid-row: 1; text-align: right; }
++  .gv-ws .gl-entry .gl-body { grid-column: 1; grid-row: 1; }
++  .gv-ws .gl-entry .gl-badge { grid-column: 1 / -1; justify-self: start; }
++}
++
++.gv-ws .gl-badge { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; background: var(--gv-subtle); color: var(--gv-text-2); border: 1px solid transparent; }
++.gv-ws .gl-badge[data-kind="verified"] { background: var(--gv-mint); color: var(--gv-brand-text); }
++.gv-ws .gl-badge[data-kind="no_change"] { background: var(--gv-card); border-color: var(--gv-border-strong); color: var(--gv-text-2); }
++.gv-ws .gl-badge[data-kind="awaiting"], .gv-ws .gl-badge[data-kind="in_progress"] { background: var(--gv-amber-bg); color: var(--gv-amber-text); }
++.gv-ws .gl-badge[data-kind="approval"] { background: var(--gv-dark); color: var(--gv-on-dark); }
++.dark .gv-ws .gl-badge[data-kind="approval"] { background: var(--gv-text); color: var(--gv-canvas); }
++.gv-ws .gl-badge[data-kind="failed"], .gv-ws .gl-badge[data-kind="inconclusive"] { background: var(--gv-red-bg); color: var(--gv-red-text); }
++
++.gv-ws .gl-empty { padding: 20px 18px; font-size: 14px; color: var(--gv-text-2); }
++.gv-ws .gl-empty strong { display: block; color: var(--gv-text); margin-bottom: 4px; }
++.gv-ws .gl-note { margin: 10px 2px 0; font-size: 13px; color: var(--gv-muted); }
++.gv-ws .gl-note a, .gv-ws .gl-why p a { color: var(--gv-brand-text); text-decoration: underline; text-underline-offset: 3px; }
++.gv-ws .gl-more { margin: 10px 2px 0; border: 0; background: none; padding: 6px 0; font: inherit; font-size: 14px; font-weight: 600; color: var(--gv-brand-text); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
++
++/* Plan */
++.gv-ws .gl-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 14px 18px; border-top: 1px solid var(--gv-border); }
++.gv-ws .gl-step:first-child { border-top: 0; }
++.gv-ws .gl-step h3 { margin: 0; font-size: 15px; font-weight: 600; }
++.gv-ws .gl-step h3 a { color: var(--gv-text); text-decoration: none; }
++.gv-ws .gl-step h3 a:hover { color: var(--gv-brand-text); text-decoration: underline; }
++.gv-ws .gl-step p { margin: 2px 0 0; font-size: 13px; color: var(--gv-text-2); }
++.gv-ws .gl-step .gl-step-n { font-size: 13px; color: var(--gv-muted); font-variant-numeric: tabular-nums; text-align: right; }
++.gv-ws .gl-revisions { margin-top: 10px; font-size: 13px; color: var(--gv-muted); }
++.gv-ws .gl-revisions summary { cursor: pointer; }
++.gv-ws .gl-revisions ol { margin: 8px 0 0; padding-left: 18px; }
++
++/* Rail: next step and how it's counted */
++.gv-ws .gl-next { padding: 20px; background: var(--gv-dark); color: var(--gv-on-dark); border-color: var(--gv-dark); }
++.dark .gv-ws .gl-next { background: var(--gv-card); border-color: var(--gv-border-strong); color: var(--gv-text); }
++.gv-ws .gl-next .gl-kicker { margin: 0; font-size: 13px; color: #c9cac4; }
++.dark .gv-ws .gl-next .gl-kicker { color: var(--gv-muted); }
++.gv-ws .gl-next h2 { margin: 6px 0 0; font-size: 19px; line-height: 1.25; font-weight: 600; }
++.gv-ws .gl-next p.gl-next-detail { margin: 8px 0 0; font-size: 14px; color: #d8d9d3; }
++.dark .gv-ws .gl-next p.gl-next-detail { color: var(--gv-text-2); }
++.gv-ws .gl-next .gv-btn { margin-top: 16px; width: 100%; background: var(--gv-accent); color: #0b1f15; }
++.gv-ws .gl-next .gv-btn:hover { background: #3fd99a; color: #0b1f15; }
++.gv-ws .gl-why { padding: 18px 20px; }
++.gv-ws .gl-why h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--gv-text); }
++.gv-ws .gl-why p { margin: 8px 0 0; font-size: 14px; color: var(--gv-text-2); }
++.gv-ws .gl-why a { color: var(--gv-brand-text); font-weight: 600; }
++
++/* One placement of the next step per breakpoint: rail on wide screens, in flow on narrow ones. */
++.gv-ws .gl-next[data-placement="inline"] { display: none; }
++@media (max-width: 1023px) {
++  .gv-ws .gl-next[data-placement="rail"] { display: none; }
++  .gv-ws .gl-next[data-placement="inline"] { display: block; }
++}
++
++/* Mobile in-page nav, so the ledger, plan and evidence are one tap away without hiding any of them. */
++.gv-ws .gl-jump { display: none; }
++@media (max-width: 1023px) {
++  .gv-ws .gl-jump { display: flex; gap: 4px; padding: 4px; margin: 0; list-style: none; border-radius: 12px; background: var(--gv-subtle); }
++  .gv-ws .gl-jump li { flex: 1 1 0; }
++  .gv-ws .gl-jump a { display: flex; align-items: center; justify-content: center; min-height: 40px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--gv-text-2); text-decoration: none; }
++  .gv-ws .gl-jump a:hover, .gv-ws .gl-jump a:focus-visible { background: var(--gv-card); color: var(--gv-text); }
++}
++.gv-ws .gl-main section[id], .gv-ws .gl-rail[id] { scroll-margin-top: 16px; }
+diff --git a/apps/web/components/goals/objective-goal-page.tsx b/apps/web/components/goals/objective-goal-page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..797374772dec39f72414286ee0d65b3142fa7b70
+--- /dev/null
++++ b/apps/web/components/goals/objective-goal-page.tsx
+@@ -0,0 +1,481 @@
++"use client"
++
++import Link from "next/link"
++import { useId, useMemo, useState } from "react"
++import useSWR from "swr"
++import { Skeleton } from "@/components/ui/skeleton"
++import { AppShell } from "@/components/gravitre/app-shell"
++import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
++import { Illustration } from "@/components/gravitre/illustration"
++import { WsPage } from "@/components/workspace/ws-page"
++import { ObjectivePlanActions } from "@/components/goals/objective-plan-actions"
++import { objectivesApi, type ObjectiveProgress } from "@/lib/api"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
++import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
++import {
++  attributedValue,
++  buildLedger,
++  countBy,
++  currentShare,
++  filterLedger,
++  LEDGER_FILTERS,
++  ledgerNotes,
++  nextAction,
++  whenLabel,
++  type AttributedValue,
++  type LedgerFilter,
++  type LedgerRun,
++  type NextAction,
++  type RunKind,
++} from "@/lib/goals/outcome-ledger"
++import "@/components/goals/goal-ledger.css"
++
++/** Core measures over a rolling window (PERIOD_RANGE), not a calendar period. */
++const PERIOD_WINDOW: Record<string, string> = { week: "last 7 days", month: "last 30 days", quarter: "last 90 days", year: "last 365 days" }
++
++/** Core plan step status (`objective_capability_composer`): ready, degraded, blocked. */
++const STEP_READINESS: Record<string, string> = {
++  ready: "Connections ready",
++  degraded: "Can run with limits",
++  blocked: "Blocked until set up",
++}
++
++/** Core `_save_plan` reasons. Anything else reads "not recorded", never guessed. */
++const REVISION_REASON: Record<string, string> = {
++  initial: "First plan",
++  scheduled: "Scheduled review",
++  provider_unavailable: "A connected provider became unavailable",
++  legacy_promotion: "Made measurable from an earlier goal",
++}
++
++/** Core `goals_status_check`. "completed" is a status someone set, not proof the target was met. */
++const OBJECTIVE_STATUS: Record<string, string> = {
++  draft: "Status: Draft. No steps start until you start them.",
++  paused: "Status: Paused",
++  completed: "Status: Marked complete. The verified numbers below show what was actually reached.",
++  cancelled: "Status: Cancelled",
++}
++
++function objectiveStatusNote(status: string | null | undefined): string | null {
++  if (!status || status === "active") return null
++  return OBJECTIVE_STATUS[status] ?? `Status: ${status.replace(/_/g, " ")}`
++}
++
++function remainingHint(data: ObjectiveProgress): string {
++  if (typeof data.remaining !== "number") return "Remaining is unknown until both the target and the verified value are known."
++  if (data.remaining === 0) return "The verified value has reached the target."
++  return "Remaining is the gap between the verified value and the target."
++}
++
++function confirmedText(value: AttributedValue, unit?: string | null, currency?: string | null): string {
++  if (value.state === "unknown") return "Unknown"
++  const text = formatBusinessValue(value.value, unit, currency)
++  return value.state === "partial" ? `At least ${text}` : text
++}
++
++const BADGE: Record<RunKind, string> = {
++  approval: "Needs you",
++  declined: "Declined",
++  awaiting: "Awaiting confirmation",
++  verified: "Verified",
++  run_finished: "Not a result",
++  failed: "Failed",
++  in_progress: "Running",
++  cancelled: "Cancelled",
++}
++
++function runTitle(run: LedgerRun): string {
++  switch (run.kind) {
++    case "verified": {
++      const moved = run.effects.filter((e) => e.result === "success").length
++      if (moved === 0) return "Checked in the source system: no change"
++      return moved === 1 ? "1 verified result" : `${moved} verified results`
++    }
++    case "approval":
++      return run.pendingApprovalIds.length > 1 ? `${run.pendingApprovalIds.length} decisions are waiting on you` : "A decision is waiting on you"
++    case "awaiting":
++      return "Done, waiting for the source system to confirm"
++    case "run_finished":
++      return "Run finished with no confirmed result"
++    case "failed":
++      return "Run failed"
++    case "cancelled":
++      return "Run cancelled"
++    case "declined":
++      return "A decision was declined"
++    default:
++      return "Run in progress"
++  }
++}
++
++function runDetail(run: LedgerRun): string {
++  if (run.kind === "verified") {
++    const noChange = run.effects.filter((e) => e.result === "failure").length
++    return noChange > 0 ? `${noChange} checked with no change. Only confirmed results count.` : "Confirmed in the source system."
++  }
++  if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
++  if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
++  if (run.proofUnknown) return "No proof could be read for this run yet."
++  if (run.kind === "approval") return "Nothing changes until you approve."
++  return "Not counted until the source system confirms a change."
++}
++
++/** Newest verification time on a run, the only time Core gives for a linked run. */
++function runTime(run: LedgerRun): string | null {
++  return run.effects[0]?.verifiedAt ?? null
++}
++
++function NextStepBody({ action, onStart }: { action: NextAction; onStart: () => void }) {
++  if ("href" in action) {
++    return (
++      <Link href={action.href} className="gv-btn">
++        {action.cta}
++      </Link>
++    )
++  }
++  if (action.kind === "start" && action.title === "Start the plan") {
++    return (
++      <button type="button" className="gv-btn" onClick={onStart}>
++        Go to the plan
++      </button>
++    )
++  }
++  return null
++}
++
++/** One next step: in the rail on wide screens, right after the number on narrow ones. */
++function NextStepCard({ action, onStart, placement }: { action: NextAction; onStart: () => void; placement: "rail" | "inline" }) {
++  const id = useId()
++  return (
++    <section className="gv-card gl-next" data-placement={placement} aria-labelledby={id}>
++      <p className="gl-kicker">Next step</p>
++      <h2 id={id}>{action.title}</h2>
++      <p className="gl-next-detail">{action.detail}</p>
++      <NextStepBody action={action} onStart={onStart} />
++    </section>
++  )
++}
++
++const LEDGER_PAGE = 8
++
++function LedgerSection({ runs, available, notes }: { runs: LedgerRun[]; available: boolean; notes: string[] }) {
++  const [filter, setFilter] = useState<LedgerFilter>("all")
++  const [all, setAll] = useState(false)
++  const headingId = useId()
++  const counts = countBy(runs)
++  const shown = filterLedger(runs, filter)
++  const visible = all ? shown : shown.slice(0, LEDGER_PAGE)
++  return (
++    <section id="ledger" aria-labelledby={headingId}>
++      <div className="gl-sec-head">
++        <h2 id={headingId}>Ledger</h2>
++        <p>Runs Core linked to this goal in this workspace. Only verified results count toward it.</p>
++      </div>
++      {runs.length > 0 ? (
++        <div className="gl-filters" role="group" aria-label="Show ledger entries">
++          {(Object.keys(LEDGER_FILTERS) as LedgerFilter[]).map((f) => (
++            <button
++              key={f}
++              type="button"
++              className="gl-filter"
++              aria-pressed={filter === f}
++              onClick={() => {
++                setFilter(f)
++                setAll(false)
++              }}
++            >
++              {LEDGER_FILTERS[f]} <span className="n">{counts[f]}</span>
++            </button>
++          ))}
++        </div>
++      ) : null}
++      <div className="gv-card">
++        {!available ? (
++          <div className="gl-empty">
++            <strong>Couldn&rsquo;t read this goal&rsquo;s runs right now.</strong>
++            The numbers above come from Core. Try again in a moment.
++          </div>
++        ) : runs.length === 0 ? (
++          <div className="gl-empty">
++            <strong>No runs for this goal yet.</strong>
++            Runs appear here once a Play acts for this goal. Results count only after the source system confirms them.
++          </div>
++        ) : shown.length === 0 ? (
++          <div className="gl-empty">No {LEDGER_FILTERS[filter].toLowerCase()} entries.</div>
++        ) : (
++          <ol className="gl-list" aria-label={`${LEDGER_FILTERS[filter]} ledger entries`}>
++            {visible.map((run) => {
++              const at = runTime(run)
++              const href = run.kind === "approval" && run.pendingApprovalIds.length === 1 ? `/approvals?id=${encodeURIComponent(run.pendingApprovalIds[0])}` : run.href
++              return (
++                <li key={run.runId} className="gl-entry" data-kind={run.kind}>
++                  {at ? <time dateTime={at}>{whenLabel(at)}</time> : <span className="gl-when" aria-hidden="true" />}
++                  <div className="gl-body">
++                    <h3>
++                      <Link href={href}>{runTitle(run)}</Link>
++                    </h3>
++                    <p>{runDetail(run)}</p>
++                    {run.kind === "approval" ? (
++                      <p>
++                        <Link href={run.href}>Open the run</Link>
++                      </p>
++                    ) : null}
++                  </div>
++                  <span className="gl-badge" data-kind={run.kind}>
++                    {BADGE[run.kind]}
++                  </span>
++                </li>
++              )
++            })}
++          </ol>
++        )}
++      </div>
++      {shown.length > LEDGER_PAGE ? (
++        <button type="button" className="gl-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
++          {all ? "Show fewer" : `Show ${shown.length - LEDGER_PAGE} more`}
++        </button>
++      ) : null}
++      {available
++        ? notes.map((note) => (
++            <p key={note} className="gl-note" role="note">
++              {note}
++            </p>
++          ))
++        : null}
++    </section>
++  )
++}
++
++/**
++ * A Goal backed by Core's canonical objective. Customers reach it as a Goal (`/goals/[id]`); the
++ * objective stays Core's record. Every read and write is pinned to the signed-in user's active
++ * workspace and environment, so switching never shows one workspace's goal in another.
++ */
++export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const { data, error, mutate } = useSWR(
++    identity && scope ? (["objective-progress", identity.userId, identity.workspace, goalId] as const) : null,
++    () => objectivesApi.progress(goalId, scope),
++    { refreshInterval: 60_000, keepPreviousData: false },
++  )
++  const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
++  const display = describeBusinessValue(primary, { loading: !data && !error, failed: Boolean(error) })
++  const runs = useMemo(() => buildLedger(data?.linkedRecords), [data?.linkedRecords])
++  const available = data?.linkedRecords?.status === "available"
++  const notes = data ? ledgerNotes(data, runs) : []
++  const action = data ? nextAction({ progress: data, runs }) : null
++  const share = data ? currentShare(data) : null
++  const confirmed = data ? attributedValue(data, data.metricKey) : null
++  const goToPlan = () => document.getElementById("plan-actions")?.scrollIntoView({ behavior: "smooth", block: "center" })
++  const unit = primary?.unit
++  const currency = primary?.currency
++  const windowLabel = data ? (PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
++  const statusNote = data ? objectiveStatusNote(data.status) : null
++
++  return (
++    <AppShell title={data?.statement ?? "Goal"}>
++      <WsPage>
++        <div className="gl" data-composition="understand">
++          <nav aria-label="Breadcrumb" className="gl-crumb">
++            <Link href="/goals">Goals</Link>
++            <span aria-hidden>/</span>
++            <span>{data ? humanizeMetricKey(data.metricKey) : "Goal"}</span>
++          </nav>
++          <h1 className="gl-title">{data?.statement ?? "Goal"}</h1>
++          {statusNote ? <p className="gl-status">{statusNote}</p> : null}
++
++          {error && !data ? (
++            <div className="gl-grid">
++              <div className="gl-main">
++                <Illustration name="moment-error" width={160} />
++                <WorkSectionErrorCard title="Could not load this goal" message={error instanceof Error ? error.message : "Unknown error"} onRetry={() => void mutate()} />
++              </div>
++            </div>
++          ) : !data ? (
++            <div role="status" aria-label="Loading goal progress" className="gl-grid">
++              <div className="gl-main">
++                <div className="gv-card gl-hero">
++                  <Skeleton className="h-14 w-40" />
++                  <Skeleton className="mt-5 h-3 w-full" />
++                </div>
++                <Skeleton className="h-48 w-full" />
++              </div>
++            </div>
++          ) : (
++            <div className="gl-grid">
++              <div className="gl-main">
++                {error ? (
++                  <WorkSectionErrorCard title="Could not refresh this goal" message="Showing the last numbers Core returned. Retry for the current state." onRetry={() => void mutate()} />
++                ) : null}
++                <section className="gv-card gl-hero" aria-labelledby="goal-number">
++                  <h2 id="goal-number" className="sr-only">
++                    Verified progress
++                  </h2>
++                  <div className="gl-hero-top">
++                    <div>
++                      <p className="gl-num">
++                        <strong>{display.value}</strong>
++                        {typeof data.target === "number" ? <span>of {formatBusinessValue(data.target, unit, currency)}</span> : null}
++                      </p>
++                      <p className="gl-measure">
++                        {humanizeMetricKey(data.metricKey)}, verified in the source system, {windowLabel}
++                      </p>
++                    </div>
++                    <dl className="gl-stats">
++                      <div>
++                        <dt>Remaining</dt>
++                        <dd>{typeof data.remaining === "number" ? formatBusinessValue(data.remaining, unit, currency) : "Unknown"}</dd>
++                      </div>
++                      <div>
++                        <dt>Confirmed from this goal&rsquo;s Plays</dt>
++                        <dd>{confirmed ? confirmedText(confirmed, unit, currency) : "Unknown"}</dd>
++                      </div>
++                      <div>
++                        <dt>Done, awaiting confirmation</dt>
++                        <dd>{data.actionsAwaitingVerification}</dd>
++                      </div>
++                    </dl>
++                  </div>
++                  {share !== null && typeof data.target === "number" ? (
++                    <div
++                      className="gl-bar"
++                      role="meter"
++                      aria-label="Verified progress toward the target"
++                      aria-valuemin={0}
++                      aria-valuemax={100}
++                      aria-valuenow={Math.round(share * 100)}
++                      aria-valuetext={`${display.value} of ${formatBusinessValue(data.target, unit, currency)}`}
++                    >
++                      <span style={{ width: `${share * 100}%` }} />
++                    </div>
++                  ) : null}
++                  <p className="gl-hint">
++                    {remainingHint(data)} Actions awaiting confirmation aren&rsquo;t counted as progress. A target, not a promise.
++                  </p>
++                </section>
++
++                {action ? <NextStepCard action={action} onStart={goToPlan} placement="inline" /> : null}
++
++                <ul className="gl-jump" aria-label="On this page">
++                  <li>
++                    <a href="#ledger">Ledger</a>
++                  </li>
++                  <li>
++                    <a href="#plan">Plan</a>
++                  </li>
++                  <li>
++                    <a href="#why">Details</a>
++                  </li>
++                </ul>
++
++                <LedgerSection runs={runs} available={available} notes={notes} />
++
++                <section id="plan" aria-labelledby="goal-plan">
++                  <div className="gl-sec-head">
++                    <h2 id="goal-plan">Plan</h2>
++                    <p>Proposed steps. Nothing here has run until it appears in the ledger.</p>
++                  </div>
++                  <div className="gv-card">
++                    {data.plan.length === 0 ? (
++                      <div className="gl-empty">No plan steps yet. Gravitre found no Play that can move this metric with your current connections.</div>
++                    ) : (
++                      <ul className="gl-list">
++                        {data.plan.map((step, index) => (
++                          <li key={`${index}-${step.playKey}`} className="gl-step">
++                            <div>
++                              <h3>
++                                <Link href={`/plays/${encodeURIComponent(step.playKey)}`}>{step.name}</Link>
++                              </h3>
++                              <p>
++                                {STEP_READINESS[step.status] ?? "Readiness not reported"}
++                                {step.movesPrimary ? " · Moves the main number" : " · Supporting"}
++                              </p>
++                              {step.why ? <p>{step.why}</p> : null}
++                            </div>
++                          </li>
++                        ))}
++                      </ul>
++                    )}
++                  </div>
++                  {data.planHistory.length > 1 ? (
++                    <details className="gl-revisions">
++                      <summary>Plan revised {data.planHistory.length - 1 === 1 ? "once" : `${data.planHistory.length - 1} times`}</summary>
++                      <ol>
++                        {data.planHistory.map((entry, index) => (
++                          <li key={`${entry.revision ?? "unknown"}-${index}`}>
++                            {typeof entry.revision === "number" ? `Revision ${entry.revision}` : "Revision not numbered"}:{" "}
++                            {(entry.reason && REVISION_REASON[entry.reason]) || "Reason not recorded"}
++                            {index === 0 ? " (current)" : ""}
++                          </li>
++                        ))}
++                      </ol>
++                    </details>
++                  ) : null}
++                  <div id="plan-actions" className="mt-4">
++                    <ObjectivePlanActions
++                      objectiveId={data.objectiveId}
++                      scope={scope}
++                      hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
++                      onChanged={() => void mutate()}
++                    />
++                  </div>
++                </section>
++
++                {data.metrics.some((row) => row.metricKey !== data.metricKey) ? (
++                  <section aria-labelledby="goal-supporting">
++                    <div className="gl-sec-head">
++                      <h2 id="goal-supporting">Supporting results</h2>
++                    </div>
++                    <div className="gv-card">
++                      <ul className="gl-list">
++                        {data.metrics
++                          .filter((row) => row.metricKey !== data.metricKey)
++                          .map((row) => {
++                            const value = describeBusinessValue(row)
++                            const fromGoal = attributedValue(data, row.metricKey)
++                            return (
++                              <li key={row.metricKey} className="gl-step">
++                                <h3>
++                                  <Link href={businessEvidenceHref(row.metricKey)}>{humanizeMetricKey(row.metricKey)}</Link>
++                                </h3>
++                                <span className="gl-step-n">
++                                  {value.value}
++                                  {fromGoal.state !== "unknown" ? (
++                                    <span className="block">{confirmedText(fromGoal, row.unit, row.currency)} confirmed from this goal</span>
++                                  ) : null}
++                                </span>
++                              </li>
++                            )
++                          })}
++                      </ul>
++                    </div>
++                  </section>
++                ) : null}
++              </div>
++
++              <div className="gl-rail" id="why">
++                {action ? <NextStepCard action={action} onStart={goToPlan} placement="rail" /> : null}
++                <section className="gv-card gl-why" aria-labelledby="goal-counted">
++                  <h2 id="goal-counted">How this is counted</h2>
++                  <p>
++                    {humanizeMetricKey(data.metricKey)} over the {windowLabel}, read from the source system. A run that finishes is not a result; an
++                    action counts only once the source system shows the change.
++                  </p>
++                  {data.truthRule ? <p>{data.truthRule}</p> : null}
++                </section>
++                <section className="gv-card gl-why" aria-labelledby="goal-evidence">
++                  <h2 id="goal-evidence">Evidence</h2>
++                  <p>What Nexus found in your connected systems, and how confident it is.</p>
++                  <p>
++                    <Link href="/intelligence">Open the evidence in Nexus</Link>
++                  </p>
++                </section>
++              </div>
++            </div>
++          )}
++        </div>
++      </WsPage>
++    </AppShell>
++  )
++}
+diff --git a/apps/web/components/goals/objective-plan-actions.tsx b/apps/web/components/goals/objective-plan-actions.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b7efe2331b8ae3beaba9bdca907c08ef046a2a6
+--- /dev/null
++++ b/apps/web/components/goals/objective-plan-actions.tsx
+@@ -0,0 +1,184 @@
++"use client"
++
++import { useRef, useState } from "react"
++import Link from "next/link"
++import { Button } from "@/components/ui/button"
++import {
++  AlertDialog,
++  AlertDialogAction,
++  AlertDialogCancel,
++  AlertDialogContent,
++  AlertDialogDescription,
++  AlertDialogFooter,
++  AlertDialogHeader,
++  AlertDialogTitle,
++  AlertDialogTrigger,
++} from "@/components/ui/alert-dialog"
++import { TYPE } from "@/lib/design-system"
++import { objectivesApi, type ObjectiveExecution } from "@/lib/api"
++import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
++import { executionHeadline, executionStepView, outcomeUnknown, refusalMessage, stepName } from "@/lib/goals/execution-steps"
++
++/** A random id for one start attempt. */
++function newAttemptKey(): string {
++  return typeof crypto !== "undefined" && "randomUUID" in crypto
++    ? crypto.randomUUID()
++    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
++}
++
++const TONE = { ok: "text-foreground", wait: "text-foreground", stop: "text-danger-text" } as const
++
++type Props = {
++  objectiveId: string
++  /** The workspace and environment this goal was loaded in. Every call is pinned to it. */
++  scope: RequestWorkspaceScope | undefined
++  /** True when Core lists at least one plan step that is not blocked. */
++  hasReadyStep: boolean
++  onChanged: () => void
++}
++
++/**
++ * Start the plan (CR-7) or re-check it. Neither result is assumed: Core says what happened to each
++ * step. One Idempotency-Key names one attempt and is reused only when that attempt's outcome is
++ * unknown, so Core answers with the first result instead of starting runs twice. No auto-retry.
++ */
++export function ObjectivePlanActions({ objectiveId, scope, hasReadyStep, onChanged }: Props) {
++  const [busy, setBusy] = useState<"replan" | "execute" | null>(null)
++  const [message, setMessage] = useState<string | null>(null)
++  const [error, setError] = useState<string | null>(null)
++  const [execution, setExecution] = useState<ObjectiveExecution | null>(null)
++  const [confirmOpen, setConfirmOpen] = useState(false)
++  const [unknownOutcome, setUnknownOutcome] = useState(false)
++  const lock = useRef(false)
++  const attemptKey = useRef<string | null>(null)
++
++  async function replan() {
++    if (lock.current || !scope) return
++    lock.current = true
++    setBusy("replan")
++    setError(null)
++    setMessage(null)
++    try {
++      const result = await objectivesApi.replan(objectiveId, scope)
++      setMessage(result.changed && typeof result.revision === "number" ? `Plan updated to revision ${result.revision}.` : "Plan checked. Nothing changed.")
++      onChanged()
++    } catch (err) {
++      setError(err instanceof Error && err.message ? err.message : "The plan wasn't checked.")
++    } finally {
++      lock.current = false
++      setBusy(null)
++    }
++  }
++
++  async function execute() {
++    setConfirmOpen(false)
++    if (lock.current || !scope) return
++    attemptKey.current ??= newAttemptKey()
++    lock.current = true
++    setBusy("execute")
++    setError(null)
++    setMessage(null)
++    try {
++      const result = await objectivesApi.execute(objectiveId, scope, attemptKey.current)
++      attemptKey.current = null
++      setUnknownOutcome(false)
++      setExecution(result)
++    } catch (err) {
++      if (outcomeUnknown(err)) {
++        // Keep the key: trying again is the same attempt, not a new one.
++        setUnknownOutcome(true)
++        setError("Gravitre couldn't confirm whether the steps started. Some may already be running: check your runs before trying again.")
++      } else {
++        // Nothing was sent, or Core answered and refused: a later attempt is a new one.
++        attemptKey.current = null
++        setUnknownOutcome(false)
++        setError(refusalMessage(err))
++      }
++    } finally {
++      lock.current = false
++      setBusy(null)
++      onChanged()
++    }
++  }
++
++  return (
++    <section aria-labelledby="objective-actions" className="space-y-3 rounded-md border border-[color:var(--g-border)] p-4">
++      <h3 id="objective-actions" className="text-base font-semibold">
++        Act on this plan
++      </h3>
++      <p className={TYPE.bodyMuted}>
++        Starting creates a Play run for each ready step. Writes to your systems still pause for approval, and nothing counts as progress until your systems confirm it.
++      </p>
++      <div className="flex flex-wrap gap-2">
++        <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
++          <AlertDialogTrigger asChild>
++            <Button type="button" disabled={!scope || busy !== null || !hasReadyStep || execution !== null}>
++              {busy === "execute" ? "Starting…" : unknownOutcome ? "Try starting again" : "Start ready steps"}
++            </Button>
++          </AlertDialogTrigger>
++          <AlertDialogContent>
++            <AlertDialogHeader>
++              <AlertDialogTitle>Start the ready steps?</AlertDialogTitle>
++              <AlertDialogDescription>
++                {unknownOutcome
++                  ? "The last attempt may already have started some steps. Trying again repeats that same attempt, so Core won't start a step twice."
++                  : "Gravitre will start a Play run for each ready step. Any step that writes to your systems pauses for approval first. Blocked steps are skipped."}
++              </AlertDialogDescription>
++            </AlertDialogHeader>
++            <AlertDialogFooter>
++              <AlertDialogCancel>Cancel</AlertDialogCancel>
++              <AlertDialogAction onClick={() => void execute()}>Start steps</AlertDialogAction>
++            </AlertDialogFooter>
++          </AlertDialogContent>
++        </AlertDialog>
++        <Button type="button" variant="outline" onClick={() => void replan()} disabled={!scope || busy !== null}>
++          {busy === "replan" ? "Checking…" : "Re-check plan"}
++        </Button>
++      </div>
++      {!hasReadyStep ? <p className={TYPE.meta}>No step is ready to run. Connect what the blocked steps need, then re-check the plan.</p> : null}
++
++      <div aria-live="polite" className="space-y-2">
++        {error ? (
++          <p role="alert" className="text-sm font-medium text-danger-text">
++            {error}
++          </p>
++        ) : null}
++        {unknownOutcome ? (
++          <p className="text-sm">
++            <Link href="/runs" className="underline underline-offset-2">Open your runs</Link> to see what started.
++          </p>
++        ) : null}
++        {message ? <p className="text-sm">{message}</p> : null}
++      </div>
++
++      {execution ? (
++        <div className="space-y-2" data-testid="objective-execution">
++          <h4 className="text-sm font-semibold">{executionHeadline(execution)}</h4>
++          <ul className="divide-y divide-divide">
++            {execution.steps.map((step, index) => {
++              const view = executionStepView(step)
++              return (
++                <li key={`${index}-${step.playKey ?? "plan"}`} className="py-2">
++                  <p className="text-sm font-medium">
++                    {step.playKey ? (
++                      <Link href={`/plays/${encodeURIComponent(step.playKey)}`} className="hover:underline">
++                        {stepName(step)}
++                      </Link>
++                    ) : (
++                      stepName(step)
++                    )}
++                  </p>
++                  <p className={`text-sm ${TONE[view.tone]}`}>{view.label}</p>
++                  {view.detail ? <p className={TYPE.meta}>{view.detail}</p> : null}
++                </li>
++              )
++            })}
++          </ul>
++          <p className={TYPE.meta}>
++            See the runs in <Link href="/runs" className="underline underline-offset-2">Runs</Link> and pending writes in <Link href="/approvals" className="underline underline-offset-2">Approvals</Link>. Starting again would be a new attempt, so reload this page first if you mean to.
++          </p>
++        </div>
++      ) : null}
++    </section>
++  )
++}
+diff --git a/apps/web/lib/e2e-shot-fixtures.ts b/apps/web/lib/e2e-shot-fixtures.ts
+index c320765f185100021c06c3656416a833bb180aef..43f68ba5af7687a963fce2f079a2034d6b559521 100644
+--- a/apps/web/lib/e2e-shot-fixtures.ts
++++ b/apps/web/lib/e2e-shot-fixtures.ts
+@@ -1669,6 +1669,45 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
+       },
+     ],
+   },
++  // A canonical (Core-measured) goal, rendered by the Goal detail shot. Fictional: Northwind.
++  "/api/goals/objectives/goal_overdue/progress": {
++    objectiveId: "goal_overdue",
++    statement: "Collect 40 overdue invoices this quarter",
++    status: "active",
++    metricKey: "invoices_collected",
++    target: 40,
++    period: "quarter",
++    current: 17,
++    currentStatus: "verified",
++    remaining: 23,
++    metrics: [
++      { metricKey: "invoices_collected", status: "verified", value: 17, unit: "count", currency: null, verifiedResultCount: 17, assistedResultCount: 0, reason: null },
++      { metricKey: "cash_collected", status: "verified", value: 48200, unit: "currency", currency: "USD", verifiedResultCount: 17, assistedResultCount: 0, reason: null },
++    ],
++    attributedToObjective: { invoices_collected: 11, cash_collected: 31400 },
++    attributionStatus: "available",
++    actionsAwaitingVerification: 2,
++    plan: [
++      { playKey: "invoice_follow_up", name: "Overdue invoice follow-up", why: "Drafts a reminder for each overdue invoice and routes it for approval.", status: "ready", movesPrimary: true },
++      { playKey: "payment_plan_offer", name: "Payment plan offer", why: "Offers a plan to accounts more than 60 days overdue.", status: "blocked", movesPrimary: false },
++    ],
++    planHistory: [
++      { revision: 2, reason: "provider_unavailable" },
++      { revision: 1, reason: "legacy_promotion" },
++    ],
++    truthRule: "An invoice counts once the accounting system shows it paid.",
++    linkedRecords: {
++      status: "available",
++      truncated: false,
++      runs: [
++        { runId: "run_shot_a", playRunId: "prun_a", status: "awaiting_approval", approvalStatus: "pending", approvals: [{ approvalId: "appr_shot_1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_shot_b", playRunId: "prun_b", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_shot_0", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rc1", verifiedAt: AGO(90), result: "success" }, { outcomeId: "o2", receiptId: "rc2", verifiedAt: AGO(80), result: "success" }] },
++        { runId: "run_shot_c", playRunId: "prun_c", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_shot_d", playRunId: "prun_d", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
++        { runId: "run_shot_e", playRunId: "prun_e", status: "failed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
++      ],
++    },
++  },
+   "/api/goals/goal_pipeline/progress": {
+     goal: {
+       id: "goal_pipeline",
+diff --git a/apps/web/lib/goals/execution-steps.ts b/apps/web/lib/goals/execution-steps.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b397413f61ae950774932ec725af30cfd3f13374
+--- /dev/null
++++ b/apps/web/lib/goals/execution-steps.ts
+@@ -0,0 +1,81 @@
++/**
++ * CR-7 `POST /api/goals/objectives/{id}/execute`, read for people. Core says what happened to each
++ * plan step; nothing here infers a start Core didn't report.
++ */
++import { ApiRequestError, type ObjectiveExecution, type ObjectiveExecutionStep } from "@/lib/api"
++
++export type StepTone = "ok" | "wait" | "stop"
++export type ExecutionStepView = { label: string; detail: string | null; tone: StepTone }
++
++function reasonText(reason: ObjectiveExecutionStep["reason"]): string | null {
++  if (!reason) return null
++  if (typeof reason === "string") return reason
++  return typeof reason.message === "string" && reason.message.trim() ? reason.message : null
++}
++
++export function executionStepView(step: ObjectiveExecutionStep): ExecutionStepView {
++  const reason = reasonText(step.reason)
++  switch (step.state) {
++    case "started": {
++      const status = String(step.runStatus ?? "").toLowerCase()
++      if (status.includes("approval")) return { label: "Started, waiting for your approval", detail: null, tone: "wait" }
++      return { label: "Run started", detail: null, tone: "wait" }
++    }
++    case "existing_execution":
++      return { label: "Already started by your earlier attempt", detail: "Nothing new was started for this step.", tone: "ok" }
++    case "not_replayed":
++      return { label: "Not started again", detail: "Your earlier attempt already handled this plan.", tone: "ok" }
++    case "runnable":
++      return { label: "Ready, not started", detail: reason, tone: "wait" }
++    case "needs_setup":
++      return { label: "Not started: the Play isn't installed", detail: null, tone: "stop" }
++    case "needs_action_mode":
++      return { label: "Not started: the Play isn't allowed to act", detail: "Set it to act with approval or within policy.", tone: "stop" }
++    case "clarification_required": {
++      const code = typeof step.reason === "object" && step.reason ? step.reason.code : undefined
++      if (code === "binding_awaits_approval_integration")
++        return { label: "Not started: the confirmed inputs can't run yet", detail: reason, tone: "stop" }
++      return { label: "Not started: inputs are needed", detail: reason, tone: "stop" }
++    }
++    case "not_started":
++      return { label: "Didn't start", detail: reason, tone: "stop" }
++    default:
++      return { label: "Not started", detail: reason, tone: "stop" }
++  }
++}
++
++/** A step's display name. A plan-level answer (no Play) reads as "This plan". */
++export function stepName(step: ObjectiveExecutionStep): string {
++  return step.name?.trim() || "This plan"
++}
++
++/** What Core did with one attempt, as one headline. */
++export function executionHeadline(execution: ObjectiveExecution): string {
++  const steps = execution.steps ?? []
++  const started = steps.filter((s) => s.state === "started").length
++  const existing = steps.filter((s) => s.state === "existing_execution").length
++  if (started > 0) return started === 1 ? "1 run started" : `${started} runs started`
++  if (existing > 0) return "Your earlier attempt already started this plan"
++  return "No step started"
++}
++
++/**
++ * Whether a start attempt may have reached Core without an answer coming back. Then the same
++ * Idempotency-Key is reused for a retry. A request the page refused to send (the workspace
++ * changed) or one Core answered with a 4xx did nothing: a later attempt is a new one.
++ */
++export function outcomeUnknown(err: unknown): boolean {
++  if (err instanceof ApiRequestError) return err.status >= 500 || err.status === 408
++  if (err instanceof TypeError) return true // fetch network failure
++  if (err instanceof DOMException && err.name === "AbortError") return true
++  return false
++}
++
++export function refusalMessage(err: unknown): string {
++  if (err instanceof ApiRequestError) {
++    if (err.status === 403) return "Your role can't start this plan. Viewers can see the plan; an owner, admin or member can start it."
++    if (err.status === 404) return "This goal isn't in the current workspace. Nothing was started."
++    if (err.status === 409) return err.message || "Core refused this start because the plan or workspace changed. Reload the page, then try again."
++  }
++  return err instanceof Error && err.message ? err.message : "The steps weren't started."
++}
+-- 
+2.43.0
+
