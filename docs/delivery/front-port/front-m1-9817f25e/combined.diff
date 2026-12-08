@@ -1,0 +1,539 @@
+diff --git a/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx b/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx
+new file mode 100644
+index 000000000..e6444938f
+--- /dev/null
++++ b/apps/web/__tests__/connectors/outbound-provider-cards-no-third-party.test.tsx
+@@ -0,0 +1,38 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++/** Provider cards must not ask a third-party favicon service about the providers this workspace views. */
++vi.mock("swr", () => ({ default: () => ({ data: undefined, mutate: vi.fn() }) }))
++vi.mock("@/lib/api", () => ({ connectorsApi: { managedCatalog: vi.fn() } }))
++vi.mock("@/lib/managed-connector-auth", () => ({ managedProviderAvailable: () => false, openManagedConnector: vi.fn() }))
++vi.mock("@/components/connectors/overlays/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
++
++import { OutboundProviderCards } from "@/components/connectors/outbound-provider-cards"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++let root: Root
++let container: HTMLDivElement
++beforeEach(() => {
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++})
++
++describe("OutboundProviderCards", () => {
++  it("renders every provider with a bundled logo and no off-site image source", () => {
++    act(() => root.render(<OutboundProviderCards />))
++    expect(container.querySelectorAll("article[data-provider]")).toHaveLength(5)
++    const sources = [...container.querySelectorAll("img, source, image")].flatMap((el) =>
++      ["src", "srcset", "href", "xlink:href"].map((attr) => el.getAttribute(attr) ?? "").filter(Boolean),
++    )
++    expect(sources.filter((src) => /^(https?:)?\/\//.test(src))).toEqual([])
++    expect(container.innerHTML).not.toContain("google.com")
++  })
++})
+diff --git a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+index 3d5381a5c..b09559bc9 100644
+--- a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
++++ b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+@@ -5,16 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ 
+ /** Admin answers belong to the selected org only (Core's require_admin: owner/admin there, or platform admin). */
+ type SwrResult = { data?: unknown; error?: unknown; isLoading: boolean }
+-const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" }))
++const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" as string | null }))
+ vi.mock("swr", () => ({
+   default: (key: string | null) => (key ? mocks.responses[key] ?? { isLoading: true } : { isLoading: false }),
+   mutate: vi.fn(),
+ }))
+ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
+ vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
+-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => mocks.orgId }))
++vi.mock("@/lib/org-context", () => ({
++  getQuickOrgId: () => mocks.orgId,
++  invalidateOrgCache: vi.fn(),
++  ORG_STORAGE_KEY: "gravitre:selectedOrg",
++}))
+ 
+ import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
++import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
+ 
+ ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+ 
+@@ -86,3 +91,119 @@ describe("useOrgAdmin in the selected workspace", () => {
+     expect(state()).toMatchObject({ isAdmin: false, isWorkspaceAdmin: false })
+   })
+ })
++
++describe("useOrgAdmin fails closed without an exact selected workspace", () => {
++  const owner = (org_id: unknown, extra: Record<string, unknown> = {}) => ({
++    org_id,
++    role: "owner",
++    platformAdmin: false,
++    organizations: [{ id: "org-client", role: "owner" }],
++    ...extra,
++  })
++
++  it("does not enable controls from an auth/me answer with no org_id", () => {
++    answer({ is_admin: false }, owner(null))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("does not enable controls from an auth/me answer that omits org_id", () => {
++    const me = owner(undefined)
++    delete (me as Record<string, unknown>).org_id
++    answer({ is_admin: false }, me)
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("does not enable controls while no workspace is selected", () => {
++    mocks.orgId = null
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("treats an empty selected workspace id as no selection", () => {
++    mocks.orgId = ""
++    answer({ is_admin: true }, owner(""))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps a platform admin out without a selected workspace, as require_admin needs org context", () => {
++    mocks.orgId = null
++    answer({ is_admin: false }, owner("org-client", { role: null, platformAdmin: true }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps a platform admin out when auth/me was resolved for another org", () => {
++    answer({ is_admin: false }, owner("org-msp", { role: null, platformAdmin: true }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps controls off while auth/me is still in flight", () => {
++    mocks.responses = { "/api/settings/lite-membership": { data: { is_admin: true }, isLoading: false } }
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("drops controls on the next answer after a role downgrade", () => {
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    answer({ is_admin: false }, owner("org-client", { role: "member", organizations: [{ id: "org-client", role: "member" }] }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("drops controls when the workspace switches (same tab or another tab) before auth/me answers for it", () => {
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    mocks.orgId = "org-other"
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++    answer({ is_admin: false }, owner("org-other", { role: "member", organizations: [{ id: "org-other", role: "member" }] }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("restores controls once auth/me confirms admin in the newly selected workspace", () => {
++    mocks.orgId = "org-other"
++    answer({ is_admin: true }, owner("org-other", { organizations: [{ id: "org-other", role: "admin" }], role: "admin" }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++})
++
++describe("useOrgAdmin follows the selected workspace as it changes", () => {
++  const meFor = (org: string, role: string) => ({ org_id: org, role, platformAdmin: false, organizations: [{ id: org, role }] })
++
++  it("enables controls once a selection that was briefly empty is restored, without another render", () => {
++    mocks.orgId = null
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++    mocks.orgId = "org-client"
++    act(() => window.dispatchEvent(new Event(WORKSPACE_SCOPE_CHANGED)))
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++
++  it("drops controls when another tab selects a different workspace", () => {
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    mocks.orgId = "org-other"
++    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "gravitre:selectedOrg" })))
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("ignores storage events for unrelated keys", () => {
++    answer({ is_admin: true }, meFor("org-client", "owner"))
++    render()
++    mocks.orgId = "org-other"
++    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" })))
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++})
+diff --git a/apps/web/components/connectors/connector-recommendations.tsx b/apps/web/components/connectors/connector-recommendations.tsx
+index 989c10d6a..da9b15b2e 100644
+--- a/apps/web/components/connectors/connector-recommendations.tsx
++++ b/apps/web/components/connectors/connector-recommendations.tsx
+@@ -1,5 +1,6 @@
+ "use client"
+ 
++import { useRef } from "react"
+ import useSWR from "swr"
+ import { motion } from "framer-motion"
+ import { Plug, Loader2 } from "lucide-react"
+@@ -45,6 +46,14 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+     .sort((a, b) => b.confidence - a.confidence || a.priority - b.priority)
+     .slice(0, 4)
+ 
++  // The dismissed card (and the button that had focus) leaves the page at once; keep keyboard and
++  // screen-reader users in this section rather than dropping focus to the document.
++  const headingRef = useRef<HTMLHeadingElement>(null)
++  const keepFocusInSection = () => {
++    const active = document.activeElement
++    if (!active || active === document.body || !active.isConnected) headingRef.current?.focus()
++  }
++
+   const dismiss = async (id: string) => {
+     // Optimistic removal, then persist.
+     await mutate(
+@@ -54,6 +63,7 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+           : current,
+       { revalidate: false },
+     )
++    keepFocusInSection()
+     try {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+     } catch (error) {
+@@ -64,7 +74,8 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+       } else {
+         toast.error("Could not dismiss the recommendation")
+       }
+-      mutate()
++      await mutate()
++      keepFocusInSection()
+     }
+   }
+ 
+@@ -91,7 +102,7 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+         <div className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/15 ring-1 ring-primary/25">
+           <NucleoIntelligence size={14} className="text-primary" />
+         </div>
+-        <h2 className="text-sm font-semibold text-foreground">Recommended for you</h2>
++        <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-foreground">Recommended for you</h2>
+         <span className="text-xs text-muted-foreground">Based on how your team works</span>
+       </div>
+ 
+diff --git a/apps/web/components/connectors/outbound-provider-cards.tsx b/apps/web/components/connectors/outbound-provider-cards.tsx
+index 4b1d4c74f..2493f734c 100644
+--- a/apps/web/components/connectors/outbound-provider-cards.tsx
++++ b/apps/web/components/connectors/outbound-provider-cards.tsx
+@@ -1,7 +1,6 @@
+ "use client"
+ 
+ import { useState } from "react"
+-import Image from "next/image"
+ import useSWR from "swr"
+ import { toast } from "@/components/connectors/overlays/toast"
+ import { Mail, ShieldCheck, PlugZap } from "lucide-react"
+@@ -10,12 +9,14 @@ import { connectorsApi } from "@/lib/api"
+ import { managedProviderAvailable, openManagedConnector } from "@/lib/managed-connector-auth"
+ import { ProviderLogo } from "@/components/gravitre/provider-logo"
+ 
++// Logos come from the bundled provider registry (or its local glyph): no third-party favicon
++// service learns which providers this workspace looks at.
+ const SOURCES = [
+-  { key:"smartlead", name:"Smartlead",  description:"Campaigns, mailboxes and reply tracking", kind:"Cold email", phase:"Read-only integration", href:"https://www.smartlead.ai/", icon:"https://www.google.com/s2/favicons?domain=smartlead.ai&sz=128" },
+-  { key:"instantly", name:"Instantly",  description:"Cold outreach sequences and inbox workflows", kind:"Cold email", phase:"Nango setup pending", href:"https://instantly.ai/", icon:null },
+-  { key:"quickmail", name:"QuickMail",  description:"Multichannel email sequencing for teams", kind:"Cold email", phase:"Nango setup pending", href:"https://quickmail.io/", icon:"https://www.google.com/s2/favicons?domain=quickmail.io&sz=128" },
+-  { key:"hunter", name:"Hunter",  description:"Find and verify emails; email sequences", kind:"Prospecting", phase:"Nango setup pending", href:"https://hunter.io/", icon:"https://www.google.com/s2/favicons?domain=hunter.io&sz=128" },
+-  { key:"snov", name:"Snov.io",  description:"Lead discovery and email campaigns", kind:"Prospecting", phase:"Nango setup pending", href:"https://snov.io/", icon:"https://www.google.com/s2/favicons?domain=snov.io&sz=128" },
++  { key:"smartlead", name:"Smartlead",  description:"Campaigns, mailboxes and reply tracking", kind:"Cold email", phase:"Read-only integration", href:"https://www.smartlead.ai/" },
++  { key:"instantly", name:"Instantly",  description:"Cold outreach sequences and inbox workflows", kind:"Cold email", phase:"Nango setup pending", href:"https://instantly.ai/" },
++  { key:"quickmail", name:"QuickMail",  description:"Multichannel email sequencing for teams", kind:"Cold email", phase:"Nango setup pending", href:"https://quickmail.io/" },
++  { key:"hunter", name:"Hunter",  description:"Find and verify emails; email sequences", kind:"Prospecting", phase:"Nango setup pending", href:"https://hunter.io/" },
++  { key:"snov", name:"Snov.io",  description:"Lead discovery and email campaigns", kind:"Prospecting", phase:"Nango setup pending", href:"https://snov.io/" },
+ ] as const
+ 
+ export function OutboundProviderCards() {
+@@ -52,7 +53,7 @@ export function OutboundProviderCards() {
+           <article key={provider.key} className="flex min-w-0 flex-col gap-3 rounded-[12px] border border-divide bg-[color:var(--g-surface-1)] p-3" data-provider={provider.key}>
+             <div className="flex items-start gap-3">
+               <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-divide bg-[color:var(--g-surface-2)] text-sm font-semibold" aria-label={provider.name + " icon"}>
+-                {provider.icon ? <Image src={provider.icon} alt={provider.name + " logo"} width={32} height={32} unoptimized className="size-8 object-contain" /> : <ProviderLogo provider={provider.key} label={provider.name} size="lg" />}
++                <ProviderLogo provider={provider.key} label={provider.name} size="lg" />
+               </span>
+               <div className="min-w-0 flex-1">
+                 <h3 className="text-[13px] font-semibold">{provider.name}</h3>
+diff --git a/apps/web/components/settings/enterprise-command-center.tsx b/apps/web/components/settings/enterprise-command-center.tsx
+index e8f5407a7..4ff532074 100644
+--- a/apps/web/components/settings/enterprise-command-center.tsx
++++ b/apps/web/components/settings/enterprise-command-center.tsx
+@@ -6,7 +6,7 @@
+  * /integration-suggestions, plus the existing score history, active risks and
+  * workflow failure predictions. Nothing here is sample data.
+  */
+-import { useCallback, useState } from "react"
++import { useCallback, useEffect, useRef, useState } from "react"
+ import Link from "next/link"
+ import { useRouter } from "next/navigation"
+ import useSWR from "swr"
+@@ -60,13 +60,14 @@ function HealthRing({ health }: { health: IntegrationHealthScore }) {
+ }
+ 
+ /** Core refused because the caller is not an admin here (any more): say so and re-read the role. */
+-function reportAdminRefusal(error: unknown, fallback: string): void {
++function reportAdminRefusal(error: unknown, fallback: string): boolean {
+   if (error instanceof ApiRequestError && error.status === 403) {
+     toast.error("Only workspace admins can do this. Your access may have changed.")
+     void revalidateOrgRole()
+-    return
++    return true
+   }
+   toast.error(fallback)
++  return false
+ }
+ 
+ export function EnterpriseCommandCenter({ canMaintain = false }: {
+@@ -83,6 +84,18 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+   const [applyResult, setApplyResult] = useState<IntegrationSuggestionApplyResponse | null>(null)
+   const [applyOpen, setApplyOpen] = useState(false)
+   const [dismissingFailure, setDismissingFailure] = useState<string | null>(null)
++  // After Core refuses (403) and the re-read role removes the control that had focus, keep
++  // keyboard and screen-reader users where they were instead of dropping focus to the page.
++  const refreshRef = useRef<HTMLButtonElement>(null)
++  const recommendationsHeadingRef = useRef<HTMLHeadingElement>(null)
++  const [refusedFrom, setRefusedFrom] = useState<"snapshot" | "recommendations" | null>(null)
++  useEffect(() => {
++    if (!refusedFrom || canMaintain) return
++    const target = refusedFrom === "snapshot" ? refreshRef.current : recommendationsHeadingRef.current
++    const active = document.activeElement
++    if (target && (!active || active === document.body || !active.isConnected)) target.focus()
++    setRefusedFrom(null)
++  }, [refusedFrom, canMaintain])
+ 
+   const health = useSWR("enterprise-integration-health", () => enterpriseApi.getIntegrationHealth(LOOKBACK_DAYS), {
+     revalidateOnFocus: false,
+@@ -115,7 +128,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await Promise.all([health.mutate(), history.mutate()])
+       toast.success("Health snapshot recorded")
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not record a snapshot")
++      if (reportAdminRefusal(error, "Could not record a snapshot")) setRefusedFrom("snapshot")
+     } finally {
+       setBusy(null)
+     }
+@@ -128,7 +141,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await suggestions.mutate()
+       toast.success("Recommendations updated from audit data")
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not scan audit data")
++      if (reportAdminRefusal(error, "Could not scan audit data")) setRefusedFrom("recommendations")
+     } finally {
+       setBusy(null)
+     }
+@@ -154,7 +167,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+       await suggestions.mutate()
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not dismiss the recommendation")
++      if (reportAdminRefusal(error, "Could not dismiss the recommendation")) setRefusedFrom("recommendations")
+     } finally {
+       setBusy(null)
+     }
+@@ -231,7 +244,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       <div className="ent-intro">
+         <p>Customer success view of integration health, recommendations and workflow risk.</p>
+         <div className="ent-actions">
+-          <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
++          <button ref={refreshRef} type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
+             <RefreshCw size={15} className={busy === "refresh" ? "animate-spin" : undefined} aria-hidden />
+             Refresh
+           </button>
+@@ -308,7 +321,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+             <div className="ent-title">
+               <Lightbulb size={17} aria-hidden />
+-              <h3>Recommendations</h3>
++              <h3 ref={recommendationsHeadingRef} tabIndex={-1}>Recommendations</h3>
+             </div>
+             {canMaintain ? (
+               <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
+diff --git a/apps/web/lib/use-org-admin.ts b/apps/web/lib/use-org-admin.ts
+index 29fda27e9..ccd97caa7 100644
+--- a/apps/web/lib/use-org-admin.ts
++++ b/apps/web/lib/use-org-admin.ts
+@@ -1,10 +1,11 @@
+ "use client"
+ 
+-import { useEffect, useMemo } from "react"
++import { useEffect, useMemo, useSyncExternalStore } from "react"
+ import useSWR, { mutate as mutateGlobal } from "swr"
+ import { fetcher as apiFetcher } from "@/lib/fetcher"
+ import { useAuth } from "@/lib/auth-context"
+-import { getQuickOrgId } from "@/lib/org-context"
++import { getQuickOrgId, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
++import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
+ import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
+ 
+ type AuthMeResponse = {
+@@ -64,6 +65,27 @@ export interface OrgAdminState {
+   pending: boolean
+ }
+ 
++/**
++ * The selected org, re-read whenever it changes (in this tab, or in another one through
++ * storage), so the fail-closed check below never keeps a stale or briefly empty selection.
++ */
++function subscribeToSelectedOrg(onChange: () => void): () => void {
++  const fromOtherTab = (event: StorageEvent) => {
++    if (event.key !== null && event.key !== ORG_STORAGE_KEY) return
++    // The in-memory copy belongs to this tab's old selection; read storage again.
++    invalidateOrgCache()
++    onChange()
++  }
++  window.addEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
++  window.addEventListener("storage", fromOtherTab)
++  return () => {
++    window.removeEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
++    window.removeEventListener("storage", fromOtherTab)
++  }
++}
++const readSelectedOrg = (): string | null => getQuickOrgId() || null
++const noSelectedOrgOnServer = (): string | null => null
++
+ /**
+  * Org-scoped admin (owner/admin in organization_members) — not Supabase session metadata.
+  *
+@@ -74,7 +96,7 @@ export interface OrgAdminState {
+ export function useOrgAdmin(): OrgAdminState {
+   const { user, loading: authLoading } = useAuth()
+   const userId = user?.id ?? null
+-  const orgId = typeof window === "undefined" ? null : getQuickOrgId()
++  const orgId = useSyncExternalStore(subscribeToSelectedOrg, readSelectedOrg, noSelectedOrgOnServer)
+ 
+   const { data: membership, error: membershipError, isLoading: membershipLoading } = useSWR<LiteMembershipResponse>(
+     user ? LITE_MEMBERSHIP_KEY : null,
+@@ -90,7 +112,10 @@ export function useOrgAdmin(): OrgAdminState {
+   const cached = useMemo(() => readCachedOrgAdmin(userId, orgId), [userId, orgId])
+ 
+   // Only the selected org's role counts: being admin of another org grants nothing here.
+-  const meIsForSelectedOrg = Boolean(meData) && (!meData?.org_id || !orgId || meData.org_id === orgId)
++  // Fail closed: with no selected workspace, or an auth/me answer that names no org or a
++  // different one, the answer cannot be tied to the workspace a write would go to.
++  // (Core's require_admin also refuses a request without org context, platform admins included.)
++  const meIsForSelectedOrg = Boolean(orgId) && Boolean(meData?.org_id) && meData?.org_id === orgId
+   const selectedOrgRole = meIsForSelectedOrg
+     ? meData?.role ?? meData?.organizations?.find((org) => org.id === orgId)?.role
+     : undefined
+diff --git a/e2e/front-journey/fixtures.ts b/e2e/front-journey/fixtures.ts
+index 87df340d6..99d6819e1 100644
+--- a/e2e/front-journey/fixtures.ts
++++ b/e2e/front-journey/fixtures.ts
+@@ -179,16 +179,27 @@ export async function noHorizontalOverflow(page: Page): Promise<{ scrollWidth: n
+  * isn't shown, -1 when no toast is on screen. Waits until the toast stops moving (entry animation).
+  */
+ export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
+-  return page.evaluate(async () => {
+-    const read = () => {
++  // Measure the toast at rest. Sonner slides it up from below the nav; on a slow runner that
++  // motion can stall for over a second, so "unchanged for a while" is not "settled". Wait until
++  // the toast is mounted and none of its CSS transitions or animations is still running, then
++  // require the same position on consecutive frames.
++  await page.waitForFunction(
++    () => {
+       const toast = document.querySelector("[data-sonner-toast]")
+-      return toast ? toast.getBoundingClientRect() : null
+-    }
++      if (!toast || toast.getAttribute("data-mounted") !== "true") return false
++      return toast.getAnimations({ subtree: true }).every((a) => a.playState === "finished" || a.playState === "idle")
++    },
++    null,
++    { timeout: 30_000 },
++  )
++  return page.evaluate(async () => {
++    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
++    const read = () => document.querySelector("[data-sonner-toast]")?.getBoundingClientRect() ?? null
+     let last = read()
+-    for (let i = 0; i < 20; i++) {
+-      await new Promise((resolve) => setTimeout(resolve, 150))
++    for (let stable = 0, i = 0; stable < 3 && i < 120; i++) {
++      await frame()
+       const next = read()
+-      if (last && next && Math.abs(next.top - last.top) < 0.5) break
++      stable = last && next && next.top === last.top && next.bottom === last.bottom ? stable + 1 : 0
+       last = next
+     }
+     if (!last) return -1
+diff --git a/e2e/front-journey/governed-outcome-journey.spec.ts b/e2e/front-journey/governed-outcome-journey.spec.ts
+index b6443a071..a19ed7889 100644
+--- a/e2e/front-journey/governed-outcome-journey.spec.ts
++++ b/e2e/front-journey/governed-outcome-journey.spec.ts
+@@ -141,6 +141,8 @@ test.describe("Recommendation dismiss follows Core's admin rule (SMB)", () => {
+     expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
+     await expect(section.getByText(suggestion.title)).toBeVisible()
+     await expect(dismiss).toHaveCount(0)
++    // Focus stays in the section instead of falling back to the page.
++    await expect(section.getByRole("heading", { name: "Recommended for you" })).toBeFocused()
+     expect(await calls(page, `POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`)).toBe(1)
+     await snap(page, "connectors-owner-403-recovered")
+     expect(productErrors(page)).toEqual([])
+@@ -178,6 +180,8 @@ test.describe("Enterprise command center (MSP and enterprise)", () => {
+     await expect(page.getByRole("button", { name: "Scan audit data" })).toHaveCount(0)
+     await expect(page.getByRole("button", { name: "Record snapshot" })).toHaveCount(0)
+     await expect(recs.getByRole("button", { name: "Dismiss" })).toHaveCount(0)
++    // The refused control is gone; focus moves to the section heading rather than the page.
++    await expect(recs.getByRole("heading", { name: "Recommendations" })).toBeFocused()
+     // Reading stays: the recommendation and its Apply action remain.
+     await expect(recs.getByText(suggestion.title, { exact: false })).toBeVisible()
+     await expect(recs.getByRole("button", { name: "Apply" })).toBeVisible()
+@@ -186,4 +190,30 @@ test.describe("Enterprise command center (MSP and enterprise)", () => {
+     await snap(page, "enterprise-admin-403-read-only")
+     expect(productErrors(page)).toEqual([])
+   })
++  test("on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav", async ({ page }, info) => {
++    test.skip(info.project.name !== "mobile-chromium", "mobile bottom nav only")
++    const cdp = await page.context().newCDPSession(page)
++    // A 34 px bottom safe area (home indicator) and a 6x slower CPU, like a loaded CI runner.
++    await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { bottom: 34, bottomMax: 34 } } as never)
++    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 })
++    await open(page, "/e2e/shots/settings-enterprise?section=command-center", {
++      ...persona.enterpriseAdmin,
++      ...enterpriseReads,
++      "POST /api/enterprise/integration-suggestions/scan": { status: 403, body: { detail: "Admin role required" } },
++    })
++    const scan = page.getByRole("button", { name: "Scan audit data" })
++    await expect(scan).toBeVisible()
++    const navHeight = await page.locator("[data-mobile-bottom-nav]").evaluate((nav) => nav.getBoundingClientRect().height)
++    expect(navHeight, "nav grows by the safe area (57 px + 34 px)").toBe(91)
++    await setReplies(page, { "/api/auth/me": persona.smbMember["/api/auth/me"] })
++    await scan.focus()
++    await page.keyboard.press("Enter")
++    await expect(page.getByText("Only workspace admins can do this. Your access may have changed.")).toBeVisible()
++    expect(await toastOverlapWithBottomNav(page), "settled toast clear of the safe-area nav").toBe(0)
++    const recs = page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
++    await expect(recs.getByRole("heading", { name: "Recommendations" })).toBeFocused()
++    expect(await calls(page, "POST /api/enterprise/integration-suggestions/scan")).toBe(1)
++    await snap(page, "enterprise-admin-403-notched-slow-cpu")
++    expect(productErrors(page)).toEqual([])
++  })
+ })

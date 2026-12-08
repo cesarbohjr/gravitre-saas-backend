@@ -1,0 +1,169 @@
+From 25bed3b7d3e29885a21f30c3f0a7238c9a0321e9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:25:21 +0000
+Subject: [PATCH 3/5] Front: keep focus in place when a refused admin control
+ disappears
+
+After Core refuses with 403 and the re-read role removes the control
+that had focus, focus moves to the section heading (Recommendations) or
+the Refresh button (snapshot) instead of the page. Dismissing a
+connector recommendation, which removes its card at once, does the same.
+Nothing is retried.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../connectors/connector-recommendations.tsx  | 15 ++++++++--
+ .../settings/enterprise-command-center.tsx    | 29 ++++++++++++++-----
+ 2 files changed, 34 insertions(+), 10 deletions(-)
+
+diff --git a/apps/web/components/connectors/connector-recommendations.tsx b/apps/web/components/connectors/connector-recommendations.tsx
+index 989c10d6a..da9b15b2e 100644
+--- a/apps/web/components/connectors/connector-recommendations.tsx
++++ b/apps/web/components/connectors/connector-recommendations.tsx
+@@ -1,5 +1,6 @@
+ "use client"
+ 
++import { useRef } from "react"
+ import useSWR from "swr"
+ import { motion } from "framer-motion"
+ import { Plug, Loader2 } from "lucide-react"
+@@ -45,6 +46,14 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+     .sort((a, b) => b.confidence - a.confidence || a.priority - b.priority)
+     .slice(0, 4)
+ 
++  // The dismissed card (and the button that had focus) leaves the page at once; keep keyboard and
++  // screen-reader users in this section rather than dropping focus to the document.
++  const headingRef = useRef<HTMLHeadingElement>(null)
++  const keepFocusInSection = () => {
++    const active = document.activeElement
++    if (!active || active === document.body || !active.isConnected) headingRef.current?.focus()
++  }
++
+   const dismiss = async (id: string) => {
+     // Optimistic removal, then persist.
+     await mutate(
+@@ -54,6 +63,7 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+           : current,
+       { revalidate: false },
+     )
++    keepFocusInSection()
+     try {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+     } catch (error) {
+@@ -64,7 +74,8 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+       } else {
+         toast.error("Could not dismiss the recommendation")
+       }
+-      mutate()
++      await mutate()
++      keepFocusInSection()
+     }
+   }
+ 
+@@ -91,7 +102,7 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
+         <div className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/15 ring-1 ring-primary/25">
+           <NucleoIntelligence size={14} className="text-primary" />
+         </div>
+-        <h2 className="text-sm font-semibold text-foreground">Recommended for you</h2>
++        <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-foreground">Recommended for you</h2>
+         <span className="text-xs text-muted-foreground">Based on how your team works</span>
+       </div>
+ 
+diff --git a/apps/web/components/settings/enterprise-command-center.tsx b/apps/web/components/settings/enterprise-command-center.tsx
+index e8f5407a7..4ff532074 100644
+--- a/apps/web/components/settings/enterprise-command-center.tsx
++++ b/apps/web/components/settings/enterprise-command-center.tsx
+@@ -6,7 +6,7 @@
+  * /integration-suggestions, plus the existing score history, active risks and
+  * workflow failure predictions. Nothing here is sample data.
+  */
+-import { useCallback, useState } from "react"
++import { useCallback, useEffect, useRef, useState } from "react"
+ import Link from "next/link"
+ import { useRouter } from "next/navigation"
+ import useSWR from "swr"
+@@ -60,13 +60,14 @@ function HealthRing({ health }: { health: IntegrationHealthScore }) {
+ }
+ 
+ /** Core refused because the caller is not an admin here (any more): say so and re-read the role. */
+-function reportAdminRefusal(error: unknown, fallback: string): void {
++function reportAdminRefusal(error: unknown, fallback: string): boolean {
+   if (error instanceof ApiRequestError && error.status === 403) {
+     toast.error("Only workspace admins can do this. Your access may have changed.")
+     void revalidateOrgRole()
+-    return
++    return true
+   }
+   toast.error(fallback)
++  return false
+ }
+ 
+ export function EnterpriseCommandCenter({ canMaintain = false }: {
+@@ -83,6 +84,18 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+   const [applyResult, setApplyResult] = useState<IntegrationSuggestionApplyResponse | null>(null)
+   const [applyOpen, setApplyOpen] = useState(false)
+   const [dismissingFailure, setDismissingFailure] = useState<string | null>(null)
++  // After Core refuses (403) and the re-read role removes the control that had focus, keep
++  // keyboard and screen-reader users where they were instead of dropping focus to the page.
++  const refreshRef = useRef<HTMLButtonElement>(null)
++  const recommendationsHeadingRef = useRef<HTMLHeadingElement>(null)
++  const [refusedFrom, setRefusedFrom] = useState<"snapshot" | "recommendations" | null>(null)
++  useEffect(() => {
++    if (!refusedFrom || canMaintain) return
++    const target = refusedFrom === "snapshot" ? refreshRef.current : recommendationsHeadingRef.current
++    const active = document.activeElement
++    if (target && (!active || active === document.body || !active.isConnected)) target.focus()
++    setRefusedFrom(null)
++  }, [refusedFrom, canMaintain])
+ 
+   const health = useSWR("enterprise-integration-health", () => enterpriseApi.getIntegrationHealth(LOOKBACK_DAYS), {
+     revalidateOnFocus: false,
+@@ -115,7 +128,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await Promise.all([health.mutate(), history.mutate()])
+       toast.success("Health snapshot recorded")
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not record a snapshot")
++      if (reportAdminRefusal(error, "Could not record a snapshot")) setRefusedFrom("snapshot")
+     } finally {
+       setBusy(null)
+     }
+@@ -128,7 +141,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await suggestions.mutate()
+       toast.success("Recommendations updated from audit data")
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not scan audit data")
++      if (reportAdminRefusal(error, "Could not scan audit data")) setRefusedFrom("recommendations")
+     } finally {
+       setBusy(null)
+     }
+@@ -154,7 +167,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+       await suggestions.mutate()
+     } catch (error) {
+-      reportAdminRefusal(error, "Could not dismiss the recommendation")
++      if (reportAdminRefusal(error, "Could not dismiss the recommendation")) setRefusedFrom("recommendations")
+     } finally {
+       setBusy(null)
+     }
+@@ -231,7 +244,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+       <div className="ent-intro">
+         <p>Customer success view of integration health, recommendations and workflow risk.</p>
+         <div className="ent-actions">
+-          <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
++          <button ref={refreshRef} type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
+             <RefreshCw size={15} className={busy === "refresh" ? "animate-spin" : undefined} aria-hidden />
+             Refresh
+           </button>
+@@ -308,7 +321,7 @@ export function EnterpriseCommandCenter({ canMaintain = false }: {
+           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+             <div className="ent-title">
+               <Lightbulb size={17} aria-hidden />
+-              <h3>Recommendations</h3>
++              <h3 ref={recommendationsHeadingRef} tabIndex={-1}>Recommendations</h3>
+             </div>
+             {canMaintain ? (
+               <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
+-- 
+2.43.0
+

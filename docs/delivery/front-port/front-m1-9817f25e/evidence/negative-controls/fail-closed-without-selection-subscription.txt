@@ -1,0 +1,104 @@
+
+Running 6 tests using 1 worker
+
+  ✓  1 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (3.9s)
+  ✘  2 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (32.4s)
+  -  3 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:193:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav
+  ✓  4 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (4.6s)
+  ✘  5 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (31.9s)
+  ✘  6 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:193:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav (33.3s)
+
+
+  1) [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('button', { name: 'Scan audit data' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('button', { name: 'Scan audit data' })
+
+
+      169 |     const recs = page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
+      170 |     const scan = page.getByRole("button", { name: "Scan audit data" })
+    > 171 |     await expect(scan).toBeVisible()
+          |                        ^
+      172 |     await expect(page.getByRole("button", { name: "Record snapshot" })).toBeVisible()
+      173 |     await expect(recs.getByRole("button", { name: "Dismiss" })).toBeVisible()
+      174 |     await snap(page, "enterprise-admin-controls")
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:171:24
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-desktop-chromium/error-context.md
+
+  2) [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('button', { name: 'Scan audit data' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('button', { name: 'Scan audit data' })
+
+
+      169 |     const recs = page.locator("section", { has: page.getByRole("heading", { name: "Recommendations" }) })
+      170 |     const scan = page.getByRole("button", { name: "Scan audit data" })
+    > 171 |     await expect(scan).toBeVisible()
+          |                        ^
+      172 |     await expect(page.getByRole("button", { name: "Record snapshot" })).toBeVisible()
+      173 |     await expect(recs.getByRole("button", { name: "Dismiss" })).toBeVisible()
+      174 |     await snap(page, "enterprise-admin-controls")
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:171:24
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-mobile-chromium/error-context.md
+
+  3) [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:193:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('button', { name: 'Scan audit data' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('button', { name: 'Scan audit data' })
+
+
+      203 |     })
+      204 |     const scan = page.getByRole("button", { name: "Scan audit data" })
+    > 205 |     await expect(scan).toBeVisible()
+          |                        ^
+      206 |     const navHeight = await page.locator("[data-mobile-bottom-nav]").evaluate((nav) => nav.getBoundingClientRect().height)
+      207 |     expect(navHeight, "nav grows by the safe area (57 px + 34 px)").toBe(91)
+      208 |     await setReplies(page, { "/api/auth/me": persona.smbMember["/api/auth/me"] })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:205:24
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-E-8f314-les-clear-of-the-bottom-nav-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-E-8f314-les-clear-of-the-bottom-nav-mobile-chromium/error-context.md
+
+  3 failed
+    [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 
+    [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 
+    [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:193:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav 
+  1 skipped
+  2 passed (1.8m)

@@ -1,0 +1,140 @@
+From f7684f5539b57654f6ea7ab2e20bb7ebf24ae2b9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:07:22 +0000
+Subject: [PATCH 1/5] Front: keep admin controls off without an exact selected
+ workspace
+
+isWorkspaceAdmin now needs a non-empty selected org and an auth/me answer
+for that same org. A missing selection, a missing org_id or a different
+org fails closed, for platform admins too, since Core's require_admin
+refuses a request without org context. Read access is unchanged and Core
+still authorizes every write.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../use-org-admin-selected-workspace.test.tsx | 87 ++++++++++++++++++-
+ apps/web/lib/use-org-admin.ts                 |  5 +-
+ 2 files changed, 90 insertions(+), 2 deletions(-)
+
+diff --git a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+index 3d5381a5c..6c64d0d00 100644
+--- a/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
++++ b/apps/web/__tests__/lib/use-org-admin-selected-workspace.test.tsx
+@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+ 
+ /** Admin answers belong to the selected org only (Core's require_admin: owner/admin there, or platform admin). */
+ type SwrResult = { data?: unknown; error?: unknown; isLoading: boolean }
+-const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" }))
++const mocks = vi.hoisted(() => ({ responses: {} as Record<string, SwrResult>, orgId: "org-client" as string | null }))
+ vi.mock("swr", () => ({
+   default: (key: string | null) => (key ? mocks.responses[key] ?? { isLoading: true } : { isLoading: false }),
+   mutate: vi.fn(),
+@@ -86,3 +86,88 @@ describe("useOrgAdmin in the selected workspace", () => {
+     expect(state()).toMatchObject({ isAdmin: false, isWorkspaceAdmin: false })
+   })
+ })
++
++describe("useOrgAdmin fails closed without an exact selected workspace", () => {
++  const owner = (org_id: unknown, extra: Record<string, unknown> = {}) => ({
++    org_id,
++    role: "owner",
++    platformAdmin: false,
++    organizations: [{ id: "org-client", role: "owner" }],
++    ...extra,
++  })
++
++  it("does not enable controls from an auth/me answer with no org_id", () => {
++    answer({ is_admin: false }, owner(null))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("does not enable controls from an auth/me answer that omits org_id", () => {
++    const me = owner(undefined)
++    delete (me as Record<string, unknown>).org_id
++    answer({ is_admin: false }, me)
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("does not enable controls while no workspace is selected", () => {
++    mocks.orgId = null
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("treats an empty selected workspace id as no selection", () => {
++    mocks.orgId = ""
++    answer({ is_admin: true }, owner(""))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps a platform admin out without a selected workspace, as require_admin needs org context", () => {
++    mocks.orgId = null
++    answer({ is_admin: false }, owner("org-client", { role: null, platformAdmin: true }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps a platform admin out when auth/me was resolved for another org", () => {
++    answer({ is_admin: false }, owner("org-msp", { role: null, platformAdmin: true }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("keeps controls off while auth/me is still in flight", () => {
++    mocks.responses = { "/api/settings/lite-membership": { data: { is_admin: true }, isLoading: false } }
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("drops controls on the next answer after a role downgrade", () => {
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    answer({ is_admin: false }, owner("org-client", { role: "member", organizations: [{ id: "org-client", role: "member" }] }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("drops controls when the workspace switches (same tab or another tab) before auth/me answers for it", () => {
++    answer({ is_admin: true }, owner("org-client"))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++    mocks.orgId = "org-other"
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++    answer({ is_admin: false }, owner("org-other", { role: "member", organizations: [{ id: "org-other", role: "member" }] }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(false)
++  })
++
++  it("restores controls once auth/me confirms admin in the newly selected workspace", () => {
++    mocks.orgId = "org-other"
++    answer({ is_admin: true }, owner("org-other", { organizations: [{ id: "org-other", role: "admin" }], role: "admin" }))
++    render()
++    expect(state().isWorkspaceAdmin).toBe(true)
++  })
++})
+diff --git a/apps/web/lib/use-org-admin.ts b/apps/web/lib/use-org-admin.ts
+index 29fda27e9..bd09c939f 100644
+--- a/apps/web/lib/use-org-admin.ts
++++ b/apps/web/lib/use-org-admin.ts
+@@ -90,7 +90,10 @@ export function useOrgAdmin(): OrgAdminState {
+   const cached = useMemo(() => readCachedOrgAdmin(userId, orgId), [userId, orgId])
+ 
+   // Only the selected org's role counts: being admin of another org grants nothing here.
+-  const meIsForSelectedOrg = Boolean(meData) && (!meData?.org_id || !orgId || meData.org_id === orgId)
++  // Fail closed: with no selected workspace, or an auth/me answer that names no org or a
++  // different one, the answer cannot be tied to the workspace a write would go to.
++  // (Core's require_admin also refuses a request without org context, platform admins included.)
++  const meIsForSelectedOrg = Boolean(orgId) && Boolean(meData?.org_id) && meData?.org_id === orgId
+   const selectedOrgRole = meIsForSelectedOrg
+     ? meData?.role ?? meData?.organizations?.find((org) => org.id === orgId)?.role
+     : undefined
+-- 
+2.43.0
+
