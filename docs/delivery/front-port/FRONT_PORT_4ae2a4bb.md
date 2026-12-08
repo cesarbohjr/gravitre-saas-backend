@@ -364,8 +364,87 @@ Same named blockers as before:
 - Authenticated gravitre.app UI and production acceptance: nothing deployed, not authorized.
 - Backend pytest: no Core file changed.
 
+## Increment 4 — Top recommendations and workspace isolation (port step 6)
+
+Two Front-only commits on top of step 5 (`784edf75b`, My plays). No Core files, no new routes.
+
+| Commit | SHA | Tree |
+|---|---|---|
+| Top recommendations | `f9b1a8ad33867147072d5bf03b8524f09c513123` | `53a092b9f2de94dbcfe5c3b0a5622ac0777706da` |
+| Workspace isolation | `33dc0280206bcbc7447a01163180c618c8470099` | `d48eef02becf1361e548286dcea3d0f698cc9e21` |
+
+### Artifacts
+
+| File | sha256 |
+|---|---|
+| `top-recs-isolation/0001-top-recommendations-scoped.patch` | `88f7cd72…4ba2` |
+| `top-recs-isolation/0002-workspace-isolation.patch` | `95e7a2a1…66d5` |
+| `front-gen2-port-step6.bundle` (31,911 bytes, prerequisite `784edf75b`) | `6be42d98…2b51` |
+
+Full hashes are in `top-recs-isolation/artifacts.sha256`. Per-file pre- and post-image hashes are in `top-recs-isolation/files.sha256`.
+
+Verification:
+- Both patches pass `git apply --check` and apply in order on a clean `784edf75b`. The result is tree `d48eef02…`, the same as the commit.
+- The bundle was fetched into the clean replay (`gravitre-joined`) as `refs/verify/step6`. It resolves to `33dc02802` and tree `d48eef02…`.
+- Replay order: increments 1 and 2 (`whenLabel`, `goals-overview`, `goal-promotion`), the ledger repair, increment 3 (the Plays page), then this step.
+
+### Top recommendations
+
+A second tab on the Plays page. `?tab=recommended` opens it; "My plays" stays the default. It reads the goal list, goal progress and evidence recommendations. Each read is keyed by the workspace identity and sent with its scope. It is advice only: it never starts, sets up or approves anything.
+
+Label audit:
+
+| Where | Before | Now |
+|---|---|---|
+| Basis | Internal engine name | "Goal plan and evidence", "Goal plan", "Evidence in your systems", "Library suggestion" |
+| Authority | "Can act" | "Act granted", "Observe only", "Recommend only", "Not on" |
+| Evidence reason | Engine-prefixed | "Evidence: {title}. Review before acting." |
+| Impact | Engine estimate wording | "Estimated impact: N." or "No impact estimate.", then "It doesn't claim this play will cause a change." |
+| Measure | "target N per {period}" | "target N, last 90 days" (from `PROMOTION_PERIODS`), plus "Verified so far: N" |
+| Empty state | Link to `/goals/new` (no such route in the candidate) | "Open goals", linking to `/goals` |
+| Evidence link | — | "See the evidence in Intelligence" |
+
+No internal engine name appears in the UI.
+
+### Workspace isolation closed in this step
+
+Each of the following is now keyed by the workspace identity and sent with its scope:
+- Intelligence evidence recommendations and their play catalog.
+- Handoff readback, in both the evidence sheet and the overview drawer.
+- Home play impact and plays.
+- Connector usage of plays. It shares the Plays page's `["/api/plays", identity.key]` entry.
+- The objective progress read on `/objectives/[objectiveId]`. It shares the Goal page's key.
+- The assignment page's goal list.
+
+Writes:
+- `runEvidenceRecommendation` now requires a workspace scope.
+- The evidence sheet and the overview drawer refuse to start a play once the workspace has changed, and send nothing. The messages are "Your workspace changed. Reopen this recommendation in the workspace it belongs to." and "Your workspace changed. Nothing was sent. Reopen this in the workspace it belongs to."
+- A result that arrives after a switch is ignored.
+- Goal wizard saves, plan generation and plan approval carry the workspace the wizard was opened in. With no workspace, they refuse with "Select a workspace before saving this goal."
+
+Tests: `__tests__/workspace-isolation.test.tsx` covers scoped keys, the null key before a workspace is known, the refused stale start and the scoped start. The API test asserts the scope on the run.
+
+### Results
+
+| Check | Result |
+|---|---|
+| Vitest | 348 files, 2,280 tests pass, 4 skipped |
+| tsc | 0 errors |
+| ESLint | 0 errors; 4 existing unused-variable warnings in `lib/api.ts` |
+| Rendered Top recommendations (`/e2e/shots/plays?tab=recommended`) | axe 0 violations, no overflow, no console errors, at 1440 and 390 px in light and dark |
+
+Evidence: `evidence/top-recs-isolation/`. The screenshots use fictional fixture data.
+
+### For Algo: still unscoped, app-wide
+
+These are outside this step's surface, so I left them for an architectural decision:
+- `external-datasets-section.tsx`: all reads are unscoped.
+- Home approvals, metrics and agents reads are unscoped.
+- Other Intelligence page keys are built from `orgId` only, without the environment.
+- There is no global SWR cache reset on `WORKSPACE_SCOPE_CHANGED`. An environment switch or a cross-tab change doesn't reload the page, so an unscoped read can show the previous workspace's data. Proposed systemic fix: clear the SWR cache on that event.
+- The overview drawer's default error, "The play was not started. Nothing was changed.", may be untrue after an unknown failure, for example a timeout after the server accepted the request. Not changed here.
+
 ## Next increments (in order)
 
-4. **Top recommendations:** a narrow port with a label audit.
 5. **Desktop `links.ts`,** rebased onto the existing scoped credential and uncertain-approval recovery store.
 6. **Old `/objectives/[objectiveId]` page:** redirect it to the Goal route, with Algo's or the founder's OK. Its cache key is still unscoped in the candidate.

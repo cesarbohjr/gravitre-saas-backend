@@ -1,0 +1,642 @@
+From 33dc0280206bcbc7447a01163180c618c8470099 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 01:33:09 +0000
+Subject: [PATCH 2/2] Front: bind remaining Plays, evidence and goal reads and
+ writes to the active workspace
+
+Evidence recommendations, the play catalog, handoff readback, home play
+impact, connector usage, the objective and assignment goal reads are keyed
+by the workspace identity and sent with its scope. Starting a play from
+evidence or the overview drawer is refused, with nothing sent, once the
+workspace has changed, and its result is ignored if the workspace changes
+while it is in flight. Goal wizard saves, plan generation and approval
+carry the workspace the wizard was opened in.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/__tests__/dashboard-layout.test.ts   |   2 +-
+ .../goals-marketplace-journeys.test.tsx       |   4 +
+ .../intelligence-evidence-api.test.ts         |   4 +-
+ .../__tests__/workspace-isolation.test.tsx    | 132 ++++++++++++++++++
+ apps/web/app/(app)/assignments/[id]/page.tsx  |  12 +-
+ apps/web/app/(app)/intelligence/page.tsx      |   2 +-
+ .../(app)/objectives/[objectiveId]/page.tsx   |  12 +-
+ .../connectors/redesign/connector-usage.ts    |  13 +-
+ .../gravitre/goal-workflow-wizard.tsx         |  19 +++
+ apps/web/components/home/v3/play-outcomes.tsx |   9 +-
+ .../evidence-play-recommendations.tsx         |  32 +++--
+ .../intelligence/overview/overview-drawer.tsx |  18 ++-
+ apps/web/hooks/use-home-dashboard-data.ts     |  13 +-
+ apps/web/lib/api.ts                           |   8 +-
+ apps/web/lib/intelligence-evidence-api.ts     |  11 +-
+ 15 files changed, 250 insertions(+), 41 deletions(-)
+ create mode 100644 apps/web/__tests__/workspace-isolation.test.tsx
+
+diff --git a/apps/web/__tests__/dashboard-layout.test.ts b/apps/web/__tests__/dashboard-layout.test.ts
+index 37f256d535dcb17f1774b569e1b23fe99bcef66c..87934749241225cace3e1aaf9c71da38b2d7a6e5 100644
+--- a/apps/web/__tests__/dashboard-layout.test.ts
++++ b/apps/web/__tests__/dashboard-layout.test.ts
+@@ -84,7 +84,7 @@ describe("Outcome plays dashboard integration", () => {
+     const api = readFileSync(resolve(__dirname, "../lib/api.ts"), "utf8")
+     const hook = readFileSync(resolve(__dirname, "../components/home/v3/play-outcomes.tsx"), "utf8")
+     expect(api).toMatch(/apiUrl\("\/api\/plays"\)/)
+-    expect(hook).toMatch(/playsApi\.list\(\)/)
++    expect(hook).toMatch(/playsApi\.list\(scope\)/)
+   })
+ 
+   it("renders Play readiness inside the existing Dashboard Measure surface", () => {
+diff --git a/apps/web/__tests__/gravitre/goals-marketplace-journeys.test.tsx b/apps/web/__tests__/gravitre/goals-marketplace-journeys.test.tsx
+index adaadba0c8ca22153ec80b4efc83c61805d4dbea..dd247525eab8fad2f10ca57d6d4b284ca9572e02 100644
+--- a/apps/web/__tests__/gravitre/goals-marketplace-journeys.test.tsx
++++ b/apps/web/__tests__/gravitre/goals-marketplace-journeys.test.tsx
+@@ -75,6 +75,10 @@ vi.mock("next/navigation", () => ({
+ vi.mock("@/lib/auth-context", () => ({
+   useAuth: () => ({ user: { id: "user" } }),
+ }))
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: { userId: "u1", workspace: '["org-1","production"]', key: "k" }, loading: false, signedIn: true }),
++  useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org-1", environment: "production" } }),
++}))
+ vi.mock("@/lib/use-org-admin", () => ({
+   useOrgAdmin: () => ({ isAdmin: true }),
+ }))
+diff --git a/apps/web/__tests__/intelligence-evidence-api.test.ts b/apps/web/__tests__/intelligence-evidence-api.test.ts
+index 5342728278166661ded2bb8daefb31c8d78e158b..6bca64c8dd169df7be5964b93d3865542936058c 100644
+--- a/apps/web/__tests__/intelligence-evidence-api.test.ts
++++ b/apps/web/__tests__/intelligence-evidence-api.test.ts
+@@ -27,9 +27,11 @@ describe("Intelligence evidence recommendation API wiring", () => {
+         playRun: { status: "awaiting_approval" }, verifiedBusinessOutcome: false }),
+       { status: 200, headers: { "content-type": "application/json" } },
+     ))
+-    const result = await intelligenceEvidenceApi.runEvidenceRecommendation("rec/1", "installed-a")
++    const scope = { orgId: "org-1", environment: "production", isCurrent: () => true }
++    const result = await intelligenceEvidenceApi.runEvidenceRecommendation("rec/1", "installed-a", scope)
+     expect(result.verifiedBusinessOutcome).toBe(false)
+     const [url, request] = vi.mocked(apiFetch).mock.calls[0]
++    expect(request?.workspaceScope).toBe(scope)
+     expect(url).toContain("/evidence-recommendations/rec%2F1/play-runs")
+     expect(request?.method).toBe("POST")
+     expect(JSON.parse(String(request?.body))).toEqual({ installation_id: "installed-a" })
+diff --git a/apps/web/__tests__/workspace-isolation.test.tsx b/apps/web/__tests__/workspace-isolation.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0d3e3a44aecd20c965d6aea303aece8c4299706
+--- /dev/null
++++ b/apps/web/__tests__/workspace-isolation.test.tsx
+@@ -0,0 +1,132 @@
++// @vitest-environment jsdom
++import { beforeEach, describe, expect, it, vi } from "vitest"
++import { act } from "react"
++import { createRoot } from "react-dom/client"
++
++function renderHook(hook: () => unknown) {
++  function Probe() {
++    hook()
++    return null
++  }
++  const root = createRoot(document.createElement("div"))
++  act(() => root.render(<Probe />))
++  act(() => root.unmount())
++}
++
++const swrCalls: Array<{ key: unknown; fetch: (key: never) => unknown }> = []
++vi.mock("swr", () => ({
++  default: (key: unknown, fetch: (key: never) => unknown) => {
++    swrCalls.push({ key, fetch })
++    return { data: undefined, error: undefined, mutate: vi.fn() }
++  },
++}))
++
++const workspace = vi.hoisted(() => ({
++  identity: { userId: "u1", workspace: '["org-1","production"]', key: '["u1","[\\"org-1\\",\\"production\\"]"]' } as
++    | { userId: string; workspace: string; key: string }
++    | null,
++  scope: { orgId: "org-1", environment: "production", isCurrent: () => true } as Record<string, unknown> | undefined,
++}))
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: workspace.identity, loading: false, signedIn: true }),
++  useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: workspace.scope }),
++}))
++
++const api = vi.hoisted(() => ({
++  fetcher: vi.fn(async () => ({})),
++  apiFetch: vi.fn(),
++  playsList: vi.fn(async () => ({ plays: [] })),
++}))
++vi.mock("@/lib/fetcher", () => ({ fetcher: api.fetcher, apiFetch: api.apiFetch, apiFetcher: api.fetcher }))
++vi.mock("@/lib/api", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("@/lib/api")>()
++  return { ...actual, playsApi: { ...actual.playsApi, list: api.playsList } }
++})
++
++import { EvidenceRecommendationSheet, useEvidenceRecommendations } from "@/components/intelligence/evidence-play-recommendations"
++import { usePlays } from "@/components/connectors/redesign/connector-usage"
++
++beforeEach(() => {
++  swrCalls.length = 0
++  vi.clearAllMocks()
++  workspace.identity = { userId: "u1", workspace: '["org-1","production"]', key: "id-org-1" }
++  workspace.scope = { orgId: "org-1", environment: "production", isCurrent: () => true }
++})
++
++describe("workspace-scoped reads", () => {
++  it("keys evidence recommendations and the play catalog by workspace and reads them with its scope", async () => {
++    renderHook(() => useEvidenceRecommendations(true))
++    const keys = swrCalls.map((call) => call.key)
++    expect(keys).toContainEqual(["intelligence/evidence-recommendations", "id-org-1"])
++    expect(keys).toContainEqual(["intelligence/evidence-play-catalog", "id-org-1"])
++    const catalog = swrCalls.find((call) => JSON.stringify(call.key).includes("evidence-play-catalog"))
++    await catalog?.fetch(catalog.key as never)
++    expect(api.playsList).toHaveBeenCalledWith(workspace.scope)
++    const recs = swrCalls.find((call) => JSON.stringify(call.key).includes("evidence-recommendations"))
++    await recs?.fetch(recs.key as never)
++    expect(api.fetcher).toHaveBeenCalledWith(
++      expect.stringContaining("/evidence-recommendations"),
++      expect.objectContaining({ workspaceScope: workspace.scope }),
++    )
++  })
++
++  it("reads nothing before a workspace is known", () => {
++    workspace.identity = null
++    workspace.scope = undefined
++    renderHook(() => useEvidenceRecommendations(true))
++    renderHook(() => usePlays(true))
++    expect(swrCalls.every((call) => call.key === null)).toBe(true)
++  })
++
++  it("shares the Plays page cache entry for connector usage and reads it scoped", async () => {
++    renderHook(() => usePlays(true))
++    const call = swrCalls.find((entry) => entry.key !== null)
++    expect(call?.key).toEqual(["/api/plays", "id-org-1"])
++    await call?.fetch(call.key as never)
++    expect(api.fetcher).toHaveBeenCalledWith("/api/plays", expect.objectContaining({ workspaceScope: workspace.scope }))
++  })
++})
++
++describe("workspace-bound writes", () => {
++  const recommendation = {
++    id: "rec-1", title: "Renewals at risk", description: "Three accounts", kind: "risk", sources: [],
++    recommended_play_key: "customer-rescue", advisory_only: true, approval_required: true,
++    business_impact: null, outcome_verified: false,
++  }
++  const plays = [{
++    play: { key: "customer-rescue", name: "Customer rescue" },
++    installation: { id: "inst-1", operatingMode: "ACT WITH APPROVAL" },
++    readiness: { act_with_approval_ready: true },
++  }] as never
++
++  async function clickRequest() {
++    const host = document.createElement("div")
++    document.body.appendChild(host)
++    const root = createRoot(host)
++    await act(async () => root.render(
++      <EvidenceRecommendationSheet recommendation={recommendation} plays={plays} onOpenChange={() => {}} onChanged={() => {}} />,
++    ))
++    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Request approval-governed Play")
++    await act(async () => button?.click())
++    const text = document.body.textContent ?? ""
++    await act(async () => root.unmount())
++    host.remove()
++    return { found: Boolean(button), text }
++  }
++
++  it("refuses to start a play once the workspace has changed, sending nothing", async () => {
++    workspace.scope = { orgId: "org-1", environment: "production", isCurrent: () => false }
++    const { found, text } = await clickRequest()
++    expect(found).toBe(true)
++    expect(api.apiFetch).not.toHaveBeenCalled()
++    expect(text).toContain("Your workspace changed. Reopen this recommendation in the workspace it belongs to.")
++  })
++
++  it("starts the play with the workspace it was opened in", async () => {
++    api.apiFetch.mockResolvedValueOnce(new Response(JSON.stringify({ recommendationId: "rec-1", playKey: "customer-rescue",
++      playRun: {}, verifiedBusinessOutcome: false }), { status: 200 }))
++    await clickRequest()
++    expect(api.apiFetch).toHaveBeenCalledTimes(1)
++    expect(api.apiFetch.mock.calls[0][1]).toEqual(expect.objectContaining({ workspaceScope: workspace.scope }))
++  })
++})
+diff --git a/apps/web/app/(app)/assignments/[id]/page.tsx b/apps/web/app/(app)/assignments/[id]/page.tsx
+index 79a5fff6daddd5dec6794d4064a221e8c447f0ec..d5b03b09328afcff13ced18b02f19a126201188c 100644
+--- a/apps/web/app/(app)/assignments/[id]/page.tsx
++++ b/apps/web/app/(app)/assignments/[id]/page.tsx
+@@ -26,6 +26,7 @@ import { AppShell } from "@/components/gravitre/app-shell"
+ import { WsPage } from "@/components/workspace/ws-page"
+ import { WsArt } from "@/components/workspace/ws-art"
+ import { GOALS_REFRESH_KEY, fetchGoalList } from "@/lib/goals-list"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ import { ExecutionModeBadge } from "@/components/intelligence/execution-mode-badge"
+ import {
+   DropdownMenu,
+@@ -123,9 +124,14 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+ 
+   const goalId = job?.goalId ?? null
+   const goalLinks = job?.goalLinksEnabled === true
+-  const { data: goalList } = useSWR(goalId || goalLinks ? GOALS_REFRESH_KEY : null, fetchGoalList, {
+-    revalidateOnFocus: false,
+-  })
++  // Same workspace-bound key and scoped read as the Goals page.
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const { data: goalList } = useSWR(
++    (goalId || goalLinks) && identity && scope ? ([GOALS_REFRESH_KEY, identity.userId, identity.workspace] as const) : null,
++    () => fetchGoalList(scope),
++    { revalidateOnFocus: false, keepPreviousData: false },
++  )
+   const linkedGoal = goalId ? goalList?.find((g) => g.id === goalId) ?? null : null
+ 
+   const handoff = useMemo(() => parseHandoffResult(job ?? null), [job])
+diff --git a/apps/web/app/(app)/intelligence/page.tsx b/apps/web/app/(app)/intelligence/page.tsx
+index de8795ddd680cd16b1938b05d7c4c0d51574c950..5f833dbeaac49dc5c81f336b18da3fcb833c2fd8 100644
+--- a/apps/web/app/(app)/intelligence/page.tsx
++++ b/apps/web/app/(app)/intelligence/page.tsx
+@@ -314,7 +314,7 @@ function IntelligenceCenterInner() {
+       }),
+     [connectors, metrics, pending, forecasts],
+   )
+-  const evidence = useEvidenceRecommendations(enabled, orgId ?? null)
++  const evidence = useEvidenceRecommendations(enabled)
+   const feed = useMemo(
+     () => [
+       ...evidenceFeedItems(evidence.recommendations, evidence.plays),
+diff --git a/apps/web/app/(app)/objectives/[objectiveId]/page.tsx b/apps/web/app/(app)/objectives/[objectiveId]/page.tsx
+index a57ce6051aed3d5b5943ba5b32fb6280e63d4042..45c2872b81675087e630b14332ac0d5575bad123 100644
+--- a/apps/web/app/(app)/objectives/[objectiveId]/page.tsx
++++ b/apps/web/app/(app)/objectives/[objectiveId]/page.tsx
+@@ -10,15 +10,21 @@ import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-c
+ import { Illustration } from "@/components/gravitre/illustration"
+ import { TYPE } from "@/lib/design-system"
+ import { objectivesApi } from "@/lib/api"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
+ 
+ /** Progress on one objective, measured only on results re-read from the source system. */
+ export default function ObjectiveProgressPage() {
+   const params = useParams<{ objectiveId: string }>()
+   const id = params.objectiveId
+-  const { data, error, mutate } = useSWR(id ? `objective-progress:${id}` : null, () => objectivesApi.progress(id), {
+-    refreshInterval: 60_000,
+-  })
++  // Same workspace-bound key and scoped read as the Goal page, so the two share one cache entry.
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const { data, error, mutate } = useSWR(
++    id && identity && scope ? (["objective-progress", identity.userId, identity.workspace, id] as const) : null,
++    () => objectivesApi.progress(id, scope),
++    { refreshInterval: 60_000, keepPreviousData: false },
++  )
+   const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
+   const display = describeBusinessValue(primary, { loading: !data && !error, failed: Boolean(error) })
+ 
+diff --git a/apps/web/components/connectors/redesign/connector-usage.ts b/apps/web/components/connectors/redesign/connector-usage.ts
+index 62988136e12cef056d871bc8096c2da7fd9d2ccf..d9ce67fee587ffc212c2391dd44138f96da6fc45 100644
+--- a/apps/web/components/connectors/redesign/connector-usage.ts
++++ b/apps/web/components/connectors/redesign/connector-usage.ts
+@@ -8,6 +8,7 @@ import { workflowUsesVendor } from "@/components/connectors/connector-linkage"
+ import { readinessOf } from "@/components/plays/plays-board-model"
+ import type { PlayListItem } from "@/lib/api"
+ import type { Workflow, WorkflowListResponse } from "@/types/api"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ 
+ /**
+  * What uses each connector, from the real catalogs: Plays (GET /api/plays,
+@@ -29,10 +30,14 @@ function vendorsOf(group: GroupLike): string[] {
+ }
+ 
+ export function usePlays(enabled: boolean) {
+-  const { data } = useSWR<{ plays?: PlayListItem[] }>(enabled ? "/api/plays" : null, apiFetcher, {
+-    revalidateOnFocus: false,
+-    dedupingInterval: 60_000,
+-  })
++  // Same key and scoped read as the Plays page, so both share one workspace-bound cache entry.
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const { data } = useSWR<{ plays?: PlayListItem[] }>(
++    enabled && identity && scope ? (["/api/plays", identity.key] as const) : null,
++    ([url]: readonly [string, string]) => apiFetcher<{ plays?: PlayListItem[] }>(url, { workspaceScope: scope }),
++    { revalidateOnFocus: false, dedupingInterval: 60_000, keepPreviousData: false },
++  )
+   return useMemo(() => {
+     const plays = data?.plays ?? []
+     const byVendor = new Map<string, PlayRef[]>()
+diff --git a/apps/web/components/gravitre/goal-workflow-wizard.tsx b/apps/web/components/gravitre/goal-workflow-wizard.tsx
+index 6bef78b48698d1059be3858bc5079cf4fe1096b2..34f97378871cc3e7a1412a12c9d16cc6576a163e 100644
+--- a/apps/web/components/gravitre/goal-workflow-wizard.tsx
++++ b/apps/web/components/gravitre/goal-workflow-wizard.tsx
+@@ -10,6 +10,8 @@ import { apiFetch } from "@/lib/fetcher"
+ import { agentsApi, connectorsApi, workflowsApi } from "@/lib/api"
+ import { CONNECTOR_CATALOG } from "@/lib/connectors"
+ import { useAuth } from "@/lib/auth-context"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
++import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+ import type { GoalRecord } from "@/lib/goals-list"
+ import {
+   GOAL_CADENCES,
+@@ -123,6 +125,20 @@ export function GoalWorkflowWizard({
+ }) {
+   const router = useRouter()
+   const { user } = useAuth()
++  // Every write goes to the workspace the wizard was opened in. If the workspace changes while it
++  // is open (another tab, or an environment switch), the write is refused before it is sent.
++  const { identity: scopeIdentity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(scopeIdentity)
++  const openedScope = useRef<RequestWorkspaceScope | undefined>(undefined)
++  useEffect(() => {
++    if (!open) openedScope.current = undefined
++    else if (!openedScope.current) openedScope.current = scope
++  }, [open, scope])
++  const writeScope = () => {
++    const bound = openedScope.current
++    if (!bound) throw new Error("Select a workspace before saving this goal.")
++    return bound
++  }
+   const [step, setStep] = useState(1)
+   const [objective, setObjective] = useState("")
+   const [department, setDepartment] = useState<GoalDepartmentId | "">("")
+@@ -247,6 +263,7 @@ export function GoalWorkflowWizard({
+     const response = await apiFetch(id ? `/api/goals/${id}` : "/api/goals", {
+       method: id ? "PATCH" : "POST",
+       headers: { "Content-Type": "application/json" },
++      workspaceScope: writeScope(),
+       body: JSON.stringify({
+         objective: objective.trim(),
+         category: department || null,
+@@ -289,6 +306,7 @@ export function GoalWorkflowWizard({
+       const response = await apiFetch(`/api/goals/${id}/generate-plan`, {
+         method: "POST",
+         headers: { "Content-Type": "application/json" },
++        workspaceScope: writeScope(),
+         body: JSON.stringify({
+           objective: objective.trim(),
+           context: [
+@@ -387,6 +405,7 @@ export function GoalWorkflowWizard({
+       const response = await apiFetch(`/api/goals/${goalId}`, {
+         method: "PATCH",
+         headers: { "Content-Type": "application/json" },
++        workspaceScope: writeScope(),
+         body: JSON.stringify({ status: "active" }),
+       })
+       if (!response.ok)
+diff --git a/apps/web/components/home/v3/play-outcomes.tsx b/apps/web/components/home/v3/play-outcomes.tsx
+index fecbb029916f7d314c8ac68adccd591e56b41604..695daf830bd5cf9db3fe6af5cdf297d37fb44af7 100644
+--- a/apps/web/components/home/v3/play-outcomes.tsx
++++ b/apps/web/components/home/v3/play-outcomes.tsx
+@@ -11,6 +11,7 @@ import useSWR from "swr"
+ import { playsApi, type PlayListItem } from "@/lib/api"
+ import { APP_ROUTES } from "@/lib/app-routes"
+ import type { ReportsRange } from "@/lib/dashboard/home-reports"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ 
+ const QUIET = { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 60_000 } as const
+ const PLAYS_PREVIEW = 3
+@@ -28,8 +29,12 @@ const label = { fontSize: 13, color: "var(--gv-muted)" } as const
+ const big = { fontSize: 26, fontWeight: 600, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" } as const
+ 
+ export function PlayOutcomes({ enabled, range }: { enabled: boolean; range: ReportsRange }) {
+-  const impact = useSWR(enabled ? `home/play-impact:${range}` : null, () => playsApi.impact(range), QUIET)
+-  const plays = useSWR(enabled ? "home/plays" : null, () => playsApi.list(), QUIET)
++  // Keyed by the active workspace and read with it; "home/plays" is shared with useHomeDashboardData.
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const on = enabled && Boolean(identity && scope)
++  const impact = useSWR(on ? [`home/play-impact:${range}`, identity?.key] : null, () => playsApi.impact(range, scope), QUIET)
++  const plays = useSWR(on ? ["home/plays", identity?.key] : null, () => playsApi.list(scope), QUIET)
+   const summary = impact.data
+   const list = plays.data?.plays ?? []
+   const showImpact = Boolean(summary && (summary.verifiedResultCount > 0 || summary.pendingVerificationCount > 0))
+diff --git a/apps/web/components/intelligence/evidence-play-recommendations.tsx b/apps/web/components/intelligence/evidence-play-recommendations.tsx
+index b56172a60a72f150649be2b3cb15333120607e03..89da91974951434df26cef9de6ec22e69301697d 100644
+--- a/apps/web/components/intelligence/evidence-play-recommendations.tsx
++++ b/apps/web/components/intelligence/evidence-play-recommendations.tsx
+@@ -21,18 +21,23 @@ import { APP_ROUTES } from "@/lib/app-routes"
+ import { TYPE } from "@/lib/design-system"
+ import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
+ import { cn } from "@/lib/utils"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ 
+ export const EVIDENCE_FEED_PREFIX = "evidence:"
+ 
+-export function useEvidenceRecommendations(enabled: boolean, orgId: string | null) {
+-  const on = enabled && Boolean(orgId)
++export function useEvidenceRecommendations(enabled: boolean) {
++  // Keyed by the active workspace (org and environment) and read with it.
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const on = enabled && Boolean(identity && scope)
+   const recs = useSWR(
+-    on ? ["intelligence/evidence-recommendations", orgId] : null,
+-    () => intelligenceEvidenceApi.evidenceRecommendations(),
+-    { revalidateOnFocus: false },
++    on ? ["intelligence/evidence-recommendations", identity?.key] : null,
++    () => intelligenceEvidenceApi.evidenceRecommendations(scope),
++    { revalidateOnFocus: false, keepPreviousData: false },
+   )
+-  const catalog = useSWR(on ? ["intelligence/evidence-play-catalog", orgId] : null, () => playsApi.list(), {
++  const catalog = useSWR(on ? ["intelligence/evidence-play-catalog", identity?.key] : null, () => playsApi.list(scope), {
+     revalidateOnFocus: false,
++    keepPreviousData: false,
+   })
+   return {
+     recommendations: recs.data?.recommendations ?? [],
+@@ -93,10 +98,12 @@ export function EvidenceRecommendationSheet({
+     () => intelligenceEvidenceApi.sweepUsage(),
+     { revalidateOnFocus: false },
+   )
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
+   const { data: lifecycle, mutate: refreshLifecycle } = useSWR(
+-    id ? ["intelligence/evidence-handoffs", id] : null,
+-    () => intelligenceEvidenceApi.evidenceRecommendationHandoffs(id ?? ""),
+-    { revalidateOnFocus: false },
++    id && identity && scope ? ["intelligence/evidence-handoffs", identity.key, id] : null,
++    () => intelligenceEvidenceApi.evidenceRecommendationHandoffs(id ?? "", scope),
++    { revalidateOnFocus: false, keepPreviousData: false },
+   )
+   const [pending, setPending] = useState(false)
+   const [notice, setNotice] = useState<string | null>(null)
+@@ -106,6 +113,10 @@ export function EvidenceRecommendationSheet({
+ 
+   async function submit() {
+     if (!recommendation) return
++    if (!scope?.isCurrent?.()) {
++      setNotice("Your workspace changed. Reopen this recommendation in the workspace it belongs to.")
++      return
++    }
+     if (!installationId) {
+       setNotice("Configure an approval-governed, ready Play before requesting execution.")
+       return
+@@ -113,7 +124,8 @@ export function EvidenceRecommendationSheet({
+     setPending(true)
+     setNotice(null)
+     try {
+-      const result = await intelligenceEvidenceApi.runEvidenceRecommendation(recommendation.id, installationId)
++      const result = await intelligenceEvidenceApi.runEvidenceRecommendation(recommendation.id, installationId, scope)
++      if (!scope.isCurrent?.()) return
+       void refreshLifecycle()
+       setNotice(
+         `Play request submitted to the governed runtime. Review its approvals and tracked outcomes under Plays → ${result.playKey}. No business outcome has been verified yet.`,
+diff --git a/apps/web/components/intelligence/overview/overview-drawer.tsx b/apps/web/components/intelligence/overview/overview-drawer.tsx
+index 95423a44d6fb3f9ca3a76084ad11ff8cdac8f608..0cc2bc4e89e04bef328583db1b2516788ed7ab2d 100644
+--- a/apps/web/components/intelligence/overview/overview-drawer.tsx
++++ b/apps/web/components/intelligence/overview/overview-drawer.tsx
+@@ -48,6 +48,7 @@ import {
+ } from "@/lib/api"
+ import { APP_ROUTES } from "@/lib/app-routes"
+ import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ import "./overview.css"
+ 
+ export type OverviewDrawerState =
+@@ -346,8 +347,12 @@ function FixSection({
+     Boolean(installationId) &&
+     entry?.installation?.operatingMode === "ACT WITH APPROVAL" &&
+     Boolean(entry?.readiness.act_with_approval_ready)
+-  const { data: lifecycle, mutate } = useSWR(["intelligence/evidence-handoffs", rec.id], () =>
+-    intelligenceEvidenceApi.evidenceRecommendationHandoffs(rec.id),
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const { data: lifecycle, mutate } = useSWR(
++    identity && scope ? ["intelligence/evidence-handoffs", identity.key, rec.id] : null,
++    () => intelligenceEvidenceApi.evidenceRecommendationHandoffs(rec.id, scope),
++    { keepPreviousData: false },
+   )
+   const [sending, setSending] = useState(false)
+   const [failure, setFailure] = useState<string | null>(null)
+@@ -375,17 +380,22 @@ function FixSection({
+ 
+   async function request() {
+     if (!installationId || sending) return
++    if (!scope?.isCurrent?.()) {
++      setFailure("Your workspace changed. Nothing was sent. Reopen this in the workspace it belongs to.")
++      return
++    }
+     setSending(true)
+     setFailure(null)
+     try {
+-      await intelligenceEvidenceApi.runEvidenceRecommendation(rec.id, installationId)
++      await intelligenceEvidenceApi.runEvidenceRecommendation(rec.id, installationId, scope)
++      if (!scope.isCurrent?.()) return
+       await mutate()
+       onChanged()
+       toast.success(`Sent ${name} for approval`, { description: "Nothing changes in your apps until someone approves it." })
+     } catch (err) {
+       setFailure(err instanceof Error ? err.message : "The play was not started. Nothing was changed.")
+     } finally {
+-      setSending(false)
++      if (scope.isCurrent?.()) setSending(false)
+     }
+   }
+ 
+diff --git a/apps/web/hooks/use-home-dashboard-data.ts b/apps/web/hooks/use-home-dashboard-data.ts
+index 035b82cb2423d01ea8aaf2b5e093c1495608345f..8c47f22e1fee3528c36a421df3a2d370b4903af9 100644
+--- a/apps/web/hooks/use-home-dashboard-data.ts
++++ b/apps/web/hooks/use-home-dashboard-data.ts
+@@ -17,6 +17,7 @@ import {
+ } from "@/lib/dashboard/normalize-metrics"
+ import type { DashboardRange } from "@/lib/dashboard/types"
+ import type { Agent } from "@/types/api"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ 
+ export type HomeDashboardData = {
+   agents: Agent[]
+@@ -85,6 +86,10 @@ function rangeToApi(range: DashboardRange): string {
+ }
+ 
+ export function useHomeDashboardData(enabled: boolean, range: DashboardRange = "7d") {
++  // Play reads are keyed by the active workspace and sent with it (shared with Home's PlayOutcomes).
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const playsOn = enabled && Boolean(identity && scope)
+   const { data: learning } = useSWR(
+     enabled ? "home/learning-progress" : null,
+     () => intelligenceApi.learningProgress(),
+@@ -136,13 +141,13 @@ export function useHomeDashboardData(enabled: boolean, range: DashboardRange = "
+     { revalidateOnFocus: false, shouldRetryOnError: false },
+   )
+   const { data: playImpact } = useSWR(
+-    enabled ? "home/play-impact" : null,
+-    () => playsApi.impact(),
++    playsOn ? ["home/play-impact", identity?.key] : null,
++    () => playsApi.impact(undefined, scope),
+     { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 60_000 },
+   )
+   const { data: playsData } = useSWR(
+-    enabled ? "home/plays" : null,
+-    () => playsApi.list(),
++    playsOn ? ["home/plays", identity?.key] : null,
++    () => playsApi.list(scope),
+     { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 60_000 },
+   )
+ 
+diff --git a/apps/web/lib/api.ts b/apps/web/lib/api.ts
+index 313b78fd8fdb4191d71a653fe1547ec17703d531..31d7e6dcada9bb9106a8c9841e7877538bd73208 100644
+--- a/apps/web/lib/api.ts
++++ b/apps/web/lib/api.ts
+@@ -2833,15 +2833,15 @@ export type DashboardTemplate = {
+ }
+ 
+ export const playsApi = {
+-  list: () =>
++  list: (workspaceScope?: RequestWorkspaceScope) =>
+     fetcher<{
+       plays: PlayListItem[]
+       count: number
+       executionAuthority: string
+       policyNote: string
+-    }>(apiUrl("/api/plays")),
+-  impact: (range?: BusinessMetricRange) =>
+-    fetcher<PlayImpactSummary>(apiUrl(`/api/plays/impact${range ? `?range=${range}` : ""}`)),
++    }>(apiUrl("/api/plays"), { workspaceScope }),
++  impact: (range?: BusinessMetricRange, workspaceScope?: RequestWorkspaceScope) =>
++    fetcher<PlayImpactSummary>(apiUrl(`/api/plays/impact${range ? `?range=${range}` : ""}`), { workspaceScope }),
+   /** A Play's own result history (Play-scoped). Never a goal's attribution: that is CR-3 `linkedRecords`. */
+   outcomes: (playKey: string, opts?: { limit?: number; workspaceScope?: RequestWorkspaceScope }) =>
+     fetcher<{ playKey: string; outcomes: Array<Record<string, unknown>>; count: number; truthRule: string }>(
+diff --git a/apps/web/lib/intelligence-evidence-api.ts b/apps/web/lib/intelligence-evidence-api.ts
+index abbea46e439c4f3915b4d2e2064f9175feaeb7a5..b9696f9ae6d8639983764537b3695486fa688e25 100644
+--- a/apps/web/lib/intelligence-evidence-api.ts
++++ b/apps/web/lib/intelligence-evidence-api.ts
+@@ -8,10 +8,11 @@ function apiUrl(path: string): string {
+   return path.startsWith("/api/") && base.endsWith("/api") ? `${base}${path.slice(4)}` : `${base}${path}`
+ }
+ 
+-async function postJson<T>(url: string, data: unknown): Promise<T> {
++async function postJson<T>(url: string, data: unknown, workspaceScope?: RequestWorkspaceScope): Promise<T> {
+   const response = await apiFetch(url, {
+     method: "POST", headers: { "Content-Type": "application/json" },
+     body: JSON.stringify(data),
++    workspaceScope,
+   })
+   if (!response.ok) throw new Error(`Request failed: ${response.status}`)
+   return (await response.json()) as T
+@@ -48,7 +49,7 @@ export const intelligenceEvidenceApi = {
+       apiUrl("/api/intelligence/overview/evidence-recommendations"),
+       { workspaceScope },
+     ),
+-  evidenceRecommendationHandoffs: (recommendationId: string) =>
++  evidenceRecommendationHandoffs: (recommendationId: string, workspaceScope?: RequestWorkspaceScope) =>
+     fetcher<{
+       recommendationId: string
+       handoffs: Array<{
+@@ -60,8 +61,9 @@ export const intelligenceEvidenceApi = {
+         outcomes: Array<{ outcomeId: string; verified: boolean; verificationState: string }>
+       }>
+       count: number
+-    }>(apiUrl(`/api/intelligence/overview/evidence-recommendations/${encodeURIComponent(recommendationId)}/handoffs`)),
+-  runEvidenceRecommendation: (recommendationId: string, installationId: string) =>
++    }>(apiUrl(`/api/intelligence/overview/evidence-recommendations/${encodeURIComponent(recommendationId)}/handoffs`), { workspaceScope }),
++  /** Starts a governed Play run, so it always names the workspace it is for. */
++  runEvidenceRecommendation: (recommendationId: string, installationId: string, workspaceScope: RequestWorkspaceScope) =>
+     postJson<{
+       recommendationId: string
+       playKey: string
+@@ -71,5 +73,6 @@ export const intelligenceEvidenceApi = {
+     }>(
+       apiUrl(`/api/intelligence/overview/evidence-recommendations/${encodeURIComponent(recommendationId)}/play-runs`),
+       { installation_id: installationId },
++      workspaceScope,
+     ),
+ }
+-- 
+2.43.0
+
