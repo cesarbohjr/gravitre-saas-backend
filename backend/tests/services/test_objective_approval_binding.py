@@ -240,3 +240,29 @@ def test_dispatch_precondition_requires_the_original_observed_status(monkeypatch
         with pytest.raises(ToolValidationError) as blocked:
             verify()
         assert blocked.value.code == "objective_binding_precondition_failed"
+
+
+def test_registered_sla_rescue_materializes_both_read_and_write_inputs():
+    from app.marketplace.marketplace3.msp_service_desk import build_msp_service_desk_outcome_pack_config
+    from app.workflows.binding_validation import missing_external_tool_inputs
+    from app.services.workflow_approval_scope import definition_digest_matches
+
+    play = next(p for p in build_msp_service_desk_outcome_pack_config()["plays"] if p["key"] == "sla-rescue")
+    template = {"steps": play["workflow_steps"]}
+    assert missing_external_tool_inputs(template, {}) == ["TARGET_STATUS", "TICKET_ID"]
+    candidate = compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=template)
+    assert missing_external_tool_inputs(candidate["definition"], {}) == []
+    actions = {step["config"]["action"]: step["config"]["params"]
+               for step in candidate["definition"]["steps"] if step.get("type") == "invoke_tool"}
+    assert actions == {
+        "freshservice.tickets.get": {"connector_id": CONN, "ticket_id": 42, "include": "stats"},
+        "freshservice.tickets.activities": {"connector_id": CONN, "ticket_id": 42},
+        ACTION: {"connector_id": CONN, "ticket_id": 42, "status": 4},
+    }
+    assert definition_digest_matches(candidate["approval_scope"], candidate["definition"])
+    actions["freshservice.tickets.get"]["ticket_id"] = 43
+    assert not definition_digest_matches(candidate["approval_scope"], candidate["definition"])
+    changed = deepcopy(template)
+    changed["steps"][0]["config"]["param_sources"]["ticket_id"] = "$OTHER_TICKET"
+    with pytest.raises(CapabilityBindingRequired, match="ticket read"):
+        compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=changed)

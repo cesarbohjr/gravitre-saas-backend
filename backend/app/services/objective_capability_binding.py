@@ -267,6 +267,29 @@ def compile_objective_approval_candidate(
         config["params"] = dict(args)
         config["connector_id"] = args["connector_id"]
 
+    # The existing SLA Rescue workflow reads the same ticket before its
+    # approved write. Do not leave those reads to ambient parameters or the
+    # provider's default connector selection.
+    read_actions = {"freshservice.tickets.get", "freshservice.tickets.activities"}
+    for step in _iter_definition_steps(compiled):
+        read_action = _invoke_action_from_step(step)
+        if read_action not in read_actions:
+            continue
+        config = step.get("config")
+        sources = config.get("param_sources") if isinstance(config, dict) else None
+        allowed = {"ticket_id", "include"} if read_action == "freshservice.tickets.get" else {"ticket_id"}
+        if (not isinstance(sources, dict) or not set(sources) <= allowed
+                or sources.get("ticket_id") != "$TICKET_ID"
+                or ("include" in sources and sources["include"] != "stats")
+                or config.get("params") or config.get("args") or config.get("paramSources")
+                or config.get("connector_id")):
+            raise CapabilityBindingRequired("The workflow changed its required ticket read inputs")
+        config["params"] = {"connector_id": args["connector_id"], "ticket_id": record}
+        if "include" in sources:
+            config["params"]["include"] = "stats"
+        config["connector_id"] = args["connector_id"]
+        config.pop("param_sources")
+
     # The existing approval digest covers this metadata and the materialized
     # definition. Posting the returned metadata is not a valid execute request.
     compiled["_core_objective_binding"] = {
