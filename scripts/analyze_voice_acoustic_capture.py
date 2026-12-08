@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 
@@ -21,6 +22,22 @@ def analyze(manifest: dict, *, audio: bytes | None = None) -> dict:
         raise ValueError("invalid or unbounded observations")
     if manifest.get("captured_audio_kind") != "post_duck_browser_stream":
         raise ValueError("unsupported capture provenance")
+
+    # Keep older v1 manifests readable, but never treat an independently
+    # supplied file as a corroborated pair without the capture-side commitment.
+    expected_audio = manifest.get("audio_sha256")
+    if "audio_sha256" in manifest and (
+        not isinstance(expected_audio, str) or re.fullmatch(r"[0-9a-f]{64}", expected_audio) is None
+    ):
+        raise ValueError("invalid capture audio digest")
+    actual_audio = hashlib.sha256(audio).hexdigest() if audio is not None else None
+    if expected_audio is not None and actual_audio is not None and expected_audio != actual_audio:
+        raise ValueError("recording SHA-256 does not match the capture manifest")
+    link_status = (
+        "NOT_PROVIDED" if actual_audio is None else
+        "UNVERIFIED_LEGACY" if expected_audio is None else
+        "SHA256_MATCHED"
+    )
 
     timings = []
     for row in rows:
@@ -85,7 +102,8 @@ def analyze(manifest: dict, *, audio: bytes | None = None) -> dict:
     return {
         "schema": "gravitre.acoustic-triage.v1",
         "evidence_class": "browser_post_duck_capture",
-        "audio_sha256": hashlib.sha256(audio).hexdigest() if audio is not None else None,
+        "audio_sha256": actual_audio,
+        "audio_link_status": link_status,
         "events": counts,
         "recovered_starvation_events": recovered_starvations[:100],
         "maximum_pcm_arrival_gap_ms": max(enqueue_gaps) if enqueue_gaps else None,

@@ -1,4 +1,5 @@
 """Pure offline analysis contracts for explicit browser acoustic captures."""
+import hashlib
 import importlib.util
 import unittest
 from pathlib import Path
@@ -60,6 +61,26 @@ class AcousticTriageContracts(unittest.TestCase):
             ("pcm_enqueue", 1000, None),
         ]))
         self.assertNotIn("long_client_pcm_arrival_gap__cause_unverified", result["candidate_signatures"])
+
+    def test_manifest_digest_binds_the_recording_to_its_timeline(self):
+        sample = b"post-duck synthetic recording"
+        capture = manifest([("pcm_enqueue", 0, None)])
+        capture["audio_sha256"] = hashlib.sha256(sample).hexdigest()
+        paired = module.analyze(capture, audio=sample)
+        self.assertEqual(paired["audio_link_status"], "SHA256_MATCHED")
+        self.assertEqual(paired["physical_speaker_quality"], "NOT_VERIFIED")
+        self.assertEqual(module.analyze(capture)["audio_link_status"], "NOT_PROVIDED")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            module.analyze(capture, audio=b"wrong recording")
+
+    def test_invalid_commitment_and_legacy_diagnostic_are_distinct(self):
+        capture = manifest([("pcm_enqueue", 0, None)])
+        self.assertEqual(module.analyze(capture, audio=b"legacy")["audio_link_status"],
+                         "UNVERIFIED_LEGACY")
+        for bad in (None, [], "abc", "G" * 64):
+            capture["audio_sha256"] = bad
+            with self.assertRaisesRegex(ValueError, "invalid capture audio digest"):
+                module.analyze(capture)
 
     def test_does_not_allow_bad_or_unbounded_manifest(self):
         with self.assertRaises(ValueError):

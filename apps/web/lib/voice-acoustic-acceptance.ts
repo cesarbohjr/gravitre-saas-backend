@@ -15,6 +15,7 @@ export type AcousticAcceptanceManifest = {
   started_monotonic_ms: number
   duration_ms: number
   mime_type: string
+  audio_sha256: string
   audio_context_sample_rate: number
   observations: Array<AcousticTimingEvent | {
     event: "context_state"
@@ -134,12 +135,18 @@ export function createAcousticAcceptanceCapture(ctx: AudioContext) {
         if (disposed) throw new Error("Acoustic capture disposed")
         const mime = current.mimeType || "application/octet-stream"
         const audio = new Blob(blobs, { type: mime })
+        if (!audio.size) throw new Error("Acoustic recording contains no audio")
+        if (!globalThis.crypto?.subtle) throw new Error("Acoustic capture requires a secure browser context")
+        const digest = await globalThis.crypto.subtle.digest("SHA-256", await audio.arrayBuffer())
+        if (disposed) throw new Error("Acoustic capture disposed")
+        const audioSha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
         const manifest: AcousticAcceptanceManifest = {
           schema: "gravitre.acoustic-acceptance.v1",
           captured_audio_kind: "post_duck_browser_stream",
           started_monotonic_ms: began,
           duration_ms: Math.max(0, ended - began),
           mime_type: mime,
+          audio_sha256: audioSha256,
           audio_context_sample_rate: ctx.sampleRate,
           observations: records.slice(),
           limits: {
@@ -148,7 +155,6 @@ export function createAcousticAcceptanceCapture(ctx: AudioContext) {
             provider_tts_generation_times_not_measured: true,
           },
         }
-        if (!audio.size) throw new Error("Acoustic recording contains no audio")
         return { audio, manifest }
       } finally {
         release(current)

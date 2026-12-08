@@ -21,8 +21,10 @@ billing, customer-data capture, deployment or release promotion.
   `flush` and `context_state` events. It does not contain transcripts,
   credentials, microphone samples or user-entered speech.
 - The offline script `scripts/analyze_voice_acoustic_capture.py` parses the
-  local JSON and optional matching audio, records the audio SHA256, and
-  produces tentative failure signatures. It never uploads material.
+  local JSON and optional audio, verifies the SHA-256 recorded by new browser
+  captures, and rejects a mismatched recording. Older manifests without an
+  audio digest remain readable and are labelled unlinked. This check verifies
+  file pairing, not physical provenance. The script produces tentative failure signatures. It never uploads material.
 - The existing `scripts/voice_paired_live.py` captures *received* PCM from
   actual provider-side sessions only when the separately authorized isolated
   acceptance environment and paid-provider credentials are supplied. That

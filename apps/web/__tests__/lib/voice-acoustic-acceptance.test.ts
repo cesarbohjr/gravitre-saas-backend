@@ -44,6 +44,7 @@ describe("explicit local acoustic acceptance capture", () => {
     capture.onAcousticTiming({ event: "duck", monotonic_ms: 20, audio_context_s: 0.42 })
     const { audio, manifest } = await capture.stop()
     expect(audio.size).toBeGreaterThan(0)
+    expect(manifest.audio_sha256).toBe("2342d4a5767f7bd96405dfb109791c6d386482907fd023a34de1770f4939f1fd")
     expect(manifest.captured_audio_kind).toBe("post_duck_browser_stream")
     expect(manifest.observations.map((event) => event.event)).toEqual(["context_state", "pcm_enqueue", "duck"])
     expect(manifest.limits.browser_stream_not_physical_speaker).toBe(true)
