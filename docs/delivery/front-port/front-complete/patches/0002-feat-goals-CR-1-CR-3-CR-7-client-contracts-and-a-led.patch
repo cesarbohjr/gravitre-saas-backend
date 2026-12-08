@@ -1,7 +1,7 @@
 From 018dff4d55f86efe2eec637c8dedb8f94c7bf5db Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 7 Dec 2026 23:55:53 +0000
-Subject: [PATCH 02/12] feat(goals): CR-1/CR-3/CR-7 client contracts and a
+Subject: [PATCH 02/13] feat(goals): CR-1/CR-3/CR-7 client contracts and a
  ledger built on Core's linked records
 
 - objectivesApi: progress, resolve, promote, replan and execute, each bound to the workspace

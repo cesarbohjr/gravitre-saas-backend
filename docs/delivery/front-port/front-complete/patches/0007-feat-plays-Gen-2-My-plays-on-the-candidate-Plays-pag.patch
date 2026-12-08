@@ -1,7 +1,7 @@
 From 784edf75b42072fbed015c9b3166feaf76d204f9 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 8 Dec 2026 01:06:07 +0000
-Subject: [PATCH 07/12] feat(plays): Gen 2 My plays on the candidate Plays
+Subject: [PATCH 07/13] feat(plays): Gen 2 My plays on the candidate Plays
  page, scoped to the active workspace
 
 - The Plays list, its impact counts and Play history are read with the active

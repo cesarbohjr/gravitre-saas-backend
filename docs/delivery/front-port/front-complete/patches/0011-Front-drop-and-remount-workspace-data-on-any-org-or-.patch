@@ -1,7 +1,7 @@
 From bb7618c96551e990bccf01a43c95d9aa67e7d08a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 8 Dec 2026 01:58:53 +0000
-Subject: [PATCH 11/12] Front: drop and remount workspace data on any org or
+Subject: [PATCH 11/13] Front: drop and remount workspace data on any org or
  environment change
 
 A WorkspaceBoundary below AuthProvider wraps every provider and page that

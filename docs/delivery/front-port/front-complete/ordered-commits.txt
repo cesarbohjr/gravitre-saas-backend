@@ -10,3 +10,4 @@ f9b1a8ad33867147072d5bf03b8524f09c513123 53a092b9f2de94dbcfe5c3b0a5622ac0777706d
 de7f401a1bf1622143e1b2340c5db8d5d261414e 6cb3771b0574e4d09ace9b8fcceb0b1c60e6023c Front: never present an uncertain write as a confirmed non-event
 bb7618c96551e990bccf01a43c95d9aa67e7d08a e7499c780ba91f9cacb5a24795a1b05c6d6e5b15 Front: drop and remount workspace data on any org or environment change
 8e63d8b3a6176cd5befced8a489bec64de4470bc 894b543a8603b16dc158aecea674bb4dd1af4895 Desktop: safe links, offline decisions, unconfirmed-approval recovery, update policy
+6934f6a494d8769a3d7eb7d0059716c1fe00f271 95689c116467318a1e29713176f1a8e09f94d783 Front: native link gate, narrower desktop capabilities, workspace-tagged links

@@ -1,0 +1,465 @@
+From 6934f6a494d8769a3d7eb7d0059716c1fe00f271 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 02:28:29 +0000
+Subject: [PATCH 13/13] Front: native link gate, narrower desktop capabilities,
+ workspace-tagged links
+
+- Desktop (Rust): open_web_deep_link now resolves every target through
+  links::resolve, so only Gravitre paths and plain https links reach the OS;
+  an unsafe GRAVITRE_APP_BASE falls back to https://gravitre.app.
+- Desktop: drop the unused shell:allow-open and store:default capabilities
+  from the page.
+- Desktop: links in answers render as links only when they would open safely;
+  otherwise the label is shown as text.
+- Web: links from the desktop carry ws/env. If they match the current
+  workspace the tags are removed; otherwise a notice says so and offers a
+  switch the person must choose. Nothing switches on its own.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../src-tauri/capabilities/default.json       |   2 -
+ apps/desktop/src-tauri/src/lib.rs             |  15 +--
+ apps/desktop/src-tauri/src/links.rs           | 115 ++++++++++++++++++
+ .../src/__tests__/rich-text-links.test.tsx    |  28 +++++
+ apps/desktop/src/components/RichText.tsx      |  14 ++-
+ .../gravitre/workspace-link-notice.test.tsx   |  78 ++++++++++++
+ apps/web/app/(app)/layout.tsx                 |  12 +-
+ .../gravitre/workspace-link-notice.tsx        |  79 ++++++++++++
+ 8 files changed, 326 insertions(+), 17 deletions(-)
+ create mode 100644 apps/desktop/src-tauri/src/links.rs
+ create mode 100644 apps/desktop/src/__tests__/rich-text-links.test.tsx
+ create mode 100644 apps/web/__tests__/gravitre/workspace-link-notice.test.tsx
+ create mode 100644 apps/web/components/gravitre/workspace-link-notice.tsx
+
+diff --git a/apps/desktop/src-tauri/capabilities/default.json b/apps/desktop/src-tauri/capabilities/default.json
+index 9470faf56dc68fc70f4b7a3ffe2e30ba57e8761d..b09c9b3cac8ed873bf23920aed46090020d7e88e 100644
+--- a/apps/desktop/src-tauri/capabilities/default.json
++++ b/apps/desktop/src-tauri/capabilities/default.json
+@@ -12,13 +12,11 @@
+     "core:window:allow-set-focus",
+     "core:window:allow-is-visible",
+     "core:app:allow-default-window-icon",
+-    "shell:allow-open",
+     "global-shortcut:allow-is-registered",
+     "global-shortcut:allow-register",
+     "global-shortcut:allow-unregister",
+     "notification:default",
+     "deep-link:default",
+-    "store:default",
+     "core:window:allow-unminimize",
+     "deep-link:allow-get-current",
+     "autostart:allow-enable",
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 36046a083b162b4daa48e57602f48bc4d7e384b3..d77848945d94f978d77948e31c375cb4906edac8 100644
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -1,3 +1,5 @@
++mod links;
++
+ use std::sync::Mutex;
+ 
+ use tauri::{
+@@ -42,15 +44,10 @@ fn log(line: &str) {
+ 
+ #[tauri::command]
+ fn open_web_deep_link(app: AppHandle, path: String) -> Result<(), String> {
+-    let base = std::env::var("GRAVITRE_APP_BASE").unwrap_or_else(|_| "https://gravitre.app".into());
+-    let url = if path.starts_with("http://") || path.starts_with("https://") {
+-        path
+-    } else {
+-        format!(
+-            "{}/{}",
+-            base.trim_end_matches('/'),
+-            path.trim_start_matches('/')
+-        )
++    let base = links::app_base(std::env::var("GRAVITRE_APP_BASE").ok().as_deref());
++    let Some(url) = links::resolve(&base, &path) else {
++        log("refused to open a link that isn't a Gravitre path or a plain https URL");
++        return Err("link refused".into());
+     };
+     tauri_plugin_shell::ShellExt::shell(&app)
+         .open(url, None)
+diff --git a/apps/desktop/src-tauri/src/links.rs b/apps/desktop/src-tauri/src/links.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3312c1b418aaac3e0f7a84ae959d3e6931f32f11
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/links.rs
+@@ -0,0 +1,115 @@
++//! The last check before a link reaches the operating system. The page applies the same rules
++//! (src/lib/links.ts); this repeats them so a compromised or buggy page still can't hand the OS a
++//! `file:`, `javascript:` or custom-scheme link, or one that hides its real host behind a username.
++
++const DEFAULT_APP_BASE: &str = "https://gravitre.app";
++
++/// True for hosts where plain http is allowed: a local development server only.
++fn is_local(host: &str) -> bool {
++    host == "localhost" || host == "127.0.0.1"
++}
++
++/// The scheme, host (without port) and the rest of an http(s) URL; None for anything else.
++fn split(url: &str) -> Option<(&str, &str, &str)> {
++    let (scheme, rest) = if let Some(rest) = url.strip_prefix("https://") {
++        ("https", rest)
++    } else if let Some(rest) = url.strip_prefix("http://") {
++        ("http", rest)
++    } else {
++        return None;
++    };
++    let end = rest.find(|c| c == '/' || c == '?' || c == '#').unwrap_or(rest.len());
++    let authority = &rest[..end];
++    // A username or password is how a link disguises the host it really opens.
++    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
++        return None;
++    }
++    let host = match authority.rsplit_once(':') {
++        Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => host,
++        Some(_) => return None,
++        None => authority,
++    };
++    if host.is_empty() {
++        return None;
++    }
++    Some((scheme, host, &rest[end..]))
++}
++
++/// An absolute URL the OS may open, or None.
++fn allowed_absolute(url: &str) -> Option<String> {
++    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
++        return None;
++    }
++    let (scheme, host, _) = split(url)?;
++    if scheme == "http" && !is_local(&host.to_ascii_lowercase()) {
++        return None;
++    }
++    Some(url.to_string())
++}
++
++/// The web app's origin: GRAVITRE_APP_BASE when it is itself safe, otherwise gravitre.app.
++pub fn app_base(configured: Option<&str>) -> String {
++    configured
++        .and_then(|value| allowed_absolute(value.trim().trim_end_matches('/')))
++        .unwrap_or_else(|| DEFAULT_APP_BASE.to_string())
++}
++
++/// Resolves what the page asked to open: a path ("/runs/1") on the web app, or an absolute
++/// https link. Returns None, opening nothing, for anything else.
++pub fn resolve(base: &str, target: &str) -> Option<String> {
++    let target = target.trim();
++    if target.starts_with('/') && !target.starts_with("//") {
++        return allowed_absolute(&format!("{}{}", base.trim_end_matches('/'), target));
++    }
++    allowed_absolute(target)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const BASE: &str = "https://gravitre.app";
++
++    #[test]
++    fn opens_paths_on_the_web_app() {
++        assert_eq!(resolve(BASE, "/runs/1?ws=org_a").as_deref(), Some("https://gravitre.app/runs/1?ws=org_a"));
++    }
++
++    #[test]
++    fn opens_https_links() {
++        assert_eq!(resolve(BASE, "https://app.hubspot.com/x").as_deref(), Some("https://app.hubspot.com/x"));
++        assert_eq!(resolve(BASE, "http://localhost:3000/home").as_deref(), Some("http://localhost:3000/home"));
++    }
++
++    #[test]
++    fn refuses_everything_else() {
++        for target in [
++            "javascript:alert(1)",
++            "file:///etc/passwd",
++            "data:text/html,x",
++            "gravitre://auth?access_token=x",
++            "mailto:someone@example.com",
++            "http://example.com/",
++            "https://user:pass@example.com/",
++            "https://gravitre.app@evil.example/",
++            "//evil.example/",
++            "https://",
++            "https://:443/",
++            "https://example.com:abc/",
++            "https://exa mple.com/",
++            "https://example.com/\u{0}",
++            "https:\\\\evil.example",
++            "",
++        ] {
++            assert_eq!(resolve(BASE, target), None, "{target}");
++        }
++    }
++
++    #[test]
++    fn never_trusts_an_unsafe_configured_base() {
++        assert_eq!(app_base(Some("javascript:alert(1)")), "https://gravitre.app");
++        assert_eq!(app_base(Some("http://evil.example")), "https://gravitre.app");
++        assert_eq!(app_base(Some("http://localhost:3000/")), "http://localhost:3000");
++        assert_eq!(app_base(None), "https://gravitre.app");
++    }
++}
+diff --git a/apps/desktop/src/__tests__/rich-text-links.test.tsx b/apps/desktop/src/__tests__/rich-text-links.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..8dda967e9bc0d3241897d382017f54715ddfe27a
+--- /dev/null
++++ b/apps/desktop/src/__tests__/rich-text-links.test.tsx
+@@ -0,0 +1,28 @@
++// @vitest-environment jsdom
++import { act } from "react"
++import { createRoot } from "react-dom/client"
++import { describe, expect, it } from "vitest"
++import { RichText } from "../components/RichText"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++function render(text: string) {
++  const el = document.createElement("div")
++  const root = createRoot(el)
++  act(() => root.render(<RichText text={text} />))
++  return el
++}
++
++describe("RichText links from answers", () => {
++  it("keeps plain https links as links", () => {
++    const el = render("See [the run](https://gravitre.app/runs/1).")
++    expect(el.querySelector("a")?.getAttribute("href")).toBe("https://gravitre.app/runs/1")
++  })
++
++  it("shows unsafe links as text only", () => {
++    const el = render("[cheap](http://evil.example/x) and [login](https://user:pw@gravitre.app.evil.example/)")
++    expect(el.querySelectorAll("a")).toHaveLength(0)
++    expect(el.textContent).toContain("cheap")
++    expect(el.textContent).toContain("login")
++  })
++})
+diff --git a/apps/desktop/src/components/RichText.tsx b/apps/desktop/src/components/RichText.tsx
+index fe01d07b5910ebb5a3a3f09ba0358f1518feede4..8ad28e5a02cf43cee5fa3088a2b38f6742f48c10 100644
+--- a/apps/desktop/src/components/RichText.tsx
++++ b/apps/desktop/src/components/RichText.tsx
+@@ -1,4 +1,5 @@
+ import { Fragment, type ReactNode } from "react"
++import { safeLink } from "../lib/links"
+ 
+ /** Bold, inline code and links inside one line. Built as elements, never as HTML. */
+ function inline(text: string, key: string): ReactNode[] {
+@@ -14,11 +15,14 @@ function inline(text: string, key: string): ReactNode[] {
+     else if (tok.startsWith("`")) out.push(<code key={`${key}-${i++}`} className="mono" style={{ fontSize: "0.92em", background: "var(--s2)", padding: "1px 4px", borderRadius: 4 }}>{tok.slice(1, -1)}</code>)
+     else {
+       const label = tok.slice(1, tok.indexOf("]"))
+-      out.push(
+-        <a key={`${key}-${i++}`} href={m[2]} target="_blank" rel="noreferrer">
+-          {label}
+-        </a>,
+-      )
++      // Answers are model text: a link that couldn't be opened safely is shown as its label only.
++      if (safeLink("", m[2]))
++        out.push(
++          <a key={`${key}-${i++}`} href={m[2]} target="_blank" rel="noreferrer">
++            {label}
++          </a>,
++        )
++      else out.push(label)
+     }
+     last = m.index + tok.length
+   }
+diff --git a/apps/web/__tests__/gravitre/workspace-link-notice.test.tsx b/apps/web/__tests__/gravitre/workspace-link-notice.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..82fba71ea84357fd535312c43e25aeb42ecb8577
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/workspace-link-notice.test.tsx
+@@ -0,0 +1,78 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++const nav = vi.hoisted(() => ({ query: "", replace: vi.fn() }))
++vi.mock("next/navigation", () => ({
++  useSearchParams: () => new URLSearchParams(nav.query),
++  usePathname: () => "/runs/r1",
++  useRouter: () => ({ replace: nav.replace }),
++}))
++const ws = vi.hoisted(() => ({
++  orgId: "org_a" as string | null,
++  environment: "production" as "production" | "staging",
++  memberOrgs: [{ id: "org_a", name: "Northwind" }, { id: "org_b", name: "Contoso" }] as { id: string; name: string }[],
++  switchOrg: vi.fn(async () => {}),
++  selectEnvironment: vi.fn(),
++}))
++vi.mock("@/components/gravitre/workspace-switcher", () => ({
++  useWorkspaceIdentity: () => ({ ...ws, isSwitchingOrg: false }),
++}))
++
++import { WorkspaceLinkNotice } from "@/components/gravitre/workspace-link-notice"
++
++let host: HTMLDivElement
++let root: Root
++function render(query: string) {
++  nav.query = query
++  act(() => root.render(<WorkspaceLinkNotice />))
++}
++const text = () => host.textContent ?? ""
++const button = () => host.querySelector("button")
++
++beforeEach(() => {
++  host = document.createElement("div")
++  root = createRoot(host)
++  nav.replace.mockClear()
++  ws.switchOrg.mockClear()
++  ws.selectEnvironment.mockClear()
++  ws.orgId = "org_a"
++  ws.environment = "production"
++})
++afterEach(() => act(() => root.unmount()))
++
++describe("links from Gravitre for desktop", () => {
++  it("shows nothing for an untagged link", () => {
++    render("tab=steps")
++    expect(text()).toBe("")
++  })
++
++  it("drops the tags silently when the link is for the active workspace", () => {
++    render("tab=steps&ws=org_a&env=production")
++    expect(text()).toBe("")
++    expect(nav.replace).toHaveBeenCalledWith("/runs/r1?tab=steps", { scroll: false })
++  })
++
++  it("names the other workspace and switches only when asked", () => {
++    render("ws=org_b&env=production")
++    expect(text()).toContain("This link was opened from Gravitre for desktop for Contoso.")
++    expect(ws.switchOrg).not.toHaveBeenCalled()
++    act(() => button()!.click())
++    expect(ws.switchOrg).toHaveBeenCalledWith("org_b", "Contoso")
++  })
++
++  it("never offers a workspace the person isn't a member of", () => {
++    render("ws=org_zzz")
++    expect(text()).toContain("for a workspace you aren't a member of here")
++    expect(button()).toBeNull()
++  })
++
++  it("handles an environment-only difference", () => {
++    render("ws=org_a&env=staging")
++    expect(text()).toContain("for Staging. You're viewing Production")
++    act(() => button()!.click())
++    expect(ws.selectEnvironment).toHaveBeenCalledWith("staging")
++    expect(ws.switchOrg).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/web/app/(app)/layout.tsx b/apps/web/app/(app)/layout.tsx
+index 951efa0407e22a6fbf85ead933c4268934957ef7..f90c999dc395c4ada57d26ec5ddab36662365fd4 100644
+--- a/apps/web/app/(app)/layout.tsx
++++ b/apps/web/app/(app)/layout.tsx
+@@ -1,4 +1,6 @@
++import { Suspense } from "react"
+ import { PersistentAppShell } from "@/components/gravitre/app-shell"
++import { WorkspaceLinkNotice } from "@/components/gravitre/workspace-link-notice"
+ 
+ /**
+  * Signed-in product routes share one shell.
+@@ -16,5 +18,13 @@ import { PersistentAppShell } from "@/components/gravitre/app-shell"
+  * shell-free.
+  */
+ export default function SignedInAppLayout({ children }: { children: React.ReactNode }) {
+-  return <PersistentAppShell>{children}</PersistentAppShell>
++  return (
++    <PersistentAppShell>
++      {/* Links from Gravitre for desktop name their workspace; this says when it isn't the active one. */}
++      <Suspense fallback={null}>
++        <WorkspaceLinkNotice />
++      </Suspense>
++      {children}
++    </PersistentAppShell>
++  )
+ }
+diff --git a/apps/web/components/gravitre/workspace-link-notice.tsx b/apps/web/components/gravitre/workspace-link-notice.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d6641a82fb3a241339935c9d06de4066a39f190
+--- /dev/null
++++ b/apps/web/components/gravitre/workspace-link-notice.tsx
+@@ -0,0 +1,79 @@
++"use client"
++
++import { useEffect, useMemo } from "react"
++import { usePathname, useRouter, useSearchParams } from "next/navigation"
++import { normalizeEnvironment } from "@/lib/environment-context"
++import { useWorkspaceIdentity } from "@/components/gravitre/workspace-switcher"
++
++/**
++ * Links opened from Gravitre for desktop carry the workspace they were made in (`ws`, `env`).
++ * When this browser is in another workspace, say so and let the person choose to switch: a link
++ * never switches workspace on its own, and only a workspace they belong to is offered. Core still
++ * decides what each request may see.
++ */
++export function WorkspaceLinkNotice() {
++  const params = useSearchParams()
++  // Most pages have no tag: don't look up workspaces for them.
++  return params.get("ws")?.trim() ? <TaggedLinkNotice /> : null
++}
++
++function TaggedLinkNotice() {
++  const params = useSearchParams()
++  const pathname = usePathname()
++  const router = useRouter()
++  const { orgId, environment, memberOrgs, isSwitchingOrg, switchOrg, selectEnvironment } = useWorkspaceIdentity()
++  const wantOrg = params.get("ws")?.trim() || null
++  const wantEnv = params.get("env") ? normalizeEnvironment(params.get("env")) : null
++  const target = useMemo(() => memberOrgs.find((o) => o.id === wantOrg) ?? null, [memberOrgs, wantOrg])
++
++  const matches = Boolean(wantOrg) && wantOrg === orgId && (!wantEnv || wantEnv === environment)
++
++  // Once the link's workspace is the active one, drop the tags so they aren't copied or shared on.
++  useEffect(() => {
++    if (!matches) return
++    const next = new URLSearchParams(params.toString())
++    next.delete("ws")
++    next.delete("env")
++    const query = next.toString()
++    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
++  }, [matches, params, pathname, router])
++
++  if (!wantOrg || !orgId || matches) return null
++
++  const sameOrg = wantOrg === orgId
++  // Memberships load after the page; until then, don't claim the person isn't a member.
++  const membershipKnown = memberOrgs.length > 0
++  const envLabel = wantEnv === "staging" ? "Staging" : "Production"
++  const switchTo = () => {
++    if (wantEnv && wantEnv !== environment) selectEnvironment(wantEnv)
++    // Switching org reloads the page; the tags stay on the URL so this check passes afterwards.
++    if (!sameOrg && target) void switchOrg(target.id, target.name)
++  }
++
++  return (
++    <div
++      role="status"
++      data-testid="workspace-link-notice"
++      style={{
++        display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, margin: "12px 16px 0", padding: "10px 14px",
++        borderRadius: 10, border: "1px solid var(--g-border-subtle)", background: "var(--g-surface-2)",
++        color: "var(--g-text-primary)", fontSize: 13.5, lineHeight: 1.5,
++      }}
++    >
++      <p style={{ flex: "1 1 280px", margin: 0 }}>
++        {sameOrg
++          ? `This link was opened from Gravitre for desktop for ${envLabel}. You're viewing ${environment === "staging" ? "Staging" : "Production"}, so what's shown here may not match it.`
++          : target
++            ? `This link was opened from Gravitre for desktop for ${target.name}. You're viewing a different workspace, so what's shown here isn't from that link.`
++            : membershipKnown
++              ? "This link was opened from Gravitre for desktop for a workspace you aren't a member of here. Nothing from that workspace is shown."
++              : "This link was opened from Gravitre for desktop for another workspace. You're viewing a different one, so what's shown here isn't from that link."}
++      </p>
++      {sameOrg || target ? (
++        <button type="button" className="gv-btn" onClick={switchTo} disabled={isSwitchingOrg}>
++          {isSwitchingOrg ? "Switching…" : `Switch to ${sameOrg ? envLabel : target?.name}`}
++        </button>
++      ) : null}
++    </div>
++  )
++}
+-- 
+2.43.0
+

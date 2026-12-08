@@ -5,8 +5,8 @@ set -euo pipefail
 REPO="${1:?path to a clone that contains 4ae2a4bb5251e008ec1c9f7adde7123740fea192}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BASE=4ae2a4bb5251e008ec1c9f7adde7123740fea192
-HEAD_EXPECTED=8e63d8b3a6176cd5befced8a489bec64de4470bc
-TREE_EXPECTED=894b543a8603b16dc158aecea674bb4dd1af4895
+HEAD_EXPECTED=6934f6a494d8769a3d7eb7d0059716c1fe00f271
+TREE_EXPECTED=95689c116467318a1e29713176f1a8e09f94d783
 
 (cd "$HERE" && sha256sum -c SHA256SUMS --quiet) && echo "checksums: OK"
 git -C "$REPO" cat-file -e "$BASE^{commit}"
@@ -29,4 +29,4 @@ while read -r pre post path; do
   if [ "$post" = "-" ]; then [ ! -e "$WT/$path" ]; else echo "$post  $WT/$path" | sha256sum -c --quiet; fi
 done < "$HERE/files.sha256" && echo "per-file post-images: OK"
 git -C "$REPO" worktree remove --force "$WT"
-echo "Replay verified. Integrate with: git -C $REPO merge refs/front-delivery/bundle  (or cherry-pick the 12 commits)."
+echo "Replay verified. Integrate with: git -C $REPO merge refs/front-delivery/bundle  (or cherry-pick the 13 commits)."

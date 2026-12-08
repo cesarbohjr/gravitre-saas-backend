@@ -1,10 +1,10 @@
-# Gravitre Front delivery: Gen 2 Goals and Plays, workspace isolation, uncertain execution, desktop
+# Gravitre Front delivery: Gen 2 Goals and Plays, workspace isolation, uncertain execution, desktop and link safety
 
 For Algo, through the founder. This folder is the complete set of Front changes not yet in Algo's candidate. It doesn't depend on any private link or on this session's files.
 
 - **Base (prerequisite):** `4ae2a4bb5251e008ec1c9f7adde7123740fea192`, the canonical source.
-- **Head:** `8e63d8b3a6176cd5befced8a489bec64de4470bc`, tree `894b543a8603b16dc158aecea674bb4dd1af4895`.
-- **Scope:** 12 commits, 75 files, all under `apps/web` and `apps/desktop`. No Core, backend, migration, CI or deployment files.
+- **Head:** `6934f6a494d8769a3d7eb7d0059716c1fe00f271`, tree `95689c116467318a1e29713176f1a8e09f94d783`.
+- **Scope:** 13 commits, 82 files, all under `apps/web` and `apps/desktop`. No Core, backend, migration, CI or deployment files.
 - **Not done:** nothing was pushed, deployed, migrated or signed.
 - **Date:** 2026-12-08.
 
@@ -13,7 +13,7 @@ For Algo, through the founder. This folder is the complete set of Front changes 
 Option 1, the bundle:
 
 ```
-git fetch gravitre-front-4ae2a4bb-to-8e63d8b3a.bundle front/gen2-port:refs/front-delivery/bundle
+git fetch gravitre-front-4ae2a4bb-to-6934f6a49.bundle front/gen2-port:refs/front-delivery/bundle
 ```
 
 Option 2, the patches, on any tree that matches `4ae2a4bb`:
@@ -28,7 +28,7 @@ To check everything at once, run `./verify.sh /path/to/clone`. It checks:
 - the patch series' tree on a temporary worktree;
 - every changed file's post-image against `files.sha256`.
 
-**Verified here.** On a clean clone at `4ae2a4bb`, the bundle and `git am` of the 12 patches each produce tree `894b543a…`, identical to the head.
+**Verified here.** On a clean clone at `4ae2a4bb`, the bundle and `git am` of the 13 patches each produce tree `95689c11…`, identical to the head.
 
 **Not verified:** Algo's candidate `fee2a2b` and the Core review `4262e4e67`. Neither commit is reachable from this session; GitHub returns "No commit found" for both. Algo needs to run the replay on `fee2a2b`. A conflict there would most likely be in `apps/web/lib/api.ts`, `lib/fetcher.ts` or `app/(app)/plays/page.tsx`.
 
@@ -36,22 +36,23 @@ To check everything at once, run `./verify.sh /path/to/clone`. It checks:
 
 | File | Bytes | sha256 |
 |---|---|---|
-| `gravitre-front-4ae2a4bb-to-8e63d8b3a.bundle` | 135406 | `f4900834cfba2cb6c209a5d9214b900c61c426f9ed0ab0c20f9fc6cf454b2eb2` |
-| `patches/0001-fix-web-restore-the-two-failing-Front-checks-on-the-.patch` | 2729 | `4e5ade21300d5873c7609236218fa4e37b1c158541b0e51934488f9fb22c2f7d` |
-| `patches/0002-feat-goals-CR-1-CR-3-CR-7-client-contracts-and-a-led.patch` | 27978 | `0c55593e09463d66545b58a062600fc7f7a90867ea41e62dba3ea664df32430b` |
-| `patches/0003-feat-goals-Goal-detail-on-Core-s-linked-records-for-.patch` | 71085 | `26f1ec423ec58b1080c93d2a2b0f0bc3c30c7a2c1c01b7b8c73b6b4c093aca5e` |
-| `patches/0004-feat-goals-Gen-2-Goals-overview-on-CR-1-CR-3-scoped-.patch` | 100281 | `a0f3aafce0f6bc2f85b210192f785312d23ab388dbd78974ce63d4bd8f2ee2c8` |
-| `patches/0005-fix-goals-signed-incomplete-totals-and-unsuccessful-.patch` | 26761 | `df97a6093144e946387bac80a81a997bfbba1bf9f0965486778d823e600a4d66` |
-| `patches/0006-fix-goals-overview-never-counts-an-incomplete-total-.patch` | 8320 | `b92078ff7467de60a913bf3a2120316def576e77b0e160864c4d2cb96024f14b` |
-| `patches/0007-feat-plays-Gen-2-My-plays-on-the-candidate-Plays-pag.patch` | 48917 | `8c9dc5bdeec1d0e4e80e0d33819831e35affc647367f05fda149ca2b29aea180` |
-| `patches/0008-feat-plays-Top-recommendations-on-the-candidate-Play.patch` | 78092 | `c8690e17ffe15c103fd03fa8f9742be687de3ef05b9c1fa271f0fb188992e8f6` |
-| `patches/0009-Front-bind-remaining-Plays-evidence-and-goal-reads-a.patch` | 33913 | `9f64b8dfe450aadad3eb71cbf41a68e4c8d1da89549363a4e9d06d5556fb13b0` |
-| `patches/0010-Front-never-present-an-uncertain-write-as-a-confirme.patch` | 39434 | `bd933462b2dc1f2a0c1383eb90f016b0c65c2d3c5558357aef12fc8708f3c3eb` |
-| `patches/0011-Front-drop-and-remount-workspace-data-on-any-org-or-.patch` | 17373 | `0a37110c623743a6e4562cbbc8a140b419a6ef853ee02a7762d87bc6771b5a64` |
-| `patches/0012-Desktop-safe-links-offline-decisions-unconfirmed-app.patch` | 38606 | `fbb5eeeb848125907329248cb8bae9c420b5e96472579f3eb28fc0c4ab3b4fbe` |
-| `files.sha256` | 11186 | `28b3db9ed2a6cc85091ae7862d66025540d27c543f7984157529ac63b3b9675b` |
-| `ordered-commits.txt` | 1927 | `ecc0a2ab2d68de6aff73fe1159df83edd0955b5e17bb0facc618c9851b8b0fcc` |
-| `verify.sh` | 1851 | `3d2c15c64b643034559df93e8b776e97cbe9474fcb59546bee4a30d8ef7e6f4e` |
+| `gravitre-front-4ae2a4bb-to-6934f6a49.bundle` | 143124 | `0f38c7a0f16195e491fde522a94d7adc8963e281b0500f09a4fb41c4159ee757` |
+| `patches/0001-fix-web-restore-the-two-failing-Front-checks-on-the-.patch` | 2729 | `58611110b8c56b396e9d206ddd9674614b15a04d1dcdcd0868401ba021d9369e` |
+| `patches/0002-feat-goals-CR-1-CR-3-CR-7-client-contracts-and-a-led.patch` | 27978 | `21fe9ea5301242d3d74a333827b1be25e07851dcf7ab0d6b22dc9340b488e301` |
+| `patches/0003-feat-goals-Goal-detail-on-Core-s-linked-records-for-.patch` | 71085 | `5e2835a87d88558c435ef37f4873909e73b695c26daaafa21e053f4ac71ee816` |
+| `patches/0004-feat-goals-Gen-2-Goals-overview-on-CR-1-CR-3-scoped-.patch` | 100281 | `0a420d69abc9442f71d309fdee715fad913b1fc391bfb6cd0b42b985169b024d` |
+| `patches/0005-fix-goals-signed-incomplete-totals-and-unsuccessful-.patch` | 26761 | `db3f8412e6d36a72296951877a91eb27eb47d598044094518bdbb31b9e068dd6` |
+| `patches/0006-fix-goals-overview-never-counts-an-incomplete-total-.patch` | 8320 | `3ef4721e9322d368f596c6a3b85415445b2410a7a9d75c585b967c36237806b2` |
+| `patches/0007-feat-plays-Gen-2-My-plays-on-the-candidate-Plays-pag.patch` | 48917 | `e717a22344b6dd8868c85ec1fae135aca5374f5bcb5ea7051250cdf301a70eb6` |
+| `patches/0008-feat-plays-Top-recommendations-on-the-candidate-Play.patch` | 78092 | `aab84dc67d4a78807abf852649d8d4c66fa45fbe85146879c91e92535d9aa8d4` |
+| `patches/0009-Front-bind-remaining-Plays-evidence-and-goal-reads-a.patch` | 33913 | `6c7f829d04f800cf1feb94cb9e1377e272949e76cc84e4f0fc3cfc4e4a5987d9` |
+| `patches/0010-Front-never-present-an-uncertain-write-as-a-confirme.patch` | 39434 | `bf420d5dcda6f4481cc9bb4be233e1849e9291911627dbad6df4fe0111f771c6` |
+| `patches/0011-Front-drop-and-remount-workspace-data-on-any-org-or-.patch` | 17373 | `ad1bc087981567c876dffa32f2250b0e90f404acb6dd376606338ca50f29369f` |
+| `patches/0012-Desktop-safe-links-offline-decisions-unconfirmed-app.patch` | 38606 | `55b44b8ef914e2b7410175bc5b80f42638f7f681a73fb8658d710333982c425e` |
+| `patches/0013-Front-native-link-gate-narrower-desktop-capabilities.patch` | 19675 | `64dde900605afbbc4b29940957498ec4cea45fdaae179a72bfb844f609957fc7` |
+| `files.sha256` | 12346 | `6a901364b478bc63cdc1cdbecfb6c61cbfe7640d0326123057c5ed6fd2d2806a` |
+| `ordered-commits.txt` | 2088 | `96e379476844053283c84f38c49af6732060172e37e32288c84b2f7467aefe7c` |
+| `verify.sh` | 1851 | `98e9083d7917ce9becc7c2d2b60b140fd8801b0ace426eaa694fc8a556629c24` |
 
 `SHA256SUMS` covers every file in this folder except itself.
 
@@ -71,6 +72,7 @@ To check everything at once, run `./verify.sh /path/to/clone`. It checks:
 | 10 | `de7f401a1` | `6cb3771b` | Uncertain-execution repair. |
 | 11 | `bb7618c96` | `e7499c78` | App-wide workspace and environment boundary. |
 | 12 | `8e63d8b3a` | `894b543a` | Desktop: safe links, offline decisions, unconfirmed-approval recovery, update policy. |
+| 13 | `6934f6a49` | `95689c11` | Native (Rust) link gate, narrower desktop capabilities, safe links in answers, and web handling of workspace-tagged links. |
 
 ## What this delivers
 
@@ -143,9 +145,24 @@ To check everything at once, run `./verify.sh /path/to/clone`. It checks:
 - **Updater preparation.** `src/lib/update.ts` validates the release file and decides between "current", "available" and "required", and it drops an unsafe release-notes link. It never downloads or installs anything. No signing keys, signing or distribution were touched.
 - **Credentials.** OS credential storage is unchanged.
 
+### Link safety and workspace-tagged links (commit 13)
+
+- **Native gate.** `open_web_deep_link` in `src-tauri/src/links.rs` repeats the TypeScript rules in Rust, so a caller that skips the page's gate still can't open anything else:
+  - a path opens on the web app; an unsafe `GRAVITRE_APP_BASE` falls back to `https://gravitre.app`;
+  - absolute links must be https (http only for localhost or 127.0.0.1);
+  - usernames, passwords, backslashes, control characters, whitespace and bad ports are refused.
+- **Narrower capabilities.** The page no longer holds `shell:allow-open` or `store:default`; it never used either. Links reach the OS only through the gated Rust command.
+- **Links in answers.** An answer's Markdown link renders as a link only if it would open safely. Otherwise only its label is shown.
+- **Web handling of desktop links.** A link carrying `ws` and `env`:
+  - matching the current workspace: the tags are removed from the address and nothing else changes;
+  - for another workspace the person belongs to: a notice says so and offers "Switch to {workspace}";
+  - for a workspace they aren't a member of: the notice says so, and that nothing from it is shown;
+  - for a different environment only: the notice names it.
+  Nothing switches on its own, and the notice adds no authority of its own. Core still decides what the person may see.
+
 ## Regression evidence
 
-All runs were on head `8e63d8b3a`. Full output is in `evidence/test-results.txt`.
+The table below was run on head `8e63d8b3a`; the step 10 runs on head `6934f6a49` follow it. Full output is in `evidence/test-results.txt`.
 
 | Check | Result |
 |---|---|
@@ -164,11 +181,25 @@ About the rendered checks:
   - Vercel analytics CSP errors;
   - in dark mode, a React warning about the theme provider's inline script.
 
+**Step 10, on head `6934f6a49`:**
+
+| Check | Result |
+|---|---|
+| Web typecheck | 0 errors |
+| Web ESLint, whole app | 0 errors (warnings only, all existing) |
+| Web ESLint, changed files | 0 problems |
+| Web Vitest | 351 files, 2,306 tests pass, 4 skipped (adds 5 link-notice tests) |
+| Desktop typecheck | 0 errors |
+| Desktop Vitest | 6 files, 43 tests pass (adds 2 answer-link tests) |
+| Desktop node tests | 5 pass |
+| Rust `cargo test --lib links` | 4 pass |
+
 **Not run:**
 - Authenticated UI on gravitre.app or a preview, with real roles.
 - Plays production acceptance (no production secrets or `workflow_dispatch`).
 - The desktop app as a built Tauri binary on real Windows or macOS devices.
 - Signed packaging (not authorized).
+- A rendered (Playwright and axe) check of the new link notice. Its behaviour is covered by unit tests only.
 
 None of these is claimed as passing.
 
@@ -182,6 +213,4 @@ None of these is claimed as passing.
 ## Open Front items (not in this delivery)
 
 - **Explore tab.** Plays has My plays and Top recommendations. Explore doesn't exist in the candidate; the library is at `/marketplace`. Adding it needs a design decision.
-- **Web handling of desktop links.** The web app doesn't act on `ws` / `env` yet. The next step is to show "This link is for another workspace" instead of the current workspace's 404.
-- **Rust link gate.** `open_web_deep_link` should repeat the link rules in Rust. All callers currently go through the TypeScript gate.
 - **Old objectives route.** Redirecting `/objectives/[objectiveId]` to the Goal route needs Algo's or the founder's OK.

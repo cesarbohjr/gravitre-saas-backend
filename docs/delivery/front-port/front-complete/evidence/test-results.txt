@@ -28,3 +28,39 @@ errors: 0
 ## desktop node tests
 # pass 5
 # fail 0
+
+=== Step 10 (head 6934f6a49), 2026-12-08T02:32:05Z
+--- web
+== web tsc
+0 errors
+== web eslint (whole app)
+  0 errors and 8 warnings potentially fixable with the `--fix` option.
+
+== web eslint (changed files)
+0 problems
+== web vitest (link notice)
+      Tests  5 passed (5)
+== web vitest (full)
+ Test Files  351 passed | 3 skipped (354)
+      Tests  2306 passed | 4 skipped (2310)
+--- desktop
+== desktop tsc
+0 errors
+== desktop vitest
+ ✓ src/__tests__/session-keychain.test.ts (6 tests) 255ms
+ ✓ src/__tests__/store-approval-recovery.test.tsx (2 tests) 53ms
+ ✓ src/__tests__/store-workspace-switch.test.tsx (1 test) 65ms
+ ✓ src/__tests__/session-recovery.test.ts (13 tests) 117ms
+ ✓ src/__tests__/rich-text-links.test.tsx (2 tests) 44ms
+ ✓ src/__tests__/links-update-recovery.test.ts (19 tests) 12ms
+ Test Files  6 passed (6)
+      Tests  43 passed (43)
+== desktop node tests
+# pass 5
+# fail 0
+--- cargo
+test links::tests::opens_https_links ... ok
+test links::tests::never_trusts_an_unsafe_configured_base ... ok
+test links::tests::refuses_everything_else ... ok
+test links::tests::opens_paths_on_the_web_app ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

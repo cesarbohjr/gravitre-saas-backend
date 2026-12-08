@@ -468,7 +468,25 @@ It adds three commits after step 6:
 
 `front-complete/verify.sh` checks the whole replay. It passed on a clean `4ae2a4bb` clone.
 
+## Link safety and workspace-tagged links (port step 10)
+
+`front-complete/` now runs to a 13th commit, `6934f6a49`. It replaces the step 9 contents: the bundle is now `gravitre-front-4ae2a4bb-to-6934f6a49.bundle` and the series has 13 patches. The step 9 tarball is superseded by `gravitre-front-delivery-6934f6a49.tar.gz`.
+
+| | |
+|---|---|
+| Head | `6934f6a494d8769a3d7eb7d0059716c1fe00f271` |
+| Tree | `95689c116467318a1e29713176f1a8e09f94d783` |
+| Commits | 13 |
+| Files | 82, all under `apps/web` and `apps/desktop` |
+
+The new commit adds:
+- the Rust link gate on `open_web_deep_link`;
+- removal of the page's unused `shell:allow-open` and `store:default` capabilities;
+- answer links rendered only when they would open safely;
+- the web notice for links tagged with another workspace or environment, which never switches on its own.
+
+It adds no Goal measurement logic. `verify.sh` passed again on a clean `4ae2a4bb` clone.
+
 ## Next increments (in order)
 
-5. **Desktop `links.ts`,** rebased onto the existing scoped credential and uncertain-approval recovery store.
-6. **Old `/objectives/[objectiveId]` page:** redirect it to the Goal route, with Algo's or the founder's OK. Its cache key is still unscoped in the candidate.
+5. **Old `/objectives/[objectiveId]` page:** redirect it to the Goal route, with Algo's or the founder's OK. Its cache key is still unscoped in the candidate.
