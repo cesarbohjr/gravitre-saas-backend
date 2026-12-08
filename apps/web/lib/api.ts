@@ -289,7 +289,7 @@ async function deleteJson<T>(url: string): Promise<T> {
   const response = await apiFetch(url, { method: "DELETE" })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
-    throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
+    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
   }
   return response.json()
 }
@@ -302,7 +302,7 @@ async function putJson<T>(url: string, data: unknown): Promise<T> {
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
-    throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
+    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
   }
   return response.json()
 }
@@ -311,7 +311,7 @@ async function deleteRequest(url: string): Promise<void> {
   const response = await apiFetch(url, { method: "DELETE" })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
-    throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
+    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
   }
 }
 
@@ -323,7 +323,7 @@ async function postNoContent(url: string, data?: unknown): Promise<void> {
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
-    throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
+    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
   }
 }
 
@@ -889,7 +889,7 @@ export const workflowsApi = {
     }).then(async (response) => {
       if (!response.ok) {
         const error = await response.json().catch(() => ({}))
-        throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
+        throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
       }
       return response.json()
     }),

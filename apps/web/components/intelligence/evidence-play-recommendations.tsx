@@ -22,6 +22,7 @@ import { TYPE } from "@/lib/design-system"
 import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
 import { cn } from "@/lib/utils"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import { classifyWriteFailure, playStartFailureMessage } from "@/lib/write-outcome"
 
 export const EVIDENCE_FEED_PREFIX = "evidence:"
 
@@ -107,14 +108,18 @@ export function EvidenceRecommendationSheet({
   )
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  // After an answer we can't trust as final, sending again could start a second run: hold the
+  // button until the person has checked the recorded request.
+  const [held, setHeld] = useState(false)
 
   const key = recommendation?.recommended_play_key ?? ""
   const { entry, installationId } = readyPlay(key, plays)
 
   async function submit() {
     if (!recommendation) return
+    if (held) return
     if (!scope?.isCurrent?.()) {
-      setNotice("Your workspace changed. Reopen this recommendation in the workspace it belongs to.")
+      setNotice(playStartFailureMessage({ kind: "not_sent" }))
       return
     }
     if (!installationId) {
@@ -132,7 +137,12 @@ export function EvidenceRecommendationSheet({
       )
       onChanged()
     } catch (caught) {
-      setNotice(caught instanceof Error ? caught.message : "The governed Play request was not accepted.")
+      const failure = classifyWriteFailure(caught)
+      setNotice(playStartFailureMessage(failure))
+      if (failure.kind === "uncertain" || failure.kind === "existing") {
+        setHeld(true)
+        if (scope.isCurrent?.()) void refreshLifecycle()
+      }
     } finally {
       setPending(false)
     }
@@ -142,7 +152,10 @@ export function EvidenceRecommendationSheet({
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (!next) setNotice(null)
+        if (!next) {
+          setNotice(null)
+          setHeld(false)
+        }
         onOpenChange(next)
       }}
     >
@@ -181,7 +194,7 @@ export function EvidenceRecommendationSheet({
                     : `${playName(key, plays)} isn't installed yet.`}
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="brand" disabled={pending || !installationId} onClick={() => void submit()}>
+                <Button size="sm" variant="brand" disabled={pending || held || !installationId} onClick={() => void submit()}>
                   {pending ? "Submitting…" : "Request approval-governed Play"}
                 </Button>
                 <Link

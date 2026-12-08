@@ -1,5 +1,6 @@
 "use client"
 
+import { saveFailureMessage } from "@/lib/write-outcome"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -131,9 +132,11 @@ function RoutingCard({ policy, onViewPolicies }: { policy: PolicyState; onViewPo
         description: next === "members" ? "Admins and members can approve or reject requests." : "Only admins and owners can approve or reject requests.",
       })
     } catch (err) {
+      const failure = saveFailureMessage(err, "Who can approve wasn't changed")
+      if (failure.uncertain) void roles.mutate()
       toast.error("Couldn’t change who can approve", {
-        description: err instanceof Error ? err.message : "Nothing was changed.",
-        action: { label: "Try again", onClick: () => void setApprovers(next) },
+        description: failure.message,
+        action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void setApprovers(next) },
       })
     } finally {
       setSavingRoles(false)

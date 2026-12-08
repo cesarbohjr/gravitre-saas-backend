@@ -49,6 +49,7 @@ import {
 import { APP_ROUTES } from "@/lib/app-routes"
 import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import { classifyWriteFailure, playStartFailureMessage } from "@/lib/write-outcome"
 import "./overview.css"
 
 export type OverviewDrawerState =
@@ -356,6 +357,9 @@ function FixSection({
   )
   const [sending, setSending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  // Set when Core's answer was a conflict or never arrived: the request may exist, so don't offer
+  // to send it again until the recorded request has been checked.
+  const [held, setHeld] = useState(false)
   const latest = lifecycle?.handoffs?.[0] ?? null
   const outcomes = latest?.outcomes ?? []
   const phase: "proposed" | "setup" | "awaiting" | "tracking" | "error" = latest
@@ -379,9 +383,9 @@ function FixSection({
   const level = entry?.installation?.operatingMode ? `${humanize(entry.installation.operatingMode.toLowerCase())} level` : "Not installed"
 
   async function request() {
-    if (!installationId || sending) return
+    if (!installationId || sending || held) return
     if (!scope?.isCurrent?.()) {
-      setFailure("Your workspace changed. Nothing was sent. Reopen this in the workspace it belongs to.")
+      setFailure(playStartFailureMessage({ kind: "not_sent" }))
       return
     }
     setSending(true)
@@ -393,7 +397,12 @@ function FixSection({
       onChanged()
       toast.success(`Sent ${name} for approval`, { description: "Nothing changes in your apps until someone approves it." })
     } catch (err) {
-      setFailure(err instanceof Error ? err.message : "The play was not started. Nothing was changed.")
+      const outcome = classifyWriteFailure(err)
+      setFailure(playStartFailureMessage(outcome))
+      if (outcome.kind === "uncertain" || outcome.kind === "existing") {
+        setHeld(true)
+        if (scope.isCurrent?.()) void mutate()
+      }
     } finally {
       if (scope.isCurrent?.()) setSending(false)
     }
@@ -449,7 +458,17 @@ function FixSection({
           {level}
         </span>
       </div>
-      {phase === "proposed" ? (
+      {phase === "proposed" && held ? (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="io-btn green" style={{ minHeight: 38 }} onClick={() => void mutate()}>
+            Check status
+          </button>
+          <Link className="io-btn" style={{ minHeight: 38, textDecoration: "none" }} href={APP_ROUTES.plays}>
+            Open in Plays
+          </Link>
+        </div>
+      ) : null}
+      {phase === "proposed" && !held ? (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="io-btn green" style={{ minHeight: 38 }} disabled={!isAdmin || sending} onClick={() => void request()}>
             {sending ? "Sending…" : "Request approval"}

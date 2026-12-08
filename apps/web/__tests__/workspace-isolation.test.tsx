@@ -37,7 +37,12 @@ const api = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   playsList: vi.fn(async () => ({ plays: [] })),
 }))
-vi.mock("@/lib/fetcher", () => ({ fetcher: api.fetcher, apiFetch: api.apiFetch, apiFetcher: api.fetcher }))
+vi.mock("@/lib/fetcher", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/fetcher")>()),
+  fetcher: api.fetcher,
+  apiFetch: api.apiFetch,
+  apiFetcher: api.fetcher,
+}))
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>()
   return { ...actual, playsApi: { ...actual.playsApi, list: api.playsList } }
@@ -119,7 +124,27 @@ describe("workspace-bound writes", () => {
     const { found, text } = await clickRequest()
     expect(found).toBe(true)
     expect(api.apiFetch).not.toHaveBeenCalled()
-    expect(text).toContain("Your workspace changed. Reopen this recommendation in the workspace it belongs to.")
+    expect(text).toContain("Nothing was sent, because your workspace or environment changed.")
+  })
+
+  it("holds the request after an uncertain failure instead of claiming nothing happened", async () => {
+    api.apiFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    const host = document.createElement("div")
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    await act(async () => root.render(
+      <EvidenceRecommendationSheet recommendation={recommendation} plays={plays} onOpenChange={() => {}} onChanged={() => {}} />,
+    ))
+    const request = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Request approval-governed Play")
+    await act(async () => request()?.click())
+    const text = document.body.textContent ?? ""
+    expect(text).toContain("We couldn't confirm whether the play started. Don't send it again")
+    expect(text).not.toMatch(/not started|nothing was changed/i)
+    expect(request()?.disabled).toBe(true)
+    await act(async () => request()?.click())
+    expect(api.apiFetch).toHaveBeenCalledTimes(1)
+    await act(async () => root.unmount())
+    host.remove()
   })
 
   it("starts the play with the workspace it was opened in", async () => {

@@ -7,6 +7,7 @@
  *   run, and is replay-safe for the same inputs (Core fingerprints them; there is no
  *   Idempotency-Key). An unknown outcome is settled by calling `resolve` again, never by assuming.
  */
+import { classifyWriteFailure } from "@/lib/write-outcome"
 import { ApiRequestError, type ObjectivePeriod, type ObjectivePromotionRequest, type ObjectiveResolution } from "@/lib/api"
 
 export const PROMOTION_PERIODS: { id: ObjectivePeriod; label: string }[] = [
@@ -119,5 +120,10 @@ export function promotionFailure(err: unknown): PromotionFailure {
     if (err.status === 422) return { kind: "refused", message: err.message || "Core can't measure this metric or target. Pick another and preview again." }
   }
   if (err instanceof TypeError || (err instanceof DOMException && err.name === "AbortError")) return { kind: "unknown" }
-  return { kind: "refused", message: err instanceof Error && err.message ? err.message : "Nothing was changed." }
+  // Timeouts, an answer withheld after a workspace switch, and errors without a status may have
+  // reached Core: only a request stopped before sending, or Core's own refusal, changed nothing.
+  const failure = classifyWriteFailure(err)
+  if (failure.kind === "not_sent") return { kind: "refused", message: "Nothing was sent, because your workspace or environment changed." }
+  if (failure.kind !== "refused") return { kind: "unknown" }
+  return { kind: "refused", message: failure.detail ? `${failure.detail.replace(/[.\s]+$/, "")}. Nothing was changed.` : "Nothing was changed." }
 }

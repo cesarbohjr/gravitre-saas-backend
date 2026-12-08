@@ -98,16 +98,16 @@ export async function apiFetch(
   }
 
   const scope = init?.workspaceScope
-  const requireCurrentScope = () => {
+  const requireCurrentScope = (sent: boolean) => {
     if (scope && (scope.isCurrent?.() === false || !sameRequestWorkspace(
       scope, getSelectedOrgFromStorage()?.id ?? null, getSelectedEnvironmentFromStorage(),
-    ))) throw new Error("Your workspace or environment changed. Review the request again.")
+    ))) throw new WorkspaceChangedError(sent)
   }
   let token: string | null = null
   if (typeof window !== "undefined") {
-    requireCurrentScope()
+    requireCurrentScope(false)
     token = await getAccessToken()
-    requireCurrentScope()
+    requireCurrentScope(false)
     if (token && !headers.has("Authorization")) {
       headers.set("Authorization", `Bearer ${token}`)
     }
@@ -155,7 +155,8 @@ export async function apiFetch(
     clearTimeout(timeoutId)
   }
 
-  if (typeof window !== "undefined") requireCurrentScope()
+  // The request reached the server, so its effect is unknown here: never report it as not sent.
+  if (typeof window !== "undefined") requireCurrentScope(true)
 
   if (response.ok && typeof window !== "undefined") {
     window.sessionStorage.removeItem("gravitre_auth_login_redirect")
@@ -209,7 +210,7 @@ export async function apiFetch(
         console.warn(
           "[apiFetch] Backend returned 401 but Supabase session is valid — not signing out.",
         )
-        throw new Error("API authentication failed")
+        throw new ApiError("API authentication failed", 401)
       }
 
       if (!alreadyRedirecting) {
@@ -221,10 +222,27 @@ export async function apiFetch(
         window.location.assign(loginUrl.toString())
       }
     }
-    throw new Error("Session expired")
+    throw new ApiError("Session expired", 401)
   }
 
   return response
+}
+
+/**
+ * The active workspace or environment no longer matches the one a scoped request was made for.
+ * `sent: false` means it was stopped before leaving the browser; `sent: true` means the server
+ * received it and its answer was withheld, so what it did is unknown here.
+ */
+export class WorkspaceChangedError extends Error {
+  readonly sent: boolean
+
+  constructor(sent: boolean) {
+    super(sent
+      ? "Your workspace or environment changed after this request was sent, so its result isn't shown here. Check it in the workspace it was sent to."
+      : "Your workspace or environment changed. Review the request again.")
+    this.name = "WorkspaceChangedError"
+    this.sent = sent
+  }
 }
 
 export class ApiError extends Error {

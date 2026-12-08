@@ -1,5 +1,6 @@
 /** Dedicated Intelligence API additions, isolated from the shared client merge surface. */
-import { fetcher, apiFetch } from "@/lib/fetcher"
+import { ApiError, fetcher, apiFetch } from "@/lib/fetcher"
+import { extractApiErrorMessage } from "@/lib/api-error-message"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 
 function apiUrl(path: string): string {
@@ -14,7 +15,12 @@ async function postJson<T>(url: string, data: unknown, workspaceScope?: RequestW
     body: JSON.stringify(data),
     workspaceScope,
   })
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`)
+  if (!response.ok) {
+    // Keep Core's status and reason, so a refusal can be told apart from an unknown result.
+    let detail: string | null = null
+    try { detail = extractApiErrorMessage(await response.json()) } catch { detail = null }
+    throw new ApiError(detail || `Request failed: ${response.status}`, response.status)
+  }
   return (await response.json()) as T
 }
 

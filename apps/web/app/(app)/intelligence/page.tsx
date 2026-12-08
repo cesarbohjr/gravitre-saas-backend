@@ -1,5 +1,6 @@
 "use client"
 
+import { classifyWriteFailure } from "@/lib/write-outcome"
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import useSWR from "swr"
@@ -518,7 +519,9 @@ function IntelligenceCenterInner() {
       toast.error("Couldn't finish the analysis", {
         id: ANALYZE_TOAST_ID,
         eyebrow: "Analysis stopped",
-        description: err instanceof ApiError ? err.message : "Try again in a moment. Nothing was changed.",
+        description: classifyWriteFailure(err).kind === "uncertain"
+          ? "We couldn't confirm whether the analysis ran. Refresh in a moment to see the latest insights before running it again."
+          : err instanceof Error && err.message ? err.message : "The analysis didn't run. Try again in a moment.",
       })
     }
   }
