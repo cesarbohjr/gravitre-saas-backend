@@ -1,0 +1,627 @@
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/FRONT-NOTE.md b/apps/web/__tests__/fixtures/m1-pipecat-2691874/FRONT-NOTE.md
+new file mode 100644
+index 000000000..74a6606ac
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/FRONT-NOTE.md
+@@ -0,0 +1,4 @@
++Algo's execution-produced captures from source 2691874d8 (Pipecat 1.12.0, synthetic providers, loopback,
++disposable PostgreSQL). Copied unchanged; `SHA256SUMS` is Algo's. `goal-http.json` and `voice-front-dto.json`
++are **two different runs** (identity-comparison.json: BLOCKED_DIFFERENT_RUNS). They are used to check
++Front's consumers and to prove Front refuses to join them; they are not M1 evidence.
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/README.md b/apps/web/__tests__/fixtures/m1-pipecat-2691874/README.md
+new file mode 100644
+index 000000000..04fecf4c2
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/README.md
+@@ -0,0 +1,10 @@
++# M1: Pipecat runner qualified; same-run Goal and Voice remains open
++
++Verified local source 2691874d8fadc75bd813233c048753a3f337dd9c / 7de0e8263d4a7eb1c0167084f9086c2c29b50ef6. Isolated reference requirements select Pipecat 1.12.0 (official wheel SHA-256 4cd3dc071b7b64da7ac700a26a224b773ae6ef8d6694a4566332d2e5e39ed6d9); full reference extras installed in disposable target with Python 3.12.16. PyPI's docopt dependency needed a local wheel build from its published source. Runtime credentials empty, no external service calls during tests, socket-fenced to local PostgreSQL and loopback provider. No hosted dispatch, cloud deployment, or release pin change.
++
++1. Existing real PCM WebSocket/Pipecat pipeline with synthetic STT/TTS → canonical assistant approval → independent loopback HubSpot verifier → one durable Core run passed. Front statically rendered the exact before/after Core HTTP DTO for that run; Nexus correctly rejected it as not a governed measurement. Not browser ingress, physical acquisition/audio or SLA measurement.
++2. Actual normal Objective runner → Freshservice loopback → independent later SLA measurement on the same source passed in a separate local invocation. Exact Goal HTTP capture: uncredited before, one credit after, no new credit on replay, wrong Goal no credit, wrong workspace refused; separate cancel-negative body retained. Those are not the Voice run.
++3. Identity check deliberately rejects joining these two traces. The Objective path records a Goal/receipt but does not bind an authenticated Voice conversation to that run. The PCM assistant route does record a conversation's connector outcome, but the fixture flow has no Goal lineage or later SLA attestation. Do not stitch IDs or hand-write a lifecycle envelope.
++4. Next owner boundary: Core/Algo coordinate a read-only, server-validated Objective/run link for the active workspace and member, using existing CR-3 and receipt authorities. The Voice path must read it using the same authorized context and carry actual result provenance, not gain write authority. Then rerun within a single disposable run, asserting pre/post measurement, replay and wrong workspace before certifying M1. Physical Voice and M2/M3 remain open.
++
++SDK regression detail: the unchanged checkout ran 60 pass / 1 fail. The existing cancellation test asserted a not-yet-cancelled pending task could not be classified as confirmable; the same assertion is already present on the earlier 74970f5 source. The enclosed test-only overlay models the cancelled state before replay and separately preserves the un-cancelled classifier control. With that correction, 61 SDK/fence/recovery checks pass, no skips. Runtime was not modified; the test delta is not promoted. Retain both logs.
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/SHA256SUMS b/apps/web/__tests__/fixtures/m1-pipecat-2691874/SHA256SUMS
+new file mode 100644
+index 000000000..5b3c5caf9
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/SHA256SUMS
+@@ -0,0 +1,14 @@
++10f20367dc9a407a553b401145a9cd3f6c7f689267edabeaefd2c416420159ac  README.md
++fe6db9c3413f45b3d92171a57f87d7921f9735c9be3a30aeeb7dee34bd4a9e43  goal-http.json
++d93fab0c25874dfa222cf530688ad2195f06dae427697ea662c926324b70271e  goal-route-capture-test-only.patch
++3e755d36130ed31c0446c68cd4e0bbed7d99c09d55b3a446ed98f66ce7ecbf47  identity-comparison.json
++f27b2d4886644bc74c2db089af404800021bd9177554ec0b26322fa36b7a5d1a  isolated-voice-deps.txt
++e54016647ae7a3927cc1571b6831ad7126ccda63206151ed37336fbe63c2eb96  pipecat-front.log
++8b534ea76eea72e069c00b986a7b8922f77d32c7125091623f3bdffd7ca463da  pipecat-goal-http.log
++ae813f95632b8287088ae4aab712e46e3b5295878fa4927c1f0bf0e37f6f3026  pipecat-install.log
++ff32daaf4604355840ce025fa82e7e7333ada6021204ac00a618772562206f1e  pipecat-joined.log
++97c7002cf9d45033514f02329d70a0e6f8be5f8db82cd6f3f7223f5170c3baf2  pipecat-recovery-corrected.log
++f451b6b732f9699f9f01e1bd955dd64363317dca73e838c1eec601a0599c5cca  pipecat-recovery.log
++4b80c170f4a3cfc5ba39a3ace3b50c266a5d2f20958ef7f74053cfa2421fe1b4  same-run-contract-review.md
++d0693a7b99e4ac66dddb7096424bdd43ce89a03a8fd7df103ab5eee4a5fa35ed  voice-cancel-fixture-test-only.patch
++07ebfcc90b835b733ce431450efa96f8007291963c0a48181f298752106f7267  voice-front-dto.json
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/goal-http.json b/apps/web/__tests__/fixtures/m1-pipecat-2691874/goal-http.json
+new file mode 100644
+index 000000000..488457f88
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/goal-http.json
+@@ -0,0 +1,358 @@
++{
++  "trace": {
++    "actionedId": "f0811566-fb8e-4803-ac6c-7074a97bc1d9",
++    "goalAttribution": {
++      "actionsAwaitingVerification": 0,
++      "attributedToObjective": {
++        "tickets_rescued": 1.0,
++        "tickets_resolved": 1.0,
++        "tickets_resolved_within_sla": 1.0
++      },
++      "attributionStatus": "available"
++    },
++    "goalId": "00000000-0000-0000-0000-000000000004",
++    "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++    "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++    "slaMeasurement": {
++      "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
++      "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++      "result": "success",
++      "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++    },
++    "wrongGoalAttribution": {
++      "actionsAwaitingVerification": 0,
++      "attributedToObjective": {},
++      "attributionStatus": "unavailable"
++    }
++  },
++  "http": {
++    "after": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {
++          "tickets_rescued": 1.0,
++          "tickets_resolved": 1.0,
++          "tickets_resolved_within_sla": 1.0
++        },
++        "attributionStatus": "available",
++        "current": 1.0,
++        "currentStatus": "verified",
++        "linkedRecords": {
++          "runs": [
++            {
++              "approvalStatus": "approved",
++              "approvals": [
++                {
++                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
++                  "status": "approved"
++                }
++              ],
++              "approvalsTruncated": false,
++              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
++              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++              "status": "completed",
++              "verifiedOutcomes": [
++                {
++                  "outcomeId": "3e41c2ad-6e22-4937-acf2-d4589a649c27",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                },
++                {
++                  "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                },
++                {
++                  "outcomeId": "99629d48-8c98-4faf-b0dd-69f0341699d4",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                }
++              ]
++            }
++          ],
++          "status": "available",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
++            "metricKey": "tickets_rescued",
++            "reason": null,
++            "status": "verified",
++            "unit": "count",
++            "value": 1.0,
++            "verifiedResultCount": 1
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000004",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": 0.0,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    },
++    "before": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {},
++        "attributionStatus": "unavailable",
++        "current": null,
++        "currentStatus": "no_verified_evidence",
++        "linkedRecords": {
++          "runs": [
++            {
++              "approvalStatus": "approved",
++              "approvals": [
++                {
++                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
++                  "status": "approved"
++                }
++              ],
++              "approvalsTruncated": false,
++              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
++              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++              "status": "completed",
++              "verifiedOutcomes": null
++            }
++          ],
++          "status": "available",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": null,
++            "metricKey": "tickets_rescued",
++            "reason": "No Play result for this metric has been verified in the source system yet.",
++            "status": "no_verified_evidence",
++            "unit": "count",
++            "value": null,
++            "verifiedResultCount": 0
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000004",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": null,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    },
++    "replay": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {
++          "tickets_rescued": 1.0,
++          "tickets_resolved": 1.0,
++          "tickets_resolved_within_sla": 1.0
++        },
++        "attributionStatus": "available",
++        "current": 1.0,
++        "currentStatus": "verified",
++        "linkedRecords": {
++          "runs": [
++            {
++              "approvalStatus": "approved",
++              "approvals": [
++                {
++                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
++                  "status": "approved"
++                }
++              ],
++              "approvalsTruncated": false,
++              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
++              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++              "status": "completed",
++              "verifiedOutcomes": [
++                {
++                  "outcomeId": "3e41c2ad-6e22-4937-acf2-d4589a649c27",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                },
++                {
++                  "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                },
++                {
++                  "outcomeId": "99629d48-8c98-4faf-b0dd-69f0341699d4",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                }
++              ]
++            }
++          ],
++          "status": "available",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
++            "metricKey": "tickets_rescued",
++            "reason": null,
++            "status": "verified",
++            "unit": "count",
++            "value": 1.0,
++            "verifiedResultCount": 1
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000004",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": 0.0,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    },
++    "wrongEnvironment": {
++      "body": {
++        "detail": "Objective not found"
++      },
++      "status": 404
++    },
++    "wrongGoal": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {},
++        "attributionStatus": "unavailable",
++        "current": 1.0,
++        "currentStatus": "verified",
++        "linkedRecords": {
++          "runs": [],
++          "status": "unavailable",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
++            "metricKey": "tickets_rescued",
++            "reason": null,
++            "status": "verified",
++            "unit": "count",
++            "value": 1.0,
++            "verifiedResultCount": 1
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000065",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": 0.0,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    }
++  },
++  "cancelled": {
++    "fixtureObservedEffectCount": 1,
++    "goalResponse": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {},
++        "attributionStatus": "unavailable",
++        "current": null,
++        "currentStatus": "no_verified_evidence",
++        "linkedRecords": {
++          "runs": [
++            {
++              "approvalStatus": "approved",
++              "approvals": [
++                {
++                  "approvalId": "0f58b202-941a-4445-9f9d-42e316a05760",
++                  "status": "approved"
++                }
++              ],
++              "approvalsTruncated": false,
++              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
++              "runId": "f00cacb1-92e8-4ccb-bd54-0b3325331d54",
++              "status": "cancelled",
++              "verifiedOutcomes": null
++            }
++          ],
++          "status": "available",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": null,
++            "metricKey": "tickets_rescued",
++            "reason": "No Play result for this metric has been verified in the source system yet.",
++            "status": "no_verified_evidence",
++            "unit": "count",
++            "value": null,
++            "verifiedResultCount": 0
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000004",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": null,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    },
++    "ledgerState": "uncertain",
++    "receiptId": "70a4227a-e121-4cad-83c5-ef77496651b2",
++    "runId": "f00cacb1-92e8-4ccb-bd54-0b3325331d54"
++  }
++}
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/identity-comparison.json b/apps/web/__tests__/fixtures/m1-pipecat-2691874/identity-comparison.json
+new file mode 100644
+index 000000000..cd547ca72
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/identity-comparison.json
+@@ -0,0 +1,10 @@
++{
++  "sameRunGate": "BLOCKED_DIFFERENT_RUNS",
++  "sourceSha": "2691874d8fadc75bd813233c048753a3f337dd9c",
++  "goalId": "00000000-0000-0000-0000-000000000004",
++  "goalRunId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++  "goalReceiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++  "voiceRunId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5",
++  "voiceSource": "assistant_chat",
++  "missing": "Server-owned same-run linkage from scoped Objective run to Voice conversation and lifecycle/readout"
++}
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/voice-front-dto.json b/apps/web/__tests__/fixtures/m1-pipecat-2691874/voice-front-dto.json
+new file mode 100644
+index 000000000..cc9c8e232
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/voice-front-dto.json
+@@ -0,0 +1 @@
++{"sourceSha": "2691874d8fadc75bd813233c048753a3f337dd9c", "providerMode": "synthetic", "nexusAdmission": "rejected_no_governed_measurement", "nexusAdmissionMigration": "20261208051000_deny_offline_objective_learning_admission.sql", "nexusCoreDecisionLinked": false, "nexusLearningEligible": false, "voiceIngress": "pcm_websocket", "voiceAuth": {"route": "pipecat_voice_ws", "acceptedSessions": 1, "deniedBeforePipeline": ["missing_token", "invalid_token", "expired_token", "wrong_org"], "membership": "disposable_postgresql"}, "pending": {"id": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "orgId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "kind": "created_record", "title": "Create contact", "status": "verifying", "lifecycleState": "presented", "lifecycleStatesReached": ["created", "presented"], "source": "assistant_chat", "createdAt": "2026-12-08 22:27:56.715377+00:00", "sections": {"evidence": {"links": [{"label": "View in Gravitre", "href": "/runs/bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "kind": "gravitre"}], "entityType": "workflow_run", "entityId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "integration": "hubspot"}, "timeline": [{"index": 1, "label": "Create contact", "status": "completed", "summary": "Created joined QA contact", "evidenceUrl": "/ai?c=joined-chat-conversation", "agentName": null}], "diff": {"available": false, "prior": null, "note": "No vendor prior-value snapshot path is declared for this action in the catalog."}, "undo": {"available": true, "compensatingAction": "hubspot.contacts.delete", "honestUnavailableReason": null}, "metadata": {"source": "assistant_chat", "integration": "hubspot", "invokeAction": "hubspot.contacts.create", "errorCode": null, "actionArgs": {}, "estimated_impact": null, "risk_level": null, "approval_reason": null}}, "pipelineStagesCompleted": ["verify", "normalize", "business_outcome", "memory", "recommendation", "notification"], "moduleASchemaVersion": "1.0.0", "runId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "conversationId": "joined-chat-conversation", "projection": "business_outcome", "advisoryOnlyRecommendations": true}, "completed": {"id": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "orgId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "kind": "created_record", "title": "Create contact", "status": "completed", "lifecycleState": "presented", "lifecycleStatesReached": ["created", "verified", "presented"], "source": "assistant_chat", "createdAt": "2026-12-08 22:27:56.715377+00:00", "sections": {"summary": "Create contact is verified in the source system.", "evidence": {"links": [{"label": "View in Gravitre", "href": "/runs/bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "kind": "gravitre"}], "entityType": "connector", "entityId": "1", "integration": "hubspot"}, "verification": {"verified": true, "confidence": "verified", "method": "core_single_write_readback", "detail": "The source of record confirmed the one completed write."}, "timeline": [{"index": 1, "label": "Create contact", "status": "completed", "summary": "Created joined QA contact", "evidenceUrl": "/ai?c=joined-chat-conversation", "agentName": null}], "diff": {"available": false, "prior": null, "note": "No vendor prior-value snapshot path is declared for this action in the catalog."}, "undo": {"available": true, "compensatingAction": "hubspot.contacts.delete", "honestUnavailableReason": null}, "metadata": {"source": "assistant_chat", "integration": "hubspot", "invokeAction": "hubspot.contacts.create", "errorCode": null, "actionArgs": {}, "estimated_impact": null, "risk_level": null, "approval_reason": null}}, "pipelineStagesCompleted": ["verify", "normalize", "business_outcome", "memory", "recommendation", "notification"], "moduleASchemaVersion": "1.0.0", "runId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "conversationId": "joined-chat-conversation", "projection": "business_outcome", "advisoryOnlyRecommendations": true}}
+diff --git a/apps/web/__tests__/gravitre/m1-same-run.test.ts b/apps/web/__tests__/gravitre/m1-same-run.test.ts
+new file mode 100644
+index 000000000..fff952724
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/m1-same-run.test.ts
+@@ -0,0 +1,97 @@
++import { readFileSync } from "node:fs"
++import { join } from "node:path"
++
++import { describe, expect, it } from "vitest"
++
++import { buildM1View, m1FixtureViolations, m1Violations, type M1Fixture, type M1Stage } from "@/lib/m1-consumer-view"
++import { attributedValue, buildLedger } from "@/lib/goals/outcome-ledger"
++
++/**
++ * Algo's execution-produced captures (Pipecat 1.12.0, source 2691874d8). The Goal capture and the Voice
++ * capture are two different runs. Front reads each through its real consumers, and must refuse to treat
++ * them as one run: a "joined" M1 fixture is only accepted when Core's own Voice/assistant answer names
++ * the same run, in the same workspace, as the Goal row.
++ */
++const dir = join(__dirname, "..", "fixtures", "m1-pipecat-2691874")
++const goalHttp = JSON.parse(readFileSync(join(dir, "goal-http.json"), "utf8"))
++const voice = JSON.parse(readFileSync(join(dir, "voice-front-dto.json"), "utf8"))
++const identity = JSON.parse(readFileSync(join(dir, "identity-comparison.json"), "utf8"))
++
++const GOAL = identity.goalId as string
++const GOAL_RUN = identity.goalRunId as string
++const WRONG_GOAL = goalHttp.http.wrongGoal.body.objectiveId as string
++const METRIC = goalHttp.http.after.body.metricKey as string
++const scope = { orgId: "workspace-of-the-goal-capture", environment: "production" }
++
++const stage = (label: string, key: "before" | "after" | "replay", extra: Partial<M1Stage> = {}): M1Stage => ({
++  label, scope, runId: GOAL_RUN, originatingGoalId: GOAL, metricKey: METRIC,
++  goals: { [GOAL]: goalHttp.http[key].body, [WRONG_GOAL]: goalHttp.http.wrongGoal.body },
++  ...extra,
++})
++
++describe("Front reads Algo's Goal capture (Goal path only, one run)", () => {
++  it("before measurement the total is unknown, not zero; after, one credit; replay adds nothing", () => {
++    expect(attributedValue(goalHttp.http.before.body, METRIC)).toEqual({ state: "unknown" })
++    expect(attributedValue(goalHttp.http.after.body, METRIC)).toEqual({ state: "measured", value: 1 })
++    expect(attributedValue(goalHttp.http.replay.body, METRIC)).toEqual({ state: "measured", value: 1 })
++  })
++
++  it("the write check and the SLA measurement share one receipt: the run is shown once, verified", () => {
++    const rows = buildLedger(goalHttp.http.after.body.linkedRecords)
++    expect(rows.map((r) => [r.runId, r.kind])).toEqual([[GOAL_RUN, "verified"]])
++    expect(new Set(rows[0].effects.map((e) => e.receiptId))).toEqual(new Set([identity.goalReceiptId]))
++  })
++
++  it("holds the M1 Goal rules across before, after and replay; the wrong Goal gets nothing", () => {
++    const fixture: M1Fixture = {
++      provenance: "mock", // Goal-only stages: not a joined Goal + Voice run
++      source: "algo goal-http.json (2691874d8)",
++      stages: [stage("before measurement", "before"), stage("after measurement", "after"), stage("replay", "replay")],
++    }
++    expect(m1FixtureViolations(fixture)).toEqual([])
++    const after = buildM1View(fixture.stages[1])
++    expect(after.goalsWithRun).toEqual([GOAL])
++    expect(after.goals.find((g) => g.goalId === WRONG_GOAL)!.total).toEqual({ state: "unknown" })
++  })
++
++  it("a cancelled run earns nothing and is shown as cancelled", () => {
++    const body = goalHttp.cancelled.goalResponse.body
++    expect(attributedValue(body, METRIC)).toEqual({ state: "unknown" })
++    expect(buildLedger(body.linkedRecords).map((r) => r.kind)).toEqual(["cancelled"])
++  })
++})
++
++describe("Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS)", () => {
++  it("Algo's identity check says these are different runs", () => {
++    expect(identity.sameRunGate).toBe("BLOCKED_DIFFERENT_RUNS")
++    expect(voice.completed.runId).not.toBe(GOAL_RUN)
++  })
++
++  it("a Goal stage paired with the Voice readout of another run is a violation, not a joined run", () => {
++    const stitched = stage("after measurement + Voice readout", "after", { voiceOutcome: voice.completed })
++    expect(m1Violations(stitched).join("\n")).toMatch(new RegExp(`Voice/assistant answer is for run ${voice.completed.runId}, not ${GOAL_RUN}`))
++  })
++
++  it("a Voice readout from another workspace is a violation even with the same run id", () => {
++    const relabelled = stage("relabelled", "after", { voiceOutcome: { ...voice.completed, runId: GOAL_RUN, id: GOAL_RUN } })
++    expect(m1Violations(relabelled).join("\n")).toMatch(/Voice\/assistant answer is from workspace aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/)
++  })
++
++  it("a fixture marked joined is refused when no Voice/assistant answer from Core names the Goal run", () => {
++    const fixture: M1Fixture = {
++      provenance: "joined",
++      source: "goal stages only, labelled joined",
++      stages: [stage("before", "before"), stage("after", "after"), stage("replay", "replay")],
++    }
++    expect(m1FixtureViolations(fixture).join("\n")).toMatch(/no Voice\/assistant answer from Core names run/)
++  })
++
++  it("control: a Voice readout Core published for the same run in the same workspace is accepted", () => {
++    const same = stage("after + same-run readout", "after", {
++      voiceOutcome: { ...voice.completed, id: GOAL_RUN, runId: GOAL_RUN, orgId: scope.orgId },
++    })
++    expect(m1Violations(same)).toEqual([])
++    const fixture: M1Fixture = { provenance: "joined", source: "control", stages: [stage("before", "before"), same, stage("replay", "replay", { voiceOutcome: same.voiceOutcome })] }
++    expect(m1FixtureViolations(fixture)).toEqual([])
++  })
++})
+diff --git a/apps/web/lib/m1-consumer-view.ts b/apps/web/lib/m1-consumer-view.ts
+index f36903e6c..5a09c1cd9 100644
+--- a/apps/web/lib/m1-consumer-view.ts
++++ b/apps/web/lib/m1-consumer-view.ts
+@@ -8,8 +8,14 @@
+  *   when the stage is after approval;
+  * - `taskState`: Core's conversation `task_state`, including `lifecycle_envelope`.
+  *
++ * - `voiceOutcome`: Core's business-outcome readout that the assistant and Voice present, when there is one.
++ *
+  * Nothing here adds information Core didn't publish: no per-run measurement, no deciding user,
+  * no revoked state. A run's measured value exists only as Core's per-Goal total.
++ *
++ * Same run, not stitched: a Goal row and an assistant/Voice answer count as one run only when
++ * Core's own answer names that run, in the same workspace. Labels, titles and matching statuses
++ * never join two runs.
+  */
+ import { attributedValue, buildLedger, RUN_LABEL, type AttributedValue, type RunKind } from "@/lib/goals/outcome-ledger"
+ import { describeApproveAnswer, type ApproveAnswer } from "@/lib/assistant-approve-outcome"
+@@ -28,6 +34,16 @@ export type M1Stage = {
+   executeResponse?: ApproveAnswer | null
+   taskState?: Record<string, unknown> | null
+   pendingTask?: ChatPendingTask | null
++  voiceOutcome?: VoiceOutcomeReadout | null
++}
++
++/** The identity fields of Core's business-outcome readout; the rest is presentation. */
++export type VoiceOutcomeReadout = {
++  id?: string | null
++  runId?: string | null
++  orgId?: string | null
++  conversationId?: string | null
++  [key: string]: unknown
+ }
+ 
+ export type M1Fixture = {
+@@ -100,6 +116,39 @@ export function m1Violations(stage: M1Stage, view: M1View = buildM1View(stage)):
+   for (const goal of view.goals) {
+     if (goal.runRows.length > 1) out.push(`run ${stage.runId} appears ${goal.runRows.length} times in ${goal.goalId}`)
+   }
++  out.push(...sameRunViolations(stage))
++  return out
++}
++
++const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
++
++/** Every run that Core's assistant/Voice answers for this stage say they are about. */
++export function answerRunIds(stage: M1Stage): string[] {
++  const ids = new Set<string>()
++  const add = (v: unknown) => { const t = text(v); if (t) ids.add(t) }
++  const result = stage.executeResponse?.execution_result as Record<string, unknown> | undefined
++  const structured = result?.structured as Record<string, unknown> | undefined
++  add(structured?.runId)
++  for (const artifact of (Array.isArray(result?.artifacts) ? result.artifacts : []) as Record<string, unknown>[]) {
++    add((artifact?.metadata as Record<string, unknown> | undefined)?.runId)
++  }
++  const envelope = stage.taskState?.lifecycle_envelope as Record<string, unknown> | undefined
++  add(envelope?.run_id)
++  add(envelope?.runId)
++  add(stage.voiceOutcome?.runId)
++  return [...ids]
++}
++
++/** Identity rules for one stage: the answers are about this run, in this workspace. */
++function sameRunViolations(stage: M1Stage): string[] {
++  const out: string[] = []
++  for (const id of answerRunIds(stage)) {
++    if (id !== stage.runId) out.push(`Voice/assistant answer is for run ${id}, not ${stage.runId}`)
++  }
++  const org = text(stage.voiceOutcome?.orgId)
++  if (stage.voiceOutcome && org !== stage.scope.orgId) {
++    out.push(`Voice/assistant answer is from workspace ${org ?? "(none)"}, not ${stage.scope.orgId}`)
++  }
+   return out
+ }
+ 
+@@ -113,6 +162,14 @@ export function m1FixtureViolations(fixture: M1Fixture): string[] {
+   const out: string[] = []
+   const views = fixture.stages.map((stage) => ({ stage, view: buildM1View(stage) }))
+   for (const { stage, view } of views) for (const v of m1Violations(stage, view)) out.push(`${stage.label}: ${v}`)
++  if (fixture.provenance === "joined") {
++    // A joined run needs Core's own Voice/assistant answer naming it; Goal stages alone are not a join.
++    for (const runId of new Set(fixture.stages.map((s) => s.runId))) {
++      if (!fixture.stages.some((s) => s.runId === runId && answerRunIds(s).includes(runId))) {
++        out.push(`no Voice/assistant answer from Core names run ${runId}: same run not shown`)
++      }
++    }
++  }
+   const ids = new Set(fixture.stages.flatMap((s) => Object.keys(s.goals)))
+   for (const goalId of ids) {
+     const totals = views.map(({ stage, view }) => ({

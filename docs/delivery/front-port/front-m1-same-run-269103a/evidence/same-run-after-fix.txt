@@ -1,0 +1,11 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts (11 tests | 1 skipped) 7ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts (9 tests) 13ms
+
+ Test Files  2 passed (2)
+      Tests  19 passed | 1 skipped (20)
+   Start at  22:46:12
+   Duration  603ms (transform 227ms, setup 85ms, collect 581ms, tests 20ms, environment 0ms, prepare 163ms)
+
