@@ -1,0 +1,147 @@
+[
+ {
+  "w": 1440,
+  "scheme": "light",
+  "axe": [],
+  "overflow": false,
+  "sideVisible": true,
+  "sticky": "sticky",
+  "view": "table",
+  "history": [
+   "inconclusive | InconclusiveReply rateThe measurement window closed without decisive evidence. Not counted. · Mar 12Evidence for Reply rate",
+   "verified_success | Verified successPipeline recovered +$184KVerified change in the source system. · Mar 11Evidence for Pipeline recovered"
+  ],
+  "heading": "Play history",
+  "rungs": [
+   "Passed",
+   "Current",
+   "Can be granted"
+  ],
+  "bad": false,
+  "errors": [
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ },
+ {
+  "w": 1440,
+  "scheme": "dark",
+  "axe": [],
+  "overflow": false,
+  "sideVisible": true,
+  "sticky": "sticky",
+  "view": "table",
+  "history": [
+   "inconclusive | InconclusiveReply rateThe measurement window closed without decisive evidence. Not counted. · Mar 12Evidence for Reply rate",
+   "verified_success | Verified successPipeline recovered +$184KVerified change in the source system. · Mar 11Evidence for Pipeline recovered"
+  ],
+  "heading": "Play history",
+  "rungs": [
+   "Passed",
+   "Current",
+   "Can be granted"
+  ],
+  "bad": false,
+  "errors": [
+   "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozill",
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ },
+ {
+  "w": 1100,
+  "scheme": "light",
+  "axe": [],
+  "overflow": false,
+  "sideVisible": true,
+  "sticky": "sticky",
+  "view": "table",
+  "history": [
+   "inconclusive | InconclusiveReply rateThe measurement window closed without decisive evidence. Not counted. · Mar 12Evidence for Reply rate",
+   "verified_success | Verified successPipeline recovered +$184KVerified change in the source system. · Mar 11Evidence for Pipeline recovered"
+  ],
+  "heading": "Play history",
+  "rungs": [
+   "Passed",
+   "Current",
+   "Can be granted"
+  ],
+  "bad": false,
+  "errors": [
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ },
+ {
+  "w": 1100,
+  "scheme": "dark",
+  "axe": [],
+  "overflow": false,
+  "sideVisible": true,
+  "sticky": "sticky",
+  "view": "table",
+  "history": [
+   "inconclusive | InconclusiveReply rateThe measurement window closed without decisive evidence. Not counted. · Mar 12Evidence for Reply rate",
+   "verified_success | Verified successPipeline recovered +$184KVerified change in the source system. · Mar 11Evidence for Pipeline recovered"
+  ],
+  "heading": "Play history",
+  "rungs": [
+   "Passed",
+   "Current",
+   "Can be granted"
+  ],
+  "bad": false,
+  "errors": [
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ },
+ {
+  "w": 390,
+  "scheme": "light",
+  "axe": [],
+  "overflow": false,
+  "sideVisible": false,
+  "sticky": "static",
+  "view": "cards",
+  "history": [
+   "inconclusive | InconclusiveReply rateThe measurement window closed without decisive evidence. Not counted. · Mar 12Evidence for Reply rate",
+   "verified_success | Verified successPipeline recovered +$184KVerified change in the source system. · Mar 11Evidence for Pipeline recovered"
+  ],
+  "heading": "Play history",
+  "rungs": [
+   "Passed",
+   "Current",
+   "Can be granted"
+  ],
+  "bad": false,
+  "errors": [
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ },
+ {
+  "w": 390,
+  "scheme": "dark",
+  "axe": [],
+  "overflow": false,
+  "sideVisible": false,
+  "sticky": "static",
+  "view": "cards",
+  "history": [
+   "inconclusive | InconclusiveReply rateThe measurement window closed without decisive evidence. Not counted. · Mar 12Evidence for Reply rate",
+   "verified_success | Verified successPipeline recovered +$184KVerified change in the source system. · Mar 11Evidence for Pipeline recovered"
+  ],
+  "heading": "Play history",
+  "rungs": [
+   "Passed",
+   "Current",
+   "Can be granted"
+  ],
+  "bad": false,
+  "errors": [
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ }
+]

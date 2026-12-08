@@ -256,9 +256,116 @@ Evidence is in `evidence/ledger-repair/`: the four full-page screenshots, a hero
 - **Authenticated gravitre.app UI and production acceptance:** nothing deployed, and none is authorized.
 - **Backend pytest and integration smoke:** no Core file changed; these run in Algo's CI.
 
+## Increment 3 — My plays (port step 5)
+
+This ports the Gen 2 My plays layout onto the candidate Plays page.
+
+The candidate page read `/api/plays` and `/api/plays/impact` without a workspace, and granted authority with an unscoped `PUT /installation`. If the workspace changed while the grant dialog was open, that write could land in the wrong workspace. This increment closes that gap, using the scoping the Play page already uses. It adds no new route and touches no Core file.
+
+### Base, head and replay
+
+| | |
+|---|---|
+| Base | `a99f524e0996cc151f626ba835d1a589f2591128` (ledger repair) |
+| Commit | `784edf75b42072fbed015c9b3166feaf76d204f9` |
+| Tree | `69ea35ce594cd5f4185381e62a203ca09a69fece` |
+| Patch | `my-plays/0001-my-plays-scoped.patch` (`--full-index`) |
+| Patch sha256 | `5af913bb9067c6b4d4c5417df19c01a3a7f569ba50eb15d586432b6de23254af` |
+
+**Pre-images.** The three files it modifies are unchanged since `4ae2a4bb`. Their hashes are in `my-plays/files.sha256`.
+
+**Apply check.** `git apply --check` is clean on both `435365902` and `4ae2a4bb`.
+
+**Replay dependency.** The patch imports `whenLabel` from increment 1's `lib/goals/outcome-ledger.ts`. `fee2a2b` already carries it. On a bare `4ae2a4bb` the patch applies but doesn't typecheck.
+
+**Full chain.** `front-gen2-port-step5.bundle` (76,586 bytes) covers `4ae2a4bb..front/gen2-port`.
+- sha256: `0251ac1a0005e77bc72babc9f1a5cf87813eb1e363140ee77728a1d35e02b135`
+- Fetched into the clean replay, it reproduces head `784edf75b` and tree `69ea35ce`.
+
+### What changed
+
+**Scoped reads.** The Plays list, the impact counts and Play history all read with `workspaceScope`.
+- Keys are `[url, identity.key]`, like the Play page.
+- Play history shares the Play page's own outcomes cache entry.
+- Nothing is read until a workspace is active.
+- A new workspace remounts the board.
+
+**Scoped grant.** `PUT /api/plays/{key}/installation` sends the active workspace.
+- It stops if the workspace changed before the request or before handling the response.
+- It succeeds only if `readScopedPlayInstallation` confirms the same org, environment and play, and the response shows the requested mode.
+- Otherwise it shows an error, and no success toast.
+
+**Detail panel**
+- Stays in view on wide screens and leads with its action.
+- The ladder reads Passed / Current / Can be granted. It never says "Earned" for a level that hasn't been granted.
+- Below 1024 px a play opens its own page. Phones default to cards.
+
+**Play history** replaces nothing on the Goal side. It lists the play's own latest Core Play outcomes.
+- Labelled "Play history", with "This play's own results. A goal counts only what Gravitre attributes to it."
+- Only `VERIFIED SUCCESS` with a finite delta shows a signed value.
+- The other states carry no value:
+
+| Core state | Label | Note |
+|---|---|---|
+| `VERIFIED FAILURE` | "Verified · unsuccessful" | "The source system confirmed it didn't succeed. It carries no measurement." |
+| `ACTIONED` | "Awaiting verification" | — |
+| `INCONCLUSIVE` | "Inconclusive" | "The measurement window closed without decisive evidence. Not counted." |
+| Anything else | "Not verified" | — |
+
+- Every entry links to the existing evidence page.
+
+**Smaller fixes**
+- One "How authority works" disclosure replaces the three level cards, which repeated the tab counts.
+- Row activation fires once.
+- Table header and description text use the muted token. The selected row was 4.14:1 in dark mode.
+- Compact currency drops ".0" (`$184.0K` → `$184K`).
+
+### Tests and checks
+
+At `784edf75b`:
+
+| Check | Result |
+|---|---|
+| `tsc` | 0 errors |
+| ESLint | clean |
+| Vitest, full web suite | 345 files, 2,248 tests pass. 3 files / 4 tests are skipped; those skips were already there. |
+| New: `__tests__/plays/my-plays.test.tsx` | 14 tests |
+| New: `__tests__/lib/play-history.test.ts` | 4 tests |
+| Existing source checks in `plays-discovery-ux` | still pass |
+
+The new rendered tests cover:
+- nothing read without a workspace;
+- every key carries the workspace;
+- the grant sends the scope and confirms what was saved;
+- a set-up from another workspace is refused;
+- a save at the wrong mode is refused;
+- nothing is sent after a workspace change;
+- the layout;
+- Play history labels and values.
+
+**Rendered `/e2e/shots/plays`** (fictional Northwind), at 1440, 1100 and 390 px, light and dark:
+- axe WCAG 2.2 AA: 0 violations, with the disclosure open.
+- No horizontal overflow.
+- No text matching `no change`, `goal result` or `Earned`.
+
+The only console errors are Vercel analytics CSP refusals from the dev harness. The unchanged Goals shot shows the same errors.
+
+Evidence is in `evidence/my-plays/`.
+
+### Left alone
+
+- `components/connectors/redesign/connector-usage.ts` still reads `/api/plays` without a workspace. It's outside this increment; noted for a later pass.
+- The Play page's "Results" section is unchanged. It's already Play-scoped.
+
+### NOT RUN
+
+Same named blockers as before:
+- Candidate `fee2a2b` itself: not reachable here.
+- Authenticated gravitre.app UI and production acceptance: nothing deployed, not authorized.
+- Backend pytest: no Core file changed.
+
 ## Next increments (in order)
 
-3. **My plays,** on the candidate Plays page and its scoped `PlayRunControl`. Latest results are labelled as Play history, never as goal results.
 4. **Top recommendations:** a narrow port with a label audit.
 5. **Desktop `links.ts`,** rebased onto the existing scoped credential and uncertain-approval recovery store.
 6. **Old `/objectives/[objectiveId]` page:** redirect it to the Goal route, with Algo's or the founder's OK. Its cache key is still unscoped in the candidate.
