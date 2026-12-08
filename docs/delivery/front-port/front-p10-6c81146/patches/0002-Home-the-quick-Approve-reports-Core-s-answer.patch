@@ -1,0 +1,268 @@
+From 13f40e145aed266ad864b5683e0432c694f71449 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 18:45:36 +0000
+Subject: [PATCH 2/3] Home: the quick Approve reports Core's answer
+
+The Approve on Home's decision cards said "Approved. The agent is
+continuing." whatever Core returned. On a timeout it said to try again.
+It now:
+- is sent pinned to the workspace;
+- reports Core's receipt, keeping the card when Core says the request
+  still needs approval;
+- drops an answer that arrives after a workspace switch;
+- follows the unconfirmed-decision rule: notice in place with focus, no
+  second Approve, no retry.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../__tests__/home/ai-native-approve.test.tsx | 139 ++++++++++++++++++
+ .../web/components/home/v3/ai-native-view.tsx |  52 +++++--
+ 2 files changed, 182 insertions(+), 9 deletions(-)
+ create mode 100644 apps/web/__tests__/home/ai-native-approve.test.tsx
+
+diff --git a/apps/web/__tests__/home/ai-native-approve.test.tsx b/apps/web/__tests__/home/ai-native-approve.test.tsx
+new file mode 100644
+index 000000000..e3cb2f956
+--- /dev/null
++++ b/apps/web/__tests__/home/ai-native-approve.test.tsx
+@@ -0,0 +1,139 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++const mocks = vi.hoisted(() => ({
++  approve: vi.fn(),
++  approveAssignment: vi.fn(),
++  current: true,
++  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
++}))
++const scope = vi.hoisted(() => ({ orgId: "org-a", environment: "production", isCurrent: () => mocks.current }))
++
++vi.mock("@/components/agents/overlays/toast", () => ({ toast: mocks.toast }))
++vi.mock("@/components/gravitre/ai-workspace-provider", () => ({
++  useGravitreAIWorkspace: () => ({ summonWorkspace: vi.fn(), pageContext: {} }),
++}))
++vi.mock("@/lib/api", () => ({ approvalsApi: { approve: mocks.approve } }))
++vi.mock("@/lib/demo-assignments", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/lib/demo-assignments")>()),
++  approveAssignment: mocks.approveAssignment,
++}))
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: { userId: "u1", workspace: '["org-a","production"]', key: "k" }, loading: false, signedIn: true }),
++  useActiveWorkspaceScope: () => ({ scope, isCurrent: scope.isCurrent }),
++}))
++vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a> }))
++
++import { AiNativeView, type AiNativeData } from "@/components/home/v3/ai-native-view"
++import { Megaphone } from "lucide-react"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++/**
++ * The quick Approve on Home is a real decision. It is sent pinned to the workspace it was made in,
++ * reports only what Core answered, and follows the unconfirmed-decision rule: no answer from Core
++ * is said in place, nothing is retried and no second Approve is offered.
++ */
++const coreError = (status: number, message: string) => Object.assign(new Error(message), { name: "ApiRequestError", status })
++
++function data(over: Partial<AiNativeData> = {}): AiNativeData {
++  return {
++    agents: [], agentsLoaded: true, agentsFailed: false, decisionsLoaded: true,
++    approvals: [{ id: "p1", title: "Create HubSpot contact" }],
++    assignments: [],
++    runsThisWeek: 3, activeConnectors: 2, approvalPolicies: 1, hasCustomReports: false,
++    ...over,
++  }
++}
++
++let root: Root
++let container: HTMLDivElement
++const onDecided = vi.fn()
++
++beforeEach(() => {
++  vi.clearAllMocks()
++  mocks.current = true
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++})
++
++const render = (d = data()) => act(() => root.render(<AiNativeView data={d} userName="Dana" onOpenReports={() => {}} onDecided={onDecided} />))
++const approveButton = () => [...container.querySelectorAll<HTMLButtonElement>("[data-dashboard-decisions] button")].find((b) => /^Approv/.test(b.textContent ?? ""))
++const notice = () => [...container.querySelectorAll('[role="status"]')].find((n) => n.textContent?.includes("didn't get an answer"))
++
++describe("Home quick Approve", () => {
++  it("is sent pinned to the workspace and reports Core's answer, not a fixed success", async () => {
++    mocks.approve.mockResolvedValue({ approval_status: "revoked", status: "cancelled" })
++    render()
++    await act(async () => approveButton()!.click())
++    expect(mocks.approve).toHaveBeenCalledWith("p1", undefined, scope)
++    expect(mocks.toast.warning).toHaveBeenCalledWith("Approval revoked", expect.anything())
++    expect(mocks.toast.success).not.toHaveBeenCalled()
++  })
++
++  it("keeps the card when Core says the request still needs approval", async () => {
++    mocks.approve.mockResolvedValue({ status: "pending_approval" })
++    render()
++    await act(async () => approveButton()!.click())
++    expect(mocks.toast.info).toHaveBeenCalledWith("Decision recorded", expect.anything())
++    expect(container.textContent).toContain("Create HubSpot contact")
++  })
++
++  it("no answer from Core: said in place with focus, no second Approve, no retry, no error toast", async () => {
++    mocks.approve.mockRejectedValue(coreError(504, "Upstream timed out"))
++    render()
++    await act(async () => approveButton()!.click())
++    const status = notice()
++    expect(status?.textContent).toContain("may or may not have gone through")
++    expect(document.activeElement).toBe(status)
++    expect(approveButton()!.disabled).toBe(true)
++    await act(async () => approveButton()!.click())
++    expect(mocks.approve).toHaveBeenCalledTimes(1)
++    expect(mocks.toast.error).not.toHaveBeenCalled()
++    expect(mocks.toast.success).not.toHaveBeenCalled()
++    expect(onDecided).not.toHaveBeenCalled()
++  })
++
++  it("control: a refusal stays a refusal, with Core's reason and no invitation to retry", async () => {
++    mocks.approve.mockRejectedValue(coreError(403, "You can't approve this request"))
++    render()
++    await act(async () => approveButton()!.click())
++    expect(mocks.toast.error).toHaveBeenCalledWith("You can't approve this request")
++    expect(notice()).toBeUndefined()
++    expect(approveButton()!.disabled).toBe(false)
++  })
++
++  it("an answer that arrives after a workspace switch is not shown in the new workspace", async () => {
++    let resolve!: (v: unknown) => void
++    mocks.approve.mockReturnValue(new Promise((r) => { resolve = r }))
++    render()
++    await act(async () => approveButton()!.click())
++    mocks.current = false
++    await act(async () => resolve({ status: "approved", approval_status: "approved" }))
++    expect(mocks.toast.info).not.toHaveBeenCalled()
++    expect(mocks.toast.success).not.toHaveBeenCalled()
++    expect(onDecided).not.toHaveBeenCalled()
++  })
++
++  it("an assignment approval is pinned too and reports the job state Core returned", async () => {
++    mocks.approveAssignment.mockResolvedValue({ jobId: "job-1", status: "running" })
++    render(data({
++      approvals: [],
++      assignments: [{
++        id: "job-1", title: "Send renewal reminders", brief: "", status: "needs_approval", progress: 50, steps: [],
++        agent: { name: "Deal desk agent", role: "", gradient: "", icon: Megaphone },
++      } as unknown as NonNullable<AiNativeData["assignments"]>[number]],
++    }))
++    await act(async () => approveButton()!.click())
++    expect(mocks.approveAssignment).toHaveBeenCalledWith("job-1", undefined, scope)
++    expect(mocks.toast.info).toHaveBeenCalledWith("Approval recorded", expect.anything())
++    expect(mocks.toast.success).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/web/components/home/v3/ai-native-view.tsx b/apps/web/components/home/v3/ai-native-view.tsx
+index eacdc081f..bd684e00e 100644
+--- a/apps/web/components/home/v3/ai-native-view.tsx
++++ b/apps/web/components/home/v3/ai-native-view.tsx
+@@ -1,6 +1,6 @@
+ "use client"
+ 
+-import { useMemo, useState, type FormEvent } from "react"
++import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+ import Link from "next/link"
+ import { toast } from "@/components/agents/overlays/toast"
+ import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
+@@ -10,6 +10,9 @@ import { DashboardTeamArt } from "@/components/dashboard/art/dashboard-art"
+ import { DepartmentIcon } from "@/components/agents/department-icon"
+ import { relativeTime } from "@/lib/agent-job-result"
+ import { approvalsApi } from "@/lib/api"
++import { approvalDecisionReceipt, assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
++import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ import { approveAssignment, type DemoAssignment } from "@/lib/demo-assignments"
+ import type { Agent } from "@/types/api"
+ 
+@@ -276,6 +279,16 @@ export function AiNativeView({
+   const [query, setQuery] = useState("")
+   const [busy, setBusy] = useState<string | null>(null)
+   const [done, setDone] = useState<string[]>([])
++  // Decisions are sent pinned to the workspace they were made in; a late answer from another
++  // workspace is dropped. One Core didn't answer may have gone through: never retried or re-offered.
++  const { identity } = useApprovalWorkspace()
++  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
++  const unconfirmed = useUnconfirmedDecisions()
++  const [announceId, setAnnounceId] = useState<string | null>(null)
++  const announceRef = useRef<HTMLParagraphElement | null>(null)
++  useEffect(() => {
++    if (announceId) announceRef.current?.focus()
++  }, [announceId])
+ 
+   const allDecisions = useMemo(() => buildDecisions(data), [data])
+   const decisions = allDecisions.filter((d) => !done.includes(d.id))
+@@ -336,19 +349,30 @@ export function AiNativeView({
+   }
+ 
+   const approve = async (d: Decision) => {
++    if (busy || unconfirmed.has(d.id) || !scope || !isCurrent()) return
+     setBusy(d.id)
++    const raw = d.id.split(":").slice(1).join(":")
++    let receipt: ReturnType<typeof approvalDecisionReceipt>
+     try {
+-      const raw = d.id.split(":").slice(1).join(":")
+-      if (d.kind === "assignment") await approveAssignment(raw)
+-      else await approvalsApi.approve(raw)
+-      setDone((prev) => [...prev, d.id])
+-      toast.success("Approved. The agent is continuing.")
+-      onDecided()
++      // Only the request itself decides whether Core answered; what happens after is not a decision failure.
++      receipt = d.kind === "assignment"
++        ? assignmentDecisionReceipt(await approveAssignment(raw, undefined, scope))
++        : approvalDecisionReceipt(await approvalsApi.approve(raw, undefined, scope))
+     } catch (error) {
+-      toast.error(error instanceof Error ? error.message : "Could not approve. Try again from Approvals.")
++      if (!isCurrent()) return
++      if (unconfirmed.hold(d.id, error)) {
++        setAnnounceId(d.id)
++        return
++      }
++      toast.error(error instanceof Error && error.message ? error.message : "Gravitre refused this decision. Open Approvals to see why.")
++      return
+     } finally {
+       setBusy(null)
+     }
++    if (!isCurrent()) return
++    if (!receipt.keepSelected) setDone((prev) => [...prev, d.id])
++    toast[receipt.tone](receipt.title, { description: receipt.description })
++    onDecided()
+   }
+ 
+   const name = firstName(userName)
+@@ -456,8 +480,18 @@ export function AiNativeView({
+                   </div>
+                   <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.35 }}>{d.title}</div>
+                   <div style={{ fontSize: 14, color: "var(--gv-muted)", marginTop: 6, lineHeight: 1.5 }}>{d.why}</div>
++                  {unconfirmed.has(d.id) ? (
++                    <p
++                      ref={announceId === d.id ? announceRef : undefined}
++                      tabIndex={-1}
++                      role="status"
++                      style={{ fontSize: 14, fontWeight: 500, color: "var(--gv-amber-text)", margin: "10px 0 0", lineHeight: 1.5 }}
++                    >
++                      {UNCONFIRMED_DECISION_NOTICE}
++                    </p>
++                  ) : null}
+                   <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+-                    <button type="button" className="gv-btn primary" disabled={busy === d.id} onClick={() => void approve(d)}>
++                    <button type="button" className="gv-btn primary" disabled={busy === d.id || unconfirmed.has(d.id)} onClick={() => void approve(d)}>
+                       {busy === d.id ? "Approving…" : "Approve"}
+                     </button>
+                     <Link className="gv-btn ghost" href={d.reviewHref}>
+-- 
+2.43.0
+

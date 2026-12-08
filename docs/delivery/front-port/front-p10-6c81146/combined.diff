@@ -1,0 +1,758 @@
+diff --git a/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx b/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
+index ec9be41c2..114c2c391 100644
+--- a/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
++++ b/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
+@@ -23,7 +23,7 @@ vi.mock("@/components/gravitre/nodus-product", () => ({
+   GravitreEmpty: ({ title, action }: { title: string; action: ReactNode }) => <div>{title}{action}</div>,
+ }))
+ vi.mock("@/lib/demo-assignments", () => ({ fetchAssignmentJob: vi.fn(), approveAssignment: state.approve, rejectAssignment: vi.fn(), pushAssignmentDeliverable: state.push, updateAssignmentDeliverable: vi.fn() }))
+-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
++vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
+ vi.mock("@/lib/use-approval-workspace", () => ({
+   useApprovalWorkspace: () => ({ identity: { userId: "u", workspace: '["org","production"]', key: "k" }, loading: false, signedIn: true }),
+   useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org", environment: "production" } }),
+@@ -62,12 +62,14 @@ it("does not mark approval locally while the persisted decision is pending", asy
+   expect(container.textContent).not.toContain("Approved")
+   expect([...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Approve"))?.disabled).toBe(true)
+   await act(async () => { finish({ ...approvalJob, result: { ...approvalJob.result as object, approval_status: "approved" } }) })
+-  expect(state.approve).toHaveBeenCalledExactlyOnceWith("assignment")
++  // Sent pinned to the workspace the decision was made in.
++  expect(state.approve).toHaveBeenCalledExactlyOnceWith("assignment", undefined, expect.objectContaining({ orgId: "org", environment: "production" }))
+   expect(container.textContent).toContain("Approved")
+   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Done")
+ })
+ it("keeps approval unset when the decision API fails", async () => {
+-  state.approve.mockRejectedValue(new Error("Permission denied")); state.data = approvalJob
++  // A refusal Core answered carries its status (a bare error would be "no answer").
++  state.approve.mockRejectedValue(Object.assign(new Error("Permission denied"), { name: "ApiRequestError", status: 403 })); state.data = approvalJob
+   act(() => root.render(<AssignmentDetailPage params={params} />)); click(container, "Review and decide")
+   const dialog = document.querySelector('[role="dialog"]')!
+   await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Approve")!.click())
+diff --git a/apps/web/__tests__/home/ai-native-approve.test.tsx b/apps/web/__tests__/home/ai-native-approve.test.tsx
+new file mode 100644
+index 000000000..e3cb2f956
+--- /dev/null
++++ b/apps/web/__tests__/home/ai-native-approve.test.tsx
+@@ -0,0 +1,139 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++const mocks = vi.hoisted(() => ({
++  approve: vi.fn(),
++  approveAssignment: vi.fn(),
++  current: true,
++  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
++}))
++const scope = vi.hoisted(() => ({ orgId: "org-a", environment: "production", isCurrent: () => mocks.current }))
++
++vi.mock("@/components/agents/overlays/toast", () => ({ toast: mocks.toast }))
++vi.mock("@/components/gravitre/ai-workspace-provider", () => ({
++  useGravitreAIWorkspace: () => ({ summonWorkspace: vi.fn(), pageContext: {} }),
++}))
++vi.mock("@/lib/api", () => ({ approvalsApi: { approve: mocks.approve } }))
++vi.mock("@/lib/demo-assignments", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/lib/demo-assignments")>()),
++  approveAssignment: mocks.approveAssignment,
++}))
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: { userId: "u1", workspace: '["org-a","production"]', key: "k" }, loading: false, signedIn: true }),
++  useActiveWorkspaceScope: () => ({ scope, isCurrent: scope.isCurrent }),
++}))
++vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a> }))
++
++import { AiNativeView, type AiNativeData } from "@/components/home/v3/ai-native-view"
++import { Megaphone } from "lucide-react"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++/**
++ * The quick Approve on Home is a real decision. It is sent pinned to the workspace it was made in,
++ * reports only what Core answered, and follows the unconfirmed-decision rule: no answer from Core
++ * is said in place, nothing is retried and no second Approve is offered.
++ */
++const coreError = (status: number, message: string) => Object.assign(new Error(message), { name: "ApiRequestError", status })
++
++function data(over: Partial<AiNativeData> = {}): AiNativeData {
++  return {
++    agents: [], agentsLoaded: true, agentsFailed: false, decisionsLoaded: true,
++    approvals: [{ id: "p1", title: "Create HubSpot contact" }],
++    assignments: [],
++    runsThisWeek: 3, activeConnectors: 2, approvalPolicies: 1, hasCustomReports: false,
++    ...over,
++  }
++}
++
++let root: Root
++let container: HTMLDivElement
++const onDecided = vi.fn()
++
++beforeEach(() => {
++  vi.clearAllMocks()
++  mocks.current = true
++  container = document.createElement("div")
++  document.body.append(container)
++  root = createRoot(container)
++})
++afterEach(() => {
++  act(() => root.unmount())
++  container.remove()
++})
++
++const render = (d = data()) => act(() => root.render(<AiNativeView data={d} userName="Dana" onOpenReports={() => {}} onDecided={onDecided} />))
++const approveButton = () => [...container.querySelectorAll<HTMLButtonElement>("[data-dashboard-decisions] button")].find((b) => /^Approv/.test(b.textContent ?? ""))
++const notice = () => [...container.querySelectorAll('[role="status"]')].find((n) => n.textContent?.includes("didn't get an answer"))
++
++describe("Home quick Approve", () => {
++  it("is sent pinned to the workspace and reports Core's answer, not a fixed success", async () => {
++    mocks.approve.mockResolvedValue({ approval_status: "revoked", status: "cancelled" })
++    render()
++    await act(async () => approveButton()!.click())
++    expect(mocks.approve).toHaveBeenCalledWith("p1", undefined, scope)
++    expect(mocks.toast.warning).toHaveBeenCalledWith("Approval revoked", expect.anything())
++    expect(mocks.toast.success).not.toHaveBeenCalled()
++  })
++
++  it("keeps the card when Core says the request still needs approval", async () => {
++    mocks.approve.mockResolvedValue({ status: "pending_approval" })
++    render()
++    await act(async () => approveButton()!.click())
++    expect(mocks.toast.info).toHaveBeenCalledWith("Decision recorded", expect.anything())
++    expect(container.textContent).toContain("Create HubSpot contact")
++  })
++
++  it("no answer from Core: said in place with focus, no second Approve, no retry, no error toast", async () => {
++    mocks.approve.mockRejectedValue(coreError(504, "Upstream timed out"))
++    render()
++    await act(async () => approveButton()!.click())
++    const status = notice()
++    expect(status?.textContent).toContain("may or may not have gone through")
++    expect(document.activeElement).toBe(status)
++    expect(approveButton()!.disabled).toBe(true)
++    await act(async () => approveButton()!.click())
++    expect(mocks.approve).toHaveBeenCalledTimes(1)
++    expect(mocks.toast.error).not.toHaveBeenCalled()
++    expect(mocks.toast.success).not.toHaveBeenCalled()
++    expect(onDecided).not.toHaveBeenCalled()
++  })
++
++  it("control: a refusal stays a refusal, with Core's reason and no invitation to retry", async () => {
++    mocks.approve.mockRejectedValue(coreError(403, "You can't approve this request"))
++    render()
++    await act(async () => approveButton()!.click())
++    expect(mocks.toast.error).toHaveBeenCalledWith("You can't approve this request")
++    expect(notice()).toBeUndefined()
++    expect(approveButton()!.disabled).toBe(false)
++  })
++
++  it("an answer that arrives after a workspace switch is not shown in the new workspace", async () => {
++    let resolve!: (v: unknown) => void
++    mocks.approve.mockReturnValue(new Promise((r) => { resolve = r }))
++    render()
++    await act(async () => approveButton()!.click())
++    mocks.current = false
++    await act(async () => resolve({ status: "approved", approval_status: "approved" }))
++    expect(mocks.toast.info).not.toHaveBeenCalled()
++    expect(mocks.toast.success).not.toHaveBeenCalled()
++    expect(onDecided).not.toHaveBeenCalled()
++  })
++
++  it("an assignment approval is pinned too and reports the job state Core returned", async () => {
++    mocks.approveAssignment.mockResolvedValue({ jobId: "job-1", status: "running" })
++    render(data({
++      approvals: [],
++      assignments: [{
++        id: "job-1", title: "Send renewal reminders", brief: "", status: "needs_approval", progress: 50, steps: [],
++        agent: { name: "Deal desk agent", role: "", gradient: "", icon: Megaphone },
++      } as unknown as NonNullable<AiNativeData["assignments"]>[number]],
++    }))
++    await act(async () => approveButton()!.click())
++    expect(mocks.approveAssignment).toHaveBeenCalledWith("job-1", undefined, scope)
++    expect(mocks.toast.info).toHaveBeenCalledWith("Approval recorded", expect.anything())
++    expect(mocks.toast.success).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/web/__tests__/lib/assignment-decision-errors.test.ts b/apps/web/__tests__/lib/assignment-decision-errors.test.ts
+new file mode 100644
+index 000000000..5a8586b0b
+--- /dev/null
++++ b/apps/web/__tests__/lib/assignment-decision-errors.test.ts
+@@ -0,0 +1,48 @@
++import { beforeEach, describe, expect, it, vi } from "vitest"
++
++const mocks = vi.hoisted(() => ({ apiFetch: vi.fn() }))
++vi.mock("@/lib/fetcher", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/lib/fetcher")>()),
++  apiFetch: mocks.apiFetch,
++}))
++
++import { approveAssignment, rejectAssignment } from "@/lib/demo-assignments"
++import { classifyWriteFailure } from "@/lib/write-outcome"
++
++/**
++ * An assignment decision must say whether Core answered. A refusal (4xx) is a refusal; a 5xx, a
++ * timeout or a lost connection is "no answer", so the decision may have gone through.
++ */
++const reply = (status: number, body: unknown) =>
++  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
++const scope = { orgId: "org-a", environment: "production", isCurrent: () => true }
++
++beforeEach(() => mocks.apiFetch.mockReset())
++
++describe("assignment decisions keep Core's answer", () => {
++  it("a 403 from Core is a refusal with Core's reason", async () => {
++    mocks.apiFetch.mockResolvedValue(reply(403, { detail: "You can't approve this assignment" }))
++    const err = await approveAssignment("job-1").catch((e: unknown) => e)
++    expect(classifyWriteFailure(err)).toMatchObject({ kind: "refused", status: 403 })
++    expect((err as Error).message).toBe("You can't approve this assignment")
++  })
++
++  it("a 504 is no answer: the decision may have gone through", async () => {
++    mocks.apiFetch.mockResolvedValue(reply(504, { detail: "Upstream timed out" }))
++    const err = await rejectAssignment("job-1", "Wrong account").catch((e: unknown) => e)
++    expect(classifyWriteFailure(err).kind).toBe("uncertain")
++  })
++
++  it("a 409 means Core already has a decision", async () => {
++    mocks.apiFetch.mockResolvedValue(reply(409, { detail: "Already approved" }))
++    const err = await approveAssignment("job-1").catch((e: unknown) => e)
++    expect(classifyWriteFailure(err).kind).toBe("existing")
++  })
++
++  it("is sent pinned to the workspace it was made in", async () => {
++    mocks.apiFetch.mockImplementation(async () => reply(200, { jobId: "job-1", status: "running" }))
++    await approveAssignment("job-1", undefined, scope)
++    await rejectAssignment("job-1", "Wrong account", scope)
++    for (const call of mocks.apiFetch.mock.calls) expect(call[1].workspaceScope).toBe(scope)
++  })
++})
+diff --git a/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx b/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+index d3be60d0c..220955b94 100644
+--- a/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
++++ b/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+@@ -170,3 +170,13 @@ it("the Approve in a new-request toast created before the unconfirmed decision s
+   await act(async () => toastAction!.onClick())
+   expect(mocks.approve).toHaveBeenCalledTimes(1)
+ })
++
++it("a failed queue refresh after Core accepted the decision is not called unconfirmed", async () => {
++  mocks.approve.mockResolvedValue({ approval_status: "approved", status: "approved" })
++  mocks.mutate.mockRejectedValue(new TypeError("Failed to fetch"))
++  renderQueue()
++  await act(async () => rowButtons().approve.click())
++  expect(mocks.approve).toHaveBeenCalledTimes(1)
++  expect(notice()).toBeUndefined()
++  expect(mocks.toastInfo).toHaveBeenCalledWith("Approval recorded", expect.anything())
++})
+diff --git a/apps/web/app/(app)/approvals/page.tsx b/apps/web/app/(app)/approvals/page.tsx
+index 75375750e..0dbe37e1c 100644
+--- a/apps/web/app/(app)/approvals/page.tsx
++++ b/apps/web/app/(app)/approvals/page.tsx
+@@ -266,7 +266,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+     try {
+       const result = await approvalsApi.approve(a.id, undefined, scope)
+       if (!isCurrent()) return
+-      await refresh()
++      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
++      await refresh().catch(() => undefined)
+       if (!isCurrent()) return
+       const receipt = approvalDecisionReceipt(result)
+       if (!receipt.keepSelected) setSelectedId(following)
+@@ -373,7 +374,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+     try {
+       await approvalsApi.reject(a.id, { comment: reason }, scope)
+       if (!isCurrent()) return
+-      await refresh()
++      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
++      await refresh().catch(() => undefined)
+       if (!isCurrent()) return
+       setRejectTarget(null)
+       setSelectedId(following)
+diff --git a/apps/web/app/(app)/assignments/[id]/page.tsx b/apps/web/app/(app)/assignments/[id]/page.tsx
+index d5b03b093..deb4887cf 100644
+--- a/apps/web/app/(app)/assignments/[id]/page.tsx
++++ b/apps/web/app/(app)/assignments/[id]/page.tsx
+@@ -42,6 +42,8 @@ import { deliverableExport, parseDeliverable } from "@/lib/assignment-deliverabl
+ import { DeliverableEditorDialog } from "@/components/assignments/deliverable-editor"
+ import { formatAssignmentOutput } from "@/lib/plain-english"
+ import type { AgentJob } from "@/hooks/use-async-job"
++import { assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
++import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+ import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
+ import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
+ import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
+@@ -126,7 +128,10 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+   const goalLinks = job?.goalLinksEnabled === true
+   // Same workspace-bound key and scoped read as the Goals page.
+   const { identity } = useApprovalWorkspace()
+-  const { scope } = useActiveWorkspaceScope(identity)
++  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
++  // A decision Core didn't answer may have gone through: never retried, never offered again here.
++  const unconfirmedDecisions = useUnconfirmedDecisions()
++  const decisionUnconfirmed = unconfirmedDecisions.has(id)
+   const { data: goalList } = useSWR(
+     (goalId || goalLinks) && identity && scope ? ([GOALS_REFRESH_KEY, identity.userId, identity.workspace] as const) : null,
+     () => fetchGoalList(scope),
+@@ -207,35 +212,34 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+     setApprovalRequested(true)
+   }
+ 
+-  const handleAssignmentApprove = async () => {
+-    if (isDecisionPending) return
++  // Errors are rethrown so the dialog shows Core's refusal, or the unconfirmed notice, in place.
++  // The dialog shows "Approved" or "Rejected" only when this resolves, so every path that sent
++  // nothing, or got no answer, throws.
++  const decide = async (send: () => Promise<AgentJob>) => {
++    if (isDecisionPending) throw new Error("Your decision is still being saved.")
++    if (unconfirmedDecisions.has(id)) throw new Error(UNCONFIRMED_DECISION_NOTICE)
++    if (!scope || !isCurrent()) throw new Error("Nothing was sent, because your workspace or environment changed.")
+     setIsDecisionPending(true)
++    let updated: AgentJob
+     try {
+-      const updated = await approveAssignment(id)
+-      await mutate(updated as AgentJob, { revalidate: false })
+-      toast.success("Assignment approved")
++      // Only the request itself decides whether Core answered; what happens after is not a decision failure.
++      updated = await send()
+     } catch (err) {
+-      toast.error("Failed to approve assignment", { description: err instanceof Error ? err.message : "Please try again." })
+-      throw err
+-    } finally {
+-      setIsDecisionPending(false)
+-    }
+-  }
+-
+-  const handleAssignmentReject = async (reason: string) => {
+-    if (isDecisionPending) return
+-    setIsDecisionPending(true)
+-    try {
+-      const updated = await rejectAssignment(id, reason)
+-      await mutate(updated as AgentJob, { revalidate: false })
+-      toast.success("Assignment rejected")
+-    } catch (err) {
+-      toast.error("Failed to reject assignment", { description: err instanceof Error ? err.message : "Please try again." })
++      const held = unconfirmedDecisions.hold(id, err)
++      if (!held && isCurrent()) {
++        toast.error("Gravitre refused this decision", { description: err instanceof Error && err.message ? err.message : undefined })
++      }
+       throw err
+     } finally {
+       setIsDecisionPending(false)
+     }
++    if (!isCurrent()) return
++    const receipt = assignmentDecisionReceipt(updated)
++    toast[receipt.tone](receipt.title, { description: receipt.description })
++    await mutate(updated, { revalidate: false })
+   }
++  const handleAssignmentApprove = () => decide(() => approveAssignment(id, undefined, scope))
++  const handleAssignmentReject = (reason: string) => decide(() => rejectAssignment(id, reason, scope))
+ 
+   // Errors are rethrown so the editor keeps the draft open and shows them inline.
+   const handleSaveEdit = async (content: string) => {
+@@ -479,11 +483,13 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+         illustration: "moment-request-waiting",
+         eyebrow: "Waiting on you",
+         title: handoff?.human_input_prompt ? formatAssignmentOutput(handoff.human_input_prompt) : "This output is waiting for your decision",
+-        body: "Approving records your decision. Nothing is sent until you push the output to a destination.",
++        body: decisionUnconfirmed
++          ? UNCONFIRMED_DECISION_NOTICE
++          : "Approving records your decision. Nothing is sent until you push the output to a destination.",
+         role: "status",
+         actions: (
+           <>
+-            <button type="button" className="gv-btn primary" onClick={openReview} disabled={isDecisionPending}>
++            <button type="button" className="gv-btn primary" onClick={openReview} disabled={isDecisionPending || decisionUnconfirmed}>
+               Review and decide
+             </button>
+             <Link href="/approvals" className="gv-btn ghost">
+@@ -672,6 +678,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+         onApprove={handleAssignmentApprove}
+         onReject={handleAssignmentReject}
+         isSubmitting={isDecisionPending}
++        unconfirmed={decisionUnconfirmed}
+       />
+ 
+       <Crumbs current={laneCrumb} />
+diff --git a/apps/web/components/assignments/assignment-detail-surfaces.tsx b/apps/web/components/assignments/assignment-detail-surfaces.tsx
+index 789588286..cc0ef2539 100644
+--- a/apps/web/components/assignments/assignment-detail-surfaces.tsx
++++ b/apps/web/components/assignments/assignment-detail-surfaces.tsx
+@@ -1,6 +1,6 @@
+ "use client"
+ 
+-import { useState, type ReactNode } from "react"
++import { useEffect, useRef, useState, type ReactNode } from "react"
+ import { motion } from "framer-motion"
+ import { useMotionPrefs } from "@/lib/animations"
+ import { Button } from "@/components/ui/button"
+@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
+ import { Icon, type IconName } from "@/lib/icons"
+ import { cn } from "@/lib/utils"
+ import { toast } from "@/components/agents/overlays/toast"
++import { UNCONFIRMED_DECISION_NOTICE } from "@/lib/approvals/unconfirmed-decisions"
+ 
+ export function reportedAssignmentConfidence(raw: unknown): number | null {
+   if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > 100) return null
+@@ -263,6 +264,7 @@ export function AssignmentApprovalDialog({
+   onApprove,
+   onReject,
+   isSubmitting,
++  unconfirmed = false,
+ }: {
+   open: boolean
+   onOpenChange: (open: boolean) => void
+@@ -276,7 +278,13 @@ export function AssignmentApprovalDialog({
+   onApprove: () => Promise<void>
+   onReject: (reason: string) => Promise<void>
+   isSubmitting: boolean
++  /** A decision got no answer from Core: say so, offer no second decision until a reload. */
++  unconfirmed?: boolean
+ }) {
++  const unconfirmedRef = useRef<HTMLParagraphElement | null>(null)
++  useEffect(() => {
++    if (unconfirmed && open) unconfirmedRef.current?.focus()
++  }, [unconfirmed, open])
+   const [decisionError, setDecisionError] = useState<string | null>(null)
+   const [rejectMode, setRejectMode] = useState(false)
+   const [rejectReason, setRejectReason] = useState("")
+@@ -392,7 +400,11 @@ export function AssignmentApprovalDialog({
+           </p>
+         </div>
+ 
+-        {decisionError ? <p role="alert" className="px-6 pb-4 text-sm text-destructive">{decisionError}</p> : null}
++        {unconfirmed ? (
++          <p ref={unconfirmedRef} tabIndex={-1} role="status" className="px-6 pb-4 text-sm font-medium text-foreground">
++            {UNCONFIRMED_DECISION_NOTICE}
++          </p>
++        ) : decisionError ? <p role="alert" className="px-6 pb-4 text-sm text-destructive">{decisionError}</p> : null}
+         {isSubmitting ? <p role="status" className="px-6 pb-4 text-sm text-muted-foreground">Saving your decision…</p> : null}
+         <div className="flex flex-col gap-3 border-t border-divide px-6 py-4 sm:flex-row sm:items-end sm:justify-end">
+           {rejectMode ? (
+@@ -425,7 +437,7 @@ export function AssignmentApprovalDialog({
+                   variant="destructive"
+                   className="min-h-11"
+                   onClick={() => void handleRejectSubmit()}
+-                  disabled={isSubmitting || !rejectReason.trim()}
++                  disabled={isSubmitting || unconfirmed || !rejectReason.trim()}
+                 >
+                   {isSubmitting ? (
+                     <Icon name="spinner" size="sm" className="animate-spin motion-reduce:animate-none" />
+@@ -440,14 +452,14 @@ export function AssignmentApprovalDialog({
+                 variant="outline"
+                 className="min-h-11 border-destructive/30 text-destructive hover:bg-destructive/10"
+                 onClick={() => setRejectMode(true)}
+-                disabled={isSubmitting}
++                disabled={isSubmitting || unconfirmed}
+               >
+                 Reject with note
+               </Button>
+               <Button
+                 className="min-h-11 gap-2"
+                 onClick={() => void handleApproveClick()}
+-                disabled={isSubmitting}
++                disabled={isSubmitting || unconfirmed}
+               >
+                 {isSubmitting ? (
+                   <Icon name="spinner" size="sm" className="animate-spin motion-reduce:animate-none" />
+diff --git a/apps/web/components/home/v3/ai-native-view.tsx b/apps/web/components/home/v3/ai-native-view.tsx
+index eacdc081f..bd684e00e 100644
+--- a/apps/web/components/home/v3/ai-native-view.tsx
++++ b/apps/web/components/home/v3/ai-native-view.tsx
+@@ -1,6 +1,6 @@
+ "use client"
+ 
+-import { useMemo, useState, type FormEvent } from "react"
++import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+ import Link from "next/link"
+ import { toast } from "@/components/agents/overlays/toast"
+ import { useGravitreAIWorkspace } from "@/components/gravitre/ai-workspace-provider"
+@@ -10,6 +10,9 @@ import { DashboardTeamArt } from "@/components/dashboard/art/dashboard-art"
+ import { DepartmentIcon } from "@/components/agents/department-icon"
+ import { relativeTime } from "@/lib/agent-job-result"
+ import { approvalsApi } from "@/lib/api"
++import { approvalDecisionReceipt, assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
++import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+ import { approveAssignment, type DemoAssignment } from "@/lib/demo-assignments"
+ import type { Agent } from "@/types/api"
+ 
+@@ -276,6 +279,16 @@ export function AiNativeView({
+   const [query, setQuery] = useState("")
+   const [busy, setBusy] = useState<string | null>(null)
+   const [done, setDone] = useState<string[]>([])
++  // Decisions are sent pinned to the workspace they were made in; a late answer from another
++  // workspace is dropped. One Core didn't answer may have gone through: never retried or re-offered.
++  const { identity } = useApprovalWorkspace()
++  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
++  const unconfirmed = useUnconfirmedDecisions()
++  const [announceId, setAnnounceId] = useState<string | null>(null)
++  const announceRef = useRef<HTMLParagraphElement | null>(null)
++  useEffect(() => {
++    if (announceId) announceRef.current?.focus()
++  }, [announceId])
+ 
+   const allDecisions = useMemo(() => buildDecisions(data), [data])
+   const decisions = allDecisions.filter((d) => !done.includes(d.id))
+@@ -336,19 +349,30 @@ export function AiNativeView({
+   }
+ 
+   const approve = async (d: Decision) => {
++    if (busy || unconfirmed.has(d.id) || !scope || !isCurrent()) return
+     setBusy(d.id)
++    const raw = d.id.split(":").slice(1).join(":")
++    let receipt: ReturnType<typeof approvalDecisionReceipt>
+     try {
+-      const raw = d.id.split(":").slice(1).join(":")
+-      if (d.kind === "assignment") await approveAssignment(raw)
+-      else await approvalsApi.approve(raw)
+-      setDone((prev) => [...prev, d.id])
+-      toast.success("Approved. The agent is continuing.")
+-      onDecided()
++      // Only the request itself decides whether Core answered; what happens after is not a decision failure.
++      receipt = d.kind === "assignment"
++        ? assignmentDecisionReceipt(await approveAssignment(raw, undefined, scope))
++        : approvalDecisionReceipt(await approvalsApi.approve(raw, undefined, scope))
+     } catch (error) {
+-      toast.error(error instanceof Error ? error.message : "Could not approve. Try again from Approvals.")
++      if (!isCurrent()) return
++      if (unconfirmed.hold(d.id, error)) {
++        setAnnounceId(d.id)
++        return
++      }
++      toast.error(error instanceof Error && error.message ? error.message : "Gravitre refused this decision. Open Approvals to see why.")
++      return
+     } finally {
+       setBusy(null)
+     }
++    if (!isCurrent()) return
++    if (!receipt.keepSelected) setDone((prev) => [...prev, d.id])
++    toast[receipt.tone](receipt.title, { description: receipt.description })
++    onDecided()
+   }
+ 
+   const name = firstName(userName)
+@@ -456,8 +480,18 @@ export function AiNativeView({
+                   </div>
+                   <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.35 }}>{d.title}</div>
+                   <div style={{ fontSize: 14, color: "var(--gv-muted)", marginTop: 6, lineHeight: 1.5 }}>{d.why}</div>
++                  {unconfirmed.has(d.id) ? (
++                    <p
++                      ref={announceId === d.id ? announceRef : undefined}
++                      tabIndex={-1}
++                      role="status"
++                      style={{ fontSize: 14, fontWeight: 500, color: "var(--gv-amber-text)", margin: "10px 0 0", lineHeight: 1.5 }}
++                    >
++                      {UNCONFIRMED_DECISION_NOTICE}
++                    </p>
++                  ) : null}
+                   <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+-                    <button type="button" className="gv-btn primary" disabled={busy === d.id} onClick={() => void approve(d)}>
++                    <button type="button" className="gv-btn primary" disabled={busy === d.id || unconfirmed.has(d.id)} onClick={() => void approve(d)}>
+                       {busy === d.id ? "Approving…" : "Approve"}
+                     </button>
+                     <Link className="gv-btn ghost" href={d.reviewHref}>
+diff --git a/apps/web/components/trust-safety/trust-safety-approvals.tsx b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+index 4db9882b9..e749bb3c1 100644
+--- a/apps/web/components/trust-safety/trust-safety-approvals.tsx
++++ b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+@@ -250,7 +250,8 @@ function ScopedTrustSafetyApprovals({
+     try {
+       const result = await approvalsApi.approve(a.id, undefined, scope)
+       if (!isCurrent()) return
+-      await refresh()
++      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
++      await refresh().catch(() => undefined)
+       if (!isCurrent()) return
+       const receipt = approvalDecisionReceipt(result)
+       toast.dismiss(`approval-${a.id}`)
+@@ -281,7 +282,8 @@ function ScopedTrustSafetyApprovals({
+     try {
+       await approvalsApi.reject(a.id, { comment: reason }, scope)
+       if (!isCurrent()) return
+-      await refresh()
++      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
++      await refresh().catch(() => undefined)
+       if (!isCurrent()) return
+       setRejectTarget(null)
+       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
+diff --git a/apps/web/lib/approvals/approval-receipt.ts b/apps/web/lib/approvals/approval-receipt.ts
+index 905fb810a..478d34271 100644
+--- a/apps/web/lib/approvals/approval-receipt.ts
++++ b/apps/web/lib/approvals/approval-receipt.ts
+@@ -110,3 +110,27 @@ export function approvalDecisionReceipt(value: unknown): DecisionReceipt {
+   }
+   return { tone: "warning", title: "Decision not confirmed", description: "Check the current approval record.", keepSelected: true }
+ }
++
++/**
++ * What approving an agent assignment did, from the job Core returned. Core's job status says
++ * whether the work continues; it never says the result is verified.
++ */
++export function assignmentDecisionReceipt(job: unknown): DecisionReceipt {
++  const raw = job && typeof job === "object" ? (job as Record<string, unknown>).status : undefined
++  const status = typeof raw === "string" ? raw.trim().toLowerCase() : ""
++  switch (status) {
++    case "queued":
++    case "running":
++      return { tone: "info", title: "Approval recorded", description: "The assignment is continuing. Check it for its result." }
++    case "completed":
++      return { tone: "info", title: "Assignment finished", description: "Check the assignment for its result." }
++    case "paused":
++      return { tone: "info", title: "Decision recorded", description: "The assignment is paused. Check it for what it needs next.", keepSelected: true }
++    case "cancelled":
++      return { tone: "warning", title: "Assignment cancelled", description: "Check the assignment for its final state." }
++    case "failed":
++      return { tone: "error", title: "Assignment failed", description: "Check the assignment for details.", keepSelected: true }
++    default:
++      return { tone: "warning", title: "Decision not confirmed", description: "Check the assignment's current state.", keepSelected: true }
++  }
++}
+diff --git a/apps/web/lib/demo-assignments.ts b/apps/web/lib/demo-assignments.ts
+index b7b579d9e..ebfaa353e 100644
+--- a/apps/web/lib/demo-assignments.ts
++++ b/apps/web/lib/demo-assignments.ts
+@@ -7,7 +7,8 @@ import {
+   Headphones,
+   Brain,
+ } from "lucide-react"
+-import { apiFetch } from "@/lib/fetcher"
++import { ApiError, apiFetch } from "@/lib/fetcher"
++import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+ import type { AgentJob, JobStatus } from "@/hooks/use-async-job"
+ 
+ export interface DemoAssignment {
+@@ -103,8 +104,14 @@ async function parseApiError(response: Response): Promise<string> {
+   return `Request failed (${response.status})`
+ }
+ 
+-export async function approveAssignment(id: string, notes?: string): Promise<AgentJob> {
++/**
++ * Decisions keep Core's HTTP status on failure (`ApiError`), so a refusal Core answered is told
++ * apart from no answer at all (a 5xx, a timeout, a lost connection), which may have gone through.
++ * Pass the workspace scope the decision was made in so it is never sent to another workspace.
++ */
++export async function approveAssignment(id: string, notes?: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
+   const response = await apiFetch(`/api/assignments/${id}/approve`, {
++    workspaceScope,
+     method: "POST",
+     headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ notes: notes ?? "" }),
+@@ -112,15 +119,16 @@ export async function approveAssignment(id: string, notes?: string): Promise<Age
+   if (response.ok) {
+     return response.json() as Promise<AgentJob>
+   }
+-  throw new Error(await parseApiError(response))
++  throw new ApiError(await parseApiError(response), response.status)
+ }
+ 
+-export async function rejectAssignment(id: string, reason: string): Promise<AgentJob> {
++export async function rejectAssignment(id: string, reason: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
+   const trimmed = reason.trim()
+   if (!trimmed) {
+     throw new Error("A rejection reason is required")
+   }
+   const response = await apiFetch(`/api/assignments/${id}/reject`, {
++    workspaceScope,
+     method: "POST",
+     headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ reason: trimmed }),
+@@ -128,7 +136,7 @@ export async function rejectAssignment(id: string, reason: string): Promise<Agen
+   if (response.ok) {
+     return response.json() as Promise<AgentJob>
+   }
+-  throw new Error(await parseApiError(response))
++  throw new ApiError(await parseApiError(response), response.status)
+ }
+ 
+ export async function updateAssignmentDeliverable(id: string, content: string): Promise<AgentJob> {
+diff --git a/e2e/front-journey/assignment-approval-unconfirmed.spec.ts b/e2e/front-journey/assignment-approval-unconfirmed.spec.ts
+new file mode 100644
+index 000000000..5f65cd03e
+--- /dev/null
++++ b/e2e/front-journey/assignment-approval-unconfirmed.spec.ts
+@@ -0,0 +1,84 @@
++import { expect, test, type Page } from "@playwright/test"
++import { calls, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
++
++/**
++ * The unconfirmed-decision rule on an agent assignment, ISOLATED LOCAL FIXTURES (no Core): when
++ * Approve gets no answer from Core, the review dialog says it may or may not have gone through,
++ * moves focus there and offers no second Approve or Reject; the page keeps saying so after the
++ * dialog closes. Nothing is retried. A refusal Core answered stays a refusal.
++ */
++const JOB = "job_shot_blocked"
++const APPROVE = `POST /api/assignments/${JOB}/approve`
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
++
++const waitingJob = {
++  jobId: JOB,
++  kind: "agent_task",
++  status: "completed",
++  sessionId: null,
++  attempts: 1,
++  error: null,
++  createdAt: "2026-12-08T07:00:00Z",
++  finishedAt: "2026-12-08T07:05:00Z",
++  result: {
++    agent_name: "Deal desk agent",
++    action_title: "Send renewal reminders for Q4 contracts",
++    task: { description: "Draft renewal reminders for contracts expiring in Q4." },
++    summary: "12 renewal emails drafted for review.",
++    requires_approval: true,
++    human_input_prompt: "Send 12 renewal emails from the account owner's mailbox?",
++    tool_call_count: 2,
++  },
++}
++
++async function open(page: Page, overrides: Overrides) {
++  const errors: string[] = []
++  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
++  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
++  await installOverrides(page, { ...persona.smbOwner, [`/api/agent-jobs/${JOB}`]: { body: waitingJob }, ...overrides })
++  await page.goto("/e2e/shots/assignment-detail")
++  await page.getByRole("button", { name: "Review and decide" }).click()
++  return errors
++}
++
++const dialog = (page: Page) => page.getByRole("dialog")
++const notice = (page: Page) => page.getByRole("status").filter({ hasText: "didn't get an answer" })
++
++test.describe("Assignment: an unconfirmed decision", () => {
++  test("no answer from Core: said in the dialog with focus, nothing offered again, page keeps saying so", async ({ page }, info) => {
++    const errors = await open(page, { [APPROVE]: { status: 504, body: { detail: "Upstream timed out" } } })
++    await dialog(page).getByRole("button", { name: "Approve" }).click()
++    await expect.poll(() => calls(page, APPROVE)).toBe(1)
++    await expect(notice(page)).toBeVisible()
++    await expect(notice(page)).toContainText("may or may not have gone through")
++    await expect(notice(page)).toBeFocused()
++    await expect(dialog(page).getByRole("button", { name: "Approve" })).toBeDisabled()
++    await expect(dialog(page).getByRole("button", { name: "Reject with note" })).toBeDisabled()
++    await expect(page.getByText("Upstream timed out")).toHaveCount(0)
++    await expect(page.getByText(/^Approved$/)).toHaveCount(0)
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-approval-unconfirmed.png` })
++
++    await page.keyboard.press("Escape")
++    await expect(dialog(page)).toHaveCount(0)
++    await expect(page.getByRole("button", { name: "Review and decide" })).toBeDisabled()
++    await expect(notice(page)).toBeVisible()
++    await page.waitForTimeout(400)
++    expect(await calls(page, APPROVE)).toBe(1)
++    const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++    expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
++    expect(errors).toEqual([])
++  })
++
++  test("control: a refusal Core answered stays a refusal and the decision stays available", async ({ page }) => {
++    const errors = await open(page, { [APPROVE]: { status: 403, body: { detail: "You can't approve this assignment" } } })
++    await dialog(page).getByRole("button", { name: "Approve" }).click()
++    await expect(dialog(page).getByRole("alert")).toContainText("You can't approve this assignment")
++    await expect(notice(page)).toHaveCount(0)
++    await expect(dialog(page).getByRole("button", { name: "Approve" })).toBeEnabled()
++    expect(await calls(page, APPROVE)).toBe(1)
++    expect(errors).toEqual([])
++  })
++})
