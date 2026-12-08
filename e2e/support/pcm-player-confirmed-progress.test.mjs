@@ -77,8 +77,8 @@ test("malformed and stale reports cannot make a reply heard or restore a cancell
 })
 
 test("browser requests the new cache revision for both worklet modules", () => {
-  assert.equal(voiceWorkletUrl("pcm-player-processor.js"), "/voice-worklets/pcm-player-processor.js?v=11")
-  assert.equal(voiceWorkletUrl("mic-capture-processor.js"), "/voice-worklets/mic-capture-processor.js?v=11")
+  assert.equal(voiceWorkletUrl("pcm-player-processor.js"), "/voice-worklets/pcm-player-processor.js?v=12")
+  assert.equal(voiceWorkletUrl("mic-capture-processor.js"), "/voice-worklets/mic-capture-processor.js?v=12")
 })
 
 test("a count above the posted audio budget cannot accrue against future packets", () => {

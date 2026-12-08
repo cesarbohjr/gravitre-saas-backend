@@ -52,6 +52,9 @@ class GravitrePcmPlayerProcessor extends AudioWorkletProcessor {
       if (inRate === null) return
       if (msg.replyId !== undefined) {
         if (!Number.isSafeInteger(msg.replyId) || msg.replyId < this.highestReply || msg.replyId <= this.cancelledThrough) return
+        // Progress is attributed to the local epoch. Until a flush retires
+        // its reply, accepting a different id would mix both replies in it.
+        if (this.highestReply > this.cancelledThrough && msg.replyId !== this.highestReply) return
         this.highestReply = msg.replyId
       } else if (this.highestReply >= 0) return
       this.seq = msg.seq

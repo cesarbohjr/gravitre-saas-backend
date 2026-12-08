@@ -166,3 +166,34 @@ test("omitted legacy sample rate remains supported without admitting malformed e
   assert.equal(proc.resampler.inRate, 16000)
   assert.ok(render(proc, 0).data.some(value => value > 0))
 })
+
+test("a replacement reply cannot enter the current audio epoch without a flush", () => {
+  const proc = make()
+  const firstBlock = render(proc, 0).data
+  assert.ok(firstBlock.some(value => value > 0))
+  const before = {
+    seq: proc.seq, reply: proc.highestReply, buffered: proc.queue.buffered,
+    played: proc.queue.playedFrames, resampled: proc.resampler.outCount,
+    messages: proc.port.messages.length,
+  }
+  const replacement = new Int16Array(8 * quantum).fill(-14000)
+  proc.onMessage({ type: "pcm", pcm: replacement, sampleRate, epoch: 0, seq: 2, replyId: 2 })
+  assert.deepEqual({
+    seq: proc.seq, reply: proc.highestReply, buffered: proc.queue.buffered,
+    played: proc.queue.playedFrames, resampled: proc.resampler.outCount,
+    messages: proc.port.messages.length,
+  }, before)
+  send(proc, 0, 2, 1) // same sequence is usable by the admitted reply
+  assert.equal(proc.seq, 2)
+  assert.ok(render(proc, quantum).data.some(value => value > 0))
+
+  proc.onMessage({ type: "flush", epoch: 1, cancelledThrough: 1 })
+  send(proc, 1, 3, 1) // the cancelled reply cannot reclaim the new epoch
+  assert.equal(proc.seq, 2)
+  proc.onMessage({ type: "pcm", pcm: replacement, sampleRate, epoch: 1, seq: 3, replyId: 2 })
+  assert.equal(proc.highestReply, 2)
+  const next = render(proc, 2 * quantum).data
+  assert.ok(next.some(value => value < 0))
+  const firstProgress = proc.port.messages.find(m => m.type === "progress" && m.epoch === 1 && m.played > 0)
+  assert.equal(firstProgress.played, quantum)
+})
