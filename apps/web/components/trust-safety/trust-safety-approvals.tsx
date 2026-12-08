@@ -18,6 +18,7 @@ import {
 } from "@/lib/settings-api/roles"
 import { approvalsApi } from "@/lib/api"
 import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
+import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { resolveProvider } from "@/lib/provider-registry"
 import {
   formatDuration,
@@ -199,6 +200,18 @@ function ScopedTrustSafetyApprovals({
 
   const [risk, setRisk] = useState<"all" | RiskLevel>("all")
   const [busyId, setBusyId] = useState<string | null>(null)
+  // A decision with no answer from Core may have gone through: never retried, never offered again.
+  const unconfirmed = useUnconfirmedDecisions()
+  const [announceId, setAnnounceId] = useState<string | null>(null)
+  const announceRef = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => {
+    if (announceId) announceRef.current?.focus()
+  }, [announceId])
+  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
+    if (!unconfirmed.hold(a.id, err)) return false
+    setAnnounceId(a.id)
+    return true
+  }
   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
   const [rejectReason, setRejectReason] = useState("")
   const [now, setNow] = useState(() => Date.now())
@@ -232,7 +245,7 @@ function ScopedTrustSafetyApprovals({
   const canDecide = (a: Approval) => adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === identity.userId)
 
   const approve = async (a: Approval) => {
-    if (busyId || !scope || !isCurrent()) return
+    if (busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
     setBusyId(a.id)
     try {
       const result = await approvalsApi.approve(a.id, undefined, scope)
@@ -244,6 +257,7 @@ function ScopedTrustSafetyApprovals({
       toast[receipt.tone](receipt.title, { description: receipt.description })
     } catch (err) {
       if (!isCurrent()) return
+      if (holdUnconfirmed(a, err)) return
       const message = err instanceof Error ? err.message : "Could not approve"
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
@@ -258,7 +272,7 @@ function ScopedTrustSafetyApprovals({
   const reject = async () => {
     const a = rejectTarget
     const reason = rejectReason.trim()
-    if (!a || busyId || !scope || !isCurrent()) return
+    if (!a || busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
     if (!reason) {
       toast.error("Add a reason so the requester knows what to change")
       return
@@ -273,6 +287,10 @@ function ScopedTrustSafetyApprovals({
       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
     } catch (err) {
       if (!isCurrent()) return
+      if (holdUnconfirmed(a, err)) {
+        setRejectTarget(null)
+        return
+      }
       const message = err instanceof Error ? err.message : "Could not reject"
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
@@ -393,6 +411,7 @@ function ScopedTrustSafetyApprovals({
                   requested != null ? `waiting ${formatDuration(now - requested)}` : null,
                 ].filter(Boolean)
                 const allowed = canDecide(a)
+                const held = unconfirmed.has(a.id)
                 return (
                   <div key={a.id} className="ts-sec">
                     <span className={tone.ico}><Icon name="agent" /></span>
@@ -405,13 +424,23 @@ function ScopedTrustSafetyApprovals({
                         <span className="ts-mono" style={{ fontSize: 12 }}>{a.requestedBy}</span>
                         {meta.length ? ` · ${meta.join(" · ")}` : ""}
                       </div>
+                      {held ? (
+                        <p
+                          ref={announceId === a.id ? announceRef : undefined}
+                          tabIndex={-1}
+                          role="status"
+                          style={{ fontSize: 13, color: "#8A5A00", marginTop: 6, lineHeight: 1.45 }}
+                        >
+                          {UNCONFIRMED_DECISION_NOTICE}
+                        </p>
+                      ) : null}
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <Link href={`/approvals?id=${encodeURIComponent(a.id)}`} className="ts-btn text sm">Details</Link>
                       {allowed ? (
                         <>
-                          <button type="button" className="ts-btn danger sm" disabled={busyId === a.id} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
-                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id} onClick={() => void approve(a)}>
+                          <button type="button" className="ts-btn danger sm" disabled={busyId === a.id || held} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
+                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id || held} onClick={() => void approve(a)}>
                             <Icon name="tick" size={15} width={2} />
                             Approve
                           </button>

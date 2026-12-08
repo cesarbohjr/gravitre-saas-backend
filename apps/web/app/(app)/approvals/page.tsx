@@ -15,7 +15,7 @@ import { useApprovalWorkspace, useApprovalWorkspaceQueue, type ApprovalWorkspace
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { useMyCapability } from "@/lib/use-my-capability"
 import { approvalsApi } from "@/lib/api"
-import { classifyWriteFailure } from "@/lib/write-outcome"
+import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { resolveProvider } from "@/lib/provider-registry"
 import { cn } from "@/lib/utils"
 import { Textarea } from "@/components/ui/textarea"
@@ -130,12 +130,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   const [busyId, setBusyId] = useState<string | null>(null)
   // Decisions sent without an answer from Core: they may or may not have gone through, so they
   // are not offered again until the person reloads and sees what Core recorded. Never retried.
-  const [unconfirmedIds, setUnconfirmedIds] = useState<ReadonlySet<string>>(() => new Set())
-  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
-    if (classifyWriteFailure(err).kind !== "uncertain") return false
-    setUnconfirmedIds((prev) => new Set(prev).add(a.id))
-    return true
-  }
+  const unconfirmed = useUnconfirmedDecisions()
+  const holdUnconfirmed = (a: Approval, err: unknown): boolean => unconfirmed.hold(a.id, err)
   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
   const [rejectReason, setRejectReason] = useState("")
   const [editTarget, setEditTarget] = useState<Approval | null>(null)
@@ -255,7 +251,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   }
 
   const canDecide = (a: Approval) =>
-    !unconfirmedIds.has(a.id) &&
+    !unconfirmed.has(a.id) &&
     (adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId))
 
   const nextAfter = (id: string) => {
@@ -641,7 +637,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
               now={now}
               busy={busyId === selected.id}
               canDecide={canDecide(selected)}
-              unconfirmed={unconfirmedIds.has(selected.id)}
+              unconfirmed={unconfirmed.has(selected.id)}
               onApprove={() => void approve(selected)}
               onReject={() => openReject(selected)}
               onEditApprove={() => setEditTarget(selected)}
@@ -923,8 +919,7 @@ function DetailPane({
       {unconfirmed ? (
         <p ref={unconfirmedRef} tabIndex={-1} role="status" className="ov-alert">
           <AlertTriangle size={16} aria-hidden />
-          Gravitre didn&apos;t get an answer about your decision, so it may or may not have gone through. Reload to see
-          what was recorded before deciding again.
+          {UNCONFIRMED_DECISION_NOTICE}
         </p>
       ) : null}
       <div className="dq-actions">
