@@ -90,6 +90,8 @@ test.describe("Assignment: an unconfirmed push stays held until Core settles it"
     await pushButton(page).click()
     await expect(notice(page)).toBeVisible()
     await page.reload()
+    // The 5 s focus window starts at the page's own read after the reload, not at the reload.
+    await expect.poll(() => calls(page, `GET ${READ}`)).toBe(1)
     await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }) })
     await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
