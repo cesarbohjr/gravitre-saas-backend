@@ -1,0 +1,13 @@
+checksums: OK
+base 1f11e5b42 and its tree: OK
+pkg-p9/front-p9-6101543/gravitre-front-1f11e5b-to-6101543.bundle is okay
+bundle prerequisite: OK
+bundle head: OK
+bundle tree: OK
+two commits: OK
+commit order: OK
+only Front paths change: OK
+pre-images: 6 OK
+patch tree: OK
+post-images: 6 OK
+Delivery verified. Integrate with: git -C p9-verify-clone merge --ff-only refs/front-delivery/p9-6101543 (or git am patches/*.patch).

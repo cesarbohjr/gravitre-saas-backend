@@ -1,0 +1,13 @@
+checksums: OK
+base 61015430f and its tree: OK
+pkg-p10/front-p10-6c81146/gravitre-front-6101543-to-6c81146.bundle is okay
+bundle prerequisite: OK
+bundle head: OK
+bundle tree: OK
+three commits: OK
+commit order: OK
+only Front paths change: OK
+pre-images: 12 OK
+patch tree: OK
+post-images: 12 OK
+Delivery verified. Integrate with: git -C p10-verify-clone merge --ff-only refs/front-delivery/p10-6c81146 (or git am patches/*.patch).

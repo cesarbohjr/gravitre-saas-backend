@@ -1,0 +1,89 @@
+From 6c81146f10cc74ce2779c24dd9952babb5048841 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 18:45:36 +0000
+Subject: [PATCH 5/5] Approvals: a failed refresh after Core's answer isn't an
+ unconfirmed decision
+
+On the Approvals page and the Trust & Safety queue, the queue refresh after
+a decision ran inside the decision's error path. A refresh that failed after
+Core accepted the decision was treated as no answer, and the row said the
+decision may not have gone through. Core's answer now stands; the queue
+refreshes again by itself.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../trust-safety-unconfirmed-decision.test.tsx         | 10 ++++++++++
+ apps/web/app/(app)/approvals/page.tsx                  |  6 ++++--
+ .../components/trust-safety/trust-safety-approvals.tsx |  6 ++++--
+ 3 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx b/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+index d3be60d0c..220955b94 100644
+--- a/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
++++ b/apps/web/__tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+@@ -170,3 +170,13 @@ it("the Approve in a new-request toast created before the unconfirmed decision s
+   await act(async () => toastAction!.onClick())
+   expect(mocks.approve).toHaveBeenCalledTimes(1)
+ })
++
++it("a failed queue refresh after Core accepted the decision is not called unconfirmed", async () => {
++  mocks.approve.mockResolvedValue({ approval_status: "approved", status: "approved" })
++  mocks.mutate.mockRejectedValue(new TypeError("Failed to fetch"))
++  renderQueue()
++  await act(async () => rowButtons().approve.click())
++  expect(mocks.approve).toHaveBeenCalledTimes(1)
++  expect(notice()).toBeUndefined()
++  expect(mocks.toastInfo).toHaveBeenCalledWith("Approval recorded", expect.anything())
++})
+diff --git a/apps/web/app/(app)/approvals/page.tsx b/apps/web/app/(app)/approvals/page.tsx
+index 75375750e..0dbe37e1c 100644
+--- a/apps/web/app/(app)/approvals/page.tsx
++++ b/apps/web/app/(app)/approvals/page.tsx
+@@ -266,7 +266,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+     try {
+       const result = await approvalsApi.approve(a.id, undefined, scope)
+       if (!isCurrent()) return
+-      await refresh()
++      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
++      await refresh().catch(() => undefined)
+       if (!isCurrent()) return
+       const receipt = approvalDecisionReceipt(result)
+       if (!receipt.keepSelected) setSelectedId(following)
+@@ -373,7 +374,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
+     try {
+       await approvalsApi.reject(a.id, { comment: reason }, scope)
+       if (!isCurrent()) return
+-      await refresh()
++      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
++      await refresh().catch(() => undefined)
+       if (!isCurrent()) return
+       setRejectTarget(null)
+       setSelectedId(following)
+diff --git a/apps/web/components/trust-safety/trust-safety-approvals.tsx b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+index 4db9882b9..e749bb3c1 100644
+--- a/apps/web/components/trust-safety/trust-safety-approvals.tsx
++++ b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+@@ -250,7 +250,8 @@ function ScopedTrustSafetyApprovals({
+     try {
+       const result = await approvalsApi.approve(a.id, undefined, scope)
+       if (!isCurrent()) return
+-      await refresh()
++      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
++      await refresh().catch(() => undefined)
+       if (!isCurrent()) return
+       const receipt = approvalDecisionReceipt(result)
+       toast.dismiss(`approval-${a.id}`)
+@@ -281,7 +282,8 @@ function ScopedTrustSafetyApprovals({
+     try {
+       await approvalsApi.reject(a.id, { comment: reason }, scope)
+       if (!isCurrent()) return
+-      await refresh()
++      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
++      await refresh().catch(() => undefined)
+       if (!isCurrent()) return
+       setRejectTarget(null)
+       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
+-- 
+2.43.0
+

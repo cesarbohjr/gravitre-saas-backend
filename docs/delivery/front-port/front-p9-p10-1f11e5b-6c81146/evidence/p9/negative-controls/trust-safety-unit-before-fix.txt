@@ -1,0 +1,7 @@
+   × Trust & Safety queue: an unconfirmed decision > after a 504 on Approve: said in place, focus moved, no second Approve or Reject, no retry 87ms
+   × Trust & Safety queue: an unconfirmed decision > after a lost connection on Approve: said in place, focus moved, no second Approve or Reject, no retry 33ms
+   × Trust & Safety queue: an unconfirmed decision > after a 504 on Reject: the dialog closes, the same notice shows and nothing is offered again 112ms
+   ✓ Trust & Safety queue: an unconfirmed decision > control: a refusal Core answered stays a refusal and the controls stay 43ms
+   × the Approve in a new-request toast created before the unconfirmed decision sends nothing 36ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  4 failed | 1 passed (5)
