@@ -15,6 +15,7 @@ import { useApprovalWorkspace, useApprovalWorkspaceQueue, type ApprovalWorkspace
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { useMyCapability } from "@/lib/use-my-capability"
 import { approvalsApi } from "@/lib/api"
+import { classifyWriteFailure } from "@/lib/write-outcome"
 import { resolveProvider } from "@/lib/provider-registry"
 import { cn } from "@/lib/utils"
 import { Textarea } from "@/components/ui/textarea"
@@ -127,6 +128,14 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   const [risk, setRisk] = useState<RiskLevel | "all">("all")
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  // Decisions sent without an answer from Core: they may or may not have gone through, so they
+  // are not offered again until the person reloads and sees what Core recorded. Never retried.
+  const [unconfirmedIds, setUnconfirmedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
+    if (classifyWriteFailure(err).kind !== "uncertain") return false
+    setUnconfirmedIds((prev) => new Set(prev).add(a.id))
+    return true
+  }
   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
   const [rejectReason, setRejectReason] = useState("")
   const [editTarget, setEditTarget] = useState<Approval | null>(null)
@@ -246,7 +255,8 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
   }
 
   const canDecide = (a: Approval) =>
-    adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId)
+    !unconfirmedIds.has(a.id) &&
+    (adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === userId))
 
   const nextAfter = (id: string) => {
     const idx = visible.findIndex((a) => a.id === id)
@@ -273,6 +283,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       })
     } catch (err) {
       if (!isCurrent()) return
+      if (holdUnconfirmed(a, err)) return
       const message = err instanceof Error ? err.message : "Could not approve"
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
@@ -373,6 +384,10 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
     } catch (err) {
       if (!isCurrent()) return
+      if (holdUnconfirmed(a, err)) {
+        setRejectTarget(null)
+        return
+      }
       const message = err instanceof Error ? err.message : "Could not reject"
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
@@ -626,6 +641,7 @@ function ScopedDecisionQueue({ identity }: { identity: ApprovalWorkspaceIdentity
               now={now}
               busy={busyId === selected.id}
               canDecide={canDecide(selected)}
+              unconfirmed={unconfirmedIds.has(selected.id)}
               onApprove={() => void approve(selected)}
               onReject={() => openReject(selected)}
               onEditApprove={() => setEditTarget(selected)}
@@ -792,6 +808,7 @@ function DetailPane({
   now,
   busy,
   canDecide,
+  unconfirmed,
   onApprove,
   onReject,
   onEditApprove,
@@ -806,6 +823,7 @@ function DetailPane({
   now: number
   busy: boolean
   canDecide: boolean
+  unconfirmed: boolean
   onApprove: () => void
   onReject: () => void
   onEditApprove: () => void
@@ -817,6 +835,11 @@ function DetailPane({
   onHistory: () => void
 }) {
   const snoozedNow = isSnoozed(a, now)
+  const unconfirmedRef = useRef<HTMLParagraphElement | null>(null)
+  // The control that was pressed is now disabled or gone: move focus to the notice that explains why.
+  useEffect(() => {
+    if (unconfirmed) unconfirmedRef.current?.focus()
+  }, [unconfirmed])
   const handedToMe = Boolean(meId && a.delegatedToId === meId)
   const pending = a.status === "pending"
   const pastSla = isPastSla(a, now)
@@ -897,6 +920,13 @@ function DetailPane({
         />
       </div>
 
+      {unconfirmed ? (
+        <p ref={unconfirmedRef} tabIndex={-1} role="status" className="ov-alert">
+          <AlertTriangle size={16} aria-hidden />
+          Gravitre didn&apos;t get an answer about your decision, so it may or may not have gone through. Reload to see
+          what was recorded before deciding again.
+        </p>
+      ) : null}
       <div className="dq-actions">
         {pending ? (
           <>
@@ -968,7 +998,7 @@ function DetailPane({
         {pending ? (
           <p className="dq-lock">
             <Lock size={14} aria-hidden />
-            {canDecide ? lockNote(a) : "Only workspace admins can decide this request."}
+            {canDecide || unconfirmed ? lockNote(a) : "Only workspace admins can decide this request."}
             {a.editableParameters == null && a.editBlockedReason && canDecide ? ` ${a.editBlockedReason}` : ""}
           </p>
         ) : null}

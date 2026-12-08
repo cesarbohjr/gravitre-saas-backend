@@ -1,0 +1,69 @@
+import { expect, test, type Page } from "@playwright/test"
+import { calls, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
+
+/**
+ * M1 approval rule on the web Approvals page, ISOLATED LOCAL FIXTURES (no Core):
+ * an Approve that gets no answer from Core (timeout, lost connection, 5xx) may or may not have
+ * run. The page says so where the person is, keeps focus there, and offers no second Approve
+ * (button, mobile dock or the A shortcut). It never retries by itself. A refusal Core did answer
+ * stays a refusal. Runs on the desktop and phone projects.
+ */
+const ID = "apr_01hq9d4k2m"
+const APPROVE = `POST /api/approvals/${ID}/approve`
+const HARNESS_NOISE =
+  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
+
+async function open(page: Page, overrides: Overrides) {
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
+  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
+  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
+  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
+  await installOverrides(page, overrides)
+  await page.goto(`/e2e/shots/approvals?id=${ID}`)
+  await expect(page.getByRole("heading", { level: 2, name: "Create HubSpot contact for Priya Raman" })).toBeVisible()
+  return errors
+}
+
+/** The Approve control the person can reach at this size: the detail pane, or the phone's action dock. */
+const approveButtons = (page: Page) => page.locator('[data-review-cta="approve"]:visible')
+
+test.describe("Approvals: an unconfirmed Approve", () => {
+  test("no answer from Core: announced in place, focus kept, no second Approve, no retry", async ({ page }, info) => {
+    const errors = await open(page, { ...persona.smbOwner, [APPROVE]: { status: 504, body: { detail: "Upstream timed out" } } })
+    const approve = approveButtons(page).last()
+    await approve.focus()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => calls(page, APPROVE)).toBe(1)
+    await expect(page.getByText("Working...")).toHaveCount(0)
+
+    // No Approve is offered again for this request, by button or by shortcut.
+    for (const b of await approveButtons(page).all()) await expect(b, "Approve offered again after an unconfirmed submission").toBeDisabled()
+    await expect(page.getByTestId("approval-mobile-actions")).toHaveCount(0)
+    const notice = page.getByRole("status").filter({ hasText: "didn't get an answer" })
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText("may or may not have gone through")
+    await expect(notice).toBeFocused()
+    // The person's role did not change: the page must not say they lack it.
+    await expect(page.getByText("Only workspace admins can decide this request.")).toHaveCount(0)
+    await page.keyboard.press("a")
+    await page.waitForTimeout(400)
+    expect(await calls(page, APPROVE)).toBe(1)
+    // The request is still listed as waiting: nothing claims it ran or failed.
+    await expect(page.locator(".dq-card .gv-pill", { hasText: "Waiting on you" })).toBeVisible()
+    const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
+    expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
+    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-approval-unconfirmed.png` })
+    expect(errors).toEqual([])
+  })
+
+  test("control: a refusal Core answered stays a refusal and is not called unconfirmed", async ({ page }) => {
+    const errors = await open(page, { ...persona.smbOwner, [APPROVE]: { status: 403, body: { detail: "You can't approve this request" } } })
+    await approveButtons(page).last().click()
+    await expect(page.getByText("You can't approve this request")).toBeVisible()
+    await expect(page.getByRole("status").filter({ hasText: "didn't get an answer" })).toHaveCount(0)
+    await page.waitForTimeout(400)
+    expect(await calls(page, APPROVE)).toBe(1)
+    expect(errors).toEqual([])
+  })
+})
