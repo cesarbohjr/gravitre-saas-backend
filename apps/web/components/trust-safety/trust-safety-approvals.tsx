@@ -250,7 +250,8 @@ function ScopedTrustSafetyApprovals({
     try {
       const result = await approvalsApi.approve(a.id, undefined, scope)
       if (!isCurrent()) return
-      await refresh()
+      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
+      await refresh().catch(() => undefined)
       if (!isCurrent()) return
       const receipt = approvalDecisionReceipt(result)
       toast.dismiss(`approval-${a.id}`)
@@ -281,7 +282,8 @@ function ScopedTrustSafetyApprovals({
     try {
       await approvalsApi.reject(a.id, { comment: reason }, scope)
       if (!isCurrent()) return
-      await refresh()
+      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
+      await refresh().catch(() => undefined)
       if (!isCurrent()) return
       setRejectTarget(null)
       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })

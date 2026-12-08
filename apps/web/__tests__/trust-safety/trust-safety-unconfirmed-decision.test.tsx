@@ -170,3 +170,13 @@ it("the Approve in a new-request toast created before the unconfirmed decision s
   await act(async () => toastAction!.onClick())
   expect(mocks.approve).toHaveBeenCalledTimes(1)
 })
+
+it("a failed queue refresh after Core accepted the decision is not called unconfirmed", async () => {
+  mocks.approve.mockResolvedValue({ approval_status: "approved", status: "approved" })
+  mocks.mutate.mockRejectedValue(new TypeError("Failed to fetch"))
+  renderQueue()
+  await act(async () => rowButtons().approve.click())
+  expect(mocks.approve).toHaveBeenCalledTimes(1)
+  expect(notice()).toBeUndefined()
+  expect(mocks.toastInfo).toHaveBeenCalledWith("Approval recorded", expect.anything())
+})
