@@ -1,20 +1,33 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "@/components/agents/overlays/toast"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
 import { PlayRequestRejected, startPlayWithApproval, type PlayInstallation } from "@/lib/play-run-handoff"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { Play, ShieldCheck } from "lucide-react"
+import { clearPlayStartHold, PLAY_START_SAFEGUARD_NOT_SAVED, readPlayStartHold, writePlayStartHold } from "@/lib/plays/play-start-hold"
 
 type Readiness = { act_with_approval_ready?: boolean; act_within_policy_ready?: boolean }
 
-export function PlayRunControl({ playKey, installation, readiness, scope, setupBusy, canStart }: { playKey: string; installation: PlayInstallation | null; readiness: Readiness; scope: RequestWorkspaceScope; setupBusy: boolean; canStart: () => boolean }) {
+export function PlayRunControl({ playKey, workspaceKey, installation, readiness, scope, setupBusy, canStart }: { playKey: string; workspaceKey: string; installation: PlayInstallation | null; readiness: Readiness; scope: RequestWorkspaceScope; setupBusy: boolean; canStart: () => boolean }) {
   const [running, setRunning] = useState(false)
   const [lastRun, setLastRun] = useState<Awaited<ReturnType<typeof startPlayWithApproval>>>(null)
   const runLock = useRef(false)
-  const [unconfirmed, setUnconfirmed] = useState(false)
+  const installationId = installation?.id ?? null
+  // An unconfirmed start is remembered in this browser per user, workspace and installation, so a
+  // reload or another tab can't start the same Play twice. Only Core's answer or the person clears it.
+  const [unconfirmed, setUnconfirmed] = useState(() => Boolean(installationId && readPlayStartHold(workspaceKey, playKey, installationId)))
+  const [notStarted, setNotStarted] = useState<string | null>(null)
+  const notStartedRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    setUnconfirmed(Boolean(installationId && readPlayStartHold(workspaceKey, playKey, installationId)))
+    const onStorage = () => setUnconfirmed(Boolean(installationId && readPlayStartHold(workspaceKey, playKey, installationId)))
+    window.addEventListener("storage", onStorage)
+    return () => window.removeEventListener("storage", onStorage)
+  }, [workspaceKey, playKey, installationId])
+  useEffect(() => { if (notStarted) notStartedRef.current?.focus() }, [notStarted])
   const canActWithApproval = installation?.operatingMode === "ACT WITH APPROVAL" && Boolean(readiness.act_with_approval_ready)
   const canRun = Boolean(!setupBusy && installation?.id && installation.status === "ready" && canActWithApproval)
   const disabledReason = setupBusy ? "Wait for Play setup to finish saving." : !installation?.id
@@ -29,6 +42,11 @@ export function PlayRunControl({ playKey, installation, readiness, scope, setupB
 
   async function runPlay() {
     if (!installation || !canRun || !canStart() || unconfirmed || runLock.current || !scope.isCurrent?.()) return
+    setNotStarted(null)
+    if (!writePlayStartHold(workspaceKey, playKey, installation.id)) {
+      setNotStarted(PLAY_START_SAFEGUARD_NOT_SAVED)
+      return
+    }
     runLock.current = true
     try {
       setRunning(true)
@@ -41,12 +59,16 @@ export function PlayRunControl({ playKey, installation, readiness, scope, setupB
         setUnconfirmed(true)
         return
       }
+      clearPlayStartHold(workspaceKey, playKey, installation.id)
       setLastRun(result)
       toast.success(result.status === "awaiting_approval" ? "Play started and is awaiting approval" : "Play started")
     } catch (error) {
       if (!scope.isCurrent?.()) return
-      if (error instanceof PlayRequestRejected) toast.error(error.message)
-      else setUnconfirmed(true)
+      if (error instanceof PlayRequestRejected) {
+        // Core refused the start outright, so no run was created.
+        clearPlayStartHold(workspaceKey, playKey, installation.id)
+        toast.error(error.message)
+      } else setUnconfirmed(true)
     } finally {
       runLock.current = false
       if (scope.isCurrent?.()) setRunning(false)
@@ -79,9 +101,13 @@ export function PlayRunControl({ playKey, installation, readiness, scope, setupB
         </Button>
       </div>
       {!canRun ? <p id="play-run-disabled-reason" className="mt-3 text-xs text-muted-foreground">{disabledReason}</p> : null}
-      {unconfirmed ? <p role="alert" className="mt-3 text-xs text-muted-foreground">
-        The Play start could not be confirmed. <Link className="underline" href="/activity">Check activity</Link> before trying again.
-      </p> : null}
+      {notStarted ? <p ref={notStartedRef} tabIndex={-1} role="status" className="mt-3 text-xs text-foreground outline-none">{notStarted}</p> : null}
+      {unconfirmed ? <div role="alert" className="mt-3 space-y-2 text-xs text-muted-foreground">
+        <p>The Play start could not be confirmed. <Link className="underline" href="/activity">Check activity</Link> before trying again.</p>
+        <Button variant="outline" size="sm" onClick={() => { if (installationId) clearPlayStartHold(workspaceKey, playKey, installationId); setUnconfirmed(false) }}>
+          I checked activity, allow starting again
+        </Button>
+      </div> : null}
       {lastRun ? <div className="mt-3 space-y-2 border-t border-divide pt-3 text-xs text-muted-foreground" aria-live="polite">
         <p>Play run {lastRun.id.slice(0, 8)} · {lastRun.status.replaceAll("_", " ")}</p>
         {lastRun.approvals.length > 0 ? <ul className="space-y-2" aria-label="Workflow runs awaiting approval">

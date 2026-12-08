@@ -240,7 +240,7 @@ function ScopedPlayDetail({ playKey: key, identity }: { playKey: string; identit
                 <div className="min-w-0 space-y-5">
                   {data.play.key === "qualified-prospecting" ? <><ProspectingReadiness workflowCount={data.workflowBindingCount} /><ProspectingReviewQueue scope={scope} workspaceKey={identity.key} /></> : null}
                   {scope && installation.data && !installation.error
-                    ? <PlayRunControl playKey={data.play.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} />
+                    ? <PlayRunControl playKey={data.play.key} workspaceKey={identity.key} installation={currentInstallation} readiness={data.readiness} scope={scope} setupBusy={savingSetup} canStart={() => !setupBusy.current} />
                     : null}
                   <PlayResults playKey={data.play.key} rows={outcomes} unavailable={Boolean(outcomesError)} loading={!outcomesData && !outcomesError} />
                 </div>
