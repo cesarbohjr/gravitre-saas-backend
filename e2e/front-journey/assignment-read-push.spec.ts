@@ -53,7 +53,7 @@ test.describe("Assignment: read and push", () => {
     await pushButton(page).click()
     await expect.poll(() => calls(page, PUSH)).toBe(1)
     await expect(notice(page)).toBeVisible()
-    await expect(notice(page)).toContainText("Check HubSpot before pushing again")
+    await expect(notice(page)).toContainText("Check HubSpot for it. Push stays off here so it can't be sent twice.")
     await expect(notice(page)).toBeFocused()
     await expect(pushButton(page)).toBeDisabled()
     await expect(page.getByText(/Pushed to HubSpot/)).toHaveCount(0)

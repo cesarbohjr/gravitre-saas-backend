@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { clearPushHold, corePushRecord, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
+import { clearPushHold, corePushRecord, laterDeliveryRecorded, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
 import type { AgentJob } from "@/hooks/use-async-job"
 
 const job = (result: Record<string, unknown>) => ({ jobId: "j", status: "completed", result }) as unknown as AgentJob
@@ -21,30 +21,28 @@ describe("Push hold", () => {
     expect(pushHoldState(record, { baselinePushedAt: "t0", heldAt: "x" })).toBe("core_uncertain")
   })
 
-  it("a remembered push is released only by a delivery Core recorded after it", () => {
+  it("a remembered push stays held, even when Core later records a delivery: that time isn't tied to this push", () => {
     const held = { baselinePushedAt: "2026-12-01T07:00:00Z", heldAt: "x" }
-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" })), held)).toBe("held")
-    expect(pushHoldState(corePushRecord(job({})), held)).toBe("held")
-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })), held)).toBe("reconciled")
-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })), { baselinePushedAt: null, heldAt: "x" })).toBe("reconciled")
+    const state = (result: Record<string, unknown>) => pushHoldState(corePushRecord(job(result)), held)
+    expect(state({})).toBe("held")
+    expect(state({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" })).toBe("held")
+    expect(state({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })).toBe("held")
+    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })), { baselinePushedAt: null, heldAt: "x" })).toBe("held")
   })
 
-  it("an older, equal or unreadable delivery time from Core keeps the hold", () => {
+  it("a later delivery is reported for display only, and only when it's a readable instant after the baseline", () => {
     const held = { baselinePushedAt: "2026-12-08T07:10:00Z", heldAt: "x" }
-    const state = (pushed_at: unknown) => pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at })), held)
-    expect(state("2026-12-01T07:00:00Z")).toBe("held") // older: a stale read
-    expect(state("2026-12-08T07:10:00Z")).toBe("held") // equal
-    expect(state("2026-12-08T07:10:00.000+00:00")).toBe("held") // the same instant, written another way
-    expect(state("2026-12-08T09:10:00+02:00")).toBe("held") // the same instant in another zone
-    expect(state("not a time")).toBe("held")
-    expect(state(1765177800000)).toBe("held") // not a string
-    expect(state("2026-12-08T07:10:00.000400+00:00")).toBe("held") // later only below a millisecond
-    expect(state("2026-12-08T07:10:01.123456+00:00")).toBe("reconciled") // Core's microsecond format, later
-  })
-
-  it("an unreadable remembered time is never released by a comparison", () => {
-    const held = { baselinePushedAt: "garbled", heldAt: "x" }
-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2030-01-01T00:00:00Z" })), held)).toBe("held")
+    const later = (pushed_at: unknown) => laterDeliveryRecorded(corePushRecord(job({ push_status: "sent", pushed_at })), held)
+    expect(later("2026-12-01T07:00:00Z")).toBeNull() // older: a stale read
+    expect(later("2026-12-08T07:10:00Z")).toBeNull() // equal
+    expect(later("2026-12-08T07:10:00.000+00:00")).toBeNull() // the same instant, written another way
+    expect(later("2026-12-08T09:10:00+02:00")).toBeNull() // the same instant in another zone
+    expect(later("not a time")).toBeNull()
+    expect(later(1765177800000)).toBeNull() // not a string
+    expect(later("2026-12-08T07:10:00.000400+00:00")).toBeNull() // later only below a millisecond
+    expect(later("2026-12-08T07:10:01.123456+00:00")).toBe("2026-12-08T07:10:01.123456+00:00")
+    expect(laterDeliveryRecorded(corePushRecord(job({ pushed_at: "2030-01-01T00:00:00Z" })), { baselinePushedAt: "garbled", heldAt: "x" })).toBeNull()
+    expect(laterDeliveryRecorded(corePushRecord(job({ pushed_at: "2030-01-01T00:00:00Z" })), null)).toBeNull()
   })
 
   it("control: nothing remembered and no uncertain record is not held", () => {

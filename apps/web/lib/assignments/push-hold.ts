@@ -3,14 +3,15 @@ import type { AgentJob } from "@/hooks/use-async-job"
 /**
  * A push writes outside Gravitre, and Core has no assignment-level guarantee that a second push
  * returns the first one's result. So a push the Front couldn't confirm stays held across reloads,
- * tabs and sign-ins until Core's own record of the job settles it:
+ * tabs and sign-ins:
  *
  * - Core recorded `push_status: "outcome_uncertain"`: held, whatever this browser remembers.
- * - This browser holds a push and Core has since recorded a delivery: `pushed_at` is a valid time
- *   strictly later than the one Core had when the push was sent (or there was none then). Only
- *   then is the hold released. An older, equal or unreadable time keeps it, and so does the same
- *   instant written another way: times are compared as instants, never as text.
- * - Otherwise a remembered hold stays. Nothing expires it, and the Front never releases it itself.
+ * - This browser holds a push: held. Core's job record carries no identifier for a push attempt,
+ *   so a later `pushed_at` can't be tied to the push this browser sent. A newer delivery time is
+ *   shown as what Core recorded, never taken as the outcome of this attempt.
+ * - The hold is cleared only by Core's own answer to the push request itself (a confirmed push or
+ *   a refusal). Nothing expires it, and the Front never releases it on its own reading of the
+ *   record. Durable reconciliation of an unanswered push is Core's to provide.
  *
  * Holds are kept per signed-in user and workspace (the approval identity key), per assignment.
  */
@@ -23,7 +24,7 @@ export type CorePushRecord = {
 
 export type StoredPushHold = { baselinePushedAt: string | null; heldAt: string }
 
-export type PushHoldState = "core_uncertain" | "held" | "reconciled" | "none"
+export type PushHoldState = "core_uncertain" | "held" | "none"
 
 const STORAGE_PREFIX = "gravitre:assignment-push-holds:v1:"
 
@@ -43,8 +44,15 @@ export function corePushRecord(job: AgentJob | null | undefined): CorePushRecord
 
 export function pushHoldState(record: CorePushRecord, stored: StoredPushHold | null): PushHoldState {
   if (record.status === "outcome_uncertain") return "core_uncertain"
-  if (!stored) return "none"
-  return deliveredAfter(record.pushedAt, stored.baselinePushedAt) ? "reconciled" : "held"
+  return stored ? "held" : "none"
+}
+
+/**
+ * Core's delivery time, when it is a readable instant later than the one Core had when the held
+ * push was sent. For display only: it does not say this push was the one delivered.
+ */
+export function laterDeliveryRecorded(record: CorePushRecord, stored: StoredPushHold | null): string | null {
+  return stored && deliveredAfter(record.pushedAt, stored.baselinePushedAt) ? record.pushedAt : null
 }
 
 /** True only when `pushedAt` is a readable instant strictly after `baseline` (or no baseline). */
@@ -101,7 +109,7 @@ export function writePushHold(identityKey: string, jobId: string, baselinePushed
 export const PUSH_SAFEGUARD_NOT_SAVED = "Nothing was sent. This browser couldn't save the delivery safeguard."
 export const PUSH_WORKSPACE_CHANGED = "Nothing was sent, because your workspace or environment changed."
 
-/** Only called once Core's record shows a delivery after the held push. */
+/** Only called on Core's own answer to the push request: a confirmed push or a refusal. */
 export function clearPushHold(identityKey: string, jobId: string): void {
   try {
     const all = readAll(identityKey)

@@ -181,19 +181,21 @@ describe("Push hold across reloads", () => {
   it("Core's own outcome_uncertain record holds Push with nothing remembered in this browser", () => {
     state.data = withResult({ push_status: "outcome_uncertain", push_attempted_at: "2026-12-08T07:10:00Z" }); render()
     expect(button("Push")!.disabled).toBe(true)
-    expect(notice()?.textContent).toContain("Check HubSpot before pushing again")
+    expect(notice()?.textContent).toContain("Check HubSpot for it. Push stays off here so it can't be sent twice.")
   })
 
-  it("released once Core records a delivery after the held push, and says so", async () => {
+  it("a later delivery Core records is shown, but the held push stays held: it can't be tied to this push", async () => {
     state.push.mockRejectedValue(coreError(504, "Upstream timed out")); state.data = withResult({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }); render()
     await act(async () => button("Push")!.click())
     reload()
     expect(button("Push")!.disabled).toBe(true)
-    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" }); reload()
-    expect(button("Push")!.disabled).toBe(false)
-    expect(notice()).toBeUndefined()
-    expect(container.textContent).toContain("Last pushed to HubSpot on")
-    expect(window.localStorage.getItem(HOLDS)).toBeNull()
+    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z", push_destination: "HubSpot" }); reload()
+    expect(button("Push")!.disabled).toBe(true)
+    expect(notice()).toBeDefined()
+    expect(container.textContent).toMatch(/Gravitre recorded a delivery to HubSpot on .+\. It can't tell whether that was this push\./)
+    expect(container.textContent).not.toContain("Last pushed to")
+    expect(window.localStorage.getItem(HOLDS)).not.toBeNull()
+    expect(state.push).toHaveBeenCalledTimes(1)
   })
 
   it("control: Core's record unchanged since the held push keeps it held", async () => {

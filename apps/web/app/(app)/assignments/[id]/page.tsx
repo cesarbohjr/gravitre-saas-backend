@@ -50,6 +50,7 @@ import {
   PUSH_WORKSPACE_CHANGED,
   clearPushHold,
   corePushRecord,
+  laterDeliveryRecorded,
   pushHoldState,
   readPushHold,
   writePushHold,
@@ -191,7 +192,8 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const agentName = handoff?.agent_name || "Agent"
   const agentId = handoff?.agent_id
   const departmentOf = useAgentDepartments()
-  // An unconfirmed push stays held across reloads and tabs until Core's record of the job settles it.
+  // An unconfirmed push stays held across reloads and tabs. A later delivery time in Core's record
+  // is shown, not taken as this push's outcome: the record doesn't say which push it was.
   const identityKey = identity?.key ?? null
   const storedPushHold = useMemo(
     () => (identityKey && id ? readPushHold(identityKey, id) : null),
@@ -200,16 +202,12 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const pushRecord = corePushRecord(job)
   const pushHold = pushHoldState(pushRecord, storedPushHold)
   const pushHeld = pushHold === "core_uncertain" || pushHold === "held"
+  const laterDelivery = laterDeliveryRecorded(pushRecord, storedPushHold)
   useEffect(() => {
     const onStorage = () => setPushHoldTick((t) => t + 1)
     window.addEventListener("storage", onStorage)
     return () => window.removeEventListener("storage", onStorage)
   }, [])
-  useEffect(() => {
-    if (pushHold !== "reconciled" || !identityKey) return
-    clearPushHold(identityKey, id)
-    setPushHoldTick((t) => t + 1)
-  }, [pushHold, identityKey, id])
   useEffect(() => {
     if (pushJustHeld && pushHeld) pushNoticeRef.current?.focus()
   }, [pushJustHeld, pushHeld])
@@ -965,14 +963,21 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                 {pushHeld && !isPushing ? (
                   <p ref={pushNoticeRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500, color: "var(--gv-amber-text)" }}>
                     {typeof destination === "string" && destination && destination !== "export"
-                      ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} before pushing again.`
-                      : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Reload to see what was recorded before pushing again."}
+                      ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} for it. Push stays off here so it can't be sent twice.`
+                      : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Push stays off here so it can't be sent twice."}
                   </p>
                 ) : pushNotSent ? (
                   <p ref={pushNotSentRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500 }}>
                     {pushNotSent}
                   </p>
                 ) : pushNote ? <p className="asgd-note">{pushNote}</p> : null}
+                {pushHeld && !isPushing && laterDelivery ? (
+                  <p className="asgd-note">
+                    {pushRecord.destination
+                      ? `Gravitre recorded a delivery to ${pushRecord.destination} on ${shortDate(laterDelivery, true)}. It can't tell whether that was this push.`
+                      : `Gravitre recorded a delivery on ${shortDate(laterDelivery, true)}. It can't tell whether that was this push.`}
+                  </p>
+                ) : null}
                 {!pushHeld && pushRecord.pushedAt && (pushRecord.status === "sent" || pushRecord.status === "exported") ? (
                   <p className="asgd-note">
                     {pushRecord.status === "sent" && pushRecord.destination
