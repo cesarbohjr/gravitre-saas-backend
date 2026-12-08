@@ -9,13 +9,16 @@ import type { Page } from "@playwright/test"
 export const ORG = "00000000-0000-0000-0000-000000000001" // the harness's selected org
 export const MSP_ORG = "00000000-0000-0000-0000-0000000000aa"
 
-export type Reply = { status?: number; body: unknown }
+export type Reply = { status?: number; body: unknown; /** Answer late, e.g. after a workspace switch. */ delayMs?: number }
 export type Overrides = Record<string, Reply>
 
-export function me(role: string | null, opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }> } = {}) {
+export function me(
+  role: string | null,
+  opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }>; orgId?: string | null } = {},
+) {
   return {
     user_id: "shot-user",
-    org_id: ORG,
+    org_id: opts.orgId === undefined ? ORG : opts.orgId,
     role,
     platformAdmin: opts.platformAdmin ?? false,
     organizations: opts.organizations ?? [{ id: ORG, name: "Northwind Logistics", role: role ?? "member" }],
@@ -117,10 +120,12 @@ export async function installOverrides(page: Page, overrides: Overrides) {
     const w = window as unknown as {
       __FJ: Overrides
       __FJ_CALLS: string[]
+      __FJ_SCOPES: Array<{ call: string; org: string | null; env: string | null }>
       fetch: typeof fetch
     }
     w.__FJ = initial
     w.__FJ_CALLS = []
+    w.__FJ_SCOPES = []
     const native = window.fetch.bind(window)
     let inner: typeof fetch | null = null
     let depth = 0
@@ -133,12 +138,19 @@ export async function installOverrides(page: Page, overrides: Overrides) {
         // keep url
       }
       const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
-      if (path.startsWith("/api/")) w.__FJ_CALLS.push(`${method} ${path}`)
+      if (path.startsWith("/api/")) {
+        w.__FJ_CALLS.push(`${method} ${path}`)
+        // The workspace scope each request was sent with (the headers Core resolves org/env from).
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+        w.__FJ_SCOPES.push({ call: `${method} ${path}`, org: headers.get("x-org-id"), env: headers.get("x-environment") })
+      }
       const hit = w.__FJ[`${method} ${path}`] ?? (method === "GET" ? w.__FJ[path] : undefined)
       if (hit) {
-        return Promise.resolve(
-          new Response(JSON.stringify(hit.body), { status: hit.status ?? 200, headers: { "content-type": "application/json" } }),
-        )
+        // Snapshot the reply now: a later setReplies must not change an answer already in flight.
+        const status = hit.status ?? 200
+        const body = JSON.stringify(hit.body)
+        const respond = () => new Response(body, { status, headers: { "content-type": "application/json" } })
+        return hit.delayMs ? new Promise((resolve) => setTimeout(() => resolve(respond()), hit.delayMs)) : Promise.resolve(respond())
       }
       if (!inner || depth > 0) return native(input, init)
       depth += 1
@@ -207,4 +219,23 @@ export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
     if (!nav || getComputedStyle(nav).display === "none") return 0
     return Math.max(0, Math.round(last.bottom - nav.getBoundingClientRect().top))
   })
+}
+
+/** The org/environment headers each matching request was sent with, in order. */
+export async function scopes(page: Page, call: string): Promise<Array<{ org: string | null; env: string | null }>> {
+  return page.evaluate(
+    (c) =>
+      (window as unknown as { __FJ_SCOPES: Array<{ call: string; org: string | null; env: string | null }> }).__FJ_SCOPES
+        .filter((s) => s.call === c)
+        .map(({ org, env }) => ({ org, env })),
+    call,
+  )
+}
+
+/** Select a workspace the way the app does in this tab: storage, then the scope-changed event. */
+export async function selectWorkspaceInThisTab(page: Page, org: { id: string; name: string }) {
+  await page.evaluate((next) => {
+    localStorage.setItem("gravitre:selectedOrg", JSON.stringify(next))
+    window.dispatchEvent(new Event("gravitre:workspace-scope-changed"))
+  }, org)
 }
