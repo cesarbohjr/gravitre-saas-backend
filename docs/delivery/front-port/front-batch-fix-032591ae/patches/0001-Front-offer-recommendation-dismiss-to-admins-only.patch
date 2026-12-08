@@ -1,0 +1,236 @@
+From 95f9058333ac0711038be4449b1a7fd3866f8a32 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 05:08:46 +0000
+Subject: [PATCH] Front: offer recommendation dismiss to admins only
+
+Core (032591ae) now requires an org admin to dismiss integration
+suggestions. The Connectors page showed the dismiss control to every
+member; a member's click removed the card, Core refused it, and the
+card came back with no explanation.
+
+Show the control only when the page's server-confirmed isAdmin is
+true, and when a dismiss is refused say so before restoring the card.
+No retry; Core stays the authority.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ ...connector-recommendations-dismiss.test.tsx | 106 ++++++++++++++++++
+ apps/web/app/(app)/connectors/page.tsx        |   2 +-
+ .../connectors/connector-recommendations.tsx  |  32 ++++--
+ 3 files changed, 128 insertions(+), 12 deletions(-)
+ create mode 100644 apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
+
+diff --git a/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx b/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..56df26ecd8eee3ee24b2988bfbe095106832a34a
+--- /dev/null
++++ b/apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
+@@ -0,0 +1,106 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { SWRConfig } from "swr"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++const mocks = vi.hoisted(() => ({
++  getIntegrationSuggestions: vi.fn(),
++  dismissIntegrationSuggestion: vi.fn(),
++  toastError: vi.fn(),
++}))
++
++vi.mock("framer-motion", () => ({
++  motion: { div: ({ children, className }: { children: React.ReactNode; className?: string }) => <div className={className}>{children}</div> },
++}))
++vi.mock("@/lib/api", () => ({
++  enterpriseApi: {
++    getIntegrationSuggestions: mocks.getIntegrationSuggestions,
++    dismissIntegrationSuggestion: mocks.dismissIntegrationSuggestion,
++  },
++}))
++vi.mock("@/components/agents/overlays/toast", () => ({
++  toast: { error: mocks.toastError, success: vi.fn(), message: vi.fn() },
++}))
++
++import { ConnectorRecommendations } from "@/components/connectors/connector-recommendations"
++
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const suggestion = {
++  id: "sug-1",
++  suggestionType: "connect_connector",
++  connectorType: "slack",
++  title: "Connect Slack",
++  message: "Your team mentions Slack often.",
++  confidence: 0.8,
++  priority: 1,
++}
++
++let root: Root | null = null
++let host: HTMLDivElement | null = null
++
++async function flush() {
++  for (let i = 0; i < 5; i++) {
++    await act(async () => {
++      await new Promise((r) => setTimeout(r, 0))
++    })
++  }
++}
++
++async function mount(canDismiss?: boolean) {
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++  await act(async () => {
++    root!.render(
++      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
++        <ConnectorRecommendations canDismiss={canDismiss} />
++      </SWRConfig>,
++    )
++  })
++  await flush()
++  return host
++}
++
++const dismissButton = () => host?.querySelector('button[aria-label="Dismiss Connect Slack"]') as HTMLButtonElement | null
++
++describe("ConnectorRecommendations dismiss (admin only in Core)", () => {
++  beforeEach(() => {
++    vi.clearAllMocks()
++    mocks.getIntegrationSuggestions.mockResolvedValue({ suggestions: [suggestion] })
++  })
++  afterEach(() => {
++    act(() => root?.unmount())
++    host?.remove()
++    root = null
++    host = null
++  })
++
++  it("does not offer dismiss to members", async () => {
++    const el = await mount()
++    expect(el.textContent).toContain("Connect Slack")
++    expect(dismissButton()).toBeNull()
++    expect(mocks.dismissIntegrationSuggestion).not.toHaveBeenCalled()
++  })
++
++  it("lets admins dismiss", async () => {
++    mocks.dismissIntegrationSuggestion.mockResolvedValue({ suggestion: { ...suggestion, status: "dismissed" } })
++    const el = await mount(true)
++    await act(async () => dismissButton()!.click())
++    await flush()
++    expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledWith("sug-1")
++    expect(el.textContent).not.toContain("Connect Slack")
++    expect(mocks.toastError).not.toHaveBeenCalled()
++  })
++
++  it("says so and restores the card when Core refuses the dismiss", async () => {
++    mocks.dismissIntegrationSuggestion.mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }))
++    const el = await mount(true)
++    await act(async () => dismissButton()!.click())
++    await flush()
++    expect(mocks.toastError).toHaveBeenCalledWith("Could not dismiss the recommendation")
++    expect(el.textContent).toContain("Connect Slack")
++    expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledTimes(1)
++  })
++})
+diff --git a/apps/web/app/(app)/connectors/page.tsx b/apps/web/app/(app)/connectors/page.tsx
+index 1aca8e88306a6cc7f3a68472394bcecfc3de2fcf..b998e40129f1eba604d7ae14d30703a12edb5b42 100644
+--- a/apps/web/app/(app)/connectors/page.tsx
++++ b/apps/web/app/(app)/connectors/page.tsx
+@@ -3076,7 +3076,7 @@ function ConnectorsPageContent() {
+             ) : null}
+             {connectors.length > 0 ? (
+               <div data-testid="connectors-discovery">
+-                <ConnectorRecommendations onConnect={(type) => openAddModal(type)} />
++                <ConnectorRecommendations canDismiss={isAdmin} onConnect={(type) => openAddModal(type)} />
+                 <AvailableConnectorsStrip
+                   entries={availableToConnect}
+                   onBrowseAll={() => openAddModal()}
+diff --git a/apps/web/components/connectors/connector-recommendations.tsx b/apps/web/components/connectors/connector-recommendations.tsx
+index 752b969ba29b705ca747daa2ef6409cd9abbf5dd..e2392c9bbc72ec18e7e795b86d3a65c2906e4a62 100644
+--- a/apps/web/components/connectors/connector-recommendations.tsx
++++ b/apps/web/components/connectors/connector-recommendations.tsx
+@@ -3,6 +3,7 @@
+ import useSWR from "swr"
+ import { motion } from "framer-motion"
+ import { Plug, Loader2 } from "lucide-react"
++import { toast } from "@/components/agents/overlays/toast"
+ import { Button } from "@/components/ui/button"
+ import {
+   NucleoArrowRight,
+@@ -17,6 +18,11 @@ import type { IntegrationSuggestion } from "@/types/api"
+ interface ConnectorRecommendationsProps {
+   /** Called when a recommendation is acted on so the parent can open the add-connector modal pre-filtered. */
+   onConnect?: (connectorType: string | null) => void
++  /**
++   * Server-confirmed org admin. Core only lets admins dismiss recommendations,
++   * so the dismiss control is hidden for everyone else.
++   */
++  canDismiss?: boolean
+ }
+ 
+ const CONFIDENCE_TONE = (c: number) => {
+@@ -25,7 +31,7 @@ const CONFIDENCE_TONE = (c: number) => {
+   return "text-muted-foreground bg-muted/40 border-border"
+ }
+ 
+-export function ConnectorRecommendations({ onConnect }: ConnectorRecommendationsProps) {
++export function ConnectorRecommendations({ onConnect, canDismiss = false }: ConnectorRecommendationsProps) {
+   const { data, error, isLoading, mutate } = useSWR(
+     "integration-suggestions:connect",
+     () => enterpriseApi.getIntegrationSuggestions({ status: "open" }),
+@@ -50,6 +56,8 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
+     try {
+       await enterpriseApi.dismissIntegrationSuggestion(id)
+     } catch {
++      // Not dismissed: show it again and say so rather than letting it silently return.
++      toast.error("Could not dismiss the recommendation")
+       mutate()
+     }
+   }
+@@ -88,7 +96,7 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
+             suggestion={s}
+             index={i}
+             onConnect={() => onConnect?.(s.connectorType ?? null)}
+-            onDismiss={() => dismiss(s.id)}
++            onDismiss={canDismiss ? () => dismiss(s.id) : undefined}
+           />
+         ))}
+       </div>
+@@ -105,7 +113,7 @@ function RecommendationCard({
+   suggestion: IntegrationSuggestion
+   index: number
+   onConnect: () => void
+-  onDismiss: () => void
++  onDismiss?: () => void
+ }) {
+   const confidencePct = Math.round(suggestion.confidence * 100)
+ 
+@@ -116,14 +124,16 @@ function RecommendationCard({
+       transition={{ duration: 0.25, delay: index * 0.05 }}
+       className="group relative flex flex-col rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40"
+     >
+-      <button
+-        type="button"
+-        onClick={onDismiss}
+-        aria-label={`Dismiss ${suggestion.title}`}
+-        className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
+-      >
+-        <NucleoClose size={14} />
+-      </button>
++      {onDismiss ? (
++        <button
++          type="button"
++          onClick={onDismiss}
++          aria-label={`Dismiss ${suggestion.title}`}
++          className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
++        >
++          <NucleoClose size={14} />
++        </button>
++      ) : null}
+ 
+       <div className="mb-2 flex items-center gap-2">
+         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary ring-1 ring-border">
+-- 
+2.43.0
+
