@@ -1,0 +1,199 @@
+import type { Page } from "@playwright/test"
+
+/**
+ * ISOLATED LOCAL FIXTURES. Not Codex's joined proof, not production data. Shapes follow the
+ * contracts in source 032591ae (CR-3 objective_execution_scope.py, /api/auth/me _compute_me,
+ * /api/settings/lite-membership, enterprise routes with require_admin). Nothing here invents a
+ * route, field, receipt or successful result: every success shown is one the fixture states.
+ */
+export const ORG = "00000000-0000-0000-0000-000000000001" // the harness's selected org
+export const MSP_ORG = "00000000-0000-0000-0000-0000000000aa"
+
+export type Reply = { status?: number; body: unknown }
+export type Overrides = Record<string, Reply>
+
+export function me(role: string | null, opts: { platformAdmin?: boolean; organizations?: Array<{ id: string; role: string }> } = {}) {
+  return {
+    user_id: "shot-user",
+    org_id: ORG,
+    role,
+    platformAdmin: opts.platformAdmin ?? false,
+    organizations: opts.organizations ?? [{ id: ORG, name: "Northwind Logistics", role: role ?? "member" }],
+    current_org: { id: ORG, name: "Northwind Logistics" },
+    billing: { can_access_app: true, billing_status: "active", plan: "control" },
+  }
+}
+
+export const persona = {
+  smbMember: { "/api/auth/me": { body: me("member") }, "/api/settings/lite-membership": { body: { is_admin: false } } },
+  smbOwner: { "/api/auth/me": { body: me("owner") }, "/api/settings/lite-membership": { body: { is_admin: true } } },
+  /** Owner of the MSP's own org, member of the selected client org. */
+  mspOperatorInClient: {
+    "/api/auth/me": {
+      body: me("member", {
+        organizations: [
+          { id: MSP_ORG, role: "owner" },
+          { id: ORG, role: "member" },
+        ],
+      }),
+    },
+    "/api/settings/lite-membership": { body: { is_admin: false } },
+  },
+  enterpriseAdmin: { "/api/auth/me": { body: me("admin") }, "/api/settings/lite-membership": { body: { is_admin: true } } },
+} satisfies Record<string, Overrides>
+
+export const suggestion = {
+  id: "sug-fixture-1",
+  suggestionType: "connect_connector",
+  connectorType: "zendesk",
+  title: "Connect your helpdesk",
+  message: "Your team mentions helpdesk tickets in 14 runs this month.",
+  evidence: {},
+  confidence: 0.82,
+  priority: 90,
+  status: "open",
+}
+
+export const health = {
+  score: 72,
+  grade: "at_risk",
+  dimensions: {
+    connectorsLive: { score: 80, label: "Connector health", summary: "4 of 5 connectors live" },
+    workflowSuccessRate: { score: 64, label: "Workflow success", summary: "64% of runs succeeded" },
+  },
+  risks: [],
+  weights: { connectorsLive: 0.5, workflowSuccessRate: 0.5 },
+  lookbackDays: 30,
+  computedAt: "2026-12-08T08:00:00Z",
+}
+
+export const enterpriseReads: Overrides = {
+  "/api/enterprise/integration-health": { body: health },
+  "/api/enterprise/integration-health/history": { body: { snapshots: [], count: 0 } },
+  "/api/enterprise/integration-suggestions": { body: { suggestions: [suggestion], count: 1 } },
+}
+
+/** A Goal's CR-3 progress with the run states Core writes today. */
+export function goalProgress(over: { attributed?: Record<string, number>; status?: "available" | "partial" | "unavailable" }) {
+  return {
+    objectiveId: "goal_overdue",
+    statement: "Resolve 95% of priority tickets within SLA this month",
+    status: "active",
+    metricKey: "sla_met_pct",
+    target: 95,
+    period: "month",
+    current: 88,
+    currentStatus: "verified",
+    remaining: 7,
+    metrics: [{ metricKey: "sla_met_pct", status: "verified", value: 88, unit: "percent", currency: null, verifiedResultCount: 3, assistedResultCount: 0, reason: null }],
+    attributedToObjective: over.attributed ?? {},
+    attributionStatus: over.status ?? "unavailable",
+    actionsAwaitingVerification: 1,
+    plan: [{ playKey: "ticket_triage", name: "Priority ticket triage", why: "Routes priority tickets for approval.", status: "ready", movesPrimary: true }],
+    planHistory: [{ revision: 1, reason: "legacy_promotion" }],
+    truthRule: "A ticket counts once the helpdesk shows it resolved inside its SLA.",
+    linkedRecords: {
+      status: "available",
+      truncated: false,
+      runs: [
+        { runId: "run_pending", playRunId: "prun_1", status: "pending", approvalStatus: "pending_approval", approvals: [{ approvalId: "appr_1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_rejected", playRunId: "prun_2", status: "cancelled", approvalStatus: "rejected", approvals: [{ approvalId: "appr_2", status: "rejected" }], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_ticket", playRunId: "prun_3", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_3", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "out_1", receiptId: "rcpt_1", verifiedAt: "2026-12-08T07:30:00Z", result: "success" }] },
+        { runId: "run_done", playRunId: "prun_4", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_verifying", playRunId: "prun_5", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_unknown", playRunId: "prun_6", status: "completed", approvalStatus: "not_required", approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
+      ],
+    },
+  }
+}
+
+/**
+ * Layers per-test replies over the /e2e/shots harness. The harness patches window.fetch during
+ * HTML parse; this wraps whatever it installs, answers listed "METHOD /path" or "/path" first,
+ * and records every request so tests can prove nothing was retried.
+ */
+export async function installOverrides(page: Page, overrides: Overrides) {
+  await page.addInitScript((initial: Overrides) => {
+    const w = window as unknown as {
+      __FJ: Overrides
+      __FJ_CALLS: string[]
+      fetch: typeof fetch
+    }
+    w.__FJ = initial
+    w.__FJ_CALLS = []
+    const native = window.fetch.bind(window)
+    let inner: typeof fetch | null = null
+    let depth = 0
+    const wrapped: typeof fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      let path = url
+      try {
+        path = new URL(url, window.location.origin).pathname
+      } catch {
+        // keep url
+      }
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
+      if (path.startsWith("/api/")) w.__FJ_CALLS.push(`${method} ${path}`)
+      const hit = w.__FJ[`${method} ${path}`] ?? (method === "GET" ? w.__FJ[path] : undefined)
+      if (hit) {
+        return Promise.resolve(
+          new Response(JSON.stringify(hit.body), { status: hit.status ?? 200, headers: { "content-type": "application/json" } }),
+        )
+      }
+      if (!inner || depth > 0) return native(input, init)
+      depth += 1
+      try {
+        return inner(input, init)
+      } finally {
+        depth -= 1
+      }
+    }
+    Object.defineProperty(window, "fetch", {
+      configurable: true,
+      get: () => wrapped,
+      set: (value: typeof fetch) => {
+        inner = value
+      },
+    })
+  }, overrides)
+}
+
+export async function setReplies(page: Page, overrides: Overrides) {
+  await page.evaluate((next) => {
+    const w = window as unknown as { __FJ: Record<string, unknown> }
+    Object.assign(w.__FJ, next)
+  }, overrides)
+}
+
+export async function calls(page: Page, entry: string): Promise<number> {
+  return page.evaluate((e) => (window as unknown as { __FJ_CALLS: string[] }).__FJ_CALLS.filter((c) => c === e).length, entry)
+}
+
+/** No horizontal scroll at this viewport. */
+export async function noHorizontalOverflow(page: Page): Promise<{ scrollWidth: number; innerWidth: number }> {
+  return page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }))
+}
+
+/**
+ * Pixels by which the settled toast overlaps the mobile bottom nav: 0 when clear or when the nav
+ * isn't shown, -1 when no toast is on screen. Waits until the toast stops moving (entry animation).
+ */
+export async function toastOverlapWithBottomNav(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const read = () => {
+      const toast = document.querySelector("[data-sonner-toast]")
+      return toast ? toast.getBoundingClientRect() : null
+    }
+    let last = read()
+    for (let i = 0; i < 20; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      const next = read()
+      if (last && next && Math.abs(next.top - last.top) < 0.5) break
+      last = next
+    }
+    if (!last) return -1
+    const nav = document.querySelector("[data-mobile-bottom-nav]")
+    if (!nav || getComputedStyle(nav).display === "none") return 0
+    return Math.max(0, Math.round(last.bottom - nav.getBoundingClientRect().top))
+  })
+}
