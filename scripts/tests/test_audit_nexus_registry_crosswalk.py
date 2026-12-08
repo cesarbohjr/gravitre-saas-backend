@@ -1,7 +1,10 @@
 import importlib.util
 from pathlib import Path
 import ast
+import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "audit-nexus-registry-crosswalk.py"
 spec = importlib.util.spec_from_file_location("audit_nexus_registry_crosswalk", SCRIPT)
@@ -57,6 +60,31 @@ class StaticCrosswalkTests(unittest.TestCase):
     def test_missing_target_does_not_fabricate_file(self):
         nodes = {"backend/app/caller.py": ast.parse("from app.future import magic\nmagic()")}
         self.assertEqual(dict(audit.references(nodes)), {})
+
+
+class HistoricalSeedTests(unittest.TestCase):
+    def test_portable_copy_uses_blob_pin_before_parsing(self):
+        data = b'{"exact": true}\n'
+        digest = subprocess.check_output(["git", "hash-object", "--stdin"], input=data).decode().strip()
+        with tempfile.TemporaryDirectory() as directory:
+            seed = Path(directory) / "seed.json"
+            seed.write_bytes(data)
+            with patch.object(audit, "PHASE_A_BLOB", digest):
+                self.assertEqual(audit.load_historical_seed(seed), {"exact": True})
+                seed.write_bytes(b'{"exact": false}\n')
+                with self.assertRaisesRegex(ValueError, "blob mismatch"):
+                    audit.load_historical_seed(seed)
+
+    def test_repo_seed_is_also_validated(self):
+        with patch.object(audit.subprocess, "check_output", side_effect=[b'{"valid": true}', b"mismatch\n"]):
+            with self.assertRaisesRegex(ValueError, "blob mismatch"):
+                audit.load_historical_seed()
+
+    def test_unavailable_seed_names_exact_portable_prerequisite(self):
+        with patch.object(audit.subprocess, "check_output", side_effect=subprocess.CalledProcessError(128, "git")):
+            with self.assertRaisesRegex(ValueError, "--phase-a-seed") as error:
+                audit.load_historical_seed()
+            self.assertIn(audit.PHASE_A_BLOB, str(error.exception))
 
 
 if __name__ == "__main__":

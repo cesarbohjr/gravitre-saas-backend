@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 import importlib.util
 import io
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import subprocess
 import tarfile
 
@@ -20,6 +20,8 @@ REGISTRIES = {
     "patterns": ("backend/app/services/operational_intelligence_patterns.py", "OPERATIONAL_INTELLIGENCE_PATTERNS"),
 }
 PHASE_A = "80b660fcfbf4003ba3510e769c08af2b3cf3fa1a"
+PHASE_A_PATH = "docs/audits/nexus-phase-a-registry-seed-20261203.json"
+PHASE_A_BLOB = "40513748661cd8c1991da08c65ac8dadfb85b125"
 
 
 def git(*args):
@@ -133,10 +135,30 @@ def value(node):
         return None
 
 
-def build(ref):
+def load_historical_seed(seed_file: Path | None = None):
+    if seed_file is None:
+        try:
+            data = subprocess.check_output(
+                ["git", "show", f"{PHASE_A}:{PHASE_A_PATH}"],
+                stderr=subprocess.PIPE,
+            )
+        except subprocess.CalledProcessError as error:
+            raise ValueError(
+                f"Historical seed unavailable; supply its exact bytes with --phase-a-seed "
+                f"(source {PHASE_A}:{PHASE_A_PATH}, Git blob {PHASE_A_BLOB})"
+            ) from error
+    else:
+        data = seed_file.read_bytes()
+    digest = subprocess.check_output(["git", "hash-object", "--stdin"], input=data).decode().strip()
+    if digest != PHASE_A_BLOB:
+        raise ValueError(f"Historical seed blob mismatch: expected {PHASE_A_BLOB}, got {digest}")
+    return json.loads(data)
+
+
+def build(ref, seed_file: Path | None = None):
     sha = git("rev-parse", f"{ref}^{{commit}}").decode().strip()
     tree_id = git("rev-parse", f"{sha}^{{tree}}").decode().strip()
-    seed = json.loads(git("show", f"{PHASE_A}:docs/audits/nexus-phase-a-registry-seed-20261203.json"))
+    seed = load_historical_seed(seed_file)
     baseline = seed["snapshots"]["nexus_draft"]["registries"]
     nodes, failures = load_tree(sha)
     refs = references(nodes)
@@ -194,7 +216,7 @@ def build(ref):
         for mod in row["implementation_evidence"]:
             roots[mod["module"]].append(f"{row['registry']}:{row['entry']}")
     return {
-        "format": 1, "source_sha": sha, "source_tree": tree_id, "phase_a_seed_sha": PHASE_A,
+        "format": 1, "source_sha": sha, "source_tree": tree_id, "phase_a_seed_sha": PHASE_A, "phase_a_seed_blob": PHASE_A_BLOB,
         "scope": "Static evidence only; shared modules are not duplicate behavior.",
         "python_files_parsed": len(nodes), "parse_failures": failures,
         "counts": dict(sorted(Counter(r["static_status"] for r in rows).items())),
@@ -206,8 +228,16 @@ def build(ref):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("ref", help="git commit/ref for exact static audit")
+    p.add_argument(
+        "--phase-a-seed", type=Path,
+        help="read a portable copy of the pinned historical seed; verify Git blob before parsing",
+    )
     args = p.parse_args()
-    print(json.dumps(build(args.ref), sort_keys=True, separators=(",", ":")))
+    try:
+        result = build(args.ref, args.phase_a_seed)
+    except (OSError, ValueError) as error:
+        p.exit(1, f"error: {error}\n")
+    print(json.dumps(result, sort_keys=True, separators=(",", ":")))
 
 
 if __name__ == "__main__":
