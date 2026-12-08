@@ -253,7 +253,26 @@ async def _rehearse(monkeypatch, scenario, *, native=None):
     with pytest.raises(ValueError, match="custody receipt"):
         adjudicate_receipt_routes(plan, heldout, pin, labels, **identity,
                                   **(envelope | {"request_fingerprints": rewritten}), **_signed(plan, run, identity, labels=labels))
-    report = adjudicate_receipt_routes(plan, heldout, pin, labels, **identity, **envelope, **_signed(plan, run, identity, labels=labels))
+    custody = _signed(plan, run, identity, labels=labels)
+    historical = adjudicate_receipt_routes(plan, heldout, pin, labels, **identity, **envelope, **custody)
+    assert not historical.preregistered_wire_match_verified
+    opening = dict(registered_runtime_sha256=registered, approved_requests=approved_requests)
+    report = adjudicate_receipt_routes(plan, heldout, pin, labels, **identity, **envelope, **opening, **custody)
+    assert report.preregistered_wire_match_verified
+    # Equal fingerprints across arms and a valid signature do not prove the
+    # observed requests were the ones approved before the holdout ran.
+    if native is None:
+        altered = envelope | {"request_fingerprints": rewritten}
+        altered_run, _, _ = assemble_receipt_holdout(plan, heldout, pin, **identity, **altered)
+        altered_custody = _signed(plan, altered_run, identity, labels=labels)
+        with pytest.raises(ValueError, match="observed wire inputs differ"):
+            adjudicate_receipt_routes(plan, heldout, pin, labels, **identity, **altered, **opening, **altered_custody)
+        with pytest.raises(ValueError, match="approved manifest"):
+            adjudicate_receipt_routes(plan, heldout, pin, labels, **identity, **envelope,
+                                      **(opening | {"registered_runtime_sha256": "d" * 64}), **custody)
+        with pytest.raises(ValueError, match="incomplete preregistered wire evidence"):
+            adjudicate_receipt_routes(plan, heldout, pin, labels, **identity, **envelope,
+                                      approved_requests=approved_requests, **custody)
     assert {disposition for disposition in observed.attempt_outcomes.values()} == {"retryable_failure", "completed"}
     assert sum(row.retries for row in report.arms) == 1
     assert len(report.arms) == 3 and all(row.correct == 1 for row in report.arms)

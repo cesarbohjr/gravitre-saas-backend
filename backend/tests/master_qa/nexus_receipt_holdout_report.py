@@ -5,6 +5,7 @@ from fractions import Fraction
 from math import comb
 
 from tests.master_qa.nexus_receipt_holdout import ReceiptPolicyPin, RouteChoice, assemble_receipt_holdout
+from tests.master_qa.nexus_receipt_observed_runner import approved_wire_digest
 from tests.master_qa.nexus_sales_benchmark import Case, Label, _evaluate_blind
 from tests.master_qa.nexus_sales_custody import Custodian, CustodyReceipt, quantify_custodied_run
 from tests.master_qa.nexus_sales_reconciliation import FrozenCohort, Invocation, LatencySummary, MeterEntry, Trace
@@ -64,6 +65,7 @@ class ReceiptEvaluation:
     comparisons: tuple[ComparedTo, ComparedTo]
     arms: tuple[ObservedArm, ...]
     operating_limits_met: bool | None  # Not a decision-quality or launch verdict.
+    preregistered_wire_match_verified: bool = False  # Historical diagnostic envelopes omit the opening.
 
     @property
     def paired_both_baselines_p(self) -> Fraction:
@@ -81,6 +83,8 @@ def adjudicate_receipt_routes(
     trusted_custodians: tuple[Custodian, Custodian, Custodian],
     approval: CustodyReceipt, execution: CustodyReceipt, release: CustodyReceipt,
     request_fingerprints: Mapping[str, str] | None = None,
+    registered_runtime_sha256: str | None = None,
+    approved_requests: Mapping[str, str] | None = None,
 ) -> ReceiptEvaluation:
     """Reassemble signed observations first; no caller-supplied arm reveal or disposition totals."""
     run, reveal, latency = assemble_receipt_holdout(
@@ -91,6 +95,18 @@ def adjudicate_receipt_routes(
     )
     quantify_custodied_run(plan, run, labels, trusted_custodians=trusted_custodians,
                            approval=approval, execution=execution, release=release)
+    wire_match_verified = False
+    if registered_runtime_sha256 is not None or approved_requests is not None:
+        if approved_requests is None or registered_runtime_sha256 is None or request_fingerprints is None:
+            raise ValueError("incomplete preregistered wire evidence")
+        expected = dict(approved_requests)
+        if (set(expected) != {case.case_id for case in cases}
+                or approved_wire_digest(registered_runtime_sha256, expected) != pin.common_runtime_sha256):
+            raise ValueError("wire commitments do not match the approved manifest")
+        if any(request_fingerprints[attempt] != expected[trace.invocation.case_id]
+               for trace in traces for attempt in trace.observed_attempt_ids):
+            raise ValueError("observed wire inputs differ from preregistered requests")
+        wire_match_verified = True
     scores, correct = _evaluate_blind(run, labels, independent_verifiers=frozenset(plan.independent_verifiers))
     results = {reveal[opaque]: decisions for opaque, decisions in correct.items()}
     candidate = results["decision-genome"]
@@ -131,4 +147,4 @@ def adjudicate_receipt_routes(
         and genome.cost_micros_per_correct is not None
         and genome.cost_micros_per_correct <= limits.max_cost_micros_per_correct
     )
-    return ReceiptEvaluation((against("model-only"), against("current-nexus")), tuple(arms), passes)
+    return ReceiptEvaluation((against("model-only"), against("current-nexus")), tuple(arms), passes, wire_match_verified)
