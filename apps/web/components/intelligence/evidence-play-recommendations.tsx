@@ -21,18 +21,23 @@ import { APP_ROUTES } from "@/lib/app-routes"
 import { TYPE } from "@/lib/design-system"
 import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
 import { cn } from "@/lib/utils"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 
 export const EVIDENCE_FEED_PREFIX = "evidence:"
 
-export function useEvidenceRecommendations(enabled: boolean, orgId: string | null) {
-  const on = enabled && Boolean(orgId)
+export function useEvidenceRecommendations(enabled: boolean) {
+  // Keyed by the active workspace (org and environment) and read with it.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const on = enabled && Boolean(identity && scope)
   const recs = useSWR(
-    on ? ["intelligence/evidence-recommendations", orgId] : null,
-    () => intelligenceEvidenceApi.evidenceRecommendations(),
-    { revalidateOnFocus: false },
+    on ? ["intelligence/evidence-recommendations", identity?.key] : null,
+    () => intelligenceEvidenceApi.evidenceRecommendations(scope),
+    { revalidateOnFocus: false, keepPreviousData: false },
   )
-  const catalog = useSWR(on ? ["intelligence/evidence-play-catalog", orgId] : null, () => playsApi.list(), {
+  const catalog = useSWR(on ? ["intelligence/evidence-play-catalog", identity?.key] : null, () => playsApi.list(scope), {
     revalidateOnFocus: false,
+    keepPreviousData: false,
   })
   return {
     recommendations: recs.data?.recommendations ?? [],
@@ -93,10 +98,12 @@ export function EvidenceRecommendationSheet({
     () => intelligenceEvidenceApi.sweepUsage(),
     { revalidateOnFocus: false },
   )
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
   const { data: lifecycle, mutate: refreshLifecycle } = useSWR(
-    id ? ["intelligence/evidence-handoffs", id] : null,
-    () => intelligenceEvidenceApi.evidenceRecommendationHandoffs(id ?? ""),
-    { revalidateOnFocus: false },
+    id && identity && scope ? ["intelligence/evidence-handoffs", identity.key, id] : null,
+    () => intelligenceEvidenceApi.evidenceRecommendationHandoffs(id ?? "", scope),
+    { revalidateOnFocus: false, keepPreviousData: false },
   )
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -106,6 +113,10 @@ export function EvidenceRecommendationSheet({
 
   async function submit() {
     if (!recommendation) return
+    if (!scope?.isCurrent?.()) {
+      setNotice("Your workspace changed. Reopen this recommendation in the workspace it belongs to.")
+      return
+    }
     if (!installationId) {
       setNotice("Configure an approval-governed, ready Play before requesting execution.")
       return
@@ -113,7 +124,8 @@ export function EvidenceRecommendationSheet({
     setPending(true)
     setNotice(null)
     try {
-      const result = await intelligenceEvidenceApi.runEvidenceRecommendation(recommendation.id, installationId)
+      const result = await intelligenceEvidenceApi.runEvidenceRecommendation(recommendation.id, installationId, scope)
+      if (!scope.isCurrent?.()) return
       void refreshLifecycle()
       setNotice(
         `Play request submitted to the governed runtime. Review its approvals and tracked outcomes under Plays → ${result.playKey}. No business outcome has been verified yet.`,

@@ -75,6 +75,10 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "user" } }),
 }))
+vi.mock("@/lib/use-approval-workspace", () => ({
+  useApprovalWorkspace: () => ({ identity: { userId: "u1", workspace: '["org-1","production"]', key: "k" }, loading: false, signedIn: true }),
+  useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org-1", environment: "production" } }),
+}))
 vi.mock("@/lib/use-org-admin", () => ({
   useOrgAdmin: () => ({ isAdmin: true }),
 }))

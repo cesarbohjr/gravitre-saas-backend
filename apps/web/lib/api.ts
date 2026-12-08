@@ -2833,15 +2833,15 @@ export type DashboardTemplate = {
 }
 
 export const playsApi = {
-  list: () =>
+  list: (workspaceScope?: RequestWorkspaceScope) =>
     fetcher<{
       plays: PlayListItem[]
       count: number
       executionAuthority: string
       policyNote: string
-    }>(apiUrl("/api/plays")),
-  impact: (range?: BusinessMetricRange) =>
-    fetcher<PlayImpactSummary>(apiUrl(`/api/plays/impact${range ? `?range=${range}` : ""}`)),
+    }>(apiUrl("/api/plays"), { workspaceScope }),
+  impact: (range?: BusinessMetricRange, workspaceScope?: RequestWorkspaceScope) =>
+    fetcher<PlayImpactSummary>(apiUrl(`/api/plays/impact${range ? `?range=${range}` : ""}`), { workspaceScope }),
   /** A Play's own result history (Play-scoped). Never a goal's attribution: that is CR-3 `linkedRecords`. */
   outcomes: (playKey: string, opts?: { limit?: number; workspaceScope?: RequestWorkspaceScope }) =>
     fetcher<{ playKey: string; outcomes: Array<Record<string, unknown>>; count: number; truthRule: string }>(

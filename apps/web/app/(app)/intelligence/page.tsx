@@ -314,7 +314,7 @@ function IntelligenceCenterInner() {
       }),
     [connectors, metrics, pending, forecasts],
   )
-  const evidence = useEvidenceRecommendations(enabled, orgId ?? null)
+  const evidence = useEvidenceRecommendations(enabled)
   const feed = useMemo(
     () => [
       ...evidenceFeedItems(evidence.recommendations, evidence.plays),

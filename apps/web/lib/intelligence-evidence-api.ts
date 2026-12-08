@@ -8,10 +8,11 @@ function apiUrl(path: string): string {
   return path.startsWith("/api/") && base.endsWith("/api") ? `${base}${path.slice(4)}` : `${base}${path}`
 }
 
-async function postJson<T>(url: string, data: unknown): Promise<T> {
+async function postJson<T>(url: string, data: unknown, workspaceScope?: RequestWorkspaceScope): Promise<T> {
   const response = await apiFetch(url, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
+    workspaceScope,
   })
   if (!response.ok) throw new Error(`Request failed: ${response.status}`)
   return (await response.json()) as T
@@ -48,7 +49,7 @@ export const intelligenceEvidenceApi = {
       apiUrl("/api/intelligence/overview/evidence-recommendations"),
       { workspaceScope },
     ),
-  evidenceRecommendationHandoffs: (recommendationId: string) =>
+  evidenceRecommendationHandoffs: (recommendationId: string, workspaceScope?: RequestWorkspaceScope) =>
     fetcher<{
       recommendationId: string
       handoffs: Array<{
@@ -60,8 +61,9 @@ export const intelligenceEvidenceApi = {
         outcomes: Array<{ outcomeId: string; verified: boolean; verificationState: string }>
       }>
       count: number
-    }>(apiUrl(`/api/intelligence/overview/evidence-recommendations/${encodeURIComponent(recommendationId)}/handoffs`)),
-  runEvidenceRecommendation: (recommendationId: string, installationId: string) =>
+    }>(apiUrl(`/api/intelligence/overview/evidence-recommendations/${encodeURIComponent(recommendationId)}/handoffs`), { workspaceScope }),
+  /** Starts a governed Play run, so it always names the workspace it is for. */
+  runEvidenceRecommendation: (recommendationId: string, installationId: string, workspaceScope: RequestWorkspaceScope) =>
     postJson<{
       recommendationId: string
       playKey: string
@@ -71,5 +73,6 @@ export const intelligenceEvidenceApi = {
     }>(
       apiUrl(`/api/intelligence/overview/evidence-recommendations/${encodeURIComponent(recommendationId)}/play-runs`),
       { installation_id: installationId },
+      workspaceScope,
     ),
 }

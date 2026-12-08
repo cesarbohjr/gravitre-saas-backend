@@ -26,6 +26,7 @@ import { AppShell } from "@/components/gravitre/app-shell"
 import { WsPage } from "@/components/workspace/ws-page"
 import { WsArt } from "@/components/workspace/ws-art"
 import { GOALS_REFRESH_KEY, fetchGoalList } from "@/lib/goals-list"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { ExecutionModeBadge } from "@/components/intelligence/execution-mode-badge"
 import {
   DropdownMenu,
@@ -123,9 +124,14 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
 
   const goalId = job?.goalId ?? null
   const goalLinks = job?.goalLinksEnabled === true
-  const { data: goalList } = useSWR(goalId || goalLinks ? GOALS_REFRESH_KEY : null, fetchGoalList, {
-    revalidateOnFocus: false,
-  })
+  // Same workspace-bound key and scoped read as the Goals page.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const { data: goalList } = useSWR(
+    (goalId || goalLinks) && identity && scope ? ([GOALS_REFRESH_KEY, identity.userId, identity.workspace] as const) : null,
+    () => fetchGoalList(scope),
+    { revalidateOnFocus: false, keepPreviousData: false },
+  )
   const linkedGoal = goalId ? goalList?.find((g) => g.id === goalId) ?? null : null
 
   const handoff = useMemo(() => parseHandoffResult(job ?? null), [job])

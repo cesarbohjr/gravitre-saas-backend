@@ -48,6 +48,7 @@ import {
 } from "@/lib/api"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import "./overview.css"
 
 export type OverviewDrawerState =
@@ -346,8 +347,12 @@ function FixSection({
     Boolean(installationId) &&
     entry?.installation?.operatingMode === "ACT WITH APPROVAL" &&
     Boolean(entry?.readiness.act_with_approval_ready)
-  const { data: lifecycle, mutate } = useSWR(["intelligence/evidence-handoffs", rec.id], () =>
-    intelligenceEvidenceApi.evidenceRecommendationHandoffs(rec.id),
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const { data: lifecycle, mutate } = useSWR(
+    identity && scope ? ["intelligence/evidence-handoffs", identity.key, rec.id] : null,
+    () => intelligenceEvidenceApi.evidenceRecommendationHandoffs(rec.id, scope),
+    { keepPreviousData: false },
   )
   const [sending, setSending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -375,17 +380,22 @@ function FixSection({
 
   async function request() {
     if (!installationId || sending) return
+    if (!scope?.isCurrent?.()) {
+      setFailure("Your workspace changed. Nothing was sent. Reopen this in the workspace it belongs to.")
+      return
+    }
     setSending(true)
     setFailure(null)
     try {
-      await intelligenceEvidenceApi.runEvidenceRecommendation(rec.id, installationId)
+      await intelligenceEvidenceApi.runEvidenceRecommendation(rec.id, installationId, scope)
+      if (!scope.isCurrent?.()) return
       await mutate()
       onChanged()
       toast.success(`Sent ${name} for approval`, { description: "Nothing changes in your apps until someone approves it." })
     } catch (err) {
       setFailure(err instanceof Error ? err.message : "The play was not started. Nothing was changed.")
     } finally {
-      setSending(false)
+      if (scope.isCurrent?.()) setSending(false)
     }
   }
 
