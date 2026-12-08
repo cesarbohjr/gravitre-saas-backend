@@ -34,9 +34,12 @@ class FakeAudio {
 }
 
 let api: AgentVoicePlayback
-function Probe() {
-  api = useAgentVoicePlayback()
+function Probe({ onValue }: { onValue: (value: AgentVoicePlayback) => void }) {
+  onValue(useAgentVoicePlayback())
   return null
+}
+const capture = (value: AgentVoicePlayback) => {
+  api = value
 }
 let root: Root
 let container: HTMLDivElement
@@ -51,7 +54,7 @@ beforeEach(() => {
   container = document.createElement("div")
   document.body.append(container)
   root = createRoot(container)
-  act(() => root.render(<Probe />))
+  act(() => root.render(<Probe onValue={capture} />))
 })
 afterEach(() => {
   act(() => root.unmount())
