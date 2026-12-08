@@ -94,7 +94,7 @@
 .gv-ws .ov-page.dash .pl-seg button:focus-visible { outline: 2px solid #19c37d; outline-offset: -2px; }
 
 .gv-ws .ov-page.dash .pl-tbl { width: 100%; min-width: 820px; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
-.gv-ws .ov-page.dash .pl-tbl thead th { position: sticky; top: 0; z-index: 1; background: var(--ov-band); border-top: 1px solid var(--ov-line); border-bottom: 1px solid var(--ov-border); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: #8a8b85; text-align: left; padding: 9px 12px; white-space: nowrap; }
+.gv-ws .ov-page.dash .pl-tbl thead th { position: sticky; top: 0; z-index: 1; background: var(--ov-band); border-top: 1px solid var(--ov-line); border-bottom: 1px solid var(--ov-border); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ov-muted); text-align: left; padding: 9px 12px; white-space: nowrap; }
 .gv-ws .ov-page.dash .pl-tbl th:first-child, .gv-ws .ov-page.dash .pl-tbl td:first-child { padding-left: 20px; }
 .gv-ws .ov-page.dash .pl-tbl th.num, .gv-ws .ov-page.dash .pl-tbl td.num { text-align: right; }
 .gv-ws .ov-page.dash .pl-tbl tbody tr { cursor: pointer; border-bottom: 1px solid var(--ov-line); }
@@ -104,7 +104,7 @@
 .gv-ws .ov-page.dash .pl-tbl .pl-namebtn { all: unset; display: block; max-width: 100%; cursor: pointer; }
 .gv-ws .ov-page.dash .pl-tbl .pl-namebtn:focus-visible { outline: 2px solid #19c37d; outline-offset: 2px; border-radius: 4px; }
 .gv-ws .ov-page.dash .pl-name { display: block; font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ov-ink); }
-.gv-ws .ov-page.dash .pl-desc { display: block; font-size: 12.5px; color: #8a8b85; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gv-ws .ov-page.dash .pl-desc { display: block; font-size: 12.5px; color: var(--ov-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gv-ws .ov-page.dash .pl-dept { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ov-ink-2); white-space: nowrap; }
 .gv-ws .ov-page.dash .pl-dsq { width: 8px; height: 8px; border-radius: 2px; flex: none; background: #8a8b85; }
 .gv-ws .ov-page.dash .pl-auth { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; border: 1px solid var(--ov-border); border-radius: 6px; padding: 2px 8px; background: var(--ov-card); color: var(--ov-ink-2); white-space: nowrap; }
