@@ -121,9 +121,11 @@ function runTitle(run: LedgerRun): string {
 function runDetail(run: LedgerRun): string {
   if (run.kind === "verified") {
     const failed = run.effects.filter((e) => e.result === "failure").length
+    // A confirmed action is not progress: the number above moves only when Core measures the outcome.
+    const measuredNote = "The goal's number moves only when Core measures the outcome."
     return failed > 0
-      ? `Confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement.`
-      : "Confirmed in the source system."
+      ? `Action confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement. ${measuredNote}`
+      : `Action confirmed in the source system. ${measuredNote}`
   }
   if (run.kind === "verified_failure")
     return "The source system confirmed the action didn't succeed. It carries no measurement and isn't counted."
@@ -132,7 +134,9 @@ function runDetail(run: LedgerRun): string {
   if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
   if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
   if (run.proofUnknown) return "No proof could be read for this run yet."
-  if (run.kind === "approval") return "Nothing changes until you approve."
+  if (run.kind === "approval")
+    return run.pendingApprovalIds.length > 0 ? "Nothing changes until you approve." : "Nothing changes until it's approved. Open the run to see the decision."
+  if (run.kind === "declined") return "Nothing more runs. A declined decision is never retried."
   return "Not counted until the source system confirms a change."
 }
 

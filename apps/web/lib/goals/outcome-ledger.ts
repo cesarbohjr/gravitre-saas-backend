@@ -65,13 +65,19 @@ const CANCELLED = new Set(["cancelled", "canceled", "revoked"])
 
 function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
   const status = String(run.status ?? "").toLowerCase()
+  const approvalStatus = String(run.approvalStatus ?? "").toLowerCase()
   if (run.approvals.some((a) => a.status === "pending")) return "approval"
   if (effects.some((e) => e.result === "success")) return "verified"
   if (effects.length) return "verified_failure"
   if (status === "verifying") return "awaiting"
+  // Core cancels the run when a person rejects its decision (status "cancelled", approval_status
+  // "rejected"): that is a decline, not a cancellation. The run's own approval status counts even
+  // when the rejected decision is beyond the listed ones.
+  if (approvalStatus === "rejected" || run.approvals.some((a) => a.status === "rejected")) return "declined"
   if (FAILED.has(status)) return "failed"
   if (CANCELLED.has(status)) return "cancelled"
-  if (run.approvals.some((a) => a.status === "rejected")) return "declined"
+  // Still waiting on a decision Core didn't list (more than 50 on the run).
+  if (approvalStatus === "pending_approval" && !DONE.has(status)) return "approval"
   if (DONE.has(status)) return run.verifiedOutcomes === null ? "evidence_unavailable" : "run_finished"
   return "in_progress"
 }
