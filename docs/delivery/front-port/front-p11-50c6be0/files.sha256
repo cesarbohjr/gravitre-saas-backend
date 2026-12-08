@@ -1,0 +1,8 @@
+# pre-image-sha256 post-image-sha256 path  (- = absent)
+72259319cb7ec9ebfe9a116ce0770eb0845564a902f6124d10ac88ebd4e60ef1 6b221a63d9273168bac7e9b892bfc59d4a7a829aa0729a0d033b68670600e977 apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
+- 64df8d1094a1bbf9ef5d868aec389e71df89ee28d8535c7e6d01149d83a90aff apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+b475ece6f2857a7403345ab5ee6d8d52cba02e762c97a04184ebf8ff8784569d 1b85c79e79ed11db75688b4308b5ef67633f1266ec8fbcf6213c010a589e98db apps/web/__tests__/lib/assignment-decision-errors.test.ts
+- ad2c8630cf2443c8e5994571d0c77aa62ede7408f7dda9ebdb3d08ed288c4e95 apps/web/__tests__/lib/assignment-read-and-writes.test.ts
+aa84c2a759a62967434b0f432da36f48a0ec359c87f95e2e8649f84d7a7d63e4 ee9fe9e8a50eb97c5b1e21c8bc56c16882e908f1870e7823ddd286fab98f3e27 apps/web/app/(app)/assignments/[id]/page.tsx
+849762593335545a40e0c7a18e8d9622eb15d7acab8a8dcfef5127373269c34e 17906347c838e78db9500e308840ded9451adae51783a079465ab405c6ae44c3 apps/web/lib/demo-assignments.ts
+- db6d58732790b1d818234987b3a87f5e8d7a7100fe53d92b0e332095318d761d e2e/front-journey/assignment-read-push.spec.ts

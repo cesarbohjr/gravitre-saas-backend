@@ -1,0 +1,617 @@
+diff --git a/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx b/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
+index 114c2c391..9577cfc3e 100644
+--- a/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
++++ b/apps/web/__tests__/gravitre/assignment-goal-details.test.tsx
+@@ -136,8 +136,11 @@ it("does not report a successful push when the destination returns ok:false", as
+   state.push.mockResolvedValue({ ok: false })
+   act(() => root.render(<AssignmentDetailPage params={params} />))
+   await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Push")!.click())
+-  expect(state.push).toHaveBeenCalledExactlyOnceWith("assignment")
+-  expect(toast.error).toHaveBeenCalledWith("Push failed", { description: "The destination did not confirm delivery" })
++  expect(state.push).toHaveBeenCalledExactlyOnceWith("assignment", expect.objectContaining({ orgId: "org", environment: "production" }))
++  // Core answered that the destination didn't confirm: it may have been delivered, so it is held, not called failed.
++  expect(container.textContent).toContain("may or may not have been delivered")
++  expect([...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Push")!.disabled).toBe(true)
++  expect(toast.error).not.toHaveBeenCalled()
+   expect(toast.success).not.toHaveBeenCalled()
+ })
+ 
+diff --git a/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx b/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+new file mode 100644
+index 000000000..d2aec4098
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+@@ -0,0 +1,152 @@
++// @vitest-environment jsdom
++import React, { act, type ReactNode } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
++import AssignmentDetailPage from "@/app/(app)/assignments/[id]/page"
++import { toast } from "sonner"
++import { ApiError } from "@/lib/fetcher"
++import type { AgentJob } from "@/hooks/use-async-job"
++
++const SCOPE = vi.hoisted(() => ({ orgId: "org", environment: "production" }))
++const state = vi.hoisted(() => ({ query: "", data: undefined as unknown, error: undefined as unknown, mutate: vi.fn(), approve: vi.fn(), push: vi.fn(), fetchJob: vi.fn(), update: vi.fn(), keys: [] as unknown[], current: true }))
++vi.mock("@/components/gravitre/ai-workspace-provider", () => ({ usePublishGravitreAISelection: vi.fn(), useOptionalGravitreAIWorkspace: () => null }))
++vi.mock("@/components/intelligence/ask-gravitre-summon-button", () => ({ AskGravitreSummonButton: () => null }))
++vi.mock("swr", () => ({ default: (key: unknown, fetcher?: () => unknown) => { state.keys.push(key); if (typeof key === "object" && key && (key as unknown[])[0] === "agent-job") void fetcher?.(); else if (key === "agent-job-assignment") void fetcher?.(); return { data: state.data, error: state.error, isLoading: false, mutate: state.mutate } } }))
++vi.mock("next/navigation", () => ({ useParams: () => ({ id: "goal" }), useSearchParams: () => new URLSearchParams(state.query), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
++vi.mock("@/components/gravitre/app-shell", () => ({ AppShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }))
++vi.mock("@/components/gravitre/agent-identity-avatar", () => ({ AgentIdentityAvatar: () => null }))
++vi.mock("@/components/intelligence/execution-mode-badge", () => ({ ExecutionModeBadge: () => null }))
++vi.mock("@/components/gravitre/nodus-product", () => ({
++  GravitrePageHeader: ({ title, actions, children }: { title: ReactNode; actions: ReactNode; children: ReactNode }) => <header><h1>{title}</h1>{actions}{children}</header>,
++  GravitreMetric: ({ label, value }: { label: string; value: ReactNode }) => <div>{label}: {value}</div>,
++  GravitreSurface: ({ children }: { children: ReactNode }) => <section>{children}</section>,
++  GravitreEmpty: ({ title, action }: { title: string; action: ReactNode }) => <div>{title}{action}</div>,
++}))
++vi.mock("@/lib/demo-assignments", () => ({ fetchAssignmentJob: state.fetchJob, approveAssignment: state.approve, rejectAssignment: vi.fn(), pushAssignmentDeliverable: state.push, updateAssignmentDeliverable: state.update }))
++const editor = vi.hoisted(() => ({ onSave: undefined as undefined | ((content: string) => Promise<void>) }))
++vi.mock("@/components/assignments/deliverable-editor", () => ({ DeliverableEditorDialog: ({ onSave }: { onSave: (content: string) => Promise<void> }) => { editor.onSave = onSave; return <div>Editor open</div> } }))
++vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: { userId: "u", workspace: '["org","production"]', key: "k" }, loading: false, signedIn: true }),
++  useActiveWorkspaceScope: () => ({ isCurrent: () => state.current, scope: SCOPE }),
++}))
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++let root: Root
++let container: HTMLDivElement
++const params = Object.assign(Promise.resolve({ id: "assignment" }), { status: "fulfilled", value: { id: "assignment" } })
++const job: AgentJob = { jobId: "assignment", kind: "operator_task", status: "completed", result: { answer: "Returned report", agent_name: "Research agent", confidence: 0 }, error: null, sessionId: null, attempts: 1, createdAt: "2026-10-04T00:00:00Z", finishedAt: "2026-10-04T00:01:00Z" }
++beforeEach(() => {
++  vi.clearAllMocks(); editor.onSave = undefined; state.keys.length = 0; state.current = true; state.fetchJob.mockResolvedValue(undefined); state.data = undefined; state.error = undefined; state.query = ""
++  state.mutate.mockImplementation(async updated => { if (updated) state.data = updated; return state.data })
++  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 834 })
++  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })))
++  container = document.createElement("div"); document.body.append(container); root = createRoot(container)
++})
++afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals() })
++const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === text)
++const render = () => act(() => root.render(<AssignmentDetailPage params={params} />))
++const coreError = (status: number, message: string) => new ApiError(message, status)
++
++/**
++ * The assignment page reads and writes in the workspace it was opened in, keeps Core's answer when
++ * a read or a write fails, and never pushes a deliverable twice after a push Core didn't answer.
++ */
++describe("Assignment read", () => {
++  it("is keyed and sent per workspace", () => {
++    state.data = job; render()
++    expect(state.keys).toContainEqual(["agent-job", "assignment", '["org","production"]'])
++    expect(state.fetchJob).toHaveBeenCalledWith("assignment", SCOPE)
++  })
++
++  it("a 403 from Core is shown as no access, and cached content is not kept on screen", () => {
++    state.data = job; state.error = coreError(403, "Not allowed"); render()
++    expect(container.textContent).toContain("You don't have access to this assignment in this workspace")
++    expect(container.textContent).not.toContain("Returned report")
++    expect(container.textContent).not.toContain("Could not refresh assignment")
++  })
++
++  it("a 404 says it isn't in this workspace", () => {
++    state.error = coreError(404, "Not found"); render()
++    expect(container.textContent).toContain("Assignment not found")
++    expect(container.textContent).toContain("It may belong to another workspace")
++  })
++
++  it("no answer from Core is not called missing", () => {
++    state.error = new TypeError("Failed to fetch"); render()
++    expect(container.textContent).toContain("Couldn't load this assignment")
++    expect(container.textContent).not.toContain("Assignment not found")
++    expect(button("Retry")).toBeDefined()
++  })
++
++  it("control: a failed refresh with no answer keeps the last retrieved assignment", () => {
++    state.data = job; state.error = new TypeError("Failed to fetch"); render()
++    expect(container.textContent).toContain("Could not refresh assignment")
++    expect(container.textContent).toContain("Returned report")
++  })
++})
++
++describe("Push", () => {
++  it("is sent pinned to the workspace", async () => {
++    state.push.mockResolvedValue({ ok: true, destination: "HubSpot" }); state.data = job; render()
++    await act(async () => button("Push")!.click())
++    expect(state.push).toHaveBeenCalledWith("assignment", SCOPE)
++    expect(toast.success).toHaveBeenCalledWith("Pushed to HubSpot")
++  })
++
++  it("no answer from Core: said in place with focus, Push not offered again, no retry", async () => {
++    state.push.mockRejectedValue(coreError(504, "Upstream timed out")); state.data = job; render()
++    await act(async () => button("Push")!.click())
++    const notice = [...container.querySelectorAll('[role="status"]')].find(n => n.textContent?.includes("may or may not have been delivered"))
++    expect(notice).toBeDefined()
++    expect(document.activeElement).toBe(notice)
++    expect(button("Push")!.disabled).toBe(true)
++    await act(async () => button("Push")!.click())
++    expect(state.push).toHaveBeenCalledTimes(1)
++    expect(toast.error).not.toHaveBeenCalled()
++  })
++
++  it("Core answered that the destination didn't confirm: held the same way, not called a failure", async () => {
++    state.push.mockResolvedValue({ ok: false }); state.data = job; render()
++    await act(async () => button("Push")!.click())
++    expect(button("Push")!.disabled).toBe(true)
++    expect(container.textContent).toContain("may or may not have been delivered")
++    expect(toast.error).not.toHaveBeenCalled()
++  })
++
++  it("control: a refusal says nothing was pushed and Push stays available", async () => {
++    state.push.mockRejectedValue(coreError(403, "Pushing needs an admin")); state.data = job; render()
++    await act(async () => button("Push")!.click())
++    expect(toast.error).toHaveBeenCalledWith("Nothing was pushed", { description: "Pushing needs an admin" })
++    expect(button("Push")!.disabled).toBe(false)
++  })
++})
++
++describe("Deliverable edit", () => {
++  const openEditor = async () => { state.data = job; render(); await act(async () => button("Edit")!.click()); expect(editor.onSave).toBeDefined() }
++
++  it("is sent pinned to the workspace and closes on success", async () => {
++    state.update.mockResolvedValue(job); await openEditor()
++    await act(async () => { await editor.onSave!("New text") })
++    expect(state.update).toHaveBeenCalledWith("assignment", "New text", SCOPE)
++    expect(toast.success).toHaveBeenCalledWith("Deliverable updated")
++    expect(container.textContent).not.toContain("Editor open")
++  })
++
++  it("no answer from Core: says it may have saved and keeps the draft open", async () => {
++    state.update.mockRejectedValue(new TypeError("Failed to fetch")); await openEditor()
++    await expect(act(async () => { await editor.onSave!("New text") })).rejects.toThrow("We couldn't confirm whether this was saved")
++    expect(container.textContent).toContain("Editor open")
++    expect(toast.success).not.toHaveBeenCalled()
++  })
++
++  it("control: a refusal says nothing was changed", async () => {
++    state.update.mockRejectedValue(coreError(403, "Editing needs an admin")); await openEditor()
++    await expect(act(async () => { await editor.onSave!("New text") })).rejects.toThrow("Editing needs an admin. Nothing was changed.")
++  })
++
++  it("not sent when the workspace changed", async () => {
++    await openEditor(); state.current = false
++    await expect(act(async () => { await editor.onSave!("New text") })).rejects.toThrow("Nothing was sent")
++    expect(state.update).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/web/__tests__/lib/assignment-decision-errors.test.ts b/apps/web/__tests__/lib/assignment-decision-errors.test.ts
+index 5a8586b0b..a489d2d72 100644
+--- a/apps/web/__tests__/lib/assignment-decision-errors.test.ts
++++ b/apps/web/__tests__/lib/assignment-decision-errors.test.ts
+@@ -17,7 +17,7 @@ const reply = (status: number, body: unknown) =>
+   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
+ const scope = { orgId: "org-a", environment: "production", isCurrent: () => true }
+ 
+-beforeEach(() => mocks.apiFetch.mockReset())
++beforeEach(() => { mocks.apiFetch.mockReset() })
+ 
+ describe("assignment decisions keep Core's answer", () => {
+   it("a 403 from Core is a refusal with Core's reason", async () => {
+diff --git a/apps/web/__tests__/lib/assignment-read-and-writes.test.ts b/apps/web/__tests__/lib/assignment-read-and-writes.test.ts
+new file mode 100644
+index 000000000..4a2ee4b93
+--- /dev/null
++++ b/apps/web/__tests__/lib/assignment-read-and-writes.test.ts
+@@ -0,0 +1,56 @@
++import { beforeEach, describe, expect, it, vi } from "vitest"
++
++const mocks = vi.hoisted(() => ({ apiFetch: vi.fn() }))
++vi.mock("@/lib/fetcher", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/lib/fetcher")>()),
++  apiFetch: mocks.apiFetch,
++}))
++
++import { fetchAssignmentJob, pushAssignmentDeliverable, updateAssignmentDeliverable } from "@/lib/demo-assignments"
++import { classifyWriteFailure } from "@/lib/write-outcome"
++
++/** Reads and the other assignment writes keep Core's answer and the workspace they were made in. */
++const reply = (status: number, body: unknown) =>
++  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
++const scope = { orgId: "org-a", environment: "production", isCurrent: () => true }
++
++beforeEach(() => { mocks.apiFetch.mockReset() })
++
++describe("assignment read", () => {
++  it("is sent pinned to the workspace", async () => {
++    mocks.apiFetch.mockImplementation(async () => reply(200, { jobId: "job-1", status: "completed" }))
++    await fetchAssignmentJob("job-1", scope)
++    expect(mocks.apiFetch.mock.calls[0][1].workspaceScope).toBe(scope)
++  })
++
++  it("keeps Core's 403 instead of calling it not found", async () => {
++    mocks.apiFetch.mockImplementation(async () => reply(403, { detail: "Not a member of this workspace" }))
++    const err = await fetchAssignmentJob("job-1", scope).catch((e: unknown) => e)
++    expect(classifyWriteFailure(err)).toMatchObject({ kind: "refused", status: 403 })
++    expect((err as Error).message).toBe("Not a member of this workspace")
++  })
++
++  it("a lost connection stays a lost connection, not \"not found\"", async () => {
++    mocks.apiFetch.mockImplementation(async () => { throw new TypeError("Failed to fetch") })
++    const err = await fetchAssignmentJob("job-1", scope).catch((e: unknown) => e)
++    expect((err as Error).message).not.toBe("Assignment not found")
++    expect(classifyWriteFailure(err).kind).toBe("uncertain")
++  })
++})
++
++describe("push and edit", () => {
++  it("are sent pinned to the workspace", async () => {
++    mocks.apiFetch.mockImplementation(async () => reply(200, { ok: true }))
++    await pushAssignmentDeliverable("job-1", scope)
++    await updateAssignmentDeliverable("job-1", "text", scope)
++    for (const call of mocks.apiFetch.mock.calls) expect(call[1].workspaceScope).toBe(scope)
++  })
++
++  it("keep Core's status, so a refusal isn't taken for no answer", async () => {
++    mocks.apiFetch.mockImplementation(async () => reply(403, { detail: "Pushing needs an admin" }))
++    expect(classifyWriteFailure(await pushAssignmentDeliverable("job-1").catch((e: unknown) => e)).kind).toBe("refused")
++    expect(classifyWriteFailure(await updateAssignmentDeliverable("job-1", "x").catch((e: unknown) => e)).kind).toBe("refused")
++    mocks.apiFetch.mockImplementation(async () => reply(502, { detail: "Bad gateway" }))
++    expect(classifyWriteFailure(await pushAssignmentDeliverable("job-1").catch((e: unknown) => e)).kind).toBe("uncertain")
++  })
++})
+diff --git a/apps/web/app/(app)/assignments/[id]/page.tsx b/apps/web/app/(app)/assignments/[id]/page.tsx
+index deb4887cf..d3d2acb0c 100644
+--- a/apps/web/app/(app)/assignments/[id]/page.tsx
++++ b/apps/web/app/(app)/assignments/[id]/page.tsx
+@@ -1,6 +1,6 @@
+ "use client"
+ 
+-import { useState, use, useMemo, useRef, type FormEvent, type ReactNode } from "react"
++import { useState, use, useEffect, useMemo, useRef, type FormEvent, type ReactNode } from "react"
+ import { DepartmentIcon } from "@/components/agents/department-icon"
+ import { useAgentDepartments } from "@/lib/use-agent-departments"
+ import Link from "next/link"
+@@ -43,7 +43,8 @@ import { DeliverableEditorDialog } from "@/components/assignments/deliverable-ed
+ import { formatAssignmentOutput } from "@/lib/plain-english"
+ import type { AgentJob } from "@/hooks/use-async-job"
+ import { assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
+-import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
++import { UNCONFIRMED_DECISION_NOTICE, isUnconfirmedDecision, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
++import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
+ import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
+ import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
+ import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
+@@ -104,6 +105,11 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+   const [editOpen, setEditOpen] = useState(false)
+   const [isSavingEdit, setIsSavingEdit] = useState(false)
+   const [isPushing, setIsPushing] = useState(false)
++  const [pushUnconfirmed, setPushUnconfirmed] = useState(false)
++  const pushNoticeRef = useRef<HTMLParagraphElement | null>(null)
++  useEffect(() => {
++    if (pushUnconfirmed) pushNoticeRef.current?.focus()
++  }, [pushUnconfirmed])
+   const [jobAction, setJobAction] = useState<null | "retry" | "cancel" | "rerun" | "retry-failed" | "goal">(null)
+   const [goalPick, setGoalPick] = useState("")
+   const [activeTab, setActiveTab] = useState<"deliverable" | "actions" | "steps">("deliverable")
+@@ -114,9 +120,13 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+   const actionsRef = useRef<HTMLElement | null>(null)
+   const stepsRef = useRef<HTMLElement | null>(null)
+ 
+-  const { data: job, error: loadError, isLoading, mutate } = useSWR(
+-    id ? `agent-job-${id}` : null,
+-    () => fetchAssignmentJob(id),
++  // Read, decide, edit and push in the workspace this page was opened in. The cache key carries
++  // the workspace, so another workspace's copy of this assignment is never shown here.
++  const { identity } = useApprovalWorkspace()
++  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
++  const { data: job, error: loadError, mutate } = useSWR(
++    id && identity && scope ? (["agent-job", id, identity.workspace] as const) : null,
++    () => fetchAssignmentJob(id, scope),
+     {
+       // Poll while the agent is still working; stop once the job settles.
+       refreshInterval: (latest) => (latest && ACTIVE.includes(latest.status) ? 2000 : 0),
+@@ -126,9 +136,6 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+ 
+   const goalId = job?.goalId ?? null
+   const goalLinks = job?.goalLinksEnabled === true
+-  // Same workspace-bound key and scoped read as the Goals page.
+-  const { identity } = useApprovalWorkspace()
+-  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
+   // A decision Core didn't answer may have gone through: never retried, never offered again here.
+   const unconfirmedDecisions = useUnconfirmedDecisions()
+   const decisionUnconfirmed = unconfirmedDecisions.has(id)
+@@ -244,29 +251,48 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+   // Errors are rethrown so the editor keeps the draft open and shows them inline.
+   const handleSaveEdit = async (content: string) => {
+     if (isSavingEdit) return
++    if (!scope || !isCurrent()) throw new Error("Nothing was sent, because your workspace or environment changed.")
+     setIsSavingEdit(true)
++    let updated: AgentJob
+     try {
+-      const updated = await updateAssignmentDeliverable(id, content)
+-      await mutate(updated as AgentJob, { revalidate: true })
+-      setEditOpen(false)
+-      toast.success("Deliverable updated")
++      updated = await updateAssignmentDeliverable(id, content, scope)
++    } catch (err) {
++      // Only a refusal Core answered means nothing changed; otherwise reload before saving again.
++      throw new Error(saveFailureMessage(err, "Gravitre refused this edit").message)
+     } finally {
+       setIsSavingEdit(false)
+     }
++    if (!isCurrent()) return
++    setEditOpen(false)
++    toast.success("Deliverable updated")
++    await mutate(updated, { revalidate: true })
+   }
+ 
++  // A push writes outside Gravitre. When Core doesn't answer, or answers that the destination
++  // didn't confirm, it may have been delivered: say so, and never push again from here.
+   const handlePush = async () => {
+-    if (isPushing) return
++    if (isPushing || pushUnconfirmed || !scope || !isCurrent()) return
+     setIsPushing(true)
++    let result: { ok: boolean; destination?: string }
+     try {
+-      const result = await pushAssignmentDeliverable(id)
+-      if (!result.ok) throw new Error("The destination did not confirm delivery")
+-      toast.success(result.destination ? `Pushed to ${result.destination}` : "Deliverable pushed to destination")
++      result = await pushAssignmentDeliverable(id, scope)
+     } catch (err) {
+-      toast.error("Push failed", { description: err instanceof Error ? err.message : "Configure a destination on this assignment." })
++      if (!isCurrent()) return
++      if (isUnconfirmedDecision(err)) {
++        setPushUnconfirmed(true)
++        return
++      }
++      toast.error("Nothing was pushed", { description: err instanceof Error && err.message ? err.message : "Gravitre refused this push." })
++      return
+     } finally {
+       setIsPushing(false)
+     }
++    if (!isCurrent()) return
++    if (!result.ok) {
++      setPushUnconfirmed(true)
++      return
++    }
++    toast.success(result.destination ? `Pushed to ${result.destination}` : "Deliverable pushed to destination")
+   }
+ 
+   const handleExport = () => {
+@@ -405,7 +431,14 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+       return next
+     })
+ 
+-  if (isLoading && !job) {
++  // Core's answer to the read decides what is shown. A refusal (403) or "not found" (404) replaces
++  // the page, cached copy included, so nothing stays on screen that Core no longer shows this
++  // person here. No answer at all keeps the last retrieved copy, marked as such (below).
++  const readFailure = loadError ? classifyWriteFailure(loadError) : null
++  const readDenied = readFailure?.kind === "refused" && readFailure.status === 403
++  const readMissing = readFailure?.kind === "refused" && readFailure.status === 404
++
++  if (!job && !loadError) {
+     return (
+       <DetailShell>
+         <Crumbs />
+@@ -417,18 +450,35 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+     )
+   }
+ 
+-  if (!job) {
++  if (!job || readDenied || readMissing) {
++    const unanswered = !readDenied && !readMissing && readFailure?.kind !== "refused"
+     return (
+       <DetailShell>
+         <Crumbs />
+-        <div className="asgd-notfound">
++        <div className="asgd-notfound" role="alert">
+           {/* eslint-disable-next-line @next/next/no-img-element -- static library illustration */}
+           <img src="/illustrations/moment-error.svg" alt="" data-illustration="moment-error" />
+-          <h1 className="gv-h2">Assignment not found</h1>
+-          <p className="gv-hint">{loadError instanceof Error ? loadError.message : "This assignment could not be loaded."}</p>
+-          <button type="button" className="gv-btn outline" onClick={() => void mutate()}>
+-            Retry
+-          </button>
++          <h1 className="gv-h2">
++            {readDenied ? "No access" : readMissing ? "Assignment not found" : "Couldn't load this assignment"}
++          </h1>
++          <p className="gv-hint">
++            {readDenied
++              ? "You don't have access to this assignment in this workspace."
++              : readMissing
++                ? "It may belong to another workspace, or it was removed."
++                : unanswered
++                  ? "Gravitre didn't answer. Check your connection, then retry."
++                  : readFailure?.detail ?? "Gravitre refused this request."}
++          </p>
++          {readDenied || readMissing ? (
++            <Link href="/assignments" className="gv-btn outline">
++              Back to assignments
++            </Link>
++          ) : (
++            <button type="button" className="gv-btn outline" onClick={() => void mutate()}>
++              Retry
++            </button>
++          )}
+         </div>
+       </DetailShell>
+     )
+@@ -820,7 +870,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+                     type="button"
+                     className="gv-btn outline sm"
+                     onClick={() => void handlePush()}
+-                    disabled={!canPush || isPushing}
++                    disabled={!canPush || isPushing || pushUnconfirmed}
+                     title={canPush ? undefined : (pushNote ?? undefined)}
+                   >
+                     {isPushing ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Send size={14} aria-hidden />}
+@@ -832,7 +882,13 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+             {deliverable ? (
+               <>
+                 <div className="asgd-deliverable">{report}</div>
+-                {pushNote ? <p className="asgd-note">{pushNote}</p> : null}
++                {pushUnconfirmed ? (
++                  <p ref={pushNoticeRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500, color: "var(--gv-amber-text)" }}>
++                    {typeof destination === "string" && destination && destination !== "export"
++                      ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} before pushing again.`
++                      : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Reload to see what was recorded before pushing again."}
++                  </p>
++                ) : pushNote ? <p className="asgd-note">{pushNote}</p> : null}
+                 <div className="asgd-original">
+                   <OriginalDataDisclosure parsed={deliverable} />
+                 </div>
+diff --git a/apps/web/lib/demo-assignments.ts b/apps/web/lib/demo-assignments.ts
+index ebfaa353e..386dfa255 100644
+--- a/apps/web/lib/demo-assignments.ts
++++ b/apps/web/lib/demo-assignments.ts
+@@ -139,8 +139,9 @@ export async function rejectAssignment(id: string, reason: string, workspaceScop
+   throw new ApiError(await parseApiError(response), response.status)
+ }
+ 
+-export async function updateAssignmentDeliverable(id: string, content: string): Promise<AgentJob> {
++export async function updateAssignmentDeliverable(id: string, content: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
+   const response = await apiFetch(`/api/assignments/${id}/deliverable`, {
++    workspaceScope,
+     method: "PATCH",
+     headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ content }),
+@@ -148,15 +149,16 @@ export async function updateAssignmentDeliverable(id: string, content: string):
+   if (response.ok) {
+     return response.json() as Promise<AgentJob>
+   }
+-  throw new Error(await parseApiError(response))
++  throw new ApiError(await parseApiError(response), response.status)
+ }
+ 
+-export async function pushAssignmentDeliverable(id: string): Promise<{ ok: boolean; destination?: string }> {
+-  const response = await apiFetch(`/api/assignments/${id}/push`, { method: "POST" })
++/** Sends the deliverable to its destination: a write outside Gravitre. Never retried automatically. */
++export async function pushAssignmentDeliverable(id: string, workspaceScope?: RequestWorkspaceScope): Promise<{ ok: boolean; destination?: string }> {
++  const response = await apiFetch(`/api/assignments/${id}/push`, { workspaceScope, method: "POST" })
+   if (response.ok) {
+     return response.json() as Promise<{ ok: boolean; destination?: string }>
+   }
+-  throw new Error(await parseApiError(response))
++  throw new ApiError(await parseApiError(response), response.status)
+ }
+ 
+ function mapDemoStatus(status: DemoAssignment["status"]): JobStatus {
+@@ -242,20 +244,15 @@ export function demoAssignmentToAgentJob(demo: DemoAssignment): AgentJob {
+   }
+ }
+ 
+-export async function fetchAssignmentJob(id: string): Promise<AgentJob> {
+-  try {
+-    const response = await apiFetch(`/api/agent-jobs/${id}`)
+-    if (response.ok) {
+-      return response.json() as Promise<AgentJob>
+-    }
+-  } catch {
+-    // fall through to optimistic local assignment if present
+-  }
+-
+-  const local = getLocalAssignment(id)
+-  if (local) {
+-    return demoAssignmentToAgentJob(local)
++/**
++ * Reads one assignment in the workspace it was opened in. Core's answer is kept: a 403 stays a
++ * refusal and a 404 stays "not found", and a lost connection is neither. Nothing local stands in
++ * for Core's record.
++ */
++export async function fetchAssignmentJob(id: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
++  const response = await apiFetch(`/api/agent-jobs/${encodeURIComponent(id)}`, { workspaceScope })
++  if (response.ok) {
++    return response.json() as Promise<AgentJob>
+   }
+-
+-  throw new Error("Assignment not found")
++  throw new ApiError(await parseApiError(response), response.status)
+ }
+diff --git a/e2e/front-journey/assignment-read-push.spec.ts b/e2e/front-journey/assignment-read-push.spec.ts
+new file mode 100644
+index 000000000..d4cae722a
+--- /dev/null
++++ b/e2e/front-journey/assignment-read-push.spec.ts
+@@ -0,0 +1,91 @@
++import { expect, test, type Page } from "@playwright/test"
++import { calls, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
++
++/**
++ * Reading and pushing an agent assignment, ISOLATED LOCAL FIXTURES (no Core). A push writes outside
++ * Gravitre: when Core doesn't answer, the page says it may or may not have been delivered, moves
++ * focus there and doesn't offer Push again. Nothing is retried. A refusal Core answered says nothing
++ * was pushed. A read Core refuses is shown as no access, not as a missing or demo assignment.
++ */
++const JOB = "job_shot_blocked"
++const READ = `/api/agent-jobs/${JOB}`
++const PUSH = `POST /api/assignments/${JOB}/push`
++const HARNESS_NOISE =
++  /net::ERR_BLOCKED_BY_CLIENT|Download the React DevTools|\[Fast Refresh\]|webpack-hmr|Failed to load resource|Encountered a script tag while rendering React component/
++
++const finishedJob = {
++  jobId: JOB,
++  kind: "agent_task",
++  status: "completed",
++  sessionId: null,
++  attempts: 1,
++  error: null,
++  createdAt: "2026-12-08T07:00:00Z",
++  finishedAt: "2026-12-08T07:05:00Z",
++  result: {
++    agent_name: "Deal desk agent",
++    action_title: "Summarise Q4 renewal risk",
++    task: { description: "Summarise renewal risk for Q4 contracts." },
++    answer: "Three Q4 renewals are at risk; owners have been noted.",
++    destination: "HubSpot",
++    requires_approval: false,
++    tool_call_count: 2,
++  },
++}
++
++async function open(page: Page, overrides: Overrides) {
++  const errors: string[] = []
++  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
++  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
++  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
++  await installOverrides(page, { ...persona.smbOwner, [READ]: { body: finishedJob }, ...overrides })
++  await page.goto("/e2e/shots/assignment-detail")
++  return errors
++}
++
++const pushButton = (page: Page) => page.getByRole("button", { name: "Push", exact: true })
++const notice = (page: Page) => page.getByRole("status").filter({ hasText: "may or may not have been delivered" })
++
++test.describe("Assignment: read and push", () => {
++  test("no answer to a push: said in place with focus, Push not offered again, nothing retried", async ({ page }, info) => {
++    const errors = await open(page, { [PUSH]: { status: 504, body: { detail: "Upstream timed out" } } })
++    await pushButton(page).click()
++    await expect.poll(() => calls(page, PUSH)).toBe(1)
++    await expect(notice(page)).toBeVisible()
++    await expect(notice(page)).toContainText("Check HubSpot before pushing again")
++    await expect(notice(page)).toBeFocused()
++    await expect(pushButton(page)).toBeDisabled()
++    await expect(page.getByText(/Pushed to HubSpot/)).toHaveCount(0)
++    await expect(page.getByText("Upstream timed out")).toHaveCount(0)
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-push-unconfirmed.png` })
++    await page.waitForTimeout(400)
++    expect(await calls(page, PUSH)).toBe(1)
++    const { scrollWidth, innerWidth } = await noHorizontalOverflow(page)
++    expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
++    expect(errors).toEqual([])
++  })
++
++  test("control: a refusal Core answered says nothing was pushed and Push stays available", async ({ page }) => {
++    const errors = await open(page, { [PUSH]: { status: 403, body: { detail: "Pushing needs an admin" } } })
++    await pushButton(page).click()
++    await expect(page.getByText("Nothing was pushed")).toBeVisible()
++    await expect(page.getByText("Pushing needs an admin")).toBeVisible()
++    await expect(notice(page)).toHaveCount(0)
++    await expect(pushButton(page)).toBeEnabled()
++    expect(await calls(page, PUSH)).toBe(1)
++    expect(errors).toEqual([])
++  })
++
++  test("a read Core refuses is shown as no access, not as a missing or demo assignment", async ({ page }, info) => {
++    const errors = await open(page, { [READ]: { status: 403, body: { detail: "Not a member of this workspace" } } })
++    const alert = page.getByRole("alert").filter({ hasText: "No access" })
++    await expect(alert).toBeVisible()
++    await expect(alert).toContainText("You don't have access to this assignment in this workspace")
++    await expect(alert.getByRole("link", { name: "Back to assignments" })).toBeVisible()
++    await expect(page.getByText("Assignment not found")).toHaveCount(0)
++    await expect(pushButton(page)).toHaveCount(0)
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-read-denied.png` })
++    expect(errors.filter((e) => !/403/.test(e))).toEqual([])
++  })
++})
