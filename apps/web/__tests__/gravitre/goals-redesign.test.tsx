@@ -8,6 +8,7 @@ import {
   findRelatedAssignment,
   goalMetrics,
   goalMeasure,
+  goalMetrics,
   goalSetupChecklist,
   goalStrengthChecks,
   relatedWorkSummary,
@@ -142,6 +143,15 @@ describe("goal insights", () => {
     expect(a.percent).toBeNull()
     expect(a.stateLabel).toBe("Progress not reported")
     expect(goalMeasure({ ...active, successMetrics: { start: 10, target: 30 } }, 20).percent).toBe(50)
+  })
+  it("reads an objective contract's absolute target, never its relative request", () => {
+    const objective = (target: unknown) =>
+      goalMetrics({ ...active, successMetrics: { contract: { metricKey: "won_revenue", target } } })
+    expect(objective({ value: 115000, requested: 15, relative: true, period: "month" }).target).toBe(115000)
+    // "+15%" with no verified baseline: value is null, so the target stays unset rather than 15.
+    expect(objective({ value: null, requested: 15, relative: true, period: "month" }).target).toBeNull()
+    expect(objective(42).target).toBe(42)
+    expect(objective({ value: 1 }).isObjective).toBe(true)
   })
   it("matches related assignments only on shared key terms", () => {
     expect(findRelatedAssignment(draft, [assignment({})])?.id).toBe("job-1")
