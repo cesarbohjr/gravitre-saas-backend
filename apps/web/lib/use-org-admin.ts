@@ -4,7 +4,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react"
 import useSWR, { mutate as mutateGlobal } from "swr"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useAuth } from "@/lib/auth-context"
-import { getQuickOrgId, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
+import { getSelectedOrgFromStorage, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
 import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
 import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
 
@@ -83,7 +83,8 @@ function subscribeToSelectedOrg(onChange: () => void): () => void {
     window.removeEventListener("storage", fromOtherTab)
   }
 }
-const readSelectedOrg = (): string | null => getQuickOrgId() || null
+// The same source the fetcher uses for x-org-id, so the role is judged for the org requests go to.
+const readSelectedOrg = (): string | null => getSelectedOrgFromStorage()?.id || null
 const noSelectedOrgOnServer = (): string | null => null
 
 /**

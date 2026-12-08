@@ -14,6 +14,7 @@ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" },
 vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
 vi.mock("@/lib/org-context", () => ({
   getQuickOrgId: () => mocks.orgId,
+  getSelectedOrgFromStorage: () => (mocks.orgId === null ? null : { id: mocks.orgId, name: "Selected" }),
   invalidateOrgCache: vi.fn(),
   ORG_STORAGE_KEY: "gravitre:selectedOrg",
 }))
