@@ -285,10 +285,10 @@ def compile_objective_approval_candidate(
     return {"definition": compiled, "approval_scope": approval_scope}
 
 
-def readback_bound_freshservice_write(
-    ctx: ToolContext, *, approved_definition: dict[str, Any], invoke_args: dict[str, Any],
+def _verify_bound_freshservice_state(
+    ctx: ToolContext, *, approved_definition: dict[str, Any], invoke_args: dict[str, Any], after_write: bool,
 ):
-    """Return scoped source evidence, never a receipt or an execution permit."""
+    """Check the current provider record under the live, sealed run authority."""
     from app.services.canvas_write_gate import require_approved_authority_run
     from app.services.outcome_verification import VerificationEvidence
     from app.services.workflow_approval_scope import require_unchanged_objective_write_scope
@@ -336,7 +336,8 @@ def readback_bound_freshservice_write(
                 or _provider_id(ticket.get("workspace_id")) != expected.workspace_id
                 or _provider_id(ticket.get("client_id")) != expected.client_id):
             return unverified("entity_id_mismatch", attempted=True)
-        if _provider_id(ticket.get("status")) != status:
+        expected_status = status if after_write else _provider_id(marker["observedStatus"])
+        if _provider_id(ticket.get("status")) != expected_status:
             return unverified("field_value_mismatch", attempted=True)
         if check_authority() != expected:
             return unverified("scope_changed", attempted=True)
@@ -344,5 +345,30 @@ def readback_bound_freshservice_write(
         # An uncertain or malformed readback must never fall back to the PUT response.
         return unverified("scoped_readback_unavailable", attempted=attempted)
     return VerificationEvidence(True, "entity_get+field_assert", action=action, read_action=read_action,
-                                resource_id=str(record), field="status", expected=str(status), observed=str(status),
-                                effect="updated", follow_up_attempted=True)
+                                resource_id=str(record), field="status", expected=str(expected_status),
+                                observed=str(expected_status), effect="updated" if after_write else None,
+                                follow_up_attempted=True)
+
+
+def readback_bound_freshservice_write(
+    ctx: ToolContext, *, approved_definition: dict[str, Any], invoke_args: dict[str, Any],
+):
+    """Return scoped source evidence, never a receipt or an execution permit."""
+    return _verify_bound_freshservice_state(
+        ctx, approved_definition=approved_definition, invoke_args=invoke_args, after_write=True,
+    )
+
+
+def require_bound_freshservice_dispatch_precondition(
+    ctx: ToolContext, *, approved_definition: dict[str, Any], invoke_args: dict[str, Any],
+) -> None:
+    from app.services.tool_types import ToolValidationError
+
+    evidence = _verify_bound_freshservice_state(
+        ctx, approved_definition=approved_definition, invoke_args=invoke_args, after_write=False,
+    )
+    if not evidence.verified:
+        raise ToolValidationError(
+            "The approved Objective or source state changed before dispatch",
+            code="objective_binding_precondition_failed",
+        )

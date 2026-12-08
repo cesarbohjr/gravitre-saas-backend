@@ -206,3 +206,37 @@ def test_bound_write_enters_shared_effect_audit_and_receipt_path():
                  ))
     assert not any(isinstance(child, ast.Return) for child in ast.walk(block)), (
         "bound provider response bypasses shared receipt, effect completion and audit")
+
+
+@pytest.mark.parametrize("status,permitted", [(2, True), (4, False), (5, False)])
+def test_dispatch_precondition_requires_the_original_observed_status(monkeypatch, status, permitted):
+    from types import SimpleNamespace
+    from app.services import objective_capability_binding as binding, canvas_write_gate
+    from app.services.tool_types import ToolValidationError
+
+    compiled = compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=DEFINITION)
+    run = {"definition_snapshot": compiled["definition"], "parameters": {"approval_scope": compiled["approval_scope"]},
+           "required_approvals": 1, "approval_status": "approved", "status": "running"}
+    checks = []
+    monkeypatch.setattr(canvas_write_gate, "require_approved_authority_run",
+                        lambda **_: checks.append("approval") or run)
+    monkeypatch.setattr(binding, "_scope_for_freshservice", lambda *_:
+                        binding._ConnectorScope("2026-12-07T00:00:00+00:00", 7, 9))
+    monkeypatch.setattr(binding, "_freshservice_tickets_get", lambda *_: SimpleNamespace(
+        success=True, connector_id=CONN, data={"ticket": {"id": 42, "workspace_id": 7, "client_id": 9, "status": status}},
+    ))
+    ctx = binding.ToolContext(settings=object(), client=object(), org_id=ORG, actor_id=ACTOR,
+                              run_id=OLD, environment_name="stage", connector_id=CONN)
+
+    def verify():
+        binding.require_bound_freshservice_dispatch_precondition(
+            ctx, approved_definition=compiled["definition"], invoke_args={"connector_id": CONN, "ticket_id": 42, "status": 4},
+        )
+
+    if permitted:
+        verify()
+        assert checks == ["approval", "approval"]
+    else:
+        with pytest.raises(ToolValidationError) as blocked:
+            verify()
+        assert blocked.value.code == "objective_binding_precondition_failed"

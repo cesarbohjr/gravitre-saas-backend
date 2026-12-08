@@ -5598,6 +5598,13 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     original_definition=reviewed_definition, fresh_run=fresh_run,
                     invoke_action=action, invoke_params={**params, **({"connector_id": cid} if cid else {})},
                 )
+                if isinstance(reviewed_definition, dict) and "_core_objective_binding" in reviewed_definition:
+                    from app.services.objective_capability_binding import require_bound_freshservice_dispatch_precondition
+
+                    require_bound_freshservice_dispatch_precondition(
+                        ctx, approved_definition=reviewed_definition,
+                        invoke_args={**params, **({"connector_id": cid} if cid else {})},
+                    )
                 dispatch = commit_run_write_dispatch(
                     ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
                     idempotency_key=write_idempotency_key,
