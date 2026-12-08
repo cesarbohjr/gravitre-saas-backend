@@ -170,7 +170,7 @@ def test_bound_receipt_withholds_success_without_readback_and_durable_ack(monkey
     from types import SimpleNamespace
     from app.services import objective_capability_binding, write_invoke_idempotency
     from app.services.outcome_verification import VerificationEvidence
-    from app.services.tool_service import _settle_bound_objective_write
+    from app.services.tool_service import _apply_bound_objective_readback, _finalize_dispatched_write
 
     captured = []
     proof = VerificationEvidence(verified, "entity_get+field_assert", resource_id="42")
@@ -178,13 +178,31 @@ def test_bound_receipt_withholds_success_without_readback_and_durable_ack(monkey
     monkeypatch.setattr(write_invoke_idempotency, "finalize_write_invoke", lambda *_a, **kw: (
         captured.append(kw) or SimpleNamespace(outcome="finalized" if ack else "error")
     ))
-    out = _settle_bound_objective_write(
-        SimpleNamespace(client=object(), org_id=ORG), ACTION, {"connector_id": CONN}, {},
-        SimpleNamespace(success=True, data={"raw": "private ticket body"}), key="claim", token="token",
+    ctx = SimpleNamespace(client=object(), org_id=ORG)
+    normalized = _apply_bound_objective_readback(
+        ctx, ACTION, {"connector_id": CONN}, {}, SimpleNamespace(success=True, data={"raw": "private ticket body"}),
     )
+    out = _finalize_dispatched_write(ctx, ACTION, normalized, key="claim", token="token", connector_id=CONN, audit_unconfirmed=False)
+    assert len(captured) == 1
     assert captured[0]["status"] == ("completed" if verified else "uncertain")
     assert captured[0]["idempotency_key"] == "claim" and captured[0]["claim_token"] == "token"
     assert "private ticket body" not in repr(captured)
     assert out.success is (verified and ack)
     if not out.success:
         assert out.error_code == "outcome_uncertain"
+
+
+def test_bound_write_enters_shared_effect_audit_and_receipt_path():
+    import ast
+    import inspect
+    from app.services.tool_service import invoke_tool
+
+    source = inspect.getsource(invoke_tool)
+    block = next(node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.If)
+                 and (
+                     ast.unparse(node.test) == "bound_objective"
+                     or ("_core_objective_binding" in ast.unparse(node.test)
+                         and any("_settle_bound_objective_write" in ast.unparse(statement) for statement in node.body))
+                 ))
+    assert not any(isinstance(child, ast.Return) for child in ast.walk(block)), (
+        "bound provider response bypasses shared receipt, effect completion and audit")

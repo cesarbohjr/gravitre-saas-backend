@@ -5063,29 +5063,45 @@ def registered_actions_fingerprint() -> tuple[object, frozenset[str], frozenset[
     )
 
 
-def _settle_bound_objective_write(ctx, action, args, definition, result, *, key, token):
-    """Settle the existing write receipt only after an independent scoped GET."""
+def _apply_bound_objective_readback(ctx, action, args, definition, result):
+    """Convert provider transport success into a minimal independently verified result."""
     from app.services.objective_capability_binding import readback_bound_freshservice_write
-    from app.services.write_invoke_idempotency import finalize_write_invoke
 
     evidence = None
     if result.success:
         evidence = readback_bound_freshservice_write(ctx, approved_definition=definition, invoke_args=args)
-    verified = bool(evidence and evidence.verified)
-    minimal = NormalizedResult(
-        success=True, action=action, connector_id=args.get("connector_id"),
-        data={"id": evidence.resource_id, "verification": evidence.as_dict()} if verified else {},
-    )
-    final = finalize_write_invoke(
-        ctx.client, org_id=ctx.org_id, idempotency_key=key, claim_token=token,
-        status="completed" if verified else "uncertain", **({"result": minimal} if verified else {}),
-    )
-    if not verified or final.outcome != "finalized":
+    if not evidence or not evidence.verified:
         return NormalizedResult(
             success=False, action=action, connector_id=args.get("connector_id"), error_code="outcome_uncertain",
-            error_message="The scoped write could not be verified and durably settled. Reconcile before any retry.",
         )
-    return minimal
+    return NormalizedResult(
+        success=True, action=action, connector_id=args.get("connector_id"),
+        data={"id": evidence.resource_id, "verification": evidence.as_dict()},
+    )
+
+
+def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id, audit_unconfirmed=True):
+    """One canonical finalizer for provider responses, including bound readbacks."""
+    from app.services.write_invoke_idempotency import finalize_write_invoke
+
+    status = "completed" if result.success else "uncertain"
+    final = finalize_write_invoke(
+        ctx.client, org_id=ctx.org_id, idempotency_key=key, claim_token=token,
+        status=status, **({"result": result} if result.success else {}),
+    )
+    if final.outcome != "finalized":
+        logger.error("write_provider_finalize_unconfirmed org_id=%s action=%s outcome=%s",
+                     ctx.org_id, action, final.outcome)
+        if result.success and audit_unconfirmed:
+            _write_tool_audit(ctx, action, result.connector_id or connector_id,
+                              "tool.invoke.outcome_uncertain", {"reason": "ledger_finalize_unconfirmed"})
+    if not result.success or final.outcome != "finalized":
+        return NormalizedResult(
+            success=False, action=action, connector_id=result.connector_id or connector_id,
+            error_code="outcome_uncertain",
+            error_message="The write could not be verified or durably settled. Reconcile before any retry.",
+        )
+    return result
 
 
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
@@ -5624,19 +5640,23 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                             code="batch_graph_scope_changed",
                         )
             result = executor(ctx, params)
-            if isinstance(reviewed_definition, dict) and "_core_objective_binding" in reviewed_definition:
-                return _settle_bound_objective_write(
-                    ctx, action, {**params, **({"connector_id": cid} if cid else {})},
-                    reviewed_definition, result, key=write_idempotency_key, token=write_claim_token,
+            bound_objective = isinstance(reviewed_definition, dict) and "_core_objective_binding" in reviewed_definition
+            if bound_objective:
+                result = _apply_bound_objective_readback(
+                    ctx, action, {**params, **({"connector_id": cid} if cid else {})}, reviewed_definition, result,
                 )
-            finish_write_effect(write_effect, "completed" if result.success else "failed")
+                result = _finalize_dispatched_write(
+                    ctx, action, result, key=write_idempotency_key, token=write_claim_token, connector_id=cid,
+                    audit_unconfirmed=False,
+                )
+            effect_status = "completed" if result.success else ("uncertain" if bound_objective else "failed")
+            finish_write_effect(write_effect, effect_status)
             result.latency_ms = result.latency_ms or int((time.perf_counter() - started) * 1000)
             _write_tool_audit(
-                ctx,
-                action,
-                result.connector_id,
-                "tool.invoke.completed",
-                {"latency_ms": result.latency_ms, "attempt": attempt + 1},
+                ctx, action, result.connector_id or cid,
+                "tool.invoke.outcome_uncertain" if bound_objective and not result.success else "tool.invoke.completed",
+                {"latency_ms": result.latency_ms, "attempt": attempt + 1,
+                 **({"error_code": "outcome_uncertain"} if bound_objective and not result.success else {})},
             )
             if federated_grant:
                 from app.services.federated_connector_service import audit_federated_tool_invoke
@@ -5646,7 +5666,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     grant=federated_grant,
                     action=action,
                     actor_id=ctx.actor_id,
-                    success=True,
+                    success=(result.success if bound_objective else True),
                 )
             if ctx.transparency_log_id:
                 try:
@@ -5658,7 +5678,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         log_id=ctx.transparency_log_id,
                         action=action,
                         connector_id=result.connector_id or cid,
-                        success=True,
+                        success=(result.success if bound_objective else True),
                         latency_ms=result.latency_ms,
                     )
                 except Exception:
@@ -5680,7 +5700,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 )
             except Exception:
                 pass
-            if ctx.run_id:
+            if ctx.run_id and (not bound_objective or result.success):
                 from app.services.compensation_service import record_compensatable_action, should_track_compensation
 
                 if should_track_compensation(ctx, action):
@@ -5695,67 +5715,12 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         connector_id=result.connector_id or cid,
                         snapshot=compensation_snapshot,
                     )
-            if not result.success and write_idempotency_key and idempotency_enabled:
-                # A provider returned a failure response after dispatch. It may
-                # still have committed the side effect; never release the claim
-                # as a safe-to-retry failure without independent confirmation.
-                from app.services.write_invoke_idempotency import finalize_write_invoke
-
-                uncertain_finalization = finalize_write_invoke(
-                    ctx.client,
-                    org_id=ctx.org_id,
-                    idempotency_key=write_idempotency_key,
-                    claim_token=write_claim_token,
-                    status="uncertain",
+            if not bound_objective and write_idempotency_key and idempotency_enabled:
+                result = _finalize_dispatched_write(
+                    ctx, action, result, key=write_idempotency_key, token=write_claim_token, connector_id=cid,
                 )
-                if uncertain_finalization.outcome != "finalized":
-                    logger.error(
-                        "write_provider_failure_finalize_unconfirmed org_id=%s action=%s outcome=%s",
-                        ctx.org_id, action, uncertain_finalization.outcome,
-                    )
-                return NormalizedResult(
-                    success=False,
-                    action=action,
-                    error_code="outcome_uncertain",
-                    error_message=(
-                        "The provider reported a failure after dispatch; the write "
-                        "may have been applied. Reconcile the provider record "
-                        "before any retry."
-                    ),
-                    connector_id=result.connector_id or cid,
-                )
-            if result.success and write_idempotency_key and idempotency_enabled:
-                from app.services.write_invoke_idempotency import finalize_write_invoke
-
-                finalized = finalize_write_invoke(
-                    ctx.client,
-                    org_id=ctx.org_id,
-                    idempotency_key=write_idempotency_key,
-                    claim_token=write_claim_token,
-                    status="completed",
-                    result=result,
-                )
-                if finalized.outcome != "finalized":
-                    # The provider may have committed, but we could not record
-                    # durable completion. Never report verified success or
-                    # encourage a retry; the pre-dispatch claim stays fenced.
-                    _write_tool_audit(
-                        ctx, action, result.connector_id or cid,
-                        "tool.invoke.outcome_uncertain",
-                        {"reason": "ledger_finalize_unconfirmed"},
-                    )
-                    return NormalizedResult(
-                        success=False,
-                        action=action,
-                        data={},
-                        error_code="outcome_uncertain",
-                        error_message=(
-                            "The provider accepted the write but the durable "
-                            "completion record was not confirmed; reconcile "
-                            "the provider record before any retry."
-                        ),
-                        connector_id=result.connector_id or cid,
-                    )
+            if not result.success and (bound_objective or (write_idempotency_key and idempotency_enabled)):
+                return result
             try:
                 from app.services.post_publish_marketing_metrics_service import (
                     maybe_record_post_publish_marketing_baseline,
