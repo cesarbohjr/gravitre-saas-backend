@@ -266,3 +266,58 @@ def test_registered_sla_rescue_materializes_both_read_and_write_inputs():
     changed["steps"][0]["config"]["param_sources"]["ticket_id"] = "$OTHER_TICKET"
     with pytest.raises(CapabilityBindingRequired, match="ticket read"):
         compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=changed)
+
+
+def test_post_settlement_compensation_failure_does_not_refinalize(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, Mock
+    from app.services import tool_service
+    from app.services.tool_types import NormalizedResult, ToolContext
+    from app.services.write_authority import write_authority
+    from app.services.write_invoke_idempotency import WriteClaimResult, WriteFinalizeResult
+
+    compiled = compile_objective_approval_candidate(scope=SCOPE, prepared_plan=PLAN, definition=DEFINITION)
+    run = {"definition_snapshot": compiled["definition"], "parameters": {"approval_scope": compiled["approval_scope"]},
+           "required_approvals": 1, "approval_status": "approved", "status": "running"}
+    provider = Mock(return_value=NormalizedResult(success=True, action=ACTION, connector_id=CONN))
+    finalize = Mock(return_value=WriteFinalizeResult(outcome="finalized"))
+    compensation = Mock(side_effect=RuntimeError("private provider detail"))
+    effect = Mock()
+    audit = Mock()
+    mocks = {
+        "app.services.conversation_write_guard.assert_org_write_allowed": Mock(),
+        "app.services.write_preflight.enforce_invoke_write_preflight": lambda c, a, p: p,
+        "app.services.tool_service._resolve_tool_executor": lambda *_: provider,
+        "app.services.hipaa_service.enforce_hipaa_for_tool_invoke": Mock(),
+        "app.services.agent_guardrail_limits.enforce_agent_guardrail_limits": Mock(),
+        "app.services.tool_service.assert_agent_tool_permission": Mock(),
+        "app.services.tool_service._write_tool_audit": audit,
+        "app.services.canvas_write_gate.require_approved_authority_run": lambda **_: run,
+        "app.services.write_invoke_idempotency.claim_approved_autonomous_write": lambda *_a, **_k:
+            WriteClaimResult(outcome="claimed", claim_token="claim", claim_generation=1),
+        "app.services.write_invoke_idempotency.bind_write_recovery_context": lambda *_a, **_k: True,
+        "app.services.write_invoke_idempotency.commit_run_write_dispatch": lambda *_a, **_k: SimpleNamespace(outcome="committed"),
+        "app.services.write_invoke_idempotency.finalize_write_invoke": finalize,
+        "app.services.objective_capability_binding.require_bound_freshservice_dispatch_precondition": Mock(),
+        "app.services.objective_capability_binding.readback_bound_freshservice_write": lambda *_a, **_k:
+            SimpleNamespace(verified=True, resource_id="42", as_dict=lambda: {"verified": True}),
+        "app.services.compensation_service.should_track_compensation": lambda *_: True,
+        "app.services.compensation_service.prepare_forward_snapshot": lambda *_: {},
+        "app.services.compensation_service.record_compensatable_action": compensation,
+        "app.services.voice_barge_in_write.finish_write_effect": effect,
+        "app.workers.workflow_queue.assert_current_workflow_claim_live": Mock(),
+    }
+    for name, replacement in mocks.items():
+        monkeypatch.setattr(name, replacement)
+    ctx = ToolContext(settings=SimpleNamespace(write_authority_mode="enforce"), client=MagicMock(), org_id=ORG,
+                      actor_id=ACTOR, run_id=OLD, environment_name="stage", connector_id=CONN)
+    with write_authority("run", OLD):
+        result = tool_service.invoke_tool(ctx, ACTION, {"ticket_id": 42, "status": 4, "connector_id": CONN})
+    assert result.success
+    provider.assert_called_once()
+    finalize.assert_called_once()
+    assert finalize.call_args.kwargs["status"] == "completed"
+    compensation.assert_called_once()
+    assert [call.args[1] for call in effect.call_args_list] == ["completed"]
+    assert any(call.args[3] == "tool.invoke.post_settlement_bookkeeping_failed" for call in audit.call_args_list)
+    assert "private provider detail" not in repr(audit.call_args_list)

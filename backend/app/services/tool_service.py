@@ -5366,6 +5366,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     _write_tool_audit(ctx, action, cid, "tool.invoke.requested")
 
     reviewed_definition = None
+    reviewed_objective_args = None
     if _is_write_invoke(action) and ctx.run_id and ctx.client:
         from app.services.canvas_write_gate import load_run_for_write_gate
         from app.services.workflow_approval_scope import block_invoke_by_approval_scope
@@ -5387,6 +5388,10 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     str(scope_block.get("reason") or scope_block.get("error_code") or "approval_scope_blocked"),
                     code=str(scope_block.get("error_code") or "APPROVAL_SCOPE_BLOCKED"),
                 )
+            if isinstance(definition, dict) and "_core_objective_binding" in definition:
+                # Transport idempotency metadata is injected later and is not
+                # an approved provider argument.
+                reviewed_objective_args = {**params, **({"connector_id": cid} if cid else {})}
 
     compensation_snapshot = None
     if ctx.run_id:
@@ -5402,6 +5407,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     write_claim_token: str | None = None
     write_claim_generation: int | None = None
     run_dispatch_committed = False
+    settled_bound_result = None
     run_dispatch_required = bool(
         getattr(ctx, "autonomous_write_guarded", False)
         or (declared_authority is not None and declared_authority.kind == "run")
@@ -5596,14 +5602,14 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 )
                 require_unchanged_objective_write_scope(
                     original_definition=reviewed_definition, fresh_run=fresh_run,
-                    invoke_action=action, invoke_params={**params, **({"connector_id": cid} if cid else {})},
+                    invoke_action=action, invoke_params=reviewed_objective_args if reviewed_objective_args is not None else params,
                 )
                 if isinstance(reviewed_definition, dict) and "_core_objective_binding" in reviewed_definition:
                     from app.services.objective_capability_binding import require_bound_freshservice_dispatch_precondition
 
                     require_bound_freshservice_dispatch_precondition(
                         ctx, approved_definition=reviewed_definition,
-                        invoke_args={**params, **({"connector_id": cid} if cid else {})},
+                        invoke_args=reviewed_objective_args or {},
                     )
                 dispatch = commit_run_write_dispatch(
                     ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
@@ -5650,12 +5656,13 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             bound_objective = isinstance(reviewed_definition, dict) and "_core_objective_binding" in reviewed_definition
             if bound_objective:
                 result = _apply_bound_objective_readback(
-                    ctx, action, {**params, **({"connector_id": cid} if cid else {})}, reviewed_definition, result,
+                    ctx, action, reviewed_objective_args or {}, reviewed_definition, result,
                 )
                 result = _finalize_dispatched_write(
                     ctx, action, result, key=write_idempotency_key, token=write_claim_token, connector_id=cid,
                     audit_unconfirmed=False,
                 )
+                settled_bound_result = result
             effect_status = "completed" if result.success else ("uncertain" if bound_objective else "failed")
             finish_write_effect(write_effect, effect_status)
             result.latency_ms = result.latency_ms or int((time.perf_counter() - started) * 1000)
@@ -5762,6 +5769,18 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 pass
             return result
         except Exception as exc:
+            if settled_bound_result is not None:
+                # An acknowledged or uncertain settlement result is immutable.
+                # Bookkeeping failure cannot restart provider or receipt handling.
+                logger.error("bound_write_post_settlement_bookkeeping_failed org_id=%s action=%s kind=%s",
+                             ctx.org_id, action, type(exc).__name__)
+                try:
+                    _write_tool_audit(ctx, action, settled_bound_result.connector_id or cid,
+                                      "tool.invoke.post_settlement_bookkeeping_failed",
+                                      {"error_type": type(exc).__name__})
+                except Exception:
+                    pass
+                return settled_bound_result
             tool_exc = _classify_error(exc)
             last_error = tool_exc
             if run_dispatch_committed:
