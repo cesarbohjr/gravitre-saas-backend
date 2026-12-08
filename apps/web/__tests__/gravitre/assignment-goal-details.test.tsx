@@ -23,7 +23,7 @@ vi.mock("@/components/gravitre/nodus-product", () => ({
   GravitreEmpty: ({ title, action }: { title: string; action: ReactNode }) => <div>{title}{action}</div>,
 }))
 vi.mock("@/lib/demo-assignments", () => ({ fetchAssignmentJob: vi.fn(), approveAssignment: state.approve, rejectAssignment: vi.fn(), pushAssignmentDeliverable: state.push, updateAssignmentDeliverable: vi.fn() }))
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
 vi.mock("@/lib/use-approval-workspace", () => ({
   useApprovalWorkspace: () => ({ identity: { userId: "u", workspace: '["org","production"]', key: "k" }, loading: false, signedIn: true }),
   useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org", environment: "production" } }),
@@ -62,12 +62,14 @@ it("does not mark approval locally while the persisted decision is pending", asy
   expect(container.textContent).not.toContain("Approved")
   expect([...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Approve"))?.disabled).toBe(true)
   await act(async () => { finish({ ...approvalJob, result: { ...approvalJob.result as object, approval_status: "approved" } }) })
-  expect(state.approve).toHaveBeenCalledExactlyOnceWith("assignment")
+  // Sent pinned to the workspace the decision was made in.
+  expect(state.approve).toHaveBeenCalledExactlyOnceWith("assignment", undefined, expect.objectContaining({ orgId: "org", environment: "production" }))
   expect(container.textContent).toContain("Approved")
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Done")
 })
 it("keeps approval unset when the decision API fails", async () => {
-  state.approve.mockRejectedValue(new Error("Permission denied")); state.data = approvalJob
+  // A refusal Core answered carries its status (a bare error would be "no answer").
+  state.approve.mockRejectedValue(Object.assign(new Error("Permission denied"), { name: "ApiRequestError", status: 403 })); state.data = approvalJob
   act(() => root.render(<AssignmentDetailPage params={params} />)); click(container, "Review and decide")
   const dialog = document.querySelector('[role="dialog"]')!
   await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Approve")!.click())

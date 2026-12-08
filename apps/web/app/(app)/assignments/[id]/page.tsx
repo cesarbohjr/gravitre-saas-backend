@@ -42,6 +42,8 @@ import { deliverableExport, parseDeliverable } from "@/lib/assignment-deliverabl
 import { DeliverableEditorDialog } from "@/components/assignments/deliverable-editor"
 import { formatAssignmentOutput } from "@/lib/plain-english"
 import type { AgentJob } from "@/hooks/use-async-job"
+import { assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
+import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
 import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
 import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
@@ -126,7 +128,10 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const goalLinks = job?.goalLinksEnabled === true
   // Same workspace-bound key and scoped read as the Goals page.
   const { identity } = useApprovalWorkspace()
-  const { scope } = useActiveWorkspaceScope(identity)
+  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
+  // A decision Core didn't answer may have gone through: never retried, never offered again here.
+  const unconfirmedDecisions = useUnconfirmedDecisions()
+  const decisionUnconfirmed = unconfirmedDecisions.has(id)
   const { data: goalList } = useSWR(
     (goalId || goalLinks) && identity && scope ? ([GOALS_REFRESH_KEY, identity.userId, identity.workspace] as const) : null,
     () => fetchGoalList(scope),
@@ -207,35 +212,34 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     setApprovalRequested(true)
   }
 
-  const handleAssignmentApprove = async () => {
-    if (isDecisionPending) return
+  // Errors are rethrown so the dialog shows Core's refusal, or the unconfirmed notice, in place.
+  // The dialog shows "Approved" or "Rejected" only when this resolves, so every path that sent
+  // nothing, or got no answer, throws.
+  const decide = async (send: () => Promise<AgentJob>) => {
+    if (isDecisionPending) throw new Error("Your decision is still being saved.")
+    if (unconfirmedDecisions.has(id)) throw new Error(UNCONFIRMED_DECISION_NOTICE)
+    if (!scope || !isCurrent()) throw new Error("Nothing was sent, because your workspace or environment changed.")
     setIsDecisionPending(true)
+    let updated: AgentJob
     try {
-      const updated = await approveAssignment(id)
-      await mutate(updated as AgentJob, { revalidate: false })
-      toast.success("Assignment approved")
+      // Only the request itself decides whether Core answered; what happens after is not a decision failure.
+      updated = await send()
     } catch (err) {
-      toast.error("Failed to approve assignment", { description: err instanceof Error ? err.message : "Please try again." })
+      const held = unconfirmedDecisions.hold(id, err)
+      if (!held && isCurrent()) {
+        toast.error("Gravitre refused this decision", { description: err instanceof Error && err.message ? err.message : undefined })
+      }
       throw err
     } finally {
       setIsDecisionPending(false)
     }
+    if (!isCurrent()) return
+    const receipt = assignmentDecisionReceipt(updated)
+    toast[receipt.tone](receipt.title, { description: receipt.description })
+    await mutate(updated, { revalidate: false })
   }
-
-  const handleAssignmentReject = async (reason: string) => {
-    if (isDecisionPending) return
-    setIsDecisionPending(true)
-    try {
-      const updated = await rejectAssignment(id, reason)
-      await mutate(updated as AgentJob, { revalidate: false })
-      toast.success("Assignment rejected")
-    } catch (err) {
-      toast.error("Failed to reject assignment", { description: err instanceof Error ? err.message : "Please try again." })
-      throw err
-    } finally {
-      setIsDecisionPending(false)
-    }
-  }
+  const handleAssignmentApprove = () => decide(() => approveAssignment(id, undefined, scope))
+  const handleAssignmentReject = (reason: string) => decide(() => rejectAssignment(id, reason, scope))
 
   // Errors are rethrown so the editor keeps the draft open and shows them inline.
   const handleSaveEdit = async (content: string) => {
@@ -479,11 +483,13 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
         illustration: "moment-request-waiting",
         eyebrow: "Waiting on you",
         title: handoff?.human_input_prompt ? formatAssignmentOutput(handoff.human_input_prompt) : "This output is waiting for your decision",
-        body: "Approving records your decision. Nothing is sent until you push the output to a destination.",
+        body: decisionUnconfirmed
+          ? UNCONFIRMED_DECISION_NOTICE
+          : "Approving records your decision. Nothing is sent until you push the output to a destination.",
         role: "status",
         actions: (
           <>
-            <button type="button" className="gv-btn primary" onClick={openReview} disabled={isDecisionPending}>
+            <button type="button" className="gv-btn primary" onClick={openReview} disabled={isDecisionPending || decisionUnconfirmed}>
               Review and decide
             </button>
             <Link href="/approvals" className="gv-btn ghost">
@@ -672,6 +678,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
         onApprove={handleAssignmentApprove}
         onReject={handleAssignmentReject}
         isSubmitting={isDecisionPending}
+        unconfirmed={decisionUnconfirmed}
       />
 
       <Crumbs current={laneCrumb} />

@@ -110,3 +110,27 @@ export function approvalDecisionReceipt(value: unknown): DecisionReceipt {
   }
   return { tone: "warning", title: "Decision not confirmed", description: "Check the current approval record.", keepSelected: true }
 }
+
+/**
+ * What approving an agent assignment did, from the job Core returned. Core's job status says
+ * whether the work continues; it never says the result is verified.
+ */
+export function assignmentDecisionReceipt(job: unknown): DecisionReceipt {
+  const raw = job && typeof job === "object" ? (job as Record<string, unknown>).status : undefined
+  const status = typeof raw === "string" ? raw.trim().toLowerCase() : ""
+  switch (status) {
+    case "queued":
+    case "running":
+      return { tone: "info", title: "Approval recorded", description: "The assignment is continuing. Check it for its result." }
+    case "completed":
+      return { tone: "info", title: "Assignment finished", description: "Check the assignment for its result." }
+    case "paused":
+      return { tone: "info", title: "Decision recorded", description: "The assignment is paused. Check it for what it needs next.", keepSelected: true }
+    case "cancelled":
+      return { tone: "warning", title: "Assignment cancelled", description: "Check the assignment for its final state." }
+    case "failed":
+      return { tone: "error", title: "Assignment failed", description: "Check the assignment for details.", keepSelected: true }
+    default:
+      return { tone: "warning", title: "Decision not confirmed", description: "Check the assignment's current state.", keepSelected: true }
+  }
+}

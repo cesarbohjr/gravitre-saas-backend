@@ -7,7 +7,8 @@ import {
   Headphones,
   Brain,
 } from "lucide-react"
-import { apiFetch } from "@/lib/fetcher"
+import { ApiError, apiFetch } from "@/lib/fetcher"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import type { AgentJob, JobStatus } from "@/hooks/use-async-job"
 
 export interface DemoAssignment {
@@ -103,8 +104,14 @@ async function parseApiError(response: Response): Promise<string> {
   return `Request failed (${response.status})`
 }
 
-export async function approveAssignment(id: string, notes?: string): Promise<AgentJob> {
+/**
+ * Decisions keep Core's HTTP status on failure (`ApiError`), so a refusal Core answered is told
+ * apart from no answer at all (a 5xx, a timeout, a lost connection), which may have gone through.
+ * Pass the workspace scope the decision was made in so it is never sent to another workspace.
+ */
+export async function approveAssignment(id: string, notes?: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
   const response = await apiFetch(`/api/assignments/${id}/approve`, {
+    workspaceScope,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ notes: notes ?? "" }),
@@ -112,15 +119,16 @@ export async function approveAssignment(id: string, notes?: string): Promise<Age
   if (response.ok) {
     return response.json() as Promise<AgentJob>
   }
-  throw new Error(await parseApiError(response))
+  throw new ApiError(await parseApiError(response), response.status)
 }
 
-export async function rejectAssignment(id: string, reason: string): Promise<AgentJob> {
+export async function rejectAssignment(id: string, reason: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
   const trimmed = reason.trim()
   if (!trimmed) {
     throw new Error("A rejection reason is required")
   }
   const response = await apiFetch(`/api/assignments/${id}/reject`, {
+    workspaceScope,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason: trimmed }),
@@ -128,7 +136,7 @@ export async function rejectAssignment(id: string, reason: string): Promise<Agen
   if (response.ok) {
     return response.json() as Promise<AgentJob>
   }
-  throw new Error(await parseApiError(response))
+  throw new ApiError(await parseApiError(response), response.status)
 }
 
 export async function updateAssignmentDeliverable(id: string, content: string): Promise<AgentJob> {
