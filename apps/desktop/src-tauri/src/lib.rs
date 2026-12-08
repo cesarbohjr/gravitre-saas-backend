@@ -1,3 +1,5 @@
+mod links;
+
 use std::sync::Mutex;
 
 use tauri::{
@@ -42,15 +44,10 @@ fn log(line: &str) {
 
 #[tauri::command]
 fn open_web_deep_link(app: AppHandle, path: String) -> Result<(), String> {
-    let base = std::env::var("GRAVITRE_APP_BASE").unwrap_or_else(|_| "https://gravitre.app".into());
-    let url = if path.starts_with("http://") || path.starts_with("https://") {
-        path
-    } else {
-        format!(
-            "{}/{}",
-            base.trim_end_matches('/'),
-            path.trim_start_matches('/')
-        )
+    let base = links::app_base(std::env::var("GRAVITRE_APP_BASE").ok().as_deref());
+    let Some(url) = links::resolve(&base, &path) else {
+        log("refused to open a link that isn't a Gravitre path or a plain https URL");
+        return Err("link refused".into());
     };
     tauri_plugin_shell::ShellExt::shell(&app)
         .open(url, None)

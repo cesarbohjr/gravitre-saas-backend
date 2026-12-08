@@ -1,4 +1,6 @@
+import { Suspense } from "react"
 import { PersistentAppShell } from "@/components/gravitre/app-shell"
+import { WorkspaceLinkNotice } from "@/components/gravitre/workspace-link-notice"
 
 /**
  * Signed-in product routes share one shell.
@@ -16,5 +18,13 @@ import { PersistentAppShell } from "@/components/gravitre/app-shell"
  * shell-free.
  */
 export default function SignedInAppLayout({ children }: { children: React.ReactNode }) {
-  return <PersistentAppShell>{children}</PersistentAppShell>
+  return (
+    <PersistentAppShell>
+      {/* Links from Gravitre for desktop name their workspace; this says when it isn't the active one. */}
+      <Suspense fallback={null}>
+        <WorkspaceLinkNotice />
+      </Suspense>
+      {children}
+    </PersistentAppShell>
+  )
 }
