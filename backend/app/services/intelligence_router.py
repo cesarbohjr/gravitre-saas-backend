@@ -676,9 +676,6 @@ class IntelligenceRouter:
                     "source_credibility": finding.get("source_credibility"),
                 }
             )
-        if enrichments.get("prediction"):
-            sources.append({"type": "prediction", "data": enrichments["prediction"]})
-
         rag_scores = [
             float(row.get("score") or 0.0)
             for row in sources
@@ -686,6 +683,11 @@ class IntelligenceRouter:
         ]
         rag_quality = sum(rag_scores) / len(rag_scores) if rag_scores else None
         source_reliability = await resolve_average_source_reliability(org_id, sources, self.settings)
+        # Keep advisory forecasts visible only when the predictive adapter
+        # admitted evidence, without treating forecasts as observed sources.
+        prediction = enrichments.get("prediction")
+        if isinstance(prediction, dict) and prediction.get("status") == "available":
+            sources.append({"type": "prediction", "data": prediction, "advisory_only": True})
         ml_pack = model_selection_ml_confidence(model_selection.get("primary_model"))
         ml_confidence = (
             ml_pack["confidence"] if model_selection.get("primary_model") == "ml_internal" else None
