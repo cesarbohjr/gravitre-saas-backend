@@ -144,8 +144,7 @@ def claim_conversation(
     # Fence the old local turn before any Redis round trip. Its provider I/O
     # may run on a worker thread even while this connection claim is blocked.
     replaced = previous if previous is not None and previous.token != token else None
-    if replaced is not None:
-        _fence_superseded_turn(replaced)
+    notify_replaced = replaced is not None and _fence_superseded_turn(replaced)
     redis = _redis(settings)
     if redis is not None:
         try:
@@ -163,14 +162,13 @@ def claim_conversation(
                     # spent longer in flight must not start recovery or leave
                     # an active local turn for the newer owner to overtake.
                     previous_token = shared_owner
-                    if not getattr(session, "superseded", False):
-                        _fence_superseded_turn(holder)
+                    if _fence_superseded_turn(holder):
                         _notify_superseded(holder)
                 elif previous_token is None:
                     previous_token = shared_owner
         except Exception as exc:  # noqa: BLE001
             logger.debug("voice_connection_claim_redis_failed error=%s", exc)
-    if replaced is not None:
+    if notify_replaced and replaced is not None:
         _notify_superseded(replaced)
     logger.info(
         "voice_connection_claimed conversation_id=%s superseded=%s", cid, bool(previous_token)
@@ -178,16 +176,25 @@ def claim_conversation(
     return previous_token
 
 
-def _fence_superseded_turn(holder: _Holder) -> None:
+def _fence_superseded_turn(holder: _Holder) -> bool:
     session = holder.session
-    if session is not None:
-        try:
+    if session is None:
+        return False
+    try:
+        with _lock:
+            if getattr(session, "superseded", False):
+                return False
             session.superseded = True
-            cancel = getattr(session, "cancel_turn_work", None)
-            if callable(cancel):
-                cancel("connection_superseded")
-        except Exception:
-            logger.debug("voice_connection_supersede_fence_failed", exc_info=True)
+    except Exception:
+        logger.debug("voice_connection_supersede_marker_failed", exc_info=True)
+        return False
+    try:
+        cancel = getattr(session, "cancel_turn_work", None)
+        if callable(cancel):
+            cancel("connection_superseded")
+    except Exception:
+        logger.debug("voice_connection_supersede_fence_failed", exc_info=True)
+    return True
 
 
 def _notify_superseded(holder: _Holder) -> None:
@@ -233,7 +240,13 @@ def is_current_connection(
                     return True
                 # Claims only ever replace a lower sequence, so another token
                 # there with a higher one is a newer connection.
-                return seq <= holder.seq
+                if seq <= holder.seq:
+                    return True
+                # Once loss is witnessed, retire the old work locally. A
+                # subsequent shared-store outage cannot revive its turn.
+                if _fence_superseded_turn(holder):
+                    _notify_superseded(holder)
+                return False
         except Exception:
             logger.debug("voice_connection_owner_read_failed", exc_info=True)
     return True

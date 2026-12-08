@@ -182,3 +182,41 @@ def test_redis_accepted_connection_not_fenced_by_an_older_owner(monkeypatch):
     assert recovery.claim_conversation("org-1", "voice-1", session) == "old-worker"
     assert not session.superseded
     assert not work.cancelled
+
+
+def test_later_shared_ownership_loss_cancels_bound_work_and_survives_outage(monkeypatch):
+    class SharedOwner:
+        winner = None
+
+        def incr(self, _key):
+            return 17
+
+        def eval(self, *_args):
+            return None
+
+        def get(self, _key):
+            return self.winner
+
+    shared = SharedOwner()
+    monkeypatch.setattr(recovery, "_redis", lambda _: shared)
+    notices = []
+    session = VoicePipelineSession()
+    turn = TurnCancellation()
+    session.bind_turn_work(turn)
+    recovery.claim_conversation("org-1", "voice-1", session, on_superseded=lambda: notices.append("lost"))
+    assert recovery.is_current_connection("org-1", "voice-1", session.connection_token)
+    assert not turn.cancelled
+
+    shared.winner = b"other-worker@18"
+    assert not recovery.is_current_connection("org-1", "voice-1", session.connection_token)
+    assert turn.cancelled
+    assert session.superseded
+    assert notices == ["lost"]
+
+    monkeypatch.setattr(recovery, "_redis", lambda _: None)
+    assert not recovery.is_current_connection("org-1", "voice-1", session.connection_token)
+    assert notices == ["lost"]
+    with bound_turn_cancellation(turn), pytest.raises(ToolValidationError) as blocked:
+        effect.begin_write_effect(SimpleNamespace(org_id="org-1", conversation_id="voice-1", settings=None),
+                                  "gmail.send")
+    assert blocked.value.code == WRITE_COMMIT_INTERRUPTED
