@@ -43,7 +43,7 @@ function startedLine(c: Conversation | undefined): string {
 }
 
 export function Ask() {
-  const { api, nav, go, agents, agentId: chosenAgentId, toast, web, refresh, approvals } = useStore()
+  const { api, nav, go, agents, agentId: chosenAgentId, toast, web, refresh, approvals, scopeCheck } = useStore()
   const agent = useAgentName()
   const agentId = identityOf(agents, agent, chosenAgentId || null)
   const [convs, setConvs] = useState<Conversation[]>([])
@@ -143,9 +143,13 @@ export function Ask() {
       const patch = (p: Partial<Msg>) => setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, ...p } : m)))
       const ctl = new AbortController()
       abort.current = ctl
+      // Requests go out with the session current when sent: after a switch, a message whose
+      // conversation was still being started stays unsent rather than being asked in the next workspace.
+      const inScope = scopeCheck()
       try {
         if (!id) {
           const conv = await api.createConversation(t)
+          if (!inScope()) return
           id = conv.id
           setConvId(conv.id)
           setConvs((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)])
@@ -172,7 +176,7 @@ export function Ask() {
         setBusy(false)
       }
     },
-    [api, attachments, busy, convId, loadConvs, msgs, chosenAgentId, refresh],
+    [api, attachments, busy, convId, loadConvs, msgs, chosenAgentId, refresh, scopeCheck],
   )
 
   // Asked from Home, the command bar or Quick Ask: start a new conversation with it.
