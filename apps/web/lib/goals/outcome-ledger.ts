@@ -7,8 +7,10 @@
  * - `attributedToObjective` + `attributionStatus`: Core's per-metric totals of attested results.
  *
  * Rules kept here: a finished run is never a result; a value appears only as Core's total; a
- * metric Core didn't report is unknown, not zero; a partial or truncated record says so. There is
- * no per-Play fallback: Play result history is org-wide and is not a goal boundary.
+ * metric Core didn't report is unknown, not zero; a partial or truncated record says so. Core's
+ * measurements are signed, so an incomplete total is not a bound in either direction. A verified
+ * failure is not a zero and not "no change": it carries no measurement. There is no per-Play
+ * fallback: Play result history is org-wide and is not a goal boundary.
  */
 import type {
   ObjectiveAttributionStatus,
@@ -22,8 +24,10 @@ export type RunKind =
   | "approval" // a decision is waiting on a person
   | "declined" // a person rejected a decision
   | "awaiting" // done, waiting for the source system to confirm
-  | "verified" // has receipt-attested results
-  | "run_finished" // finished with no attested result: not a result
+  | "verified" // at least one receipt-attested success
+  | "verified_failure" // receipt-attested, and every attested outcome failed: no measurement
+  | "evidence_unavailable" // finished, but Core couldn't read a durable proof record
+  | "run_finished" // finished, proof read, no attested outcome: not a result
   | "failed"
   | "in_progress"
   | "cancelled"
@@ -37,7 +41,7 @@ export type LedgerRun = {
   approvalsTruncated: boolean
   /** Receipt-attested results, newest first. Empty when Core has none for this run. */
   effects: ObjectiveVerifiedEffect[]
-  /** Core had no durable proof to read for this run (unknown, not a failure). */
+  /** Core couldn't read a durable proof record for this run (unknown, not a failure). */
   proofUnknown: boolean
   href: string
 }
@@ -46,8 +50,10 @@ export const RUN_LABEL: Record<RunKind, string> = {
   approval: "Waiting on your approval",
   declined: "Declined",
   awaiting: "Awaiting confirmation",
-  verified: "Verified",
-  run_finished: "Run finished · not a result",
+  verified: "Verified success",
+  verified_failure: "Verified · unsuccessful",
+  evidence_unavailable: "Evidence unavailable",
+  run_finished: "Run finished · no verified outcome",
   failed: "Failed · not retried",
   in_progress: "Running",
   cancelled: "Cancelled",
@@ -60,12 +66,13 @@ const CANCELLED = new Set(["cancelled", "canceled", "revoked"])
 function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
   const status = String(run.status ?? "").toLowerCase()
   if (run.approvals.some((a) => a.status === "pending")) return "approval"
-  if (effects.length) return "verified"
+  if (effects.some((e) => e.result === "success")) return "verified"
+  if (effects.length) return "verified_failure"
   if (status === "verifying") return "awaiting"
   if (FAILED.has(status)) return "failed"
   if (CANCELLED.has(status)) return "cancelled"
   if (run.approvals.some((a) => a.status === "rejected")) return "declined"
-  if (DONE.has(status)) return "run_finished"
+  if (DONE.has(status)) return run.verifiedOutcomes === null ? "evidence_unavailable" : "run_finished"
   return "in_progress"
 }
 
@@ -107,7 +114,7 @@ const WAITING: RunKind[] = ["approval", "awaiting", "in_progress"]
 const PROBLEMS: RunKind[] = ["failed", "declined"]
 
 export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
-  if (filter === "verified") return runs.filter((r) => r.kind === "verified")
+  if (filter === "verified") return runs.filter((r) => r.kind === "verified" || r.kind === "verified_failure")
   if (filter === "waiting") return runs.filter((r) => WAITING.includes(r.kind))
   if (filter === "problems") return runs.filter((r) => PROBLEMS.includes(r.kind))
   return runs
@@ -122,29 +129,40 @@ export function countBy(runs: LedgerRun[]): Record<LedgerFilter, number> {
   }
 }
 
-/** A verified result is "moved" or "didn't move": the effect has no value of its own. */
+/**
+ * One attested outcome. It carries no value of its own: a failure is "unsuccessful", never "no
+ * change" or zero, because Core supplies no measurement for it.
+ */
 export function effectLabel(effect: ObjectiveVerifiedEffect): string {
-  return effect.result === "success" ? "Verified result" : "Verified · no change"
+  return effect.result === "success" ? "Verified success" : "Verified · unsuccessful"
 }
 
 export type AttributedValue =
   /** Core reported a total for this metric and every linked result was matched. */
   | { state: "measured"; value: number }
-  /** Core reported a total, but some results weren't matched or older runs aren't listed: a floor. */
+  /**
+   * Core reported a total, but it is incomplete: some proof or measurements are missing, or older
+   * runs aren't listed. Measurements are signed, so the rest can raise or lower it: not a bound.
+   */
   | { state: "partial"; value: number }
   /** No total for this metric: unknown. Never shown as zero. */
   | { state: "unknown" }
 
 /** Core's verified total for one metric, with how far it can be trusted. */
 export function attributedValue(
-  progress: Pick<ObjectiveProgress, "attributedToObjective" | "attributionStatus">,
+  progress: Pick<ObjectiveProgress, "attributedToObjective" | "attributionStatus"> & Partial<Pick<ObjectiveProgress, "linkedRecords">>,
   metricKey: string,
 ): AttributedValue {
   const status: ObjectiveAttributionStatus = progress.attributionStatus ?? "unavailable"
   const raw = progress.attributedToObjective?.[metricKey]
   if (status === "unavailable" || typeof raw !== "number" || !Number.isFinite(raw)) return { state: "unknown" }
-  return status === "available" ? { state: "measured", value: raw } : { state: "partial", value: raw }
+  // Core marks truncated records partial itself; a complete total over a truncated list can't exist.
+  const complete = status === "available" && progress.linkedRecords?.truncated !== true
+  return complete ? { state: "measured", value: raw } : { state: "partial", value: raw }
 }
+
+/** The incomplete marker shown next to a partial total, e.g. "3 · Incomplete". */
+export const INCOMPLETE_LABEL = "Incomplete"
 
 /** Plain notes on what the ledger can't show. Empty when the record is complete. */
 export function ledgerNotes(progress: Pick<ObjectiveProgress, "linkedRecords" | "attributionStatus">, runs: LedgerRun[]): string[] {
@@ -156,8 +174,8 @@ export function ledgerNotes(progress: Pick<ObjectiveProgress, "linkedRecords" | 
   }
   if (records.truncated) notes.push("Showing the newest 50 runs. Older runs aren't listed here and may hold more results.")
   if (runs.some((r) => r.approvalsTruncated)) notes.push("Some runs have more decisions than are listed. Open the run to see them all.")
-  if (progress.attributionStatus === "partial")
-    notes.push("Some results couldn't be matched to a confirmed measurement yet, so the confirmed total is a minimum.")
+  if (progress.attributionStatus === "partial" || (records.truncated && progress.attributionStatus === "available"))
+    notes.push("The confirmed total is incomplete: some results aren't measured or listed yet. Measurements can be positive or negative, so the rest may raise or lower it.")
   return notes
 }
 

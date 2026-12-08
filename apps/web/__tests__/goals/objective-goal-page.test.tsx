@@ -126,11 +126,48 @@ describe("verified attribution", () => {
     expect(stat("Confirmed")).toBe("Unknown")
   })
 
-  it("shows a partial total as a minimum", async () => {
+  it("shows a positive incomplete total as incomplete, never as a bound", async () => {
     mocks.progress.mockResolvedValue(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 3 } }))
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(stat("Confirmed")).toBe("At least 3")
-    expect(text()).toContain("the confirmed total is a minimum")
+    expect(stat("Confirmed")).toBe("3 · Incomplete")
+    expect(text()).toContain("The confirmed total is incomplete")
+    expect(text()).toContain("may raise or lower it")
+    expect(text()).not.toMatch(/at least|minimum/i)
+  })
+
+  it("shows a negative incomplete total as incomplete", async () => {
+    mocks.progress.mockResolvedValue(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: -2 } }))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(stat("Confirmed")).toBe("-2 · Incomplete")
+    expect(text()).not.toMatch(/at least/i)
+  })
+
+  it("follows Core's signed total across zero between reads", async () => {
+    mocks.progress.mockResolvedValueOnce(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 2 } }))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(stat("Confirmed")).toBe("2 · Incomplete")
+    // A later read after a negative adjustment: the page shows Core's new total, never keeps 2 as a floor.
+    mocks.progress.mockResolvedValueOnce(progress({ attributionStatus: "available", attributedToObjective: { invoices_collected: -1 } }))
+    mocks.replan.mockResolvedValue({ objectiveId: "goal-1", changed: false })
+    const recheck = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Re-check plan") as HTMLButtonElement
+    await act(async () => {
+      recheck.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(mocks.progress).toHaveBeenCalledTimes(2)
+    expect(stat("Confirmed")).toBe("-1")
+  })
+
+  it("marks a total incomplete when Core truncated the linked records", async () => {
+    mocks.progress.mockResolvedValue(
+      progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 7 }, linkedRecords: { status: "available", runs: [], truncated: true } }),
+    )
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(stat("Confirmed")).toBe("7 · Incomplete")
+    expect(text()).toContain("Showing the newest 50 runs")
   })
 
   it("shows a missing metric as unknown", async () => {
@@ -165,6 +202,33 @@ describe("ledger from linked records", () => {
     expect(text()).toContain("Showing the newest 50 runs")
     // The single next step points at the pending decision.
     expect(host.querySelector(".gl-next a")?.getAttribute("href")).toBe("/approvals?id=ap-1")
+  })
+
+  it("labels a failed outcome without a delta as unsuccessful, and a run without proof as unknown", async () => {
+    mocks.progress.mockResolvedValue(
+      progress({
+        attributedToObjective: {},
+        linkedRecords: {
+          status: "available",
+          truncated: false,
+          runs: [
+            run({ runId: "r-fail", verifiedOutcomes: [{ outcomeId: "o9", receiptId: "rc9", verifiedAt: "2026-12-02T10:00:00Z", result: "failure" }] }),
+            run({ runId: "r-noproof", verifiedOutcomes: null }),
+            run({ runId: "r-done", verifiedOutcomes: [] }),
+          ],
+        },
+      }),
+    )
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    const entries = Array.from(host.querySelectorAll(".gl-entry"))
+    expect(entries.map((e) => e.getAttribute("data-kind"))).toEqual(["verified_failure", "evidence_unavailable", "run_finished"])
+    expect(entries[0].textContent).toContain("Verified as unsuccessful")
+    expect(entries[0].textContent).toContain("carries no measurement")
+    expect(entries[1].textContent).toContain("evidence unavailable")
+    expect(entries[2].textContent).toContain("no verified outcome")
+    expect(text()).not.toMatch(/no change/i)
+    // No measurement from Core: unknown, not zero.
+    expect(stat("Confirmed")).toBe("Unknown")
   })
 
   it("says the runs can't be read instead of showing an empty ledger", async () => {

@@ -18,6 +18,7 @@ import {
   countBy,
   currentShare,
   filterLedger,
+  INCOMPLETE_LABEL,
   LEDGER_FILTERS,
   ledgerNotes,
   nextAction,
@@ -67,10 +68,14 @@ function remainingHint(data: ObjectiveProgress): string {
   return "Remaining is the gap between the verified value and the target."
 }
 
+/**
+ * Core's verified total. An incomplete total is shown as such, never as a bound: measurements are
+ * signed, so missing ones could raise or lower it. A measured 0 is 0; no total is "Unknown".
+ */
 function confirmedText(value: AttributedValue, unit?: string | null, currency?: string | null): string {
   if (value.state === "unknown") return "Unknown"
   const text = formatBusinessValue(value.value, unit, currency)
-  return value.state === "partial" ? `At least ${text}` : text
+  return value.state === "partial" ? `${text} · ${INCOMPLETE_LABEL}` : text
 }
 
 const BADGE: Record<RunKind, string> = {
@@ -78,7 +83,9 @@ const BADGE: Record<RunKind, string> = {
   declined: "Declined",
   awaiting: "Awaiting confirmation",
   verified: "Verified",
-  run_finished: "Not a result",
+  verified_failure: "Unsuccessful",
+  evidence_unavailable: "Evidence unavailable",
+  run_finished: "No verified outcome",
   failed: "Failed",
   in_progress: "Running",
   cancelled: "Cancelled",
@@ -87,16 +94,19 @@ const BADGE: Record<RunKind, string> = {
 function runTitle(run: LedgerRun): string {
   switch (run.kind) {
     case "verified": {
-      const moved = run.effects.filter((e) => e.result === "success").length
-      if (moved === 0) return "Checked in the source system: no change"
-      return moved === 1 ? "1 verified result" : `${moved} verified results`
+      const ok = run.effects.filter((e) => e.result === "success").length
+      return ok === 1 ? "1 verified success" : `${ok} verified successes`
     }
+    case "verified_failure":
+      return "Verified as unsuccessful"
+    case "evidence_unavailable":
+      return "Run finished · evidence unavailable"
     case "approval":
       return run.pendingApprovalIds.length > 1 ? `${run.pendingApprovalIds.length} decisions are waiting on you` : "A decision is waiting on you"
     case "awaiting":
       return "Done, waiting for the source system to confirm"
     case "run_finished":
-      return "Run finished with no confirmed result"
+      return "Run finished with no verified outcome"
     case "failed":
       return "Run failed"
     case "cancelled":
@@ -110,9 +120,15 @@ function runTitle(run: LedgerRun): string {
 
 function runDetail(run: LedgerRun): string {
   if (run.kind === "verified") {
-    const noChange = run.effects.filter((e) => e.result === "failure").length
-    return noChange > 0 ? `${noChange} checked with no change. Only confirmed results count.` : "Confirmed in the source system."
+    const failed = run.effects.filter((e) => e.result === "failure").length
+    return failed > 0
+      ? `Confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement.`
+      : "Confirmed in the source system."
   }
+  if (run.kind === "verified_failure")
+    return "The source system confirmed the action didn't succeed. It carries no measurement and isn't counted."
+  if (run.kind === "evidence_unavailable")
+    return "Gravitre couldn't read proof for this run. That isn't a result or a failure; it's unknown."
   if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
   if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
   if (run.proofUnknown) return "No proof could be read for this run yet."
@@ -442,7 +458,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                                 <span className="gl-step-n">
                                   {value.value}
                                   {fromGoal.state !== "unknown" ? (
-                                    <span className="block">{confirmedText(fromGoal, row.unit, row.currency)} confirmed from this goal</span>
+                                    <span className="block">Confirmed from this goal: {confirmedText(fromGoal, row.unit, row.currency)}</span>
                                   ) : null}
                                 </span>
                               </li>

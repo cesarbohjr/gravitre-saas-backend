@@ -5,10 +5,12 @@ import {
   buildLedger,
   countBy,
   currentShare,
+  effectLabel,
   directionOf,
   filterLedger,
   ledgerNotes,
   nextAction,
+  RUN_LABEL,
 } from "@/lib/goals/outcome-ledger"
 
 const run = (id: string, over: Partial<ObjectiveLinkedRun> = {}): ObjectiveLinkedRun => ({
@@ -25,15 +27,27 @@ const effect = (id: string, result: "success" | "failure", at = "2026-12-06T09:0
 const records = (runs: ObjectiveLinkedRun[], truncated = false) => ({ status: "available" as const, runs, truncated })
 
 describe("ledger rows come only from Core's linked runs", () => {
-  it("a finished run with no attested result is not a result", () => {
-    const [row] = buildLedger(records([run("a")]))
-    expect(row.kind).toBe("run_finished")
-    expect(row.proofUnknown).toBe(true)
+  it("a completed run without verified attribution is not a result", () => {
+    // Proof read, no attested outcome.
+    const [done] = buildLedger(records([run("a", { verifiedOutcomes: [] })]))
+    expect([done.kind, done.proofUnknown, RUN_LABEL[done.kind]]).toEqual(["run_finished", false, "Run finished · no verified outcome"])
+    // No proof record Core could read: unavailable evidence, not a failure and not a result.
+    const [unread] = buildLedger(records([run("b")]))
+    expect([unread.kind, unread.proofUnknown, RUN_LABEL[unread.kind]]).toEqual(["evidence_unavailable", true, "Evidence unavailable"])
   })
-  it("a run with attested results is verified, newest result first", () => {
+  it("a run with an attested success is verified, newest result first", () => {
     const [row] = buildLedger(records([run("a", { verifiedOutcomes: [effect("o1", "failure", "2026-12-01T00:00:00Z"), effect("o2", "success")] })]))
     expect(row.kind).toBe("verified")
     expect(row.effects.map((e) => e.outcomeId)).toEqual(["o2", "o1"])
+  })
+  it("a failed outcome without a metric delta is a verified failure, never 'no change' or zero", () => {
+    const [row] = buildLedger(records([run("a", { verifiedOutcomes: [effect("o1", "failure")] })]))
+    expect(row.kind).toBe("verified_failure")
+    expect(RUN_LABEL[row.kind]).toBe("Verified · unsuccessful")
+    expect(effectLabel(row.effects[0])).toBe("Verified · unsuccessful")
+    expect(Object.values(RUN_LABEL).join(" ")).not.toMatch(/no change/i)
+    // Core sends no measurement for it, so the total stays unknown rather than 0.
+    expect(attributedValue({ attributedToObjective: {}, attributionStatus: "available" }, "meetings")).toEqual({ state: "unknown" })
   })
   it("a pending decision outranks everything else on the run", () => {
     const [row] = buildLedger(records([run("a", { status: "running", approvals: [{ approvalId: "ap1", status: "pending" }] })]))
@@ -57,8 +71,15 @@ describe("ledger rows come only from Core's linked runs", () => {
     expect(buildLedger(undefined)).toEqual([])
   })
   it("filters and counts", () => {
-    const rows = buildLedger(records([run("a", { verifiedOutcomes: [effect("o", "success")] }), run("b", { status: "failed" }), run("c", { status: "verifying" })]))
-    expect(countBy(rows)).toEqual({ all: 3, verified: 1, waiting: 1, problems: 1 })
+    const rows = buildLedger(
+      records([
+        run("a", { verifiedOutcomes: [effect("o", "success")] }),
+        run("b", { status: "failed" }),
+        run("c", { status: "verifying" }),
+        run("d", { verifiedOutcomes: [effect("o2", "failure")] }),
+      ]),
+    )
+    expect(countBy(rows)).toEqual({ all: 4, verified: 2, waiting: 1, problems: 1 })
     expect(filterLedger(rows, "problems").map((r) => r.runId)).toEqual(["b"])
   })
 })
@@ -69,8 +90,18 @@ describe("values are Core's totals, never a client sum", () => {
     expect(attributedValue({ ...base, attributionStatus: "available" }, "meetings")).toEqual({ state: "measured", value: 4 })
     expect(attributedValue({ ...base, attributionStatus: "available" }, "revenue")).toEqual({ state: "measured", value: 0 })
   })
-  it("partial: a floor, not a complete total", () => {
+  it("partial: an incomplete signed total, positive or negative", () => {
     expect(attributedValue({ ...base, attributionStatus: "partial" }, "meetings")).toEqual({ state: "partial", value: 4 })
+    expect(attributedValue({ attributedToObjective: { meetings: -2 }, attributionStatus: "partial" }, "meetings")).toEqual({ state: "partial", value: -2 })
+  })
+  it("signed adjustments can carry a total across zero; each read is Core's, never a running bound", () => {
+    expect(attributedValue({ attributedToObjective: { m: 2 }, attributionStatus: "partial" }, "m")).toEqual({ state: "partial", value: 2 })
+    expect(attributedValue({ attributedToObjective: { m: -1 }, attributionStatus: "partial" }, "m")).toEqual({ state: "partial", value: -1 })
+    expect(attributedValue({ attributedToObjective: { m: -1 }, attributionStatus: "available" }, "m")).toEqual({ state: "measured", value: -1 })
+  })
+  it("truncated linked records make a total incomplete", () => {
+    expect(attributedValue({ ...base, attributionStatus: "available", linkedRecords: records([], true) }, "meetings")).toEqual({ state: "partial", value: 4 })
+    expect(attributedValue({ ...base, attributionStatus: "available", linkedRecords: records([], false) }, "meetings")).toEqual({ state: "measured", value: 4 })
   })
   it("a missing metric, an unavailable status or an older Core is unknown, not zero", () => {
     expect(attributedValue({ ...base, attributionStatus: "available" }, "pipeline")).toEqual({ state: "unknown" })
@@ -85,7 +116,9 @@ describe("the ledger says what it can't show", () => {
     const notes = ledgerNotes({ linkedRecords: linked, attributionStatus: "partial" }, buildLedger(linked))
     expect(notes.join(" ")).toMatch(/newest 50 runs/)
     expect(notes.join(" ")).toMatch(/more decisions than are listed/)
-    expect(notes.join(" ")).toMatch(/minimum/)
+    expect(notes.join(" ")).toMatch(/confirmed total is incomplete/)
+    expect(notes.join(" ")).toMatch(/raise or lower/)
+    expect(notes.join(" ")).not.toMatch(/minimum|at least/i)
   })
   it("unavailable records never read as 'nothing happened'", () => {
     expect(ledgerNotes({ linkedRecords: undefined }, [])[0]).toMatch(/Nothing here means nothing happened/)

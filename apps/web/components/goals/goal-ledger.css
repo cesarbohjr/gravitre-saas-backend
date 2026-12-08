@@ -82,7 +82,7 @@
 
 .gv-ws .gl-badge { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; background: var(--gv-subtle); color: var(--gv-text-2); border: 1px solid transparent; }
 .gv-ws .gl-badge[data-kind="verified"] { background: var(--gv-mint); color: var(--gv-brand-text); }
-.gv-ws .gl-badge[data-kind="no_change"] { background: var(--gv-card); border-color: var(--gv-border-strong); color: var(--gv-text-2); }
+.gv-ws .gl-badge[data-kind="verified_failure"], .gv-ws .gl-badge[data-kind="evidence_unavailable"], .gv-ws .gl-badge[data-kind="run_finished"] { background: var(--gv-card); border-color: var(--gv-border-strong); color: var(--gv-text-2); }
 .gv-ws .gl-badge[data-kind="awaiting"], .gv-ws .gl-badge[data-kind="in_progress"] { background: var(--gv-amber-bg); color: var(--gv-amber-text); }
 .gv-ws .gl-badge[data-kind="approval"] { background: var(--gv-dark); color: var(--gv-on-dark); }
 .dark .gv-ws .gl-badge[data-kind="approval"] { background: var(--gv-text); color: var(--gv-canvas); }
