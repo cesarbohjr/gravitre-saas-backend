@@ -165,9 +165,13 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
       rec.start()
       setReason(null)
       setState("listening")
-    } catch {
+    } catch (err) {
       releaseMic()
-      toast("Gravitre can't use the microphone. Allow it in your system settings.", "error")
+      // Said in place (the status line) with the fix that matches the cause. A missing chosen
+      // microphone is never swapped for another one: Voice records only from the one picked.
+      const message = microphoneProblem(err, Boolean(prefs.micId))
+      setReason(message)
+      toast(message, "error")
       setState("idle")
     }
   }, [answer, muted, prefs.micId, toast])
@@ -213,4 +217,15 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
   }, [toggle])
 
   return { state, reason, muted, turns, start, stop, toggle, toggleMute, end }
+}
+
+/** What went wrong opening the microphone, in words that point to the right fix. */
+export function microphoneProblem(err: unknown, chosen: boolean): string {
+  const name = err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : ""
+  if (chosen && (name === "OverconstrainedError" || name === "NotFoundError" || name === "ConstraintNotSatisfiedError")) {
+    return "The microphone chosen in Settings isn't connected. Choose another one there, or plug it back in."
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") return "No microphone found. Connect one, then tap the orb again."
+  if (name === "NotReadableError" || name === "TrackStartError") return "Another app is using the microphone. Close it, then tap the orb again."
+  return "Gravitre can't use the microphone. Allow it in your system settings."
 }
