@@ -1,42 +1,45 @@
 import type { UIMessage } from "ai"
+import { getSelectedEnvironmentFromStorage } from "@/lib/environment-context"
+import { getSelectedOrgFromStorage } from "@/lib/org-context"
 
-/** Active thread id for the unified Gravitre AI workspace (/ai). */
+/**
+ * Prefix of the active thread id for the unified Gravitre AI workspace (/ai). The full key names
+ * the workspace (org and environment), so one workspace's thread never opens in another.
+ */
 export const AI_CONVERSATION_ID_KEY = "gravitre_ai_conversation_id"
 
-/** Legacy keys from older Workspace Chat (/assistant) — read for migration only. */
-const LEGACY_CONVERSATION_ID_KEYS = ["gravitre_last_conversation_id"] as const
+/**
+ * Unscoped keys from before threads were bound to a workspace, including older Workspace Chat
+ * (/assistant). Their workspace is unknown, so they are dropped rather than migrated.
+ */
+const UNSCOPED_CONVERSATION_ID_KEYS = [AI_CONVERSATION_ID_KEY, "gravitre_last_conversation_id"] as const
 
-const messagesCacheKey = (conversationId: string) => `gravitre_ai_messages_${conversationId}`
-const inlineTurnsCacheKey = (conversationId: string) => `gravitre_ai_inline_${conversationId}`
+/** The selected org and environment, as part of a storage key. */
+function workspaceTag(): string {
+  const orgId = getSelectedOrgFromStorage()?.id
+  return orgId ? `${orgId}:${getSelectedEnvironmentFromStorage()}` : "none"
+}
 
+const conversationIdKey = () => `${AI_CONVERSATION_ID_KEY}:${workspaceTag()}`
+const messagesCacheKey = (conversationId: string) => `gravitre_ai_messages_${workspaceTag()}_${conversationId}`
+const inlineTurnsCacheKey = (conversationId: string) => `gravitre_ai_inline_${workspaceTag()}_${conversationId}`
+
+function dropUnscopedConversationIds(): void {
+  for (const key of UNSCOPED_CONVERSATION_ID_KEYS) localStorage.removeItem(key)
+}
+
+/** The active thread for the selected workspace only. */
 export function readStoredConversationId(): string | null {
   if (typeof window === "undefined") return null
-  const current = localStorage.getItem(AI_CONVERSATION_ID_KEY)
-  if (current) return current
-  for (const legacyKey of LEGACY_CONVERSATION_ID_KEYS) {
-    const legacy = localStorage.getItem(legacyKey)
-    if (legacy) {
-      localStorage.setItem(AI_CONVERSATION_ID_KEY, legacy)
-      localStorage.removeItem(legacyKey)
-      return legacy
-    }
-  }
-  return null
+  dropUnscopedConversationIds()
+  return localStorage.getItem(conversationIdKey())
 }
 
 export function writeStoredConversationId(conversationId: string | null): void {
   if (typeof window === "undefined") return
-  if (conversationId) {
-    localStorage.setItem(AI_CONVERSATION_ID_KEY, conversationId)
-    for (const legacyKey of LEGACY_CONVERSATION_ID_KEYS) {
-      localStorage.removeItem(legacyKey)
-    }
-    return
-  }
-  localStorage.removeItem(AI_CONVERSATION_ID_KEY)
-  for (const legacyKey of LEGACY_CONVERSATION_ID_KEYS) {
-    localStorage.removeItem(legacyKey)
-  }
+  dropUnscopedConversationIds()
+  if (conversationId) localStorage.setItem(conversationIdKey(), conversationId)
+  else localStorage.removeItem(conversationIdKey())
 }
 
 export function readCachedConversationMessages(conversationId: string): UIMessage[] | null {
@@ -71,6 +74,9 @@ export function clearCachedConversationMessages(conversationId: string): void {
  * preferences. Anything listed here must not survive a logout.
  */
 const PRIVATE_KEY_PREFIXES = [
+  // Every workspace's active thread id, and the unscoped ids from before.
+  AI_CONVERSATION_ID_KEY,
+  "gravitre_last_conversation_id",
   "gravitre_ai_messages_",
   "gravitre_ai_inline_",
   // Carries a prompt the user typed on one surface to be replayed on another.
