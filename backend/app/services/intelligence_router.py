@@ -49,7 +49,8 @@ ENRICHMENT_TIMEOUT_SECONDS = 1.5
 # Preserve the reason a capability could not contribute without furnishing
 # its unavailable, unconsented or superseded evidence to the reasoning model.
 _STATUS_ONLY_EVIDENCE = frozenset({
-    "deferred", "disabled", "disabled_or_unavailable", "expired", "insufficient_data",
+    "correlational_insufficient_data", "deferred", "disabled", "disabled_or_unavailable",
+    "expired", "insufficient_data", "insufficient_entity_match", "not_available",
     "insufficient_samples", "missing_entity", "not_requested", "not_supported",
     "unsupported", "not_verified", "pending_consent", "revoked", "stale", "unavailable",
 })
@@ -79,10 +80,18 @@ def _catalog_advisory_result(result: Any) -> dict[str, Any]:
     return {"status": status, "used_fallback": True, "advisory_only": True}
 
 
+def _evidence_status(capability: str, status: Any) -> str:
+    """Unknown adapter statuses cannot grant access to advisory payloads."""
+    if isinstance(status, str) and (status in _STATUS_ONLY_EVIDENCE or status in {"available", "ok"}
+            or (capability == "causal" and status == "correlational_fallback")):
+        return status
+    return "unavailable"
+
+
 def _grouped_service_advisory(capability: str, slot: dict[str, Any]) -> Any:
     data = slot.get("data")
-    status = slot.get("status")
-    if not isinstance(status, str) or status not in _STATUS_ONLY_EVIDENCE:
+    status = _evidence_status(capability, slot.get("status"))
+    if status not in _STATUS_ONLY_EVIDENCE:
         return data
     # A successful sibling model cannot promote the service's excluded data.
     summary: dict[str, Any] = {"status": status}
@@ -103,8 +112,8 @@ def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role
         value = capabilities.get(key)
         if not isinstance(value, dict):
             continue
-        status_value = value.get("status")
-        if isinstance(status_value, str) and status_value in _STATUS_ONLY_EVIDENCE:
+        status_value = _evidence_status(key, value.get("status"))
+        if status_value in _STATUS_ONLY_EVIDENCE:
             status_only: dict[str, Any] = {
                 "status": status_value, "source": str(value.get("source") or "unknown")[:120],
                 "advisory_only": True,

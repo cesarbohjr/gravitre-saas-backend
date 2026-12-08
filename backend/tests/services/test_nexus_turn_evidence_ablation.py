@@ -33,7 +33,8 @@ async def test_only_eligible_predictive_evidence_changes_matched_fixture_decisio
     service = router()
     request = "Which operations queue should we review first?"
     # The same valid synthetic forecast, individually withheld for different reasons.
-    arms = ("not_requested", "available", "revoked", "pending_consent", "stale", "unavailable")
+    arms = ("not_requested", "available", "revoked", "pending_consent", "stale", "unavailable",
+            "not_available", "unrecognized_fixture_status")
     captured = []
     outcomes = []
 
@@ -72,7 +73,8 @@ async def test_only_eligible_predictive_evidence_changes_matched_fixture_decisio
     assert all(body == captured[0][0] for body, _ in captured)
     for (body, forecast), result, expected_status in zip(captured, outcomes, arms):
         assert body["model"] == outcomes[0].model == result.model
-        assert forecast["status"] == expected_status
+        assert forecast["status"] == ("unavailable" if expected_status.startswith("unrecognized")
+                                      else expected_status)
         assert not result.requires_write_approval and result.tool_name is None
         if expected_status == "available":
             assert forecast["data"]["queue_risk"] == 0.93
