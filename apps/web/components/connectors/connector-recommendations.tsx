@@ -3,6 +3,7 @@
 import useSWR from "swr"
 import { motion } from "framer-motion"
 import { Plug, Loader2 } from "lucide-react"
+import { toast } from "@/components/agents/overlays/toast"
 import { Button } from "@/components/ui/button"
 import {
   NucleoArrowRight,
@@ -17,6 +18,11 @@ import type { IntegrationSuggestion } from "@/types/api"
 interface ConnectorRecommendationsProps {
   /** Called when a recommendation is acted on so the parent can open the add-connector modal pre-filtered. */
   onConnect?: (connectorType: string | null) => void
+  /**
+   * Server-confirmed org admin. Core only lets admins dismiss recommendations,
+   * so the dismiss control is hidden for everyone else.
+   */
+  canDismiss?: boolean
 }
 
 const CONFIDENCE_TONE = (c: number) => {
@@ -25,7 +31,7 @@ const CONFIDENCE_TONE = (c: number) => {
   return "text-muted-foreground bg-muted/40 border-border"
 }
 
-export function ConnectorRecommendations({ onConnect }: ConnectorRecommendationsProps) {
+export function ConnectorRecommendations({ onConnect, canDismiss = false }: ConnectorRecommendationsProps) {
   const { data, error, isLoading, mutate } = useSWR(
     "integration-suggestions:connect",
     () => enterpriseApi.getIntegrationSuggestions({ status: "open" }),
@@ -50,6 +56,8 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
     try {
       await enterpriseApi.dismissIntegrationSuggestion(id)
     } catch {
+      // Not dismissed: show it again and say so rather than letting it silently return.
+      toast.error("Could not dismiss the recommendation")
       mutate()
     }
   }
@@ -88,7 +96,7 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
             suggestion={s}
             index={i}
             onConnect={() => onConnect?.(s.connectorType ?? null)}
-            onDismiss={() => dismiss(s.id)}
+            onDismiss={canDismiss ? () => dismiss(s.id) : undefined}
           />
         ))}
       </div>
@@ -105,7 +113,7 @@ function RecommendationCard({
   suggestion: IntegrationSuggestion
   index: number
   onConnect: () => void
-  onDismiss: () => void
+  onDismiss?: () => void
 }) {
   const confidencePct = Math.round(suggestion.confidence * 100)
 
@@ -116,14 +124,16 @@ function RecommendationCard({
       transition={{ duration: 0.25, delay: index * 0.05 }}
       className="group relative flex flex-col rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40"
     >
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label={`Dismiss ${suggestion.title}`}
-        className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
-      >
-        <NucleoClose size={14} />
-      </button>
+      {onDismiss ? (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label={`Dismiss ${suggestion.title}`}
+          className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
+        >
+          <NucleoClose size={14} />
+        </button>
+      ) : null}
 
       <div className="mb-2 flex items-center gap-2">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary ring-1 ring-border">

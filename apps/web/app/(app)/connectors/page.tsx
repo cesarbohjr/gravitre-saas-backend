@@ -3076,7 +3076,7 @@ function ConnectorsPageContent() {
             ) : null}
             {connectors.length > 0 ? (
               <div data-testid="connectors-discovery">
-                <ConnectorRecommendations onConnect={(type) => openAddModal(type)} />
+                <ConnectorRecommendations canDismiss={isAdmin} onConnect={(type) => openAddModal(type)} />
                 <AvailableConnectorsStrip
                   entries={availableToConnect}
                   onBrowseAll={() => openAddModal()}
