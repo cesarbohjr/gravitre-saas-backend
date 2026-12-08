@@ -8,12 +8,19 @@ const mocks = vi.hoisted(() => ({
   getIntegrationSuggestions: vi.fn(),
   dismissIntegrationSuggestion: vi.fn(),
   toastError: vi.fn(),
+  revalidateOrgRole: vi.fn(async () => undefined),
 }))
 
 vi.mock("framer-motion", () => ({
   motion: { div: ({ children, className }: { children: React.ReactNode; className?: string }) => <div className={className}>{children}</div> },
 }))
+vi.mock("@/lib/use-org-admin", () => ({ revalidateOrgRole: mocks.revalidateOrgRole }))
 vi.mock("@/lib/api", () => ({
+  ApiRequestError: class ApiRequestError extends Error {
+    constructor(message: string, public status: number, public payload: unknown) {
+      super(message)
+    }
+  },
   enterpriseApi: {
     getIntegrationSuggestions: mocks.getIntegrationSuggestions,
     dismissIntegrationSuggestion: mocks.dismissIntegrationSuggestion,
@@ -24,6 +31,7 @@ vi.mock("@/components/agents/overlays/toast", () => ({
 }))
 
 import { ConnectorRecommendations } from "@/components/connectors/connector-recommendations"
+import { ApiRequestError } from "@/lib/api"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -94,12 +102,26 @@ describe("ConnectorRecommendations dismiss (admin only in Core)", () => {
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
-  it("says so and restores the card when Core refuses the dismiss", async () => {
-    mocks.dismissIntegrationSuggestion.mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }))
+  it("says so and restores the card when the dismiss fails", async () => {
+    mocks.dismissIntegrationSuggestion.mockRejectedValue(new ApiRequestError("Server error", 500, {}))
     const el = await mount(true)
     await act(async () => dismissButton()!.click())
     await flush()
     expect(mocks.toastError).toHaveBeenCalledWith("Could not dismiss the recommendation")
+    expect(el.textContent).toContain("Connect Slack")
+    expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledTimes(1)
+    expect(mocks.revalidateOrgRole).not.toHaveBeenCalled()
+  })
+
+  it("names a lost admin role when Core refuses with 403, re-reads the role and does not retry", async () => {
+    mocks.dismissIntegrationSuggestion.mockRejectedValue(new ApiRequestError("Admin role required", 403, {}))
+    const el = await mount(true)
+    await act(async () => dismissButton()!.click())
+    await flush()
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Only workspace admins can dismiss recommendations. Your access may have changed.",
+    )
+    expect(mocks.revalidateOrgRole).toHaveBeenCalledTimes(1)
     expect(el.textContent).toContain("Connect Slack")
     expect(mocks.dismissIntegrationSuggestion).toHaveBeenCalledTimes(1)
   })

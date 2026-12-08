@@ -10,7 +10,8 @@ import {
   NucleoClose,
   NucleoIntelligence,
 } from "@/components/icons/nucleo/semantic"
-import { enterpriseApi } from "@/lib/api"
+import { ApiRequestError, enterpriseApi } from "@/lib/api"
+import { revalidateOrgRole } from "@/lib/use-org-admin"
 import { ESTIMATED_CONFIDENCE_SHORT } from "@/lib/outcome-labels"
 import { cn } from "@/lib/utils"
 import type { IntegrationSuggestion } from "@/types/api"
@@ -19,8 +20,8 @@ interface ConnectorRecommendationsProps {
   /** Called when a recommendation is acted on so the parent can open the add-connector modal pre-filtered. */
   onConnect?: (connectorType: string | null) => void
   /**
-   * Server-confirmed org admin. Core only lets admins dismiss recommendations,
-   * so the dismiss control is hidden for everyone else.
+   * Server-confirmed admin in the selected workspace (`useOrgAdmin().isWorkspaceAdmin`).
+   * Core only lets admins dismiss recommendations, so the control is hidden for everyone else.
    */
   canDismiss?: boolean
 }
@@ -55,9 +56,14 @@ export function ConnectorRecommendations({ onConnect, canDismiss = false }: Conn
     )
     try {
       await enterpriseApi.dismissIntegrationSuggestion(id)
-    } catch {
+    } catch (error) {
       // Not dismissed: show it again and say so rather than letting it silently return.
-      toast.error("Could not dismiss the recommendation")
+      if (error instanceof ApiRequestError && error.status === 403) {
+        toast.error("Only workspace admins can dismiss recommendations. Your access may have changed.")
+        void revalidateOrgRole()
+      } else {
+        toast.error("Could not dismiss the recommendation")
+      }
       mutate()
     }
   }

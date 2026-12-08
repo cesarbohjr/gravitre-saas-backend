@@ -1,15 +1,30 @@
 "use client"
 
 import { useEffect, useMemo } from "react"
-import useSWR from "swr"
+import useSWR, { mutate as mutateGlobal } from "swr"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import { useAuth } from "@/lib/auth-context"
 import { getQuickOrgId } from "@/lib/org-context"
 import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"
 
 type AuthMeResponse = {
+  /** The org Core resolved this answer for (the selected org, from the request's org context). */
+  org_id?: string | null
+  /** Membership role in `org_id`. */
   role?: string
+  platformAdmin?: boolean
   organizations?: Array<{ id?: string; role?: string }>
+}
+
+const LITE_MEMBERSHIP_KEY = "/api/settings/lite-membership"
+const AUTH_ME_KEY = "/api/auth/me"
+
+/**
+ * Ask Core again for the role in the selected workspace, e.g. after Core refused an
+ * admin-only write with 403. Controls follow the fresh answer; nothing is retried.
+ */
+export function revalidateOrgRole(): Promise<unknown> {
+  return Promise.all([mutateGlobal(LITE_MEMBERSHIP_KEY), mutateGlobal(AUTH_ME_KEY)])
 }
 
 type LiteMembershipResponse = {
@@ -28,6 +43,12 @@ export interface OrgAdminState {
    * the role regardless.
    */
   isAdmin: boolean
+  /**
+   * Server-confirmed owner/admin of the selected org, or platform admin: the rule Core's
+   * `require_admin` applies. Unlike `isAdmin`, a department manager does not qualify.
+   * Gate controls whose routes use `require_admin` on this; Core still enforces it.
+   */
+  isWorkspaceAdmin: boolean
   /**
    * Best current answer, for deciding what to *show* (e.g. admin nav entries
    * and admin sections): the server's answer once it arrives, otherwise the
@@ -56,22 +77,25 @@ export function useOrgAdmin(): OrgAdminState {
   const orgId = typeof window === "undefined" ? null : getQuickOrgId()
 
   const { data: membership, error: membershipError, isLoading: membershipLoading } = useSWR<LiteMembershipResponse>(
-    user ? "/api/settings/lite-membership" : null,
+    user ? LITE_MEMBERSHIP_KEY : null,
     apiFetcher,
     { revalidateOnFocus: false },
   )
   const { data: meData, error: meError, isLoading: meLoading } = useSWR<AuthMeResponse>(
-    user ? "/api/auth/me" : null,
+    user ? AUTH_ME_KEY : null,
     apiFetcher,
     { revalidateOnFocus: false },
   )
 
   const cached = useMemo(() => readCachedOrgAdmin(userId, orgId), [userId, orgId])
 
-  const freshPositive =
-    membership?.is_admin === true ||
-    isAdminRole(meData?.role) ||
-    (meData?.organizations ?? []).some((org) => isAdminRole(org.role))
+  // Only the selected org's role counts: being admin of another org grants nothing here.
+  const meIsForSelectedOrg = Boolean(meData) && (!meData?.org_id || !orgId || meData.org_id === orgId)
+  const selectedOrgRole = meIsForSelectedOrg
+    ? meData?.role ?? meData?.organizations?.find((org) => org.id === orgId)?.role
+    : undefined
+  const isWorkspaceAdmin = meIsForSelectedOrg && (meData?.platformAdmin === true || isAdminRole(selectedOrgRole))
+  const freshPositive = membership?.is_admin === true || isAdminRole(selectedOrgRole)
   const membershipSettled = membership !== undefined || membershipError !== undefined
   const meSettled = meData !== undefined || meError !== undefined
   const settled = Boolean(user) && !membershipLoading && !meLoading && membershipSettled && meSettled
@@ -89,6 +113,7 @@ export function useOrgAdmin(): OrgAdminState {
 
   return {
     isAdmin: freshPositive,
+    isWorkspaceAdmin,
     showAdmin: confirmed ? freshPositive : cached === true,
     confirmed,
     loading: authLoading || membershipLoading || meLoading,
