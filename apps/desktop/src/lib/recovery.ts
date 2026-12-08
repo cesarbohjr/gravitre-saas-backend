@@ -91,3 +91,62 @@ export function reconciledText(r: Reconciled): string[] {
     ...r.waiting.map((w) => `${w.title} still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.`),
   ]
 }
+
+/**
+ * Decisions on agent assignments (approve or reject a run waiting for a person) that this
+ * computer could not confirm. Same rules as approvals: kept per workspace, settled only by Core's
+ * own assignment list, never retried. Core's list doesn't say who decided, so a settled entry is
+ * reported as Core's current status, not as "your decision".
+ */
+export const jobScopeKey = (orgId: string, environment: string) => `${scopeKey(orgId, environment)}:jobs`
+
+export type JobRow = { id: string; title: string; status: string }
+
+const STATUS_WORDS: Record<string, string> = {
+  running: "running",
+  queued: "queued",
+  paused: "paused",
+  done: "done",
+  failed: "failed",
+}
+
+export function reconcileJobs(key: string, rows: JobRow[], now = Date.now()): string[] {
+  const lines: string[] = []
+  const keep: Unconfirmed[] = []
+  for (const entry of listUnconfirmed(key, now)) {
+    const row = rows.find((r) => r.id === entry.id)
+    if (row && row.status !== "waiting") {
+      lines.push(`${entry.title} is no longer waiting for a decision: Core shows it as ${STATUS_WORDS[row.status] ?? row.status}.`)
+      continue
+    }
+    if (row && !entry.toldWaiting) {
+      lines.push(`${entry.title} still shows as waiting. Gravitre couldn't confirm your earlier decision, so check it before deciding again.`)
+      keep.push({ ...entry, toldWaiting: true })
+      continue
+    }
+    keep.push(entry)
+  }
+  write(key, keep)
+  return lines
+}
+
+export function isUnconfirmed(key: string, id: string, now = Date.now()): boolean {
+  return listUnconfirmed(key, now).some((e) => e.id === id)
+}
+
+/**
+ * Forget every unconfirmed decision on this computer. Used at sign-out: the next person to sign
+ * in must not be told about "your earlier decision" made under someone else's account.
+ */
+export function clearAllUnconfirmed() {
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key && key.startsWith(PREFIX)) keys.push(key)
+    }
+    for (const key of keys) localStorage.removeItem(key)
+  } catch {
+    /* storage unavailable: nothing was kept */
+  }
+}

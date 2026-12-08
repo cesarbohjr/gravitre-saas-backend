@@ -4,7 +4,7 @@ import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, typ
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
 import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
-import { markUnconfirmed, reconcile, reconciledText, scopeKey } from "./lib/recovery"
+import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
 import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
 
@@ -69,6 +69,10 @@ type Store = {
   web: (path?: string) => void
   /** Keep an approval or rejection Core didn't confirm, so the next load can say what Core recorded. */
   decisionUnconfirmed: (a: Approval) => void
+  /** Same, for a decision on an assignment waiting for a person. */
+  jobDecisionUnconfirmed: (a: { id: string; title: string }) => void
+  /** True while a decision on this assignment is unconfirmed and Core hasn't settled it. */
+  jobUnconfirmed: (id: string) => boolean
   switchWorkspace: (orgId: string) => void
   signOut: () => void
 }
@@ -282,6 +286,8 @@ export function StoreProvider({
       const rows = (await api.jobs()).map(toAssignment)
       if (!activeScope()) return
       setAssignments({ data: rows, at: Date.now(), error: null })
+      // Assignment decisions this computer couldn't confirm are settled only by Core's list.
+      for (const line of reconcileJobs(jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), rows)) toast(line)
       const seen = seenJobs.current
       if (seen) {
         const p = prefsRef.current
@@ -304,7 +310,7 @@ export function StoreProvider({
     } catch (err) {
       if (activeScope() && !handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
     }
-  }, [api, handleError, notify, scopeCheck])
+  }, [api, handleError, notify, scopeCheck, toast])
 
   const loadActivity = useCallback(async () => {
     const activeScope = scopeCheck()
@@ -394,6 +400,12 @@ export function StoreProvider({
 
   const recoveryKeyNow = useCallback(() => scopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
   const decisionUnconfirmed = useCallback((a: Approval) => markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title }), [recoveryKeyNow])
+  const jobKeyNow = useCallback(() => jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
+  const jobDecisionUnconfirmed = useCallback(
+    (a: { id: string; title: string }) => markUnconfirmed(jobKeyNow(), { id: a.id, title: a.title }),
+    [jobKeyNow],
+  )
+  const jobUnconfirmed = useCallback((id: string) => isUnconfirmed(jobKeyNow(), id), [jobKeyNow])
 
   useEffect(() => {
     const on = () => {
@@ -495,6 +507,12 @@ export function StoreProvider({
     signedOut.current = true
     scopeGeneration.current++
     approvalWindow.cancelAll()
+    // Nothing from this account stays on the computer for the next person who signs in:
+    // the tray stops showing this workspace's counts, and unconfirmed decisions are forgotten.
+    clearAllUnconfirmed()
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke("set_tray_status", { approvals: 0, running: null, progress: null, visible: prefsRef.current.tray }))
+      .catch(() => {})
     clearSession()
     onSession(null)
   }, [approvalWindow, onSession])
@@ -529,6 +547,8 @@ export function StoreProvider({
     synced: { at: approvals.at, offline },
     web,
     decisionUnconfirmed,
+    jobDecisionUnconfirmed,
+    jobUnconfirmed,
     switchWorkspace,
     signOut,
   }

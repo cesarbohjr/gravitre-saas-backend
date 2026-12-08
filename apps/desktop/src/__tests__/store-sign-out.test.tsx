@@ -5,6 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { DesktopSession } from "../lib/session"
 import { StoreProvider, useStore } from "../store"
 import { APPROVAL_UNDO_MS } from "../lib/approval-window"
+import { jobScopeKey, listUnconfirmed, markUnconfirmed, scopeKey } from "../lib/recovery"
+
+const invoked: Array<{ cmd: string; args: unknown }> = []
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (cmd: string, args: unknown) => {
+    invoked.push({ cmd, args })
+    return null
+  }),
+}))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -86,5 +95,25 @@ describe("desktop sign-out", () => {
     expect(latest!.notices).toEqual([])
     // Nothing tried again after sign-out.
     expect(approveCalls).toBe(0)
+  })
+
+  it("leaves nothing from this account for the next person: tray counts and unconfirmed decisions are cleared", async () => {
+    markUnconfirmed(scopeKey("org_a", "production"), { id: "apr_9", title: "Refund order" })
+    markUnconfirmed(jobScopeKey("org_b", "staging"), { id: "job_9", title: "Close the ticket" })
+    localStorage.setItem("gravitre.desktop.prefs", JSON.stringify({ tray: true }))
+    root = createRoot(document.createElement("div"))
+    await act(async () =>
+      root.render(<StoreProvider session={session} onSession={(next) => sessions.push(next)}><Probe /></StoreProvider>))
+    await vi.waitFor(() => expect(latest!.approvals.data.map((a) => a.id)).toEqual(["apr_1"]))
+    await vi.waitFor(() =>
+      expect(invoked.some((c) => c.cmd === "set_tray_status" && (c.args as { approvals: number }).approvals === 1)).toBe(true))
+    invoked.length = 0
+
+    await act(async () => latest!.signOut())
+    await vi.waitFor(() => expect(invoked.some((c) => c.cmd === "set_tray_status")).toBe(true))
+    expect(invoked.filter((c) => c.cmd === "set_tray_status").at(-1)!.args).toMatchObject({ approvals: 0, running: null, progress: null })
+    expect(listUnconfirmed(scopeKey("org_a", "production"))).toEqual([])
+    expect(listUnconfirmed(jobScopeKey("org_b", "staging"))).toEqual([])
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("gravitre.desktop.unconfirmed:"))).toEqual([])
   })
 })

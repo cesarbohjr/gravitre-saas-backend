@@ -4,7 +4,7 @@ import { useStore } from "../store"
 import { AgentAvatar, Empty, ErrorLine, Icon, Logo, StatusPill, StepDot } from "../ui"
 import { clock, dayLabel, progressLine, type Assignment, type Status } from "../lib/model"
 import { identityOf } from "../lib/identity"
-import { errorText } from "../lib/receipt"
+import { approvalFailure, approvalOutcomeUnknown, errorText } from "../lib/receipt"
 
 type Filter = "all" | "running" | "waiting" | "done" | "failed"
 
@@ -33,7 +33,7 @@ function when(iso: string): string {
 }
 
 export function Assignments() {
-  const { assignments, nav, api, toast, refresh, web, agents, canApprove } = useStore()
+  const { assignments, nav, api, toast, refresh, web, agents, canApprove, jobDecisionUnconfirmed, jobUnconfirmed } = useStore()
   const [filter, setFilter] = useState<Filter>("all")
   const [selected, setSelected] = useState<string | null>(nav.select ?? null)
   const [busy, setBusy] = useState(false)
@@ -52,18 +52,46 @@ export function Assignments() {
   const sel = rows.find((a) => a.id === selected) || rows[0] || null
   const doneN = sel ? sel.steps.filter((s) => s.state === "done").length : 0
 
-  const act = async (fn: () => Promise<void>, ok: string) => {
+  type Action = "pause" | "approve" | "reject"
+  const NOT_SENT: Record<Action, string> = {
+    pause: "pause request",
+    approve: "approval",
+    reject: "rejection",
+  }
+
+  /**
+   * One attempt, never retried. Offline, nothing is sent. With no answer from Core (timeout,
+   * lost connection, 5xx) the decision is kept as unconfirmed until Core's assignment list
+   * settles it, and nothing here says it worked or failed.
+   */
+  const act = async (action: Action, target: { id: string; title: string }, fn: () => Promise<void>, ok: string) => {
     if (busy) return
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      toast(`You're offline, so the ${NOT_SENT[action]} for ${target.title} wasn't sent. Nothing changed.`, "error")
+      return
+    }
     setBusy(true)
     try {
       await fn()
       toast(ok)
       setRejecting(false)
       setReason("")
-      await refresh("assignments")
     } catch (err) {
-      toast(errorText(err, "That didn't work"), "error")
+      if (action === "pause") {
+        toast(
+          approvalOutcomeUnknown(err)
+            ? `Gravitre couldn't confirm the pause for ${target.title}. Check this assignment before asking again.`
+            : errorText(err, "That didn't work"),
+          "error",
+        )
+      } else {
+        if (approvalOutcomeUnknown(err)) jobDecisionUnconfirmed({ id: target.id, title: target.title })
+        const receipt = approvalFailure(err, action === "approve" ? "That approval didn't go through" : "That rejection didn't go through")
+        toast(receipt.text, receipt.tone)
+      }
     } finally {
+      // Core's list decides what the screen shows next, success or not.
+      await refresh("assignments")
       setBusy(false)
     }
   }
@@ -137,7 +165,7 @@ export function Assignments() {
                   Started {dayLabel(sel.createdAt) === "Today" ? clock(sel.createdAt) : `${dayLabel(sel.createdAt)} ${clock(sel.createdAt)}`}
                 </span>
                 {sel.status === "running" ? (
-                  <button className="btn btn-sm" disabled={busy} onClick={() => void act(() => api.pauseJob(sel.id), "Pause requested")}>
+                  <button className="btn btn-sm" disabled={busy} onClick={() => void act("pause", sel, () => api.pauseJob(sel.id), "Pause requested")}>
                     <Icon name="pause" size={13} /> Pause
                   </button>
                 ) : null}
@@ -199,15 +227,19 @@ export function Assignments() {
                             </div>
                           ) : null}
                           <div style={{ padding: rejecting ? "8px 12px" : 0, display: "flex", gap: 8, alignItems: "center", borderTop: rejecting ? "1px solid var(--bs)" : 0 }}>
-                            <span className="sub" style={{ flex: 1 }}>
-                              {canApprove ? "" : "Your role can't approve changes. An admin can."}
+                            <span className="sub" style={{ flex: 1 }} role={jobUnconfirmed(sel.id) ? "status" : undefined}>
+                              {!canApprove
+                                ? "Your role can't approve changes. An admin can."
+                                : jobUnconfirmed(sel.id)
+                                  ? "Gravitre couldn't confirm your earlier decision. Check this assignment before deciding again."
+                                  : ""}
                             </span>
                             {rejecting ? (
                               <>
                                 <button className="btn btn-q btn-sm" onClick={() => setRejecting(false)}>
                                   Cancel
                                 </button>
-                                <button className="btn btn-dp btn-sm" disabled={busy} onClick={() => void act(() => api.rejectJob(sel.id, reason.trim()), `Rejected: ${sel.title}`)}>
+                                <button className="btn btn-dp btn-sm" disabled={busy} onClick={() => void act("reject", sel, () => api.rejectJob(sel.id, reason.trim()), `Rejected: ${sel.title}`)}>
                                   Reject
                                 </button>
                               </>
@@ -216,7 +248,7 @@ export function Assignments() {
                                 <button className="btn btn-d btn-sm" disabled={!canApprove} onClick={() => setRejecting(true)}>
                                   Reject
                                 </button>
-                                <button className="btn btn-p btn-sm" disabled={busy || !canApprove} onClick={() => void act(() => api.approveJob(sel.id), `Approved: ${sel.title}`)}>
+                                <button className="btn btn-p btn-sm" disabled={busy || !canApprove} onClick={() => void act("approve", sel, () => api.approveJob(sel.id), `Approved: ${sel.title}`)}>
                                   Approve
                                 </button>
                               </>
