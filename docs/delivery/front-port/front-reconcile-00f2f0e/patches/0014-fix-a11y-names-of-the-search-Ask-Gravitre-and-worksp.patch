@@ -1,0 +1,148 @@
+From eae511046a83186aa3c314df85e768d9bacfa416 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 03:49:19 +0000
+Subject: [PATCH 14/14] fix(a11y): names of the search, Ask Gravitre and
+ workspace controls start with their visible text
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Port of 8cddf405e and the switcher half of 0ab25f2be, both missing from
+00f2f0e (WCAG 2.5.3 Label in Name).
+
+- Ask Gravitre dock: the name starts with the card's visible text (title,
+  approvals or route chip, status), then keeps "Open AI Chat — <presence>".
+- Search: named by its own visible text, kept for screen readers below lg; the
+  shortcut hint is aria-hidden and exposed through aria-keyshortcuts.
+- Workspace switcher: "<org>, switch organization".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/__tests__/gravitre/ai-helper.test.ts |  5 ++++
+ apps/web/components/gravitre/ai-helper.tsx    | 29 +++++++++----------
+ .../gravitre/global-command-bar.tsx           |  6 ++--
+ apps/web/components/gravitre/top-bar.tsx      |  2 +-
+ .../gravitre/workspace-switcher.tsx           |  2 +-
+ 5 files changed, 24 insertions(+), 20 deletions(-)
+
+diff --git a/apps/web/__tests__/gravitre/ai-helper.test.ts b/apps/web/__tests__/gravitre/ai-helper.test.ts
+index 2f74cf140e7d3d503d891868e2aa2596a77afd1c..d5a770d7c237cdf0901093862f80830bd2f238c8 100644
+--- a/apps/web/__tests__/gravitre/ai-helper.test.ts
++++ b/apps/web/__tests__/gravitre/ai-helper.test.ts
+@@ -192,6 +192,11 @@ describe("GravitreAIHelper", () => {
+     expect(el?.tagName).toBe("BUTTON")
+     expect(el?.getAttribute("aria-label")).toContain("Open AI Chat")
+     expect(el?.getAttribute("aria-expanded")).toBe("false")
++    // WCAG 2.5.3 Label in Name: the name starts with the visible card text, in order.
++    const visible = el?.querySelector("[data-gravitre-ai-helper-label]")?.textContent?.replace(/\s+/g, " ").trim()
++    expect(visible).toMatch(/^Ask Gravitre /)
++    const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim()
++    expect(words(el?.getAttribute("aria-label") ?? "").startsWith(words(visible ?? ""))).toBe(true)
+   })
+ 
+   it("still renders nothing on /ai even when the flag is on", async () => {
+diff --git a/apps/web/components/gravitre/ai-helper.tsx b/apps/web/components/gravitre/ai-helper.tsx
+index ecac65755274798e231417a1a1b9173098b222a9..b60bb49a7f4bd954790664a285131d1e43fb9226 100644
+--- a/apps/web/components/gravitre/ai-helper.tsx
++++ b/apps/web/components/gravitre/ai-helper.tsx
+@@ -148,11 +148,16 @@ export function GravitreAIHelper() {
+   // Someone who minimised from fullscreen used to come back to a small window.
+   const handleOpen = restoreFromHelper
+ 
+-  // "Open AI Chat" is the required accessible name. The presence label stays on the
+-  // end so a screen reader also hears whether voice is live — the status dot conveys
+-  // that visually only.
+-  const accessibleName = `Open AI Chat — ${copy.label}`
+   const onBuilder = isWorkflowBuilderPath(pageContext.pathname)
++  // WCAG 2.5.3 Label in Name: the name starts with the card's visible text, in
++  // order, so voice-control users can say "Ask Gravitre" and screen readers hear
++  // the pending approvals and status the card shows. "Open AI Chat" (the required
++  // name) and the presence label (the status dot is visual only) follow it.
++  const visibleTitle = onBuilder ? "Gravitre AI" : "Ask Gravitre"
++  const visibleChip = pendingApprovals > 0 ? `${pendingApprovals} to approve` : routeLabel && !onBuilder ? routeLabel : null
++  const accessibleName = [visibleTitle, visibleChip, helperStatus, `Open AI Chat — ${copy.label}`]
++    .filter(Boolean)
++    .join(", ")
+ 
+   return (
+     <Tooltip>
+@@ -218,24 +223,18 @@ export function GravitreAIHelper() {
+           >
+             <span className="flex min-w-0 items-center justify-between gap-2">
+               <span className="truncate text-[13px] font-semibold leading-tight text-foreground">
+-                {onBuilder ? "Gravitre AI" : "Ask Gravitre"}
+-              </span>
++                {visibleTitle}
++              </span>{" "}
+               {pendingApprovals > 0 ? (
+-                <span
+-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-approval)]/15 px-1.5 text-[10.5px] font-medium tabular-nums leading-4 text-[color:var(--g-approval)]"
+-                  aria-hidden
+-                >
++                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color:var(--g-approval)]/15 px-1.5 text-[10.5px] font-medium tabular-nums leading-4 text-[color:var(--g-approval)]">
+                   {pendingApprovals} to approve
+                 </span>
+               ) : routeLabel && !onBuilder ? (
+-                <span
+-                  className="shrink-0 truncate rounded-[4px] border border-[color:var(--g-frame-rule)] px-1.5 font-mono text-[10px] leading-4 text-muted-foreground"
+-                  aria-hidden
+-                >
++                <span className="shrink-0 truncate rounded-[4px] border border-[color:var(--g-frame-rule)] px-1.5 font-mono text-[10px] leading-4 text-muted-foreground">
+                   {routeLabel}
+                 </span>
+               ) : null}
+-            </span>
++            </span>{" "}
+             <span className={cn("truncate text-[11px] font-medium leading-tight", copy.tone)}>
+               {helperStatus}
+             </span>
+diff --git a/apps/web/components/gravitre/global-command-bar.tsx b/apps/web/components/gravitre/global-command-bar.tsx
+index 8201591a1c5c72b675744cab0c8c1fd8f78e27ac..77a37836c89284866577d0d33f0940683a7fb077 100644
+--- a/apps/web/components/gravitre/global-command-bar.tsx
++++ b/apps/web/components/gravitre/global-command-bar.tsx
+@@ -169,12 +169,12 @@ export function GlobalCommandBar() {
+       <button
+         type="button"
+         onClick={() => setIsOpen(true)}
+-        aria-label="Search or run a command"
++        aria-keyshortcuts="Meta+K Control+K"
+         className="group flex h-11 w-11 items-center justify-center gap-2 rounded-md border border-transparent bg-transparent text-sm sm:w-auto sm:rounded-[4px] sm:border-[color:var(--g-border-default)] sm:bg-background sm:px-3 text-muted-foreground transition-colors hover:border-brand/40 hover:text-foreground sm:h-8 sm:px-3.5 lg:w-[min(260px,24vw)] lg:justify-start xl:w-[min(300px,20vw)]"
+       >
+         <Icon name="search" size="sm" className="shrink-0" />
+-        <span className="hidden lg:inline font-medium">Search or command...</span>
+-        <kbd className="ml-1 hidden items-center lg:ml-auto gap-0.5 rounded-md border border-divide bg-background px-2 py-0.5 font-mono text-[10px] text-muted-foreground lg:inline-flex">
++        <span className="sr-only font-medium lg:not-sr-only lg:inline">Search or command…</span>
++        <kbd aria-hidden className="ml-1 hidden items-center lg:ml-auto gap-0.5 rounded-md border border-divide bg-background px-2 py-0.5 font-mono text-[10px] text-muted-foreground lg:inline-flex">
+           <Icon name="command" size="xs" />K
+         </kbd>
+       </button>
+diff --git a/apps/web/components/gravitre/top-bar.tsx b/apps/web/components/gravitre/top-bar.tsx
+index 161b4a7b900a549b688708083260e6e281b6bb6e..58ae6e457a1da3db0209c890ac21cb3a88960014 100644
+--- a/apps/web/components/gravitre/top-bar.tsx
++++ b/apps/web/components/gravitre/top-bar.tsx
+@@ -280,7 +280,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
+                 variant="ghost"
+                 size="sm"
+                 className="h-11 gap-1.5 rounded-[4px] px-2.5 text-sm font-medium hover:bg-accent sm:h-8 sm:px-2 sm:text-[13px]"
+-                aria-label={`Organization: ${org}. Switch organization`}
++                aria-label={`${org}, switch organization`}
+                 data-testid="workspace-identity"
+               >
+                 <Icon name="company" size="md" className="text-muted-foreground sm:hidden" />
+diff --git a/apps/web/components/gravitre/workspace-switcher.tsx b/apps/web/components/gravitre/workspace-switcher.tsx
+index c7b42af5643eb939730bd1ada5050e10ef98abff..078885a04787fdf980cbf023621f7f2d00c95352 100644
+--- a/apps/web/components/gravitre/workspace-switcher.tsx
++++ b/apps/web/components/gravitre/workspace-switcher.tsx
+@@ -154,7 +154,7 @@ export function WorkspaceSwitcher({ collapsed = false, className }: { collapsed?
+       <DropdownMenuTrigger asChild>
+         <button
+           type="button"
+-          aria-label={`Organization: ${org}. Switch organization`}
++          aria-label={`${org}, switch organization`}
+           data-testid="workspace-switcher"
+           className={cn(
+             "group flex w-full min-w-0 items-center gap-2.5 rounded-[10px] text-left transition-colors",
+-- 
+2.43.0
+

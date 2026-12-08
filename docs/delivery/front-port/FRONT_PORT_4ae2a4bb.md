@@ -487,6 +487,19 @@ The new commit adds:
 
 It adds no Goal measurement logic. `verify.sh` passed again on a clean `4ae2a4bb` clone.
 
+## Reconciliation on the accepted common source 00f2f0e (port step 11)
+
+`front-reconcile-00f2f0e/` is the remaining Front work on `00f2f0e00aae9228bfaae2d019d359a379e2891a`. Head `eae511046a83186aa3c314df85e768d9bacfa416`, tree `222044dee8680ffe4f3712b70cb956cec634da51`, 14 commits, 84 files under `apps/web` and `apps/desktop`. It is packed as `gravitre-front-reconcile-00f2f0e-eae511046.tar.gz` (sha256 `4b5ed465b02ab321c617a9fadf4757ae554dc6060e937a7de16c5f0055308a16`, 259,502 bytes).
+
+- **Commits 1–10:** earlier commits 4–13, with identical patches.
+- **Commits 11–14:** published-branch Front fixes that were missing from `00f2f0e`:
+  - the wizard no longer claims a plan is running;
+  - objective step names;
+  - the Active risks card no longer loads forever;
+  - label-in-name.
+- **Ledger:** `RECONCILIATION_LEDGER.md` classifies every Front change.
+- **Verification:** `verify.sh` passed against a clean `00f2f0e` replay.
+
 ## Next increments (in order)
 
 5. **Old `/objectives/[objectiveId]` page:** redirect it to the Goal route, with Algo's or the founder's OK. Its cache key is still unscoped in the candidate.

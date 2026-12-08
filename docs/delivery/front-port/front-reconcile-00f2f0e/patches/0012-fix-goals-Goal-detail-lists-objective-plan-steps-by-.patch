@@ -1,0 +1,128 @@
+From a08a46624a508d87ecc63a22b98303a9338a3501 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 03:48:45 +0000
+Subject: [PATCH 12/14] fix(goals): Goal detail lists objective plan steps by
+ name
+
+Port of the Front part of fd171fe54 that is missing from 00f2f0e (its
+contract-target half is already there). Objective plans store Play steps as
+{ playKey, name }; the goal progress route read only { id, title }, so they
+showed as "Milestone 1..N". The wizard shape and the placeholder for a nameless
+step are kept. This reads stored step names only; it adds no measurement.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../api/goal-progress-milestones.test.ts      | 45 +++++++++++++++++++
+ .../gravitre/goals-redesign.test.tsx          | 10 +++++
+ apps/web/app/api/goals/[id]/progress/route.ts | 14 +++---
+ 3 files changed, 64 insertions(+), 5 deletions(-)
+ create mode 100644 apps/web/__tests__/api/goal-progress-milestones.test.ts
+
+diff --git a/apps/web/__tests__/api/goal-progress-milestones.test.ts b/apps/web/__tests__/api/goal-progress-milestones.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..548e8d95f419a3334a72d344cc73185ff2b70843
+--- /dev/null
++++ b/apps/web/__tests__/api/goal-progress-milestones.test.ts
+@@ -0,0 +1,45 @@
++import { beforeEach, describe, expect, it, vi } from "vitest"
++
++/** Goal detail milestones: both plan shapes get real step names, never placeholders. */
++
++const rows = vi.hoisted(() => ({ goal: {} as Record<string, unknown>, plan: {} as Record<string, unknown> }))
++
++function chain(result: unknown) {
++  const q: Record<string, unknown> = {}
++  for (const k of ["select", "eq", "order", "limit"]) q[k] = () => q
++  q.single = async () => ({ data: result, error: null })
++  q.then = (resolve: (v: unknown) => unknown) => resolve({ data: [result], error: null })
++  return q
++}
++
++vi.mock("@/lib/supabase/server", () => ({
++  createSupabaseRouteClient: () => ({ from: (table: string) => chain(table === "goals" ? rows.goal : rows.plan) }),
++  resolveOrgId: async () => "org-1",
++}))
++
++const params = { params: Promise.resolve({ id: "goal-1" }) }
++
++async function milestones() {
++  const { GET } = await import("@/app/api/goals/[id]/progress/route")
++  const res = await GET(new Request("https://gravitre.app/api/goals/goal-1/progress") as never, params)
++  return ((await res.json()) as { milestoneStatus: Array<{ id: string; title: string; status: string }> }).milestoneStatus
++}
++
++describe("goal progress milestones", () => {
++  beforeEach(() => {
++    rows.goal = { id: "goal-1", org_id: "org-1", status: "active" }
++  })
++
++  it("names objective Play steps by name and playKey", async () => {
++    rows.plan = { proposed_steps: [{ playKey: "stalled_deal_recovery", name: "Recover stalled deals", why: "Moves won revenue" }] }
++    expect(await milestones()).toEqual([{ id: "stalled_deal_recovery", title: "Recover stalled deals", status: "planned" }])
++  })
++
++  it("keeps wizard steps and falls back only when a step has no name", async () => {
++    rows.plan = { proposed_steps: [{ id: "s1", title: "Find MSP companies" }, {}] }
++    expect(await milestones()).toEqual([
++      { id: "s1", title: "Find MSP companies", status: "planned" },
++      { id: "milestone-2", title: "Milestone 2", status: "planned" },
++    ])
++  })
++})
+diff --git a/apps/web/__tests__/gravitre/goals-redesign.test.tsx b/apps/web/__tests__/gravitre/goals-redesign.test.tsx
+index a79507f58bc6258a2d6ad7f63963bd9d0542bc7a..74715598cde085a24fa6b6fb4433f1b3182be8c8 100644
+--- a/apps/web/__tests__/gravitre/goals-redesign.test.tsx
++++ b/apps/web/__tests__/gravitre/goals-redesign.test.tsx
+@@ -8,6 +8,7 @@ import {
+   findRelatedAssignment,
+   goalMetrics,
+   goalMeasure,
++  goalMetrics,
+   goalSetupChecklist,
+   goalStrengthChecks,
+   relatedWorkSummary,
+@@ -143,6 +144,15 @@ describe("goal insights", () => {
+     expect(a.stateLabel).toBe("Progress not reported")
+     expect(goalMeasure({ ...active, successMetrics: { start: 10, target: 30 } }, 20).percent).toBe(50)
+   })
++  it("reads an objective contract's absolute target, never its relative request", () => {
++    const objective = (target: unknown) =>
++      goalMetrics({ ...active, successMetrics: { contract: { metricKey: "won_revenue", target } } })
++    expect(objective({ value: 115000, requested: 15, relative: true, period: "month" }).target).toBe(115000)
++    // "+15%" with no verified baseline: value is null, so the target stays unset rather than 15.
++    expect(objective({ value: null, requested: 15, relative: true, period: "month" }).target).toBeNull()
++    expect(objective(42).target).toBe(42)
++    expect(objective({ value: 1 }).isObjective).toBe(true)
++  })
+   it("matches related assignments only on shared key terms", () => {
+     expect(findRelatedAssignment(draft, [assignment({})])?.id).toBe("job-1")
+     expect(findRelatedAssignment(draft, [assignment({ title: "Weekly finance summary", brief: "Summarise cash" })])).toBeNull()
+diff --git a/apps/web/app/api/goals/[id]/progress/route.ts b/apps/web/app/api/goals/[id]/progress/route.ts
+index 1a3174f07d1719b77cf15f67e97eaf5b66a4c577..c445c29ac2d8b46166453b84be63d188082f5ae6 100644
+--- a/apps/web/app/api/goals/[id]/progress/route.ts
++++ b/apps/web/app/api/goals/[id]/progress/route.ts
+@@ -39,11 +39,15 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
+     const goalCompleted = String(goal.status) === "completed"
+     const completionPercentage = goalCompleted ? 100 : null
+ 
+-    const milestoneStatus = proposedSteps.map((step: unknown, index: number) => ({
+-      id: (step as { id?: string }).id ?? `milestone-${index + 1}`,
+-      title: (step as { title?: string }).title ?? `Milestone ${index + 1}`,
+-      status: goalCompleted ? "completed" : "planned",
+-    }))
++    // Wizard plans store { id, title }; objective plans store Play steps as { playKey, name }.
++    const milestoneStatus = proposedSteps.map((step: unknown, index: number) => {
++      const s = step as { id?: string; title?: string; playKey?: string; name?: string }
++      return {
++        id: s.id ?? s.playKey ?? `milestone-${index + 1}`,
++        title: s.title ?? s.name ?? `Milestone ${index + 1}`,
++        status: goalCompleted ? "completed" : "planned",
++      }
++    })
+ 
+     return NextResponse.json({
+       goal: snakeToCamel<Record<string, unknown>>(goal),
+-- 
+2.43.0
+

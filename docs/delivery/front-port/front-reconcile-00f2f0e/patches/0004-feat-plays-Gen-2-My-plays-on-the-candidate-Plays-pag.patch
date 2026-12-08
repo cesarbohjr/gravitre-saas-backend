@@ -1,0 +1,986 @@
+From 4f8ec1632c77a53a03dff254875c16573484a9cb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 01:06:07 +0000
+Subject: [PATCH 04/14] feat(plays): Gen 2 My plays on the candidate Plays
+ page, scoped to the active workspace
+
+- The Plays list, its impact counts and Play history are read with the active
+  workspace and keyed by it; nothing is read until a workspace is active, and
+  a new workspace is a new board.
+- Granting authority sends the active workspace, stops if it changed, and is
+  confirmed only by a saved set-up for this play, in this workspace, at the
+  mode asked for.
+- The detail panel stays in view on wide screens and leads with its action;
+  the ladder says Passed / Current / Can be granted, never "Earned" for a
+  level not granted. Below 1024px a play opens its own page; phones get cards.
+- "Play history" lists the play's own latest results from Core's Play
+  outcomes, labelled as Play history and never as a goal's results. Only a
+  verified success carries a value; a verified failure, an actioned result
+  awaiting verification and an inconclusive window carry none.
+- Three level cards that repeated the tab counts become one "How authority
+  works" disclosure. Row activation fires once. Table header and description
+  text use the muted token (WCAG AA in dark). Compact currency drops ".0".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/__tests__/lib/play-history.test.ts |  41 +++
+ apps/web/__tests__/plays/my-plays.test.tsx  | 235 +++++++++++++++++
+ apps/web/app/(app)/plays/page.tsx           | 275 +++++++++++++-------
+ apps/web/components/dashboard/dashboard.css |   4 +-
+ apps/web/components/plays/my-plays.css      |  62 +++++
+ apps/web/lib/dashboard/business-kpis.ts     |   2 +
+ apps/web/lib/plays/play-history.ts          |  94 +++++++
+ 7 files changed, 623 insertions(+), 90 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/play-history.test.ts
+ create mode 100644 apps/web/__tests__/plays/my-plays.test.tsx
+ create mode 100644 apps/web/components/plays/my-plays.css
+ create mode 100644 apps/web/lib/plays/play-history.ts
+
+diff --git a/apps/web/__tests__/lib/play-history.test.ts b/apps/web/__tests__/lib/play-history.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d731393be14a117650858bb47f2c59444ca5fdb
+--- /dev/null
++++ b/apps/web/__tests__/lib/play-history.test.ts
+@@ -0,0 +1,41 @@
++import { describe, expect, it } from "vitest"
++import { PLAY_HISTORY_BADGE, playHistory, playHistoryEntry } from "@/lib/plays/play-history"
++
++const row = (id: string, state: string | undefined, extra: Record<string, unknown> = {}, at = "2026-12-01T10:00:00Z") => ({
++  id,
++  created_at: at,
++  metadata: { ...(state ? { verification_state: state } : {}), metric_key: "pipeline_recovered", ...extra },
++})
++
++describe("Play history", () => {
++  it("gives a value only to a verified success, signed", () => {
++    expect(playHistoryEntry(row("a", "VERIFIED SUCCESS", { delta_value: 1200, currency: "USD" }))?.value).toBe("+$1,200")
++    expect(playHistoryEntry(row("b", "VERIFIED SUCCESS", { delta_value: -3, unit: "count" }))?.value).toMatch(/^-3/)
++    // Compact currency drops a trailing ".0".
++    expect(playHistoryEntry(row("k", "VERIFIED SUCCESS", { delta_value: 184000, currency: "USD" }))?.value).toBe("+$184K")
++    expect(playHistoryEntry(row("l", "VERIFIED SUCCESS", { delta_value: 184500, currency: "USD" }))?.value).toBe("+$184.5K")
++    expect(playHistoryEntry(row("c", "VERIFIED SUCCESS", {}))).toMatchObject({ value: null, note: "Verified, without a measured value." })
++  })
++
++  it("never turns a failure, a pending or an inconclusive result into a value or 'no change'", () => {
++    for (const state of ["VERIFIED FAILURE", "ACTIONED", "INCONCLUSIVE", "RECOMMENDED", undefined]) {
++      const entry = playHistoryEntry(row("x", state, { delta_value: 0 }))!
++      expect(entry.value).toBeNull()
++      expect(`${entry.badge} ${entry.note}`).not.toMatch(/no change|^0$/i)
++    }
++    expect(playHistoryEntry(row("f", "VERIFIED FAILURE"))?.badge).toBe("Verified · unsuccessful")
++    expect(playHistoryEntry(row("p", "ACTIONED"))?.badge).toBe("Awaiting verification")
++    expect(playHistoryEntry(row("u", "SOMETHING NEW"))?.state).toBe("not_verified")
++  })
++
++  it("keeps the newest few and drops rows without an id", () => {
++    const rows = [row("old", "ACTIONED", {}, "2026-11-01T00:00:00Z"), { metadata: {} }, row("new", "ACTIONED", {}, "2026-12-05T00:00:00Z"), row("mid", "ACTIONED", {}, "2026-12-01T00:00:00Z")]
++    expect(playHistory(rows, 2).map((e) => e.id)).toEqual(["new", "mid"])
++    expect(playHistory(null)).toEqual([])
++  })
++
++  it("labels every state in sentence case", () => {
++    for (const label of Object.values(PLAY_HISTORY_BADGE)) expect(label.charAt(0)).toBe(label.charAt(0).toUpperCase())
++    expect(playHistoryEntry(row("m", "ACTIONED"))?.metric).toBe("Pipeline recovered")
++  })
++})
+diff --git a/apps/web/__tests__/plays/my-plays.test.tsx b/apps/web/__tests__/plays/my-plays.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..7533f11a79f51b9a0243fb115cf6fd276bd80cd6
+--- /dev/null
++++ b/apps/web/__tests__/plays/my-plays.test.tsx
+@@ -0,0 +1,235 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import { SHOT_FIXTURES } from "@/lib/e2e-shot-fixtures"
++
++const ORG = "00000000-0000-4000-8000-000000000001"
++const IDENTITY = { userId: "user-1", workspace: JSON.stringify([ORG, "production"]), key: "user-1|ws-a" }
++const OUTCOMES = "/api/plays/pipeline_recovery/outcomes"
++
++const state = vi.hoisted(() => ({
++  push: vi.fn(),
++  narrow: false,
++  current: true,
++  identity: null as null | { userId: string; workspace: string; key: string },
++  keys: [] as unknown[],
++  entries: {} as Record<string, { data?: unknown; error?: Error; isLoading?: boolean }>,
++  apiFetch: vi.fn(),
++  toast: { success: vi.fn(), error: vi.fn() },
++}))
++vi.mock("swr", () => ({
++  default: (key: unknown) => {
++    state.keys.push(key)
++    const name = Array.isArray(key) ? String(key[0]) : null
++    return { ...(name ? state.entries[name] : {}), mutate: vi.fn(async () => undefined) }
++  },
++}))
++vi.mock("@/lib/fetcher", () => ({ apiFetch: state.apiFetch, fetcher: vi.fn() }))
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: state.identity, loading: false }),
++  useActiveWorkspaceScope: (identity: unknown) => ({
++    scope: identity ? { orgId: ORG, environment: "production", isCurrent: () => state.current } : undefined,
++  }),
++}))
++vi.mock("next/navigation", () => ({ useRouter: () => ({ push: state.push, replace: vi.fn() }) }))
++vi.mock("@/components/gravitre/app-shell", () => ({
++  AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
++}))
++vi.mock("@/components/intelligence/ask-gravitre-summon-button", () => ({ AskGravitreSummonButton: () => null }))
++vi.mock("@/components/gravitre/ai-workspace-provider", () => ({ usePublishGravitreAISelection: () => undefined }))
++vi.mock("@/components/dashboard/art/dashboard-art", () => ({ PlaysArt: () => null }))
++vi.mock("@/components/gravitre/provider-logo", () => ({ ProviderLogo: () => null }))
++vi.mock("@/components/agents/overlays/toast", () => ({ toast: state.toast }))
++
++import PlaysPage from "@/app/(app)/plays/page"
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++const plays = SHOT_FIXTURES["/api/plays"] as { plays: Array<{ play: { key: string; name: string } }> }
++const first = plays.plays.find((p) => p.play.key === "pipeline_recovery")!
++
++let root: Root
++let host: HTMLDivElement
++beforeEach(() => {
++  state.push.mockReset()
++  state.apiFetch.mockReset()
++  state.toast.success.mockReset()
++  state.toast.error.mockReset()
++  state.narrow = false
++  state.current = true
++  state.identity = IDENTITY
++  state.keys = []
++  window.matchMedia = ((q: string) => ({ matches: state.narrow && q.includes("max-width: 1023px") })) as unknown as typeof window.matchMedia
++  state.entries = {
++    "/api/plays": { data: { plays: plays.plays, count: plays.plays.length } },
++    "/api/plays/impact": { data: { plays: [{ playKey: "pipeline_recovery", verifiedSuccessCount: 6 }] } },
++    [OUTCOMES]: {
++      data: {
++        truthRule: "",
++        outcomes: [
++          { id: "o1", created_at: "2026-12-01T10:00:00Z", metadata: { verification_state: "VERIFIED SUCCESS", metric_key: "pipeline_recovered", delta_value: 184000, currency: "USD" } },
++          { id: "o2", created_at: "2026-12-02T10:00:00Z", metadata: { verification_state: "ACTIONED", metric_key: "pipeline_recovered", delta_value: 5000 } },
++          { id: "o3", created_at: "2026-12-03T10:00:00Z", metadata: { verification_state: "VERIFIED FAILURE", metric_key: "reply_rate", delta_value: 0 } },
++          { id: "o4", created_at: "2026-11-01T10:00:00Z", metadata: { verification_state: "INCONCLUSIVE", metric_key: "reply_rate" } },
++        ],
++      },
++    },
++  }
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++})
++afterEach(() => {
++  act(() => root.unmount())
++  host.remove()
++  document.body.innerHTML = ""
++})
++const render = () => act(() => root.render(<PlaysPage />))
++const side = () => host.querySelector("aside.pl-side")!
++
++function confirmButton(label: string): HTMLButtonElement {
++  const match = Array.from(document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")).find((b) => b.textContent === label)
++  if (!match) throw new Error(`no ${label} button`)
++  return match
++}
++
++async function grantAct() {
++  const grant = side().querySelector<HTMLButtonElement>(".pl-side-act button")!
++  expect(grant.textContent).toBe("Grant Act")
++  act(() => grant.click())
++  await act(async () => {
++    confirmButton("Grant Act").click()
++  })
++}
++
++function saved(row: Record<string, unknown>) {
++  return { ok: true, status: 200, json: async () => ({ installation: row }) }
++}
++
++describe("My plays: workspace scope", () => {
++  it("reads nothing until a workspace is active", () => {
++    state.identity = null
++    render()
++    expect(host.textContent).toContain("Select a workspace and sign in to view plays.")
++    expect(state.keys).toEqual([])
++  })
++
++  it("keys every read by the active workspace", () => {
++    render()
++    const names = state.keys.filter(Array.isArray).map((key) => [key[0], key[1]])
++    expect(names).toContainEqual(["/api/plays", IDENTITY.key])
++    expect(names).toContainEqual(["/api/plays/impact", IDENTITY.key])
++    expect(names).toContainEqual([OUTCOMES, IDENTITY.key])
++    expect(state.keys.filter((key) => typeof key === "string")).toEqual([])
++  })
++
++  it("grants authority in the active workspace and confirms what was saved", async () => {
++    state.apiFetch.mockResolvedValue(
++      saved({ id: "11111111-1111-4111-8111-111111111111", orgId: ORG, environmentName: "production", playKey: "pipeline_recovery", operatingMode: "ACT WITH APPROVAL", status: "ready" }),
++    )
++    render()
++    await grantAct()
++    expect(state.apiFetch).toHaveBeenCalledTimes(1)
++    const [url, init] = state.apiFetch.mock.calls[0]
++    expect(url).toBe("/api/plays/pipeline_recovery/installation")
++    expect(init.method).toBe("PUT")
++    expect(init.workspaceScope).toMatchObject({ orgId: ORG, environment: "production" })
++    expect(JSON.parse(init.body)).toMatchObject({ operatingMode: "ACT WITH APPROVAL" })
++    expect(state.toast.success).toHaveBeenCalledTimes(1)
++  })
++
++  it("refuses a saved set-up from another workspace", async () => {
++    state.apiFetch.mockResolvedValue(
++      saved({ id: "11111111-1111-4111-8111-111111111111", orgId: "00000000-0000-4000-8000-000000000999", environmentName: "production", playKey: "pipeline_recovery", operatingMode: "ACT WITH APPROVAL", status: "ready" }),
++    )
++    render()
++    await grantAct()
++    expect(state.toast.success).not.toHaveBeenCalled()
++    expect(state.toast.error).toHaveBeenCalledWith("Play setup does not match this workspace.")
++  })
++
++  it("refuses a save that didn't take the mode asked for", async () => {
++    state.apiFetch.mockResolvedValue(
++      saved({ id: "11111111-1111-4111-8111-111111111111", orgId: ORG, environmentName: "production", playKey: "pipeline_recovery", operatingMode: "RECOMMEND", status: "ready" }),
++    )
++    render()
++    await grantAct()
++    expect(state.toast.success).not.toHaveBeenCalled()
++    expect(state.toast.error.mock.calls[0][0]).toMatch(/couldn't be confirmed/)
++  })
++
++  it("sends nothing once the workspace has changed", async () => {
++    render()
++    state.current = false
++    await grantAct()
++    expect(state.apiFetch).not.toHaveBeenCalled()
++  })
++})
++
++describe("My plays: layout", () => {
++  it("explains authority once instead of repeating the tab counts in cards", () => {
++    render()
++    expect(host.querySelector("details.pl-howauth summary")?.textContent).toContain("How authority works")
++    expect(host.querySelector(".pl-lvls")).toBeNull()
++  })
++
++  it("leads the selected play with its action and labels rungs by where the play is", () => {
++    render()
++    expect(side().querySelector("h3")?.textContent).toBe(first.play.name)
++    const children = Array.from(side().children)
++    expect(children.indexOf(side().querySelector(".pl-side-act")!)).toBeLessThan(children.indexOf(side().querySelector(".au-ladder")!))
++    const rungs = Array.from(side().querySelectorAll(".au-rung span")).map((n) => n.textContent)
++    expect(rungs).toEqual(["Passed", "Current", "Can be granted"])
++  })
++
++  it("opens a play's own page on narrow screens, once per click", () => {
++    state.narrow = true
++    render()
++    const button = host.querySelectorAll<HTMLButtonElement>(".pl-namebtn")[1]
++    act(() => button.click())
++    expect(state.push).toHaveBeenCalledTimes(1)
++    expect(state.push.mock.calls[0][0]).toMatch(/^\/plays\//)
++  })
++
++  it("selects in place on wide screens", () => {
++    render()
++    const button = host.querySelectorAll<HTMLButtonElement>(".pl-namebtn")[1]
++    act(() => button.click())
++    expect(state.push).not.toHaveBeenCalled()
++    expect(side().querySelector("h3")?.textContent).toBe(button.querySelector(".pl-name")?.textContent)
++  })
++})
++
++describe("My plays: Play history", () => {
++  it("is labelled as the play's own history, never as a goal's results", () => {
++    render()
++    const section = side().querySelector("section.pl-latest")!
++    expect(section.querySelector(".au-eyebrow")?.textContent).toBe("Play history")
++    expect(section.textContent).toContain("A goal counts only what Gravitre attributes to it.")
++    expect(section.textContent).not.toMatch(/goal result|goal progress/i)
++  })
++
++  it("puts a value only on a verified success, newest first", () => {
++    render()
++    const items = Array.from(side().querySelectorAll(".pl-latest li"))
++    expect(items.map((li) => li.getAttribute("data-state"))).toEqual(["verified_failure", "awaiting_verification", "verified_success"])
++    expect(items[0].querySelector(".pl-latest-badge")?.textContent).toBe("Verified · unsuccessful")
++    expect(items[0].querySelector("b")).toBeNull()
++    expect(items[1].textContent).not.toContain("5,000")
++    expect(items[2].querySelector("b")?.textContent).toBe(" +$184K")
++    expect(host.textContent).not.toMatch(/no change/i)
++    expect(items[2].querySelector("a")?.getAttribute("href")).toBe("/plays/pipeline_recovery/results/o1")
++  })
++
++  it("says so when a play has no results, without calling a run a result", () => {
++    state.entries[OUTCOMES] = { data: { outcomes: [], truthRule: "" } }
++    render()
++    expect(side().querySelector(".pl-latest")?.textContent).toContain("A finished run isn't a result")
++  })
++
++  it("names a read failure as a failure", () => {
++    state.entries[OUTCOMES] = { error: new Error("boom") }
++    render()
++    expect(side().querySelector(".pl-latest [role=alert]")?.textContent).toContain("Couldn't read this play's history")
++  })
++})
+diff --git a/apps/web/app/(app)/plays/page.tsx b/apps/web/app/(app)/plays/page.tsx
+index 51419c2b30a42ab82de2dc22677bb7cdf2edd194..eefb4b8b0cb620c4ee65bb7a64ca957b814dec37 100644
+--- a/apps/web/app/(app)/plays/page.tsx
++++ b/apps/web/app/(app)/plays/page.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { useEffect, useMemo, useState } from "react"
+ import Link from "next/link"
++import { useRouter } from "next/navigation"
+ import useSWR from "swr"
+ import { toast } from "@/components/agents/overlays/toast"
+ import { ArrowRight, ChevronRight, Download, LayoutGrid, Rows3, Search, SquareKanban } from "lucide-react"
+@@ -21,7 +22,13 @@ import {
+   AlertDialogTitle,
+ } from "@/components/ui/alert-dialog"
+ import { apiFetch, fetcher } from "@/lib/fetcher"
+-import { playsApi, type PlayImpactSummary, type PlayListItem, type PlayOperatingMode } from "@/lib/api"
++import type { PlayImpactSummary, PlayListItem, PlayOperatingMode } from "@/lib/api"
++import { useActiveWorkspaceScope, useApprovalWorkspace, type ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
++import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
++import { playDetailEndpoint, readScopedPlayInstallation } from "@/lib/play-run-handoff"
++import { playHistory } from "@/lib/plays/play-history"
++import { whenLabel } from "@/lib/goals/outcome-ledger"
++import type { PlayOutcomesResponse } from "@/components/plays/play-results"
+ import { hasProviderMark, resolveProvider } from "@/lib/provider-registry"
+ import { ProviderLogo } from "@/components/gravitre/provider-logo"
+ import { cn } from "@/lib/utils"
+@@ -38,14 +45,14 @@ import {
+   nextGrant,
+   readinessOf,
+   setupHref,
+-  shareOf,
+   summarize,
+   tierOf,
+   type PlayFilters,
+   type PlayReadinessState,
+   type PlayTier,
+ } from "@/components/plays/plays-board-model"
+-import { PlayDetailArt, PlaysArt } from "@/components/dashboard/art/dashboard-art"
++import { PlaysArt } from "@/components/dashboard/art/dashboard-art"
++import "@/components/plays/my-plays.css"
+ import "@/components/workspace/ops-v4.css"
+ import "@/components/workspace/automate-v1.css"
+ import "@/components/dashboard/dashboard.css"
+@@ -175,23 +182,35 @@ function TierChip({ tier }: { tier: PlayTier }) {
+ }
+ 
+ export default function PlaysPage() {
++  const { identity, loading } = useApprovalWorkspace()
+   return (
+     <AppShell title="Plays">
+       <WsPage wide={false}>
+-        <PlaysBoard />
++        {identity ? (
++          // A new workspace is a new board: nothing read or selected in the last one carries over.
++          <PlaysBoard key={identity.key} identity={identity} />
++        ) : (
++          <p className="ov-note">{loading ? "Loading your workspace…" : "Select a workspace and sign in to view plays."}</p>
++        )}
+       </WsPage>
+     </AppShell>
+   )
+ }
+ 
+-function PlaysBoard() {
+-  const { data, error, isLoading, isValidating, mutate } = useSWR<PlaysResponse>("/api/plays", fetcher, {
+-    refreshInterval: 30_000,
+-  })
+-  const { data: impact, mutate: mutateImpact } = useSWR<PlayImpactSummary>("/api/plays/impact", () => playsApi.impact(), {
+-    revalidateOnFocus: true,
+-    refreshInterval: 60_000,
+-  })
++function PlaysBoard({ identity }: { identity: ApprovalWorkspaceIdentity }) {
++  const { scope } = useActiveWorkspaceScope(identity)
++  // Every read carries the active workspace and is keyed by it, like the Play page.
++  const read = <T,>([url]: readonly [string, string]) => fetcher<T>(url, { workspaceScope: scope })
++  const { data, error, isLoading, isValidating, mutate } = useSWR<PlaysResponse>(
++    scope ? (["/api/plays", identity.key] as const) : null,
++    read<PlaysResponse>,
++    { refreshInterval: 30_000, keepPreviousData: false },
++  )
++  const { data: impact, mutate: mutateImpact } = useSWR<PlayImpactSummary>(
++    scope ? (["/api/plays/impact", identity.key] as const) : null,
++    read<PlayImpactSummary>,
++    { revalidateOnFocus: true, refreshInterval: 60_000, keepPreviousData: false },
++  )
+   const plays = useMemo(() => data?.plays ?? [], [data])
+   const summary = useMemo(() => summarize(plays), [plays])
+ 
+@@ -199,9 +218,25 @@ function PlaysBoard() {
+   const [view, setView] = useState<View>("table")
+   const [page, setPage] = useState(1)
+   const [selectedKey, setSelectedKey] = useState<string | null>(null)
++  const router = useRouter()
+   const [grantTarget, setGrantTarget] = useState<{ item: PlayListItem; mode: PlayOperatingMode; label: string } | null>(null)
+   const [granting, setGranting] = useState(false)
+ 
++  // A phone gets cards, not a desktop table that scrolls sideways.
++  useEffect(() => {
++    if (window.matchMedia?.("(max-width: 759px)").matches) setView("cards")
++  }, [])
++
++  // Wide screens keep the list and the selected play side by side. Below 1024px there is no room for
++  // a second column, so a play opens its own page instead of a panel stacked under the list.
++  const openPlay = (key: string) => {
++    if (window.matchMedia?.("(max-width: 1023px)").matches) {
++      router.push(`/plays/${encodeURIComponent(key)}`)
++      return
++    }
++    setSelectedKey(key)
++  }
++
+   const setFilter = <K extends keyof PlayFilters>(key: K, value: PlayFilters[K]) => {
+     setFilters((current) => ({ ...current, [key]: value }))
+     setPage(1)
+@@ -267,7 +302,7 @@ function PlaysBoard() {
+   const showReady = filters.readiness === "ready" && filters.tier === "all"
+ 
+   const grant = async () => {
+-    if (!grantTarget) return
++    if (!grantTarget || !scope?.isCurrent?.()) return
+     const { item, mode, label } = grantTarget
+     setGranting(true)
+     try {
+@@ -275,25 +310,32 @@ function PlaysBoard() {
+         method: "PUT",
+         headers: { "content-type": "application/json" },
+         body: JSON.stringify(installationBody(item, mode, item.installation)),
++        workspaceScope: scope,
+       })
++      if (!scope.isCurrent?.()) return
++      const payload: unknown = await response.json().catch(() => null)
+       if (!response.ok) {
+-        const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null
+-        throw new Error(typeof payload?.detail === "string" ? payload.detail : "Could not change this play's authority.")
++        const detail = (payload as { detail?: unknown } | null)?.detail
++        throw new Error(typeof detail === "string" ? detail : "Could not change this play's authority.")
+       }
++      // Only a saved set-up for this play, in this workspace, at the mode asked for confirms the grant.
++      const saved = readScopedPlayInstallation(payload, item.play.key, scope).installation
++      if (saved?.operatingMode !== mode) throw new Error("The change couldn't be confirmed. Refresh the play before trying again.")
+       toast.success(`${item.play.name}: ${label.replace(/^Grant |^Turn on /, "")} is on`)
+       setGrantTarget(null)
+       await Promise.all([mutate(), mutateImpact()])
+     } catch (err) {
++      if (!scope.isCurrent?.()) return
+       toast.error(err instanceof Error ? err.message : "Could not change this play's authority.")
+     } finally {
+-      setGranting(false)
++      if (scope.isCurrent?.()) setGranting(false)
+     }
+   }
+ 
+   const loading = isLoading && !data
+ 
+   return (
+-    <div className="ov-page dash" data-composition="operate">
++    <div className="ov-page dash pl-page" data-composition="operate">
+       <section aria-labelledby="plays-hero" className="ov-hero">
+         <div className="ov-hero-art">
+           <PlaysArt />
+@@ -388,47 +430,27 @@ function PlaysBoard() {
+       ) : null}
+ 
+       {plays.length ? (
+-        <section className="pl-card-sec" aria-labelledby="plays-levels">
+-          <div className="pl-lvls-head">
+-            <div>
+-              <h2 id="plays-levels">Authority levels</h2>
+-              <p>Every play starts in Observe. Grant more authority when the results earn it.</p>
+-            </div>
+-            <span className="hint">Select a level to filter the list</span>
+-          </div>
+-          <div className="pl-lvls" role="group" aria-label="Filter by authority level">
+-            {TIERS.map((tier) => {
+-              const count = summary.tiers[tier.tier]
+-              const share = shareOf(count, summary.total)
+-              const on = filters.tier === tier.tier
+-              return (
+-                <button
+-                  key={tier.tier}
+-                  type="button"
+-                  className="pl-lvl"
+-                  data-tier={tier.tier}
+-                  aria-pressed={on}
+-                  onClick={() => setFilters(on ? EMPTY_FILTERS : { ...EMPTY_FILTERS, tier: tier.tier })}
+-                >
+-                  <span className="top">
+-                    <span className="pl-lnum">{tier.n}</span>
+-                    <span className="eb">{TIER_LABEL[tier.tier]}</span>
+-                    {on ? <span className="sel">Showing</span> : null}
+-                  </span>
+-                  <span className="n">
+-                    <strong>{count}</strong>
+-                    {count === 1 ? "play" : "plays"} · {share}% of total
+-                  </span>
+-                  <span className="t">{tier.title}</span>
+-                  <span className="d">{tier.body}</span>
+-                  <span className="bar" aria-hidden>
+-                    <i style={{ width: `${share}%` }} />
+-                  </span>
+-                </button>
+-              )
+-            })}
+-          </div>
+-        </section>
++        <details className="pl-howauth">
++          <summary>
++            <span className="t">How authority works</span>
++            <span className="d">Every play starts in Observe. Grant more authority when the results earn it.</span>
++          </summary>
++          <ol>
++            {TIERS.map((tier) => (
++              <li key={tier.tier} data-tier={tier.tier}>
++                <span className="pl-lnum" aria-hidden>
++                  {tier.n}
++                </span>
++                <span>
++                  <b>
++                    {TIER_LABEL[tier.tier]} · {tier.title}
++                  </b>
++                  <span>{tier.body}</span>
++                </span>
++              </li>
++            ))}
++          </ol>
++        </details>
+       ) : null}
+ 
+       {!error || data ? (
+@@ -536,7 +558,7 @@ function PlaysBoard() {
+                       key={item.play.key}
+                       item={item}
+                       selected={selected?.play.key === item.play.key}
+-                      onSelect={() => setSelectedKey(item.play.key)}
++                      onSelect={() => openPlay(item.play.key)}
+                     />
+                   ))}
+                 </div>
+@@ -559,7 +581,7 @@ function PlaysBoard() {
+                               item={item}
+                               compact
+                               selected={selected?.play.key === item.play.key}
+-                              onSelect={() => setSelectedKey(item.play.key)}
++                              onSelect={() => openPlay(item.play.key)}
+                             />
+                           ))
+                         )}
+@@ -572,7 +594,7 @@ function PlaysBoard() {
+                   <table className="pl-tbl" aria-label="Plays">
+                     <colgroup>
+                       <col />
+-                      <col style={{ width: 150 }} />
++                      <col className="pl-c-dept" style={{ width: 150 }} />
+                       <col style={{ width: 128 }} />
+                       <col style={{ width: 150 }} />
+                       <col style={{ width: 104 }} />
+@@ -582,7 +604,7 @@ function PlaysBoard() {
+                     <thead>
+                       <tr>
+                         <th scope="col">Play</th>
+-                        <th scope="col">Department</th>
++                        <th scope="col" className="pl-c-dept">Department</th>
+                         <th scope="col">Authority</th>
+                         <th scope="col">Readiness</th>
+                         <th scope="col">Apps</th>
+@@ -601,15 +623,16 @@ function PlaysBoard() {
+                           <tr
+                             key={item.play.key}
+                             aria-selected={selected?.play.key === item.play.key}
+-                            onClick={() => setSelectedKey(item.play.key)}
++                            onClick={() => openPlay(item.play.key)}
+                           >
+                             <td>
+-                              <button type="button" className="pl-namebtn" onClick={() => setSelectedKey(item.play.key)}>
++                              {/* Activates the row: its click (mouse or keyboard) bubbles to the row's handler, so it opens once. */}
++                              <button type="button" className="pl-namebtn">
+                                 <span className="pl-name">{item.play.name}</span>
+                                 <span className="pl-desc">{item.play.objective}</span>
+                               </button>
+                             </td>
+-                            <td>
++                            <td className="pl-c-dept">
+                               <span className="pl-dept">
+                                 <span className="pl-dsq" style={{ background: DEPT_SWATCH[dept] }} aria-hidden />
+                                 {departmentLabel(dept)}
+@@ -659,6 +682,8 @@ function PlaysBoard() {
+             {selected ? (
+               <PlaySide
+                 item={selected}
++                identity={identity}
++                scope={scope}
+                 verified={verifiedByPlay.get(selected.play.key) ?? 0}
+                 onGrant={(mode, label) => setGrantTarget({ item: selected, mode, label })}
+               />
+@@ -749,10 +774,14 @@ function PlayCard({
+ 
+ function PlaySide({
+   item,
++  identity,
++  scope,
+   verified,
+   onGrant,
+ }: {
+   item: PlayListItem
++  identity: ApprovalWorkspaceIdentity
++  scope: RequestWorkspaceScope | undefined
+   verified: number
+   onGrant: (mode: PlayOperatingMode, label: string) => void
+ }) {
+@@ -762,23 +791,40 @@ function PlaySide({
+   const readiness = readinessOf(item)
+   const chips = connectorChips(item)
+   return (
+-    <aside className={cn("au-side", `tone-${tier}`)} aria-label={`${item.play.name} details`}>
+-      <div className="au-side-art">
+-        <PlayDetailArt />
+-      </div>
++    <aside className={cn("au-side pl-side", `tone-${tier}`)} aria-label={`${item.play.name} details`}>
+       <div className="ov-chips">
+         <TierChip tier={tier} />
+         <span className="au-tag">{departmentLabel(dept)}</span>
+       </div>
+-      <h3>{item.play.name}</h3>
++      <h3>
++        <Link href={`/plays/${item.play.key}`}>{item.play.name}</Link>
++      </h3>
+       <p className="desc">{item.play.objective}</p>
+ 
++      <div className="pl-side-act">
++        {next ? (
++          <button type="button" className="ov-btn sm green" onClick={() => onGrant(next.mode, next.label)}>
++            {next.label}
++          </button>
++        ) : readiness !== "ready" ? (
++          <Link className="ov-btn sm green" href={setupHref(item.readiness)}>
++            Finish setup
++          </Link>
++        ) : null}
++        <Link className="ov-btn sm" href={`/plays/${item.play.key}`}>
++          Preview a run <ArrowRight size={14} aria-hidden />
++        </Link>
++      </div>
++      {readiness !== "ready" && item.readiness.blockers?.[0] ? (
++        <BlockerNote blocker={item.readiness.blockers[0]} />
++      ) : null}
++
+       <span className="au-eyebrow">Authority</span>
+       <ol className="au-ladder" aria-label="Authority levels">
+         {ladder(item).map((rung) => (
+           <li key={rung.tier} className={cn("au-rung", rung.state, `tone-${rung.tier}`)}>
+             <b>{rung.label}</b>
+-            <span>{rung.state === "current" ? "Current" : rung.state === "earned" ? "Earned" : "Locked"}</span>
++            <span>{rungLabel(rung.state, rung.tier, tier)}</span>
+           </li>
+         ))}
+       </ol>
+@@ -817,25 +863,78 @@ function PlaySide({
+         </>
+       ) : null}
+ 
+-      {readiness !== "ready" && item.readiness.blockers?.[0] ? (
+-        <BlockerNote blocker={item.readiness.blockers[0]} />
+-      ) : null}
++      <PlayHistory playKey={item.play.key} identity={identity} scope={scope} />
++    </aside>
++  )
++}
+ 
+-      <div className="au-side-foot">
+-        {next ? (
+-          <button type="button" className="ov-btn sm green" onClick={() => onGrant(next.mode, next.label)}>
+-            {next.label}
+-          </button>
+-        ) : readiness !== "ready" ? (
+-          <Link className="ov-btn sm green" href={setupHref(item.readiness)}>
+-            Finish setup
+-          </Link>
+-        ) : null}
+-        <Link className="ov-btn sm" href={`/plays/${item.play.key}`}>
+-          Preview a run <ArrowRight size={14} aria-hidden />
+-        </Link>
++const TIER_RANK: Record<PlayTier, number> = { off: 0, observe: 1, recommend: 2, act: 3 }
++
++/** A rung below the current level is behind the play; one above is only available, never "earned". */
++function rungLabel(state: "current" | "earned" | "locked", rung: PlayTier, current: PlayTier): string {
++  if (state === "current") return "Current"
++  if (TIER_RANK[rung] < TIER_RANK[current]) return "Passed"
++  return state === "earned" ? "Can be granted" : "Locked"
++}
++
++/**
++ * The selected play's own latest results: Play history, never a goal's progress. Same scoped read
++ * and cache entry as the Play page's results.
++ */
++function PlayHistory({
++  playKey,
++  identity,
++  scope,
++}: {
++  playKey: string
++  identity: ApprovalWorkspaceIdentity
++  scope: RequestWorkspaceScope | undefined
++}) {
++  const { data, error, isLoading } = useSWR<PlayOutcomesResponse>(
++    scope ? ([playDetailEndpoint(playKey, "outcomes"), identity.key] as const) : null,
++    ([url]: readonly [string, string]) => fetcher<PlayOutcomesResponse>(url, { workspaceScope: scope }),
++    { keepPreviousData: false },
++  )
++  const entries = useMemo(() => playHistory(data?.outcomes), [data])
++  const headingId = `play-history-${playKey}`
++  return (
++    <section className="pl-latest" aria-labelledby={headingId}>
++      <div className="pl-latest-head">
++        <span className="au-eyebrow" id={headingId}>
++          Play history
++        </span>
++        {entries.length ? <Link href={`/plays/${playKey}`}>See all</Link> : null}
+       </div>
+-    </aside>
++      <p className="pl-latest-note">This play&apos;s own results. A goal counts only what Gravitre attributes to it.</p>
++      {isLoading && !data ? (
++        <p className="pl-latest-note">Reading this play&apos;s history…</p>
++      ) : error ? (
++        <p className="pl-latest-note" role="alert">
++          Couldn&apos;t read this play&apos;s history right now.
++        </p>
++      ) : entries.length === 0 ? (
++        <p className="pl-latest-note">No results recorded yet. A finished run isn&apos;t a result until the source system confirms it.</p>
++      ) : (
++        <ul>
++          {entries.map((entry) => (
++            <li key={entry.id} data-state={entry.state}>
++              <span className="pl-latest-badge">{entry.badge}</span>
++              <span className="pl-latest-title">
++                {entry.metric}
++                {entry.value ? <b> {entry.value}</b> : null}
++              </span>
++              <span className="pl-latest-meta">
++                {entry.note}
++                {entry.at ? ` · ${whenLabel(entry.at)}` : ""}
++              </span>
++              <Link className="pl-latest-link" href={`/plays/${playKey}/results/${encodeURIComponent(entry.id)}`}>
++                Evidence<span className="ov-sr"> for {entry.metric}</span>
++              </Link>
++            </li>
++          ))}
++        </ul>
++      )}
++    </section>
+   )
+ }
+ 
+diff --git a/apps/web/components/dashboard/dashboard.css b/apps/web/components/dashboard/dashboard.css
+index e10b571624a974b5a7ed04700bb754f655996f9f..0f47f64ebd4545dab31d3814a110e3476e546a3e 100644
+--- a/apps/web/components/dashboard/dashboard.css
++++ b/apps/web/components/dashboard/dashboard.css
+@@ -94,7 +94,7 @@
+ .gv-ws .ov-page.dash .pl-seg button:focus-visible { outline: 2px solid #19c37d; outline-offset: -2px; }
+ 
+ .gv-ws .ov-page.dash .pl-tbl { width: 100%; min-width: 820px; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+-.gv-ws .ov-page.dash .pl-tbl thead th { position: sticky; top: 0; z-index: 1; background: var(--ov-band); border-top: 1px solid var(--ov-line); border-bottom: 1px solid var(--ov-border); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: #8a8b85; text-align: left; padding: 9px 12px; white-space: nowrap; }
++.gv-ws .ov-page.dash .pl-tbl thead th { position: sticky; top: 0; z-index: 1; background: var(--ov-band); border-top: 1px solid var(--ov-line); border-bottom: 1px solid var(--ov-border); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ov-muted); text-align: left; padding: 9px 12px; white-space: nowrap; }
+ .gv-ws .ov-page.dash .pl-tbl th:first-child, .gv-ws .ov-page.dash .pl-tbl td:first-child { padding-left: 20px; }
+ .gv-ws .ov-page.dash .pl-tbl th.num, .gv-ws .ov-page.dash .pl-tbl td.num { text-align: right; }
+ .gv-ws .ov-page.dash .pl-tbl tbody tr { cursor: pointer; border-bottom: 1px solid var(--ov-line); }
+@@ -104,7 +104,7 @@
+ .gv-ws .ov-page.dash .pl-tbl .pl-namebtn { all: unset; display: block; max-width: 100%; cursor: pointer; }
+ .gv-ws .ov-page.dash .pl-tbl .pl-namebtn:focus-visible { outline: 2px solid #19c37d; outline-offset: 2px; border-radius: 4px; }
+ .gv-ws .ov-page.dash .pl-name { display: block; font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ov-ink); }
+-.gv-ws .ov-page.dash .pl-desc { display: block; font-size: 12.5px; color: #8a8b85; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.gv-ws .ov-page.dash .pl-desc { display: block; font-size: 12.5px; color: var(--ov-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .gv-ws .ov-page.dash .pl-dept { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ov-ink-2); white-space: nowrap; }
+ .gv-ws .ov-page.dash .pl-dsq { width: 8px; height: 8px; border-radius: 2px; flex: none; background: #8a8b85; }
+ .gv-ws .ov-page.dash .pl-auth { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; border: 1px solid var(--ov-border); border-radius: 6px; padding: 2px 8px; background: var(--ov-card); color: var(--ov-ink-2); white-space: nowrap; }
+diff --git a/apps/web/components/plays/my-plays.css b/apps/web/components/plays/my-plays.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..219b57309baf34fd338be936c68cadfd6d151df9
+--- /dev/null
++++ b/apps/web/components/plays/my-plays.css
+@@ -0,0 +1,62 @@
++/* My plays (Gen 2): one authority explainer instead of three level cards that repeated the tabs,
++   and a list + detail layout where the detail stays in view and leads with its action. */
++
++.gv-ws .pl-howauth { margin: 0 0 16px; border: 1px solid var(--ov-line); border-radius: 14px; background: var(--ov-card); }
++.gv-ws .pl-howauth summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 18px; cursor: pointer; list-style: none; border-radius: 14px; }
++.gv-ws .pl-howauth summary::-webkit-details-marker { display: none; }
++.gv-ws .pl-howauth summary::before { content: "▸"; color: var(--ov-muted); font-size: 12px; transition: transform 0.15s ease; }
++.gv-ws .pl-howauth[open] summary::before { transform: rotate(90deg); }
++.gv-ws .pl-howauth summary:focus-visible { outline: 2px solid var(--ov-focus, #0f7b55); outline-offset: 2px; }
++.gv-ws .pl-howauth summary .t { font-size: 14px; font-weight: 600; color: var(--ov-head); }
++.gv-ws .pl-howauth summary .d { font-size: 13.5px; color: var(--ov-muted); }
++.gv-ws .pl-howauth ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--ov-line); }
++.gv-ws .pl-howauth li { display: flex; gap: 10px; padding: 14px 18px; border-left: 1px solid var(--ov-line); font-size: 13.5px; line-height: 1.5; color: var(--ov-muted); }
++.gv-ws .pl-howauth li:first-child { border-left: 0; }
++.gv-ws .pl-howauth li b { display: block; color: var(--ov-head); font-weight: 600; }
++@media (max-width: 760px) {
++  .gv-ws .pl-howauth ol { grid-template-columns: 1fr; }
++  .gv-ws .pl-howauth li { border-left: 0; border-top: 1px solid var(--ov-line); }
++  .gv-ws .pl-howauth li:first-child { border-top: 0; }
++}
++
++/* Detail: below 1024px a play opens its own page, so the stacked panel isn't shown. */
++@media (max-width: 1023px) {
++  .gv-ws .pl-page .pl-side { display: none; }
++}
++@media (min-width: 1024px) {
++  .gv-ws .pl-page .au-split { flex-wrap: nowrap; align-items: flex-start; }
++  .gv-ws .pl-page .au-main { flex: 1 1 auto; min-width: 0; }
++  .gv-ws .pl-page .pl-side { position: sticky; top: 12px; align-self: flex-start; flex: 0 0 340px; max-width: 340px; max-height: calc(100vh - 120px); overflow-y: auto; border-left: 1px solid var(--ov-line); }
++}
++.gv-ws .pl-side h3 a { color: inherit; text-decoration: none; }
++.gv-ws .pl-side h3 a:hover { text-decoration: underline; }
++.gv-ws .pl-side-act { display: flex; flex-wrap: wrap; gap: 8px; }
++
++.gv-ws .pl-latest { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--ov-line); }
++.gv-ws .pl-latest-head { display: flex; align-items: baseline; justify-content: space-between; padding-top: 10px; }
++.gv-ws .pl-latest-head a { font-size: 13px; color: var(--ov-head); text-decoration: underline; text-underline-offset: 2px; }
++.gv-ws .pl-latest-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ov-muted); }
++.gv-ws .pl-latest ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
++.gv-ws .pl-latest li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--ov-line); border-radius: 10px; background: var(--ov-card); }
++.gv-ws .pl-latest-badge { justify-self: start; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--ov-chip); color: var(--ov-ink-2); }
++.gv-ws .pl-latest li[data-state="verified_success"] .pl-latest-badge { background: #e3f3ea; color: #0b5a3c; }
++.gv-ws .pl-latest li[data-state="verified_failure"] .pl-latest-badge,
++.gv-ws .pl-latest li[data-state="inconclusive"] .pl-latest-badge { background: #fbeee0; color: #7a4510; }
++.gv-ws .pl-latest-title { font-size: 14px; font-weight: 500; color: var(--ov-head); }
++.gv-ws .pl-latest-title b { font-weight: 600; }
++.gv-ws .pl-latest-meta { font-size: 12.5px; color: var(--ov-muted); }
++.gv-ws .pl-latest-link { justify-self: start; font-size: 12.5px; color: var(--ov-head); text-decoration: underline; text-underline-offset: 2px; }
++.dark .gv-ws .pl-latest li[data-state="verified_success"] .pl-latest-badge { background: #12392a; color: #9ee0bf; }
++.dark .gv-ws .pl-latest li[data-state="verified_failure"] .pl-latest-badge,
++.dark .gv-ws .pl-latest li[data-state="inconclusive"] .pl-latest-badge { background: #3d2a14; color: #f3c58f; }
++
++/* With the detail beside the list, the department moves to the detail until there's room for both. */
++@media (min-width: 1024px) and (max-width: 1439px) {
++  .gv-ws .pl-page .pl-c-dept { display: none; }
++  .gv-ws .ov-page.dash .pl-page .pl-tbl { min-width: 0; }
++}
++
++/* Phones: the illustration filled the first screen. The stats above the tabs filter the same way. */
++@media (max-width: 599px) {
++  .gv-ws .pl-page .ov-hero-art { display: none; }
++}
+diff --git a/apps/web/lib/dashboard/business-kpis.ts b/apps/web/lib/dashboard/business-kpis.ts
+index d2584a4f690f4658f4880c712264048ef0a5a474..eb11bae3d1e02c8928e35bef86962d41ba165ab6 100644
+--- a/apps/web/lib/dashboard/business-kpis.ts
++++ b/apps/web/lib/dashboard/business-kpis.ts
+@@ -194,6 +194,8 @@ export function formatBusinessValue(
+             style: "currency",
+             currency,
+             notation: Math.abs(value) >= 100_000 ? "compact" : "standard",
++            // Compact currency otherwise keeps a trailing ".0" ("$184.0K").
++            minimumFractionDigits: 0,
+             maximumFractionDigits: Math.abs(value) >= 100_000 ? 1 : 0,
+           }).format(value)
+         } catch {
+diff --git a/apps/web/lib/plays/play-history.ts b/apps/web/lib/plays/play-history.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e594a39a1391ef96daa33d7de3f87121a8f2ea4b
+--- /dev/null
++++ b/apps/web/lib/plays/play-history.ts
+@@ -0,0 +1,94 @@
++/**
++ * A Play's own result history, read from Core's Play outcomes (`GET /api/plays/{key}/outcomes`).
++ *
++ * This is Play history, never a goal's progress: a goal counts only what Core attributes to it
++ * (CR-3 `linkedRecords`). Only a verified success carries a value. A verified failure, an actioned
++ * result still waiting for its source system, and an inconclusive window carry none, and none of
++ * them is shown as "no change".
++ */
++import { formatBusinessValue } from "@/lib/dashboard/business-kpis"
++
++export type PlayHistoryState =
++  | "verified_success"
++  | "verified_failure"
++  | "awaiting_verification"
++  | "inconclusive"
++  | "not_verified"
++
++/** Core's `verification_state` values (see `play_outcome_measurement`). Anything else is not verified. */
++const STATE: Record<string, PlayHistoryState> = {
++  "VERIFIED SUCCESS": "verified_success",
++  "VERIFIED FAILURE": "verified_failure",
++  ACTIONED: "awaiting_verification",
++  INCONCLUSIVE: "inconclusive",
++}
++
++export const PLAY_HISTORY_BADGE: Record<PlayHistoryState, string> = {
++  verified_success: "Verified success",
++  verified_failure: "Verified · unsuccessful",
++  awaiting_verification: "Awaiting verification",
++  inconclusive: "Inconclusive",
++  not_verified: "Not verified",
++}
++
++const NOTE: Record<Exclude<PlayHistoryState, "verified_success">, string> = {
++  verified_failure: "The source system confirmed it didn't succeed. It carries no measurement.",
++  awaiting_verification: "Actioned. Waiting for the source system to confirm a result.",
++  inconclusive: "The measurement window closed without decisive evidence. Not counted.",
++  not_verified: "Not counted until the source system verifies it.",
++}
++
++export type PlayHistoryEntry = {
++  id: string
++  state: PlayHistoryState
++  badge: string
++  metric: string
++  /** Only a verified success with a measured, finite delta has a value. */
++  value: string | null
++  note: string
++  at: string | null
++}
++
++function rec(value: unknown): Record<string, unknown> {
++  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
++}
++
++function text(value: unknown): string | null {
++  return typeof value === "string" && value.trim() ? value.trim() : null
++}
++
++function metricLabel(key: string | null): string {
++  if (!key) return "Business result"
++  const words = key.replaceAll("_", " ").trim()
++  return words.charAt(0).toUpperCase() + words.slice(1)
++}
++
++/** One Core outcome row as a history entry, or null when it has no id. */
++export function playHistoryEntry(row: unknown): PlayHistoryEntry | null {
++  const r = rec(row)
++  const id = text(r.id)
++  if (!id) return null
++  const meta = rec(r.metadata)
++  const state = STATE[text(meta.verification_state) ?? ""] ?? "not_verified"
++  const at = text(r.measured_at) ?? text(r.created_at)
++  const base = { id, state, badge: PLAY_HISTORY_BADGE[state], metric: metricLabel(text(meta.metric_key)), at }
++  if (state !== "verified_success") return { ...base, value: null, note: NOTE[state] }
++  const delta = meta.delta_value
++  if (typeof delta !== "number" || !Number.isFinite(delta)) {
++    return { ...base, value: null, note: "Verified, without a measured value." }
++  }
++  const currency = text(meta.currency)
++  const unit = text(meta.unit) ?? (currency ? "currency" : null)
++  const formatted = formatBusinessValue(delta, unit, currency)
++  return { ...base, value: delta > 0 ? `+${formatted}` : formatted, note: "Verified change in the source system." }
++}
++
++/** The most recent entries first; rows without an id are dropped. */
++export function playHistory(rows: unknown, limit = 3): PlayHistoryEntry[] {
++  if (!Array.isArray(rows)) return []
++  return rows
++    .map(playHistoryEntry)
++    .filter((entry): entry is PlayHistoryEntry => entry !== null)
++    .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))
++    .slice(0, limit)
++}
+-- 
+2.43.0
+

@@ -1,0 +1,2105 @@
+From 11e1fed0544f81242071f5c16d53056eacbd824d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 00:37:14 +0000
+Subject: [PATCH 01/14] feat(goals): Gen 2 Goals overview on CR-1/CR-3, scoped
+ to the active workspace
+
+- Goal list, per-goal progress and the "Waiting on you" decisions are keyed
+  by user, workspace and environment and pinned to that scope. Status
+  writes carry the same scope.
+- Measured means Core's canonical category. Counts only add like with
+  like; an unknown or unreadable verified total is left out and named,
+  never counted as zero. Row next steps come from Core's linked records.
+- No lifecycle or edit actions on Core-measured goals: Core has no
+  lifecycle route for them and refuses direct writes.
+- CR-1 promotion for legacy drafts, owners and admins only: Core preview
+  first, confirm only what was previewed, expectedUpdatedAt from the
+  reviewed goal, reload on 409, unknown outcome settled with resolve.
+- "In motion" becomes "Active" (approved is not proven); a contract's
+  relative target is no longer read as an absolute number.
+- Decisions on the rail use the approvals model and deep-link by id.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../__tests__/goals/goal-promotion.test.tsx   | 239 ++++++++++++++
+ .../gravitre/goals-redesign.test.tsx          | 101 +++++-
+ apps/web/app/(app)/goals/page.tsx             | 256 ++++++++++-----
+ apps/web/components/goals/goal-card.tsx       | 297 +-----------------
+ .../goals/goal-promotion-dialog.tsx           | 284 +++++++++++++++++
+ apps/web/components/goals/goal-row.tsx        | 239 ++++++++++++++
+ apps/web/components/goals/goals.css           |  88 ++++++
+ apps/web/lib/e2e-shot-fixtures.ts             |  30 ++
+ apps/web/lib/goal-insights.ts                 |   7 +-
+ apps/web/lib/goals-list.ts                    |   6 +-
+ apps/web/lib/goals/goal-promotion.ts          | 123 ++++++++
+ apps/web/lib/goals/goals-overview.ts          | 132 ++++++++
+ 12 files changed, 1429 insertions(+), 373 deletions(-)
+ create mode 100644 apps/web/__tests__/goals/goal-promotion.test.tsx
+ create mode 100644 apps/web/components/goals/goal-promotion-dialog.tsx
+ create mode 100644 apps/web/components/goals/goal-row.tsx
+ create mode 100644 apps/web/lib/goals/goal-promotion.ts
+ create mode 100644 apps/web/lib/goals/goals-overview.ts
+
+diff --git a/apps/web/__tests__/goals/goal-promotion.test.tsx b/apps/web/__tests__/goals/goal-promotion.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..775f559888a64288a95905b8f2447b75b69df61b
+--- /dev/null
++++ b/apps/web/__tests__/goals/goal-promotion.test.tsx
+@@ -0,0 +1,239 @@
++// @vitest-environment jsdom
++import React, { act } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++import type { ObjectiveProgress, ObjectiveResolution } from "@/lib/api"
++import type { GoalRecord } from "@/lib/goals-list"
++
++const mocks = vi.hoisted(() => ({ resolve: vi.fn(), promote: vi.fn() }))
++vi.mock("@/lib/api", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("@/lib/api")>()
++  return { ...actual, objectivesApi: { ...actual.objectivesApi, resolve: mocks.resolve, promote: mocks.promote } }
++})
++vi.mock("next/link", () => ({
++  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
++    <a href={href} {...rest}>
++      {children}
++    </a>
++  ),
++}))
++;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
++
++import { ApiRequestError } from "@/lib/api"
++import { GoalPromotionDialog } from "@/components/goals/goal-promotion-dialog"
++import { previewMatches, promotionRequest, readPreview } from "@/lib/goals/goal-promotion"
++import { canPromote, lifecycleAllowed, overviewStats, rowNext, type ProgressRead } from "@/lib/goals/goals-overview"
++
++const SCOPE = { orgId: "org-a", environment: "production" }
++const draft: GoalRecord = { id: "g1", objective: "Book more qualified meetings", status: "draft", updatedAt: "2026-12-01T10:00:00+00:00" }
++
++function preview(over: { target?: Record<string, unknown>; metricKey?: string } = {}): ObjectiveResolution {
++  return {
++    status: "preview",
++    objectiveId: null,
++    legacyGoalId: "g1",
++    brief: {
++      contract: {
++        metricKey: over.metricKey ?? "meetings_booked",
++        metricLabel: "Meetings booked",
++        unit: "count",
++        target: over.target ?? { value: 30, relative: false, period: "month" },
++        alternatives: [{ metricKey: "qualified_leads", label: "Qualified leads", score: 1 }],
++      },
++      plan: { steps: [{ playKey: "meeting_follow_up", name: "Meeting follow-up" }] },
++      summary: "Book 30 meetings in the last 30 days.",
++    },
++  }
++}
++
++describe("CR-1 helpers", () => {
++  it("reads Core's preview without guessing", () => {
++    const ready = readPreview(preview())
++    expect(ready).toMatchObject({ kind: "ready", metricKey: "meetings_booked", target: 30, period: "month", steps: ["Meeting follow-up"] })
++    // A relative target ("20% more") isn't absolute: Core needs the number.
++    expect(readPreview(preview({ target: { value: 24, requested: 20, relative: true, period: "quarter" } }))).toMatchObject({ target: null, relative: true, period: "quarter" })
++    expect(readPreview({ status: "resolved", objectiveId: "g1" })).toEqual({ kind: "resolved" })
++    expect(readPreview({ status: "clarification_required", objectiveId: null, legacyGoalId: "g1", summary: "Provide a business objective." })).toMatchObject({ kind: "clarify", question: "Provide a business objective." })
++  })
++
++  it("confirms only what was previewed", () => {
++    const p = readPreview(preview())
++    expect(previewMatches(p, { metricKey: "meetings_booked", target: 30, period: "month" })).toBe(true)
++    expect(previewMatches(p, { metricKey: "meetings_booked", target: 31, period: "month" })).toBe(false)
++    expect(previewMatches(p, { metricKey: "qualified_leads", target: 30, period: "month" })).toBe(false)
++  })
++
++  it("sends a timezone-aware reviewed time and refuses without one", () => {
++    expect(promotionRequest("2026-12-01T10:00:00", { metricKey: "m", target: 1, period: "week" })?.expectedUpdatedAt).toBe("2026-12-01T10:00:00Z")
++    expect(promotionRequest("2026-12-01T10:00:00+00:00", { metricKey: "m", target: 1, period: "week" })?.expectedUpdatedAt).toBe("2026-12-01T10:00:00+00:00")
++    expect(promotionRequest(undefined, { metricKey: "m", target: 1, period: "week" })).toBeNull()
++    expect(promotionRequest("2026-12-01T10:00:00Z", { metricKey: "m", target: null, period: "week" })).toBeNull()
++  })
++
++  it("offers promotion only for legacy drafts Core accepts, and no lifecycle for measured goals", () => {
++    expect(canPromote(draft)).toBe(true)
++    expect(canPromote({ ...draft, status: "active" })).toBe(false)
++    expect(canPromote({ ...draft, category: "objective" })).toBe(false)
++    expect(canPromote({ ...draft, objective: "ab" })).toBe(false)
++    expect(canPromote({ ...draft, updatedAt: undefined })).toBe(false)
++    expect(lifecycleAllowed({ ...draft, category: "objective" })).toBe(false)
++    expect(lifecycleAllowed(draft)).toBe(true)
++    expect(rowNext(draft, undefined, { canPromote: true })).toEqual({ kind: "promote", label: "Make it measurable" })
++    expect(rowNext(draft, undefined, { canPromote: false }).kind).toBe("continue")
++  })
++})
++
++describe("overview counts", () => {
++  const progress = (over: Partial<ObjectiveProgress>): ObjectiveProgress =>
++    ({ metricKey: "m", attributedToObjective: { m: 2 }, attributionStatus: "available", actionsAwaitingVerification: 1, plan: [], linkedRecords: { status: "available", runs: [], truncated: false }, ...over }) as ObjectiveProgress
++  const goal = (id: string): GoalRecord => ({ id, objective: id, status: "active", category: "objective" })
++
++  it("leaves unknown totals out instead of counting them as zero", () => {
++    const reads: Record<string, ProgressRead> = {
++      a: { state: "loaded", progress: progress({}) },
++      b: { state: "loaded", progress: progress({ attributionStatus: "unavailable" }) },
++      c: { state: "failed" },
++      d: { state: "loaded", progress: progress({ attributedToObjective: { m: 0 } }) },
++    }
++    expect(overviewStats(["a", "b", "c", "d"].map(goal), reads)).toEqual({ measured: 4, movedByVerified: 1, awaiting: 3, needANumber: 0, unknown: 2 })
++  })
++
++  it("shows nothing rather than zero before any progress is read", () => {
++    expect(overviewStats([goal("a")], {})).toMatchObject({ movedByVerified: null, awaiting: null })
++  })
++
++  it("points a measured goal with a pending decision at that decision", () => {
++    const read: ProgressRead = {
++      state: "loaded",
++      progress: progress({
++        target: 10,
++        linkedRecords: { status: "available", truncated: false, runs: [{ runId: "r1", playRunId: "p1", status: "awaiting_approval", approvalStatus: "pending", approvals: [{ approvalId: "ap1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] }] },
++      }),
++    }
++    expect(rowNext(goal("a"), read)).toEqual({ kind: "link", label: "Review decision", href: "/approvals?id=ap1" })
++  })
++})
++
++let root: Root
++let host: HTMLDivElement
++const onChanged = vi.fn()
++const onOpenChange = vi.fn()
++
++async function flush() {
++  await act(async () => {
++    await new Promise((r) => setTimeout(r, 0))
++  })
++}
++async function open(goal: GoalRecord = draft) {
++  await act(async () => {
++    root.render(<GoalPromotionDialog goal={goal} scope={SCOPE} open onOpenChange={onOpenChange} onChanged={onChanged} />)
++  })
++  await flush()
++}
++const button = (label: string) => Array.from(document.querySelectorAll("button")).find((b) => b.textContent === label) as HTMLButtonElement | undefined
++const text = () => document.body.textContent ?? ""
++async function click(label: string) {
++  const b = button(label)
++  if (!b) throw new Error(`Missing button: ${label}`)
++  await act(async () => b.click())
++  await flush()
++}
++function setValue(el: HTMLInputElement | HTMLSelectElement, value: string) {
++  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
++  act(() => {
++    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value)
++    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }))
++  })
++}
++
++beforeEach(() => {
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++  mocks.resolve.mockReset()
++  mocks.promote.mockReset()
++  onChanged.mockReset()
++  onOpenChange.mockReset()
++})
++afterEach(() => {
++  act(() => root.unmount())
++  host.remove()
++  document.body.innerHTML = ""
++})
++
++describe("make a goal measurable", () => {
++  it("previews with Core, then promotes exactly what was previewed", async () => {
++    mocks.resolve.mockResolvedValue(preview())
++    mocks.promote.mockResolvedValue({ objectiveId: "g1", status: "promoted" })
++    await open()
++    expect(mocks.resolve).toHaveBeenCalledWith("g1", {}, SCOPE)
++    expect(text()).toContain("Meeting follow-up")
++    await click("Make it measurable")
++    expect(mocks.promote).toHaveBeenCalledWith(
++      "g1",
++      { expectedUpdatedAt: "2026-12-01T10:00:00+00:00", metricKey: "meetings_booked", target: 30, period: "month", confirmed: true },
++      SCOPE,
++    )
++    expect(text()).toContain("This goal is now measured by Gravitre")
++    expect(document.querySelector('a[href="/goals/g1"]')).not.toBeNull()
++    expect(onChanged).toHaveBeenCalledTimes(1)
++  })
++
++  it("asks for a new preview when the person changes the target", async () => {
++    mocks.resolve.mockResolvedValueOnce(preview()).mockResolvedValueOnce(preview({ target: { value: 40, relative: false, period: "month" } }))
++    await open()
++    setValue(document.querySelector('input[type="number"]') as HTMLInputElement, "40")
++    expect(button("Make it measurable")).toBeUndefined()
++    await click("Preview")
++    expect(mocks.resolve).toHaveBeenLastCalledWith("g1", { metricKey: "meetings_booked", target: 40, period: "month" }, SCOPE)
++    expect(button("Make it measurable")).toBeDefined()
++  })
++
++  it("needs an absolute number when the goal states a change", async () => {
++    mocks.resolve.mockResolvedValue(preview({ target: { value: 24, requested: 20, relative: true, period: "quarter" } }))
++    await open()
++    expect(text()).toContain("Enter the number to reach")
++    expect(button("Make it measurable")).toBeUndefined()
++    expect(button("Preview")?.disabled).toBe(true)
++  })
++
++  it("offers a reload when the goal changed (409)", async () => {
++    mocks.resolve.mockResolvedValue(preview())
++    mocks.promote.mockRejectedValue(new ApiRequestError("Goal changed or promotion does not match", 409, {}))
++    await open()
++    await click("Make it measurable")
++    expect(text()).toContain("This goal changed since you opened it")
++    await click("Reload goals")
++    expect(onChanged).toHaveBeenCalledTimes(1)
++    expect(onOpenChange).toHaveBeenCalledWith(false)
++  })
++
++  it("settles an unknown outcome by asking Core again", async () => {
++    mocks.resolve.mockResolvedValueOnce(preview()).mockResolvedValueOnce({ status: "resolved", objectiveId: "g1" })
++    mocks.promote.mockRejectedValue(new ApiRequestError("Bad gateway", 502, {}))
++    await open()
++    await click("Make it measurable")
++    expect(mocks.resolve).toHaveBeenLastCalledWith("g1", {}, SCOPE)
++    expect(text()).toContain("This goal is now measured by Gravitre")
++    expect(onChanged).toHaveBeenCalledTimes(1)
++  })
++
++  it("says nothing changed when Core confirms the promotion didn't happen", async () => {
++    mocks.resolve.mockResolvedValueOnce(preview()).mockResolvedValueOnce(preview())
++    mocks.promote.mockRejectedValue(new TypeError("Failed to fetch"))
++    await open()
++    await click("Make it measurable")
++    expect(text()).toContain("It wasn't made measurable. Nothing changed")
++    expect(onChanged).not.toHaveBeenCalled()
++  })
++
++  it("explains a role refusal without retrying", async () => {
++    mocks.resolve.mockResolvedValue(preview())
++    mocks.promote.mockRejectedValue(new ApiRequestError("Organization administrator required", 403, {}))
++    await open()
++    await click("Make it measurable")
++    expect(text()).toContain("Only owners and admins can make a goal measurable")
++    expect(mocks.promote).toHaveBeenCalledTimes(1)
++    expect(mocks.resolve).toHaveBeenCalledTimes(1)
++  })
++})
+diff --git a/apps/web/__tests__/gravitre/goals-redesign.test.tsx b/apps/web/__tests__/gravitre/goals-redesign.test.tsx
+index 2b5e3bef9a353f6ea3c7afbcbaec614ed980401a..cfd0916ec3d956dcbfc360abbd793ceeed510529 100644
+--- a/apps/web/__tests__/gravitre/goals-redesign.test.tsx
++++ b/apps/web/__tests__/gravitre/goals-redesign.test.tsx
+@@ -6,6 +6,7 @@ import type { DemoAssignment } from "@/lib/demo-assignments"
+ import type { GoalRecord } from "@/lib/goals-list"
+ import {
+   findRelatedAssignment,
++  goalMetrics,
+   goalMeasure,
+   goalSetupChecklist,
+   goalStrengthChecks,
+@@ -16,13 +17,28 @@ const state = vi.hoisted(() => ({
+   fetch: vi.fn(),
+   mutate: vi.fn(),
+   entries: {} as Record<string, { data?: unknown; error?: Error; isLoading?: boolean }>,
++  admin: false,
+ }))
++// Scoped keys are [name, user, workspace, ...]: look entries up by name (and goal ids for progress).
++const entryKey = (key: unknown) =>
++  typeof key === "string"
++    ? key
++    : Array.isArray(key) && typeof key[0] === "string"
++      ? key[0] === "goals-progress"
++        ? `goals-progress:${key[3]}`
++        : key[0]
++      : JSON.stringify(key)
+ vi.mock("swr", () => ({
+   default: (key: unknown) => ({
+-    ...(key ? state.entries[typeof key === "string" ? key : JSON.stringify(key)] : {}),
++    ...(key ? state.entries[entryKey(key)] : {}),
+     mutate: state.mutate,
+   }),
+ }))
++vi.mock("@/lib/use-approval-workspace", () => ({
++  useApprovalWorkspace: () => ({ identity: { userId: "u1", workspace: '["org-1","production"]', key: "k" }, loading: false, signedIn: true }),
++  useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org-1", environment: "production" } }),
++}))
++vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: state.admin, showAdmin: state.admin, confirmed: true }) }))
+ vi.mock("@/lib/fetcher", () => ({ apiFetch: state.fetch, fetcher: vi.fn(), ApiError: Error }))
+ vi.mock("@/lib/api", () => ({
+   connectorsApi: { list: vi.fn() },
+@@ -143,6 +159,7 @@ let root: Root
+ let host: HTMLDivElement
+ beforeEach(() => {
+   vi.clearAllMocks()
++  state.admin = false
+   state.entries = {}
+   host = document.createElement("div")
+   document.body.append(host)
+@@ -174,14 +191,27 @@ function type(selector: string, value: string) {
+ }
+ const response = (body: unknown, ok = true) => ({ ok, json: async () => body })
+ 
++describe("objective contract target", () => {
++  it("reads an objective contract's absolute target, never its relative request", () => {
++    const objective = (target: unknown) =>
++      goalMetrics({ ...active, successMetrics: { contract: { metricKey: "won_revenue", target } } })
++    expect(objective({ value: 115000, requested: 15, relative: true, period: "month" }).target).toBe(115000)
++    // "+15%" with no verified baseline: value is null, so the target stays unset rather than 15.
++    expect(objective({ value: null, requested: 15, relative: true, period: "month" }).target).toBeNull()
++    expect(objective(42).target).toBe(42)
++  })
++})
++
+ describe("Goals page", () => {
+   it("shows live status counts, filters by tab and shows related work with a link", async () => {
+     state.entries["goals-list"] = { data: [draft, active] }
+     state.entries["assignments-list"] = { data: [assignment({})] }
+     render(<GoalsPage />)
+     const tabs = host.querySelectorAll('nav[aria-label="Goal status"] button')
+-    expect([...tabs].map((t) => t.textContent)).toEqual(["1In motion", "1Draft", "0Paused", "0Completed", "0Cancelled"])
+-    // In motion is the default tab when something is active.
++    expect([...tabs].map((t) => t.textContent)).toEqual(["1Active", "1Draft", "0Paused", "0Completed", "0Cancelled"])
++    // Active is the default tab when something is active. Active means approved, not proven.
++    expect(host.textContent).not.toContain("In motion")
++    expect(host.textContent).not.toContain("Every run moves the number")
+     expect(host.textContent).toContain("Reduce overdue invoices")
+     expect(host.textContent).not.toContain("Get 100 MSP leads into HubSpot")
+     expect(host.textContent).toContain("Due Dec 31, 2026")
+@@ -218,9 +248,72 @@ describe("Goals page", () => {
+     await click("Pause goal")
+     expect(state.fetch).toHaveBeenCalledWith(
+       "/api/goals/g2",
+-      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ status: "paused" }) }),
++      expect.objectContaining({
++        method: "PATCH",
++        body: JSON.stringify({ status: "paused" }),
++        workspaceScope: expect.objectContaining({ orgId: "org-1", environment: "production" }),
++      }),
+     )
+   })
++
++  const measuredGoal = (id: string, over: Partial<GoalRecord> = {}) =>
++    ({ ...active, id, category: "objective", successMetrics: { contract: { metricKey: "meetings_booked", target: { value: 34 } } }, ...over }) as GoalRecord
++  const progressOf = (over: Record<string, unknown> = {}) => ({
++    metricKey: "meetings_booked", current: 19, target: 34, remaining: 15, metrics: [],
++    attributedToObjective: { meetings_booked: 3 }, attributionStatus: "available", actionsAwaitingVerification: 4, plan: [],
++    linkedRecords: { status: "available", runs: [], truncated: false }, ...over,
++  })
++
++  it("opens measured goals in Goals, never in a separate Objectives destination, with no lifecycle actions", () => {
++    state.entries["goals-list"] = { data: [measuredGoal("g3")] }
++    state.entries["goals-progress:g3"] = { data: { g3: { state: "loaded", progress: progressOf() } } }
++    render(<GoalsPage />)
++    expect(host.querySelector('a[href^="/objectives"]')).toBeNull()
++    expect(host.querySelector('a[href="/goals/new"]')).toBeNull()
++    const row = host.querySelector(".go-row")!
++    expect(row.textContent).toContain("19of 34")
++    expect(row.textContent).toContain("4 awaiting confirmation, not counted")
++    expect(row.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("56")
++    // Core has no lifecycle route for these goals: no pause, complete, cancel or edit.
++    const items = [...row.querySelectorAll("[data-menu-item]")].map((b) => b.textContent)
++    expect(items).toEqual(["Open goal"])
++    expect(row.textContent).not.toContain("Pause goal")
++    expect(row.textContent).not.toContain("Edit goal")
++  })
++
++  it("counts like with like and never counts an unknown total as zero", () => {
++    state.entries["goals-list"] = { data: [measuredGoal("g3"), measuredGoal("g4"), measuredGoal("g5"), active] }
++    state.entries["goals-progress:g3,g4,g5"] = {
++      data: {
++        g3: { state: "loaded", progress: progressOf() },
++        g4: { state: "loaded", progress: progressOf({ attributionStatus: "unavailable", attributedToObjective: { meetings_booked: 0 }, actionsAwaitingVerification: 0 }) },
++        g5: { state: "loaded", progress: progressOf({ attributedToObjective: { meetings_booked: 0 }, actionsAwaitingVerification: 1 }) },
++      },
++    }
++    state.entries["/api/approvals"] = { data: { approvals: [{ id: "a1", title: "Send 6 follow-ups", requestedBy: "Follow up on warm replies", status: "pending" }] } }
++    render(<GoalsPage />)
++    const stats = [...host.querySelectorAll(".go-stats > div")].map((d) => d.querySelector("dt")?.textContent + "=" + d.querySelector("dd")?.firstChild?.textContent)
++    expect(stats).toEqual(["Measured goals=3", "Moved by verified results=1", "Awaiting confirmation=5", "Need a number=1"])
++    expect(host.querySelector(".go-stats")?.textContent).toContain("1 not known yet, not counted")
++    const unmeasured = [...host.querySelectorAll(".go-row")].find((r) => r.querySelector(`a[href="/goals/${active.id}"]`))!
++    expect(unmeasured.textContent).toContain("Needs a number")
++    // Core can't make an active legacy goal measurable: no promise of it.
++    expect(unmeasured.querySelector(".go-next-a")?.textContent).toBe("Open goal")
++    const wait = host.querySelector(".go-wait")!
++    expect(wait.textContent).toContain("1 decision")
++    expect(wait.querySelector('a[href="/approvals?id=a1"]')?.textContent).toBe("Send 6 follow-ups")
++  })
++
++  it("offers to make a draft measurable to owners and admins only", () => {
++    state.entries["goals-list"] = { data: [{ ...draft, updatedAt: "2026-12-01T10:00:00Z" }] }
++    render(<GoalsPage />)
++    expect(host.textContent).not.toContain("Make it measurable")
++
++    state.admin = true
++    render(<GoalsPage />)
++    const row = host.querySelector(".go-row")!
++    expect(row.querySelector(".go-next-a")?.textContent).toBe("Make it measurable")
++  })
+ })
+ 
+ describe("New goal flow", () => {
+diff --git a/apps/web/app/(app)/goals/page.tsx b/apps/web/app/(app)/goals/page.tsx
+index f427f8d2156e32c142e19db19fdae6a88ffe4222..7372182e4c94bcbfb9ea3c04fa8c4bc8cdb4fd1e 100644
+--- a/apps/web/app/(app)/goals/page.tsx
++++ b/apps/web/app/(app)/goals/page.tsx
+@@ -10,8 +10,14 @@ import { WsPage } from "@/components/workspace/ws-page"
+ import { WsArt } from "@/components/workspace/ws-art"
+ import { useWorkforce } from "@/hooks/use-workforce"
+ import { GoalWorkflowWizard } from "@/components/gravitre/goal-workflow-wizard"
+-import { GoalBoardCard, GoalCard } from "@/components/goals/goal-card"
+-import { apiFetch } from "@/lib/fetcher"
++import { GoalBoardCard } from "@/components/goals/goal-card"
++import { GoalRow } from "@/components/goals/goal-row"
++import { GoalPromotionDialog } from "@/components/goals/goal-promotion-dialog"
++import { apiFetch, fetcher as apiFetcher } from "@/lib/fetcher"
++import { objectivesApi } from "@/lib/api"
++import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
++import { useOrgAdmin } from "@/lib/use-org-admin"
++import { isMeasured, lifecycleAllowed, overviewStats, pendingApprovals, type ProgressRead } from "@/lib/goals/goals-overview"
+ import {
+   fetchGoalList,
+   GOALS_REFRESH_KEY,
+@@ -50,7 +56,7 @@ const HOW_IT_RUNS = [
+   { t: "Define the outcome", d: "One sentence, one number, one date." },
+   { t: "Gravitre drafts a plan", d: "Agents, workflows and data it will use." },
+   { t: "You approve the gates", d: "Writes to CRM or email always pause first." },
+-  { t: "Progress reports itself", d: "Every run moves the number, with evidence." },
++  { t: "Confirmed results count", d: "Only results your systems confirm move the number." },
+ ]
+ 
+ function dueTime(goal: GoalRecord): number {
+@@ -104,10 +110,16 @@ export default function GoalsPage() {
+   }
+   const [editing, setEditing] = useState<GoalRecord | null>(null)
+   const [template, setTemplate] = useState<GoalTemplate | null>(null)
++  // Every read on this page is keyed by user, workspace and environment and pinned to that scope,
++  // so a switch never shows one workspace's goals, numbers or decisions in another.
++  const { identity } = useApprovalWorkspace()
++  const { scope } = useActiveWorkspaceScope(identity)
++  const { isAdmin } = useOrgAdmin()
++  const [promoting, setPromoting] = useState<GoalRecord | null>(null)
+   const { data, error, isLoading, isValidating, mutate } = useSWR(
+-    GOALS_REFRESH_KEY,
+-    fetchGoalList,
+-    { refreshInterval: 30_000 },
++    identity && scope ? ([GOALS_REFRESH_KEY, identity.userId, identity.workspace] as const) : null,
++    () => fetchGoalList(scope),
++    { refreshInterval: 30_000, keepPreviousData: false },
+   )
+   const allGoals = useMemo(() => data ?? [], [data])
+   const { data: assignments } = useSWR(
+@@ -116,6 +128,30 @@ export default function GoalsPage() {
+     { revalidateOnFocus: false },
+   )
+ 
++  // Verified progress for measured goals, read once for the page and keyed by workspace so a
++  // switch never shows one workspace's numbers in another.
++  const measuredIds = useMemo(() => allGoals.filter(isMeasured).map((g) => g.id).sort().slice(0, 40), [allGoals])
++  const { data: progressData } = useSWR(
++    identity && scope && measuredIds.length ? (["goals-progress", identity.userId, identity.workspace, measuredIds.join(",")] as const) : null,
++    async () => {
++      const settled = await Promise.allSettled(measuredIds.map((id) => objectivesApi.progress(id, scope)))
++      return Object.fromEntries(
++        settled.map((r, i): [string, ProgressRead] => [measuredIds[i], r.status === "fulfilled" ? { state: "loaded", progress: r.value } : { state: "failed" }]),
++      )
++    },
++    { refreshInterval: 60_000, keepPreviousData: false },
++  )
++  const reads: Record<string, ProgressRead> = progressData ?? {}
++  const readOf = (goal: GoalRecord): ProgressRead | undefined => (isMeasured(goal) ? (reads[goal.id] ?? { state: "loading" }) : undefined)
++  const stats = overviewStats(allGoals, reads)
++  // The approvals queue's own key and scoped read (see useApprovalWorkspaceQueue): one cache entry.
++  const { data: approvalsData } = useSWR(
++    identity && scope ? (["/api/approvals", identity.userId, identity.workspace] as const) : null,
++    ([url]: readonly [string, string, string]) => apiFetcher<unknown>(url, { workspaceScope: scope }),
++    { revalidateOnFocus: false, refreshInterval: 60_000, keepPreviousData: false },
++  )
++  const waiting = pendingApprovals(approvalsData)
++
+   const countOf = useCallback(
+     (status: Tab) => allGoals.filter((g) => goalStatusOf(g) === status).length,
+     [allGoals],
+@@ -178,10 +214,13 @@ export default function GoalsPage() {
+     setWizardOpen(true)
+   }
+   async function setGoalStatus(goal: GoalRecord, status: GoalStatus) {
+-    const response = await apiFetch(`/api/goals/${goal.id}`, {
++    if (!lifecycleAllowed(goal)) throw new Error("Gravitre can't change the status of a measured goal yet.")
++    if (!scope) throw new Error("Your workspace isn't ready yet. Try again in a moment.")
++    const response = await apiFetch(`/api/goals/${encodeURIComponent(goal.id)}`, {
+       method: "PATCH",
+       headers: { "Content-Type": "application/json" },
+       body: JSON.stringify({ status }),
++      workspaceScope: scope,
+     })
+     if (!response.ok) throw new Error("Could not update this goal. Try again.")
+     toast.success(
+@@ -201,50 +240,63 @@ export default function GoalsPage() {
+   return (
+     <AppShell>
+       <WsPage>
+-        <section className="gv-goals-hero">
+-          <div className="gv-rise">
+-            <div className="gv-eyebrow">Outcomes · Plans · Approval gates</div>
+-            <h1 className="gv-h1">Goals</h1>
+-            <p className="gv-lede" style={{ maxWidth: 540 }}>
+-              Say the outcome you want. Gravitre drafts a plan, links the agents
+-              and workflows that can deliver it, and pauses for you before
+-              anything executes.
+-            </p>
+-            <div className="gv-goals-actions">
+-              <button type="button" className="gv-btn primary" onClick={() => openNew()}>
+-                <Plus className="size-[18px]" aria-hidden />
+-                New goal
+-              </button>
+-              <a className="gv-btn outline" href="#templates">
+-                Browse goal templates
+-              </a>
+-              <button
+-                type="button"
+-                className="gv-iconbtn"
+-                aria-label="Refresh goals"
+-                disabled={isValidating}
+-                onClick={refreshGoals}
+-              >
+-                <RefreshCw className={cn("size-[18px]", isValidating && "animate-spin motion-reduce:animate-none")} />
+-              </button>
+-            </div>
++        <header className="go-head">
++          <div>
++            <h1>Goals</h1>
++            <p>What you want to move, counted only from results Gravitre re-read in the source system.</p>
+           </div>
+-          <div className="gv-rise gv-hide-sm" style={{ animationDelay: "120ms" }}>
+-            <WsArt
+-              className="gv-card gv-goals-art"
+-              src="/illustrations/header-goals-office.svg"
+-              alt="Three colleagues working in a bright office"
+-              status={
+-                workforce.working == null
+-                  ? null
+-                  : workforce.working === 0
+-                    ? "No agent working right now"
+-                    : `${workforce.working} ${workforce.working === 1 ? "agent" : "agents"} working`
+-              }
+-              tone={workforce.working ? "green" : "grey"}
+-            />
++          <div className="go-head-actions">
++            <button type="button" className="gv-btn primary" onClick={() => openNew()}>
++              <Plus className="size-[18px]" aria-hidden />
++              New goal
++            </button>
++            <a className="gv-btn outline go-hide-sm" href="#templates">
++              Browse goal templates
++            </a>
++            <button
++              type="button"
++              className="gv-iconbtn go-hide-sm"
++              aria-label="Refresh goals"
++              disabled={isValidating}
++              onClick={refreshGoals}
++            >
++              <RefreshCw className={cn("size-[18px]", isValidating && "animate-spin motion-reduce:animate-none")} />
++            </button>
+           </div>
+-        </section>
++        </header>
++
++        {data && allGoals.length > 0 ? (
++          <dl className="gv-card go-stats" aria-label="Goals at a glance">
++            <div>
++              <dt>Measured goals</dt>
++              <dd>
++                {stats.measured}
++                <small>Gravitre counts verified results for these</small>
++              </dd>
++            </div>
++            <div>
++              <dt>Moved by verified results</dt>
++              <dd>
++                {stats.movedByVerified ?? "–"}
++                <small>{stats.unknown > 0 ? `${stats.unknown} not known yet, not counted` : "Goals whose own Plays verified a change"}</small>
++              </dd>
++            </div>
++            <div>
++              <dt>Awaiting confirmation</dt>
++              <dd>
++                {stats.awaiting ?? "–"}
++                <small>Actions done, not yet counted</small>
++              </dd>
++            </div>
++            <div>
++              <dt>Need a number</dt>
++              <dd>
++                {stats.needANumber}
++                <small>Can&rsquo;t be counted until measured</small>
++              </dd>
++            </div>
++          </dl>
++        ) : null}
+ 
+         <nav aria-label="Goal status" className="gv-card gv-gtabs">
+           {tabs.map((t) => (
+@@ -375,7 +427,7 @@ export default function GoalsPage() {
+                         <span className="n">{column.length}</span>
+                       </h3>
+                       {column.length ? (
+-                        column.map((g) => <GoalBoardCard key={g.id} goal={g} />)
++                        column.map((g) => <GoalBoardCard key={g.id} goal={g} read={readOf(g)} />)
+                       ) : (
+                         <div className="gv-board-empty">None</div>
+                       )}
+@@ -413,26 +465,31 @@ export default function GoalsPage() {
+                     )}
+                   </div>
+                 ) : (
+-                  visible.map((goal) => (
+-                    <GoalCard
+-                      key={goal.id}
+-                      goal={goal}
+-                      related={
+-                        assignments && goalStatusOf(goal) !== "completed" && goalStatusOf(goal) !== "cancelled"
+-                          ? findRelatedAssignment(goal, assignments)
+-                          : null
+-                      }
+-                      onContinue={openContinue}
+-                      onSetStatus={setGoalStatus}
+-                    />
+-                  ))
++                  <ol className="gv-card go-list" aria-label={`${tabInfo.heading}`}>
++                    {visible.map((goal) => (
++                      <GoalRow
++                        key={goal.id}
++                        goal={goal}
++                        read={readOf(goal)}
++                        related={
++                          assignments && goalStatusOf(goal) !== "completed" && goalStatusOf(goal) !== "cancelled"
++                            ? findRelatedAssignment(goal, assignments)
++                            : null
++                        }
++                        canAdmin={isAdmin}
++                        onContinue={openContinue}
++                        onSetStatus={setGoalStatus}
++                        onPromote={setPromoting}
++                      />
++                    ))}
++                  </ol>
+                 )}
+                 <div className="gv-goals-placeholders">
+                   {tab !== "active" && countOf("active") === 0 ? (
+                     <div className="gv-card gv-goals-ph">
+                       <span className="gv-sdot" data-status="active" aria-hidden />
+                       <div>
+-                        <strong style={{ fontWeight: 600 }}>In motion</strong>
++                        <strong style={{ fontWeight: 600 }}>Active</strong>
+                         <div>Approve a plan to start your first goal</div>
+                       </div>
+                     </div>
+@@ -476,9 +533,43 @@ export default function GoalsPage() {
+             </section>
+           </div>
+ 
+-          <aside className="gv-goals-aside">
+-            <div className="gv-card" style={{ padding: "20px 22px" }}>
+-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>How a goal runs</h2>
++          <aside className="gv-goals-aside" aria-label="Waiting on you and how goals are counted">
++            {waiting && waiting.length > 0 ? (
++              <section className="gv-card go-rail-card go-wait" aria-labelledby="goals-waiting">
++                <p className="k">Waiting on you</p>
++                <h2 id="goals-waiting">{waiting.length === 1 ? "1 decision" : `${waiting.length} decisions`}</h2>
++                <ul>
++                  {waiting.slice(0, 3).map((a) => (
++                    <li key={a.id}>
++                      <Link href={`/approvals?id=${encodeURIComponent(a.id)}`}>{a.title || "A decision is waiting"}</Link>
++                      {a.requestedBy ? <span>From {a.requestedBy}</span> : null}
++                    </li>
++                  ))}
++                </ul>
++                <Link className="gv-btn" href="/approvals">
++                  Review decisions
++                </Link>
++              </section>
++            ) : null}
++            <section className="gv-card go-rail-card" aria-labelledby="goals-counted">
++              <h2 id="goals-counted">How progress is counted</h2>
++              <ul className="go-key">
++                <li>
++                  <strong>Verified</strong>
++                  Re-read in the source system. Only this moves a goal.
++                </li>
++                <li>
++                  <strong>Awaiting confirmation</strong>
++                  An action was taken. It counts once the source system shows the change.
++                </li>
++                <li>
++                  <strong>Run finished</strong>
++                  The steps ran. That isn&rsquo;t a result by itself.
++                </li>
++              </ul>
++            </section>
++            <section className="gv-card go-rail-card" aria-labelledby="goals-how">
++              <h2 id="goals-how">How a goal runs</h2>
+               <ol className="gv-howto">
+                 {HOW_IT_RUNS.map((s, i) => (
+                   <li key={s.t}>
+@@ -490,28 +581,23 @@ export default function GoalsPage() {
+                   </li>
+                 ))}
+               </ol>
+-            </div>
+-            <div className="gv-card" style={{ padding: "18px 20px" }}>
+-              <div className="gv-eyebrow">Health key</div>
+-              <div className="gv-health">
+-                <span>
+-                  <span className="gv-pill brand">On track</span>
+-                  <span className="d">Pace meets the target</span>
+-                </span>
+-                <span>
+-                  <span className="gv-pill amber">At risk</span>
+-                  <span className="d">Behind pace or blocked</span>
+-                </span>
+-                <span>
+-                  <span className="gv-pill offtrack">Off track</span>
+-                  <span className="d">Will miss without action</span>
+-                </span>
+-              </div>
+-            </div>
++            </section>
+           </aside>
+         </div>
+       </WsPage>
+ 
++      {promoting ? (
++        <GoalPromotionDialog
++          goal={promoting}
++          scope={scope}
++          open
++          onOpenChange={(next) => {
++            if (!next) setPromoting(null)
++          }}
++          onChanged={refreshGoals}
++        />
++      ) : null}
++
+       <GoalWorkflowWizard
+         open={wizardOpen}
+         onOpenChange={(next) => {
+diff --git a/apps/web/components/goals/goal-card.tsx b/apps/web/components/goals/goal-card.tsx
+index 5bd05f307420c8c924c06ecb58e884cf482f99d8..3636626d6c5817b543d0fa709c9439406ffd437e 100644
+--- a/apps/web/components/goals/goal-card.tsx
++++ b/apps/web/components/goals/goal-card.tsx
+@@ -1,292 +1,29 @@
+ "use client"
+ 
+-import { useState } from "react"
+ import Link from "next/link"
+-import useSWR from "swr"
+-import { CheckCircle2, Circle, MoreHorizontal, Sparkles } from "lucide-react"
+-import { objectivesApi } from "@/lib/api"
+-import type { DemoAssignment } from "@/lib/demo-assignments"
+-import type { GoalRecord, GoalStatus } from "@/lib/goals-list"
+-import {
+-  GOAL_STATUS_TABS,
+-  cadenceLabel,
+-  capitalize,
+-  departmentLabel,
+-  formatShortDate,
+-  goalMeasure,
+-  goalMetrics,
+-  goalSetupChecklist,
+-  goalStatusOf,
+-  initials,
+-  relatedWorkSummary,
+-} from "@/lib/goal-insights"
+-import { cn } from "@/lib/utils"
+-import {
+-  DropdownMenu,
+-  DropdownMenuContent,
+-  DropdownMenuItem,
+-  DropdownMenuSeparator,
+-  DropdownMenuTrigger,
+-} from "@/components/ui/dropdown-menu"
+-
+-function statusLabel(status: GoalStatus | "unreported"): string {
+-  if (status === "unreported") return "Status not reported"
+-  return GOAL_STATUS_TABS.find((t) => t.id === status)?.label ?? capitalize(status)
+-}
+-
+-function formatNumber(value: number): string {
+-  return value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+-}
+-
+-/** Verified current value for goals that carry an objective contract. */
+-function useObjectiveCurrent(goal: GoalRecord): number | null {
+-  const isObjective = goalMetrics(goal).isObjective
+-  const { data } = useSWR(
+-    isObjective ? ["goal-objective-progress", goal.id] : null,
+-    () => objectivesApi.progress(goal.id),
+-    { revalidateOnFocus: false },
+-  )
+-  return typeof data?.current === "number" && Number.isFinite(data.current) ? data.current : null
+-}
+-
+-export function GoalCard({
+-  goal,
+-  related,
+-  onContinue,
+-  onSetStatus,
+-}: {
+-  goal: GoalRecord
+-  related: DemoAssignment | null
+-  onContinue: (goal: GoalRecord) => void
+-  onSetStatus: (goal: GoalRecord, status: GoalStatus) => Promise<void>
+-}) {
+-  const [confirmCancel, setConfirmCancel] = useState(false)
+-  const [pending, setPending] = useState(false)
+-  const [actionError, setActionError] = useState<string | null>(null)
+-  const status = goalStatusOf(goal)
+-  const reported = useObjectiveCurrent(goal)
+-  const measure = goalMeasure(goal, reported)
+-  const checklist = goalSetupChecklist(goal)
+-  const doneCount = checklist.filter((c) => c.done).length
+-  const owner = goalMetrics(goal).ownerName
+-  const dept = departmentLabel(goal.department)
+-  const created = formatShortDate(goal.createdAt)
+-
+-  async function setStatus(next: GoalStatus) {
+-    if (pending) return
+-    setPending(true)
+-    setActionError(null)
+-    try {
+-      await onSetStatus(goal, next)
+-      setConfirmCancel(false)
+-    } catch (e) {
+-      setActionError(e instanceof Error ? e.message : "Could not update this goal. Try again.")
+-    } finally {
+-      setPending(false)
+-    }
+-  }
+-
+-  return (
+-    <article className="gv-card gv-goal gv-rise" aria-labelledby={`goal-${goal.id}-title`}>
+-      <div className="gv-goal-pills">
+-        <span className="gv-pill neutral">
+-          <span className="gv-sdot" data-status={status} aria-hidden />
+-          {statusLabel(status)}
+-        </span>
+-        {dept ? <span className="gv-pill brand">{dept}</span> : null}
+-        {goal.priority ? (
+-          <span className="gv-pill outline">{capitalize(goal.priority)} priority</span>
+-        ) : null}
+-        {created ? <span className="created">Created {created}</span> : null}
+-      </div>
+-      <h3 className="gv-goal-title" id={`goal-${goal.id}-title`}>
+-        <Link href={`/goals/${goal.id}`}>{goal.objective || "Objective not reported"}</Link>
+-      </h3>
+-      <div className="gv-goal-owner">
+-        {owner ? (
+-          <span className="gv-goal-ava" aria-hidden>
+-            {initials(owner)}
+-          </span>
+-        ) : null}
+-        <span>
+-          {owner ? `Owned by ${owner.split(/\s+/)[0]} · ` : ""}
+-          {cadenceLabel(goal.frequency)}
+-        </span>
+-      </div>
+-
+-      <div className="gv-goal-blocks">
+-        <div className="gv-goal-block">
+-          <div className="gv-eyebrow">Measure</div>
+-          <div className="gv-goal-measure">
+-            {measure.current !== null ? (
+-              <span className="big">{formatNumber(measure.current)}</span>
+-            ) : (
+-              <span className="big unreported">
+-                {status === "draft" ? "No starting value set" : "Current value not reported"}
+-              </span>
+-            )}
+-            {measure.target !== null ? (
+-              <span className="of">
+-                of {formatNumber(measure.target)}
+-                {measure.metric ? ` ${measure.metric}` : ""}
+-              </span>
+-            ) : measure.metric ? (
+-              <span className="of">{measure.metric} · target not set</span>
+-            ) : (
+-              <span className="of">Target not set</span>
+-            )}
+-          </div>
+-          <div
+-            className={cn("gv-goal-bar", measure.percent === null && "unknown")}
+-            role="progressbar"
+-            aria-label="Progress toward target"
+-            aria-valuemin={0}
+-            aria-valuemax={100}
+-            aria-valuenow={measure.percent ?? undefined}
+-            aria-valuetext={measure.percent === null ? "Not reported" : `${measure.percent}%`}
+-          >
+-            <div style={{ width: `${measure.percent ?? 0}%` }} />
+-          </div>
+-          <div className="gv-goal-meta">
+-            <span>{measure.stateLabel}</span>
+-            <span>{measure.dueLabel}</span>
+-          </div>
+-        </div>
+-        <div className="gv-goal-block">
+-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+-            <span className="gv-eyebrow">Finish setup</span>
+-            <span className="gv-mono" style={{ fontSize: 12, color: "var(--gv-muted)" }}>
+-              {doneCount} of {checklist.length}
+-            </span>
+-          </div>
+-          <ul className="gv-goal-check">
+-            {checklist.map((item) => (
+-              <li key={item.label} className={item.done ? "done" : undefined}>
+-                {item.done ? (
+-                  <CheckCircle2 className="ok size-[18px]" aria-label="Done" />
+-                ) : (
+-                  <Circle className="todo size-[18px]" strokeDasharray="3 3" aria-label="Not done" />
+-                )}
+-                <span>{item.label}</span>
+-              </li>
+-            ))}
+-          </ul>
+-        </div>
+-      </div>
+-
+-      {related ? (
+-        <div className="gv-goal-related">
+-          <span className="gv-goal-spark" aria-hidden>
+-            <Sparkles className="size-4" />
+-          </span>
+-          <div className="body">
+-            <div style={{ fontWeight: 600 }}>Gravitre found related work</div>
+-            <div style={{ color: "var(--gv-muted)" }}>{relatedWorkSummary(related)}</div>
+-            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 8 }}>
+-              <Link className="gv-link" href={`/assignments/${related.id}`}>
+-                Open the assignment →
+-              </Link>
+-            </div>
+-          </div>
+-        </div>
+-      ) : null}
+-
+-      {confirmCancel ? (
+-        <div className="gv-goal-related" role="alertdialog" aria-label="Cancel this goal" style={{ background: "var(--gv-red-soft)", borderColor: "var(--gv-red-border)" }}>
+-          <div className="body">
+-            <div style={{ fontWeight: 600 }}>Cancel this goal?</div>
+-            <div style={{ color: "var(--gv-muted)" }}>
+-              It stays in the Cancelled tab with its plan. You can reopen it as a draft later.
+-            </div>
+-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
+-              <button type="button" className="gv-btn danger sm" disabled={pending} onClick={() => void setStatus("cancelled")}>
+-                Cancel goal
+-              </button>
+-              <button type="button" className="gv-btn plain sm" disabled={pending} onClick={() => setConfirmCancel(false)}>
+-                Keep goal
+-              </button>
+-            </div>
+-          </div>
+-        </div>
+-      ) : null}
+-      {actionError ? (
+-        <p role="alert" style={{ margin: "12px 0 0", fontSize: 14, color: "var(--gv-red-text)" }}>
+-          {actionError}
+-        </p>
+-      ) : null}
+-
+-      <div className="gv-goal-foot">
+-        {status === "draft" ? (
+-          <>
+-            <button type="button" className="gv-btn primary" onClick={() => onContinue(goal)}>
+-              Continue setup
+-            </button>
+-            <Link className="gv-btn ghost" href={`/goals/${goal.id}`}>
+-              Preview plan
+-            </Link>
+-          </>
+-        ) : (
+-          <>
+-            <Link className="gv-btn primary" href={`/goals/${goal.id}`}>
+-              Open goal
+-            </Link>
+-            {status !== "cancelled" ? (
+-              <button type="button" className="gv-btn ghost" onClick={() => onContinue(goal)}>
+-                Edit goal
+-              </button>
+-            ) : null}
+-          </>
+-        )}
+-        <DropdownMenu>
+-          <DropdownMenuTrigger asChild>
+-            <button type="button" className="gv-iconbtn more" aria-label="More actions" disabled={pending}>
+-              <MoreHorizontal className="size-[18px]" />
+-            </button>
+-          </DropdownMenuTrigger>
+-          <DropdownMenuContent align="end">
+-            <DropdownMenuItem asChild>
+-              <Link href={`/goals/${goal.id}`}>Open goal details</Link>
+-            </DropdownMenuItem>
+-            {status === "active" ? (
+-              <DropdownMenuItem onSelect={() => void setStatus("paused")}>Pause goal</DropdownMenuItem>
+-            ) : null}
+-            {status === "paused" ? (
+-              <DropdownMenuItem onSelect={() => void setStatus("active")}>Resume goal</DropdownMenuItem>
+-            ) : null}
+-            {status === "active" || status === "paused" ? (
+-              <DropdownMenuItem onSelect={() => void setStatus("completed")}>Mark completed</DropdownMenuItem>
+-            ) : null}
+-            {status === "cancelled" || status === "completed" ? (
+-              <DropdownMenuItem onSelect={() => void setStatus("draft")}>Reopen as draft</DropdownMenuItem>
+-            ) : null}
+-            {status === "draft" || status === "active" || status === "paused" ? (
+-              <>
+-                <DropdownMenuSeparator />
+-                <DropdownMenuItem onSelect={() => setConfirmCancel(true)}>Cancel goal</DropdownMenuItem>
+-              </>
+-            ) : null}
+-          </DropdownMenuContent>
+-        </DropdownMenu>
+-      </div>
+-    </article>
+-  )
+-}
+-
+-export function GoalBoardCard({ goal }: { goal: GoalRecord }) {
+-  const reported = useObjectiveCurrent(goal)
+-  const measure = goalMeasure(goal, reported)
++import type { GoalRecord } from "@/lib/goals-list"
++import { capitalize, departmentLabel, goalMeasure } from "@/lib/goal-insights"
++import { currentShare } from "@/lib/goals/outcome-ledger"
++import type { ProgressRead } from "@/lib/goals/goals-overview"
++
++/**
++ * A Goal on the board view. Progress comes from the page's workspace-keyed read; the bar is drawn
++ * only for verified progress whose direction is known.
++ */
++export function GoalBoardCard({ goal, read }: { goal: GoalRecord; read?: ProgressRead }) {
++  const verified = read?.state === "loaded" && typeof read.progress.current === "number" ? read.progress.current : null
++  const measure = goalMeasure(goal, verified)
++  const share = read?.state === "loaded" ? currentShare(read.progress) : null
+   const dept = departmentLabel(goal.department)
+   return (
+     <Link href={`/goals/${goal.id}`} className="gv-card gv-board-card">
+-      <div className="t">{goal.objective || "Objective not reported"}</div>
++      <div className="t">{goal.objective || "Goal not described"}</div>
+       <div className="s">
+-        {[dept, goal.priority ? `${capitalize(goal.priority)} priority` : null, measure.dueLabel]
+-          .filter(Boolean)
+-          .join(" · ")}
++        {[dept, goal.priority ? `${capitalize(goal.priority)} priority` : null, measure.dueLabel].filter(Boolean).join(" · ")}
+       </div>
+-      {measure.percent !== null ? (
++      {share !== null ? (
+         <div className="gv-goal-bar" style={{ marginTop: 10, height: 6 }} aria-hidden>
+-          <div style={{ width: `${measure.percent}%` }} />
++          <div style={{ width: `${share * 100}%` }} />
+         </div>
+       ) : null}
+     </Link>
+diff --git a/apps/web/components/goals/goal-promotion-dialog.tsx b/apps/web/components/goals/goal-promotion-dialog.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc04a0c91368ac9953ca88bf6043f75ecd7a22e5
+--- /dev/null
++++ b/apps/web/components/goals/goal-promotion-dialog.tsx
+@@ -0,0 +1,284 @@
++"use client"
++
++import Link from "next/link"
++import { useCallback, useEffect, useId, useRef, useState } from "react"
++import { Button } from "@/components/ui/button"
++import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
++import { TYPE } from "@/lib/design-system"
++import { objectivesApi, type ObjectivePeriod } from "@/lib/api"
++import type { GoalRecord } from "@/lib/goals-list"
++import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
++import {
++  PROMOTION_PERIODS,
++  previewMatches,
++  promotionFailure,
++  promotionRequest,
++  readPreview,
++  type PromotionInputs,
++  type PromotionPreview,
++} from "@/lib/goals/goal-promotion"
++
++type Phase =
++  | { kind: "previewing" }
++  | { kind: "ready" }
++  | { kind: "saving" }
++  | { kind: "checking" }
++  | { kind: "done" }
++  | { kind: "stale"; message: string }
++  | { kind: "error"; message: string }
++
++type Props = {
++  goal: GoalRecord
++  scope: RequestWorkspaceScope | undefined
++  open: boolean
++  onOpenChange: (open: boolean) => void
++  /** The goal changed in Core (promoted, or found stale): reload the list. */
++  onChanged: () => void
++}
++
++/**
++ * Make a legacy draft Goal measurable with Core's CR-1. Core previews first; only what was previewed
++ * can be confirmed. Promotion keeps the goal's ID and history and starts nothing.
++ */
++export function GoalPromotionDialog({ goal, scope, open, onOpenChange, onChanged }: Props) {
++  const [phase, setPhase] = useState<Phase>({ kind: "previewing" })
++  const [preview, setPreview] = useState<PromotionPreview | null>(null)
++  const [inputs, setInputs] = useState<PromotionInputs | null>(null)
++  const lock = useRef(false)
++  const ids = { metric: useId(), target: useId(), period: useId() }
++
++  const runPreview = useCallback(
++    async (body: Partial<PromotionInputs>, seed: boolean) => {
++      if (!scope) return
++      setPhase({ kind: "previewing" })
++      try {
++        const next = readPreview(
++          await objectivesApi.resolve(
++            goal.id,
++            {
++              ...(body.metricKey ? { metricKey: body.metricKey } : {}),
++              ...(typeof body.target === "number" ? { target: body.target } : {}),
++              ...(body.period ? { period: body.period } : {}),
++            },
++            scope,
++          ),
++        )
++        setPreview(next)
++        if (next.kind === "resolved") {
++          setPhase({ kind: "done" })
++          return
++        }
++        if (seed && next.kind === "ready") setInputs({ metricKey: next.metricKey, target: next.target, period: next.period })
++        setPhase({ kind: "ready" })
++      } catch (err) {
++        const failure = promotionFailure(err)
++        setPhase({ kind: "error", message: failure.kind === "unknown" ? "Core didn't answer. Try the preview again." : failure.message })
++      }
++    },
++    [goal.id, scope],
++  )
++
++  useEffect(() => {
++    if (!open) return
++    setPreview(null)
++    setInputs(null)
++    void runPreview({}, true)
++  }, [open, runPreview])
++
++  async function promote() {
++    if (lock.current || !scope || !inputs || !previewMatches(preview, inputs)) return
++    const body = promotionRequest(goal.updatedAt, inputs)
++    if (!body) {
++      setPhase({ kind: "error", message: "This goal has no recorded change time, so Core can't check it wasn't changed. Reload goals and try again." })
++      return
++    }
++    lock.current = true
++    setPhase({ kind: "saving" })
++    try {
++      await objectivesApi.promote(goal.id, body, scope)
++      setPhase({ kind: "done" })
++      onChanged()
++    } catch (err) {
++      const failure = promotionFailure(err)
++      if (failure.kind === "stale") {
++        setPhase({ kind: "stale", message: failure.message })
++      } else if (failure.kind === "refused") {
++        setPhase({ kind: "error", message: failure.message })
++      } else {
++        // The request may have reached Core. Ask Core what is true now instead of assuming.
++        setPhase({ kind: "checking" })
++        try {
++          const now = await objectivesApi.resolve(goal.id, {}, scope)
++          if (now.status === "resolved") {
++            setPhase({ kind: "done" })
++            onChanged()
++          } else {
++            setPhase({ kind: "error", message: "It wasn't made measurable. Nothing changed, so it's safe to try again." })
++          }
++        } catch {
++          setPhase({ kind: "error", message: "Gravitre couldn't confirm whether this goal was made measurable. Open the goal to check before trying again." })
++        }
++      }
++    } finally {
++      lock.current = false
++    }
++  }
++
++  const ready = preview?.kind === "ready" ? preview : null
++  const metricOptions = ready ? [{ metricKey: ready.metricKey, label: ready.metricLabel }, ...ready.alternatives.filter((a) => a.metricKey !== ready.metricKey)] : []
++  const matches = inputs ? previewMatches(preview, inputs) : false
++  const busy = phase.kind === "previewing" || phase.kind === "saving" || phase.kind === "checking"
++  const finished = phase.kind === "done"
++
++  return (
++    <Dialog open={open} onOpenChange={(next) => (busy ? undefined : onOpenChange(next))}>
++      <DialogContent className="sm:max-w-lg">
++        <DialogHeader>
++          <DialogTitle>Make this goal measurable</DialogTitle>
++          <DialogDescription>
++            Gravitre will count only results your systems confirm. The goal keeps its history and links, and nothing starts until you start the plan.
++          </DialogDescription>
++        </DialogHeader>
++
++        <p className="text-sm font-medium">&ldquo;{goal.objective}&rdquo;</p>
++
++        {finished ? (
++          <div role="status" className="space-y-2">
++            <p className="text-sm font-medium">This goal is now measured by Gravitre.</p>
++            <p className={TYPE.bodyMuted}>Its plan is a draft. Open the goal to review it and start it when you&rsquo;re ready.</p>
++          </div>
++        ) : phase.kind === "stale" ? (
++          <div className="space-y-3">
++            <p role="alert" className="text-sm font-medium text-danger-text">
++              {phase.message}
++            </p>
++          </div>
++        ) : preview?.kind === "clarify" ? (
++          <div className="space-y-2">
++            <p className="text-sm">{preview.question}</p>
++            <p className={TYPE.bodyMuted}>Edit the goal so it names one business result, then try again.</p>
++          </div>
++        ) : ready && inputs ? (
++          <div className="space-y-4">
++            <div className="grid gap-3 sm:grid-cols-3">
++              <label className="space-y-1 sm:col-span-3" htmlFor={ids.metric}>
++                <span className="block text-sm font-medium">Measure</span>
++                <select
++                  id={ids.metric}
++                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border)] bg-transparent px-3 text-sm"
++                  value={inputs.metricKey}
++                  disabled={busy}
++                  onChange={(e) => setInputs({ ...inputs, metricKey: e.target.value })}
++                >
++                  {metricOptions.map((m) => (
++                    <option key={m.metricKey} value={m.metricKey}>
++                      {m.label}
++                    </option>
++                  ))}
++                </select>
++              </label>
++              <label className="space-y-1 sm:col-span-2" htmlFor={ids.target}>
++                <span className="block text-sm font-medium">Target</span>
++                <input
++                  id={ids.target}
++                  type="number"
++                  inputMode="decimal"
++                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border)] bg-transparent px-3 text-sm"
++                  value={inputs.target ?? ""}
++                  disabled={busy}
++                  aria-describedby={ready.relative ? `${ids.target}-hint` : undefined}
++                  onChange={(e) => {
++                    const n = e.target.value === "" ? null : Number(e.target.value)
++                    setInputs({ ...inputs, target: n !== null && Number.isFinite(n) ? n : null })
++                  }}
++                />
++                {ready.relative ? (
++                  <span id={`${ids.target}-hint`} className={`block ${TYPE.meta}`}>
++                    The goal states a change, not a number. Enter the number to reach.
++                  </span>
++                ) : null}
++              </label>
++              <label className="space-y-1" htmlFor={ids.period}>
++                <span className="block text-sm font-medium">Window</span>
++                <select
++                  id={ids.period}
++                  className="min-h-11 w-full rounded-md border border-[color:var(--g-border)] bg-transparent px-3 text-sm"
++                  value={inputs.period}
++                  disabled={busy}
++                  onChange={(e) => setInputs({ ...inputs, period: e.target.value as ObjectivePeriod })}
++                >
++                  {PROMOTION_PERIODS.map((p) => (
++                    <option key={p.id} value={p.id}>
++                      {p.label}
++                    </option>
++                  ))}
++                </select>
++              </label>
++            </div>
++            {matches ? (
++              <div className="space-y-1">
++                <p className="text-sm font-medium">The plan Gravitre would draft</p>
++                {ready.steps.length ? (
++                  <ul className="list-disc pl-5 text-sm">
++                    {ready.steps.map((s, i) => (
++                      <li key={`${i}-${s}`}>{s}</li>
++                    ))}
++                  </ul>
++                ) : (
++                  <p className={TYPE.bodyMuted}>No step yet: Gravitre found no Play for this measure with your current connections.</p>
++                )}
++              </div>
++            ) : (
++              <p className={TYPE.bodyMuted}>Preview these choices before confirming, so you see the plan you&rsquo;re agreeing to.</p>
++            )}
++          </div>
++        ) : null}
++
++        <div aria-live="polite">
++          {phase.kind === "previewing" ? <p className={TYPE.bodyMuted}>Asking Core for a preview…</p> : null}
++          {phase.kind === "checking" ? <p className={TYPE.bodyMuted}>Checking with Core whether the change went through…</p> : null}
++          {phase.kind === "error" ? (
++            <p role="alert" className="text-sm font-medium text-danger-text">
++              {phase.message}
++            </p>
++          ) : null}
++        </div>
++
++        <DialogFooter className="gap-2">
++          {finished ? (
++            <Button asChild>
++              <Link href={`/goals/${encodeURIComponent(goal.id)}`}>Open the goal</Link>
++            </Button>
++          ) : phase.kind === "stale" ? (
++            <Button
++              type="button"
++              onClick={() => {
++                onChanged()
++                onOpenChange(false)
++              }}
++            >
++              Reload goals
++            </Button>
++          ) : ready && inputs ? (
++            matches ? (
++              <Button type="button" disabled={busy || !scope} onClick={() => void promote()}>
++                {phase.kind === "saving" ? "Saving…" : "Make it measurable"}
++              </Button>
++            ) : (
++              <Button type="button" disabled={busy || !scope || inputs.target === null} onClick={() => void runPreview(inputs, false)}>
++                Preview
++              </Button>
++            )
++          ) : phase.kind === "error" && !preview ? (
++            <Button type="button" variant="outline" disabled={busy} onClick={() => void runPreview({}, true)}>
++              Try again
++            </Button>
++          ) : null}
++          <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
++            {finished ? "Close" : "Cancel"}
++          </Button>
++        </DialogFooter>
++      </DialogContent>
++    </Dialog>
++  )
++}
+diff --git a/apps/web/components/goals/goal-row.tsx b/apps/web/components/goals/goal-row.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..62315c3c18d41ebd3c6a069ea8f8168e4b1e0bf0
+--- /dev/null
++++ b/apps/web/components/goals/goal-row.tsx
+@@ -0,0 +1,239 @@
++"use client"
++
++import { useState } from "react"
++import Link from "next/link"
++import { MoreHorizontal } from "lucide-react"
++import type { DemoAssignment } from "@/lib/demo-assignments"
++import type { GoalRecord, GoalStatus } from "@/lib/goals-list"
++import { GOAL_STATUS_TABS, cadenceLabel, capitalize, departmentLabel, goalMeasure, goalMetrics, goalStatusOf, relatedWorkSummary } from "@/lib/goal-insights"
++import { formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
++import { currentShare } from "@/lib/goals/outcome-ledger"
++import { canPromote, isMeasured, lifecycleAllowed, rowNext, type ProgressRead } from "@/lib/goals/goals-overview"
++import {
++  DropdownMenu,
++  DropdownMenuContent,
++  DropdownMenuItem,
++  DropdownMenuSeparator,
++  DropdownMenuTrigger,
++} from "@/components/ui/dropdown-menu"
++
++function statusLabel(status: GoalStatus | "unreported"): string {
++  if (status === "unreported") return "Status not reported"
++  return GOAL_STATUS_TABS.find((t) => t.id === status)?.label ?? capitalize(status)
++}
++
++const formatNumber = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 2 })
++
++/** Core's verified progress for a measured Goal, or what's missing for any other. Never estimated. */
++function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undefined }) {
++  if (!isMeasured(goal)) {
++    const measure = goalMeasure(goal, null)
++    if (goalStatusOf(goal) === "draft" && measure.current !== null) {
++      return (
++        <div className="go-prog">
++          <p className="go-num">
++            <strong>{formatNumber(measure.current)}</strong>
++            {measure.target !== null ? <span>of {formatNumber(measure.target)}</span> : null}
++          </p>
++          <p className="go-sub2">Starting value. Nothing has run yet.</p>
++        </div>
++      )
++    }
++    return (
++      <div className="go-prog">
++        <p className="go-flag">Needs a number</p>
++        <p className="go-sub2">Gravitre can&rsquo;t count results for a goal without a measure.</p>
++      </div>
++    )
++  }
++  if (!read || read.state === "loading") {
++    return (
++      <div className="go-prog" aria-busy="true">
++        <p className="go-sub2">Reading verified progress…</p>
++      </div>
++    )
++  }
++  if (read.state === "failed") {
++    return (
++      <div className="go-prog">
++        <p className="go-flag muted">Progress unavailable</p>
++        <p className="go-sub2">Couldn&rsquo;t read it right now. Open the goal to retry.</p>
++      </div>
++    )
++  }
++  const p = read.progress
++  const primary = p.metrics.find((m) => m.metricKey === p.metricKey) ?? null
++  const share = currentShare(p)
++  const value = (v: number) => formatBusinessValue(v, primary?.unit, primary?.currency)
++  return (
++    <div className="go-prog">
++      {typeof p.current === "number" ? (
++        <p className="go-num">
++          <strong>{value(p.current)}</strong>
++          {typeof p.target === "number" ? <span>of {value(p.target)}</span> : null}
++        </p>
++      ) : (
++        <p className="go-flag muted">Not verified yet</p>
++      )}
++      {share !== null ? (
++        <div
++          className="go-bar"
++          role="meter"
++          aria-label={`Verified progress toward the target for ${goal.objective}`}
++          aria-valuemin={0}
++          aria-valuemax={100}
++          aria-valuenow={Math.round(share * 100)}
++        >
++          <span style={{ width: `${share * 100}%` }} />
++        </div>
++      ) : null}
++      <p className="go-sub2">
++        {p.actionsAwaitingVerification > 0
++          ? `${p.actionsAwaitingVerification} awaiting confirmation, not counted`
++          : typeof p.current === "number"
++            ? "Verified in the source system"
++            : "No verified value from the source system yet"}
++      </p>
++    </div>
++  )
++}
++
++/**
++ * One Goal as a compact row: what it is, Core's verified progress, its status and one next step.
++ * A Core-measured Goal has no lifecycle actions here: Core doesn't offer them for these goals yet,
++ * and a direct write would be refused. Status changes for other Goals go through `onSetStatus`.
++ */
++export function GoalRow({
++  goal,
++  read,
++  related,
++  canAdmin,
++  onContinue,
++  onSetStatus,
++  onPromote,
++}: {
++  goal: GoalRecord
++  read: ProgressRead | undefined
++  related: DemoAssignment | null
++  /** Server-confirmed owner or admin in this workspace. Core enforces the role regardless. */
++  canAdmin: boolean
++  onContinue: (goal: GoalRecord) => void
++  onSetStatus: (goal: GoalRecord, status: GoalStatus) => Promise<void>
++  onPromote: (goal: GoalRecord) => void
++}) {
++  const [confirmCancel, setConfirmCancel] = useState(false)
++  const [pending, setPending] = useState(false)
++  const [actionError, setActionError] = useState<string | null>(null)
++  const status = goalStatusOf(goal)
++  const metrics = goalMetrics(goal)
++  const owner = metrics.ownerName
++  const metricName = read?.state === "loaded" ? humanizeMetricKey(read.progress.metricKey) : metrics.metric ? capitalize(metrics.metric) : null
++  const promotable = canAdmin && canPromote(goal)
++  const lifecycle = lifecycleAllowed(goal)
++  const next = rowNext(goal, read, { canPromote: promotable })
++  const titleId = `goal-${goal.id}-title`
++  const detail = `/goals/${encodeURIComponent(goal.id)}`
++  const due = metrics.dueDate ? goalMeasure(goal, null).dueLabel : null
++  const sub = [metricName, departmentLabel(goal.department), owner ? `Owned by ${owner.split(/\s+/)[0]}` : null, goal.frequency ? cadenceLabel(goal.frequency) : null, due]
++    .filter(Boolean)
++    .join(" · ")
++
++  async function setStatus(nextStatus: GoalStatus) {
++    if (pending || !lifecycle) return
++    setPending(true)
++    setActionError(null)
++    try {
++      await onSetStatus(goal, nextStatus)
++      setConfirmCancel(false)
++    } catch (e) {
++      setActionError(e instanceof Error ? e.message : "Could not update this goal. Try again.")
++    } finally {
++      setPending(false)
++    }
++  }
++
++  return (
++    <li className="go-row" aria-labelledby={titleId} data-status={status}>
++      <div className="go-what">
++        <h3 id={titleId}>
++          <Link href={detail}>{goal.objective || "Goal not described"}</Link>
++        </h3>
++        {sub ? <p className="go-sub">{sub}</p> : null}
++        {related ? (
++          <p className="go-related">
++            Gravitre found related work: {relatedWorkSummary(related)} <Link href={`/assignments/${related.id}`}>Open the assignment</Link>
++          </p>
++        ) : null}
++      </div>
++      <Progress goal={goal} read={read} />
++      <div className="go-status">
++        <span className="gv-pill neutral">
++          <span className="gv-sdot" data-status={status} aria-hidden />
++          {statusLabel(status)}
++        </span>
++      </div>
++      <div className="go-next">
++        <span className="go-next-k">Next</span>
++        {next.kind === "link" ? (
++          <Link href={next.href} className="go-next-a">
++            {next.label}
++          </Link>
++        ) : (
++          <button type="button" className="go-next-a" onClick={() => (next.kind === "promote" ? onPromote(goal) : onContinue(goal))}>
++            {next.label}
++          </button>
++        )}
++      </div>
++      <div className="go-menu">
++        <DropdownMenu>
++          <DropdownMenuTrigger asChild>
++            <button type="button" className="gv-iconbtn more" aria-label={`More actions for ${goal.objective || "this goal"}`} disabled={pending}>
++              <MoreHorizontal className="size-[18px]" />
++            </button>
++          </DropdownMenuTrigger>
++          <DropdownMenuContent align="end">
++            <DropdownMenuItem asChild>
++              <Link href={detail}>Open goal</Link>
++            </DropdownMenuItem>
++            {promotable ? <DropdownMenuItem onSelect={() => onPromote(goal)}>Make it measurable</DropdownMenuItem> : null}
++            {lifecycle ? (
++              <>
++                {status !== "cancelled" ? <DropdownMenuItem onSelect={() => onContinue(goal)}>{status === "draft" ? "Continue setup" : "Edit goal"}</DropdownMenuItem> : null}
++                {status === "active" ? <DropdownMenuItem onSelect={() => void setStatus("paused")}>Pause goal</DropdownMenuItem> : null}
++                {status === "paused" ? <DropdownMenuItem onSelect={() => void setStatus("active")}>Resume goal</DropdownMenuItem> : null}
++                {status === "active" || status === "paused" ? <DropdownMenuItem onSelect={() => void setStatus("completed")}>Mark completed</DropdownMenuItem> : null}
++                {status === "cancelled" || status === "completed" ? <DropdownMenuItem onSelect={() => void setStatus("draft")}>Reopen as draft</DropdownMenuItem> : null}
++                {status === "draft" || status === "active" || status === "paused" ? (
++                  <>
++                    <DropdownMenuSeparator />
++                    <DropdownMenuItem onSelect={() => setConfirmCancel(true)}>Cancel goal</DropdownMenuItem>
++                  </>
++                ) : null}
++              </>
++            ) : null}
++          </DropdownMenuContent>
++        </DropdownMenu>
++      </div>
++      {confirmCancel ? (
++        <div className="go-confirm" role="alertdialog" aria-label="Cancel this goal">
++          <div>
++            <strong>Cancel this goal?</strong> It stays in the Cancelled tab with its plan. You can reopen it as a draft later.
++          </div>
++          <div className="go-confirm-actions">
++            <button type="button" className="gv-btn danger sm" disabled={pending} onClick={() => void setStatus("cancelled")}>
++              Cancel goal
++            </button>
++            <button type="button" className="gv-btn plain sm" disabled={pending} onClick={() => setConfirmCancel(false)}>
++              Keep goal
++            </button>
++          </div>
++        </div>
++      ) : null}
++      {actionError ? (
++        <p role="alert" className="go-error">
++          {actionError}
++        </p>
++      ) : null}
++    </li>
++  )
++}
+diff --git a/apps/web/components/goals/goals.css b/apps/web/components/goals/goals.css
+index 892b645930414ec6f77bff73aec8cdb0ec5b5b7b..00658c5a97e00b9721cf6d9ebd92fb1c16389aed 100644
+--- a/apps/web/components/goals/goals.css
++++ b/apps/web/components/goals/goals.css
+@@ -98,3 +98,91 @@
+ .gv-ws .gv-goals-empty img { width: 220px; max-width: 100%; height: auto; border-radius: 12px; }
+ .gv-ws .gv-goals-art.gv-art { border-radius: 16px; aspect-ratio: 640 / 220; }
+ .gv-ws .gv-tpl .gv-art { border: 0; border-radius: 0; aspect-ratio: 420 / 260; }
++
++/* Goals overview, Gen 2: compact header, counts strip, one ledger row per goal. */
++.gv-ws .go-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; padding: 28px 0 20px; }
++.gv-ws .go-head h1 { margin: 0; font-size: clamp(28px, 3.4vw, 36px); line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; }
++.gv-ws .go-head p { margin: 8px 0 0; max-width: 640px; font-size: 15px; color: var(--gv-text-2); }
++.gv-ws .go-head-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
++
++.gv-ws .go-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 0 20px; padding: 0; overflow: hidden; }
++.gv-ws .go-stats > div { padding: 16px 20px; border-left: 1px solid var(--gv-border); min-width: 0; }
++.gv-ws .go-stats > div:first-child { border-left: 0; }
++.gv-ws .go-stats dt { font-size: 13px; color: var(--gv-muted); }
++.gv-ws .go-stats dd { margin: 6px 0 0; font-size: 28px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gv-text); }
++.gv-ws .go-stats dd small { display: block; margin-top: 6px; font-size: 12.5px; font-weight: 400; line-height: 1.35; color: var(--gv-muted); }
++@media (max-width: 899px) {
++  .gv-ws .go-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++  .gv-ws .go-stats > div:nth-child(3) { border-left: 0; }
++  .gv-ws .go-stats > div:nth-child(n + 3) { border-top: 1px solid var(--gv-border); }
++}
++
++.gv-ws .go-list { list-style: none; margin: 0; padding: 0; }
++.gv-ws .go-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(150px, 1fr) auto minmax(150px, 0.9fr) 44px; gap: 8px 20px; align-items: start; padding: 18px 20px; border-top: 1px solid var(--gv-border); }
++.gv-ws .go-row:first-child { border-top: 0; }
++.gv-ws .go-what h3 { margin: 0; font-size: 16px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
++.gv-ws .go-what h3 a { color: var(--gv-text); text-decoration: none; }
++.gv-ws .go-what h3 a:hover { color: var(--gv-brand-text); text-decoration: underline; }
++.gv-ws .go-sub { margin: 4px 0 0; font-size: 13px; color: var(--gv-muted); }
++.gv-ws .go-related { margin: 8px 0 0; font-size: 13px; color: var(--gv-text-2); }
++.gv-ws .go-related a { color: var(--gv-brand-text); text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
++.gv-ws .go-prog { min-width: 0; }
++.gv-ws .go-num { display: flex; align-items: baseline; gap: 6px; margin: 0; flex-wrap: wrap; }
++.gv-ws .go-num strong { font-size: 24px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gv-text); }
++.gv-ws .go-num span { font-size: 13px; color: var(--gv-muted); }
++.gv-ws .go-flag { margin: 0; font-size: 14px; font-weight: 600; color: var(--gv-amber-text); }
++.gv-ws .go-flag.muted { color: var(--gv-text-2); }
++.gv-ws .go-sub2 { margin: 6px 0 0; font-size: 12.5px; color: var(--gv-muted); }
++.gv-ws .go-bar { position: relative; height: 6px; margin-top: 8px; border-radius: 999px; background: var(--gv-subtle); overflow: hidden; }
++.gv-ws .go-bar span { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--gv-brand); }
++.gv-ws .go-status { padding-top: 2px; }
++.gv-ws .go-next { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
++.gv-ws .go-next-k { font-size: 12px; color: var(--gv-muted); }
++.gv-ws .go-next-a { align-self: flex-start; border: 0; background: none; padding: 2px 0; font: inherit; font-size: 14px; font-weight: 600; color: var(--gv-brand-text); text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
++.gv-ws .go-next-a:focus-visible { outline: 3px solid var(--gv-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--gv-brand); border-radius: 4px; }
++.gv-ws .go-menu { justify-self: end; }
++.gv-ws .go-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 14px; border-radius: 10px; background: var(--gv-red-soft); border: 1px solid var(--gv-red-border); font-size: 14px; }
++.gv-ws .go-confirm-actions { display: flex; gap: 8px; }
++.gv-ws .go-error { grid-column: 1 / -1; margin: 0; font-size: 14px; color: var(--gv-red-text); }
++@media (max-width: 899px) {
++  .gv-ws .go-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; }
++  .gv-ws .go-what { grid-column: 1; grid-row: 1; }
++  .gv-ws .go-menu { grid-column: 2; grid-row: 1; }
++  .gv-ws .go-prog { grid-column: 1 / -1; }
++  .gv-ws .go-status { grid-column: 1; }
++  .gv-ws .go-next { grid-column: 1 / -1; flex-direction: row; align-items: baseline; gap: 8px; }
++}
++
++.gv-ws .go-rail-card { padding: 18px 20px; }
++.gv-ws .go-rail-card h2 { margin: 0; font-size: 16px; font-weight: 600; }
++.gv-ws .go-rail-card p { margin: 8px 0 0; font-size: 14px; color: var(--gv-text-2); }
++.gv-ws .go-wait { background: var(--gv-dark); border-color: var(--gv-dark); color: var(--gv-on-dark); }
++.dark .gv-ws .go-wait { background: var(--gv-card); border-color: var(--gv-border-strong); color: var(--gv-text); }
++.gv-ws .go-wait .k { margin: 0; font-size: 13px; color: #c9cac4; }
++.dark .gv-ws .go-wait .k { color: var(--gv-muted); }
++.gv-ws .go-wait ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
++.gv-ws .go-wait li { font-size: 14px; line-height: 1.35; }
++.gv-ws .go-wait li a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
++.gv-ws .go-wait li a:hover { text-decoration-thickness: 2px; }
++.gv-ws .go-wait li span { display: block; font-size: 12.5px; color: #c9cac4; }
++.dark .gv-ws .go-wait li span { color: var(--gv-muted); }
++.gv-ws .go-wait .gv-btn { margin-top: 14px; width: 100%; background: var(--gv-accent); color: #0b1f15; }
++.gv-ws .go-wait .gv-btn:hover { background: #3fd99a; color: #0b1f15; }
++.gv-ws .go-key { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; font-size: 13.5px; color: var(--gv-text-2); }
++.gv-ws .go-key strong { display: block; color: var(--gv-text); font-weight: 600; }
++
++/* Phones: get to the goals faster. Templates stay further down the page; counts keep their numbers. */
++@media (max-width: 599px) {
++  .gv-ws .go-head { padding: 20px 0 14px; }
++  .gv-ws .go-head-actions .go-hide-sm { display: none; }
++  .gv-ws .go-head-actions .gv-btn { flex: 1 1 auto; }
++  .gv-ws .go-stats { margin-bottom: 14px; }
++  .gv-ws .go-stats > div { padding: 10px 12px; }
++  .gv-ws .go-stats dt { font-size: 12.5px; }
++  .gv-ws .go-stats dd { margin-top: 4px; font-size: 20px; }
++  .gv-ws .go-stats dd small { display: none; }
++  .gv-ws .gv-gtabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
++  .gv-ws .gv-gtabs::-webkit-scrollbar { display: none; }
++  .gv-ws .gv-gtab { flex: 0 0 auto; min-width: 0; padding: 12px 16px; }
++  .gv-ws .gv-gtab .count { font-size: 20px; }
++}
+diff --git a/apps/web/lib/e2e-shot-fixtures.ts b/apps/web/lib/e2e-shot-fixtures.ts
+index 43f68ba5af7687a963fce2f079a2034d6b559521..546668c8b5b6fe86ed57f36a269df49bea5e7a14 100644
+--- a/apps/web/lib/e2e-shot-fixtures.ts
++++ b/apps/web/lib/e2e-shot-fixtures.ts
+@@ -1626,6 +1626,18 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
+   // resolved from /api/organizations above.
+   "/api/goals": {
+     goals: [
++      {
++        id: "goal_overdue",
++        objective: "Collect 40 overdue invoices this quarter",
++        category: "objective",
++        priority: "high",
++        department: "Finance",
++        status: "active",
++        connectedSystems: ["QuickBooks"],
++        successMetrics: { contract: { metricKey: "invoices_collected", metricLabel: "Invoices collected", target: { value: 40, relative: false, period: "quarter" } } },
++        createdAt: T(60 * 24 * 3),
++        updatedAt: T(60 * 24 * 3),
++      },
+       {
+         id: "goal_pipeline",
+         objective: "Recover $1.2M of stalled Q3 pipeline",
+@@ -1666,6 +1678,7 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
+         department: "IT",
+         status: "draft",
+         createdAt: T(60 * 24 * 2),
++        updatedAt: T(60 * 24 * 2),
+       },
+     ],
+   },
+@@ -1708,6 +1721,23 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
+       ],
+     },
+   },
++  // CR-1 preview for the draft goal (read-only; nothing is promoted in the harness). Fictional.
++  "/api/goals/objectives/resolve/goal_onboard": {
++    status: "preview",
++    objectiveId: null,
++    legacyGoalId: "goal_onboard",
++    brief: {
++      contract: {
++        metricKey: "access_requests_fulfilled",
++        metricLabel: "Access requests fulfilled",
++        unit: "count",
++        target: { value: 120, relative: false, period: "month" },
++        alternatives: [{ metricKey: "tickets_resolved", label: "Tickets resolved", score: 1.1 }],
++      },
++      plan: { steps: [{ playKey: "new_hire_provisioning", name: "New-hire access provisioning" }] },
++      summary: "Fulfil 120 access requests in the last 30 days.",
++    },
++  },
+   "/api/goals/goal_pipeline/progress": {
+     goal: {
+       id: "goal_pipeline",
+diff --git a/apps/web/lib/goal-insights.ts b/apps/web/lib/goal-insights.ts
+index 13444b2e35b2d111726c79a86a3d7359796092f0..1a8048013b44d1d5233ec3569c07d493f28c7662 100644
+--- a/apps/web/lib/goal-insights.ts
++++ b/apps/web/lib/goal-insights.ts
+@@ -26,7 +26,7 @@ export const GOAL_STATUS_TABS: Array<{
+   heading: string
+   hint: string
+ }> = [
+-  { id: "active", label: "In motion", heading: "In motion", hint: "Every run moves the number, with evidence" },
++  { id: "active", label: "Active", heading: "Active", hint: "Plan approved. Progress counts only results your systems confirm" },
+   { id: "draft", label: "Draft", heading: "Drafts", hint: "A draft becomes active once you approve its plan" },
+   { id: "paused", label: "Paused", heading: "Paused", hint: "Paused goals keep their plan until you resume them" },
+   { id: "completed", label: "Completed", heading: "Completed", hint: "Finished goals and their results" },
+@@ -123,7 +123,10 @@ export function goalMetrics(goal: GoalRecord): GoalMetrics {
+   return {
+     metric: text(sm.metric) ?? text(sm.primary) ?? text(contract.metricLabel) ?? text(contract.metricKey)?.replace(/_/g, " ") ?? null,
+     start: finite(sm.start),
+-    target: finite(sm.target) ?? finite(contract.target),
++    // Objective contracts store target as { value, requested, relative, period }.
++    // Only `value` is an absolute count; a relative request ("+15%") without a
++    // verified baseline has value null and must stay unset, not become 15.
++    target: finite(sm.target) ?? finite(record(contract.target).value) ?? finite(contract.target),
+     dueDate: text(sm.dueDate) ?? text(sm.due_date),
+     isObjective,
+     ownerName: text(owner.name),
+diff --git a/apps/web/lib/goals-list.ts b/apps/web/lib/goals-list.ts
+index 5297002ec955b34c3d8a338fc08d910885cc3b06..a9980d02d12aee7990ac64f383366e1a8e7e6c8e 100644
+--- a/apps/web/lib/goals-list.ts
++++ b/apps/web/lib/goals-list.ts
+@@ -1,4 +1,5 @@
+ import { apiFetch } from "@/lib/fetcher"
++import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+ 
+ export const GOALS_REFRESH_KEY = "goals-list"
+ 
+@@ -23,8 +24,9 @@ export interface GoalRecord {
+   updatedAt?: string
+ }
+ 
+-export async function fetchGoalList(): Promise<GoalRecord[]> {
+-  const response = await apiFetch("/api/goals")
++/** `workspaceScope` pins the read to the workspace the caller keyed it by. */
++export async function fetchGoalList(workspaceScope?: RequestWorkspaceScope): Promise<GoalRecord[]> {
++  const response = await apiFetch("/api/goals", { workspaceScope })
+   if (!response.ok) {
+     const body = (await response.json().catch(() => ({}))) as { error?: string }
+     throw new Error(body.error ?? `Failed to load goals (${response.status})`)
+diff --git a/apps/web/lib/goals/goal-promotion.ts b/apps/web/lib/goals/goal-promotion.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f293c356b1a251e94fc4ce122a10f1895f61e078
+--- /dev/null
++++ b/apps/web/lib/goals/goal-promotion.ts
+@@ -0,0 +1,123 @@
++/**
++ * CR-1: make a legacy draft Goal measurable in place (Core keeps its ID and history).
++ *
++ * - `resolve` is a read-only preview any member may call. Passing metric, target and period
++ *   previews exactly what `promote` will check.
++ * - `promote` is owner/admin only, takes the Goal's `updatedAt` as it was reviewed, never starts a
++ *   run, and is replay-safe for the same inputs (Core fingerprints them; there is no
++ *   Idempotency-Key). An unknown outcome is settled by calling `resolve` again, never by assuming.
++ */
++import { ApiRequestError, type ObjectivePeriod, type ObjectivePromotionRequest, type ObjectiveResolution } from "@/lib/api"
++
++export const PROMOTION_PERIODS: { id: ObjectivePeriod; label: string }[] = [
++  { id: "week", label: "Last 7 days" },
++  { id: "month", label: "Last 30 days" },
++  { id: "quarter", label: "Last 90 days" },
++  { id: "year", label: "Last 365 days" },
++]
++
++export type PromotionInputs = { metricKey: string; target: number | null; period: ObjectivePeriod }
++
++export type PromotionPreview =
++  | {
++      kind: "ready"
++      metricKey: string
++      metricLabel: string
++      unit: string | null
++      /** Core's absolute target, or null when it isn't absolute yet (relative, or none given). */
++      target: number | null
++      period: ObjectivePeriod
++      /** Core read the target as relative ("20% more"): Core needs an absolute number. */
++      relative: boolean
++      alternatives: { metricKey: string; label: string }[]
++      steps: string[]
++      summary: string | null
++    }
++  | { kind: "clarify"; question: string; alternatives: { metricKey: string; label: string }[] }
++  /** Already measurable: nothing to promote. */
++  | { kind: "resolved" }
++
++const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
++const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
++const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
++const isPeriod = (v: unknown): v is ObjectivePeriod => v === "week" || v === "month" || v === "quarter" || v === "year"
++
++function alternativesOf(contract: Record<string, unknown> | null): { metricKey: string; label: string }[] {
++  const list = Array.isArray(contract?.alternatives) ? contract.alternatives : Array.isArray(contract?.candidates) ? contract.candidates : []
++  return list.flatMap((c) => {
++    const o = obj(c)
++    const key = str(o?.metricKey)
++    return key ? [{ metricKey: key, label: str(o?.label) ?? key.replace(/_/g, " ") }] : []
++  })
++}
++
++/** Core's resolve answer, read without guessing: anything missing stays missing. */
++export function readPreview(resolution: ObjectiveResolution): PromotionPreview {
++  if (resolution.status === "resolved") return { kind: "resolved" }
++  const brief = obj(resolution.brief)
++  const contract = obj(brief?.contract)
++  const summary = str(brief?.summary) ?? str((resolution as { summary?: unknown }).summary)
++  const metricKey = str(contract?.metricKey)
++  const plan = obj(brief?.plan)
++  if (resolution.status === "clarification_required" || !metricKey || !plan) {
++    return { kind: "clarify", question: str(contract?.question) ?? summary ?? "Core needs more detail before this goal can be measured.", alternatives: alternativesOf(contract) }
++  }
++  const target = obj(contract?.target)
++  const period = isPeriod(target?.period) ? target.period : "month"
++  const relative = Boolean(target?.relative)
++  const steps = (Array.isArray(plan.steps) ? plan.steps : []).flatMap((s) => {
++    const name = str(obj(s)?.name)
++    return name ? [name] : []
++  })
++  return {
++    kind: "ready",
++    metricKey,
++    metricLabel: str(contract?.metricLabel) ?? metricKey.replace(/_/g, " "),
++    unit: str(contract?.unit),
++    target: relative ? null : num(target?.value),
++    period,
++    relative,
++    alternatives: alternativesOf(contract),
++    steps,
++    summary,
++  }
++}
++
++/** The preview matches the inputs exactly, so confirming promotes what the person reviewed. */
++export function previewMatches(preview: PromotionPreview | null, inputs: PromotionInputs): boolean {
++  return (
++    preview?.kind === "ready" &&
++    !preview.relative &&
++    preview.metricKey === inputs.metricKey &&
++    preview.period === inputs.period &&
++    inputs.target !== null &&
++    preview.target === inputs.target
++  )
++}
++
++/** The promote body, or null when it would be refused (no target, not finite, no reviewed time). */
++export function promotionRequest(updatedAt: string | null | undefined, inputs: PromotionInputs): ObjectivePromotionRequest | null {
++  if (!updatedAt || Number.isNaN(Date.parse(updatedAt))) return null
++  if (inputs.target === null || !Number.isFinite(inputs.target)) return null
++  // Core requires a timezone-aware time. A bare timestamp from Postgres is UTC.
++  const expectedUpdatedAt = /(Z|[+-]\d{2}:?\d{2})$/i.test(updatedAt) ? updatedAt : `${updatedAt}Z`
++  return { expectedUpdatedAt, metricKey: inputs.metricKey, target: inputs.target, period: inputs.period, confirmed: true }
++}
++
++export type PromotionFailure =
++  | { kind: "unknown" } // may have reached Core: settle with resolve
++  | { kind: "stale"; message: string } // 409: the goal changed or isn't a draft any more
++  | { kind: "refused"; message: string } // 403, 404, 422, or never sent
++
++export function promotionFailure(err: unknown): PromotionFailure {
++  if (err instanceof ApiRequestError) {
++    if (err.status >= 500 || err.status === 408) return { kind: "unknown" }
++    if (err.status === 409)
++      return { kind: "stale", message: "This goal changed since you opened it, or it's no longer a draft. Reload it and review again." }
++    if (err.status === 403) return { kind: "refused", message: "Only owners and admins can make a goal measurable." }
++    if (err.status === 404) return { kind: "refused", message: "This goal isn't in the current workspace. Nothing was changed." }
++    if (err.status === 422) return { kind: "refused", message: err.message || "Core can't measure this metric or target. Pick another and preview again." }
++  }
++  if (err instanceof TypeError || (err instanceof DOMException && err.name === "AbortError")) return { kind: "unknown" }
++  return { kind: "refused", message: err instanceof Error && err.message ? err.message : "Nothing was changed." }
++}
+diff --git a/apps/web/lib/goals/goals-overview.ts b/apps/web/lib/goals/goals-overview.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cedac9de1abb0b8f02153864b85a1300e3c1cd5
+--- /dev/null
++++ b/apps/web/lib/goals/goals-overview.ts
+@@ -0,0 +1,132 @@
++/**
++ * Goals overview (Gen 2): one row per Goal with Core's verified progress and one next step, plus a
++ * strip of counts that only adds like with like. Measured Goals are the ones Core itself treats as
++ * canonical (`category === "objective"`); their numbers come from the scoped objective progress
++ * read. Nothing here estimates pace or progress, and an unknown is never counted as zero.
++ */
++import type { ObjectiveProgress } from "@/lib/api"
++import type { GoalRecord } from "@/lib/goals-list"
++import { goalSetupChecklist, goalStatusOf } from "@/lib/goal-insights"
++import { attributedValue, buildLedger, nextAction } from "@/lib/goals/outcome-ledger"
++import { normalizeApprovals, type Approval } from "@/components/approvals/decision-queue/model"
++
++/** Core `GOAL_CATEGORY`. Core resolves, measures and runs only these as canonical goals. */
++export const CANONICAL_GOAL_CATEGORY = "objective"
++
++export type ProgressRead =
++  | { state: "loading" }
++  | { state: "failed" }
++  | { state: "loaded"; progress: ObjectiveProgress }
++
++/** Measured: Core counts verified results for it. Anything else is a Goal without a measure yet. */
++export function isMeasured(goal: Pick<GoalRecord, "category">): boolean {
++  return goal.category === CANONICAL_GOAL_CATEGORY
++}
++
++/**
++ * Core's CR-1 can make a legacy Goal measurable in place only while it is a draft with a usable
++ * statement (3–800 characters). Owners and admins only: callers gate on the role too.
++ */
++export function canPromote(goal: GoalRecord): boolean {
++  if (isMeasured(goal) || goalStatusOf(goal) !== "draft") return false
++  const statement = goal.objective?.trim() ?? ""
++  return statement.length >= 3 && statement.length <= 800 && Boolean(goal.updatedAt)
++}
++
++/**
++ * Core has no lifecycle route for canonical goals, and the goal tables refuse direct writes to
++ * them. So pause, resume, complete, cancel, reopen and edit are offered only for other Goals.
++ */
++export function lifecycleAllowed(goal: GoalRecord): boolean {
++  return !isMeasured(goal)
++}
++
++const OPEN = new Set(["draft", "active", "paused"])
++
++export type OverviewStats = {
++  /** Open Goals Core measures. */
++  measured: number
++  /** Measured Goals with a known, non-zero verified total from their own Plays. Null until known. */
++  movedByVerified: number | null
++  /** Done for measured Goals, not yet confirmed by the source system. Not progress. */
++  awaiting: number | null
++  /** Open Goals with no measure yet: Gravitre can't count results for them. */
++  needANumber: number
++  /** Measured Goals whose progress or verified total isn't known; left out, never zeroed. */
++  unknown: number
++}
++
++export function overviewStats(goals: GoalRecord[], reads: Record<string, ProgressRead>): OverviewStats {
++  const open = goals.filter((g) => OPEN.has(goalStatusOf(g)))
++  const measured = open.filter(isMeasured)
++  let moved = 0
++  let awaiting = 0
++  let loaded = 0
++  let unknown = 0
++  for (const g of measured) {
++    const r = reads[g.id]
++    if (!r || r.state === "loading") continue
++    if (r.state === "failed") {
++      unknown += 1
++      continue
++    }
++    loaded += 1
++    const p = r.progress
++    const total = attributedValue(p, p.metricKey)
++    if (total.state === "unknown") unknown += 1
++    else if (total.value !== 0) moved += 1
++    awaiting += Number.isFinite(p.actionsAwaitingVerification) ? p.actionsAwaitingVerification : 0
++  }
++  const anyLoaded = loaded > 0
++  return {
++    measured: measured.length,
++    movedByVerified: anyLoaded ? moved : measured.length === 0 ? 0 : null,
++    awaiting: anyLoaded ? awaiting : measured.length === 0 ? 0 : null,
++    needANumber: open.filter((g) => !isMeasured(g)).length,
++    unknown,
++  }
++}
++
++export type RowNext =
++  | { kind: "continue"; label: string }
++  | { kind: "promote"; label: string }
++  | { kind: "link"; label: string; href: string }
++
++/** One next step per Goal row, from the Goal's own state and, for measured Goals, Core's progress. */
++export function rowNext(goal: GoalRecord, read: ProgressRead | undefined, opts: { canPromote?: boolean } = {}): RowNext {
++  const status = goalStatusOf(goal)
++  const detail = `/goals/${encodeURIComponent(goal.id)}`
++  if (!isMeasured(goal)) {
++    if (status === "draft" && opts.canPromote && canPromote(goal)) return { kind: "promote", label: "Make it measurable" }
++    if (status === "draft") {
++      const checklist = goalSetupChecklist(goal)
++      return { kind: "continue", label: `Finish setup · ${checklist.filter((c) => c.done).length} of ${checklist.length}` }
++    }
++    return { kind: "link", label: "Open goal", href: detail }
++  }
++  if (status === "completed" || status === "cancelled") return { kind: "link", label: "See what was verified", href: `${detail}#ledger` }
++  if (!read || read.state !== "loaded") return { kind: "link", label: "Open goal", href: detail }
++  const action = nextAction({ progress: read.progress, runs: buildLedger(read.progress.linkedRecords) })
++  if ("href" in action) return { kind: "link", label: action.cta, href: action.href }
++  switch (action.kind) {
++    case "start":
++      return { kind: "link", label: action.title === "Start the plan" ? "Start the plan" : "See the plan", href: `${detail}#plan` }
++    case "wait":
++      return { kind: "link", label: "Waiting on confirmation", href: `${detail}#ledger` }
++    case "reached":
++      return { kind: "link", label: "Target reached · see results", href: `${detail}#ledger` }
++    default:
++      return { kind: "link", label: "Open goal", href: detail }
++  }
++}
++
++/**
++ * Pending decisions from the approvals queue's own scoped read, parsed by the approvals model so
++ * both views agree. Null while the queue hasn't loaded: then the rail shows nothing, not "none".
++ */
++export function pendingApprovals(data: unknown): Approval[] | null {
++  if (data === undefined || data === null) return null
++  return normalizeApprovals(data)
++    .filter((a) => a.status === "pending")
++    .sort((a, b) => (b.requestedAt ?? "").localeCompare(a.requestedAt ?? ""))
++}
+-- 
+2.43.0
+

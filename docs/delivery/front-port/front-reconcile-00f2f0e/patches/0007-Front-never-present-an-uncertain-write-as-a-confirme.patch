@@ -1,0 +1,781 @@
+From 27eec0f5bdeeb8cc69a95996eec2209463c71d1a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 01:54:11 +0000
+Subject: [PATCH 07/14] Front: never present an uncertain write as a confirmed
+ non-event
+
+A scoped request stopped before sending now raises WorkspaceChangedError
+with sent=false; one whose answer is withheld after a workspace switch
+raises it with sent=true. A shared classifier separates not sent, a
+confirmed Core refusal, an existing request (409) and an uncertain
+result (timeout, lost connection, 5xx). Starting a play from evidence or
+the overview drawer says so in those terms, holds the request after an
+uncertain or existing answer and points to the recorded request, with no
+automatic retry. Settings saves and goal promotion only say nothing
+changed when Core refused, and re-read the setting otherwise. API
+helpers keep the HTTP status on their errors.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/__tests__/lib/write-outcome.test.ts  | 145 ++++++++++++++++++
+ .../trust-safety-roles-audit.test.tsx         |   6 +-
+ .../__tests__/workspace-isolation.test.tsx    |  29 +++-
+ apps/web/app/(app)/intelligence/page.tsx      |   5 +-
+ .../evidence-play-recommendations.tsx         |  21 ++-
+ .../intelligence/overview/overview-drawer.tsx |  27 +++-
+ .../trust-safety/trust-safety-approvals.tsx   |   7 +-
+ .../trust-safety/trust-safety-policies.tsx    |  10 +-
+ .../trust-safety/trust-safety-roles.tsx       |  10 +-
+ apps/web/lib/api.ts                           |  10 +-
+ apps/web/lib/fetcher.ts                       |  32 +++-
+ apps/web/lib/goals/goal-promotion.ts          |   8 +-
+ apps/web/lib/intelligence-evidence-api.ts     |  10 +-
+ apps/web/lib/settings-api/roles.ts            |   4 +-
+ apps/web/lib/write-outcome.ts                 |  85 ++++++++++
+ 15 files changed, 371 insertions(+), 38 deletions(-)
+ create mode 100644 apps/web/__tests__/lib/write-outcome.test.ts
+ create mode 100644 apps/web/lib/write-outcome.ts
+
+diff --git a/apps/web/__tests__/lib/write-outcome.test.ts b/apps/web/__tests__/lib/write-outcome.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b377b0d06aac84bca924acb51be3c7628b263fb
+--- /dev/null
++++ b/apps/web/__tests__/lib/write-outcome.test.ts
+@@ -0,0 +1,145 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++const f = vi.hoisted(() => ({
++  selection: { orgId: "workspace-a", environment: "staging" },
++  token: vi.fn<() => Promise<string | null>>(),
++}))
++vi.mock("@/lib/org-context", () => ({
++  getSelectedOrgFromStorage: () => ({ id: f.selection.orgId }),
++  recoverSelectedOrgAfterMembershipDenied: vi.fn(),
++}))
++vi.mock("@/lib/environment-context", () => ({
++  getEnvironmentHeader: () => f.selection.environment,
++  getSelectedEnvironmentFromStorage: () => f.selection.environment,
++}))
++vi.mock("@/lib/department-context", () => ({ getDepartmentHeader: () => null }))
++vi.mock("@/lib/auth-context", () => ({ getAccessToken: f.token }))
++vi.mock("@/lib/auth-transition", () => ({ clearAuthTransition: vi.fn() }))
++vi.mock("@/lib/billing-plan-required", () => ({ emitPlanRequired: vi.fn() }))
++vi.mock("@/lib/supabaseClient", () => ({ supabaseClient: { auth: {} } }))
++
++import { ApiError, RequestTimeoutError, WorkspaceChangedError } from "@/lib/fetcher"
++import { ApiRequestError } from "@/lib/api"
++import { intelligenceEvidenceApi } from "@/lib/intelligence-evidence-api"
++import { classifyWriteFailure, playStartFailureMessage, saveFailureMessage } from "@/lib/write-outcome"
++import { promotionFailure } from "@/lib/goals/goal-promotion"
++
++const scope = { orgId: "workspace-a", environment: "staging" }
++const FALSE_NON_EVENT = /not started|nothing was changed|nothing changed|wasn't started/i
++
++async function failedRun(): Promise<unknown> {
++  try {
++    await intelligenceEvidenceApi.runEvidenceRecommendation("rec-1", "inst-1", scope)
++  } catch (error) {
++    return error
++  }
++  throw new Error("expected the run to fail")
++}
++
++describe("classifying a play start that didn't return a success", () => {
++  beforeEach(() => {
++    f.selection.orgId = "workspace-a"
++    f.selection.environment = "staging"
++    f.token.mockReset().mockResolvedValue("fixture")
++    vi.stubGlobal("window", { location: { origin: "https://example.invalid" }, sessionStorage: { removeItem: vi.fn() } })
++  })
++  afterEach(() => vi.unstubAllGlobals())
++
++  it("calls a request stopped before sending 'not sent', and nothing is dispatched", async () => {
++    const send = vi.fn()
++    vi.stubGlobal("fetch", send)
++    f.selection.orgId = "workspace-b"
++    const error = await failedRun()
++    expect(error).toBeInstanceOf(WorkspaceChangedError)
++    expect((error as WorkspaceChangedError).sent).toBe(false)
++    expect(send).not.toHaveBeenCalled()
++    expect(classifyWriteFailure(error).kind).toBe("not_sent")
++  })
++
++  it("never calls a request 'not sent' once the server received it, even after a workspace switch", async () => {
++    vi.stubGlobal("fetch", vi.fn(async () => {
++      f.selection.orgId = "workspace-b"
++      return new Response(JSON.stringify({ playKey: "customer-rescue" }), { status: 200 })
++    }))
++    const error = await failedRun()
++    expect((error as WorkspaceChangedError).sent).toBe(true)
++    const failure = classifyWriteFailure(error)
++    expect(failure.kind).toBe("uncertain")
++    expect(playStartFailureMessage(failure)).not.toMatch(FALSE_NON_EVENT)
++  })
++
++  it("treats a lost connection as uncertain and never as a non-event", async () => {
++    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch") }))
++    const failure = classifyWriteFailure(await failedRun())
++    expect(failure.kind).toBe("uncertain")
++    const message = playStartFailureMessage(failure)
++    expect(message).toContain("We couldn't confirm whether the play started")
++    expect(message).toContain("Don't send it again")
++    expect(message).not.toMatch(FALSE_NON_EVENT)
++  })
++
++  it("treats Core's reconciliation answer (503) as uncertain", async () => {
++    vi.stubGlobal("fetch", vi.fn(async () => new Response(
++      JSON.stringify({ detail: "Play handoff requires reconciliation; do not retry automatically" }), { status: 503 },
++    )))
++    const error = await failedRun()
++    expect(error).toBeInstanceOf(ApiError)
++    expect(classifyWriteFailure(error)).toMatchObject({ kind: "uncertain", status: 503 })
++  })
++
++  it("treats Core's 409 as an existing request to inspect, not a new failure", async () => {
++    vi.stubGlobal("fetch", vi.fn(async () => new Response(
++      JSON.stringify({ detail: "Recommendation handoff already claimed or unavailable" }), { status: 409 },
++    )))
++    const failure = classifyWriteFailure(await failedRun())
++    expect(failure.kind).toBe("existing")
++    expect(playStartFailureMessage(failure)).toBe(
++      "A play request for this recommendation already exists. Check its status below instead of sending another.",
++    )
++  })
++
++  it.each([403, 404, 422])("reports Core's %i as a confirmed refusal with its reason", async (status) => {
++    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "Evidence recommendation not found" }), { status })))
++    const failure = classifyWriteFailure(await failedRun())
++    expect(failure).toMatchObject({ kind: "refused", status })
++    expect(playStartFailureMessage(failure)).toBe(
++      "Gravitre refused this request, so no play was started. Reason: Evidence recommendation not found.",
++    )
++  })
++
++  it("never retries a write on its own", async () => {
++    const send = vi.fn(async () => { throw new TypeError("Failed to fetch") })
++    vi.stubGlobal("fetch", send)
++    await failedRun()
++    expect(send).toHaveBeenCalledTimes(1)
++  })
++})
++
++describe("classification without a network", () => {
++  it("sorts statuses by what Core actually said", () => {
++    expect(classifyWriteFailure(new RequestTimeoutError(30_000)).kind).toBe("uncertain")
++    expect(classifyWriteFailure(new ApiError("Bad gateway", 502)).kind).toBe("uncertain")
++    expect(classifyWriteFailure(new ApiRequestError("Gone", 404, {})).kind).toBe("refused")
++    expect(classifyWriteFailure(new ApiRequestError("Taken", 409, {})).kind).toBe("existing")
++    expect(classifyWriteFailure(new Error("something odd")).kind).toBe("uncertain")
++    expect(classifyWriteFailure("odd").kind).toBe("uncertain")
++  })
++
++  it("only says a setting didn't change when Core refused it", () => {
++    expect(saveFailureMessage(new ApiError("Two roles are named Ops.", 400), "x")).toEqual({
++      message: "Two roles are named Ops. Nothing was changed.", uncertain: false,
++    })
++    const unknown = saveFailureMessage(new TypeError("Failed to fetch"), "x")
++    expect(unknown.uncertain).toBe(true)
++    expect(unknown.message).not.toMatch(FALSE_NON_EVENT)
++    expect(saveFailureMessage(new WorkspaceChangedError(false), "x").message).toBe(
++      "Nothing was sent, because your workspace or environment changed.",
++    )
++  })
++
++  it("keeps a timed-out goal promotion unknown instead of 'Nothing was changed'", () => {
++    expect(promotionFailure(new RequestTimeoutError(30_000))).toEqual({ kind: "unknown" })
++    expect(promotionFailure(new WorkspaceChangedError(true))).toEqual({ kind: "unknown" })
++    expect(promotionFailure(new WorkspaceChangedError(false))).toMatchObject({ kind: "refused" })
++  })
++})
+diff --git a/apps/web/__tests__/settings/trust-safety-roles-audit.test.tsx b/apps/web/__tests__/settings/trust-safety-roles-audit.test.tsx
+index 38412a9e6513489d81e0fcf5f5efb85f0889018c..72071d794204f77d61a87244e4c89feabcd9aa3c 100644
+--- a/apps/web/__tests__/settings/trust-safety-roles-audit.test.tsx
++++ b/apps/web/__tests__/settings/trust-safety-roles-audit.test.tsx
+@@ -16,7 +16,11 @@ vi.mock("swr", () => ({
+   default: (key: string | null) => ({ ...(typeof key === "string" ? mocks.swr[key] ?? {} : {}), mutate: mocks.mutate }),
+ }))
+ vi.mock("sonner", () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }))
+-vi.mock("@/lib/fetcher", () => ({ apiFetch: mocks.apiFetch, fetcher: vi.fn() }))
++vi.mock("@/lib/fetcher", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/lib/fetcher")>()),
++  apiFetch: mocks.apiFetch,
++  fetcher: vi.fn(),
++}))
+ vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => mocks.admin }))
+ vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a> }))
+ 
+diff --git a/apps/web/__tests__/workspace-isolation.test.tsx b/apps/web/__tests__/workspace-isolation.test.tsx
+index b0d3e3a44aecd20c965d6aea303aece8c4299706..d5f39a3fe26579c0590b4cffe83a3987a5c2dab5 100644
+--- a/apps/web/__tests__/workspace-isolation.test.tsx
++++ b/apps/web/__tests__/workspace-isolation.test.tsx
+@@ -37,7 +37,12 @@ const api = vi.hoisted(() => ({
+   apiFetch: vi.fn(),
+   playsList: vi.fn(async () => ({ plays: [] })),
+ }))
+-vi.mock("@/lib/fetcher", () => ({ fetcher: api.fetcher, apiFetch: api.apiFetch, apiFetcher: api.fetcher }))
++vi.mock("@/lib/fetcher", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("@/lib/fetcher")>()),
++  fetcher: api.fetcher,
++  apiFetch: api.apiFetch,
++  apiFetcher: api.fetcher,
++}))
+ vi.mock("@/lib/api", async (importOriginal) => {
+   const actual = await importOriginal<typeof import("@/lib/api")>()
+   return { ...actual, playsApi: { ...actual.playsApi, list: api.playsList } }
+@@ -119,7 +124,27 @@ describe("workspace-bound writes", () => {
+     const { found, text } = await clickRequest()
+     expect(found).toBe(true)
+     expect(api.apiFetch).not.toHaveBeenCalled()
+-    expect(text).toContain("Your workspace changed. Reopen this recommendation in the workspace it belongs to.")
++    expect(text).toContain("Nothing was sent, because your workspace or environment changed.")
++  })
++
++  it("holds the request after an uncertain failure instead of claiming nothing happened", async () => {
++    api.apiFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"))
++    const host = document.createElement("div")
++    document.body.appendChild(host)
++    const root = createRoot(host)
++    await act(async () => root.render(
++      <EvidenceRecommendationSheet recommendation={recommendation} plays={plays} onOpenChange={() => {}} onChanged={() => {}} />,
++    ))
++    const request = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Request approval-governed Play")
++    await act(async () => request()?.click())
++    const text = document.body.textContent ?? ""
++    expect(text).toContain("We couldn't confirm whether the play started. Don't send it again")
++    expect(text).not.toMatch(/not started|nothing was changed/i)
++    expect(request()?.disabled).toBe(true)
++    await act(async () => request()?.click())
++    expect(api.apiFetch).toHaveBeenCalledTimes(1)
++    await act(async () => root.unmount())
++    host.remove()
+   })
+ 
+   it("starts the play with the workspace it was opened in", async () => {
+diff --git a/apps/web/app/(app)/intelligence/page.tsx b/apps/web/app/(app)/intelligence/page.tsx
+index 5f833dbeaac49dc5c81f336b18da3fcb833c2fd8..828f2630a318b3868e5673cf87899918d9beea6a 100644
+--- a/apps/web/app/(app)/intelligence/page.tsx
++++ b/apps/web/app/(app)/intelligence/page.tsx
+@@ -1,5 +1,6 @@
+ "use client"
+ 
++import { classifyWriteFailure } from "@/lib/write-outcome"
+ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+ import { useRouter, useSearchParams } from "next/navigation"
+ import useSWR from "swr"
+@@ -518,7 +519,9 @@ function IntelligenceCenterInner() {
+       toast.error("Couldn't finish the analysis", {
+         id: ANALYZE_TOAST_ID,
+         eyebrow: "Analysis stopped",
+-        description: err instanceof ApiError ? err.message : "Try again in a moment. Nothing was changed.",
++        description: classifyWriteFailure(err).kind === "uncertain"
++          ? "We couldn't confirm whether the analysis ran. Refresh in a moment to see the latest insights before running it again."
++          : err instanceof Error && err.message ? err.message : "The analysis didn't run. Try again in a moment.",
+       })
+     }
+   }
+diff --git a/apps/web/components/intelligence/evidence-play-recommendations.tsx b/apps/web/components/intelligence/evidence-play-recommendations.tsx
+index 89da91974951434df26cef9de6ec22e69301697d..6412e8f19aaaf52e2f7cfdd0e9aefcf58a02dcfb 100644
+--- a/apps/web/components/intelligence/evidence-play-recommendations.tsx
++++ b/apps/web/components/intelligence/evidence-play-recommendations.tsx
+@@ -22,6 +22,7 @@ import { TYPE } from "@/lib/design-system"
+ import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
+ import { cn } from "@/lib/utils"
+ import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
++import { classifyWriteFailure, playStartFailureMessage } from "@/lib/write-outcome"
+ 
+ export const EVIDENCE_FEED_PREFIX = "evidence:"
+ 
+@@ -107,14 +108,18 @@ export function EvidenceRecommendationSheet({
+   )
+   const [pending, setPending] = useState(false)
+   const [notice, setNotice] = useState<string | null>(null)
++  // After an answer we can't trust as final, sending again could start a second run: hold the
++  // button until the person has checked the recorded request.
++  const [held, setHeld] = useState(false)
+ 
+   const key = recommendation?.recommended_play_key ?? ""
+   const { entry, installationId } = readyPlay(key, plays)
+ 
+   async function submit() {
+     if (!recommendation) return
++    if (held) return
+     if (!scope?.isCurrent?.()) {
+-      setNotice("Your workspace changed. Reopen this recommendation in the workspace it belongs to.")
++      setNotice(playStartFailureMessage({ kind: "not_sent" }))
+       return
+     }
+     if (!installationId) {
+@@ -132,7 +137,12 @@ export function EvidenceRecommendationSheet({
+       )
+       onChanged()
+     } catch (caught) {
+-      setNotice(caught instanceof Error ? caught.message : "The governed Play request was not accepted.")
++      const failure = classifyWriteFailure(caught)
++      setNotice(playStartFailureMessage(failure))
++      if (failure.kind === "uncertain" || failure.kind === "existing") {
++        setHeld(true)
++        if (scope.isCurrent?.()) void refreshLifecycle()
++      }
+     } finally {
+       setPending(false)
+     }
+@@ -142,7 +152,10 @@ export function EvidenceRecommendationSheet({
+     <Sheet
+       open={open}
+       onOpenChange={(next) => {
+-        if (!next) setNotice(null)
++        if (!next) {
++          setNotice(null)
++          setHeld(false)
++        }
+         onOpenChange(next)
+       }}
+     >
+@@ -181,7 +194,7 @@ export function EvidenceRecommendationSheet({
+                     : `${playName(key, plays)} isn't installed yet.`}
+               </p>
+               <div className="flex flex-wrap items-center gap-2">
+-                <Button size="sm" variant="brand" disabled={pending || !installationId} onClick={() => void submit()}>
++                <Button size="sm" variant="brand" disabled={pending || held || !installationId} onClick={() => void submit()}>
+                   {pending ? "Submitting…" : "Request approval-governed Play"}
+                 </Button>
+                 <Link
+diff --git a/apps/web/components/intelligence/overview/overview-drawer.tsx b/apps/web/components/intelligence/overview/overview-drawer.tsx
+index 0cc2bc4e89e04bef328583db1b2516788ed7ab2d..5016763f0ad2e4c6ed7202d05ae121abf67d6653 100644
+--- a/apps/web/components/intelligence/overview/overview-drawer.tsx
++++ b/apps/web/components/intelligence/overview/overview-drawer.tsx
+@@ -49,6 +49,7 @@ import {
+ import { APP_ROUTES } from "@/lib/app-routes"
+ import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
+ import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
++import { classifyWriteFailure, playStartFailureMessage } from "@/lib/write-outcome"
+ import "./overview.css"
+ 
+ export type OverviewDrawerState =
+@@ -356,6 +357,9 @@ function FixSection({
+   )
+   const [sending, setSending] = useState(false)
+   const [failure, setFailure] = useState<string | null>(null)
++  // Set when Core's answer was a conflict or never arrived: the request may exist, so don't offer
++  // to send it again until the recorded request has been checked.
++  const [held, setHeld] = useState(false)
+   const latest = lifecycle?.handoffs?.[0] ?? null
+   const outcomes = latest?.outcomes ?? []
+   const phase: "proposed" | "setup" | "awaiting" | "tracking" | "error" = latest
+@@ -379,9 +383,9 @@ function FixSection({
+   const level = entry?.installation?.operatingMode ? `${humanize(entry.installation.operatingMode.toLowerCase())} level` : "Not installed"
+ 
+   async function request() {
+-    if (!installationId || sending) return
++    if (!installationId || sending || held) return
+     if (!scope?.isCurrent?.()) {
+-      setFailure("Your workspace changed. Nothing was sent. Reopen this in the workspace it belongs to.")
++      setFailure(playStartFailureMessage({ kind: "not_sent" }))
+       return
+     }
+     setSending(true)
+@@ -393,7 +397,12 @@ function FixSection({
+       onChanged()
+       toast.success(`Sent ${name} for approval`, { description: "Nothing changes in your apps until someone approves it." })
+     } catch (err) {
+-      setFailure(err instanceof Error ? err.message : "The play was not started. Nothing was changed.")
++      const outcome = classifyWriteFailure(err)
++      setFailure(playStartFailureMessage(outcome))
++      if (outcome.kind === "uncertain" || outcome.kind === "existing") {
++        setHeld(true)
++        if (scope.isCurrent?.()) void mutate()
++      }
+     } finally {
+       if (scope.isCurrent?.()) setSending(false)
+     }
+@@ -449,7 +458,17 @@ function FixSection({
+           {level}
+         </span>
+       </div>
+-      {phase === "proposed" ? (
++      {phase === "proposed" && held ? (
++        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
++          <button type="button" className="io-btn green" style={{ minHeight: 38 }} onClick={() => void mutate()}>
++            Check status
++          </button>
++          <Link className="io-btn" style={{ minHeight: 38, textDecoration: "none" }} href={APP_ROUTES.plays}>
++            Open in Plays
++          </Link>
++        </div>
++      ) : null}
++      {phase === "proposed" && !held ? (
+         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+           <button type="button" className="io-btn green" style={{ minHeight: 38 }} disabled={!isAdmin || sending} onClick={() => void request()}>
+             {sending ? "Sending…" : "Request approval"}
+diff --git a/apps/web/components/trust-safety/trust-safety-approvals.tsx b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+index ef8159a04ff98bc71218f020e6d1a7f290c83832..bda55d3661846035bf36c91779570aaa0de9d60a 100644
+--- a/apps/web/components/trust-safety/trust-safety-approvals.tsx
++++ b/apps/web/components/trust-safety/trust-safety-approvals.tsx
+@@ -1,5 +1,6 @@
+ "use client"
+ 
++import { saveFailureMessage } from "@/lib/write-outcome"
+ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+ import Link from "next/link"
+ import { useRouter } from "next/navigation"
+@@ -131,9 +132,11 @@ function RoutingCard({ policy, onViewPolicies }: { policy: PolicyState; onViewPo
+         description: next === "members" ? "Admins and members can approve or reject requests." : "Only admins and owners can approve or reject requests.",
+       })
+     } catch (err) {
++      const failure = saveFailureMessage(err, "Who can approve wasn't changed")
++      if (failure.uncertain) void roles.mutate()
+       toast.error("Couldn’t change who can approve", {
+-        description: err instanceof Error ? err.message : "Nothing was changed.",
+-        action: { label: "Try again", onClick: () => void setApprovers(next) },
++        description: failure.message,
++        action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void setApprovers(next) },
+       })
+     } finally {
+       setSavingRoles(false)
+diff --git a/apps/web/components/trust-safety/trust-safety-policies.tsx b/apps/web/components/trust-safety/trust-safety-policies.tsx
+index 961ce02e4905b75558961477b770811137321d8b..9ac406f84d9f5a8bc5ff84c085035327e02ea99c 100644
+--- a/apps/web/components/trust-safety/trust-safety-policies.tsx
++++ b/apps/web/components/trust-safety/trust-safety-policies.tsx
+@@ -1,5 +1,6 @@
+ "use client"
+ 
++import { saveFailureMessage } from "@/lib/write-outcome"
+ import { useMemo, useState } from "react"
+ import useSWR from "swr"
+ import { toast } from "./overlays/toast"
+@@ -96,11 +97,14 @@ export function useApprovalRuleSaver(state: PolicyState, canEdit: boolean, onVie
+         cancel: undo ? { label: "Undo", onClick: () => void save(before, key, false) } : undefined,
+       })
+     } catch (err) {
+-      await rules.mutate(previous, { revalidate: false })
++      const failure = saveFailureMessage(err, "The approval rule wasn't saved")
++      // Only restore the old value when Core refused; otherwise read back what Core now holds.
++      if (failure.uncertain) await rules.mutate()
++      else await rules.mutate(previous, { revalidate: false })
+       toast.error("Couldn’t save the approval rule", {
+         eyebrow: "Policies",
+-        description: err instanceof Error ? err.message : "Nothing was changed.",
+-        action: { label: "Try again", onClick: () => void save(patch, key, undo) },
++        description: failure.message,
++        action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void save(patch, key, undo) },
+       })
+     } finally {
+       setBusy(null)
+diff --git a/apps/web/components/trust-safety/trust-safety-roles.tsx b/apps/web/components/trust-safety/trust-safety-roles.tsx
+index ca81a0ac4e1cc9fe2b7052eb2eb4cf85c1a87ff8..35aec3df96b72789463fe2aae621959c2ce5f192 100644
+--- a/apps/web/components/trust-safety/trust-safety-roles.tsx
++++ b/apps/web/components/trust-safety/trust-safety-roles.tsx
+@@ -1,5 +1,6 @@
+ "use client"
+ 
++import { saveFailureMessage } from "@/lib/write-outcome"
+ import { useMemo, useState } from "react"
+ import Link from "next/link"
+ import useSWR from "swr"
+@@ -123,11 +124,12 @@ export function TrustSafetyRoles() {
+       setDrafts(null)
+       toast.success("Role permissions saved", { description: "The server enforces the new permissions from the next request." })
+     } catch (err) {
+-      const message = err instanceof Error ? err.message : "Could not save role permissions."
+-      setSaveError(message)
++      const failure = saveFailureMessage(err, "Could not save role permissions")
++      setSaveError(failure.message)
++      if (failure.uncertain) void mutate()
+       toast.error("Couldn’t apply the role change", {
+-        description: `${message.replace(/\.?$/, ".")} Nothing was changed.`,
+-        action: { label: "Try again", onClick: () => void save() },
++        description: failure.message,
++        action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void save() },
+       })
+     } finally {
+       setSaving(false)
+diff --git a/apps/web/lib/api.ts b/apps/web/lib/api.ts
+index 31d7e6dcada9bb9106a8c9841e7877538bd73208..198f95d02e380fb258a92dc1cb9d70c72e95242c 100644
+--- a/apps/web/lib/api.ts
++++ b/apps/web/lib/api.ts
+@@ -289,7 +289,7 @@ async function deleteJson<T>(url: string): Promise<T> {
+   const response = await apiFetch(url, { method: "DELETE" })
+   if (!response.ok) {
+     const error = await response.json().catch(() => ({}))
+-    throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
++    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
+   }
+   return response.json()
+ }
+@@ -302,7 +302,7 @@ async function putJson<T>(url: string, data: unknown): Promise<T> {
+   })
+   if (!response.ok) {
+     const error = await response.json().catch(() => ({}))
+-    throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
++    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
+   }
+   return response.json()
+ }
+@@ -311,7 +311,7 @@ async function deleteRequest(url: string): Promise<void> {
+   const response = await apiFetch(url, { method: "DELETE" })
+   if (!response.ok) {
+     const error = await response.json().catch(() => ({}))
+-    throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
++    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
+   }
+ }
+ 
+@@ -323,7 +323,7 @@ async function postNoContent(url: string, data?: unknown): Promise<void> {
+   })
+   if (!response.ok) {
+     const error = await response.json().catch(() => ({}))
+-    throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
++    throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
+   }
+ }
+ 
+@@ -889,7 +889,7 @@ export const workflowsApi = {
+     }).then(async (response) => {
+       if (!response.ok) {
+         const error = await response.json().catch(() => ({}))
+-        throw new Error(extractErrorMessage(error) || `Request failed: ${response.status}`)
++        throw new ApiRequestError(extractErrorMessage(error) || `Request failed: ${response.status}`, response.status, error)
+       }
+       return response.json()
+     }),
+diff --git a/apps/web/lib/fetcher.ts b/apps/web/lib/fetcher.ts
+index a839d864df050db2b89ef45edc8b07065d89fbb9..00f943677070e81ce883290145f737b279ff1917 100644
+--- a/apps/web/lib/fetcher.ts
++++ b/apps/web/lib/fetcher.ts
+@@ -98,16 +98,16 @@ export async function apiFetch(
+   }
+ 
+   const scope = init?.workspaceScope
+-  const requireCurrentScope = () => {
++  const requireCurrentScope = (sent: boolean) => {
+     if (scope && (scope.isCurrent?.() === false || !sameRequestWorkspace(
+       scope, getSelectedOrgFromStorage()?.id ?? null, getSelectedEnvironmentFromStorage(),
+-    ))) throw new Error("Your workspace or environment changed. Review the request again.")
++    ))) throw new WorkspaceChangedError(sent)
+   }
+   let token: string | null = null
+   if (typeof window !== "undefined") {
+-    requireCurrentScope()
++    requireCurrentScope(false)
+     token = await getAccessToken()
+-    requireCurrentScope()
++    requireCurrentScope(false)
+     if (token && !headers.has("Authorization")) {
+       headers.set("Authorization", `Bearer ${token}`)
+     }
+@@ -155,7 +155,8 @@ export async function apiFetch(
+     clearTimeout(timeoutId)
+   }
+ 
+-  if (typeof window !== "undefined") requireCurrentScope()
++  // The request reached the server, so its effect is unknown here: never report it as not sent.
++  if (typeof window !== "undefined") requireCurrentScope(true)
+ 
+   if (response.ok && typeof window !== "undefined") {
+     window.sessionStorage.removeItem("gravitre_auth_login_redirect")
+@@ -209,7 +210,7 @@ export async function apiFetch(
+         console.warn(
+           "[apiFetch] Backend returned 401 but Supabase session is valid — not signing out.",
+         )
+-        throw new Error("API authentication failed")
++        throw new ApiError("API authentication failed", 401)
+       }
+ 
+       if (!alreadyRedirecting) {
+@@ -221,12 +222,29 @@ export async function apiFetch(
+         window.location.assign(loginUrl.toString())
+       }
+     }
+-    throw new Error("Session expired")
++    throw new ApiError("Session expired", 401)
+   }
+ 
+   return response
+ }
+ 
++/**
++ * The active workspace or environment no longer matches the one a scoped request was made for.
++ * `sent: false` means it was stopped before leaving the browser; `sent: true` means the server
++ * received it and its answer was withheld, so what it did is unknown here.
++ */
++export class WorkspaceChangedError extends Error {
++  readonly sent: boolean
++
++  constructor(sent: boolean) {
++    super(sent
++      ? "Your workspace or environment changed after this request was sent, so its result isn't shown here. Check it in the workspace it was sent to."
++      : "Your workspace or environment changed. Review the request again.")
++    this.name = "WorkspaceChangedError"
++    this.sent = sent
++  }
++}
++
+ export class ApiError extends Error {
+   status: number
+   constructor(message: string, status: number) {
+diff --git a/apps/web/lib/goals/goal-promotion.ts b/apps/web/lib/goals/goal-promotion.ts
+index f293c356b1a251e94fc4ce122a10f1895f61e078..ff7cfc1aace302e552518aa74516335f07c95d3b 100644
+--- a/apps/web/lib/goals/goal-promotion.ts
++++ b/apps/web/lib/goals/goal-promotion.ts
+@@ -7,6 +7,7 @@
+  *   run, and is replay-safe for the same inputs (Core fingerprints them; there is no
+  *   Idempotency-Key). An unknown outcome is settled by calling `resolve` again, never by assuming.
+  */
++import { classifyWriteFailure } from "@/lib/write-outcome"
+ import { ApiRequestError, type ObjectivePeriod, type ObjectivePromotionRequest, type ObjectiveResolution } from "@/lib/api"
+ 
+ export const PROMOTION_PERIODS: { id: ObjectivePeriod; label: string }[] = [
+@@ -119,5 +120,10 @@ export function promotionFailure(err: unknown): PromotionFailure {
+     if (err.status === 422) return { kind: "refused", message: err.message || "Core can't measure this metric or target. Pick another and preview again." }
+   }
+   if (err instanceof TypeError || (err instanceof DOMException && err.name === "AbortError")) return { kind: "unknown" }
+-  return { kind: "refused", message: err instanceof Error && err.message ? err.message : "Nothing was changed." }
++  // Timeouts, an answer withheld after a workspace switch, and errors without a status may have
++  // reached Core: only a request stopped before sending, or Core's own refusal, changed nothing.
++  const failure = classifyWriteFailure(err)
++  if (failure.kind === "not_sent") return { kind: "refused", message: "Nothing was sent, because your workspace or environment changed." }
++  if (failure.kind !== "refused") return { kind: "unknown" }
++  return { kind: "refused", message: failure.detail ? `${failure.detail.replace(/[.\s]+$/, "")}. Nothing was changed.` : "Nothing was changed." }
+ }
+diff --git a/apps/web/lib/intelligence-evidence-api.ts b/apps/web/lib/intelligence-evidence-api.ts
+index b9696f9ae6d8639983764537b3695486fa688e25..a0eac0aa5dcd1128f5d1f87d13f6aa2209e0785f 100644
+--- a/apps/web/lib/intelligence-evidence-api.ts
++++ b/apps/web/lib/intelligence-evidence-api.ts
+@@ -1,5 +1,6 @@
+ /** Dedicated Intelligence API additions, isolated from the shared client merge surface. */
+-import { fetcher, apiFetch } from "@/lib/fetcher"
++import { ApiError, fetcher, apiFetch } from "@/lib/fetcher"
++import { extractApiErrorMessage } from "@/lib/api-error-message"
+ import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+ 
+ function apiUrl(path: string): string {
+@@ -14,7 +15,12 @@ async function postJson<T>(url: string, data: unknown, workspaceScope?: RequestW
+     body: JSON.stringify(data),
+     workspaceScope,
+   })
+-  if (!response.ok) throw new Error(`Request failed: ${response.status}`)
++  if (!response.ok) {
++    // Keep Core's status and reason, so a refusal can be told apart from an unknown result.
++    let detail: string | null = null
++    try { detail = extractApiErrorMessage(await response.json()) } catch { detail = null }
++    throw new ApiError(detail || `Request failed: ${response.status}`, response.status)
++  }
+   return (await response.json()) as T
+ }
+ 
+diff --git a/apps/web/lib/settings-api/roles.ts b/apps/web/lib/settings-api/roles.ts
+index 37047173892494486852472bbb667843623d07c7..c4485b79d3515cee45bff16903d1460c3b9bb7bd 100644
+--- a/apps/web/lib/settings-api/roles.ts
++++ b/apps/web/lib/settings-api/roles.ts
+@@ -8,7 +8,7 @@
+  * and billing actions.
+  */
+ 
+-import { apiFetch } from "@/lib/fetcher"
++import { ApiError, apiFetch } from "@/lib/fetcher"
+ import { extractApiErrorMessage } from "@/lib/api-error-message"
+ 
+ export interface RoleCapability {
+@@ -159,6 +159,6 @@ export async function saveRolePermissions(drafts: RoleDraft[]): Promise<RolePerm
+     body: JSON.stringify({ roles }),
+   })
+   const payload = await response.json().catch(() => ({}))
+-  if (!response.ok) throw new Error(extractApiErrorMessage(payload) || `Could not save roles (${response.status})`)
++  if (!response.ok) throw new ApiError(extractApiErrorMessage(payload) || `Could not save roles (${response.status})`, response.status)
+   return payload as RolePermissionsResponse
+ }
+diff --git a/apps/web/lib/write-outcome.ts b/apps/web/lib/write-outcome.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..74a859b3f6b17e13109c32e59b9108d5a90b7073
+--- /dev/null
++++ b/apps/web/lib/write-outcome.ts
+@@ -0,0 +1,85 @@
++import { ApiError, RateLimitError, RequestTimeoutError, WorkspaceChangedError } from "@/lib/fetcher"
++
++/**
++ * What the Front actually knows after a write did not return a success. Core stays the authority:
++ * only an answer from Core counts as a refusal, and anything short of an answer is "uncertain".
++ *
++ * - `not_sent`: stopped in the browser before transmission. Nothing reached Core.
++ * - `refused`: Core answered with a refusal (most 4xx). Core did not accept the request.
++ * - `existing`: Core answered that a matching request already exists (409). Inspect that one.
++ * - `uncertain`: timeout, lost connection, a 5xx, or an answer withheld after a workspace switch.
++ *   The request may have been carried out. Never retry it automatically.
++ */
++export type WriteFailureKind = "not_sent" | "refused" | "existing" | "uncertain"
++
++export type WriteFailure = {
++  kind: WriteFailureKind
++  /** HTTP status Core answered with, when it answered. */
++  status?: number
++  /** Core's own reason, when it gave one. */
++  detail?: string
++}
++
++const UNCERTAIN_STATUSES = new Set([408, 425, 499])
++
++export function classifyWriteFailure(error: unknown): WriteFailure {
++  if (error instanceof WorkspaceChangedError) return error.sent ? { kind: "uncertain" } : { kind: "not_sent" }
++  if (error instanceof RequestTimeoutError) return { kind: "uncertain", status: 408 }
++  if (error instanceof RateLimitError) return { kind: "refused", status: 429, detail: error.message }
++  const status = statusOf(error)
++  if (status !== null) {
++    const detail = error instanceof Error && error.message ? error.message : undefined
++    if (status === 409) return { kind: "existing", status, detail }
++    if (status >= 500 || UNCERTAIN_STATUSES.has(status)) return { kind: "uncertain", status, detail }
++    if (status >= 400) return { kind: "refused", status, detail }
++    return { kind: "uncertain", status, detail }
++  }
++  // A network failure, an abort, or an error without a status: Core's answer is unknown.
++  return { kind: "uncertain" }
++}
++
++/** Sentence-case wording for a failed attempt to start a governed play. */
++export function playStartFailureMessage(failure: WriteFailure): string {
++  switch (failure.kind) {
++    case "not_sent":
++      return "Nothing was sent, because your workspace or environment changed. Reopen this in the workspace it belongs to."
++    case "refused":
++      return `Gravitre refused this request, so no play was started.${failure.detail ? ` Reason: ${trimStop(failure.detail)}.` : ""}`
++    case "existing":
++      return "A play request for this recommendation already exists. Check its status below instead of sending another."
++    case "uncertain":
++      return "We couldn't confirm whether the play started. Don't send it again: check its status below or in Plays first."
++  }
++}
++
++/** HTTP status carried by `ApiError` (fetcher) or `ApiRequestError` (api client). */
++function statusOf(error: unknown): number | null {
++  if (error instanceof ApiError) return error.status
++  if (error instanceof Error && error.name === "ApiRequestError") {
++    const status = (error as Error & { status?: unknown }).status
++    return typeof status === "number" ? status : null
++  }
++  return null
++}
++
++/**
++ * Wording for a failed save of a setting. Only a refusal from Core says nothing changed; an unknown
++ * result tells the person to reload and look before trying again.
++ */
++export function saveFailureMessage(error: unknown, refusedFallback: string): { message: string; uncertain: boolean } {
++  const failure = classifyWriteFailure(error)
++  switch (failure.kind) {
++    case "not_sent":
++      return { message: "Nothing was sent, because your workspace or environment changed.", uncertain: false }
++    case "refused":
++      return { message: `${trimStop(failure.detail || refusedFallback)}. Nothing was changed.`, uncertain: false }
++    case "existing":
++      return { message: `${trimStop(failure.detail || "This changed since you opened it")}. Reload and review it again.`, uncertain: true }
++    case "uncertain":
++      return { message: "We couldn't confirm whether this was saved. Reload to see the current setting before trying again.", uncertain: true }
++  }
++}
++
++function trimStop(text: string): string {
++  return text.trim().replace(/[.\s]+$/, "")
++}
+-- 
+2.43.0
+

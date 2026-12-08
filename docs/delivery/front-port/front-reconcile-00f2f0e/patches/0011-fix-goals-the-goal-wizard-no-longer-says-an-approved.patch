@@ -1,0 +1,126 @@
+From e5a9362439f8e595ccca083aa0fb4a9967a392bd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 03:48:32 +0000
+Subject: [PATCH 11/14] fix(goals): the goal wizard no longer says an approved
+ plan is running
+
+Port of 55e9b9d68 from the published Front branch, which is missing from
+00f2f0e. "Approve plan and start" only activates the goal; nothing executes.
+
+- Button: "Approve plan".
+- Done screen: "Plan approved. Nothing has run yet." with real next steps
+  (open the workflow builder, open the goal, go to Goals).
+- Preview status: "Approved, not started" instead of "In motion".
+
+The test asserts approval makes exactly one PATCH and the UI never says
+"in motion".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../gravitre/goals-redesign.test.tsx          | 12 ++++---
+ .../gravitre/goal-workflow-wizard.tsx         | 31 +++++++++++++------
+ 2 files changed, 29 insertions(+), 14 deletions(-)
+
+diff --git a/apps/web/__tests__/gravitre/goals-redesign.test.tsx b/apps/web/__tests__/gravitre/goals-redesign.test.tsx
+index 7a89b9a0f7f10822815dba9a990498a3603f1e83..a79507f58bc6258a2d6ad7f63963bd9d0542bc7a 100644
+--- a/apps/web/__tests__/gravitre/goals-redesign.test.tsx
++++ b/apps/web/__tests__/gravitre/goals-redesign.test.tsx
+@@ -317,7 +317,7 @@ describe("Goals page", () => {
+ })
+ 
+ describe("New goal flow", () => {
+-  it("saves measure fields and owner, then approves the plan and starts the goal", async () => {
++  it("saves measure fields and owner, then approves the plan without claiming it ran", async () => {
+     state.entries["goals/create/connectors"] = { data: { connectors: [] } }
+     state.fetch
+       .mockResolvedValueOnce(response({ goal: { id: "goal-new" } }))
+@@ -351,11 +351,15 @@ describe("New goal flow", () => {
+     })
+     expect(host.textContent).toContain("Find MSP companies")
+     expect(host.textContent).toContain("Approval gate")
+-    await click("Approve plan and start")
++    await click("Approve plan")
+     expect(state.fetch.mock.calls[2][0]).toBe("/api/goals/goal-new")
+     expect(JSON.parse(state.fetch.mock.calls[2][1].body)).toEqual({ status: "active" })
+-    expect(host.textContent).toContain("Plan approved. Your goal is in motion.")
+-    expect(host.querySelector('a[href="/approvals"]')).not.toBeNull()
++    // Approval only activates the goal; nothing has executed, so the UI must not say it has.
++    expect(state.fetch).toHaveBeenCalledTimes(3)
++    expect(host.textContent).toContain("Plan approved. Nothing has run yet.")
++    expect(host.textContent).not.toMatch(/in motion/i)
++    expect(host.querySelector('a[href="/goals/goal-new"]')).not.toBeNull()
++    expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Open workflow builder")).toBe(true)
+   })
+   it("continues setup on a saved goal with PATCH and keeps its contract", async () => {
+     state.fetch.mockResolvedValueOnce(response({ goal: { id: "g1" } }))
+diff --git a/apps/web/components/gravitre/goal-workflow-wizard.tsx b/apps/web/components/gravitre/goal-workflow-wizard.tsx
+index 34f97378871cc3e7a1412a12c9d16cc6576a163e..4be99bf543c67105111a9b5e882a10963d19f33c 100644
+--- a/apps/web/components/gravitre/goal-workflow-wizard.tsx
++++ b/apps/web/components/gravitre/goal-workflow-wizard.tsx
+@@ -946,18 +946,29 @@ export function GoalWorkflowWizard({
+                   <div className="gv-ng-done gv-rise">
+                     {/* eslint-disable-next-line @next/next/no-img-element -- static SVG scene */}
+                     <img src="/illustrations/moment-high-five.svg" alt="" data-illustration="moment-high-five" />
+-                    <h2>Plan approved. Your goal is in motion.</h2>
++                    <h2>Plan approved. Nothing has run yet.</h2>
+                     <p>
+-                      Steps that write to your systems pause in the Decision queue
+-                      before they happen.
++                      The goal is active and its plan is saved. Build its workflow to act
++                      on it. Steps that write to your systems still pause in the Decision
++                      queue, and progress counts only results your systems confirm.
+                     </p>
+                     <div style={{ display: "flex", gap: 10, marginTop: 22, flexWrap: "wrap", justifyContent: "center" }}>
+-                      <button type="button" className="gv-btn primary" onClick={() => close(false)}>
++                      <button
++                        type="button"
++                        className="gv-btn primary"
++                        disabled={busy !== null}
++                        onClick={() => void openBuilder()}
++                      >
++                        {busy === "build" ? "Opening builder…" : "Open workflow builder"}
++                      </button>
++                      {goalId ? (
++                        <Link className="gv-btn ghost" href={`/goals/${goalId}`} onClick={() => close(false)}>
++                          Open goal
++                        </Link>
++                      ) : null}
++                      <button type="button" className="gv-btn ghost" onClick={() => close(false)}>
+                         Go to Goals
+                       </button>
+-                      <Link className="gv-btn ghost" href="/approvals" onClick={() => close(false)}>
+-                        Open Decision queue
+-                      </Link>
+                     </div>
+                   </div>
+                 ) : null}
+@@ -1041,7 +1052,7 @@ export function GoalWorkflowWizard({
+                     disabled={busy !== null || !plan || !goalId}
+                     onClick={() => void approve()}
+                   >
+-                    Approve plan and start
++                    Approve plan
+                     <ArrowRight className="size-4" aria-hidden />
+                   </button>
+                 )}
+@@ -1056,14 +1067,14 @@ export function GoalWorkflowWizard({
+                 <WsArt
+                   src={`/illustrations/${PREVIEW_ART[department] ?? `dept-${department}`}.svg`}
+                   alt=""
+-                  status={`${deptLabel} · ${done ? "In motion" : "Draft preview"}`}
++                  status={`${deptLabel} · ${done ? "Approved, not started" : "Draft preview"}`}
+                 />
+               ) : (
+                 <div className="gv-ng-preview-blank">Pick a department to see its scene here</div>
+               )}
+               <div style={{ padding: 18 }}>
+                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+-                  <span className="gv-pill neutral">{done ? "In motion" : "Draft"}</span>
++                  <span className="gv-pill neutral">{done ? "Approved, not started" : "Draft"}</span>
+                   {deptLabel ? <span className="gv-pill brand">{deptLabel}</span> : null}
+                   <span className="gv-pill outline">
+                     {capitalize(priority)} · {capitalize(frequency)}
+-- 
+2.43.0
+

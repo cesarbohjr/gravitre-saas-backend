@@ -1,0 +1,461 @@
+From 5096204b38077fd09b0c094588c01676dfd33100 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 00:56:05 +0000
+Subject: [PATCH 02/14] fix(goals): signed incomplete totals and unsuccessful
+ outcomes in the Gen 2 ledger
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Core's measurements are signed, so a partial total is not a lower bound.
+- A partial total reads "N · Incomplete" (never "At least N"); the note
+  says missing results may raise or lower it. Truncated linked records
+  are incomplete. A measured 0 stays 0; no total stays Unknown.
+- A verified failure is "Verified · unsuccessful" and carries no
+  measurement; nothing is labelled "no change".
+- Runs distinguish verified success, verified failure, awaiting
+  confirmation, evidence unavailable (no readable proof) and a completed
+  run with no verified outcome.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../goals/objective-goal-page.test.tsx        | 70 ++++++++++++++++++-
+ apps/web/__tests__/lib/outcome-ledger.test.ts | 53 +++++++++++---
+ apps/web/components/goals/goal-ledger.css     |  2 +-
+ .../components/goals/objective-goal-page.tsx  | 34 ++++++---
+ apps/web/lib/goals/outcome-ledger.ts          | 52 +++++++++-----
+ 5 files changed, 171 insertions(+), 40 deletions(-)
+
+diff --git a/apps/web/__tests__/goals/objective-goal-page.test.tsx b/apps/web/__tests__/goals/objective-goal-page.test.tsx
+index 9a62441981aaff050491d9862b773ca38e30fe06..ca68f81bb92fee1f2f99cf6fc09b254e5affdf61 100644
+--- a/apps/web/__tests__/goals/objective-goal-page.test.tsx
++++ b/apps/web/__tests__/goals/objective-goal-page.test.tsx
+@@ -126,11 +126,48 @@ describe("verified attribution", () => {
+     expect(stat("Confirmed")).toBe("Unknown")
+   })
+ 
+-  it("shows a partial total as a minimum", async () => {
++  it("shows a positive incomplete total as incomplete, never as a bound", async () => {
+     mocks.progress.mockResolvedValue(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 3 } }))
+     await render(<ObjectiveGoalPage goalId="goal-1" />)
+-    expect(stat("Confirmed")).toBe("At least 3")
+-    expect(text()).toContain("the confirmed total is a minimum")
++    expect(stat("Confirmed")).toBe("3 · Incomplete")
++    expect(text()).toContain("The confirmed total is incomplete")
++    expect(text()).toContain("may raise or lower it")
++    expect(text()).not.toMatch(/at least|minimum/i)
++  })
++
++  it("shows a negative incomplete total as incomplete", async () => {
++    mocks.progress.mockResolvedValue(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: -2 } }))
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(stat("Confirmed")).toBe("-2 · Incomplete")
++    expect(text()).not.toMatch(/at least/i)
++  })
++
++  it("follows Core's signed total across zero between reads", async () => {
++    mocks.progress.mockResolvedValueOnce(progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 2 } }))
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(stat("Confirmed")).toBe("2 · Incomplete")
++    // A later read after a negative adjustment: the page shows Core's new total, never keeps 2 as a floor.
++    mocks.progress.mockResolvedValueOnce(progress({ attributionStatus: "available", attributedToObjective: { invoices_collected: -1 } }))
++    mocks.replan.mockResolvedValue({ objectiveId: "goal-1", changed: false })
++    const recheck = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Re-check plan") as HTMLButtonElement
++    await act(async () => {
++      recheck.click()
++      await new Promise((r) => setTimeout(r, 0))
++    })
++    await act(async () => {
++      await new Promise((r) => setTimeout(r, 0))
++    })
++    expect(mocks.progress).toHaveBeenCalledTimes(2)
++    expect(stat("Confirmed")).toBe("-1")
++  })
++
++  it("marks a total incomplete when Core truncated the linked records", async () => {
++    mocks.progress.mockResolvedValue(
++      progress({ attributionStatus: "partial", attributedToObjective: { invoices_collected: 7 }, linkedRecords: { status: "available", runs: [], truncated: true } }),
++    )
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    expect(stat("Confirmed")).toBe("7 · Incomplete")
++    expect(text()).toContain("Showing the newest 50 runs")
+   })
+ 
+   it("shows a missing metric as unknown", async () => {
+@@ -167,6 +204,33 @@ describe("ledger from linked records", () => {
+     expect(host.querySelector(".gl-next a")?.getAttribute("href")).toBe("/approvals?id=ap-1")
+   })
+ 
++  it("labels a failed outcome without a delta as unsuccessful, and a run without proof as unknown", async () => {
++    mocks.progress.mockResolvedValue(
++      progress({
++        attributedToObjective: {},
++        linkedRecords: {
++          status: "available",
++          truncated: false,
++          runs: [
++            run({ runId: "r-fail", verifiedOutcomes: [{ outcomeId: "o9", receiptId: "rc9", verifiedAt: "2026-12-02T10:00:00Z", result: "failure" }] }),
++            run({ runId: "r-noproof", verifiedOutcomes: null }),
++            run({ runId: "r-done", verifiedOutcomes: [] }),
++          ],
++        },
++      }),
++    )
++    await render(<ObjectiveGoalPage goalId="goal-1" />)
++    const entries = Array.from(host.querySelectorAll(".gl-entry"))
++    expect(entries.map((e) => e.getAttribute("data-kind"))).toEqual(["verified_failure", "evidence_unavailable", "run_finished"])
++    expect(entries[0].textContent).toContain("Verified as unsuccessful")
++    expect(entries[0].textContent).toContain("carries no measurement")
++    expect(entries[1].textContent).toContain("evidence unavailable")
++    expect(entries[2].textContent).toContain("no verified outcome")
++    expect(text()).not.toMatch(/no change/i)
++    // No measurement from Core: unknown, not zero.
++    expect(stat("Confirmed")).toBe("Unknown")
++  })
++
+   it("says the runs can't be read instead of showing an empty ledger", async () => {
+     mocks.progress.mockResolvedValue(progress({ linkedRecords: { status: "unavailable", runs: [], truncated: false } }))
+     await render(<ObjectiveGoalPage goalId="goal-1" />)
+diff --git a/apps/web/__tests__/lib/outcome-ledger.test.ts b/apps/web/__tests__/lib/outcome-ledger.test.ts
+index 21fbef8c47508c7a239378caa92d9ff8442435e6..872441e40b5adde71b4aabd2fe4d65e7c94e4e92 100644
+--- a/apps/web/__tests__/lib/outcome-ledger.test.ts
++++ b/apps/web/__tests__/lib/outcome-ledger.test.ts
+@@ -5,10 +5,12 @@ import {
+   buildLedger,
+   countBy,
+   currentShare,
++  effectLabel,
+   directionOf,
+   filterLedger,
+   ledgerNotes,
+   nextAction,
++  RUN_LABEL,
+ } from "@/lib/goals/outcome-ledger"
+ 
+ const run = (id: string, over: Partial<ObjectiveLinkedRun> = {}): ObjectiveLinkedRun => ({
+@@ -25,16 +27,28 @@ const effect = (id: string, result: "success" | "failure", at = "2026-12-06T09:0
+ const records = (runs: ObjectiveLinkedRun[], truncated = false) => ({ status: "available" as const, runs, truncated })
+ 
+ describe("ledger rows come only from Core's linked runs", () => {
+-  it("a finished run with no attested result is not a result", () => {
+-    const [row] = buildLedger(records([run("a")]))
+-    expect(row.kind).toBe("run_finished")
+-    expect(row.proofUnknown).toBe(true)
+-  })
+-  it("a run with attested results is verified, newest result first", () => {
++  it("a completed run without verified attribution is not a result", () => {
++    // Proof read, no attested outcome.
++    const [done] = buildLedger(records([run("a", { verifiedOutcomes: [] })]))
++    expect([done.kind, done.proofUnknown, RUN_LABEL[done.kind]]).toEqual(["run_finished", false, "Run finished · no verified outcome"])
++    // No proof record Core could read: unavailable evidence, not a failure and not a result.
++    const [unread] = buildLedger(records([run("b")]))
++    expect([unread.kind, unread.proofUnknown, RUN_LABEL[unread.kind]]).toEqual(["evidence_unavailable", true, "Evidence unavailable"])
++  })
++  it("a run with an attested success is verified, newest result first", () => {
+     const [row] = buildLedger(records([run("a", { verifiedOutcomes: [effect("o1", "failure", "2026-12-01T00:00:00Z"), effect("o2", "success")] })]))
+     expect(row.kind).toBe("verified")
+     expect(row.effects.map((e) => e.outcomeId)).toEqual(["o2", "o1"])
+   })
++  it("a failed outcome without a metric delta is a verified failure, never 'no change' or zero", () => {
++    const [row] = buildLedger(records([run("a", { verifiedOutcomes: [effect("o1", "failure")] })]))
++    expect(row.kind).toBe("verified_failure")
++    expect(RUN_LABEL[row.kind]).toBe("Verified · unsuccessful")
++    expect(effectLabel(row.effects[0])).toBe("Verified · unsuccessful")
++    expect(Object.values(RUN_LABEL).join(" ")).not.toMatch(/no change/i)
++    // Core sends no measurement for it, so the total stays unknown rather than 0.
++    expect(attributedValue({ attributedToObjective: {}, attributionStatus: "available" }, "meetings")).toEqual({ state: "unknown" })
++  })
+   it("a pending decision outranks everything else on the run", () => {
+     const [row] = buildLedger(records([run("a", { status: "running", approvals: [{ approvalId: "ap1", status: "pending" }] })]))
+     expect([row.kind, row.pendingApprovalIds]).toEqual(["approval", ["ap1"]])
+@@ -57,8 +71,15 @@ describe("ledger rows come only from Core's linked runs", () => {
+     expect(buildLedger(undefined)).toEqual([])
+   })
+   it("filters and counts", () => {
+-    const rows = buildLedger(records([run("a", { verifiedOutcomes: [effect("o", "success")] }), run("b", { status: "failed" }), run("c", { status: "verifying" })]))
+-    expect(countBy(rows)).toEqual({ all: 3, verified: 1, waiting: 1, problems: 1 })
++    const rows = buildLedger(
++      records([
++        run("a", { verifiedOutcomes: [effect("o", "success")] }),
++        run("b", { status: "failed" }),
++        run("c", { status: "verifying" }),
++        run("d", { verifiedOutcomes: [effect("o2", "failure")] }),
++      ]),
++    )
++    expect(countBy(rows)).toEqual({ all: 4, verified: 2, waiting: 1, problems: 1 })
+     expect(filterLedger(rows, "problems").map((r) => r.runId)).toEqual(["b"])
+   })
+ })
+@@ -69,8 +90,18 @@ describe("values are Core's totals, never a client sum", () => {
+     expect(attributedValue({ ...base, attributionStatus: "available" }, "meetings")).toEqual({ state: "measured", value: 4 })
+     expect(attributedValue({ ...base, attributionStatus: "available" }, "revenue")).toEqual({ state: "measured", value: 0 })
+   })
+-  it("partial: a floor, not a complete total", () => {
++  it("partial: an incomplete signed total, positive or negative", () => {
+     expect(attributedValue({ ...base, attributionStatus: "partial" }, "meetings")).toEqual({ state: "partial", value: 4 })
++    expect(attributedValue({ attributedToObjective: { meetings: -2 }, attributionStatus: "partial" }, "meetings")).toEqual({ state: "partial", value: -2 })
++  })
++  it("signed adjustments can carry a total across zero; each read is Core's, never a running bound", () => {
++    expect(attributedValue({ attributedToObjective: { m: 2 }, attributionStatus: "partial" }, "m")).toEqual({ state: "partial", value: 2 })
++    expect(attributedValue({ attributedToObjective: { m: -1 }, attributionStatus: "partial" }, "m")).toEqual({ state: "partial", value: -1 })
++    expect(attributedValue({ attributedToObjective: { m: -1 }, attributionStatus: "available" }, "m")).toEqual({ state: "measured", value: -1 })
++  })
++  it("truncated linked records make a total incomplete", () => {
++    expect(attributedValue({ ...base, attributionStatus: "available", linkedRecords: records([], true) }, "meetings")).toEqual({ state: "partial", value: 4 })
++    expect(attributedValue({ ...base, attributionStatus: "available", linkedRecords: records([], false) }, "meetings")).toEqual({ state: "measured", value: 4 })
+   })
+   it("a missing metric, an unavailable status or an older Core is unknown, not zero", () => {
+     expect(attributedValue({ ...base, attributionStatus: "available" }, "pipeline")).toEqual({ state: "unknown" })
+@@ -85,7 +116,9 @@ describe("the ledger says what it can't show", () => {
+     const notes = ledgerNotes({ linkedRecords: linked, attributionStatus: "partial" }, buildLedger(linked))
+     expect(notes.join(" ")).toMatch(/newest 50 runs/)
+     expect(notes.join(" ")).toMatch(/more decisions than are listed/)
+-    expect(notes.join(" ")).toMatch(/minimum/)
++    expect(notes.join(" ")).toMatch(/confirmed total is incomplete/)
++    expect(notes.join(" ")).toMatch(/raise or lower/)
++    expect(notes.join(" ")).not.toMatch(/minimum|at least/i)
+   })
+   it("unavailable records never read as 'nothing happened'", () => {
+     expect(ledgerNotes({ linkedRecords: undefined }, [])[0]).toMatch(/Nothing here means nothing happened/)
+diff --git a/apps/web/components/goals/goal-ledger.css b/apps/web/components/goals/goal-ledger.css
+index 166bad481fc8e031a06aa8b045e6164aa24f2600..811ac56d9b35742f72b6f1421306dc4a43aa2311 100644
+--- a/apps/web/components/goals/goal-ledger.css
++++ b/apps/web/components/goals/goal-ledger.css
+@@ -82,7 +82,7 @@
+ 
+ .gv-ws .gl-badge { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; background: var(--gv-subtle); color: var(--gv-text-2); border: 1px solid transparent; }
+ .gv-ws .gl-badge[data-kind="verified"] { background: var(--gv-mint); color: var(--gv-brand-text); }
+-.gv-ws .gl-badge[data-kind="no_change"] { background: var(--gv-card); border-color: var(--gv-border-strong); color: var(--gv-text-2); }
++.gv-ws .gl-badge[data-kind="verified_failure"], .gv-ws .gl-badge[data-kind="evidence_unavailable"], .gv-ws .gl-badge[data-kind="run_finished"] { background: var(--gv-card); border-color: var(--gv-border-strong); color: var(--gv-text-2); }
+ .gv-ws .gl-badge[data-kind="awaiting"], .gv-ws .gl-badge[data-kind="in_progress"] { background: var(--gv-amber-bg); color: var(--gv-amber-text); }
+ .gv-ws .gl-badge[data-kind="approval"] { background: var(--gv-dark); color: var(--gv-on-dark); }
+ .dark .gv-ws .gl-badge[data-kind="approval"] { background: var(--gv-text); color: var(--gv-canvas); }
+diff --git a/apps/web/components/goals/objective-goal-page.tsx b/apps/web/components/goals/objective-goal-page.tsx
+index 797374772dec39f72414286ee0d65b3142fa7b70..45b4dbd7fb6b1730c2bfa2ae69f659bc489a4ad9 100644
+--- a/apps/web/components/goals/objective-goal-page.tsx
++++ b/apps/web/components/goals/objective-goal-page.tsx
+@@ -18,6 +18,7 @@ import {
+   countBy,
+   currentShare,
+   filterLedger,
++  INCOMPLETE_LABEL,
+   LEDGER_FILTERS,
+   ledgerNotes,
+   nextAction,
+@@ -67,10 +68,14 @@ function remainingHint(data: ObjectiveProgress): string {
+   return "Remaining is the gap between the verified value and the target."
+ }
+ 
++/**
++ * Core's verified total. An incomplete total is shown as such, never as a bound: measurements are
++ * signed, so missing ones could raise or lower it. A measured 0 is 0; no total is "Unknown".
++ */
+ function confirmedText(value: AttributedValue, unit?: string | null, currency?: string | null): string {
+   if (value.state === "unknown") return "Unknown"
+   const text = formatBusinessValue(value.value, unit, currency)
+-  return value.state === "partial" ? `At least ${text}` : text
++  return value.state === "partial" ? `${text} · ${INCOMPLETE_LABEL}` : text
+ }
+ 
+ const BADGE: Record<RunKind, string> = {
+@@ -78,7 +83,9 @@ const BADGE: Record<RunKind, string> = {
+   declined: "Declined",
+   awaiting: "Awaiting confirmation",
+   verified: "Verified",
+-  run_finished: "Not a result",
++  verified_failure: "Unsuccessful",
++  evidence_unavailable: "Evidence unavailable",
++  run_finished: "No verified outcome",
+   failed: "Failed",
+   in_progress: "Running",
+   cancelled: "Cancelled",
+@@ -87,16 +94,19 @@ const BADGE: Record<RunKind, string> = {
+ function runTitle(run: LedgerRun): string {
+   switch (run.kind) {
+     case "verified": {
+-      const moved = run.effects.filter((e) => e.result === "success").length
+-      if (moved === 0) return "Checked in the source system: no change"
+-      return moved === 1 ? "1 verified result" : `${moved} verified results`
++      const ok = run.effects.filter((e) => e.result === "success").length
++      return ok === 1 ? "1 verified success" : `${ok} verified successes`
+     }
++    case "verified_failure":
++      return "Verified as unsuccessful"
++    case "evidence_unavailable":
++      return "Run finished · evidence unavailable"
+     case "approval":
+       return run.pendingApprovalIds.length > 1 ? `${run.pendingApprovalIds.length} decisions are waiting on you` : "A decision is waiting on you"
+     case "awaiting":
+       return "Done, waiting for the source system to confirm"
+     case "run_finished":
+-      return "Run finished with no confirmed result"
++      return "Run finished with no verified outcome"
+     case "failed":
+       return "Run failed"
+     case "cancelled":
+@@ -110,9 +120,15 @@ function runTitle(run: LedgerRun): string {
+ 
+ function runDetail(run: LedgerRun): string {
+   if (run.kind === "verified") {
+-    const noChange = run.effects.filter((e) => e.result === "failure").length
+-    return noChange > 0 ? `${noChange} checked with no change. Only confirmed results count.` : "Confirmed in the source system."
++    const failed = run.effects.filter((e) => e.result === "failure").length
++    return failed > 0
++      ? `Confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement.`
++      : "Confirmed in the source system."
+   }
++  if (run.kind === "verified_failure")
++    return "The source system confirmed the action didn't succeed. It carries no measurement and isn't counted."
++  if (run.kind === "evidence_unavailable")
++    return "Gravitre couldn't read proof for this run. That isn't a result or a failure; it's unknown."
+   if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
+   if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
+   if (run.proofUnknown) return "No proof could be read for this run yet."
+@@ -442,7 +458,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
+                                 <span className="gl-step-n">
+                                   {value.value}
+                                   {fromGoal.state !== "unknown" ? (
+-                                    <span className="block">{confirmedText(fromGoal, row.unit, row.currency)} confirmed from this goal</span>
++                                    <span className="block">Confirmed from this goal: {confirmedText(fromGoal, row.unit, row.currency)}</span>
+                                   ) : null}
+                                 </span>
+                               </li>
+diff --git a/apps/web/lib/goals/outcome-ledger.ts b/apps/web/lib/goals/outcome-ledger.ts
+index 34e7b1ede368c2b847bdfe8896aa4bf616a14490..2826e8bbc182ee4bbb9f08987394f493d3ff797b 100644
+--- a/apps/web/lib/goals/outcome-ledger.ts
++++ b/apps/web/lib/goals/outcome-ledger.ts
+@@ -7,8 +7,10 @@
+  * - `attributedToObjective` + `attributionStatus`: Core's per-metric totals of attested results.
+  *
+  * Rules kept here: a finished run is never a result; a value appears only as Core's total; a
+- * metric Core didn't report is unknown, not zero; a partial or truncated record says so. There is
+- * no per-Play fallback: Play result history is org-wide and is not a goal boundary.
++ * metric Core didn't report is unknown, not zero; a partial or truncated record says so. Core's
++ * measurements are signed, so an incomplete total is not a bound in either direction. A verified
++ * failure is not a zero and not "no change": it carries no measurement. There is no per-Play
++ * fallback: Play result history is org-wide and is not a goal boundary.
+  */
+ import type {
+   ObjectiveAttributionStatus,
+@@ -22,8 +24,10 @@ export type RunKind =
+   | "approval" // a decision is waiting on a person
+   | "declined" // a person rejected a decision
+   | "awaiting" // done, waiting for the source system to confirm
+-  | "verified" // has receipt-attested results
+-  | "run_finished" // finished with no attested result: not a result
++  | "verified" // at least one receipt-attested success
++  | "verified_failure" // receipt-attested, and every attested outcome failed: no measurement
++  | "evidence_unavailable" // finished, but Core couldn't read a durable proof record
++  | "run_finished" // finished, proof read, no attested outcome: not a result
+   | "failed"
+   | "in_progress"
+   | "cancelled"
+@@ -37,7 +41,7 @@ export type LedgerRun = {
+   approvalsTruncated: boolean
+   /** Receipt-attested results, newest first. Empty when Core has none for this run. */
+   effects: ObjectiveVerifiedEffect[]
+-  /** Core had no durable proof to read for this run (unknown, not a failure). */
++  /** Core couldn't read a durable proof record for this run (unknown, not a failure). */
+   proofUnknown: boolean
+   href: string
+ }
+@@ -46,8 +50,10 @@ export const RUN_LABEL: Record<RunKind, string> = {
+   approval: "Waiting on your approval",
+   declined: "Declined",
+   awaiting: "Awaiting confirmation",
+-  verified: "Verified",
+-  run_finished: "Run finished · not a result",
++  verified: "Verified success",
++  verified_failure: "Verified · unsuccessful",
++  evidence_unavailable: "Evidence unavailable",
++  run_finished: "Run finished · no verified outcome",
+   failed: "Failed · not retried",
+   in_progress: "Running",
+   cancelled: "Cancelled",
+@@ -60,12 +66,13 @@ const CANCELLED = new Set(["cancelled", "canceled", "revoked"])
+ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
+   const status = String(run.status ?? "").toLowerCase()
+   if (run.approvals.some((a) => a.status === "pending")) return "approval"
+-  if (effects.length) return "verified"
++  if (effects.some((e) => e.result === "success")) return "verified"
++  if (effects.length) return "verified_failure"
+   if (status === "verifying") return "awaiting"
+   if (FAILED.has(status)) return "failed"
+   if (CANCELLED.has(status)) return "cancelled"
+   if (run.approvals.some((a) => a.status === "rejected")) return "declined"
+-  if (DONE.has(status)) return "run_finished"
++  if (DONE.has(status)) return run.verifiedOutcomes === null ? "evidence_unavailable" : "run_finished"
+   return "in_progress"
+ }
+ 
+@@ -107,7 +114,7 @@ const WAITING: RunKind[] = ["approval", "awaiting", "in_progress"]
+ const PROBLEMS: RunKind[] = ["failed", "declined"]
+ 
+ export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
+-  if (filter === "verified") return runs.filter((r) => r.kind === "verified")
++  if (filter === "verified") return runs.filter((r) => r.kind === "verified" || r.kind === "verified_failure")
+   if (filter === "waiting") return runs.filter((r) => WAITING.includes(r.kind))
+   if (filter === "problems") return runs.filter((r) => PROBLEMS.includes(r.kind))
+   return runs
+@@ -122,30 +129,41 @@ export function countBy(runs: LedgerRun[]): Record<LedgerFilter, number> {
+   }
+ }
+ 
+-/** A verified result is "moved" or "didn't move": the effect has no value of its own. */
++/**
++ * One attested outcome. It carries no value of its own: a failure is "unsuccessful", never "no
++ * change" or zero, because Core supplies no measurement for it.
++ */
+ export function effectLabel(effect: ObjectiveVerifiedEffect): string {
+-  return effect.result === "success" ? "Verified result" : "Verified · no change"
++  return effect.result === "success" ? "Verified success" : "Verified · unsuccessful"
+ }
+ 
+ export type AttributedValue =
+   /** Core reported a total for this metric and every linked result was matched. */
+   | { state: "measured"; value: number }
+-  /** Core reported a total, but some results weren't matched or older runs aren't listed: a floor. */
++  /**
++   * Core reported a total, but it is incomplete: some proof or measurements are missing, or older
++   * runs aren't listed. Measurements are signed, so the rest can raise or lower it: not a bound.
++   */
+   | { state: "partial"; value: number }
+   /** No total for this metric: unknown. Never shown as zero. */
+   | { state: "unknown" }
+ 
+ /** Core's verified total for one metric, with how far it can be trusted. */
+ export function attributedValue(
+-  progress: Pick<ObjectiveProgress, "attributedToObjective" | "attributionStatus">,
++  progress: Pick<ObjectiveProgress, "attributedToObjective" | "attributionStatus"> & Partial<Pick<ObjectiveProgress, "linkedRecords">>,
+   metricKey: string,
+ ): AttributedValue {
+   const status: ObjectiveAttributionStatus = progress.attributionStatus ?? "unavailable"
+   const raw = progress.attributedToObjective?.[metricKey]
+   if (status === "unavailable" || typeof raw !== "number" || !Number.isFinite(raw)) return { state: "unknown" }
+-  return status === "available" ? { state: "measured", value: raw } : { state: "partial", value: raw }
++  // Core marks truncated records partial itself; a complete total over a truncated list can't exist.
++  const complete = status === "available" && progress.linkedRecords?.truncated !== true
++  return complete ? { state: "measured", value: raw } : { state: "partial", value: raw }
+ }
+ 
++/** The incomplete marker shown next to a partial total, e.g. "3 · Incomplete". */
++export const INCOMPLETE_LABEL = "Incomplete"
++
+ /** Plain notes on what the ledger can't show. Empty when the record is complete. */
+ export function ledgerNotes(progress: Pick<ObjectiveProgress, "linkedRecords" | "attributionStatus">, runs: LedgerRun[]): string[] {
+   const notes: string[] = []
+@@ -156,8 +174,8 @@ export function ledgerNotes(progress: Pick<ObjectiveProgress, "linkedRecords" |
+   }
+   if (records.truncated) notes.push("Showing the newest 50 runs. Older runs aren't listed here and may hold more results.")
+   if (runs.some((r) => r.approvalsTruncated)) notes.push("Some runs have more decisions than are listed. Open the run to see them all.")
+-  if (progress.attributionStatus === "partial")
+-    notes.push("Some results couldn't be matched to a confirmed measurement yet, so the confirmed total is a minimum.")
++  if (progress.attributionStatus === "partial" || (records.truncated && progress.attributionStatus === "available"))
++    notes.push("The confirmed total is incomplete: some results aren't measured or listed yet. Measurements can be positive or negative, so the rest may raise or lower it.")
+   return notes
+ }
+ 
+-- 
+2.43.0
+

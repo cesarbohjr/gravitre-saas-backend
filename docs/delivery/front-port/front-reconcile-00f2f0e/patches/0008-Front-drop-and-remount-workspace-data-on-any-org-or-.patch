@@ -1,0 +1,388 @@
+From b837e2cd000f8f8e61106c36eb2ce2eb2b2bc5d4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 01:58:53 +0000
+Subject: [PATCH 08/14] Front: drop and remount workspace data on any org or
+ environment change
+
+A WorkspaceBoundary below AuthProvider wraps every provider and page that
+holds workspace data. When the selected org or environment changes, in
+this tab or another, it clears every SWR entry (discarding answers still
+in flight), remounts the subtree before paint, then revalidates so
+remounted views ask again for the new workspace. A change from another
+tab also drops this tab's in-memory org and environment copies, so
+request headers follow it. The AI conversation id and its cached
+messages are now stored per workspace; unscoped ids from before are
+dropped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../gravitre/workspace-boundary.test.tsx      | 114 ++++++++++++++++++
+ .../lib/ai-conversation-storage-purge.test.ts |  36 ++++++
+ apps/web/components/app-providers.tsx         |   4 +
+ .../gravitre/workspace-boundary.tsx           |  71 +++++++++++
+ apps/web/lib/ai-conversation-storage.ts       |  60 ++++-----
+ 5 files changed, 258 insertions(+), 27 deletions(-)
+ create mode 100644 apps/web/__tests__/gravitre/workspace-boundary.test.tsx
+ create mode 100644 apps/web/components/gravitre/workspace-boundary.tsx
+
+diff --git a/apps/web/__tests__/gravitre/workspace-boundary.test.tsx b/apps/web/__tests__/gravitre/workspace-boundary.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..f036d7d5b9baad80385d53f5cdedf29a0c06c08c
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/workspace-boundary.test.tsx
+@@ -0,0 +1,114 @@
++// @vitest-environment jsdom
++import React, { act, useState } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import useSWR, { SWRConfig } from "swr"
++import { afterEach, beforeEach, describe, expect, it } from "vitest"
++import { WorkspaceBoundary } from "@/components/gravitre/workspace-boundary"
++import { ENVIRONMENT_STORAGE_KEY, getEnvironmentHeader, setSelectedEnvironmentInStorage } from "@/lib/environment-context"
++import { getQuickOrgId, ORG_STORAGE_KEY, setSelectedOrgInStorage } from "@/lib/org-context"
++
++type Pending = { org: string; resolve: (value: string) => void }
++let pending: Pending[] = []
++let mounts = 0
++let seen: string[] = []
++
++/** An unscoped read, as most of the app still does: it reads whatever workspace is selected at send time. */
++function Customer() {
++  const [mountId] = useState(() => ++mounts)
++  const { data } = useSWR("/api/home/metrics", () => new Promise<string>((resolve) => {
++    pending.push({ org: getQuickOrgId() ?? "none", resolve })
++  }))
++  if (data) seen.push(data)
++  return <p data-mount={mountId}>{data ?? "loading"}</p>
++}
++
++let host: HTMLDivElement
++let root: Root
++
++function selectOrgHere(id: string) {
++  act(() => setSelectedOrgInStorage({ id, name: id }))
++}
++
++function selectFromOtherTab(key: string, value: string) {
++  localStorage.setItem(key, value)
++  act(() => { window.dispatchEvent(new StorageEvent("storage", { key, newValue: value })) })
++}
++
++async function answer(index: number, value: string) {
++  await act(async () => pending[index].resolve(value))
++}
++
++const text = () => host.textContent ?? ""
++const mountId = () => host.querySelector("p")?.getAttribute("data-mount")
++
++beforeEach(() => {
++  localStorage.clear()
++  pending = []
++  mounts = 0
++  seen = []
++  setSelectedOrgInStorage({ id: "org-a", name: "A" })
++  setSelectedEnvironmentInStorage("production")
++  host = document.createElement("div")
++  document.body.appendChild(host)
++  root = createRoot(host)
++  act(() => root.render(
++    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
++      <WorkspaceBoundary><Customer /></WorkspaceBoundary>
++    </SWRConfig>,
++  ))
++})
++
++afterEach(() => {
++  act(() => root.unmount())
++  host.remove()
++})
++
++describe("WorkspaceBoundary", () => {
++  it("drops the old workspace's data and remounts on a switch in this tab", async () => {
++    await answer(0, "A metrics")
++    expect(text()).toBe("A metrics")
++    const before = mountId()
++    selectOrgHere("org-b")
++    expect(text()).not.toContain("A metrics")
++    expect(mountId()).not.toBe(before)
++    expect(pending.at(-1)?.org).toBe("org-b")
++    await answer(pending.length - 1, "B metrics")
++    expect(text()).toBe("B metrics")
++  })
++
++  it("never renders an answer that was in flight for the old workspace", async () => {
++    selectOrgHere("org-b")
++    await answer(0, "A metrics, late")
++    expect(text()).not.toContain("A metrics")
++    expect(seen).not.toContain("A metrics, late")
++  })
++
++  it("follows a switch made in another tab, including this tab's in-memory org and environment", async () => {
++    await answer(0, "A metrics")
++    expect(getQuickOrgId()).toBe("org-a")
++    selectFromOtherTab(ORG_STORAGE_KEY, JSON.stringify({ id: "org-c", name: "C" }))
++    expect(text()).not.toContain("A metrics")
++    expect(getQuickOrgId()).toBe("org-c")
++    expect(pending.at(-1)?.org).toBe("org-c")
++
++    expect(getEnvironmentHeader()).toBe("production")
++    selectFromOtherTab(ENVIRONMENT_STORAGE_KEY, "staging")
++    expect(getEnvironmentHeader()).toBe("staging")
++  })
++
++  it("treats an environment change as a workspace change", async () => {
++    await answer(0, "A production metrics")
++    const before = mountId()
++    act(() => setSelectedEnvironmentInStorage("staging"))
++    expect(text()).not.toContain("A production metrics")
++    expect(mountId()).not.toBe(before)
++  })
++
++  it("does nothing when the same workspace is selected again", async () => {
++    await answer(0, "A metrics")
++    const before = mountId()
++    selectOrgHere("org-a")
++    expect(text()).toBe("A metrics")
++    expect(mountId()).toBe(before)
++  })
++})
+diff --git a/apps/web/__tests__/lib/ai-conversation-storage-purge.test.ts b/apps/web/__tests__/lib/ai-conversation-storage-purge.test.ts
+index 0efc8fa24ca2b9db55de56d4ca296156ce3f5308..b9af2ddedcfa72a79e031813191816f68f66c03f 100644
+--- a/apps/web/__tests__/lib/ai-conversation-storage-purge.test.ts
++++ b/apps/web/__tests__/lib/ai-conversation-storage-purge.test.ts
+@@ -89,3 +89,39 @@ describe("purgeStoredConversationState", () => {
+     expect(() => purgeStoredConversationState()).not.toThrow()
+   })
+ })
++
++describe("conversation storage bound to the workspace", () => {
++  const selectOrg = (id: string) => localStorage.setItem("gravitre:selectedOrg", JSON.stringify({ id, name: id }))
++
++  it("never opens one workspace's thread or cached messages in another", () => {
++    selectOrg("org-a")
++    writeStoredConversationId("conv-a")
++    writeCachedConversationMessages("conv-a", [
++      { id: "m1", role: "user", parts: [{ type: "text", text: "org a only" }] },
++    ] as never)
++    writeCachedInlineTurns("conv-a", [{ id: "t1" }])
++
++    selectOrg("org-b")
++    expect(readStoredConversationId()).toBeNull()
++    expect(readCachedConversationMessages("conv-a")).toBeNull()
++    expect(readCachedInlineTurns("conv-a")).toBeNull()
++
++    selectOrg("org-a")
++    expect(readStoredConversationId()).toBe("conv-a")
++    expect(readCachedConversationMessages("conv-a")).not.toBeNull()
++  })
++
++  it("keeps production and staging threads apart", () => {
++    selectOrg("org-a")
++    writeStoredConversationId("conv-prod")
++    localStorage.setItem("gravitre:selectedEnvironment", "staging")
++    expect(readStoredConversationId()).toBeNull()
++  })
++
++  it("drops an unscoped thread id from before, since its workspace is unknown", () => {
++    selectOrg("org-a")
++    localStorage.setItem(AI_CONVERSATION_ID_KEY, "conv-unknown")
++    expect(readStoredConversationId()).toBeNull()
++    expect(localStorage.getItem(AI_CONVERSATION_ID_KEY)).toBeNull()
++  })
++})
+diff --git a/apps/web/components/app-providers.tsx b/apps/web/components/app-providers.tsx
+index 9f6741850849d6dbf06f832bb4c9f8ce1164c2f9..d49b7041832e2630de3917b85aa986a3eee33a1a 100644
+--- a/apps/web/components/app-providers.tsx
++++ b/apps/web/components/app-providers.tsx
+@@ -9,6 +9,7 @@ import { NotificationProvider } from "@/components/gravitre/notification-center"
+ import { OnboardingProvider } from "@/components/gravitre/onboarding-checklist"
+ import { AuthProvider } from "@/lib/auth-context"
+ import { OrgSyncBootstrap } from "@/components/gravitre/org-sync-bootstrap"
++import { WorkspaceBoundary } from "@/components/gravitre/workspace-boundary"
+ import { EnterpriseBrandingProvider } from "@/lib/enterprise-branding-context"
+ import { EntitlementsProvider } from "@/lib/entitlements-context"
+ import { UserProfileProvider } from "@/lib/user-profile-context"
+@@ -36,6 +37,8 @@ export function AppProviders({ children }: { children: ReactNode }) {
+       <MotionProvider>
+         <AuthProvider>
+           <OrgSyncBootstrap />
++          {/* Everything below holds workspace data, so it is dropped and remounted on a switch. */}
++          <WorkspaceBoundary>
+           <EnterpriseBrandingProvider>
+             <EntitlementsProvider>
+               <UserProfileProvider>
+@@ -73,6 +76,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
+               </UserProfileProvider>
+             </EntitlementsProvider>
+           </EnterpriseBrandingProvider>
++          </WorkspaceBoundary>
+           <Toaster position="bottom-right" />
+         </AuthProvider>
+       </MotionProvider>
+diff --git a/apps/web/components/gravitre/workspace-boundary.tsx b/apps/web/components/gravitre/workspace-boundary.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..faf8803136747e0fca3f750c74be0c036c263623
+--- /dev/null
++++ b/apps/web/components/gravitre/workspace-boundary.tsx
+@@ -0,0 +1,71 @@
++"use client"
++
++import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
++import { useSWRConfig } from "swr"
++import { ENVIRONMENT_STORAGE_KEY, getSelectedEnvironmentFromStorage, invalidateEnvironmentCache } from "@/lib/environment-context"
++import { getSelectedOrgFromStorage, invalidateOrgCache, ORG_STORAGE_KEY } from "@/lib/org-context"
++import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
++
++/** The selected org and environment as one value; empty until an org is selected. */
++export function readActiveWorkspace(): string {
++  const orgId = getSelectedOrgFromStorage()?.id
++  return orgId ? JSON.stringify([orgId, getSelectedEnvironmentFromStorage()]) : ""
++}
++
++function subscribe(onChange: () => void) {
++  const fromOtherTab = (event: StorageEvent) => {
++    if (event.key !== null && event.key !== ORG_STORAGE_KEY && event.key !== ENVIRONMENT_STORAGE_KEY) return
++    // This tab's in-memory copies were written by the old selection: drop them before anything reads them.
++    invalidateOrgCache()
++    invalidateEnvironmentCache()
++    if (event.key === null || event.key === ENVIRONMENT_STORAGE_KEY) {
++      window.dispatchEvent(new CustomEvent("gravitre:environment-changed", { detail: getSelectedEnvironmentFromStorage() }))
++    }
++    onChange()
++  }
++  window.addEventListener("storage", fromOtherTab)
++  window.addEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
++  window.addEventListener("gravitre:environment-changed", onChange)
++  return () => {
++    window.removeEventListener("storage", fromOtherTab)
++    window.removeEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
++    window.removeEventListener("gravitre:environment-changed", onChange)
++  }
++}
++
++/**
++ * One boundary for customer data. When the selected org or environment changes, in this tab or in
++ * another, everything below it is dropped before the next paint: every SWR cache entry is cleared,
++ * which also discards the answers of requests still in flight, and the subtree remounts, so no
++ * component state, provider state or pending result from the old workspace can render in the new
++ * one. Core still decides what each request may see; this only keeps the browser from showing or
++ * holding one workspace's data under another.
++ */
++export function WorkspaceBoundary({ children }: { children: ReactNode }) {
++  const workspace = useSyncExternalStore(subscribe, readActiveWorkspace, () => "")
++  const { mutate } = useSWRConfig()
++  const settled = useRef<string | null>(null)
++  const [epoch, setEpoch] = useState(0)
++
++  useLayoutEffect(() => {
++    // The first selection (on sign-in or after a cleared selection) has no earlier data to drop.
++    if (!workspace) return
++    if (settled.current === null || settled.current === workspace) {
++      settled.current = workspace
++      return
++    }
++    settled.current = workspace
++    // Clear every entry. SWR then discards the answer of any request that started before this.
++    void mutate(() => true, undefined, { revalidate: false })
++    setEpoch((value) => value + 1)
++  }, [workspace, mutate])
++
++  useEffect(() => {
++    if (epoch === 0) return
++    // The remounted views may have joined a request that started before the switch, whose answer
++    // is discarded. Revalidating drops those markers and asks again for the new workspace.
++    void mutate(() => true)
++  }, [epoch, mutate])
++
++  return <Fragment key={epoch}>{children}</Fragment>
++}
+diff --git a/apps/web/lib/ai-conversation-storage.ts b/apps/web/lib/ai-conversation-storage.ts
+index acb62dc233cae186d74414d959aa3027e896d0be..3d6c41c663baa0bda8dff909d6f90ac2f87a39e0 100644
+--- a/apps/web/lib/ai-conversation-storage.ts
++++ b/apps/web/lib/ai-conversation-storage.ts
+@@ -1,42 +1,45 @@
+ import type { UIMessage } from "ai"
++import { getSelectedEnvironmentFromStorage } from "@/lib/environment-context"
++import { getSelectedOrgFromStorage } from "@/lib/org-context"
+ 
+-/** Active thread id for the unified Gravitre AI workspace (/ai). */
++/**
++ * Prefix of the active thread id for the unified Gravitre AI workspace (/ai). The full key names
++ * the workspace (org and environment), so one workspace's thread never opens in another.
++ */
+ export const AI_CONVERSATION_ID_KEY = "gravitre_ai_conversation_id"
+ 
+-/** Legacy keys from older Workspace Chat (/assistant) — read for migration only. */
+-const LEGACY_CONVERSATION_ID_KEYS = ["gravitre_last_conversation_id"] as const
++/**
++ * Unscoped keys from before threads were bound to a workspace, including older Workspace Chat
++ * (/assistant). Their workspace is unknown, so they are dropped rather than migrated.
++ */
++const UNSCOPED_CONVERSATION_ID_KEYS = [AI_CONVERSATION_ID_KEY, "gravitre_last_conversation_id"] as const
+ 
+-const messagesCacheKey = (conversationId: string) => `gravitre_ai_messages_${conversationId}`
+-const inlineTurnsCacheKey = (conversationId: string) => `gravitre_ai_inline_${conversationId}`
++/** The selected org and environment, as part of a storage key. */
++function workspaceTag(): string {
++  const orgId = getSelectedOrgFromStorage()?.id
++  return orgId ? `${orgId}:${getSelectedEnvironmentFromStorage()}` : "none"
++}
++
++const conversationIdKey = () => `${AI_CONVERSATION_ID_KEY}:${workspaceTag()}`
++const messagesCacheKey = (conversationId: string) => `gravitre_ai_messages_${workspaceTag()}_${conversationId}`
++const inlineTurnsCacheKey = (conversationId: string) => `gravitre_ai_inline_${workspaceTag()}_${conversationId}`
+ 
++function dropUnscopedConversationIds(): void {
++  for (const key of UNSCOPED_CONVERSATION_ID_KEYS) localStorage.removeItem(key)
++}
++
++/** The active thread for the selected workspace only. */
+ export function readStoredConversationId(): string | null {
+   if (typeof window === "undefined") return null
+-  const current = localStorage.getItem(AI_CONVERSATION_ID_KEY)
+-  if (current) return current
+-  for (const legacyKey of LEGACY_CONVERSATION_ID_KEYS) {
+-    const legacy = localStorage.getItem(legacyKey)
+-    if (legacy) {
+-      localStorage.setItem(AI_CONVERSATION_ID_KEY, legacy)
+-      localStorage.removeItem(legacyKey)
+-      return legacy
+-    }
+-  }
+-  return null
++  dropUnscopedConversationIds()
++  return localStorage.getItem(conversationIdKey())
+ }
+ 
+ export function writeStoredConversationId(conversationId: string | null): void {
+   if (typeof window === "undefined") return
+-  if (conversationId) {
+-    localStorage.setItem(AI_CONVERSATION_ID_KEY, conversationId)
+-    for (const legacyKey of LEGACY_CONVERSATION_ID_KEYS) {
+-      localStorage.removeItem(legacyKey)
+-    }
+-    return
+-  }
+-  localStorage.removeItem(AI_CONVERSATION_ID_KEY)
+-  for (const legacyKey of LEGACY_CONVERSATION_ID_KEYS) {
+-    localStorage.removeItem(legacyKey)
+-  }
++  dropUnscopedConversationIds()
++  if (conversationId) localStorage.setItem(conversationIdKey(), conversationId)
++  else localStorage.removeItem(conversationIdKey())
+ }
+ 
+ export function readCachedConversationMessages(conversationId: string): UIMessage[] | null {
+@@ -71,6 +74,9 @@ export function clearCachedConversationMessages(conversationId: string): void {
+  * preferences. Anything listed here must not survive a logout.
+  */
+ const PRIVATE_KEY_PREFIXES = [
++  // Every workspace's active thread id, and the unscoped ids from before.
++  AI_CONVERSATION_ID_KEY,
++  "gravitre_last_conversation_id",
+   "gravitre_ai_messages_",
+   "gravitre_ai_inline_",
+   // Carries a prompt the user typed on one surface to be replayed on another.
+-- 
+2.43.0
+
