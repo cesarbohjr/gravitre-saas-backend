@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { clearPushHold, corePushRecord, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
 import type { AgentJob } from "@/hooks/use-async-job"
 
@@ -9,6 +9,9 @@ const B = JSON.stringify(["user", '["other-org","production"]'])
 
 beforeEach(() => {
   window.localStorage.clear()
+})
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 describe("Push hold", () => {
@@ -63,5 +66,17 @@ describe("Push hold", () => {
     window.localStorage.setItem(`gravitre:assignment-push-holds:v1:${A}`, "{not json")
     expect(readPushHold(A, "j1")).toBeNull()
     expect(corePushRecord(job({ push_destination: "Slack", destination: "export" })).destination).toBe("Slack")
+  })
+})
+
+describe("Saving a hold", () => {
+  it("reports true only when the hold reads back", () => {
+    expect(writePushHold(A, "j1", null)).toBe(true)
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Quota exceeded", "QuotaExceededError") })
+    expect(writePushHold(A, "j2", null)).toBe(false)
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined)
+    expect(writePushHold(A, "j3", null)).toBe(false)
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError") })
+    expect(writePushHold(A, "j4", null)).toBe(false)
   })
 })

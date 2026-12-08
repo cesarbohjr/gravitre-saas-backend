@@ -45,7 +45,15 @@ import type { AgentJob } from "@/hooks/use-async-job"
 import { assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
 import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
-import { clearPushHold, corePushRecord, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
+import {
+  PUSH_SAFEGUARD_NOT_SAVED,
+  PUSH_WORKSPACE_CHANGED,
+  clearPushHold,
+  corePushRecord,
+  pushHoldState,
+  readPushHold,
+  writePushHold,
+} from "@/lib/assignments/push-hold"
 import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
 import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
 import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
@@ -110,6 +118,12 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const [pushJustHeld, setPushJustHeld] = useState(false)
   const [pushHoldTick, setPushHoldTick] = useState(0)
   const pushNoticeRef = useRef<HTMLParagraphElement | null>(null)
+  // Set when a push was stopped in the browser: nothing reached Core.
+  const [pushNotSent, setPushNotSent] = useState<string | null>(null)
+  const pushNotSentRef = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => {
+    if (pushNotSent) pushNotSentRef.current?.focus()
+  }, [pushNotSent])
   const [jobAction, setJobAction] = useState<null | "retry" | "cancel" | "rerun" | "retry-failed" | "goal">(null)
   const [goalPick, setGoalPick] = useState("")
   const [activeTab, setActiveTab] = useState<"deliverable" | "actions" | "steps">("deliverable")
@@ -299,9 +313,19 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     setPushHoldTick((t) => t + 1)
   }
   const handlePush = async () => {
-    if (isPushing || pushHeld || !scope || !identityKey || !isCurrent()) return
+    if (isPushing || pushHeld) return
+    setPushNotSent(null)
+    if (!scope || !identityKey || !isCurrent()) {
+      setPushNotSent(PUSH_WORKSPACE_CHANGED)
+      return
+    }
+    // No safeguard, no push: without a saved hold a reload could offer Push again on an
+    // undelivered-or-delivered push.
+    if (!writePushHold(identityKey, id, pushRecord.pushedAt)) {
+      setPushNotSent(PUSH_SAFEGUARD_NOT_SAVED)
+      return
+    }
     setIsPushing(true)
-    writePushHold(identityKey, id, pushRecord.pushedAt)
     setPushHoldTick((t) => t + 1)
     let result: { ok: boolean; destination?: string }
     try {
@@ -310,6 +334,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
       const failure = classifyWriteFailure(err)
       if (failure.kind === "not_sent") {
         releasePushHold()
+        setPushNotSent(PUSH_WORKSPACE_CHANGED)
         return
       }
       if (!isCurrent()) return
@@ -942,6 +967,10 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                     {typeof destination === "string" && destination && destination !== "export"
                       ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} before pushing again.`
                       : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Reload to see what was recorded before pushing again."}
+                  </p>
+                ) : pushNotSent ? (
+                  <p ref={pushNotSentRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500 }}>
+                    {pushNotSent}
                   </p>
                 ) : pushNote ? <p className="asgd-note">{pushNote}</p> : null}
                 {!pushHeld && pushRecord.pushedAt && (pushRecord.status === "sent" || pushRecord.status === "exported") ? (

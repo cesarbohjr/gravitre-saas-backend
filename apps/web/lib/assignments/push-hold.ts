@@ -81,17 +81,25 @@ export function readPushHold(identityKey: string, jobId: string): StoredPushHold
   return hold && typeof hold === "object" && typeof hold.heldAt === "string" ? hold : null
 }
 
-/** Remembers an unconfirmed push. Returns false when the browser couldn't store it. */
+/**
+ * Remembers a push before it is sent. Returns true only when the hold reads back as written, so a
+ * denied, full or silently failing store returns false and the caller must not send the push.
+ */
 export function writePushHold(identityKey: string, jobId: string, baselinePushedAt: string | null): boolean {
   try {
     const all = readAll(identityKey)
-    all[jobId] = { baselinePushedAt, heldAt: new Date().toISOString() }
+    const hold: StoredPushHold = { baselinePushedAt, heldAt: new Date().toISOString() }
+    all[jobId] = hold
     window.localStorage.setItem(storageKey(identityKey), JSON.stringify(all))
-    return true
+    const saved = readPushHold(identityKey, jobId)
+    return saved !== null && saved.heldAt === hold.heldAt && saved.baselinePushedAt === baselinePushedAt
   } catch {
     return false
   }
 }
+
+export const PUSH_SAFEGUARD_NOT_SAVED = "Nothing was sent. This browser couldn't save the delivery safeguard."
+export const PUSH_WORKSPACE_CHANGED = "Nothing was sent, because your workspace or environment changed."
 
 /** Only called once Core's record shows a delivery after the held push. */
 export function clearPushHold(identityKey: string, jobId: string): void {

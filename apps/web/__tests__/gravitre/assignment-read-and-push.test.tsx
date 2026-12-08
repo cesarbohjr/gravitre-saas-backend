@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import AssignmentDetailPage from "@/app/(app)/assignments/[id]/page"
 import { toast } from "sonner"
-import { ApiError } from "@/lib/fetcher"
+import { ApiError, WorkspaceChangedError } from "@/lib/fetcher"
 import type { AgentJob } from "@/hooks/use-async-job"
 
 const SCOPE = vi.hoisted(() => ({ orgId: "org", environment: "production" }))
@@ -43,7 +43,7 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })))
   container = document.createElement("div"); document.body.append(container); root = createRoot(container)
 })
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals() })
+afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === text)
 const render = () => act(() => root.render(<AssignmentDetailPage params={params} />))
 const coreError = (status: number, message: string) => new ApiError(message, status)
@@ -258,5 +258,72 @@ describe("Push hold across reloads", () => {
     reload()
     expect(button("Push")!.disabled).toBe(false)
     expect(window.localStorage.getItem(HOLDS)).toBeNull()
+  })
+})
+
+describe("Push safeguard: nothing is sent unless the hold is saved", () => {
+  const HOLDS = "gravitre:assignment-push-holds:v1:k"
+  const SAFEGUARD = "Nothing was sent. This browser couldn't save the delivery safeguard."
+  const notSent = () => [...container.querySelectorAll('[role="status"]')].find(n => n.textContent?.startsWith("Nothing was sent"))
+  const pushWith = async () => { state.data = { ...job, result: { ...(job.result as Record<string, unknown>), destination: "HubSpot" } }; render(); await act(async () => button("Push")!.click()) }
+
+  it("control: with working storage the hold is saved before the one POST", async () => {
+    let heldWhenSent: string | null = null
+    state.push.mockImplementation(async () => { heldWhenSent = window.localStorage.getItem(HOLDS); return { ok: true, destination: "HubSpot" } })
+    await pushWith()
+    expect(state.push).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(heldWhenSent!)).toHaveProperty("assignment")
+    expect(notSent()).toBeUndefined()
+  })
+
+  it("denied storage: zero POSTs, said in place with focus, no toast", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("The operation is insecure.", "SecurityError") })
+    await pushWith()
+    expect(state.push).not.toHaveBeenCalled()
+    expect(notSent()?.textContent).toBe(SAFEGUARD)
+    expect(document.activeElement).toBe(notSent())
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(button("Push")!.disabled).toBe(false)
+  })
+
+  it("a quota error: zero POSTs and the same notice", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Quota exceeded", "QuotaExceededError") })
+    await pushWith()
+    expect(state.push).not.toHaveBeenCalled()
+    expect(notSent()?.textContent).toBe(SAFEGUARD)
+  })
+
+  it("a store that silently drops the write: zero POSTs", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined)
+    await pushWith()
+    expect(state.push).not.toHaveBeenCalled()
+    expect(notSent()?.textContent).toBe(SAFEGUARD)
+  })
+
+  it("a workspace switch before send: zero POSTs, nothing held, said in place", async () => {
+    state.data = { ...job }; render(); state.current = false
+    await act(async () => button("Push")!.click())
+    expect(state.push).not.toHaveBeenCalled()
+    expect(notSent()?.textContent).toBe("Nothing was sent, because your workspace or environment changed.")
+    expect(window.localStorage.getItem(HOLDS)).toBeNull()
+  })
+
+  it("a workspace change caught at send (nothing left the browser): hold released, said in place", async () => {
+    state.push.mockRejectedValue(new WorkspaceChangedError(false))
+    await pushWith()
+    expect(state.push).toHaveBeenCalledTimes(1)
+    expect(window.localStorage.getItem(HOLDS)).toBeNull()
+    expect(notSent()?.textContent).toBe("Nothing was sent, because your workspace or environment changed.")
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it("a workspace change after the request left: held, not called not sent", async () => {
+    state.push.mockRejectedValue(new WorkspaceChangedError(true))
+    await pushWith()
+    expect(JSON.parse(window.localStorage.getItem(HOLDS)!)).toHaveProperty("assignment")
+    expect(notSent()).toBeUndefined()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })
