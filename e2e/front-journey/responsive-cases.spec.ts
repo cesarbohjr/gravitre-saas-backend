@@ -48,6 +48,13 @@ test.describe("Responsive cases on fixture pages", () => {
           external.add(new URL(route.request().url()).host)
           return route.abort("blockedbyclient")
         })
+        // Vercel's analytics scripts are served by Vercel's edge, not by `next start`. Locally they
+        // 404 and log errors that say nothing about the page, so answer them with an empty script
+        // and record that it happened.
+        await p.route("**/_vercel/**", (route) => {
+          test.info().annotations.push({ type: "vercel-edge-stubbed", description: new URL(route.request().url()).pathname })
+          return route.fulfill({ status: 200, contentType: "text/javascript", body: "" })
+        })
         await p.setViewportSize({ width: size.width, height: size.height })
         const res = await p.goto(`/e2e/shots/${page}`)
         expect(res?.status()).toBe(200)

@@ -38,6 +38,12 @@ async function open(page: Page, path: string, overrides: Overrides) {
   page.on("close", () => {
     if (external.size) test.info().annotations.push({ type: "external-host-blocked", description: [...external].join(", ") })
   })
+  // Vercel's analytics scripts are served by Vercel's edge, not by `next start`: answer them with
+  // an empty script locally and record it, instead of reading their 404s as page errors.
+  await page.route("**/_vercel/**", (route) => {
+    test.info().annotations.push({ type: "vercel-edge-stubbed", description: new URL(route.request().url()).pathname })
+    return route.fulfill({ status: 200, contentType: "text/javascript", body: "" })
+  })
   await installOverrides(page, overrides)
   await page.goto(path)
 }
