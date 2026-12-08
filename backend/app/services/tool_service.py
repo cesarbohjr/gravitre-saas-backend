@@ -5063,6 +5063,31 @@ def registered_actions_fingerprint() -> tuple[object, frozenset[str], frozenset[
     )
 
 
+def _settle_bound_objective_write(ctx, action, args, definition, result, *, key, token):
+    """Settle the existing write receipt only after an independent scoped GET."""
+    from app.services.objective_capability_binding import readback_bound_freshservice_write
+    from app.services.write_invoke_idempotency import finalize_write_invoke
+
+    evidence = None
+    if result.success:
+        evidence = readback_bound_freshservice_write(ctx, approved_definition=definition, invoke_args=args)
+    verified = bool(evidence and evidence.verified)
+    minimal = NormalizedResult(
+        success=True, action=action, connector_id=args.get("connector_id"),
+        data={"id": evidence.resource_id, "verification": evidence.as_dict()} if verified else {},
+    )
+    final = finalize_write_invoke(
+        ctx.client, org_id=ctx.org_id, idempotency_key=key, claim_token=token,
+        status="completed" if verified else "uncertain", **({"result": minimal} if verified else {}),
+    )
+    if not verified or final.outcome != "finalized":
+        return NormalizedResult(
+            success=False, action=action, connector_id=args.get("connector_id"), error_code="outcome_uncertain",
+            error_message="The scoped write could not be verified and durably settled. Reconcile before any retry.",
+        )
+    return minimal
+
+
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
     """Invoke a registered connector tool with audit, rate limits, retries, and agent permissions."""
     from dataclasses import replace
@@ -5599,6 +5624,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                             code="batch_graph_scope_changed",
                         )
             result = executor(ctx, params)
+            if isinstance(reviewed_definition, dict) and "_core_objective_binding" in reviewed_definition:
+                return _settle_bound_objective_write(
+                    ctx, action, {**params, **({"connector_id": cid} if cid else {})},
+                    reviewed_definition, result, key=write_idempotency_key, token=write_claim_token,
+                )
             finish_write_effect(write_effect, "completed" if result.success else "failed")
             result.latency_ms = result.latency_ms or int((time.perf_counter() - started) * 1000)
             _write_tool_audit(

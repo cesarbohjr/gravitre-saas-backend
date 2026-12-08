@@ -163,3 +163,28 @@ def test_readback_checks_provider_identity_and_revalidates_authority(monkeypatch
     assert len(calls) == (0 if cut == "stale" else 1)
     assert "private fixture" not in repr(evidence.as_dict())
     assert (evidence.resource_id, evidence.observed) == (("42", "4") if cut == "none" else (None, None))
+
+
+@pytest.mark.parametrize("verified,ack", [(True, True), (True, False), (False, True)])
+def test_bound_receipt_withholds_success_without_readback_and_durable_ack(monkeypatch, verified, ack):
+    from types import SimpleNamespace
+    from app.services import objective_capability_binding, write_invoke_idempotency
+    from app.services.outcome_verification import VerificationEvidence
+    from app.services.tool_service import _settle_bound_objective_write
+
+    captured = []
+    proof = VerificationEvidence(verified, "entity_get+field_assert", resource_id="42")
+    monkeypatch.setattr(objective_capability_binding, "readback_bound_freshservice_write", lambda *_a, **_k: proof)
+    monkeypatch.setattr(write_invoke_idempotency, "finalize_write_invoke", lambda *_a, **kw: (
+        captured.append(kw) or SimpleNamespace(outcome="finalized" if ack else "error")
+    ))
+    out = _settle_bound_objective_write(
+        SimpleNamespace(client=object(), org_id=ORG), ACTION, {"connector_id": CONN}, {},
+        SimpleNamespace(success=True, data={"raw": "private ticket body"}), key="claim", token="token",
+    )
+    assert captured[0]["status"] == ("completed" if verified else "uncertain")
+    assert captured[0]["idempotency_key"] == "claim" and captured[0]["claim_token"] == "token"
+    assert "private ticket body" not in repr(captured)
+    assert out.success is (verified and ack)
+    if not out.success:
+        assert out.error_code == "outcome_uncertain"
