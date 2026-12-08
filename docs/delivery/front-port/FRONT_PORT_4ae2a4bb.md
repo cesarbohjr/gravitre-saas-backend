@@ -1,7 +1,8 @@
 # Front port of Gen 2 onto common source `4ae2a4bb`
 
 **Owner:** Claude (Front, web and desktop). **Integrator:** Algo.
-**Authority:** founder authorization of 2026-12-07 — owner-scoped, non-production development only.
+**Authority:** founder authorizations of 2026-12-07 and 2026-12-08 — owner-scoped, non-production development only.
+Since 2026-12-08, **no protected or shared pushes**: increments after increment 1 are local commits plus portable artifacts in this folder. Nothing after `1fcfb2542` has been pushed. Algo takes the bundles from this working copy (or asks the founder to relay them).
 **Not in scope, not done:** protected merges, production deployments, managed migrations, live provider execution, production learning activation, production-connected infrastructure changes.
 
 This file is the single handoff for the port. Each increment adds a section below, with exact SHAs, hashes, dependencies and evidence.
@@ -15,16 +16,16 @@ This file is the single handoff for the port. Each increment adds a section belo
 | Replay ZIP checked | sha256 `d48cb0ffcdbd47f6e9458a4501bfd4e4c8d506652cd3e4f69c19f6bf50bfb2d0` (833,690 bytes) |
 | Owner contracts file checked | sha256 `3e347229ed086280bfa9cfcb4bac8bd261abd59ca46a04c0de53dadcbf2e00be` (8,688 bytes) |
 
-The candidate is not on GitHub, so Front delivers its port as **git bundles** that need `4ae2a4bb` as their only prerequisite. No candidate or production-connected ref is pushed anywhere. This branch (`claude/pensive-edison-wq49yx`) carries docs, bundles and evidence only.
+The candidate is not on GitHub, so Front delivers its port as **git bundles** that need `4ae2a4bb` as their only prerequisite. No candidate or production-connected ref is pushed anywhere. This folder carries docs, bundles and evidence only.
 
 ### Apply a bundle
 
 ```bash
 # In a clone that has 4ae2a4bb5251e008ec1c9f7adde7123740fea192
-git bundle verify front-gen2-port-step2.bundle
-git fetch front-gen2-port-step2.bundle front/gen2-port:refs/heads/front/gen2-port
+git bundle verify front-gen2-port-step3.bundle
+git fetch front-gen2-port-step3.bundle front/gen2-port:refs/heads/front/gen2-port
 git rev-parse front/gen2-port front/gen2-port^{tree}
-# expect 435365902988fd819d9c48b0a4e69ca8fd0578a9 / ef8ff6cb3a5c8f5b69b4dd239fe318e01e0cc467
+# expect 1e37848898872cf68ef099a700eff5582f441823 / a4efa769fbb7fc2d29c76484450d83e4e18f7149
 ```
 
 Each bundle contains the whole port so far (from `4ae2a4bb`). A later bundle supersedes an earlier one.
@@ -95,9 +96,62 @@ One existing test needed a mock: `__tests__/gravitre/assignment-goal-details.tes
 - `32ecd079` (Play-outcomes limit after the Play filter): not in the candidate.
 - DEC-012 generation fencing; MSP approval-to-readback.
 
+## Increment 2 — Goals overview (port step 3)
+
+**Current integrated candidate.** Bundle `docs/delivery/front-port/front-gen2-port-step3.bundle`, sha256 `c14d18a66725417b9ff7bb4c93c09cf4be7dc34d85d0b597ac0eb4e5865d1f7f`, 57,679 bytes. It supersedes the step 2 bundle and contains all four commits. Verified by fetching it into the replay at `4ae2a4bb`: head and tree match.
+
+| Commit | Subject |
+|---|---|
+| `1e37848898872cf68ef099a700eff5582f441823` | feat(goals): Gen 2 Goals overview on CR-1/CR-3, scoped to the active workspace |
+
+Head `1e37848898872cf68ef099a700eff5582f441823`, tree `a4efa769fbb7fc2d29c76484450d83e4e18f7149` (parent `435365902`).
+Post-port file hashes: `docs/delivery/front-port/step3-files.sha256` (25 files, all under `apps/web`).
+
+### Dependencies
+
+- Core in `4ae2a4bb`: `POST /api/goals/objectives/resolve/{goal_id}` and `POST /api/goals/objectives/promote/{goal_id}` (CR-1), plus the CR-3 progress read.
+- Existing Front: `useApprovalWorkspace` / `useActiveWorkspaceScope`, `useOrgAdmin`, the approvals model `normalizeApprovals`, `apiFetch` workspace guard, the existing Next `/api/goals` and `/api/goals/[id]` routes.
+
+### What changed
+
+1. **Isolation.** The goal list, per-goal progress and "Waiting on you" are keyed by `[name, user, workspace]` and read with `workspaceScope`. "Waiting on you" shares the approvals queue's own key, so there's one cache entry. Status writes (`PATCH /api/goals/{id}`) carry the scope; a switched workspace refuses the write before it is sent.
+2. **Measured means Core's category.** A goal is measured only when `category === "objective"`, as Core decides.
+3. **Counts add like with like.** "Moved by verified results" counts measured goals with a known, non-zero total. Unknown or unreadable totals are left out and named ("N not known yet, not counted"), never counted as zero. Before any progress is read the strip shows "–", not 0.
+4. **No lifecycle on canonical goals.** Pause, resume, complete, cancel, reopen and edit are hidden for Core-measured goals, because Core has no lifecycle route for them and the tables refuse direct writes. "Open goal" stays. Ask to Codex is unchanged.
+5. **CR-1 promotion, owners and admins on legacy drafts.**
+   - `resolve` previews first; the person can change measure, target and window and preview again.
+   - Only a preview that exactly matches the inputs can be confirmed. A relative target needs an absolute number.
+   - `promote` sends `expectedUpdatedAt` from the reviewed goal (timezone-aware), `confirmed: true`, and the scope.
+   - On 409 the dialog explains and offers "Reload goals". On 403, 404 or 422 it explains and does not retry.
+   - On an unknown outcome (network, 408, 5xx) it calls `resolve` again: `resolved` means done; otherwise it says nothing changed. Core fingerprints the inputs, so a later retry is a replay, not a duplicate.
+   - Non-draft legacy goals get no promise of promotion: their next step is "Open goal".
+6. **Wording.** The "In motion" tab is now "Active" ("Plan approved. Progress counts only results your systems confirm"). A contract's relative target is no longer read as an absolute number.
+7. **Rows.** Rows use Core's progress and next step (pending decision → `/approvals?id=…`). The board card uses the same scoped read. The candidate's list card, which read progress unscoped, is replaced by the row.
+
+### Evidence
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit` | PASS |
+| ESLint on changed files | PASS |
+| `__tests__/goals/goal-promotion.test.tsx` | 14/14 PASS (preview parsing, match rule, timezone, eligibility, counts with unknown, row next step, promote happy path, re-preview, relative target, 409 reload, unknown → resolved, unknown → not promoted, 403 no retry) |
+| `__tests__/gravitre/goals-redesign.test.tsx` | 15/15 PASS (updated for scoped keys; adds no-Objectives-route, no lifecycle on measured goals, unknown not counted, admin-only promotion) |
+| Full web suite | 343 files, 2,222 tests PASS, 3 files / 4 tests skipped (pre-existing) |
+| Rendered check, `/e2e/shots/goals` and the promotion dialog (fictional Northwind) | axe WCAG 2.2 AA: **0 violations** at 1440 and 390 px, light and dark, for the page and the open dialog. No horizontal overflow. No page errors. |
+
+The first rendered run found one real contrast failure, which is now fixed: the new "Waiting on you" links were green on the dark card. It also flagged the dialog description, but that reading was taken mid open-animation; once the dialog settles it passes.
+
+### Known and left alone
+
+- The New goal wizard still says "In motion" after approval. That wording belongs to the wizard, which is outside this port; my earlier branch has the honest version, ready as a separate narrow patch if Algo wants it.
+- The assignments page reads the goal list unscoped (`GOALS_REFRESH_KEY`). It's outside this increment and noted for a later pass.
+
+### NOT RUN
+
+Same named blockers as increment 1: authenticated gravitre.app UI and production acceptance (nothing deployed, not authorized); backend pytest and integration smoke (no Core file changed; Algo's CI).
+
 ## Next increments (in order)
 
-2. **Goals overview.** Unknown is never zero. No lifecycle menu for canonical goals. A promotion dialog for draft legacy goals, owner/admin only: `resolve` preview, then `promote` with `expectedUpdatedAt = goal.updatedAt`. On 409, offer a reload. On an uncertain result, call `resolve` again. "Waiting on you" reads the approvals key.
 3. **My plays,** on the candidate Plays page and its scoped `PlayRunControl`. Latest results are labelled as Play history, never as goal results.
 4. **Top recommendations:** a narrow port with a label audit.
 5. **Desktop `links.ts`,** rebased onto the existing scoped credential and uncertain-approval recovery store.
