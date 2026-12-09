@@ -1,0 +1,26 @@
+{
+  "id": "2-run-none-recorded",
+  "page": "/e2e/shots/run-detail",
+  "persona": "smbMember",
+  "selector": "text=\"None recorded\"",
+  "project": "mobile-chromium",
+  "viewport": {
+    "width": 412,
+    "height": 839
+  },
+  "before": {
+    "value": "color-mix(in oklab, var(--muted-foreground) 70%, transparent)",
+    "label": "text: muted-foreground at 70%",
+    "ratio": 2.94,
+    "fg": "#88918b",
+    "bg": "#f4f4f1",
+    "verdict": "fails AA"
+  },
+  "after": {
+    "label": "text: muted-foreground",
+    "ratio": 5.45,
+    "fg": "#59665f",
+    "bg": "#f4f4f1",
+    "verdict": "passes AA"
+  }
+}

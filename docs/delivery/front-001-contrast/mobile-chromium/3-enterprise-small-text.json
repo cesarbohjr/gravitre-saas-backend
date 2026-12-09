@@ -1,0 +1,26 @@
+{
+  "id": "3-enterprise-small-text",
+  "page": "/e2e/shots/settings-enterprise?section=command-center",
+  "persona": "enterpriseAdmin",
+  "selector": ".ent-updated",
+  "project": "mobile-chromium",
+  "viewport": {
+    "width": 412,
+    "height": 839
+  },
+  "before": {
+    "value": "var(--gs-faint)",
+    "label": "text: --gs-faint",
+    "ratio": 3.43,
+    "fg": "#8a8b85",
+    "bg": "#ffffff",
+    "verdict": "fails AA"
+  },
+  "after": {
+    "label": "text: --gs-muted",
+    "ratio": 5.38,
+    "fg": "#6a6b64",
+    "bg": "#ffffff",
+    "verdict": "passes AA"
+  }
+}
