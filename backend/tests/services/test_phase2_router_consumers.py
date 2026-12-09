@@ -197,3 +197,43 @@ async def test_actual_shared_turn_model_call_receives_all_seven_router_contribut
     assert 'yesterday' in content and 'known' in content and 'reduce_verbosity' in content
     assert 'correlational_fallback' in content and 'disabled' in content
     assert 'grants no permissions or approval' in content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface", ["chat", "voice"])
+async def test_domain_forecast_is_advisory_not_observed_source_confidence(surface):
+    service = router()
+    service._outcome_tracker = MagicMock()
+    context = {"rag_context": [{"type": "org_knowledge", "content": "Existing contract", "score": 0.9}]}
+    fixtures = [
+        {},
+        {"prediction": {"status": "insufficient_data", "predictions": {"revenue": {"status": "stale"}}}},
+        {"prediction": {"status": "available", "predictions": {"revenue": {"status": "ok", "value": 42}},
+                        "advisory_only": True}},
+    ]
+
+    # Compute reliability using the real production resolver and isolate its
+    # document score I/O so merely adding a prediction cannot change the score.
+    with patch("app.services.intelligence_router.get_decision_intelligence_service") as decisions, patch(
+        "app.services.source_reliability_resolver.get_supabase_client", return_value=MagicMock()
+    ), patch(
+        "app.services.source_reliability_resolver.fetch_source_reliability_scores",
+        new=AsyncMock(return_value={}),
+    ), patch("app.services.confidence_calibrator.get_confidence_calibrator") as calibration:
+        decisions.return_value.recommend_next_action = AsyncMock(
+            return_value={"recommendations": [{"action": "Review the contract first."}]}
+        )
+        calibration.return_value.get_multiplier.return_value = 1.0
+        results = [await service._route_to_knowledge_response(
+            "org-a", "user-a", "Review risk", {"classification_confidence": 0.8},
+            context, enrichments, {}, surface,
+        ) for enrichments in fixtures]
+
+    baseline, unavailable, available = results
+    assert unavailable["sources"] == baseline["sources"]
+    assert unavailable["confidence"] == baseline["confidence"]
+    assert available["confidence"] == baseline["confidence"]
+    forecast, = [source for source in available["sources"] if source["type"] == "prediction"]
+    assert forecast["advisory_only"] is True
+    assert forecast["data"]["predictions"]["revenue"]["value"] == 42
+    assert not available["actions_taken"]
