@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
 
-from app.auth.dependencies import get_current_user, get_environment_context, get_org_context
+from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_org_member
 from app.config import Settings, get_settings
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
 from app.services.goal_service import get_goal_service
@@ -284,6 +284,57 @@ def create_objective(
     if not brief.get("plan"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=brief.get("summary") or "Objective needs a metric")
     return save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft")
+
+
+class LegacyObjectiveResolutionRequest(BaseModel):
+    metric_key: str | None = Field(default=None, alias="metricKey", max_length=120)
+    target: float | None = None
+    period: str | None = Field(default=None, pattern="^(week|month|quarter|year)$")
+
+
+@router.post("/objectives/resolve/{goal_id}")
+def resolve_goal_objective(
+    goal_id: str,
+    body: LegacyObjectiveResolutionRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """Resolve an existing canonical objective or preview the owned legacy goal."""
+    from uuid import UUID
+
+    from app.services.goal_records import get_goal
+    from app.services.objective_capability_composer import GOAL_CATEGORY, load_objective, public_brief
+
+    try:
+        goal_id = str(UUID(goal_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Goal not found") from exc
+    _, org, _ = member
+    client = shared_service_client(settings, create_client)
+    goal = get_goal(client, org, goal_id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    if goal.get("category") == GOAL_CATEGORY:
+        objective = load_objective(client, org, goal_id)
+        metrics = objective.get("success_metrics") if objective else None
+        if isinstance(metrics, dict) and isinstance(metrics.get("contract"), dict) and objective.get("plan"):
+            from app.services.objective_execution_scope import objective_environment_id
+
+            if not objective_environment_id(client, org, environment_name, objective):
+                raise HTTPException(status_code=404, detail="Objective not found")
+            return {"status": "resolved", "objectiveId": goal_id}
+        raise HTTPException(status_code=409, detail="Canonical objective contract is incomplete")
+    statement = goal.get("objective")
+    if not isinstance(statement, str) or not 3 <= len(statement.strip()) <= 800:
+        return {"status": "clarification_required", "objectiveId": None, "legacyGoalId": goal_id,
+                "summary": "Provide a business objective before creating a canonical objective."}
+    preview = ObjectiveRequest(statement=statement.strip(), metricKey=body.metric_key,
+                               target=body.target, period=body.period)
+    brief = _objective_brief(preview, client, org, environment_name, settings)
+    return {"status": "preview" if brief.get("plan") else "clarification_required",
+            "objectiveId": None, "legacyGoalId": goal_id, "brief": public_brief(brief)}
+
 
 
 @router.get("/objectives/{objective_id}/progress")
