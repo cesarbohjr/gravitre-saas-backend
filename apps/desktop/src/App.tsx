@@ -5,7 +5,7 @@ import { desktopRelease, type DesktopRelease } from "./lib/api"
 import { BUILD_PROFILE } from "./lib/profile"
 import { updatePlan } from "./lib/update"
 import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
-import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
+import { CommandBar, LinkPromptCard, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
 import { SignIn, SignedIn, Unsupported } from "./views/SignIn"
 import { Home } from "./views/Home"
 import { Ask } from "./views/Ask"
@@ -272,6 +272,7 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
       {toasts.map((t, i) => (
         <ToastView key={t.id} t={t} i={i} />
       ))}
+      <LinkPromptCard />
       <Notices />
       {overlay === "ws" ? <WorkspaceMenu /> : null}
       {overlay === "user" ? <UserMenu /> : null}

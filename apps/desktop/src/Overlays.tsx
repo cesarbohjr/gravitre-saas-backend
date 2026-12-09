@@ -103,9 +103,41 @@ export function UserMenu() {
   )
 }
 
+/** A link asked to open something in another workspace: the person decides. */
+export function LinkPromptCard() {
+  const { linkPrompt, answerLinkPrompt, me, session } = useStore()
+  if (!linkPrompt) return null
+  const here = me?.organizations.find((o) => o.id === session.orgId)?.name || "this workspace"
+  return (
+    <div className="notices" aria-live="assertive">
+      <div className="notice fade" role="alertdialog" aria-labelledby="lp-t" aria-describedby="lp-b">
+        <MarkTile size={30} />
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+          <span id="lp-t" style={{ fontSize: 13, fontWeight: 600 }}>
+            Open in {linkPrompt.name}?
+          </span>
+          <span id="lp-b" style={{ fontSize: 13, color: "var(--t2)" }}>
+            This link is for {linkPrompt.name}. You&rsquo;re in {here}. Switching shows {linkPrompt.name}&rsquo;s approvals and work instead.
+          </span>
+          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+            <button className="btn btn-p btn-sm" onClick={() => answerLinkPrompt(true)}>
+              Switch to {linkPrompt.name}
+            </button>
+            <button className="btn btn-sm" autoFocus onClick={() => answerLinkPrompt(false)}>
+              Stay in {here}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /** In-app copies of the native notifications, with the buttons the OS ones can't carry. */
 export function Notices() {
-  const { notices, dismissNotice, go, approveWithUndo, canApprove } = useStore()
+  const { notices: all, dismissNotice, go, approveWithUndo, canApprove, session } = useStore()
+  // A card from another workspace never shows here, so it can't open or approve in this one.
+  const notices = all.filter((n) => n.orgId === session.orgId)
   if (!notices.length) return null
   return (
     <div className="notices" aria-live="polite">

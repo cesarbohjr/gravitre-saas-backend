@@ -6,6 +6,7 @@ import { AgentAvatar, Empty, ErrorLine, Logo } from "../ui"
 import { age } from "../lib/model"
 import { identityOf } from "../lib/identity"
 import { approvalFailure, approvalOutcomeUnknown } from "../lib/receipt"
+import { missingApproval } from "../lib/open-links"
 
 type Priority = "all" | "high" | "medium" | "low"
 
@@ -23,7 +24,7 @@ function oldestFirst(a: Approval, b: Approval) {
 }
 
 export function Approvals() {
-  const { approvals, nav, api, toast, refresh, go, web, agents, approveWithUndo, canApprove, decisionUnconfirmed } = useStore()
+  const { approvals, history, holding, nav, api, toast, refresh, go, web, agents, approveWithUndo, canApprove, decisionUnconfirmed } = useStore()
   const [priority, setPriority] = useState<Priority>("all")
   const [selected, setSelected] = useState<string | null>(nav.select ?? null)
   const [rejecting, setRejecting] = useState(false)
@@ -33,12 +34,18 @@ export function Approvals() {
   const [convTitle, setConvTitle] = useState<Record<string, string>>({})
 
   useEffect(() => {
-    if (nav.select) setSelected(nav.select)
+    if (!nav.select) return
+    setSelected(nav.select)
+    // A link or notification target must not be hidden by a priority filter.
+    setPriority("all")
   }, [nav.select])
 
   const all = useMemo(() => [...approvals.data].sort(oldestFirst), [approvals.data])
   const rows = all.filter((a) => priority === "all" || a.priority === priority)
-  const sel = rows.find((a) => a.id === selected) || rows[0] || null
+  // The approval a link or notification pointed at, when it is no longer waiting. Never replaced
+  // by another approval: the person would be deciding something they didn't open.
+  const asked = nav.select && selected === nav.select && approvals.at ? missingApproval(nav.select, all, holding, history.data) : null
+  const sel = asked ? null : rows.find((a) => a.id === selected) || rows[0] || null
 
   // The conversation an approval came from, by title.
   const convId = sel?.context.conversationId || null
@@ -335,6 +342,31 @@ export function Approvals() {
             <button className="btn btn-p btn-lg" disabled={busy || !canApprove} onClick={() => approve(sel)}>
               Approve <span className="kbd">A</span>
             </button>
+          </div>
+        </section>
+      ) : asked ? (
+        <section className="dpane" aria-label="Approval detail">
+          <div role="status" style={{ padding: 32, display: "flex", flexDirection: "column", gap: 10, maxWidth: 520 }}>
+            <h2 style={{ margin: 0 }}>
+              {asked.kind === "holding" ? "You just approved this" : asked.kind === "decided" ? `This approval was already ${asked.status}` : "This approval isn’t waiting any more"}
+            </h2>
+            <p className="sub" style={{ margin: 0, fontSize: 14 }}>
+              {asked.kind === "holding"
+                ? "It runs when the undo window closes. Use Undo in the message at the bottom to stop it."
+                : asked.kind === "decided"
+                  ? "Nothing was decided from this link. See the decision in Trust & Safety."
+                  : "It may have been decided by someone else, withdrawn or expired. Nothing was decided from this link."}
+            </p>
+            <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+              {all.length ? (
+                <button className="btn btn-sm" onClick={() => setSelected(all[0].id)}>
+                  Review what&rsquo;s waiting ({all.length})
+                </button>
+              ) : null}
+              <button className="mlink" onClick={() => web(`/trust-safety?tab=approvals&id=${encodeURIComponent(nav.select || "")}`)}>
+                Open in Trust &amp; Safety ↗
+              </button>
+            </div>
           </div>
         </section>
       ) : (

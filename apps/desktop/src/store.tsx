@@ -8,6 +8,8 @@ import { agentChoiceKey, clearAllAgentChoices, effectiveAgentChoice, readAgentCh
 import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
 import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
+import { decideOpenLink, parseOpenLink, takeNativeTarget, type NativeTarget } from "./lib/open-links"
+import { BUILD_PROFILE } from "./lib/profile"
 
 export type View = "home" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
 export type Overlay = null | "ws" | "user" | "cmd" | "quick"
@@ -30,7 +32,11 @@ export type Toast = {
   undo?: { until: number; cancel: () => void }
 }
 
-export type Notice = { id: number; title: string; body: string; time: string; open: Nav; approval?: Approval }
+/** `orgId` is the workspace the notice came from: it never acts in another one. */
+export type Notice = { id: number; title: string; body: string; time: string; open: Nav; approval?: Approval; orgId: string }
+
+/** A gravitre://open link for another workspace, waiting for the person to choose. */
+export type LinkPrompt = { orgId: string; name: string; nav: Nav }
 
 type Feed<T> = { data: T; at: number | null; error: string | null }
 
@@ -77,7 +83,10 @@ type Store = {
   jobDecisionUnconfirmed: (a: { id: string; title: string }) => void
   /** True while a decision on this assignment is unconfirmed and Core hasn't settled it. */
   jobUnconfirmed: (id: string) => boolean
-  switchWorkspace: (orgId: string) => void
+  switchWorkspace: (orgId: string, then?: Nav) => void
+  /** Set when a link asks to open something in another workspace. */
+  linkPrompt: LinkPrompt | null
+  answerLinkPrompt: (switchTo: boolean) => void
   signOut: () => void
   /** Call when a multi-step action starts; the returned check turns false after a workspace switch or sign-out. */
   scopeCheck: () => () => boolean
@@ -193,17 +202,21 @@ export function StoreProvider({
   const dismissNotice = useCallback((id: number) => setNotices((n) => n.filter((x) => x.id !== id)), [])
   /** Native notification when Gravitre is in the background; an in-app card (with its buttons) when it is in front. */
   const meRef = useRef<Me | null>(null)
-  const notify = useCallback((n: Omit<Notice, "id" | "time">, stillCurrent: () => boolean) => {
+  /** Where the last OS notification pointed: opened if Gravitre is brought forward soon after. */
+  const nativeTarget = useRef<NativeTarget | null>(null)
+  const notify = useCallback((n: Omit<Notice, "id" | "time" | "orgId">, stillCurrent: () => boolean) => {
     if (!stillCurrent()) return
+    const orgId = sessionRef.current.orgId
     if (document.visibilityState === "visible" && document.hasFocus()) {
       const id = Date.now() + Math.random()
       const time = new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-      setNotices((prev) => [...prev.slice(-2), { ...n, id, time }])
+      setNotices((prev) => [...prev.slice(-2), { ...n, id, time, orgId }])
       window.setTimeout(() => setNotices((prev) => prev.filter((x) => x.id !== id)), 12_000)
     } else {
       // Outside the app, name the workspace when there is more than one, so news is never read as another's.
       const orgs = meRef.current?.organizations ?? []
       const here = orgs.length > 1 ? orgs.find((o) => o.id === sessionRef.current.orgId)?.name : null
+      nativeTarget.current = { nav: n.open, orgId, at: Date.now() }
       void nativeNotify(here ? `${n.title} · ${here}` : n.title, n.body, stillCurrent)
     }
   }, [])
@@ -391,7 +404,12 @@ export function StoreProvider({
       if (document.visibilityState === "visible") void loadActivity()
     }, 45_000)
     const totalsTimer = window.setInterval(() => void loadTotals(), 5 * 60_000)
-    const onFocus = () => void refresh("all")
+    const onFocus = () => {
+      const target = takeNativeTarget(nativeTarget.current, sessionRef.current.orgId, Date.now())
+      nativeTarget.current = null
+      if (target) go(target)
+      void refresh("all")
+    }
     window.addEventListener("focus", onFocus)
     return () => {
       window.clearInterval(fast)
@@ -499,8 +517,12 @@ export function StoreProvider({
       .catch(() => {})
   }, [waitingN, runningJob?.title, runningJob?.progress, prefs.tray, runningJob])
 
+  // gravitre://open links: views only, and another workspace only after the person agrees.
+  const [linkPrompt, setLinkPrompt] = useState<LinkPrompt | null>(null)
+  const pendingLinks = useRef<string[]>([])
+
   const switchWorkspace = useCallback(
-    (orgId: string) => {
+    (orgId: string, then?: Nav) => {
       if (signedOut.current || sessionRef.current.orgId === orgId) return
       const next = { ...sessionRef.current, orgId }
       scopeGeneration.current++
@@ -508,10 +530,60 @@ export function StoreProvider({
       sessionRef.current = next
       saveSession(next)
       onSession(next)
-      setNav({ view: "home" })
+      // Nothing from the old workspace may act in the new one: its targets and prompts go too.
+      nativeTarget.current = null
+      setLinkPrompt(null)
+      setNav(then ?? { view: "home" })
       setOverlay(null)
     },
     [approvalWindow, onSession],
+  )
+
+  const handleLinks = useCallback(
+    (urls: string[]) => {
+      if ("error" in BUILD_PROFILE) return
+      for (const url of urls) {
+        const link = parseOpenLink(url, BUILD_PROFILE)
+        if (!link) continue
+        const decision = decideOpenLink(link, sessionRef.current.orgId, meRef.current?.organizations ?? null)
+        if (decision.kind === "wait") pendingLinks.current.push(url)
+        else if (decision.kind === "go") go(decision.nav)
+        else if (decision.kind === "confirm-switch") setLinkPrompt({ orgId: decision.orgId, name: decision.name, nav: decision.nav })
+        else toast(decision.reason, "error")
+      }
+    },
+    [go, toast],
+  )
+  useEffect(() => {
+    if (!me || !pendingLinks.current.length) return
+    const urls = pendingLinks.current
+    pendingLinks.current = []
+    handleLinks(urls)
+  }, [me, handleLinks])
+  useEffect(() => {
+    let off: (() => void) | null = null
+    let alive = true
+    void import("@tauri-apps/plugin-deep-link")
+      .then(async ({ onOpenUrl, getCurrent }) => {
+        const started = await getCurrent().catch(() => null)
+        if (alive && started?.length) handleLinks(started)
+        const un = await onOpenUrl((urls) => handleLinks(urls))
+        if (alive) off = un
+        else un()
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+      off?.()
+    }
+  }, [handleLinks])
+  const answerLinkPrompt = useCallback(
+    (switchTo: boolean) => {
+      const prompt = linkPrompt
+      setLinkPrompt(null)
+      if (switchTo && prompt) switchWorkspace(prompt.orgId, prompt.nav)
+    },
+    [linkPrompt, switchWorkspace],
   )
 
   const signOut = useCallback(() => {
@@ -575,6 +647,8 @@ export function StoreProvider({
     jobDecisionUnconfirmed,
     jobUnconfirmed,
     switchWorkspace,
+    linkPrompt,
+    answerLinkPrompt,
     signOut,
     scopeCheck,
   }
