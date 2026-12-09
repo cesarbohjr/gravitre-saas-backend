@@ -86,6 +86,27 @@ def _causal_prompt_evidence(slot: dict[str, Any]) -> dict[str, Any]:
     return slot
 
 
+def _graph_agrees_with_turn(graph: Any, classification: dict[str, Any]) -> bool:
+    """Prefetch and lookup results may enrich only the entity they resolved."""
+    if not isinstance(graph, dict) or not graph or graph.get("status", "ok") not in ("ok", "available"):
+        return False
+    expected = classification.get("entity_type"), classification.get("entity_id")
+    check_identity = all(isinstance(value, str) and value.strip() and value != "unknown" for value in expected)
+    anchors = []
+    for key in ("identifiedEntity", "explanation"):
+        child = graph.get(key)
+        if child is None:
+            continue
+        if not isinstance(child, dict) or child.get("status", "ok") not in ("ok", "available"):
+            return False
+        if key == "identifiedEntity" or "entityType" in child or "entityId" in child:
+            anchors.append((child.get("entityType"), child.get("entityId")))
+    if "entityType" in graph or "entityId" in graph:
+        anchors.append((graph.get("entityType"), graph.get("entityId")))
+    # Preserve upstream's existing resolver when there is no explicit turn anchor.
+    return not check_identity or (bool(anchors) and all(anchor == expected for anchor in anchors))
+
+
 def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role: str | None = None) -> str:
     """Bounded evidence, never instructions or an execution authorization."""
     capabilities = (enrichments or {}).get("capabilities")
@@ -397,7 +418,9 @@ class IntelligenceRouter:
             tasks["prediction"] = self._get_predictions(org_id, classification)
         if eligible["causal"]:
             tasks["causal"] = self._get_causal_analysis(org_id, request)
-        if eligible["relational"] and not context.get("graph_context"):
+        prefetched_graph = context.get("graph_context")
+        graph = prefetched_graph if _graph_agrees_with_turn(prefetched_graph, classification) else None
+        if eligible["relational"] and graph is None:
             entity_type = classification.get("entity_type") or "unknown"
             entity_id = classification.get("entity_id") or "unknown"
             if entity_type != "unknown" and entity_id != "unknown":
@@ -441,7 +464,15 @@ class IntelligenceRouter:
                 enrichments["models"] = {name: {"status": "deferred" if deferred else "unavailable",
                     "reason": "optional_work_deferred" if deferred else failure.get("reason"),
                     "used_fallback": True, "advisory_only": True} for name in selected}
-        graph = context.get("graph_context") or enrichments.get("graph")
+        if graph is None and "graph" in enrichments:
+            retrieved = enrichments["graph"]
+            if _graph_agrees_with_turn(retrieved, classification):
+                graph = retrieved
+            else:
+                status = retrieved.get("status")
+                graph = {"status": status if isinstance(status, str)
+                         and status in _DOMAIN_PREDICTION_STATUS_ONLY else "unavailable"}
+                enrichments["graph"] = graph
 
         def evidence(source: str, value: Any, *, default: str = "not_requested") -> dict[str, Any]:
             if not value:
@@ -602,8 +633,9 @@ class IntelligenceRouter:
         )
         primary = (recommendations.get("recommendations") or [{}])[0]
         sources = list(context.get("rag_context") or [])
-        if context.get("graph_context"):
-            sources.append({"type": "knowledge_graph", "context": context["graph_context"]})
+        prefetched_graph = context.get("graph_context")
+        if _graph_agrees_with_turn(prefetched_graph, classification):
+            sources.append({"type": "knowledge_graph", "context": prefetched_graph})
         external = context.get("external_context") or {}
         for finding in external.get("findings") or []:
             if not isinstance(finding, dict):

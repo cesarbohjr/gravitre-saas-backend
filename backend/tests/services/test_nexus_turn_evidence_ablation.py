@@ -153,3 +153,64 @@ async def test_unscoped_agent_correlation_cannot_rank_a_goal_recommendation(spok
         "causation_established": False,
         "goal_attribution_verified": False,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", [False, True], ids=["text", "voice"])
+async def test_prefetched_relationship_must_agree_with_exact_turn_entity(spoken):
+    service = router()
+    controls = (
+        {"entityType": "customer", "entityId": "selected"},
+        {"entityType": "customer", "entityId": "different"},
+        {"entityType": "supplier", "entityId": "selected"},
+        {"entityId": "selected"},
+        {"entityType": "customer", "entityId": "selected", "status": "revoked"},
+    )
+    captured = []
+
+    async def completion(**kwargs):
+        body, slot = detach_predictive_slot(kwargs, "relational")
+        captured.append((body, slot))
+        reply = CHECK if "fixture-queue" in json.dumps(slot) else HOLD
+        return await _mock_stream_client(content=reply).chat.completions.create(**kwargs)
+
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=completion)
+    model_router = MagicMock()
+    model_router._openai = client
+    settings = MagicMock(unified_turn_shadow_enabled=True, unified_turn_shadow_max_tools=24,
+                         unified_turn_embedding_tool_retrieval=False, unified_turn_task_max_tools=16,
+                         unified_turn_task_model_tier="", openai_api_key="offline-fixture")
+    request = "Which queue should we review for this customer?"
+    replies = []
+    with patch("app.services.intelligence_router.get_knowledge_graph_service") as graph, patch(
+        "app.services.unified_turn_reasoning_service.get_tool_registry"
+    ) as registry, patch(
+        "app.services.unified_turn_reasoning_service.get_model_router", return_value=model_router
+    ), patch("app.services.unified_turn_reasoning_service.narrow_tools_for_turn", return_value=_mock_narrowed([])):
+        graph.return_value.explain_entity = AsyncMock(return_value={
+            "status": "ok", "entityType": "customer", "entityId": "wrong-fresh-anchor",
+            "relatedEntities": [{"id": "fixture-queue"}],
+        })
+        registry.return_value.get_tools_for_agent.return_value = []
+        for anchor in controls:
+            evidence = await service._run_enrichments("org-a", request, {
+                "requires_graph": True, "entity_type": "customer", "entity_id": "selected",
+            }, {"overview_policy": {"adaptive": "off"}, "graph_context": {
+                "status": "ok", "identifiedEntity": anchor,
+                "explanation": {"relatedEntities": [{"id": "fixture-queue"}]},
+            }})
+            result = await run_unified_turn_shadow(
+                org_id="org-a", user_id="actor", conversation_id="conversation", message=request, task_state={},
+                conversation_history=[], connected_integrations=[], settings=settings, spoken_mode=spoken,
+                classification={"intelligence_context": evidence},
+            )
+            assert not result.requires_write_approval and result.tool_name is None
+            replies.append(result.user_message)
+
+    assert replies == [CHECK] + [HOLD] * (len(controls) - 1)
+    assert all(body == captured[0][0] for body, _ in captured)
+    assert [slot["status"] for _, slot in captured[1:]] == ["unavailable"] * (len(controls) - 1)
+    assert graph.return_value.explain_entity.await_count == len(controls) - 1
+    for call in graph.return_value.explain_entity.await_args_list:
+        assert call.args == ("org-a", "customer", "selected")
