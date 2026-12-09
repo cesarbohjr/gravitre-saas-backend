@@ -178,6 +178,32 @@ export function voiceAnswerRunIds(kind: VoiceAnswerKind, body: Record<string, un
   return [...ids]
 }
 
+/**
+ * The Goal and receipt ids a Voice/assistant answer states, read from the same places as its run id.
+ * Names follow Core's Goal response (`objectiveId`/`goalId`, `receiptId`), in camel or snake case.
+ * Front adds no field: an answer that states neither is reported as missing them.
+ */
+export function voiceAnswerBindings(kind: VoiceAnswerKind, body: Record<string, unknown>): { goalIds: string[]; receiptIds: string[] } {
+  const goals = new Set<string>()
+  const receipts = new Set<string>()
+  const read = (o: Record<string, unknown> | null | undefined) => {
+    if (!o) return
+    for (const k of ["objectiveId", "objective_id", "goalId", "goal_id"]) { const t = text(o[k]); if (t) goals.add(t) }
+    for (const k of ["receiptId", "receipt_id"]) { const t = text(o[k]); if (t) receipts.add(t) }
+  }
+  if (kind === "execute_response") {
+    const result = rec(body.execution_result)
+    read(rec(result?.structured))
+    for (const a of Array.isArray(result?.artifacts) ? result.artifacts : []) read(rec(rec(a)?.metadata))
+    read(rec(rec(body.task_state)?.lifecycle_envelope))
+  } else if (kind === "task_state") {
+    read(rec(body.lifecycle_envelope))
+  } else {
+    read(body)
+  }
+  return { goalIds: [...goals], receiptIds: [...receipts] }
+}
+
 /** Workspace ids a response body states about itself; they must agree with the capture context. */
 function bodyOrgIds(body: Record<string, unknown>): string[] {
   return [text(body.orgId), text(body.org_id)].filter((v): v is string => Boolean(v))
@@ -215,6 +241,16 @@ export function stageEvidenceProblems(stage: M1Stage): string[] {
   for (const org of bodyOrgIds(voiceBody)) {
     if (ev.voice?.context && org !== ev.voice.context.orgId) out.push(`Voice/assistant response says workspace ${org}, but was captured in ${ev.voice.context.orgId}`)
   }
+  const bound = voiceAnswerBindings(ev.voice?.answerKind, voiceBody)
+  if (bound.goalIds.length === 0) out.push("Voice/assistant response names no Goal (objectiveId)")
+  for (const g of bound.goalIds) if (g !== stage.originatingGoalId) out.push(`Voice/assistant response is for Goal ${g}, not ${stage.originatingGoalId}`)
+  const runReceipts = new Set(
+    buildLedger(goalBody.linkedRecords as never).filter((r) => r.runId === stage.runId).flatMap((r) => r.effects.map((e) => e.receiptId)),
+  )
+  for (const r of bound.receiptIds) {
+    if (!runReceipts.has(r)) out.push(`Voice/assistant response names receipt ${r}, which the Goal response doesn't record for run ${stage.runId}`)
+  }
+  if (ev.phase !== "before_measurement" && bound.receiptIds.length === 0) out.push("Voice/assistant response names no receipt (receiptId)")
   const rendered =
     ev.voice?.answerKind === "task_state" ? stage.taskState
       : ev.voice?.answerKind === "execute_response" ? stage.executeResponse

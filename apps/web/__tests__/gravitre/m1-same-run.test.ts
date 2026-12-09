@@ -37,7 +37,14 @@ const ctx = (captureId: string, over: Partial<CaptureContext> = {}): CaptureCont
   path: `/api/goals/objectives/${GOAL}/progress`, capturedAt: `2026-12-08T22:${captureId.length}0:00Z`, ...over,
 })
 const cap = <T,>(captureId: string, body: T, over: Partial<CaptureContext> = {}, status = 200): ScopedCapture<T> => ({ context: ctx(captureId, over), status, body })
-const taskState = (stageName: string) => ({ lifecycle_envelope: { run_id: RUN, customer_stage: stageName } })
+const RECEIPT = buildLedger(goalHttp.http.after.body.linkedRecords)[0].effects[0].receiptId as string
+/** Front-made Voice task state: names its run and Goal, and from attestation on the receipt it reports. */
+const taskState = (stageName: string) => ({
+  lifecycle_envelope: {
+    run_id: RUN, customer_stage: stageName, objective_id: GOAL,
+    ...(stageName === "before_measurement" ? {} : { receipt_id: RECEIPT }),
+  },
+})
 
 const goalKey: Record<M1Phase, "before" | "after" | "replay"> = { before_measurement: "before", after_attestation: "after", after_replay: "replay" }
 
@@ -136,6 +143,46 @@ describe("conflicting identifiers and wrong-scope refusals", () => {
   it("a wrong-workspace request must be refused; a 200 there, or no refusal captured, fails", () => {
     expect(m1FixtureViolations(joined(all(), [{ ...refusal, capture: { ...refusal.capture, status: 200 } }])).join("\n")).toMatch(/wrong_workspace: expected a refusal, Core answered 200/)
     expect(m1FixtureViolations(joined(all(), [])).join("\n")).toMatch(/no wrong-workspace refusal captured/)
+  })
+})
+
+describe("false pass 3: a Voice result is bound to the Goal and the receipt, not just the run", () => {
+  const readout = (over: Record<string, unknown>) => ({ runId: RUN, objectiveId: GOAL, receiptId: RECEIPT, ...over })
+  const at = (phase: M1Phase, body: Record<string, unknown>, kind: VoiceAnswerKind = "outcome_readout") =>
+    M1_ORDER.map((p) => (p === phase ? stage(p, { id: `v-${phase}-bound`, kind, body }) : stage(p)))
+  const M1_ORDER: M1Phase[] = ["before_measurement", "after_attestation", "after_replay"]
+  it("positive control: a readout naming this run, Goal and receipt verifies", () => {
+    const f = joined(at("after_attestation", readout({})))
+    expect(m1EvidenceReport(f).stages.every((x) => x.verified)).toBe(true)
+    expect(m1FixtureViolations(f)).toEqual([])
+  })
+  it("the right run reported against another Goal is refused", () => {
+    expect(m1FixtureViolations(joined(at("after_attestation", readout({ objectiveId: "goal-other" })))).join("\n"))
+      .toMatch(new RegExp(`after_attestation: Voice/assistant response is for Goal goal-other, not ${GOAL}`))
+  })
+  it("the right run and Goal with a receipt the Goal response doesn't record for this run is refused", () => {
+    expect(m1FixtureViolations(joined(at("after_replay", readout({ receiptId: "receipt-other" })))).join("\n"))
+      .toMatch(new RegExp(`after_replay: Voice/assistant response names receipt receipt-other, which the Goal response doesn't record for run ${RUN}`))
+  })
+  it("a result that names no Goal or no receipt after attestation is unverified, with the missing field named", () => {
+    const { objectiveId: _g, ...noGoal } = readout({})
+    expect(m1FixtureViolations(joined(at("after_attestation", noGoal))).join("\n")).toMatch(/after_attestation: Voice\/assistant response names no Goal \(objectiveId\)/)
+    const { receiptId: _r, ...noReceipt } = readout({})
+    expect(m1FixtureViolations(joined(at("after_replay", noReceipt))).join("\n")).toMatch(/after_replay: Voice\/assistant response names no receipt \(receiptId\)/)
+  })
+  it("a receipt claimed before measurement is refused", () => {
+    expect(m1FixtureViolations(joined(at("before_measurement", readout({})))).join("\n"))
+      .toMatch(/before_measurement: Voice\/assistant response names receipt .*, which the Goal response doesn't record/)
+  })
+  it("every accepted path is bound: task state and execute response with another Goal are refused", () => {
+    const ts = { lifecycle_envelope: { run_id: RUN, objective_id: "goal-other", receipt_id: RECEIPT } }
+    expect(m1FixtureViolations(joined(at("after_attestation", ts, "task_state"))).join("\n")).toMatch(/is for Goal goal-other/)
+    const ex = { execution_result: { structured: { runId: RUN, objectiveId: GOAL, receiptId: "receipt-other" } } }
+    expect(m1FixtureViolations(joined(at("after_attestation", ex, "execute_response"))).join("\n")).toMatch(/names receipt receipt-other/)
+  })
+  it("conflicting Goals inside one answer are refused", () => {
+    const ex = { execution_result: { structured: { runId: RUN, objectiveId: GOAL, receiptId: RECEIPT } }, task_state: { lifecycle_envelope: { run_id: RUN, objective_id: "goal-other" } } }
+    expect(m1FixtureViolations(joined(at("after_attestation", ex, "execute_response"))).join("\n")).toMatch(/is for Goal goal-other/)
   })
 })
 
