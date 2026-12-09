@@ -1,0 +1,42 @@
+From 1432900c19fb314f96f75859db007981bc853b4e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 00:02:46 +0000
+Subject: [PATCH 6/6] Desktop QA build: its own binary name, so it installs
+ beside production
+
+The unsigned Linux build of the QA profile installed
+/usr/bin/gravitre-desktop, the same path as the production package, so
+dpkg would refuse to install both or one would replace the other. The QA
+config now sets mainBinaryName gravitre-desktop-qa. The two .deb packages
+now share no files: package gravitre vs gravitre-qa, desktop entry
+"Gravitre" vs "Gravitre QA", scheme handler gravitre vs gravitre-qa.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/desktop/src-tauri/tauri.qa.conf.json | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/apps/desktop/src-tauri/tauri.qa.conf.json b/apps/desktop/src-tauri/tauri.qa.conf.json
+index 077a2e359..c2836e724 100644
+--- a/apps/desktop/src-tauri/tauri.qa.conf.json
++++ b/apps/desktop/src-tauri/tauri.qa.conf.json
+@@ -1,6 +1,7 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+   "productName": "Gravitre QA",
++  "mainBinaryName": "gravitre-desktop-qa",
+   "identifier": "app.gravitre.desktop.qa",
+   "app": {
+     "windows": [
+@@ -23,7 +24,9 @@
+   "plugins": {
+     "deep-link": {
+       "desktop": {
+-        "schemes": ["gravitre-qa"]
++        "schemes": [
++          "gravitre-qa"
++        ]
+       }
+     }
+   }

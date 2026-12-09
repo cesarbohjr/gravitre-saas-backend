@@ -1,0 +1,566 @@
+From 31ecfd59646848c11d8ec4e3c36af72a71060edb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 23:41:44 +0000
+Subject: [PATCH 5/6] Desktop: a QA build is a separate app, and macOS keeps
+ the microphone
+
+QA profile:
+- tauri.qa.conf.json gives the QA app its own identity
+  (app.gravitre.desktop.qa), name and callback scheme (gravitre-qa://).
+- The keychain service now comes from the app identity, so QA and
+  production never share a session. Unknown identities get no store.
+  Production keeps its existing service name.
+- A QA build needs safe, non-production QA origins at build time. Without
+  them it refuses to sign in rather than falling back to gravitre.app.
+- Each build refuses the other's sign-in links. A QA build keeps its own
+  origins whatever a link says.
+- Sign-in and the release feed use the build's own origin.
+- /desktop/connect takes its callback scheme from a per-deployment
+  setting, allowlisted to gravitre or gravitre-qa, never from the link.
+
+macOS: hardened runtime (needed for notarization) blocks the microphone
+without com.apple.security.device.audio-input. Entitlements.plist adds it
+and tauri.conf.json references it. No signing, notarization or updater
+key is configured or used.
+
+The build profile reads import.meta.env defensively: under plain Node
+(tests/*.test.mjs) it is absent and the build reads as production.
+Desktop: vitest 81/81, node tests 5/5, tsc -b and vite build pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/desktop/src-tauri/Entitlements.plist     |  9 ++++
+ apps/desktop/src-tauri/src/lib.rs             | 28 +++++-----
+ apps/desktop/src-tauri/src/secrets.rs         | 40 ++++++++++++++
+ apps/desktop/src-tauri/tauri.conf.json        |  4 +-
+ apps/desktop/src-tauri/tauri.qa.conf.json     | 30 +++++++++++
+ apps/desktop/src/App.tsx                      |  3 +-
+ apps/desktop/src/__tests__/qa-profile.test.ts | 46 ++++++++++++++++
+ apps/desktop/src/lib/api.ts                   | 13 +++--
+ apps/desktop/src/lib/profile.ts               | 53 +++++++++++++++++++
+ apps/desktop/src/lib/session.ts               | 15 ++++--
+ apps/desktop/src/views/SignIn.tsx             | 26 +++++++--
+ .../__tests__/lib/desktop-callback.test.ts    | 14 +++++
+ apps/web/app/desktop/connect/page.tsx         |  5 +-
+ apps/web/lib/desktop-callback.ts              |  8 +++
+ 14 files changed, 261 insertions(+), 33 deletions(-)
+ create mode 100644 apps/desktop/src-tauri/Entitlements.plist
+ create mode 100644 apps/desktop/src-tauri/src/secrets.rs
+ create mode 100644 apps/desktop/src-tauri/tauri.qa.conf.json
+ create mode 100644 apps/desktop/src/__tests__/qa-profile.test.ts
+ create mode 100644 apps/desktop/src/lib/profile.ts
+ create mode 100644 apps/web/__tests__/lib/desktop-callback.test.ts
+ create mode 100644 apps/web/lib/desktop-callback.ts
+
+diff --git a/apps/desktop/src-tauri/Entitlements.plist b/apps/desktop/src-tauri/Entitlements.plist
+new file mode 100644
+index 000000000..7474bb89a
+--- /dev/null
++++ b/apps/desktop/src-tauri/Entitlements.plist
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++  <!-- Hardened runtime (required for notarization) blocks the microphone without this. -->
++  <key>com.apple.security.device.audio-input</key>
++  <true/>
++</dict>
++</plist>
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index d77848945..fa1ce5028 100644
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -1,4 +1,5 @@
+ mod links;
++mod secrets;
+ 
+ use std::sync::Mutex;
+ 
+@@ -55,21 +56,18 @@ fn open_web_deep_link(app: AppHandle, path: String) -> Result<(), String> {
+ }
+ 
+ /// The OS credential store holds the session tokens (macOS Keychain, Windows Credential
+-/// Manager, Secret Service on Linux). Only these names can be read or written from the page.
+-const SECRET_SERVICE: &str = "app.gravitre.desktop";
+-const SECRET_NAMES: [&str; 1] = ["session"];
+-
+-fn secret_entry(name: &str) -> Result<keyring::Entry, String> {
+-    if !SECRET_NAMES.contains(&name) {
+-        return Err(format!("unknown secret {name}"));
+-    }
+-    keyring::Entry::new(SECRET_SERVICE, name).map_err(|e| e.to_string())
++/// Manager, Secret Service on Linux), under this app's own identity (see secrets.rs). Only known
++/// names can be read or written from the page.
++fn secret_entry(app: &AppHandle, name: &str) -> Result<keyring::Entry, String> {
++    let identifier = app.config().identifier.clone();
++    let (service, account) = secrets::secret_key(&identifier, name)?;
++    keyring::Entry::new(service, account).map_err(|e| e.to_string())
+ }
+ 
+ /// `None` when nothing is stored. An error means the credential store itself is unavailable.
+ #[tauri::command]
+-fn secret_get(name: String) -> Result<Option<String>, String> {
+-    match secret_entry(&name)?.get_password() {
++fn secret_get(app: AppHandle, name: String) -> Result<Option<String>, String> {
++    match secret_entry(&app, &name)?.get_password() {
+         Ok(value) => Ok(Some(value)),
+         Err(keyring::Error::NoEntry) => Ok(None),
+         Err(e) => Err(e.to_string()),
+@@ -77,13 +75,13 @@ fn secret_get(name: String) -> Result<Option<String>, String> {
+ }
+ 
+ #[tauri::command]
+-fn secret_set(name: String, value: String) -> Result<(), String> {
+-    secret_entry(&name)?.set_password(&value).map_err(|e| e.to_string())
++fn secret_set(app: AppHandle, name: String, value: String) -> Result<(), String> {
++    secret_entry(&app, &name)?.set_password(&value).map_err(|e| e.to_string())
+ }
+ 
+ #[tauri::command]
+-fn secret_delete(name: String) -> Result<(), String> {
+-    match secret_entry(&name)?.delete_credential() {
++fn secret_delete(app: AppHandle, name: String) -> Result<(), String> {
++    match secret_entry(&app, &name)?.delete_credential() {
+         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+         Err(e) => Err(e.to_string()),
+     }
+diff --git a/apps/desktop/src-tauri/src/secrets.rs b/apps/desktop/src-tauri/src/secrets.rs
+new file mode 100644
+index 000000000..fb7a1eabd
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/secrets.rs
+@@ -0,0 +1,40 @@
++//! Which credential-store service a build keeps its session under. Each app identity has its own:
++//! the production app (app.gravitre.desktop) and the QA app (app.gravitre.desktop.qa) never read
++//! or write each other's session. An unknown identity gets none, so it can't fall back to production.
++
++const KNOWN_IDENTIFIERS: [&str; 2] = ["app.gravitre.desktop", "app.gravitre.desktop.qa"];
++const SECRET_NAMES: [&str; 1] = ["session"];
++
++/// The service and account for a secret, or an error for an unknown identity or name.
++pub fn secret_key<'a>(identifier: &'a str, name: &'a str) -> Result<(&'a str, &'a str), String> {
++    if !KNOWN_IDENTIFIERS.contains(&identifier) {
++        return Err(format!("no credential store for app identity {identifier}"));
++    }
++    if !SECRET_NAMES.contains(&name) {
++        return Err(format!("unknown secret {name}"));
++    }
++    Ok((identifier, name))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn production_keeps_its_existing_service() {
++        assert_eq!(secret_key("app.gravitre.desktop", "session"), Ok(("app.gravitre.desktop", "session")));
++    }
++
++    #[test]
++    fn qa_has_its_own_service() {
++        let (service, _) = secret_key("app.gravitre.desktop.qa", "session").unwrap();
++        assert_ne!(service, "app.gravitre.desktop");
++    }
++
++    #[test]
++    fn unknown_identities_and_names_are_refused() {
++        assert!(secret_key("app.gravitre.desktop.dev", "session").is_err());
++        assert!(secret_key("", "session").is_err());
++        assert!(secret_key("app.gravitre.desktop", "refresh").is_err());
++    }
++}
+diff --git a/apps/desktop/src-tauri/tauri.conf.json b/apps/desktop/src-tauri/tauri.conf.json
+index 16f0d1040..74e8f698f 100644
+--- a/apps/desktop/src-tauri/tauri.conf.json
++++ b/apps/desktop/src-tauri/tauri.conf.json
+@@ -46,7 +46,9 @@
+     "shortDescription": "Gravitre for desktop",
+     "longDescription": "Ask, talk to your agents, follow assignments and approve what they ask to do, from your desktop.",
+     "macOS": {
+-      "minimumSystemVersion": "11.0"
++      "minimumSystemVersion": "11.0",
++      "entitlements": "Entitlements.plist",
++      "hardenedRuntime": true
+     },
+     "windows": {
+       "digestAlgorithm": "sha256",
+diff --git a/apps/desktop/src-tauri/tauri.qa.conf.json b/apps/desktop/src-tauri/tauri.qa.conf.json
+new file mode 100644
+index 000000000..077a2e359
+--- /dev/null
++++ b/apps/desktop/src-tauri/tauri.qa.conf.json
+@@ -0,0 +1,30 @@
++{
++  "$schema": "https://schema.tauri.app/config/2",
++  "productName": "Gravitre QA",
++  "identifier": "app.gravitre.desktop.qa",
++  "app": {
++    "windows": [
++      {
++        "title": "Gravitre QA",
++        "width": 1200,
++        "height": 800,
++        "minWidth": 960,
++        "minHeight": 640,
++        "resizable": true,
++        "center": true,
++        "label": "main"
++      }
++    ]
++  },
++  "bundle": {
++    "shortDescription": "Gravitre for desktop (QA)",
++    "createUpdaterArtifacts": false
++  },
++  "plugins": {
++    "deep-link": {
++      "desktop": {
++        "schemes": ["gravitre-qa"]
++      }
++    }
++  }
++}
+diff --git a/apps/desktop/src/App.tsx b/apps/desktop/src/App.tsx
+index 67c5297f5..6dff8e8e8 100644
+--- a/apps/desktop/src/App.tsx
++++ b/apps/desktop/src/App.tsx
+@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
+ import { StoreProvider, useStore, type Toast, type View } from "./store"
+ import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
+ import { desktopRelease, type DesktopRelease } from "./lib/api"
++import { BUILD_PROFILE } from "./lib/profile"
+ import { updatePlan } from "./lib/update"
+ import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
+ import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
+@@ -330,7 +331,7 @@ export default function App() {
+   useEffect(() => {
+     const handle = (urls: string[]) => {
+       for (const url of urls) {
+-        const link = parseAuthDeepLink(url)
++        const link = "error" in BUILD_PROFILE ? null : parseAuthDeepLink(url, BUILD_PROFILE)
+         if (!link) continue
+         const expected = loadPendingSignIn()
+         if (!expected || expected.expired || link.code !== expected.code) {
+diff --git a/apps/desktop/src/__tests__/qa-profile.test.ts b/apps/desktop/src/__tests__/qa-profile.test.ts
+new file mode 100644
+index 000000000..82940a4fc
+--- /dev/null
++++ b/apps/desktop/src/__tests__/qa-profile.test.ts
+@@ -0,0 +1,46 @@
++import { describe, expect, it } from "vitest"
++
++import { PRODUCTION_PROFILE, desktopProfile } from "../lib/profile"
++import { parseAuthDeepLink } from "../lib/session"
++
++/**
++ * A QA build is a separate app: its own identity, callback scheme, storage and origins. It never
++ * falls back to production, and each build refuses the other's sign-in links.
++ */
++const QA_ENV = { VITE_GRAVITRE_PROFILE: "qa", VITE_GRAVITRE_QA_APP_BASE: "https://qa.gravitre.app", VITE_GRAVITRE_QA_API_BASE: "https://gravitre-saas-backend-qa.up.railway.app" }
++const qa = () => {
++  const p = desktopProfile(QA_ENV)
++  if ("error" in p) throw new Error(p.error)
++  return p
++}
++const link = (scheme: string) => `${scheme}://auth?access_token=t&org_id=o&code=ABC&api_base=https://gravitre-saas-backend-production.up.railway.app&app_base=https://gravitre.app`
++
++describe("desktop build profiles", () => {
++  it("production is the default, with its own scheme and origins", () => {
++    expect(desktopProfile({})).toEqual(PRODUCTION_PROFILE)
++    expect(PRODUCTION_PROFILE).toMatchObject({ name: "production", scheme: "gravitre", appBase: "https://gravitre.app", releaseFeed: "https://gravitre.app/desktop/latest.json" })
++  })
++  it("QA has its own scheme, origins and release feed", () => {
++    expect(qa()).toEqual({ name: "qa", scheme: "gravitre-qa", appBase: "https://qa.gravitre.app", apiBase: "https://gravitre-saas-backend-qa.up.railway.app", releaseFeed: "https://qa.gravitre.app/desktop/latest.json" })
++  })
++  it("QA never falls back to production: missing, unsafe or production origins refuse to start", () => {
++    expect(desktopProfile({ VITE_GRAVITRE_PROFILE: "qa" })).toHaveProperty("error")
++    expect(desktopProfile({ ...QA_ENV, VITE_GRAVITRE_QA_APP_BASE: "http://qa.gravitre.app" })).toHaveProperty("error")
++    expect(desktopProfile({ ...QA_ENV, VITE_GRAVITRE_QA_APP_BASE: "https://gravitre.app" })).toHaveProperty("error")
++    expect(desktopProfile({ ...QA_ENV, VITE_GRAVITRE_QA_API_BASE: "https://gravitre-saas-backend-production.up.railway.app" })).toHaveProperty("error")
++    expect(desktopProfile({ VITE_GRAVITRE_PROFILE: "staging" })).toHaveProperty("error")
++  })
++})
++
++describe("cross-rejection of sign-in links", () => {
++  it("production accepts gravitre:// and refuses gravitre-qa://", () => {
++    expect(parseAuthDeepLink(link("gravitre"))?.session.orgId).toBe("o")
++    expect(parseAuthDeepLink(link("gravitre-qa"))).toBeNull()
++    expect(parseAuthDeepLink(link("gravitre-qa"), PRODUCTION_PROFILE)).toBeNull()
++  })
++  it("QA accepts gravitre-qa:// only, and keeps its own origins whatever the link says", () => {
++    expect(parseAuthDeepLink(link("gravitre"), qa())).toBeNull()
++    const signedIn = parseAuthDeepLink(link("gravitre-qa"), qa())
++    expect(signedIn?.session).toMatchObject({ apiBase: "https://gravitre-saas-backend-qa.up.railway.app", appBase: "https://qa.gravitre.app" })
++  })
++})
+diff --git a/apps/desktop/src/lib/api.ts b/apps/desktop/src/lib/api.ts
+index f85cfed6b..daf059fff 100644
+--- a/apps/desktop/src/lib/api.ts
++++ b/apps/desktop/src/lib/api.ts
+@@ -2,6 +2,7 @@ import { normalizeApprovals, type Approval } from "@web/components/approvals/dec
+ import { safeLink, type LinkScope } from "./links"
+ import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
+ import type { DesktopSession } from "./session"
++import { BUILD_PROFILE } from "./profile"
+ 
+ export class ApiError extends Error {
+   status: number
+@@ -509,12 +510,10 @@ export type DesktopRelease = {
+   minimum: string | null
+ }
+ 
+-const RELEASE_FEED = "https://gravitre.app/desktop/latest.json"
+-
+-/** The published desktop release, from the same file the /download page reads. */
+-export async function desktopRelease(): Promise<DesktopRelease | null> {
++/** The published desktop release, from the same file the /download page reads (this build's own feed). */
++export async function desktopRelease(feed: string = releaseFeed()): Promise<DesktopRelease | null> {
+   try {
+-    const res = await fetch(RELEASE_FEED, { cache: "no-store" })
++    const res = await fetch(feed, { cache: "no-store" })
+     if (!res.ok) return null
+     const body = (await res.json()) as { version?: unknown; releaseUrl?: unknown; minimumSupported?: unknown }
+     const version = str(body.version)
+@@ -533,3 +532,7 @@ export function isNewer(latest: string, current: string): boolean {
+   }
+   return false
+ }
++
++function releaseFeed(): string {
++  return "error" in BUILD_PROFILE ? "about:blank" : BUILD_PROFILE.releaseFeed
++}
+diff --git a/apps/desktop/src/lib/profile.ts b/apps/desktop/src/lib/profile.ts
+new file mode 100644
+index 000000000..39c57d98c
+--- /dev/null
++++ b/apps/desktop/src/lib/profile.ts
+@@ -0,0 +1,53 @@
++/**
++ * Which Gravitre this desktop build talks to. Production is the default. A QA build is a separate
++ * app with its own identifier (app.gravitre.desktop.qa, so its own keychain entries and store),
++ * its own sign-in callback scheme (gravitre-qa://) and its own origins. A QA build never falls back
++ * to production: without safe, non-production QA origins it refuses to start, and each build
++ * refuses the other's sign-in links.
++ *
++ * Build a QA app with VITE_GRAVITRE_PROFILE=qa, VITE_GRAVITRE_QA_APP_BASE and
++ * VITE_GRAVITRE_QA_API_BASE, and `tauri build --config src-tauri/tauri.qa.conf.json`.
++ */
++export type DesktopProfile = {
++  name: "production" | "qa"
++  scheme: string
++  appBase: string
++  apiBase: string
++  releaseFeed: string
++}
++
++export const PRODUCTION_PROFILE: DesktopProfile = Object.freeze({
++  name: "production",
++  scheme: "gravitre",
++  appBase: "https://gravitre.app",
++  apiBase: "https://gravitre-saas-backend-production.up.railway.app",
++  releaseFeed: "https://gravitre.app/desktop/latest.json",
++}) as DesktopProfile
++
++const PRODUCTION_ORIGINS = new Set([PRODUCTION_PROFILE.appBase, PRODUCTION_PROFILE.apiBase, "https://www.gravitre.app"])
++
++function qaOrigin(raw: string | undefined): string | null {
++  try {
++    const url = new URL(String(raw ?? "").trim())
++    if (url.protocol !== "https:" || url.username || url.password) return null
++    return PRODUCTION_ORIGINS.has(url.origin) ? null : url.origin
++  } catch {
++    return null
++  }
++}
++
++export function desktopProfile(env: Record<string, string | boolean | undefined>): DesktopProfile | { error: string } {
++  const name = String(env.VITE_GRAVITRE_PROFILE ?? "").trim() || "production"
++  if (name === "production") return PRODUCTION_PROFILE
++  if (name !== "qa") return { error: `Unknown desktop profile "${name}".` }
++  const appBase = qaOrigin(env.VITE_GRAVITRE_QA_APP_BASE as string | undefined)
++  const apiBase = qaOrigin(env.VITE_GRAVITRE_QA_API_BASE as string | undefined)
++  if (!appBase || !apiBase) {
++    return { error: "This QA build has no QA Gravitre origin set, so it won't sign in anywhere." }
++  }
++  return { name: "qa", scheme: "gravitre-qa", appBase, apiBase, releaseFeed: `${appBase}/desktop/latest.json` }
++}
++
++/** This build's profile, read once from the build's environment. */
++// `import.meta.env` exists only under Vite; plain Node (tests/*.test.mjs) reads it as production.
++export const BUILD_PROFILE = desktopProfile(((import.meta as { env?: Record<string, string | undefined> }).env) ?? {})
+diff --git a/apps/desktop/src/lib/session.ts b/apps/desktop/src/lib/session.ts
+index 09d37fd5b..d6f35d6e0 100644
+--- a/apps/desktop/src/lib/session.ts
++++ b/apps/desktop/src/lib/session.ts
+@@ -1,3 +1,5 @@
++import { PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
++
+ export type DesktopSession = {
+   accessToken: string
+   /** Renews the session through /api/auth/companion-refresh. Empty for sessions from older web builds. */
+@@ -187,13 +189,15 @@ function allowedBase(value: string, fallback: string): string {
+ export type AuthDeepLink = { session: DesktopSession; code: string }
+ 
+ /**
+- * gravitre://auth?access_token&refresh_token&expires_at&org_id&code&api_base&app_base
++ * gravitre://auth (gravitre-qa://auth in a QA build)?access_token&refresh_token&expires_at&org_id&code&api_base&app_base
+  * The caller must check `code` against the sign-in it started.
+  */
+-export function parseAuthDeepLink(url: string): AuthDeepLink | null {
++export function parseAuthDeepLink(url: string, profile: DesktopProfile = PRODUCTION_PROFILE): AuthDeepLink | null {
+   try {
+     const parsed = new URL(url)
+-    if (parsed.protocol !== "gravitre:") return null
++    // Each build answers only its own callback scheme: a QA link never signs in production, and
++    // a production link never signs in QA.
++    if (parsed.protocol !== `${profile.scheme}:`) return null
+     const host = parsed.hostname || parsed.pathname.replace(/^\/*/, "").split("/")[0]
+     if (host !== "auth") return null
+     const q = parsed.searchParams
+@@ -209,8 +213,9 @@ export function parseAuthDeepLink(url: string): AuthDeepLink | null {
+         expiresAt: Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
+         orgId,
+         environment: q.get("environment") || "production",
+-        apiBase: allowedBase(q.get("api_base") || "", "https://gravitre-saas-backend-production.up.railway.app"),
+-        appBase: allowedBase(q.get("app_base") || "", "https://gravitre.app"),
++        // A QA build keeps its own origins whatever the link says.
++        apiBase: profile.name === "qa" ? profile.apiBase : allowedBase(q.get("api_base") || "", profile.apiBase),
++        appBase: profile.name === "qa" ? profile.appBase : allowedBase(q.get("app_base") || "", profile.appBase),
+       },
+     }
+   } catch {
+diff --git a/apps/desktop/src/views/SignIn.tsx b/apps/desktop/src/views/SignIn.tsx
+index 075fc25c6..8efbd8de8 100644
+--- a/apps/desktop/src/views/SignIn.tsx
++++ b/apps/desktop/src/views/SignIn.tsx
+@@ -1,10 +1,13 @@
+ import { useEffect, useState, type ReactNode } from "react"
+ import { openWeb, type DesktopRelease } from "../lib/api"
+ import { clearPendingSignIn, formatCode, loadPendingSignIn, newSignInCode, PENDING_TTL_MS, savePendingSignIn, type PendingSignIn } from "../lib/session"
++import { BUILD_PROFILE } from "../lib/profile"
+ import { useStore } from "../store"
+ import { Icon, MarkTile, WorkspaceTile, type IconName } from "../ui"
+ 
+-const APP_BASE = "https://gravitre.app"
++// This build's own web origin: a QA build signs in on its QA origin, never on gravitre.app.
++const APP_BASE = "error" in BUILD_PROFILE ? null : BUILD_PROFILE.appBase
++const APP_HOST = APP_BASE ? new URL(APP_BASE).host : "gravitre.app"
+ const linkFor = (code: string) => `${APP_BASE}/desktop/connect?code=${code}`
+ 
+ function Frame({ children }: { children: ReactNode }) {
+@@ -34,6 +37,19 @@ function Actions({ children }: { children: ReactNode }) {
+ }
+ 
+ export function SignIn({ notice }: { notice: string | null }) {
++  if ("error" in BUILD_PROFILE) {
++    return (
++      <Frame>
++        <Badge icon="alert" tone="fail" />
++        <H>This build can't sign in</H>
++        <P>{BUILD_PROFILE.error}</P>
++      </Frame>
++    )
++  }
++  return <SignInFlow notice={notice} />
++}
++
++function SignInFlow({ notice }: { notice: string | null }) {
+   const [pending, setPending] = useState<PendingSignIn | null>(() => loadPendingSignIn())
+   const [copied, setCopied] = useState(false)
+ 
+@@ -50,7 +66,7 @@ export function SignIn({ notice }: { notice: string | null }) {
+     savePendingSignIn(code)
+     setPending(loadPendingSignIn())
+     setCopied(false)
+-    void openWeb(APP_BASE, linkFor(code))
++    if (APP_BASE) void openWeb(APP_BASE, linkFor(code))
+   }
+ 
+   const cancel = () => {
+@@ -92,7 +108,7 @@ export function SignIn({ notice }: { notice: string | null }) {
+       <Frame>
+         <MarkTile size={40} />
+         <H>Finish signing in in your browser</H>
+-        <P>We opened gravitre.app. Check that it shows this code, then confirm there.</P>
++        <P>We opened {APP_HOST}. Check that it shows this code, then confirm there.</P>
+         <span className="mono" style={{ fontSize: 26, fontWeight: 600, letterSpacing: ".12em", padding: "8px 14px", borderRadius: 10, border: "1px solid var(--bd)", background: "var(--s1)" }}>
+           {formatCode(pending.code)}
+         </span>
+@@ -103,7 +119,7 @@ export function SignIn({ notice }: { notice: string | null }) {
+           </p>
+         ) : null}
+         <Actions>
+-          <button className="btn btn-p btn-lg" onClick={() => void openWeb(APP_BASE, linkFor(pending.code))}>
++          <button className="btn btn-p btn-lg" onClick={() => APP_BASE && void openWeb(APP_BASE, linkFor(pending.code))}>
+             Open browser again
+           </button>
+           <button className="btn btn-q" onClick={cancel}>
+@@ -118,7 +134,7 @@ export function SignIn({ notice }: { notice: string | null }) {
+     <Frame>
+       <MarkTile size={40} />
+       <H>Sign in to Gravitre</H>
+-      <P>Sign-in happens on gravitre.app, so your company's single sign-on works as usual.</P>
++      <P>Sign-in happens on {APP_HOST}, so your company's single sign-on works as usual.</P>
+       {notice ? (
+         <p role="status" style={{ margin: 0, fontSize: 13, color: "var(--t2)" }}>
+           {notice}
+diff --git a/apps/web/__tests__/lib/desktop-callback.test.ts b/apps/web/__tests__/lib/desktop-callback.test.ts
+new file mode 100644
+index 000000000..430ff9ee7
+--- /dev/null
++++ b/apps/web/__tests__/lib/desktop-callback.test.ts
+@@ -0,0 +1,14 @@
++import { describe, expect, it } from "vitest"
++import { desktopCallbackScheme } from "@/lib/desktop-callback"
++
++describe("desktop sign-in callback scheme", () => {
++  it("is the production app's unless the deployment is set to QA", () => {
++    expect(desktopCallbackScheme(undefined)).toBe("gravitre")
++    expect(desktopCallbackScheme("")).toBe("gravitre")
++    expect(desktopCallbackScheme("gravitre-qa")).toBe("gravitre-qa")
++  })
++  it("never takes another scheme from configuration", () => {
++    expect(desktopCallbackScheme("javascript")).toBe("gravitre")
++    expect(desktopCallbackScheme("evil-app")).toBe("gravitre")
++  })
++})
+diff --git a/apps/web/app/desktop/connect/page.tsx b/apps/web/app/desktop/connect/page.tsx
+index b781c0527..013f316b9 100644
+--- a/apps/web/app/desktop/connect/page.tsx
++++ b/apps/web/app/desktop/connect/page.tsx
+@@ -7,6 +7,7 @@ import { getSelectedOrgFromStorage } from "@/lib/org-context"
+ import { PRODUCTION_BACKEND_URL, publicAppUrl } from "@/lib/public-urls"
+ import { Button } from "@/components/ui/button"
+ import { createCompanionSession } from "@/lib/companion-session"
++import { desktopCallbackScheme } from "@/lib/desktop-callback"
+ 
+ // The desktop app shows the same code while it waits, and only accepts a
+ // deep link that carries it back.
+@@ -60,7 +61,9 @@ function DesktopConnectInner() {
+         app_base: publicAppUrl(),
+       })
+       setStatus("Opening the desktop app…")
+-      window.location.href = `gravitre://auth?${link.toString()}`
++      // An absolute custom-scheme URL for the desktop app, not a page of this site.
++      const callback = new URL(`${desktopCallbackScheme(process.env.NEXT_PUBLIC_DESKTOP_CALLBACK_SCHEME)}://auth?${link.toString()}`)
++      window.location.assign(callback.href)
+       setTimeout(() => {
+         setBusy(false)
+         setStatus(
+diff --git a/apps/web/lib/desktop-callback.ts b/apps/web/lib/desktop-callback.ts
+new file mode 100644
+index 000000000..90511ea02
+--- /dev/null
++++ b/apps/web/lib/desktop-callback.ts
+@@ -0,0 +1,8 @@
++/**
++ * The scheme /desktop/connect hands the desktop sign-in back on. It is set per deployment, never
++ * per link, so a crafted URL can't send a session to another app: a QA deployment sets
++ * NEXT_PUBLIC_DESKTOP_CALLBACK_SCHEME=gravitre-qa, and anything else is the production app's.
++ */
++export function desktopCallbackScheme(configured: string | undefined): "gravitre" | "gravitre-qa" {
++  return configured?.trim() === "gravitre-qa" ? "gravitre-qa" : "gravitre"
++}

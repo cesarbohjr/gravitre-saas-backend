@@ -1,0 +1,1833 @@
+diff --git a/apps/desktop/src-tauri/Entitlements.plist b/apps/desktop/src-tauri/Entitlements.plist
+new file mode 100644
+index 000000000..7474bb89a
+--- /dev/null
++++ b/apps/desktop/src-tauri/Entitlements.plist
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++  <!-- Hardened runtime (required for notarization) blocks the microphone without this. -->
++  <key>com.apple.security.device.audio-input</key>
++  <true/>
++</dict>
++</plist>
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index d77848945..fa1ce5028 100644
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -1,4 +1,5 @@
+ mod links;
++mod secrets;
+ 
+ use std::sync::Mutex;
+ 
+@@ -55,21 +56,18 @@ fn open_web_deep_link(app: AppHandle, path: String) -> Result<(), String> {
+ }
+ 
+ /// The OS credential store holds the session tokens (macOS Keychain, Windows Credential
+-/// Manager, Secret Service on Linux). Only these names can be read or written from the page.
+-const SECRET_SERVICE: &str = "app.gravitre.desktop";
+-const SECRET_NAMES: [&str; 1] = ["session"];
+-
+-fn secret_entry(name: &str) -> Result<keyring::Entry, String> {
+-    if !SECRET_NAMES.contains(&name) {
+-        return Err(format!("unknown secret {name}"));
+-    }
+-    keyring::Entry::new(SECRET_SERVICE, name).map_err(|e| e.to_string())
++/// Manager, Secret Service on Linux), under this app's own identity (see secrets.rs). Only known
++/// names can be read or written from the page.
++fn secret_entry(app: &AppHandle, name: &str) -> Result<keyring::Entry, String> {
++    let identifier = app.config().identifier.clone();
++    let (service, account) = secrets::secret_key(&identifier, name)?;
++    keyring::Entry::new(service, account).map_err(|e| e.to_string())
+ }
+ 
+ /// `None` when nothing is stored. An error means the credential store itself is unavailable.
+ #[tauri::command]
+-fn secret_get(name: String) -> Result<Option<String>, String> {
+-    match secret_entry(&name)?.get_password() {
++fn secret_get(app: AppHandle, name: String) -> Result<Option<String>, String> {
++    match secret_entry(&app, &name)?.get_password() {
+         Ok(value) => Ok(Some(value)),
+         Err(keyring::Error::NoEntry) => Ok(None),
+         Err(e) => Err(e.to_string()),
+@@ -77,13 +75,13 @@ fn secret_get(name: String) -> Result<Option<String>, String> {
+ }
+ 
+ #[tauri::command]
+-fn secret_set(name: String, value: String) -> Result<(), String> {
+-    secret_entry(&name)?.set_password(&value).map_err(|e| e.to_string())
++fn secret_set(app: AppHandle, name: String, value: String) -> Result<(), String> {
++    secret_entry(&app, &name)?.set_password(&value).map_err(|e| e.to_string())
+ }
+ 
+ #[tauri::command]
+-fn secret_delete(name: String) -> Result<(), String> {
+-    match secret_entry(&name)?.delete_credential() {
++fn secret_delete(app: AppHandle, name: String) -> Result<(), String> {
++    match secret_entry(&app, &name)?.delete_credential() {
+         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+         Err(e) => Err(e.to_string()),
+     }
+diff --git a/apps/desktop/src-tauri/src/secrets.rs b/apps/desktop/src-tauri/src/secrets.rs
+new file mode 100644
+index 000000000..fb7a1eabd
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/secrets.rs
+@@ -0,0 +1,40 @@
++//! Which credential-store service a build keeps its session under. Each app identity has its own:
++//! the production app (app.gravitre.desktop) and the QA app (app.gravitre.desktop.qa) never read
++//! or write each other's session. An unknown identity gets none, so it can't fall back to production.
++
++const KNOWN_IDENTIFIERS: [&str; 2] = ["app.gravitre.desktop", "app.gravitre.desktop.qa"];
++const SECRET_NAMES: [&str; 1] = ["session"];
++
++/// The service and account for a secret, or an error for an unknown identity or name.
++pub fn secret_key<'a>(identifier: &'a str, name: &'a str) -> Result<(&'a str, &'a str), String> {
++    if !KNOWN_IDENTIFIERS.contains(&identifier) {
++        return Err(format!("no credential store for app identity {identifier}"));
++    }
++    if !SECRET_NAMES.contains(&name) {
++        return Err(format!("unknown secret {name}"));
++    }
++    Ok((identifier, name))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn production_keeps_its_existing_service() {
++        assert_eq!(secret_key("app.gravitre.desktop", "session"), Ok(("app.gravitre.desktop", "session")));
++    }
++
++    #[test]
++    fn qa_has_its_own_service() {
++        let (service, _) = secret_key("app.gravitre.desktop.qa", "session").unwrap();
++        assert_ne!(service, "app.gravitre.desktop");
++    }
++
++    #[test]
++    fn unknown_identities_and_names_are_refused() {
++        assert!(secret_key("app.gravitre.desktop.dev", "session").is_err());
++        assert!(secret_key("", "session").is_err());
++        assert!(secret_key("app.gravitre.desktop", "refresh").is_err());
++    }
++}
+diff --git a/apps/desktop/src-tauri/tauri.conf.json b/apps/desktop/src-tauri/tauri.conf.json
+index 16f0d1040..74e8f698f 100644
+--- a/apps/desktop/src-tauri/tauri.conf.json
++++ b/apps/desktop/src-tauri/tauri.conf.json
+@@ -46,7 +46,9 @@
+     "shortDescription": "Gravitre for desktop",
+     "longDescription": "Ask, talk to your agents, follow assignments and approve what they ask to do, from your desktop.",
+     "macOS": {
+-      "minimumSystemVersion": "11.0"
++      "minimumSystemVersion": "11.0",
++      "entitlements": "Entitlements.plist",
++      "hardenedRuntime": true
+     },
+     "windows": {
+       "digestAlgorithm": "sha256",
+diff --git a/apps/desktop/src-tauri/tauri.qa.conf.json b/apps/desktop/src-tauri/tauri.qa.conf.json
+new file mode 100644
+index 000000000..c2836e724
+--- /dev/null
++++ b/apps/desktop/src-tauri/tauri.qa.conf.json
+@@ -0,0 +1,33 @@
++{
++  "$schema": "https://schema.tauri.app/config/2",
++  "productName": "Gravitre QA",
++  "mainBinaryName": "gravitre-desktop-qa",
++  "identifier": "app.gravitre.desktop.qa",
++  "app": {
++    "windows": [
++      {
++        "title": "Gravitre QA",
++        "width": 1200,
++        "height": 800,
++        "minWidth": 960,
++        "minHeight": 640,
++        "resizable": true,
++        "center": true,
++        "label": "main"
++      }
++    ]
++  },
++  "bundle": {
++    "shortDescription": "Gravitre for desktop (QA)",
++    "createUpdaterArtifacts": false
++  },
++  "plugins": {
++    "deep-link": {
++      "desktop": {
++        "schemes": [
++          "gravitre-qa"
++        ]
++      }
++    }
++  }
++}
+diff --git a/apps/desktop/src/App.tsx b/apps/desktop/src/App.tsx
+index 67c5297f5..6dff8e8e8 100644
+--- a/apps/desktop/src/App.tsx
++++ b/apps/desktop/src/App.tsx
+@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
+ import { StoreProvider, useStore, type Toast, type View } from "./store"
+ import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
+ import { desktopRelease, type DesktopRelease } from "./lib/api"
++import { BUILD_PROFILE } from "./lib/profile"
+ import { updatePlan } from "./lib/update"
+ import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
+ import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
+@@ -330,7 +331,7 @@ export default function App() {
+   useEffect(() => {
+     const handle = (urls: string[]) => {
+       for (const url of urls) {
+-        const link = parseAuthDeepLink(url)
++        const link = "error" in BUILD_PROFILE ? null : parseAuthDeepLink(url, BUILD_PROFILE)
+         if (!link) continue
+         const expected = loadPendingSignIn()
+         if (!expected || expected.expired || link.code !== expected.code) {
+diff --git a/apps/desktop/src/__tests__/qa-profile.test.ts b/apps/desktop/src/__tests__/qa-profile.test.ts
+new file mode 100644
+index 000000000..82940a4fc
+--- /dev/null
++++ b/apps/desktop/src/__tests__/qa-profile.test.ts
+@@ -0,0 +1,46 @@
++import { describe, expect, it } from "vitest"
++
++import { PRODUCTION_PROFILE, desktopProfile } from "../lib/profile"
++import { parseAuthDeepLink } from "../lib/session"
++
++/**
++ * A QA build is a separate app: its own identity, callback scheme, storage and origins. It never
++ * falls back to production, and each build refuses the other's sign-in links.
++ */
++const QA_ENV = { VITE_GRAVITRE_PROFILE: "qa", VITE_GRAVITRE_QA_APP_BASE: "https://qa.gravitre.app", VITE_GRAVITRE_QA_API_BASE: "https://gravitre-saas-backend-qa.up.railway.app" }
++const qa = () => {
++  const p = desktopProfile(QA_ENV)
++  if ("error" in p) throw new Error(p.error)
++  return p
++}
++const link = (scheme: string) => `${scheme}://auth?access_token=t&org_id=o&code=ABC&api_base=https://gravitre-saas-backend-production.up.railway.app&app_base=https://gravitre.app`
++
++describe("desktop build profiles", () => {
++  it("production is the default, with its own scheme and origins", () => {
++    expect(desktopProfile({})).toEqual(PRODUCTION_PROFILE)
++    expect(PRODUCTION_PROFILE).toMatchObject({ name: "production", scheme: "gravitre", appBase: "https://gravitre.app", releaseFeed: "https://gravitre.app/desktop/latest.json" })
++  })
++  it("QA has its own scheme, origins and release feed", () => {
++    expect(qa()).toEqual({ name: "qa", scheme: "gravitre-qa", appBase: "https://qa.gravitre.app", apiBase: "https://gravitre-saas-backend-qa.up.railway.app", releaseFeed: "https://qa.gravitre.app/desktop/latest.json" })
++  })
++  it("QA never falls back to production: missing, unsafe or production origins refuse to start", () => {
++    expect(desktopProfile({ VITE_GRAVITRE_PROFILE: "qa" })).toHaveProperty("error")
++    expect(desktopProfile({ ...QA_ENV, VITE_GRAVITRE_QA_APP_BASE: "http://qa.gravitre.app" })).toHaveProperty("error")
++    expect(desktopProfile({ ...QA_ENV, VITE_GRAVITRE_QA_APP_BASE: "https://gravitre.app" })).toHaveProperty("error")
++    expect(desktopProfile({ ...QA_ENV, VITE_GRAVITRE_QA_API_BASE: "https://gravitre-saas-backend-production.up.railway.app" })).toHaveProperty("error")
++    expect(desktopProfile({ VITE_GRAVITRE_PROFILE: "staging" })).toHaveProperty("error")
++  })
++})
++
++describe("cross-rejection of sign-in links", () => {
++  it("production accepts gravitre:// and refuses gravitre-qa://", () => {
++    expect(parseAuthDeepLink(link("gravitre"))?.session.orgId).toBe("o")
++    expect(parseAuthDeepLink(link("gravitre-qa"))).toBeNull()
++    expect(parseAuthDeepLink(link("gravitre-qa"), PRODUCTION_PROFILE)).toBeNull()
++  })
++  it("QA accepts gravitre-qa:// only, and keeps its own origins whatever the link says", () => {
++    expect(parseAuthDeepLink(link("gravitre"), qa())).toBeNull()
++    const signedIn = parseAuthDeepLink(link("gravitre-qa"), qa())
++    expect(signedIn?.session).toMatchObject({ apiBase: "https://gravitre-saas-backend-qa.up.railway.app", appBase: "https://qa.gravitre.app" })
++  })
++})
+diff --git a/apps/desktop/src/lib/api.ts b/apps/desktop/src/lib/api.ts
+index f85cfed6b..daf059fff 100644
+--- a/apps/desktop/src/lib/api.ts
++++ b/apps/desktop/src/lib/api.ts
+@@ -2,6 +2,7 @@ import { normalizeApprovals, type Approval } from "@web/components/approvals/dec
+ import { safeLink, type LinkScope } from "./links"
+ import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
+ import type { DesktopSession } from "./session"
++import { BUILD_PROFILE } from "./profile"
+ 
+ export class ApiError extends Error {
+   status: number
+@@ -509,12 +510,10 @@ export type DesktopRelease = {
+   minimum: string | null
+ }
+ 
+-const RELEASE_FEED = "https://gravitre.app/desktop/latest.json"
+-
+-/** The published desktop release, from the same file the /download page reads. */
+-export async function desktopRelease(): Promise<DesktopRelease | null> {
++/** The published desktop release, from the same file the /download page reads (this build's own feed). */
++export async function desktopRelease(feed: string = releaseFeed()): Promise<DesktopRelease | null> {
+   try {
+-    const res = await fetch(RELEASE_FEED, { cache: "no-store" })
++    const res = await fetch(feed, { cache: "no-store" })
+     if (!res.ok) return null
+     const body = (await res.json()) as { version?: unknown; releaseUrl?: unknown; minimumSupported?: unknown }
+     const version = str(body.version)
+@@ -533,3 +532,7 @@ export function isNewer(latest: string, current: string): boolean {
+   }
+   return false
+ }
++
++function releaseFeed(): string {
++  return "error" in BUILD_PROFILE ? "about:blank" : BUILD_PROFILE.releaseFeed
++}
+diff --git a/apps/desktop/src/lib/profile.ts b/apps/desktop/src/lib/profile.ts
+new file mode 100644
+index 000000000..39c57d98c
+--- /dev/null
++++ b/apps/desktop/src/lib/profile.ts
+@@ -0,0 +1,53 @@
++/**
++ * Which Gravitre this desktop build talks to. Production is the default. A QA build is a separate
++ * app with its own identifier (app.gravitre.desktop.qa, so its own keychain entries and store),
++ * its own sign-in callback scheme (gravitre-qa://) and its own origins. A QA build never falls back
++ * to production: without safe, non-production QA origins it refuses to start, and each build
++ * refuses the other's sign-in links.
++ *
++ * Build a QA app with VITE_GRAVITRE_PROFILE=qa, VITE_GRAVITRE_QA_APP_BASE and
++ * VITE_GRAVITRE_QA_API_BASE, and `tauri build --config src-tauri/tauri.qa.conf.json`.
++ */
++export type DesktopProfile = {
++  name: "production" | "qa"
++  scheme: string
++  appBase: string
++  apiBase: string
++  releaseFeed: string
++}
++
++export const PRODUCTION_PROFILE: DesktopProfile = Object.freeze({
++  name: "production",
++  scheme: "gravitre",
++  appBase: "https://gravitre.app",
++  apiBase: "https://gravitre-saas-backend-production.up.railway.app",
++  releaseFeed: "https://gravitre.app/desktop/latest.json",
++}) as DesktopProfile
++
++const PRODUCTION_ORIGINS = new Set([PRODUCTION_PROFILE.appBase, PRODUCTION_PROFILE.apiBase, "https://www.gravitre.app"])
++
++function qaOrigin(raw: string | undefined): string | null {
++  try {
++    const url = new URL(String(raw ?? "").trim())
++    if (url.protocol !== "https:" || url.username || url.password) return null
++    return PRODUCTION_ORIGINS.has(url.origin) ? null : url.origin
++  } catch {
++    return null
++  }
++}
++
++export function desktopProfile(env: Record<string, string | boolean | undefined>): DesktopProfile | { error: string } {
++  const name = String(env.VITE_GRAVITRE_PROFILE ?? "").trim() || "production"
++  if (name === "production") return PRODUCTION_PROFILE
++  if (name !== "qa") return { error: `Unknown desktop profile "${name}".` }
++  const appBase = qaOrigin(env.VITE_GRAVITRE_QA_APP_BASE as string | undefined)
++  const apiBase = qaOrigin(env.VITE_GRAVITRE_QA_API_BASE as string | undefined)
++  if (!appBase || !apiBase) {
++    return { error: "This QA build has no QA Gravitre origin set, so it won't sign in anywhere." }
++  }
++  return { name: "qa", scheme: "gravitre-qa", appBase, apiBase, releaseFeed: `${appBase}/desktop/latest.json` }
++}
++
++/** This build's profile, read once from the build's environment. */
++// `import.meta.env` exists only under Vite; plain Node (tests/*.test.mjs) reads it as production.
++export const BUILD_PROFILE = desktopProfile(((import.meta as { env?: Record<string, string | undefined> }).env) ?? {})
+diff --git a/apps/desktop/src/lib/session.ts b/apps/desktop/src/lib/session.ts
+index 09d37fd5b..d6f35d6e0 100644
+--- a/apps/desktop/src/lib/session.ts
++++ b/apps/desktop/src/lib/session.ts
+@@ -1,3 +1,5 @@
++import { PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
++
+ export type DesktopSession = {
+   accessToken: string
+   /** Renews the session through /api/auth/companion-refresh. Empty for sessions from older web builds. */
+@@ -187,13 +189,15 @@ function allowedBase(value: string, fallback: string): string {
+ export type AuthDeepLink = { session: DesktopSession; code: string }
+ 
+ /**
+- * gravitre://auth?access_token&refresh_token&expires_at&org_id&code&api_base&app_base
++ * gravitre://auth (gravitre-qa://auth in a QA build)?access_token&refresh_token&expires_at&org_id&code&api_base&app_base
+  * The caller must check `code` against the sign-in it started.
+  */
+-export function parseAuthDeepLink(url: string): AuthDeepLink | null {
++export function parseAuthDeepLink(url: string, profile: DesktopProfile = PRODUCTION_PROFILE): AuthDeepLink | null {
+   try {
+     const parsed = new URL(url)
+-    if (parsed.protocol !== "gravitre:") return null
++    // Each build answers only its own callback scheme: a QA link never signs in production, and
++    // a production link never signs in QA.
++    if (parsed.protocol !== `${profile.scheme}:`) return null
+     const host = parsed.hostname || parsed.pathname.replace(/^\/*/, "").split("/")[0]
+     if (host !== "auth") return null
+     const q = parsed.searchParams
+@@ -209,8 +213,9 @@ export function parseAuthDeepLink(url: string): AuthDeepLink | null {
+         expiresAt: Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
+         orgId,
+         environment: q.get("environment") || "production",
+-        apiBase: allowedBase(q.get("api_base") || "", "https://gravitre-saas-backend-production.up.railway.app"),
+-        appBase: allowedBase(q.get("app_base") || "", "https://gravitre.app"),
++        // A QA build keeps its own origins whatever the link says.
++        apiBase: profile.name === "qa" ? profile.apiBase : allowedBase(q.get("api_base") || "", profile.apiBase),
++        appBase: profile.name === "qa" ? profile.appBase : allowedBase(q.get("app_base") || "", profile.appBase),
+       },
+     }
+   } catch {
+diff --git a/apps/desktop/src/views/SignIn.tsx b/apps/desktop/src/views/SignIn.tsx
+index 075fc25c6..8efbd8de8 100644
+--- a/apps/desktop/src/views/SignIn.tsx
++++ b/apps/desktop/src/views/SignIn.tsx
+@@ -1,10 +1,13 @@
+ import { useEffect, useState, type ReactNode } from "react"
+ import { openWeb, type DesktopRelease } from "../lib/api"
+ import { clearPendingSignIn, formatCode, loadPendingSignIn, newSignInCode, PENDING_TTL_MS, savePendingSignIn, type PendingSignIn } from "../lib/session"
++import { BUILD_PROFILE } from "../lib/profile"
+ import { useStore } from "../store"
+ import { Icon, MarkTile, WorkspaceTile, type IconName } from "../ui"
+ 
+-const APP_BASE = "https://gravitre.app"
++// This build's own web origin: a QA build signs in on its QA origin, never on gravitre.app.
++const APP_BASE = "error" in BUILD_PROFILE ? null : BUILD_PROFILE.appBase
++const APP_HOST = APP_BASE ? new URL(APP_BASE).host : "gravitre.app"
+ const linkFor = (code: string) => `${APP_BASE}/desktop/connect?code=${code}`
+ 
+ function Frame({ children }: { children: ReactNode }) {
+@@ -34,6 +37,19 @@ function Actions({ children }: { children: ReactNode }) {
+ }
+ 
+ export function SignIn({ notice }: { notice: string | null }) {
++  if ("error" in BUILD_PROFILE) {
++    return (
++      <Frame>
++        <Badge icon="alert" tone="fail" />
++        <H>This build can't sign in</H>
++        <P>{BUILD_PROFILE.error}</P>
++      </Frame>
++    )
++  }
++  return <SignInFlow notice={notice} />
++}
++
++function SignInFlow({ notice }: { notice: string | null }) {
+   const [pending, setPending] = useState<PendingSignIn | null>(() => loadPendingSignIn())
+   const [copied, setCopied] = useState(false)
+ 
+@@ -50,7 +66,7 @@ export function SignIn({ notice }: { notice: string | null }) {
+     savePendingSignIn(code)
+     setPending(loadPendingSignIn())
+     setCopied(false)
+-    void openWeb(APP_BASE, linkFor(code))
++    if (APP_BASE) void openWeb(APP_BASE, linkFor(code))
+   }
+ 
+   const cancel = () => {
+@@ -92,7 +108,7 @@ export function SignIn({ notice }: { notice: string | null }) {
+       <Frame>
+         <MarkTile size={40} />
+         <H>Finish signing in in your browser</H>
+-        <P>We opened gravitre.app. Check that it shows this code, then confirm there.</P>
++        <P>We opened {APP_HOST}. Check that it shows this code, then confirm there.</P>
+         <span className="mono" style={{ fontSize: 26, fontWeight: 600, letterSpacing: ".12em", padding: "8px 14px", borderRadius: 10, border: "1px solid var(--bd)", background: "var(--s1)" }}>
+           {formatCode(pending.code)}
+         </span>
+@@ -103,7 +119,7 @@ export function SignIn({ notice }: { notice: string | null }) {
+           </p>
+         ) : null}
+         <Actions>
+-          <button className="btn btn-p btn-lg" onClick={() => void openWeb(APP_BASE, linkFor(pending.code))}>
++          <button className="btn btn-p btn-lg" onClick={() => APP_BASE && void openWeb(APP_BASE, linkFor(pending.code))}>
+             Open browser again
+           </button>
+           <button className="btn btn-q" onClick={cancel}>
+@@ -118,7 +134,7 @@ export function SignIn({ notice }: { notice: string | null }) {
+     <Frame>
+       <MarkTile size={40} />
+       <H>Sign in to Gravitre</H>
+-      <P>Sign-in happens on gravitre.app, so your company's single sign-on works as usual.</P>
++      <P>Sign-in happens on {APP_HOST}, so your company's single sign-on works as usual.</P>
+       {notice ? (
+         <p role="status" style={{ margin: 0, fontSize: 13, color: "var(--t2)" }}>
+           {notice}
+diff --git a/apps/web/__tests__/api/dec016-voice-turn-stream.test.ts b/apps/web/__tests__/api/dec016-voice-turn-stream.test.ts
+new file mode 100644
+index 000000000..2e8de22b8
+--- /dev/null
++++ b/apps/web/__tests__/api/dec016-voice-turn-stream.test.ts
+@@ -0,0 +1,117 @@
++import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
++import type { AddressInfo } from "node:net"
++
++import { NextRequest } from "next/server"
++import { afterEach, describe, expect, it, vi } from "vitest"
++
++import { POST } from "@/app/api/voice/session/turn/route"
++
++/**
++ * DEC-016 over a real loopback HTTP server (no fetch double): the Voice session turn proxy must
++ * never hand the browser a 200 with nothing in it, must not lose the first NDJSON frame while it
++ * checks, and must not retry. Every case counts the upstream requests.
++ */
++type Handler = (req: IncomingMessage, res: ServerResponse) => void
++let server: Server | null = null
++afterEach(async () => {
++  vi.unstubAllEnvs()
++  server?.closeAllConnections()
++  await new Promise<void>((r) => (server ? server.close(() => r()) : r()))
++  server = null
++})
++
++async function upstream(handler: Handler) {
++  const seen = { requests: 0, closed: 0, bodies: [] as string[], auth: [] as (string | undefined)[] }
++  server = createServer((req, res) => {
++    seen.requests += 1
++    seen.auth.push(req.headers.authorization)
++    let b = ""
++    req.on("data", (c) => (b += c))
++    req.on("end", () => { seen.bodies.push(b); handler(req, res) })
++    res.on("close", () => (seen.closed += 1))
++  })
++  await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()))
++  const { port } = server.address() as AddressInfo
++  vi.stubEnv("FASTAPI_BASE_URL", `http://127.0.0.1:${port}`)
++  return seen
++}
++
++const turn = (signal?: AbortSignal) =>
++  new NextRequest("https://gravitre.app/api/voice/session/turn", {
++    method: "POST", body: JSON.stringify({ text: "hi" }), signal,
++    headers: { authorization: "Bearer t", "x-org-id": "org_a", "x-environment": "production" },
++  })
++const ndjson = { "content-type": "application/x-ndjson" }
++const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
++const F1 = '{"type":"transcript","text":"Checking"}\n'
++const F2 = '{"type":"final","text":"Done"}\n'
++
++describe("DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer", () => {
++  it("200 with content-length 0", async () => {
++    const seen = await upstream((_q, res) => { res.writeHead(200, { ...ndjson, "content-length": "0" }); res.end() })
++    const res = await POST(turn())
++    expect(res.status).toBe(502)
++    expect(await res.json()).toMatchObject({ error: "Voice service unavailable" })
++    expect(seen.requests).toBe(1)
++  })
++  it("200, chunked, closed without a frame", async () => {
++    const seen = await upstream((_q, res) => { res.writeHead(200, { ...ndjson, "transfer-encoding": "chunked" }); res.flushHeaders(); setTimeout(() => res.end(), 50) })
++    const res = await POST(turn())
++    expect(res.status).toBe(502)
++    expect(await res.json()).toMatchObject({ error: "Voice service unavailable" })
++    expect(seen.requests).toBe(1)
++  })
++  it("200, then the connection drops before any byte", async () => {
++    const seen = await upstream((_q, res) => { res.writeHead(200, ndjson); res.flushHeaders(); setTimeout(() => res.socket?.destroy(), 50) })
++    const res = await POST(turn())
++    expect(res.status).toBe(502)
++    expect(seen.requests).toBe(1)
++  })
++  it("the backend doesn't answer at all", async () => {
++    await upstream(() => undefined)
++    const port = new URL(process.env.FASTAPI_BASE_URL!).port
++    await new Promise<void>((r) => server!.close(() => r())); server = null
++    vi.stubEnv("FASTAPI_BASE_URL", `http://127.0.0.1:${port}`)
++    const res = await POST(turn())
++    expect(res.status).toBe(502)
++  })
++})
++
++describe("DEC-016: streamed output is passed on whole", () => {
++  it("a first frame that arrives late is still the first thing the caller reads", async () => {
++    const seen = await upstream((_q, res) => { res.writeHead(200, ndjson); res.flushHeaders(); setTimeout(() => res.write(F1), 300); setTimeout(() => res.end(F2), 400) })
++    const res = await POST(turn())
++    expect(res.status).toBe(200)
++    expect(res.headers.get("content-type")).toBe("application/x-ndjson")
++    expect(await res.text()).toBe(F1 + F2)
++    expect(seen.requests).toBe(1)
++  })
++  it("many frames, in order, nothing dropped or repeated", async () => {
++    const frames = Array.from({ length: 20 }, (_, i) => `{"type":"delta","i":${i}}\n`)
++    const seen = await upstream(async (_q, res) => { res.writeHead(200, ndjson); for (const f of frames) { res.write(f); await wait(5) } res.end() })
++    const res = await POST(turn())
++    expect(await res.text()).toBe(frames.join(""))
++    expect(seen.requests).toBe(1)
++    expect(seen.auth).toEqual(["Bearer t"])
++  })
++  it("a refusal keeps its status and is not retried", async () => {
++    const seen = await upstream((_q, res) => { res.writeHead(403, { "content-type": "application/json" }); res.end('{"detail":"forbidden"}') })
++    const res = await POST(turn())
++    expect(res.status).toBe(403)
++    expect(await res.json()).toMatchObject({ detail: '{"detail":"forbidden"}' })
++    expect(seen.requests).toBe(1)
++  })
++  it("the caller cancelling mid-stream closes the upstream request, once, with no retry", async () => {
++    const seen = await upstream((_q, res) => { res.writeHead(200, ndjson); res.write(F1); /* never ends on its own */ })
++    const ac = new AbortController()
++    const res = await POST(turn(ac.signal))
++    const reader = res.body!.getReader()
++    const first = new TextDecoder().decode((await reader.read()).value)
++    expect(first).toBe(F1)
++    await reader.cancel()
++    ac.abort()
++    await expect.poll(() => seen.closed, { timeout: 2000 }).toBe(1)
++    await wait(100)
++    expect(seen.requests).toBe(1)
++  })
++})
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/FRONT-NOTE.md b/apps/web/__tests__/fixtures/m1-pipecat-2691874/FRONT-NOTE.md
+new file mode 100644
+index 000000000..74a6606ac
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/FRONT-NOTE.md
+@@ -0,0 +1,4 @@
++Algo's execution-produced captures from source 2691874d8 (Pipecat 1.12.0, synthetic providers, loopback,
++disposable PostgreSQL). Copied unchanged; `SHA256SUMS` is Algo's. `goal-http.json` and `voice-front-dto.json`
++are **two different runs** (identity-comparison.json: BLOCKED_DIFFERENT_RUNS). They are used to check
++Front's consumers and to prove Front refuses to join them; they are not M1 evidence.
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/README.md b/apps/web/__tests__/fixtures/m1-pipecat-2691874/README.md
+new file mode 100644
+index 000000000..04fecf4c2
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/README.md
+@@ -0,0 +1,10 @@
++# M1: Pipecat runner qualified; same-run Goal and Voice remains open
++
++Verified local source 2691874d8fadc75bd813233c048753a3f337dd9c / 7de0e8263d4a7eb1c0167084f9086c2c29b50ef6. Isolated reference requirements select Pipecat 1.12.0 (official wheel SHA-256 4cd3dc071b7b64da7ac700a26a224b773ae6ef8d6694a4566332d2e5e39ed6d9); full reference extras installed in disposable target with Python 3.12.16. PyPI's docopt dependency needed a local wheel build from its published source. Runtime credentials empty, no external service calls during tests, socket-fenced to local PostgreSQL and loopback provider. No hosted dispatch, cloud deployment, or release pin change.
++
++1. Existing real PCM WebSocket/Pipecat pipeline with synthetic STT/TTS → canonical assistant approval → independent loopback HubSpot verifier → one durable Core run passed. Front statically rendered the exact before/after Core HTTP DTO for that run; Nexus correctly rejected it as not a governed measurement. Not browser ingress, physical acquisition/audio or SLA measurement.
++2. Actual normal Objective runner → Freshservice loopback → independent later SLA measurement on the same source passed in a separate local invocation. Exact Goal HTTP capture: uncredited before, one credit after, no new credit on replay, wrong Goal no credit, wrong workspace refused; separate cancel-negative body retained. Those are not the Voice run.
++3. Identity check deliberately rejects joining these two traces. The Objective path records a Goal/receipt but does not bind an authenticated Voice conversation to that run. The PCM assistant route does record a conversation's connector outcome, but the fixture flow has no Goal lineage or later SLA attestation. Do not stitch IDs or hand-write a lifecycle envelope.
++4. Next owner boundary: Core/Algo coordinate a read-only, server-validated Objective/run link for the active workspace and member, using existing CR-3 and receipt authorities. The Voice path must read it using the same authorized context and carry actual result provenance, not gain write authority. Then rerun within a single disposable run, asserting pre/post measurement, replay and wrong workspace before certifying M1. Physical Voice and M2/M3 remain open.
++
++SDK regression detail: the unchanged checkout ran 60 pass / 1 fail. The existing cancellation test asserted a not-yet-cancelled pending task could not be classified as confirmable; the same assertion is already present on the earlier 74970f5 source. The enclosed test-only overlay models the cancelled state before replay and separately preserves the un-cancelled classifier control. With that correction, 61 SDK/fence/recovery checks pass, no skips. Runtime was not modified; the test delta is not promoted. Retain both logs.
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/SHA256SUMS b/apps/web/__tests__/fixtures/m1-pipecat-2691874/SHA256SUMS
+new file mode 100644
+index 000000000..5b3c5caf9
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/SHA256SUMS
+@@ -0,0 +1,14 @@
++10f20367dc9a407a553b401145a9cd3f6c7f689267edabeaefd2c416420159ac  README.md
++fe6db9c3413f45b3d92171a57f87d7921f9735c9be3a30aeeb7dee34bd4a9e43  goal-http.json
++d93fab0c25874dfa222cf530688ad2195f06dae427697ea662c926324b70271e  goal-route-capture-test-only.patch
++3e755d36130ed31c0446c68cd4e0bbed7d99c09d55b3a446ed98f66ce7ecbf47  identity-comparison.json
++f27b2d4886644bc74c2db089af404800021bd9177554ec0b26322fa36b7a5d1a  isolated-voice-deps.txt
++e54016647ae7a3927cc1571b6831ad7126ccda63206151ed37336fbe63c2eb96  pipecat-front.log
++8b534ea76eea72e069c00b986a7b8922f77d32c7125091623f3bdffd7ca463da  pipecat-goal-http.log
++ae813f95632b8287088ae4aab712e46e3b5295878fa4927c1f0bf0e37f6f3026  pipecat-install.log
++ff32daaf4604355840ce025fa82e7e7333ada6021204ac00a618772562206f1e  pipecat-joined.log
++97c7002cf9d45033514f02329d70a0e6f8be5f8db82cd6f3f7223f5170c3baf2  pipecat-recovery-corrected.log
++f451b6b732f9699f9f01e1bd955dd64363317dca73e838c1eec601a0599c5cca  pipecat-recovery.log
++4b80c170f4a3cfc5ba39a3ace3b50c266a5d2f20958ef7f74053cfa2421fe1b4  same-run-contract-review.md
++d0693a7b99e4ac66dddb7096424bdd43ce89a03a8fd7df103ab5eee4a5fa35ed  voice-cancel-fixture-test-only.patch
++07ebfcc90b835b733ce431450efa96f8007291963c0a48181f298752106f7267  voice-front-dto.json
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/goal-http.json b/apps/web/__tests__/fixtures/m1-pipecat-2691874/goal-http.json
+new file mode 100644
+index 000000000..488457f88
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/goal-http.json
+@@ -0,0 +1,358 @@
++{
++  "trace": {
++    "actionedId": "f0811566-fb8e-4803-ac6c-7074a97bc1d9",
++    "goalAttribution": {
++      "actionsAwaitingVerification": 0,
++      "attributedToObjective": {
++        "tickets_rescued": 1.0,
++        "tickets_resolved": 1.0,
++        "tickets_resolved_within_sla": 1.0
++      },
++      "attributionStatus": "available"
++    },
++    "goalId": "00000000-0000-0000-0000-000000000004",
++    "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++    "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++    "slaMeasurement": {
++      "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
++      "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++      "result": "success",
++      "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++    },
++    "wrongGoalAttribution": {
++      "actionsAwaitingVerification": 0,
++      "attributedToObjective": {},
++      "attributionStatus": "unavailable"
++    }
++  },
++  "http": {
++    "after": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {
++          "tickets_rescued": 1.0,
++          "tickets_resolved": 1.0,
++          "tickets_resolved_within_sla": 1.0
++        },
++        "attributionStatus": "available",
++        "current": 1.0,
++        "currentStatus": "verified",
++        "linkedRecords": {
++          "runs": [
++            {
++              "approvalStatus": "approved",
++              "approvals": [
++                {
++                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
++                  "status": "approved"
++                }
++              ],
++              "approvalsTruncated": false,
++              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
++              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++              "status": "completed",
++              "verifiedOutcomes": [
++                {
++                  "outcomeId": "3e41c2ad-6e22-4937-acf2-d4589a649c27",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                },
++                {
++                  "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                },
++                {
++                  "outcomeId": "99629d48-8c98-4faf-b0dd-69f0341699d4",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                }
++              ]
++            }
++          ],
++          "status": "available",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
++            "metricKey": "tickets_rescued",
++            "reason": null,
++            "status": "verified",
++            "unit": "count",
++            "value": 1.0,
++            "verifiedResultCount": 1
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000004",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": 0.0,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    },
++    "before": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {},
++        "attributionStatus": "unavailable",
++        "current": null,
++        "currentStatus": "no_verified_evidence",
++        "linkedRecords": {
++          "runs": [
++            {
++              "approvalStatus": "approved",
++              "approvals": [
++                {
++                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
++                  "status": "approved"
++                }
++              ],
++              "approvalsTruncated": false,
++              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
++              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++              "status": "completed",
++              "verifiedOutcomes": null
++            }
++          ],
++          "status": "available",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": null,
++            "metricKey": "tickets_rescued",
++            "reason": "No Play result for this metric has been verified in the source system yet.",
++            "status": "no_verified_evidence",
++            "unit": "count",
++            "value": null,
++            "verifiedResultCount": 0
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000004",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": null,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    },
++    "replay": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {
++          "tickets_rescued": 1.0,
++          "tickets_resolved": 1.0,
++          "tickets_resolved_within_sla": 1.0
++        },
++        "attributionStatus": "available",
++        "current": 1.0,
++        "currentStatus": "verified",
++        "linkedRecords": {
++          "runs": [
++            {
++              "approvalStatus": "approved",
++              "approvals": [
++                {
++                  "approvalId": "0b242ebf-e9a7-4a7f-90e6-d0a1f6ae3067",
++                  "status": "approved"
++                }
++              ],
++              "approvalsTruncated": false,
++              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
++              "runId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++              "status": "completed",
++              "verifiedOutcomes": [
++                {
++                  "outcomeId": "3e41c2ad-6e22-4937-acf2-d4589a649c27",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                },
++                {
++                  "outcomeId": "4e767774-f178-4899-a915-793080a6b910",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                },
++                {
++                  "outcomeId": "99629d48-8c98-4faf-b0dd-69f0341699d4",
++                  "receiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++                  "result": "success",
++                  "verifiedAt": "2026-12-08T22:28:29.631833+00:00"
++                }
++              ]
++            }
++          ],
++          "status": "available",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
++            "metricKey": "tickets_rescued",
++            "reason": null,
++            "status": "verified",
++            "unit": "count",
++            "value": 1.0,
++            "verifiedResultCount": 1
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000004",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": 0.0,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    },
++    "wrongEnvironment": {
++      "body": {
++        "detail": "Objective not found"
++      },
++      "status": 404
++    },
++    "wrongGoal": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {},
++        "attributionStatus": "unavailable",
++        "current": 1.0,
++        "currentStatus": "verified",
++        "linkedRecords": {
++          "runs": [],
++          "status": "unavailable",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": "2026-12-08 22:28:29.631833+00:00",
++            "metricKey": "tickets_rescued",
++            "reason": null,
++            "status": "verified",
++            "unit": "count",
++            "value": 1.0,
++            "verifiedResultCount": 1
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000065",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": 0.0,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    }
++  },
++  "cancelled": {
++    "fixtureObservedEffectCount": 1,
++    "goalResponse": {
++      "body": {
++        "actionsAwaitingVerification": 0,
++        "attributedToObjective": {},
++        "attributionStatus": "unavailable",
++        "current": null,
++        "currentStatus": "no_verified_evidence",
++        "linkedRecords": {
++          "runs": [
++            {
++              "approvalStatus": "approved",
++              "approvals": [
++                {
++                  "approvalId": "0f58b202-941a-4445-9f9d-42e316a05760",
++                  "status": "approved"
++                }
++              ],
++              "approvalsTruncated": false,
++              "playRunId": "e4fabc72-9d91-58e0-aa3d-2c4863b42ee7",
++              "runId": "f00cacb1-92e8-4ccb-bd54-0b3325331d54",
++              "status": "cancelled",
++              "verifiedOutcomes": null
++            }
++          ],
++          "status": "available",
++          "truncated": false
++        },
++        "metricKey": "tickets_rescued",
++        "metrics": [
++          {
++            "assistedResultCount": 0,
++            "currency": null,
++            "latestVerifiedAt": null,
++            "metricKey": "tickets_rescued",
++            "reason": "No Play result for this metric has been verified in the source system yet.",
++            "status": "no_verified_evidence",
++            "unit": "count",
++            "value": null,
++            "verifiedResultCount": 0
++          }
++        ],
++        "objectiveId": "00000000-0000-0000-0000-000000000004",
++        "period": "month",
++        "plan": [
++          {
++            "playKey": "sla-rescue"
++          }
++        ],
++        "planHistory": [],
++        "remaining": null,
++        "statement": "Rescue one fixture ticket within SLA",
++        "status": "planned",
++        "target": 1,
++        "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero."
++      },
++      "status": 200
++    },
++    "ledgerState": "uncertain",
++    "receiptId": "70a4227a-e121-4cad-83c5-ef77496651b2",
++    "runId": "f00cacb1-92e8-4ccb-bd54-0b3325331d54"
++  }
++}
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/identity-comparison.json b/apps/web/__tests__/fixtures/m1-pipecat-2691874/identity-comparison.json
+new file mode 100644
+index 000000000..cd547ca72
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/identity-comparison.json
+@@ -0,0 +1,10 @@
++{
++  "sameRunGate": "BLOCKED_DIFFERENT_RUNS",
++  "sourceSha": "2691874d8fadc75bd813233c048753a3f337dd9c",
++  "goalId": "00000000-0000-0000-0000-000000000004",
++  "goalRunId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
++  "goalReceiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
++  "voiceRunId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5",
++  "voiceSource": "assistant_chat",
++  "missing": "Server-owned same-run linkage from scoped Objective run to Voice conversation and lifecycle/readout"
++}
+diff --git a/apps/web/__tests__/fixtures/m1-pipecat-2691874/voice-front-dto.json b/apps/web/__tests__/fixtures/m1-pipecat-2691874/voice-front-dto.json
+new file mode 100644
+index 000000000..cc9c8e232
+--- /dev/null
++++ b/apps/web/__tests__/fixtures/m1-pipecat-2691874/voice-front-dto.json
+@@ -0,0 +1 @@
++{"sourceSha": "2691874d8fadc75bd813233c048753a3f337dd9c", "providerMode": "synthetic", "nexusAdmission": "rejected_no_governed_measurement", "nexusAdmissionMigration": "20261208051000_deny_offline_objective_learning_admission.sql", "nexusCoreDecisionLinked": false, "nexusLearningEligible": false, "voiceIngress": "pcm_websocket", "voiceAuth": {"route": "pipecat_voice_ws", "acceptedSessions": 1, "deniedBeforePipeline": ["missing_token", "invalid_token", "expired_token", "wrong_org"], "membership": "disposable_postgresql"}, "pending": {"id": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "orgId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "kind": "created_record", "title": "Create contact", "status": "verifying", "lifecycleState": "presented", "lifecycleStatesReached": ["created", "presented"], "source": "assistant_chat", "createdAt": "2026-12-08 22:27:56.715377+00:00", "sections": {"evidence": {"links": [{"label": "View in Gravitre", "href": "/runs/bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "kind": "gravitre"}], "entityType": "workflow_run", "entityId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "integration": "hubspot"}, "timeline": [{"index": 1, "label": "Create contact", "status": "completed", "summary": "Created joined QA contact", "evidenceUrl": "/ai?c=joined-chat-conversation", "agentName": null}], "diff": {"available": false, "prior": null, "note": "No vendor prior-value snapshot path is declared for this action in the catalog."}, "undo": {"available": true, "compensatingAction": "hubspot.contacts.delete", "honestUnavailableReason": null}, "metadata": {"source": "assistant_chat", "integration": "hubspot", "invokeAction": "hubspot.contacts.create", "errorCode": null, "actionArgs": {}, "estimated_impact": null, "risk_level": null, "approval_reason": null}}, "pipelineStagesCompleted": ["verify", "normalize", "business_outcome", "memory", "recommendation", "notification"], "moduleASchemaVersion": "1.0.0", "runId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "conversationId": "joined-chat-conversation", "projection": "business_outcome", "advisoryOnlyRecommendations": true}, "completed": {"id": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "orgId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "kind": "created_record", "title": "Create contact", "status": "completed", "lifecycleState": "presented", "lifecycleStatesReached": ["created", "verified", "presented"], "source": "assistant_chat", "createdAt": "2026-12-08 22:27:56.715377+00:00", "sections": {"summary": "Create contact is verified in the source system.", "evidence": {"links": [{"label": "View in Gravitre", "href": "/runs/bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "kind": "gravitre"}], "entityType": "connector", "entityId": "1", "integration": "hubspot"}, "verification": {"verified": true, "confidence": "verified", "method": "core_single_write_readback", "detail": "The source of record confirmed the one completed write."}, "timeline": [{"index": 1, "label": "Create contact", "status": "completed", "summary": "Created joined QA contact", "evidenceUrl": "/ai?c=joined-chat-conversation", "agentName": null}], "diff": {"available": false, "prior": null, "note": "No vendor prior-value snapshot path is declared for this action in the catalog."}, "undo": {"available": true, "compensatingAction": "hubspot.contacts.delete", "honestUnavailableReason": null}, "metadata": {"source": "assistant_chat", "integration": "hubspot", "invokeAction": "hubspot.contacts.create", "errorCode": null, "actionArgs": {}, "estimated_impact": null, "risk_level": null, "approval_reason": null}}, "pipelineStagesCompleted": ["verify", "normalize", "business_outcome", "memory", "recommendation", "notification"], "moduleASchemaVersion": "1.0.0", "runId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5", "conversationId": "joined-chat-conversation", "projection": "business_outcome", "advisoryOnlyRecommendations": true}}
+diff --git a/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx b/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+index fea4735f7..ab1adfd16 100644
+--- a/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
++++ b/apps/web/__tests__/gravitre/assignment-read-and-push.test.tsx
+@@ -181,19 +181,21 @@ describe("Push hold across reloads", () => {
+   it("Core's own outcome_uncertain record holds Push with nothing remembered in this browser", () => {
+     state.data = withResult({ push_status: "outcome_uncertain", push_attempted_at: "2026-12-08T07:10:00Z" }); render()
+     expect(button("Push")!.disabled).toBe(true)
+-    expect(notice()?.textContent).toContain("Check HubSpot before pushing again")
++    expect(notice()?.textContent).toContain("Check HubSpot for it. Push stays off here so it can't be sent twice.")
+   })
+ 
+-  it("released once Core records a delivery after the held push, and says so", async () => {
++  it("a later delivery Core records is shown, but the held push stays held: it can't be tied to this push", async () => {
+     state.push.mockRejectedValue(coreError(504, "Upstream timed out")); state.data = withResult({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }); render()
+     await act(async () => button("Push")!.click())
+     reload()
+     expect(button("Push")!.disabled).toBe(true)
+-    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" }); reload()
+-    expect(button("Push")!.disabled).toBe(false)
+-    expect(notice()).toBeUndefined()
+-    expect(container.textContent).toContain("Last pushed to HubSpot on")
+-    expect(window.localStorage.getItem(HOLDS)).toBeNull()
++    state.data = withResult({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z", push_destination: "HubSpot" }); reload()
++    expect(button("Push")!.disabled).toBe(true)
++    expect(notice()).toBeDefined()
++    expect(container.textContent).toMatch(/Gravitre recorded a delivery to HubSpot on .+\. It can't tell whether that was this push\./)
++    expect(container.textContent).not.toContain("Last pushed to")
++    expect(window.localStorage.getItem(HOLDS)).not.toBeNull()
++    expect(state.push).toHaveBeenCalledTimes(1)
+   })
+ 
+   it("control: Core's record unchanged since the held push keeps it held", async () => {
+diff --git a/apps/web/__tests__/gravitre/m1-same-run.test.ts b/apps/web/__tests__/gravitre/m1-same-run.test.ts
+new file mode 100644
+index 000000000..4a8d2b61f
+--- /dev/null
++++ b/apps/web/__tests__/gravitre/m1-same-run.test.ts
+@@ -0,0 +1,160 @@
++import { readFileSync } from "node:fs"
++import { join } from "node:path"
++
++import { describe, expect, it } from "vitest"
++
++import { attributedValue, buildLedger } from "@/lib/goals/outcome-ledger"
++import {
++  m1EvidenceReport,
++  m1FixtureViolations,
++  type CaptureContext,
++  type M1Fixture,
++  type M1Phase,
++  type M1Stage,
++  type ScopedCapture,
++  type VoiceAnswerKind,
++} from "@/lib/m1-consumer-view"
++
++/**
++ * Goal bodies: Algo's execution-produced Goal capture (Pipecat runner, source 2691874d8), unchanged.
++ * Capture contexts and Voice bodies below are FRONT-MADE (mock) to exercise the gate; they are not
++ * evidence of a joined run. The real joined capture is still owed by Core/Algo.
++ */
++const dir = join(__dirname, "..", "fixtures", "m1-pipecat-2691874")
++const goalHttp = JSON.parse(readFileSync(join(dir, "goal-http.json"), "utf8"))
++const voiceDto = JSON.parse(readFileSync(join(dir, "voice-front-dto.json"), "utf8"))
++const identity = JSON.parse(readFileSync(join(dir, "identity-comparison.json"), "utf8"))
++
++const GOAL = identity.goalId as string
++const RUN = identity.goalRunId as string
++const METRIC = goalHttp.http.after.body.metricKey as string
++const ORG = "org-goal"
++const OTHER_ORG = "org-other"
++const scope = { orgId: ORG, environment: "production" }
++
++const ctx = (captureId: string, over: Partial<CaptureContext> = {}): CaptureContext => ({
++  captureId, authenticated: true, orgId: ORG, environment: "production", method: "GET",
++  path: `/api/goals/objectives/${GOAL}/progress`, capturedAt: `2026-12-08T22:${captureId.length}0:00Z`, ...over,
++})
++const cap = <T,>(captureId: string, body: T, over: Partial<CaptureContext> = {}, status = 200): ScopedCapture<T> => ({ context: ctx(captureId, over), status, body })
++const taskState = (stageName: string) => ({ lifecycle_envelope: { run_id: RUN, customer_stage: stageName } })
++
++const goalKey: Record<M1Phase, "before" | "after" | "replay"> = { before_measurement: "before", after_attestation: "after", after_replay: "replay" }
++
++/** A stage rendered from, and backed by, its own captures. */
++function stage(phase: M1Phase, voice: { id: string; kind?: VoiceAnswerKind; body?: Record<string, unknown>; over?: Partial<CaptureContext> } = { id: `voice-${phase}` }): M1Stage {
++  const goalBody = goalHttp.http[goalKey[phase]].body
++  const kind = voice.kind ?? "task_state"
++  const body = voice.body ?? taskState(phase)
++  return {
++    label: phase, scope, runId: RUN, originatingGoalId: GOAL, metricKey: METRIC,
++    goals: { [GOAL]: goalBody },
++    taskState: kind === "task_state" ? body : null,
++    executeResponse: kind === "execute_response" ? (body as never) : null,
++    voiceOutcome: kind === "outcome_readout" ? body : null,
++    evidence: {
++      phase,
++      goal: cap(`goal-${phase}`, goalBody),
++      voice: { ...cap(voice.id, body, { path: "/api/assistant/conversation/c1", ...voice.over }), answerKind: kind },
++    },
++  }
++}
++const refusal = { case: "wrong_workspace" as const, capture: cap("refused-ws", goalHttp.http.wrongEnvironment.body, { orgId: OTHER_ORG }, 404) }
++const joined = (stages: M1Stage[], refusals = [refusal]): M1Fixture => ({ provenance: "joined", source: "test", stages, refusals })
++const all = () => [stage("before_measurement"), stage("after_attestation"), stage("after_replay")]
++
++describe("positive control: three distinct scope-bound captures of one run", () => {
++  it("every stage is verified and nothing is violated", () => {
++    const f = joined(all())
++    expect(m1EvidenceReport(f).stages.map((s) => [s.phase, s.verified])).toEqual([
++      ["before_measurement", true], ["after_attestation", true], ["after_replay", true],
++    ])
++    expect(m1FixtureViolations(f)).toEqual([])
++  })
++})
++
++describe("false pass 1: a run id in task state alone doesn't prove the workspace", () => {
++  it("task state naming the right run, captured in another workspace, is refused", () => {
++    const s = [stage("before_measurement"), stage("after_attestation", { id: "v-wrong-ws", over: { orgId: OTHER_ORG } }), stage("after_replay")]
++    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/after_attestation: Voice\/assistant response: captured in workspace org-other, not org-goal/)
++  })
++  it("task state with no capture context at all doesn't count", () => {
++    const s = all()
++    s[1] = { ...s[1], evidence: { ...s[1].evidence!, voice: { ...s[1].evidence!.voice, context: undefined as never } } }
++    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/after_attestation: Voice\/assistant response: no capture context/)
++  })
++  it("a loose task state with no captures fails the stage instead of passing", () => {
++    const s = all()
++    s[0] = { ...s[0], evidence: null }
++    expect(m1EvidenceReport(joined(s)).stages[0]).toEqual({ phase: "before_measurement", verified: false, problems: ["unverified: no capture for this stage"] })
++  })
++  it("wrong environment and unauthenticated captures are refused too", () => {
++    const env = [stage("before_measurement"), stage("after_attestation", { id: "v-env", over: { environment: "staging" } }), stage("after_replay")]
++    expect(m1FixtureViolations(joined(env)).join("\n")).toMatch(/captured in environment staging, not production/)
++    const anon = [stage("before_measurement"), stage("after_attestation", { id: "v-anon", over: { authenticated: false } }), stage("after_replay")]
++    expect(m1FixtureViolations(joined(anon)).join("\n")).toMatch(/not an authenticated request/)
++  })
++})
++
++describe("false pass 2: one post-measurement answer doesn't stand for the whole run", () => {
++  it("only the after-attestation stage has captures: before and after replay are reported unverified", () => {
++    const s = [{ ...stage("before_measurement"), evidence: null }, stage("after_attestation"), { ...stage("after_replay"), evidence: null }]
++    const r = m1EvidenceReport(joined(s))
++    expect(r.stages.filter((x) => !x.verified).map((x) => x.phase)).toEqual(["before_measurement", "after_replay"])
++    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/before_measurement: unverified: no capture for this stage[\s\S]*after_replay: unverified/)
++  })
++  it("the same Voice capture copied into every stage is refused", () => {
++    const s = [stage("before_measurement", { id: "v-one" }), stage("after_attestation", { id: "v-one" }), stage("after_replay", { id: "v-one" })]
++    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/capture v-one is used for both before_measurement and after_attestation/)
++  })
++  it("two captures claiming one stage, and a fixture of two runs, are refused", () => {
++    const twice = [...all(), stage("after_replay", { id: "v-extra" })]
++    expect(m1EvidenceReport(joined(twice)).stages[2].problems).toEqual(["2 captures claim this stage"])
++  })
++})
++
++describe("conflicting identifiers and wrong-scope refusals", () => {
++  it("the Voice answer for another run is refused (Algo's real Voice readout, BLOCKED_DIFFERENT_RUNS)", () => {
++    const s = [stage("before_measurement"), stage("after_attestation", { id: "v-readout", kind: "outcome_readout", body: voiceDto.completed }), stage("after_replay")]
++    const v = m1FixtureViolations(joined(s)).join("\n")
++    expect(v).toMatch(new RegExp(`Voice/assistant response is for run ${voiceDto.completed.runId}, not ${RUN}`))
++    expect(v).toMatch(/says workspace aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa, but was captured in org-goal/)
++  })
++  it("a readout relabelled with the Goal run but stating another workspace is refused", () => {
++    const relabelled = { ...voiceDto.completed, runId: RUN }
++    const s = [stage("before_measurement"), stage("after_attestation", { id: "v-relabel", kind: "outcome_readout", body: relabelled }), stage("after_replay")]
++    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/says workspace aaaaaaaa/)
++  })
++  it("a Goal response for another Goal, or a view not rendered from the capture, is refused", () => {
++    const s = all()
++    s[1] = { ...s[1], evidence: { ...s[1].evidence!, goal: cap("goal-wrong", goalHttp.http.wrongGoal.body) } }
++    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/Goal response is for 00000000-0000-0000-0000-000000000065/)
++    const edited = all()
++    edited[2] = { ...edited[2], goals: { [GOAL]: { ...goalHttp.http.replay.body, current: 2 } } }
++    expect(m1FixtureViolations(joined(edited)).join("\n")).toMatch(/after_replay: the Goal view isn't rendered from the captured Goal response/)
++  })
++  it("a wrong-workspace request must be refused; a 200 there, or no refusal captured, fails", () => {
++    expect(m1FixtureViolations(joined(all(), [{ ...refusal, capture: { ...refusal.capture, status: 200 } }])).join("\n")).toMatch(/wrong_workspace: expected a refusal, Core answered 200/)
++    expect(m1FixtureViolations(joined(all(), [])).join("\n")).toMatch(/no wrong-workspace refusal captured/)
++  })
++})
++
++describe("Front reads Algo's Goal capture (Goal path only)", () => {
++  it("unknown before measurement (not zero), one credit after, none on replay", () => {
++    expect(attributedValue(goalHttp.http.before.body, METRIC)).toEqual({ state: "unknown" })
++    expect(attributedValue(goalHttp.http.after.body, METRIC)).toEqual({ state: "measured", value: 1 })
++    expect(attributedValue(goalHttp.http.replay.body, METRIC)).toEqual({ state: "measured", value: 1 })
++  })
++  it("three metrics and two outcomes on one receipt are one verified write, not several", () => {
++    const body = goalHttp.http.after.body
++    expect(Object.keys(body.attributedToObjective)).toHaveLength(3)
++    const rows = buildLedger(body.linkedRecords)
++    expect(rows.map((r) => [r.runId, r.kind])).toEqual([[RUN, "verified"]])
++    expect(new Set(rows[0].effects.map((e) => e.receiptId)).size).toBe(1)
++  })
++  it("a cancelled run earns nothing and is shown as cancelled", () => {
++    const body = goalHttp.cancelled.goalResponse.body
++    expect(attributedValue(body, METRIC)).toEqual({ state: "unknown" })
++    expect(buildLedger(body.linkedRecords).map((r) => r.kind)).toEqual(["cancelled"])
++  })
++})
+diff --git a/apps/web/__tests__/lib/assignment-push-hold.test.ts b/apps/web/__tests__/lib/assignment-push-hold.test.ts
+index 4bde46b72..fb6370d6a 100644
+--- a/apps/web/__tests__/lib/assignment-push-hold.test.ts
++++ b/apps/web/__tests__/lib/assignment-push-hold.test.ts
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+-import { clearPushHold, corePushRecord, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
++import { clearPushHold, corePushRecord, laterDeliveryRecorded, pushHoldState, readPushHold, writePushHold } from "@/lib/assignments/push-hold"
+ import type { AgentJob } from "@/hooks/use-async-job"
+ 
+ const job = (result: Record<string, unknown>) => ({ jobId: "j", status: "completed", result }) as unknown as AgentJob
+@@ -21,30 +21,28 @@ describe("Push hold", () => {
+     expect(pushHoldState(record, { baselinePushedAt: "t0", heldAt: "x" })).toBe("core_uncertain")
+   })
+ 
+-  it("a remembered push is released only by a delivery Core recorded after it", () => {
++  it("a remembered push stays held, even when Core later records a delivery: that time isn't tied to this push", () => {
+     const held = { baselinePushedAt: "2026-12-01T07:00:00Z", heldAt: "x" }
+-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" })), held)).toBe("held")
+-    expect(pushHoldState(corePushRecord(job({})), held)).toBe("held")
+-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })), held)).toBe("reconciled")
+-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })), { baselinePushedAt: null, heldAt: "x" })).toBe("reconciled")
++    const state = (result: Record<string, unknown>) => pushHoldState(corePushRecord(job(result)), held)
++    expect(state({})).toBe("held")
++    expect(state({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" })).toBe("held")
++    expect(state({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })).toBe("held")
++    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" })), { baselinePushedAt: null, heldAt: "x" })).toBe("held")
+   })
+ 
+-  it("an older, equal or unreadable delivery time from Core keeps the hold", () => {
++  it("a later delivery is reported for display only, and only when it's a readable instant after the baseline", () => {
+     const held = { baselinePushedAt: "2026-12-08T07:10:00Z", heldAt: "x" }
+-    const state = (pushed_at: unknown) => pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at })), held)
+-    expect(state("2026-12-01T07:00:00Z")).toBe("held") // older: a stale read
+-    expect(state("2026-12-08T07:10:00Z")).toBe("held") // equal
+-    expect(state("2026-12-08T07:10:00.000+00:00")).toBe("held") // the same instant, written another way
+-    expect(state("2026-12-08T09:10:00+02:00")).toBe("held") // the same instant in another zone
+-    expect(state("not a time")).toBe("held")
+-    expect(state(1765177800000)).toBe("held") // not a string
+-    expect(state("2026-12-08T07:10:00.000400+00:00")).toBe("held") // later only below a millisecond
+-    expect(state("2026-12-08T07:10:01.123456+00:00")).toBe("reconciled") // Core's microsecond format, later
+-  })
+-
+-  it("an unreadable remembered time is never released by a comparison", () => {
+-    const held = { baselinePushedAt: "garbled", heldAt: "x" }
+-    expect(pushHoldState(corePushRecord(job({ push_status: "sent", pushed_at: "2030-01-01T00:00:00Z" })), held)).toBe("held")
++    const later = (pushed_at: unknown) => laterDeliveryRecorded(corePushRecord(job({ push_status: "sent", pushed_at })), held)
++    expect(later("2026-12-01T07:00:00Z")).toBeNull() // older: a stale read
++    expect(later("2026-12-08T07:10:00Z")).toBeNull() // equal
++    expect(later("2026-12-08T07:10:00.000+00:00")).toBeNull() // the same instant, written another way
++    expect(later("2026-12-08T09:10:00+02:00")).toBeNull() // the same instant in another zone
++    expect(later("not a time")).toBeNull()
++    expect(later(1765177800000)).toBeNull() // not a string
++    expect(later("2026-12-08T07:10:00.000400+00:00")).toBeNull() // later only below a millisecond
++    expect(later("2026-12-08T07:10:01.123456+00:00")).toBe("2026-12-08T07:10:01.123456+00:00")
++    expect(laterDeliveryRecorded(corePushRecord(job({ pushed_at: "2030-01-01T00:00:00Z" })), { baselinePushedAt: "garbled", heldAt: "x" })).toBeNull()
++    expect(laterDeliveryRecorded(corePushRecord(job({ pushed_at: "2030-01-01T00:00:00Z" })), null)).toBeNull()
+   })
+ 
+   it("control: nothing remembered and no uncertain record is not held", () => {
+diff --git a/apps/web/__tests__/lib/desktop-callback.test.ts b/apps/web/__tests__/lib/desktop-callback.test.ts
+new file mode 100644
+index 000000000..430ff9ee7
+--- /dev/null
++++ b/apps/web/__tests__/lib/desktop-callback.test.ts
+@@ -0,0 +1,14 @@
++import { describe, expect, it } from "vitest"
++import { desktopCallbackScheme } from "@/lib/desktop-callback"
++
++describe("desktop sign-in callback scheme", () => {
++  it("is the production app's unless the deployment is set to QA", () => {
++    expect(desktopCallbackScheme(undefined)).toBe("gravitre")
++    expect(desktopCallbackScheme("")).toBe("gravitre")
++    expect(desktopCallbackScheme("gravitre-qa")).toBe("gravitre-qa")
++  })
++  it("never takes another scheme from configuration", () => {
++    expect(desktopCallbackScheme("javascript")).toBe("gravitre")
++    expect(desktopCallbackScheme("evil-app")).toBe("gravitre")
++  })
++})
+diff --git a/apps/web/app/(app)/assignments/[id]/page.tsx b/apps/web/app/(app)/assignments/[id]/page.tsx
+index dfaa968d6..9cf839f7d 100644
+--- a/apps/web/app/(app)/assignments/[id]/page.tsx
++++ b/apps/web/app/(app)/assignments/[id]/page.tsx
+@@ -50,6 +50,7 @@ import {
+   PUSH_WORKSPACE_CHANGED,
+   clearPushHold,
+   corePushRecord,
++  laterDeliveryRecorded,
+   pushHoldState,
+   readPushHold,
+   writePushHold,
+@@ -191,7 +192,8 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+   const agentName = handoff?.agent_name || "Agent"
+   const agentId = handoff?.agent_id
+   const departmentOf = useAgentDepartments()
+-  // An unconfirmed push stays held across reloads and tabs until Core's record of the job settles it.
++  // An unconfirmed push stays held across reloads and tabs. A later delivery time in Core's record
++  // is shown, not taken as this push's outcome: the record doesn't say which push it was.
+   const identityKey = identity?.key ?? null
+   const storedPushHold = useMemo(
+     () => (identityKey && id ? readPushHold(identityKey, id) : null),
+@@ -200,16 +202,12 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+   const pushRecord = corePushRecord(job)
+   const pushHold = pushHoldState(pushRecord, storedPushHold)
+   const pushHeld = pushHold === "core_uncertain" || pushHold === "held"
++  const laterDelivery = laterDeliveryRecorded(pushRecord, storedPushHold)
+   useEffect(() => {
+     const onStorage = () => setPushHoldTick((t) => t + 1)
+     window.addEventListener("storage", onStorage)
+     return () => window.removeEventListener("storage", onStorage)
+   }, [])
+-  useEffect(() => {
+-    if (pushHold !== "reconciled" || !identityKey) return
+-    clearPushHold(identityKey, id)
+-    setPushHoldTick((t) => t + 1)
+-  }, [pushHold, identityKey, id])
+   useEffect(() => {
+     if (pushJustHeld && pushHeld) pushNoticeRef.current?.focus()
+   }, [pushJustHeld, pushHeld])
+@@ -965,14 +963,21 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
+                 {pushHeld && !isPushing ? (
+                   <p ref={pushNoticeRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500, color: "var(--gv-amber-text)" }}>
+                     {typeof destination === "string" && destination && destination !== "export"
+-                      ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} before pushing again.`
+-                      : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Reload to see what was recorded before pushing again."}
++                      ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} for it. Push stays off here so it can't be sent twice.`
++                      : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Push stays off here so it can't be sent twice."}
+                   </p>
+                 ) : pushNotSent ? (
+                   <p ref={pushNotSentRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500 }}>
+                     {pushNotSent}
+                   </p>
+                 ) : pushNote ? <p className="asgd-note">{pushNote}</p> : null}
++                {pushHeld && !isPushing && laterDelivery ? (
++                  <p className="asgd-note">
++                    {pushRecord.destination
++                      ? `Gravitre recorded a delivery to ${pushRecord.destination} on ${shortDate(laterDelivery, true)}. It can't tell whether that was this push.`
++                      : `Gravitre recorded a delivery on ${shortDate(laterDelivery, true)}. It can't tell whether that was this push.`}
++                  </p>
++                ) : null}
+                 {!pushHeld && pushRecord.pushedAt && (pushRecord.status === "sent" || pushRecord.status === "exported") ? (
+                   <p className="asgd-note">
+                     {pushRecord.status === "sent" && pushRecord.destination
+diff --git a/apps/web/app/api/voice/session/turn/route.ts b/apps/web/app/api/voice/session/turn/route.ts
+index 9c8c2e440..947c3e016 100644
+--- a/apps/web/app/api/voice/session/turn/route.ts
++++ b/apps/web/app/api/voice/session/turn/route.ts
+@@ -1,20 +1,65 @@
+ import { NextRequest, NextResponse } from "next/server"
+ import { forwardAuthHeaders, voiceFastApiBase } from "@/lib/voice-api-proxy"
+ 
+-/** NDJSON proxy for full-duplex voice session turns (same CognitiveTurnKernel path). */
++const unavailable = (detail: string) =>
++  NextResponse.json({ error: "Voice service unavailable", detail }, { status: 502 })
++
++/**
++ * NDJSON proxy for full-duplex voice session turns (same CognitiveTurnKernel path).
++ *
++ * DEC-016: a 200 whose stream closes before its first byte is not an answer. The proxy waits for
++ * the first non-empty chunk, then passes that chunk on first, followed by the rest, unchanged. If
++ * the stream ends or fails first, it answers 502 "Voice service unavailable". It never retries: the
++ * turn may already have been acted on upstream. Refusals keep their status. Cancelling the
++ * caller's request cancels the upstream one.
++ */
+ export async function POST(request: NextRequest) {
+   const base = voiceFastApiBase()
+   const headers = forwardAuthHeaders(request, { accept: "application/x-ndjson" })
+   headers.set("content-type", "application/json")
+   const body = await request.text()
+-  const upstream = await fetch(`${base}/api/voice/session/turn`, {
+-    method: "POST", headers, body, cache: "no-store",
+-  })
+-  if (!upstream.ok || !upstream.body) {
+-    const detail = await upstream.text()
++  let upstream: Response
++  try {
++    upstream = await fetch(`${base}/api/voice/session/turn`, {
++      method: "POST", headers, body, cache: "no-store", signal: request.signal,
++    })
++  } catch {
++    return unavailable("no answer from the Voice service")
++  }
++  if (!upstream.ok) {
++    const detail = await upstream.text().catch(() => "")
+     return NextResponse.json({ error: "Voice session turn failed", detail: detail.slice(0, 800) }, { status: upstream.status })
+   }
+-  return new NextResponse(upstream.body, { status: 200, headers: {
++  if (!upstream.body) return unavailable("the Voice service answered without a stream")
++
++  const reader = upstream.body.getReader()
++  let first: Uint8Array | undefined
++  try {
++    for (;;) {
++      const { done, value } = await reader.read()
++      if (done) break
++      if (value && value.byteLength > 0) { first = value; break }
++    }
++  } catch {
++    return unavailable("the Voice stream failed before its first frame")
++  }
++  if (!first) return unavailable("the Voice service closed the stream without a frame")
++
++  const head = first
++  const stream = new ReadableStream<Uint8Array>({
++    start(controller) { controller.enqueue(head) },
++    async pull(controller) {
++      try {
++        const { done, value } = await reader.read()
++        if (done) controller.close()
++        else if (value) controller.enqueue(value)
++      } catch (err) {
++        controller.error(err)
++      }
++    },
++    cancel(reason) { return reader.cancel(reason) },
++  })
++  return new NextResponse(stream, { status: 200, headers: {
+     "content-type": upstream.headers.get("content-type") || "application/x-ndjson",
+     "cache-control": "no-store", "x-voice-session": "1", "x-originating-modality": "voice",
+     "x-write-confirm-policy": upstream.headers.get("x-write-confirm-policy") || "nl_yes_same_path_as_text",
+diff --git a/apps/web/app/desktop/connect/page.tsx b/apps/web/app/desktop/connect/page.tsx
+index b781c0527..013f316b9 100644
+--- a/apps/web/app/desktop/connect/page.tsx
++++ b/apps/web/app/desktop/connect/page.tsx
+@@ -7,6 +7,7 @@ import { getSelectedOrgFromStorage } from "@/lib/org-context"
+ import { PRODUCTION_BACKEND_URL, publicAppUrl } from "@/lib/public-urls"
+ import { Button } from "@/components/ui/button"
+ import { createCompanionSession } from "@/lib/companion-session"
++import { desktopCallbackScheme } from "@/lib/desktop-callback"
+ 
+ // The desktop app shows the same code while it waits, and only accepts a
+ // deep link that carries it back.
+@@ -60,7 +61,9 @@ function DesktopConnectInner() {
+         app_base: publicAppUrl(),
+       })
+       setStatus("Opening the desktop app…")
+-      window.location.href = `gravitre://auth?${link.toString()}`
++      // An absolute custom-scheme URL for the desktop app, not a page of this site.
++      const callback = new URL(`${desktopCallbackScheme(process.env.NEXT_PUBLIC_DESKTOP_CALLBACK_SCHEME)}://auth?${link.toString()}`)
++      window.location.assign(callback.href)
+       setTimeout(() => {
+         setBusy(false)
+         setStatus(
+diff --git a/apps/web/lib/assignments/push-hold.ts b/apps/web/lib/assignments/push-hold.ts
+index 39ed278e9..523814a28 100644
+--- a/apps/web/lib/assignments/push-hold.ts
++++ b/apps/web/lib/assignments/push-hold.ts
+@@ -3,14 +3,15 @@ import type { AgentJob } from "@/hooks/use-async-job"
+ /**
+  * A push writes outside Gravitre, and Core has no assignment-level guarantee that a second push
+  * returns the first one's result. So a push the Front couldn't confirm stays held across reloads,
+- * tabs and sign-ins until Core's own record of the job settles it:
++ * tabs and sign-ins:
+  *
+  * - Core recorded `push_status: "outcome_uncertain"`: held, whatever this browser remembers.
+- * - This browser holds a push and Core has since recorded a delivery: `pushed_at` is a valid time
+- *   strictly later than the one Core had when the push was sent (or there was none then). Only
+- *   then is the hold released. An older, equal or unreadable time keeps it, and so does the same
+- *   instant written another way: times are compared as instants, never as text.
+- * - Otherwise a remembered hold stays. Nothing expires it, and the Front never releases it itself.
++ * - This browser holds a push: held. Core's job record carries no identifier for a push attempt,
++ *   so a later `pushed_at` can't be tied to the push this browser sent. A newer delivery time is
++ *   shown as what Core recorded, never taken as the outcome of this attempt.
++ * - The hold is cleared only by Core's own answer to the push request itself (a confirmed push or
++ *   a refusal). Nothing expires it, and the Front never releases it on its own reading of the
++ *   record. Durable reconciliation of an unanswered push is Core's to provide.
+  *
+  * Holds are kept per signed-in user and workspace (the approval identity key), per assignment.
+  */
+@@ -23,7 +24,7 @@ export type CorePushRecord = {
+ 
+ export type StoredPushHold = { baselinePushedAt: string | null; heldAt: string }
+ 
+-export type PushHoldState = "core_uncertain" | "held" | "reconciled" | "none"
++export type PushHoldState = "core_uncertain" | "held" | "none"
+ 
+ const STORAGE_PREFIX = "gravitre:assignment-push-holds:v1:"
+ 
+@@ -43,8 +44,15 @@ export function corePushRecord(job: AgentJob | null | undefined): CorePushRecord
+ 
+ export function pushHoldState(record: CorePushRecord, stored: StoredPushHold | null): PushHoldState {
+   if (record.status === "outcome_uncertain") return "core_uncertain"
+-  if (!stored) return "none"
+-  return deliveredAfter(record.pushedAt, stored.baselinePushedAt) ? "reconciled" : "held"
++  return stored ? "held" : "none"
++}
++
++/**
++ * Core's delivery time, when it is a readable instant later than the one Core had when the held
++ * push was sent. For display only: it does not say this push was the one delivered.
++ */
++export function laterDeliveryRecorded(record: CorePushRecord, stored: StoredPushHold | null): string | null {
++  return stored && deliveredAfter(record.pushedAt, stored.baselinePushedAt) ? record.pushedAt : null
+ }
+ 
+ /** True only when `pushedAt` is a readable instant strictly after `baseline` (or no baseline). */
+@@ -101,7 +109,7 @@ export function writePushHold(identityKey: string, jobId: string, baselinePushed
+ export const PUSH_SAFEGUARD_NOT_SAVED = "Nothing was sent. This browser couldn't save the delivery safeguard."
+ export const PUSH_WORKSPACE_CHANGED = "Nothing was sent, because your workspace or environment changed."
+ 
+-/** Only called once Core's record shows a delivery after the held push. */
++/** Only called on Core's own answer to the push request: a confirmed push or a refusal. */
+ export function clearPushHold(identityKey: string, jobId: string): void {
+   try {
+     const all = readAll(identityKey)
+diff --git a/apps/web/lib/desktop-callback.ts b/apps/web/lib/desktop-callback.ts
+new file mode 100644
+index 000000000..90511ea02
+--- /dev/null
++++ b/apps/web/lib/desktop-callback.ts
+@@ -0,0 +1,8 @@
++/**
++ * The scheme /desktop/connect hands the desktop sign-in back on. It is set per deployment, never
++ * per link, so a crafted URL can't send a session to another app: a QA deployment sets
++ * NEXT_PUBLIC_DESKTOP_CALLBACK_SCHEME=gravitre-qa, and anything else is the production app's.
++ */
++export function desktopCallbackScheme(configured: string | undefined): "gravitre" | "gravitre-qa" {
++  return configured?.trim() === "gravitre-qa" ? "gravitre-qa" : "gravitre"
++}
+diff --git a/apps/web/lib/m1-consumer-view.ts b/apps/web/lib/m1-consumer-view.ts
+index f36903e6c..2128787e2 100644
+--- a/apps/web/lib/m1-consumer-view.ts
++++ b/apps/web/lib/m1-consumer-view.ts
+@@ -8,8 +8,18 @@
+  *   when the stage is after approval;
+  * - `taskState`: Core's conversation `task_state`, including `lifecycle_envelope`.
+  *
++ * - `voiceOutcome`: Core's business-outcome readout that the assistant and Voice present, when there is one.
++ *
+  * Nothing here adds information Core didn't publish: no per-run measurement, no deciding user,
+  * no revoked state. A run's measured value exists only as Core's per-Goal total.
++ *
++ * Evidence, not labels (M1 same-run gate). A fixture labelled "joined" proves nothing by itself.
++ * Each required stage (before measurement, after attestation, after replay) needs its own captured
++ * server responses, Goal and Voice/assistant, each with the capture context the capturing harness
++ * recorded for the request it actually sent: authenticated, workspace, environment. Front never
++ * writes that context. A response without it, from another scope, about another run or Goal,
++ * reused from another stage, or with conflicting identifiers does not count. Wrong-scope requests
++ * are kept as expected refusals.
+  */
+ import { attributedValue, buildLedger, RUN_LABEL, type AttributedValue, type RunKind } from "@/lib/goals/outcome-ledger"
+ import { describeApproveAnswer, type ApproveAnswer } from "@/lib/assistant-approve-outcome"
+@@ -28,6 +38,41 @@ export type M1Stage = {
+   executeResponse?: ApproveAnswer | null
+   taskState?: Record<string, unknown> | null
+   pendingTask?: ChatPendingTask | null
++  /** Core's business-outcome readout (the customer-facing Voice/assistant result card). */
++  voiceOutcome?: Record<string, unknown> | null
++  /** The captured server responses this stage is rendered from; required for joined acceptance. */
++  evidence?: StageEvidence | null
++}
++
++/** Recorded by the capturing harness from the request it sent; never written by Front. */
++export type CaptureContext = {
++  captureId: string
++  authenticated: boolean
++  orgId: string
++  environment: string
++  method: string
++  path: string
++  capturedAt: string
++}
++
++export type ScopedCapture<T = unknown> = { context: CaptureContext; status: number; body: T }
++
++export const M1_PHASES = ["before_measurement", "after_attestation", "after_replay"] as const
++export type M1Phase = (typeof M1_PHASES)[number]
++
++/** Which Core answer the Voice/assistant capture is: its task state, its Approve answer, or its result readout. */
++export type VoiceAnswerKind = "task_state" | "execute_response" | "outcome_readout"
++
++export type StageEvidence = {
++  phase: M1Phase
++  goal: ScopedCapture<Record<string, unknown>>
++  voice: ScopedCapture<Record<string, unknown>> & { answerKind: VoiceAnswerKind }
++}
++
++/** A request sent from the wrong scope on purpose. Core must refuse it. */
++export type RefusalEvidence = {
++  case: "wrong_workspace" | "wrong_environment" | "wrong_member"
++  capture: ScopedCapture<unknown>
+ }
+ 
+ export type M1Fixture = {
+@@ -35,6 +80,8 @@ export type M1Fixture = {
+   provenance: "mock" | "joined"
+   source: string
+   stages: M1Stage[]
++  /** Expected refusals for wrong-scope requests on the same run. */
++  refusals?: RefusalEvidence[]
+ }
+ 
+ export type GoalView = {
+@@ -103,6 +150,119 @@ export function m1Violations(stage: M1Stage, view: M1View = buildM1View(stage)):
+   return out
+ }
+ 
++const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
++const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
++
++function sameJson(a: unknown, b: unknown): boolean {
++  return JSON.stringify(a) === JSON.stringify(b)
++}
++
++/** The run ids a Voice/assistant answer names, read only from where that kind of answer carries one. */
++export function voiceAnswerRunIds(kind: VoiceAnswerKind, body: Record<string, unknown>): string[] {
++  const ids = new Set<string>()
++  const add = (v: unknown) => { const t = text(v); if (t) ids.add(t) }
++  if (kind === "execute_response") {
++    const result = rec(body.execution_result)
++    add(rec(result?.structured)?.runId)
++    for (const a of Array.isArray(result?.artifacts) ? result.artifacts : []) add(rec(rec(a)?.metadata)?.runId)
++    const envelope = rec(rec(body.task_state)?.lifecycle_envelope)
++    add(envelope?.run_id)
++    add(envelope?.runId)
++  } else if (kind === "task_state") {
++    const envelope = rec(body.lifecycle_envelope)
++    add(envelope?.run_id)
++    add(envelope?.runId)
++  } else {
++    add(body.runId)
++  }
++  return [...ids]
++}
++
++/** Workspace ids a response body states about itself; they must agree with the capture context. */
++function bodyOrgIds(body: Record<string, unknown>): string[] {
++  return [text(body.orgId), text(body.org_id)].filter((v): v is string => Boolean(v))
++}
++
++function contextProblems(label: string, capture: ScopedCapture<unknown> | null | undefined, scope: M1Stage["scope"]): string[] {
++  if (!capture?.context) return [`${label}: no capture context, so it can't show which workspace it came from`]
++  const c = capture.context
++  const out: string[] = []
++  if (!text(c.captureId)) out.push(`${label}: capture has no id`)
++  if (c.authenticated !== true) out.push(`${label}: not an authenticated request`)
++  if (c.orgId !== scope.orgId) out.push(`${label}: captured in workspace ${c.orgId || "(none)"}, not ${scope.orgId}`)
++  if (c.environment !== scope.environment) out.push(`${label}: captured in environment ${c.environment || "(none)"}, not ${scope.environment}`)
++  if (capture.status !== 200) out.push(`${label}: Core answered ${capture.status}, not a positive response`)
++  return out
++}
++
++/** Problems with one stage's evidence. Empty means this stage's evidence holds. */
++export function stageEvidenceProblems(stage: M1Stage): string[] {
++  const ev = stage.evidence
++  if (!ev) return ["no captured server responses"]
++  const out: string[] = []
++  out.push(...contextProblems("Goal response", ev.goal, stage.scope))
++  out.push(...contextProblems("Voice/assistant response", ev.voice, stage.scope))
++  const goalBody = rec(ev.goal?.body) ?? {}
++  const objective = text(goalBody.objectiveId)
++  if (objective !== stage.originatingGoalId) out.push(`Goal response is for ${objective ?? "(no Goal)"}, not ${stage.originatingGoalId}`)
++  const listed = buildLedger(goalBody.linkedRecords as never).some((r) => r.runId === stage.runId)
++  if (!listed) out.push(`Goal response doesn't list run ${stage.runId}`)
++  if (!sameJson(stage.goals[stage.originatingGoalId], goalBody)) out.push("the Goal view isn't rendered from the captured Goal response")
++  const voiceBody = rec(ev.voice?.body) ?? {}
++  const runs = voiceAnswerRunIds(ev.voice?.answerKind, voiceBody)
++  if (runs.length === 0) out.push("Voice/assistant response names no run")
++  for (const id of runs) if (id !== stage.runId) out.push(`Voice/assistant response is for run ${id}, not ${stage.runId}`)
++  for (const org of bodyOrgIds(voiceBody)) {
++    if (ev.voice?.context && org !== ev.voice.context.orgId) out.push(`Voice/assistant response says workspace ${org}, but was captured in ${ev.voice.context.orgId}`)
++  }
++  const rendered =
++    ev.voice?.answerKind === "task_state" ? stage.taskState
++      : ev.voice?.answerKind === "execute_response" ? stage.executeResponse
++        : stage.voiceOutcome
++  if (!sameJson(rendered, voiceBody)) out.push("the Voice/assistant view isn't rendered from the captured response")
++  return out
++}
++
++export type StageVerdict = { phase: M1Phase; verified: boolean; problems: string[] }
++
++/**
++ * Same-run evidence for a joined fixture: each required stage verified or not (with why), and the
++ * fixture-wide problems: missing or repeated stages, a capture reused across stages, and the
++ * wrong-scope refusals.
++ */
++export function m1EvidenceReport(fixture: M1Fixture): { stages: StageVerdict[]; problems: string[] } {
++  const problems: string[] = []
++  const stages: StageVerdict[] = M1_PHASES.map((phase) => {
++    const matches = fixture.stages.filter((s) => s.evidence?.phase === phase)
++    if (matches.length === 0) return { phase, verified: false, problems: ["unverified: no capture for this stage"] }
++    if (matches.length > 1) return { phase, verified: false, problems: [`${matches.length} captures claim this stage`] }
++    const p = stageEvidenceProblems(matches[0])
++    return { phase, verified: p.length === 0, problems: p }
++  })
++  const runIds = new Set(fixture.stages.filter((s) => s.evidence).map((s) => s.runId))
++  if (runIds.size > 1) problems.push(`evidence covers ${runIds.size} runs; one run is required`)
++  const seen = new Map<string, string>()
++  for (const s of fixture.stages) {
++    for (const cap of [s.evidence?.goal, s.evidence?.voice]) {
++      const id = text(cap?.context?.captureId)
++      if (!id) continue
++      const first = seen.get(id)
++      if (first && first !== s.evidence!.phase) problems.push(`capture ${id} is used for both ${first} and ${s.evidence!.phase}`)
++      else seen.set(id, s.evidence!.phase)
++    }
++  }
++  const scope = fixture.stages.find((s) => s.evidence)?.scope
++  const refusals = fixture.refusals ?? []
++  if (!refusals.some((r) => r.case === "wrong_workspace")) problems.push("no wrong-workspace refusal captured")
++  for (const r of refusals) {
++    const c = r.capture
++    if (![401, 403, 404].includes(c?.status)) problems.push(`${r.case}: expected a refusal, Core answered ${c?.status}`)
++    if (scope && r.case === "wrong_workspace" && c?.context?.orgId === scope.orgId) problems.push("wrong_workspace: the request was sent in the right workspace")
++    if (scope && r.case === "wrong_environment" && c?.context?.environment === scope.environment) problems.push("wrong_environment: the request was sent in the right environment")
++  }
++  return { stages, problems }
++}
++
+ const totalKey = (v: AttributedValue) => (v.state === "unknown" ? "unknown" : `${v.state}:${v.value}`)
+ 
+ /**
+@@ -113,6 +273,12 @@ export function m1FixtureViolations(fixture: M1Fixture): string[] {
+   const out: string[] = []
+   const views = fixture.stages.map((stage) => ({ stage, view: buildM1View(stage) }))
+   for (const { stage, view } of views) for (const v of m1Violations(stage, view)) out.push(`${stage.label}: ${v}`)
++  if (fixture.provenance === "joined") {
++    // "joined" is a claim; only the captured, scope-bound responses can back it.
++    const report = m1EvidenceReport(fixture)
++    for (const s of report.stages) for (const p of s.problems) out.push(`${s.phase}: ${p}`)
++    out.push(...report.problems)
++  }
+   const ids = new Set(fixture.stages.flatMap((s) => Object.keys(s.goals)))
+   for (const goalId of ids) {
+     const totals = views.map(({ stage, view }) => ({
+diff --git a/e2e/front-journey/assignment-push-hold.spec.ts b/e2e/front-journey/assignment-push-hold.spec.ts
+index 729c7c093..a97dadece 100644
+--- a/e2e/front-journey/assignment-push-hold.spec.ts
++++ b/e2e/front-journey/assignment-push-hold.spec.ts
+@@ -2,7 +2,8 @@ import { expect, test, type Page } from "@playwright/test"
+ import { calls, installOverrides, noHorizontalOverflow, persona, type Overrides } from "./fixtures"
+ 
+ /**
+- * An unconfirmed push stays held until Core's record settles it, ISOLATED LOCAL FIXTURES (no Core).
++ * An unconfirmed push stays held, ISOLATED LOCAL FIXTURES (no Core). Core's job record has no
++ * identifier for a push attempt, so a later delivery time in it is shown but never releases the hold.
+  * Every reload below brings back the fixture's original read, which has no push recorded, so a
+  * hold that survives it can only come from the hold the page wrote before sending. A 409 is read
+  * against Core's record: outcome_uncertain is held, a block is a refusal.
+@@ -50,14 +51,14 @@ const setReply = (page: Page, key: string, reply: { status?: number; body: unkno
+ const pushButton = (page: Page) => page.getByRole("button", { name: "Push", exact: true })
+ const notice = (page: Page) => page.getByRole("status").filter({ hasText: "may or may not have been delivered" })
+ 
+-test.describe("Assignment: an unconfirmed push stays held until Core settles it", () => {
++test.describe("Assignment: an unconfirmed push stays held", () => {
+   test("no answer, then reload: still held, Push not offered, nothing sent again", async ({ page }, info) => {
+     const errors = await open(page, { [PUSH]: { status: 504, body: { detail: "Upstream timed out" } } })
+     await pushButton(page).click()
+     await expect(notice(page)).toBeFocused()
+     await page.reload()
+     await expect(notice(page)).toBeVisible()
+-    await expect(notice(page)).toContainText("Check HubSpot before pushing again")
++    await expect(notice(page)).toContainText("Check HubSpot for it. Push stays off here so it can't be sent twice.")
+     await expect(pushButton(page)).toBeDisabled()
+     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-push-held-after-reload.png` })
+     await page.waitForTimeout(400)
+@@ -67,18 +68,33 @@ test.describe("Assignment: an unconfirmed push stays held until Core settles it"
+     expect(errors).toEqual([])
+   })
+ 
+-  test("released only when Core records a delivery after it", async ({ page }) => {
++  test("a newer delivery time from Core is shown, but doesn't release the hold or send anything", async ({ page }, info) => {
+     const errors = await open(page, { [PUSH]: { status: 504, body: { detail: "Upstream timed out" } } })
+     await pushButton(page).click()
+     await expect(notice(page)).toBeVisible()
+     await page.reload()
+-    await expect(pushButton(page)).toBeDisabled()
+-    await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" }) })
++    await expect.poll(() => calls(page, `GET ${READ}`)).toBe(1)
++    await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z", push_destination: "HubSpot" }) })
+     await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
+     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+-    await expect(pushButton(page)).toBeEnabled()
+-    await expect(notice(page)).toHaveCount(0)
+-    await expect(page.getByText(/^Last pushed to HubSpot on /)).toBeVisible()
++    await expect.poll(() => calls(page, `GET ${READ}`)).toBeGreaterThan(1)
++    await expect(page.getByText(/^Gravitre recorded a delivery to HubSpot on .+\. It can't tell whether that was this push\.$/)).toBeVisible()
++    await expect(pushButton(page)).toBeDisabled()
++    await expect(notice(page)).toBeVisible()
++    await expect(page.getByText(/^Last pushed to HubSpot on /)).toHaveCount(0)
++    await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-assignment-push-held-newer-time.png` })
++    // Still held in a second tab, and after another reload: nothing was released or sent.
++    const other = await page.context().newPage()
++    await installOverrides(other, { ...persona.smbOwner, [READ]: { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-08T07:10:00Z" }) } })
++    await other.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
++    await other.goto("/e2e/shots/assignment-detail")
++    await expect(notice(other)).toBeVisible()
++    await expect(pushButton(other)).toBeDisabled()
++    await page.reload()
++    await expect(notice(page)).toBeVisible()
++    await page.waitForTimeout(400)
++    expect(await calls(page, PUSH)).toBe(0)
++    expect(await calls(other, PUSH)).toBe(0)
+     expect(errors).toEqual([])
+   })
+ 
+@@ -90,6 +106,8 @@ test.describe("Assignment: an unconfirmed push stays held until Core settles it"
+     await pushButton(page).click()
+     await expect(notice(page)).toBeVisible()
+     await page.reload()
++    // The 5 s focus window starts at the page's own read after the reload, not at the reload.
++    await expect.poll(() => calls(page, `GET ${READ}`)).toBe(1)
+     await setReply(page, READ, { body: finishedJob({ push_status: "sent", pushed_at: "2026-12-01T07:00:00Z" }) })
+     await page.waitForTimeout(5500) // SWR ignores focus for 5 s after a read
+     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+diff --git a/e2e/front-journey/assignment-read-push.spec.ts b/e2e/front-journey/assignment-read-push.spec.ts
+index d4cae722a..b37ec3c3b 100644
+--- a/e2e/front-journey/assignment-read-push.spec.ts
++++ b/e2e/front-journey/assignment-read-push.spec.ts
+@@ -53,7 +53,7 @@ test.describe("Assignment: read and push", () => {
+     await pushButton(page).click()
+     await expect.poll(() => calls(page, PUSH)).toBe(1)
+     await expect(notice(page)).toBeVisible()
+-    await expect(notice(page)).toContainText("Check HubSpot before pushing again")
++    await expect(notice(page)).toContainText("Check HubSpot for it. Push stays off here so it can't be sent twice.")
+     await expect(notice(page)).toBeFocused()
+     await expect(pushButton(page)).toBeDisabled()
+     await expect(page.getByText(/Pushed to HubSpot/)).toHaveCount(0)

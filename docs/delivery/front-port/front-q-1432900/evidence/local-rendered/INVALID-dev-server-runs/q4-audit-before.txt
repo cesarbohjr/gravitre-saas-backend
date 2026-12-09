@@ -1,0 +1,311 @@
+[WebServer] ⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+[WebServer]  We detected multiple lockfiles and selected the directory of /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/pnpm-lock.yaml as the root directory.
+[WebServer]  To silence this warning, set `turbopack.root` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+[WebServer]    See https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack#root-directory for more information.
+[WebServer]  Detected additional lockfiles: 
+[WebServer]    * /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/pnpm-lock.yaml
+[WebServer] 
+[WebServer] ⚠ Slow filesystem detected. The benchmark took 808ms. If /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/.next/dev is a network drive, consider moving it to a local folder.
+[WebServer] See more: https://nextjs.org/docs/app/guides/local-development
+[WebServer] ⚠ The Edge Runtime is deprecated. You can use the "nodejs" runtime instead. Learn more: https://nextjs.org/docs/messages/edge-runtime-deprecated
+
+Running 96 tests using 2 workers
+
+AUDIT	mobile-chromium	smbMember	home	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	home	small-target 112x21: a "<a style="text-decoration:none;font-weight:500" href="/agents">7<!-- --> of <!-- -->7<!-- "
+AUDIT	mobile-chromium	smbMember	home	small-target 330x21: a "<a href="/approvals" style="font-size: 14px; font-weight: 500; text-decoration: none;">See"
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓   2 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember home (31.6s)
+AUDIT	desktop-chromium	smbMember	home	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓   1 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember home (32.3s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	smbMember	goals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓   4 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goals (7.8s)
+AUDIT	mobile-chromium	smbMember	goals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	goals	small-target 257x21: a "<a href="/goals/goal_churn">Cut first-90-day churn below 4%</a>"
+AUDIT	mobile-chromium	smbMember	goals	small-target 132x21: a.gv-link "<a class="gv-link" href="/marketplace/assets">See all in Explore →</a>"
+AUDIT	mobile-chromium	smbMember	goals	small-target 263x18: a "<a href="/approvals?id=apr_01hq9d4k2m">Create HubSpot contact for Priya Raman</a>"
+AUDIT	mobile-chromium	smbMember	goals	small-target 334x18: a "<a href="/approvals?id=apr_01hq9c8b1x">Update Salesforce opportunity stage to Negotiation<"
+AUDIT	mobile-chromium	smbMember	goals	small-target 337x18: a "<a href="/approvals?id=apr_01hq9a2f7t">Grant Zendesk write scope to the support workflow</"
+  ✓   3 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goals (9.7s)
+AUDIT	desktop-chromium	smbMember	goal-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓   5 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goal-detail (2.2s)
+AUDIT	mobile-chromium	smbMember	goal-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 38x21: a "<a href="/goals">Goals</a>"
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 212x19: a "<a href="/approvals?id=appr_shot_1">A decision is waiting on you</a>"
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 159x19: a "<a href="/runs/run_shot_b">2 verified successes</a>"
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 287x19: a "<a href="/runs/run_shot_d">Run finished with no verified outcome</a>"
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 187x19: a "<a href="/runs/run_shot_f">Verified as unsuccessful</a>"
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 266x19: a "<a href="/runs/run_shot_g">Run finished · evidence unavailable</a>"
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 76x19: a "<a href="/runs/run_shot_e">Run failed</a>"
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 201x19: a "<a href="/plays/invoice_follow_up">Overdue invoice follow-up</a>"
+AUDIT	mobile-chromium	smbMember	goal-detail	small-target 143x19: a "<a href="/plays/payment_plan_offer">Payment plan offer</a>"
+  ✓   6 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goal-detail (2.1s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	mobile-chromium	smbMember	plays	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	desktop-chromium	smbMember	plays	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓   7 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember plays (7.9s)
+  ✓   8 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember plays (6.8s)
+  ✓  10 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember play-detail (3.1s)
+  ✓   9 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember play-detail (3.1s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	mobile-chromium	smbMember	approvals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	approvals	small-target 99x21: button.ov-linkbtn.ov-back "<button type="button" class="ov-linkbtn ov-back">Back to the list</button>"
+AUDIT	mobile-chromium	smbMember	approvals	small-target 112x21: a "<a href="/trust-safety?tab=policies">Review policy →</a>"
+AUDIT	desktop-chromium	smbMember	approvals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  11 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember approvals (6.8s)
+  ✓  12 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember approvals (6.8s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	smbMember	assignments	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  14 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignments (6.2s)
+AUDIT	mobile-chromium	smbMember	assignments	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	assignments	small-target 93x20: a "<a href="/approvals">Decision queue</a>"
+  ✓  13 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignments (6.5s)
+AUDIT	desktop-chromium	smbMember	assignment-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	assignment-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	assignment-detail	no-name: button.inline-flex.items-center "<button data-slot="button" class="inline-flex items-center justify-center whitespace-nowra"
+AUDIT	mobile-chromium	smbMember	assignment-detail	small-target 90x21: a "<a href="/assignments">Assignments</a>"
+AUDIT	mobile-chromium	smbMember	assignment-detail	small-target 123x20: button.ov-linkbtn.asgd-goal-unlink "<button type="button" class="ov-linkbtn asgd-goal-unlink">Unlink from this goal</button>"
+AUDIT	desktop-chromium	smbMember	assignment-detail	no-name: button.inline-flex.items-center "<button data-slot="button" class="inline-flex items-center justify-center whitespace-nowra"
+  ✓  15 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignment-detail (3.8s)
+  ✓  16 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignment-detail (4.1s)
+AUDIT	mobile-chromium	smbMember	workflows	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	desktop-chromium	smbMember	workflows	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  17 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember workflows (10.0s)
+  ✓  18 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember workflows (9.7s)
+AUDIT	mobile-chromium	smbMember	schedules	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	desktop-chromium	smbMember	schedules	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  19 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember schedules (7.0s)
+  ✓  20 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember schedules (7.1s)
+AUDIT	desktop-chromium	smbMember	settings-roles	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	settings-roles	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  21 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember settings-roles (6.3s)
+  ✓  22 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember settings-roles (6.3s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	smbMember	lite-tasks	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	lite-tasks	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbMember	lite-tasks	small-target 19x32: button.relative.inline-flex "<button type="button" role="tab" aria-selected="true" tabindex="0" class="relative inline-"
+  ✓  23 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember lite-tasks (6.6s)
+  ✓  24 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember lite-tasks (6.3s)
+AUDIT	mobile-chromium	smbOwner	home	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbOwner	home	small-target 112x21: a "<a style="text-decoration:none;font-weight:500" href="/agents">7<!-- --> of <!-- -->7<!-- "
+AUDIT	mobile-chromium	smbOwner	home	small-target 330x21: a "<a href="/approvals" style="font-size: 14px; font-weight: 500; text-decoration: none;">See"
+AUDIT	desktop-chromium	smbOwner	home	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  25 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner home (4.2s)
+  ✓  26 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner home (4.3s)
+AUDIT	mobile-chromium	smbOwner	goals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbOwner	goals	small-target 257x21: a "<a href="/goals/goal_churn">Cut first-90-day churn below 4%</a>"
+AUDIT	mobile-chromium	smbOwner	goals	small-target 132x21: a.gv-link "<a class="gv-link" href="/marketplace/assets">See all in Explore →</a>"
+AUDIT	mobile-chromium	smbOwner	goals	small-target 263x18: a "<a href="/approvals?id=apr_01hq9d4k2m">Create HubSpot contact for Priya Raman</a>"
+AUDIT	mobile-chromium	smbOwner	goals	small-target 334x18: a "<a href="/approvals?id=apr_01hq9c8b1x">Update Salesforce opportunity stage to Negotiation<"
+AUDIT	mobile-chromium	smbOwner	goals	small-target 337x18: a "<a href="/approvals?id=apr_01hq9a2f7t">Grant Zendesk write scope to the support workflow</"
+AUDIT	desktop-chromium	smbOwner	goals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  27 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goals (5.9s)
+  ✓  28 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goals (5.6s)
+AUDIT	desktop-chromium	smbOwner	goal-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  29 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goal-detail (2.1s)
+AUDIT	mobile-chromium	smbOwner	goal-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 38x21: a "<a href="/goals">Goals</a>"
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 212x19: a "<a href="/approvals?id=appr_shot_1">A decision is waiting on you</a>"
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 159x19: a "<a href="/runs/run_shot_b">2 verified successes</a>"
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 287x19: a "<a href="/runs/run_shot_d">Run finished with no verified outcome</a>"
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 187x19: a "<a href="/runs/run_shot_f">Verified as unsuccessful</a>"
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 266x19: a "<a href="/runs/run_shot_g">Run finished · evidence unavailable</a>"
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 76x19: a "<a href="/runs/run_shot_e">Run failed</a>"
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 201x19: a "<a href="/plays/invoice_follow_up">Overdue invoice follow-up</a>"
+AUDIT	mobile-chromium	smbOwner	goal-detail	small-target 143x19: a "<a href="/plays/payment_plan_offer">Payment plan offer</a>"
+  ✓  30 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goal-detail (3.1s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	smbOwner	plays	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  31 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner plays (3.3s)
+AUDIT	mobile-chromium	smbOwner	plays	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  32 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner plays (2.8s)
+  ✓  33 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner play-detail (1.8s)
+  ✓  34 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner play-detail (1.8s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	smbOwner	approvals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  35 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner approvals (3.4s)
+AUDIT	mobile-chromium	smbOwner	approvals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbOwner	approvals	small-target 99x21: button.ov-linkbtn.ov-back "<button type="button" class="ov-linkbtn ov-back">Back to the list</button>"
+AUDIT	mobile-chromium	smbOwner	approvals	small-target 112x21: a "<a href="/trust-safety?tab=policies">Review policy →</a>"
+  ✓  36 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner approvals (3.9s)
+AUDIT	desktop-chromium	smbOwner	assignments	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  37 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignments (2.8s)
+AUDIT	mobile-chromium	smbOwner	assignments	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbOwner	assignments	small-target 93x20: a "<a href="/approvals">Decision queue</a>"
+  ✓  38 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignments (2.6s)
+AUDIT	desktop-chromium	smbOwner	assignment-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	desktop-chromium	smbOwner	assignment-detail	no-name: button.inline-flex.items-center "<button data-slot="button" class="inline-flex items-center justify-center whitespace-nowra"
+  ✓  39 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignment-detail (3.2s)
+AUDIT	mobile-chromium	smbOwner	assignment-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbOwner	assignment-detail	no-name: button.inline-flex.items-center "<button data-slot="button" class="inline-flex items-center justify-center whitespace-nowra"
+AUDIT	mobile-chromium	smbOwner	assignment-detail	small-target 90x21: a "<a href="/assignments">Assignments</a>"
+AUDIT	mobile-chromium	smbOwner	assignment-detail	small-target 123x20: button.ov-linkbtn.asgd-goal-unlink "<button type="button" class="ov-linkbtn asgd-goal-unlink">Unlink from this goal</button>"
+  ✓  40 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignment-detail (3.7s)
+AUDIT	desktop-chromium	smbOwner	workflows	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  41 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner workflows (4.0s)
+AUDIT	mobile-chromium	smbOwner	workflows	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  42 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner workflows (4.1s)
+AUDIT	desktop-chromium	smbOwner	schedules	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  43 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner schedules (4.2s)
+AUDIT	mobile-chromium	smbOwner	schedules	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  44 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner schedules (4.3s)
+AUDIT	desktop-chromium	smbOwner	settings-roles	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  45 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner settings-roles (3.2s)
+AUDIT	mobile-chromium	smbOwner	settings-roles	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  46 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner settings-roles (3.2s)
+AUDIT	desktop-chromium	smbOwner	lite-tasks	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  47 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner lite-tasks (2.8s)
+AUDIT	mobile-chromium	smbOwner	lite-tasks	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	smbOwner	lite-tasks	small-target 19x32: button.relative.inline-flex "<button type="button" role="tab" aria-selected="true" tabindex="0" class="relative inline-"
+  ✓  48 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner lite-tasks (2.8s)
+AUDIT	desktop-chromium	msp	home	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  49 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp home (3.6s)
+AUDIT	mobile-chromium	msp	home	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	msp	home	small-target 112x21: a "<a style="text-decoration:none;font-weight:500" href="/agents">7<!-- --> of <!-- -->7<!-- "
+AUDIT	mobile-chromium	msp	home	small-target 330x21: a "<a href="/approvals" style="font-size: 14px; font-weight: 500; text-decoration: none;">See"
+  ✓  50 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp home (4.2s)
+AUDIT	desktop-chromium	msp	goals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  51 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goals (2.7s)
+AUDIT	mobile-chromium	msp	goals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	msp	goals	small-target 257x21: a "<a href="/goals/goal_churn">Cut first-90-day churn below 4%</a>"
+AUDIT	mobile-chromium	msp	goals	small-target 132x21: a.gv-link "<a class="gv-link" href="/marketplace/assets">See all in Explore →</a>"
+AUDIT	mobile-chromium	msp	goals	small-target 263x18: a "<a href="/approvals?id=apr_01hq9d4k2m">Create HubSpot contact for Priya Raman</a>"
+AUDIT	mobile-chromium	msp	goals	small-target 334x18: a "<a href="/approvals?id=apr_01hq9c8b1x">Update Salesforce opportunity stage to Negotiation<"
+AUDIT	mobile-chromium	msp	goals	small-target 337x18: a "<a href="/approvals?id=apr_01hq9a2f7t">Grant Zendesk write scope to the support workflow</"
+AUDIT	desktop-chromium	msp	goal-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  53 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goal-detail (2.1s)
+  ✓  52 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goals (2.8s)
+AUDIT	mobile-chromium	msp	goal-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	msp	goal-detail	small-target 38x21: a "<a href="/goals">Goals</a>"
+AUDIT	mobile-chromium	msp	goal-detail	small-target 212x19: a "<a href="/approvals?id=appr_shot_1">A decision is waiting on you</a>"
+AUDIT	mobile-chromium	msp	goal-detail	small-target 159x19: a "<a href="/runs/run_shot_b">2 verified successes</a>"
+AUDIT	mobile-chromium	msp	goal-detail	small-target 287x19: a "<a href="/runs/run_shot_d">Run finished with no verified outcome</a>"
+AUDIT	mobile-chromium	msp	goal-detail	small-target 187x19: a "<a href="/runs/run_shot_f">Verified as unsuccessful</a>"
+AUDIT	mobile-chromium	msp	goal-detail	small-target 266x19: a "<a href="/runs/run_shot_g">Run finished · evidence unavailable</a>"
+AUDIT	mobile-chromium	msp	goal-detail	small-target 76x19: a "<a href="/runs/run_shot_e">Run failed</a>"
+AUDIT	mobile-chromium	msp	goal-detail	small-target 201x19: a "<a href="/plays/invoice_follow_up">Overdue invoice follow-up</a>"
+AUDIT	mobile-chromium	msp	goal-detail	small-target 143x19: a "<a href="/plays/payment_plan_offer">Payment plan offer</a>"
+  ✓  55 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goal-detail (2.3s)
+AUDIT	desktop-chromium	msp	plays	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  54 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp plays (2.8s)
+  ✓  57 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp play-detail (2.1s)
+AUDIT	mobile-chromium	msp	plays	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  56 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp plays (3.7s)
+AUDIT	desktop-chromium	msp	approvals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  58 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp approvals (2.2s)
+  ✓  59 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp play-detail (1.8s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	mobile-chromium	msp	approvals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	msp	approvals	small-target 99x21: button.ov-linkbtn.ov-back "<button type="button" class="ov-linkbtn ov-back">Back to the list</button>"
+AUDIT	mobile-chromium	msp	approvals	small-target 112x21: a "<a href="/trust-safety?tab=policies">Review policy →</a>"
+AUDIT	desktop-chromium	msp	assignments	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  60 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignments (3.4s)
+  ✓  61 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp approvals (2.6s)
+AUDIT	mobile-chromium	msp	assignments	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	msp	assignments	small-target 93x20: a "<a href="/approvals">Decision queue</a>"
+  ✓  63 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignments (2.9s)
+AUDIT	desktop-chromium	msp	assignment-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	desktop-chromium	msp	assignment-detail	no-name: button.inline-flex.items-center "<button data-slot="button" class="inline-flex items-center justify-center whitespace-nowra"
+  ✓  62 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignment-detail (3.4s)
+AUDIT	mobile-chromium	msp	assignment-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	msp	assignment-detail	no-name: button.inline-flex.items-center "<button data-slot="button" class="inline-flex items-center justify-center whitespace-nowra"
+AUDIT	mobile-chromium	msp	assignment-detail	small-target 90x21: a "<a href="/assignments">Assignments</a>"
+AUDIT	mobile-chromium	msp	assignment-detail	small-target 123x20: button.ov-linkbtn.asgd-goal-unlink "<button type="button" class="ov-linkbtn asgd-goal-unlink">Unlink from this goal</button>"
+  ✓  64 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignment-detail (3.2s)
+AUDIT	desktop-chromium	msp	workflows	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  65 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp workflows (3.6s)
+AUDIT	mobile-chromium	msp	workflows	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  66 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp workflows (4.0s)
+AUDIT	desktop-chromium	msp	schedules	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  67 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp schedules (3.5s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	msp	settings-roles	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  69 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp settings-roles (3.6s)
+AUDIT	mobile-chromium	msp	schedules	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  68 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp schedules (5.4s)
+AUDIT	desktop-chromium	msp	lite-tasks	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  70 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp lite-tasks (2.4s)
+AUDIT	mobile-chromium	msp	settings-roles	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  71 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp settings-roles (3.2s)
+AUDIT	desktop-chromium	enterprise	home	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  72 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise home (3.7s)
+AUDIT	mobile-chromium	msp	lite-tasks	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	msp	lite-tasks	small-target 19x32: button.relative.inline-flex "<button type="button" role="tab" aria-selected="true" tabindex="0" class="relative inline-"
+  ✓  73 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp lite-tasks (2.7s)
+AUDIT	desktop-chromium	enterprise	goals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  74 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goals (3.3s)
+AUDIT	mobile-chromium	enterprise	home	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	home	small-target 112x21: a "<a style="text-decoration:none;font-weight:500" href="/agents">7<!-- --> of <!-- -->7<!-- "
+AUDIT	mobile-chromium	enterprise	home	small-target 330x21: a "<a href="/approvals" style="font-size: 14px; font-weight: 500; text-decoration: none;">See"
+  ✓  75 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise home (3.6s)
+AUDIT	desktop-chromium	enterprise	goal-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  76 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goal-detail (2.0s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	enterprise	plays	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	goals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	goals	small-target 257x21: a "<a href="/goals/goal_churn">Cut first-90-day churn below 4%</a>"
+AUDIT	mobile-chromium	enterprise	goals	small-target 132x21: a.gv-link "<a class="gv-link" href="/marketplace/assets">See all in Explore →</a>"
+AUDIT	mobile-chromium	enterprise	goals	small-target 263x18: a "<a href="/approvals?id=apr_01hq9d4k2m">Create HubSpot contact for Priya Raman</a>"
+AUDIT	mobile-chromium	enterprise	goals	small-target 334x18: a "<a href="/approvals?id=apr_01hq9c8b1x">Update Salesforce opportunity stage to Negotiation<"
+AUDIT	mobile-chromium	enterprise	goals	small-target 337x18: a "<a href="/approvals?id=apr_01hq9a2f7t">Grant Zendesk write scope to the support workflow</"
+  ✓  78 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise plays (3.8s)
+  ✓  77 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goals (4.4s)
+  ✓  79 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise play-detail (1.9s)
+AUDIT	mobile-chromium	enterprise	goal-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 38x21: a "<a href="/goals">Goals</a>"
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 212x19: a "<a href="/approvals?id=appr_shot_1">A decision is waiting on you</a>"
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 159x19: a "<a href="/runs/run_shot_b">2 verified successes</a>"
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 287x19: a "<a href="/runs/run_shot_d">Run finished with no verified outcome</a>"
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 187x19: a "<a href="/runs/run_shot_f">Verified as unsuccessful</a>"
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 266x19: a "<a href="/runs/run_shot_g">Run finished · evidence unavailable</a>"
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 76x19: a "<a href="/runs/run_shot_e">Run failed</a>"
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 201x19: a "<a href="/plays/invoice_follow_up">Overdue invoice follow-up</a>"
+AUDIT	mobile-chromium	enterprise	goal-detail	small-target 143x19: a "<a href="/plays/payment_plan_offer">Payment plan offer</a>"
+  ✓  80 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goal-detail (2.2s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	enterprise	approvals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	plays	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  81 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise approvals (3.8s)
+  ✓  82 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise plays (3.5s)
+  ✓  84 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise play-detail (2.0s)
+AUDIT	desktop-chromium	enterprise	assignments	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  83 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignments (2.6s)
+AUDIT	mobile-chromium	enterprise	approvals	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	approvals	small-target 99x21: button.ov-linkbtn.ov-back "<button type="button" class="ov-linkbtn ov-back">Back to the list</button>"
+AUDIT	mobile-chromium	enterprise	approvals	small-target 112x21: a "<a href="/trust-safety?tab=policies">Review policy →</a>"
+AUDIT	desktop-chromium	enterprise	assignment-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	desktop-chromium	enterprise	assignment-detail	no-name: button.inline-flex.items-center "<button data-slot="button" class="inline-flex items-center justify-center whitespace-nowra"
+  ✓  86 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignment-detail (3.2s)
+  ✓  85 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise approvals (3.7s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	enterprise	workflows	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  87 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise workflows (4.0s)
+AUDIT	mobile-chromium	enterprise	assignments	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	assignments	small-target 93x20: a "<a href="/approvals">Decision queue</a>"
+  ✓  88 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignments (4.7s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	desktop-chromium	enterprise	schedules	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  89 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise schedules (3.7s)
+AUDIT	mobile-chromium	enterprise	assignment-detail	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	assignment-detail	no-name: button.inline-flex.items-center "<button data-slot="button" class="inline-flex items-center justify-center whitespace-nowra"
+AUDIT	mobile-chromium	enterprise	assignment-detail	small-target 90x21: a "<a href="/assignments">Assignments</a>"
+AUDIT	mobile-chromium	enterprise	assignment-detail	small-target 123x20: button.ov-linkbtn.asgd-goal-unlink "<button type="button" class="ov-linkbtn asgd-goal-unlink">Unlink from this goal</button>"
+  ✓  90 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignment-detail (4.0s)
+AUDIT	desktop-chromium	enterprise	settings-roles	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  91 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise settings-roles (2.7s)
+AUDIT	mobile-chromium	enterprise	workflows	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  92 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise workflows (4.2s)
+AUDIT	desktop-chromium	enterprise	lite-tasks	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  93 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise lite-tasks (3.2s)
+AUDIT	mobile-chromium	enterprise	schedules	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  94 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise schedules (3.7s)
+AUDIT	mobile-chromium	enterprise	settings-roles	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+  ✓  95 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise settings-roles (3.2s)
+AUDIT	mobile-chromium	enterprise	lite-tasks	no-name: a.flex.min-h-11 "<a class="flex min-h-11 min-w-0 flex-1 items-center rounded-md focus-visible:outline-none "
+AUDIT	mobile-chromium	enterprise	lite-tasks	small-target 19x32: button.relative.inline-flex "<button type="button" role="tab" aria-selected="true" tabindex="0" class="relative inline-"
+  ✓  96 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise lite-tasks (3.0s)
+
+  96 passed (4.8m)

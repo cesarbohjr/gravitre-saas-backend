@@ -1,0 +1,149 @@
+[WebServer] ⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+[WebServer]  We detected multiple lockfiles and selected the directory of /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/pnpm-lock.yaml as the root directory.
+[WebServer]  To silence this warning, set `turbopack.root` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+[WebServer]    See https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack#root-directory for more information.
+[WebServer]  Detected additional lockfiles: 
+[WebServer]    * /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/pnpm-lock.yaml
+[WebServer] 
+[WebServer] ⚠ The Edge Runtime is deprecated. You can use the "nodejs" runtime instead. Learn more: https://nextjs.org/docs/messages/edge-runtime-deprecated
+
+Running 96 tests using 2 workers
+
+AUDIT	mobile-chromium	smbMember	home	focus-not-visible: input "<input id="gvAsk" class="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" autocomplete="
+  ✓   2 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember home (6.8s)
+  ✓   1 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember home (7.8s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	mobile-chromium	smbMember	goals	focus-not-visible: input "<input aria-label="Search goals" placeholder="Search objectives, categories or departments" value="">"
+AUDIT	mobile-chromium	smbMember	goals	focus-not-visible: select "<select aria-label="Goal department"><option value="">All</option><option value="Customer Success">Customer Success</opt"
+AUDIT	mobile-chromium	smbMember	goals	focus-not-visible: select "<select aria-label="Sort goals"><option value="recent">Newest first</option><option value="due">Due soonest</option><opt"
+  ✓   3 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goals (4.8s)
+  ✓   4 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goals (5.2s)
+  ✓   5 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goal-detail (2.6s)
+  ✓   6 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goal-detail (4.0s)
+AUDIT	mobile-chromium	smbMember	plays	focus-not-visible: select "<select><option value="all">All</option><option value="">Cross department</option><option value="customer_success">Custo"
+AUDIT	mobile-chromium	smbMember	plays	focus-not-visible: select "<select><option value="all">All</option><option value="ready">Ready to observe</option><option value="connector">Needs a"
+  ✓   7 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember plays (3.1s)
+  ✓   9 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember play-detail (2.4s)
+  ✓   8 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember plays (5.1s)
+AUDIT	mobile-chromium	smbMember	approvals	focus-not-visible: input "<input aria-label="Filter requests" placeholder="Filter by agent, app or action" type="search" value="">"
+  ✓  10 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember approvals (4.0s)
+  ✓  11 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember play-detail (1.8s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	mobile-chromium	smbMember	assignments	focus-not-visible: input "<input id="gvAssign" class="asg-composer-input" placeholder="Describe the work, for example: enrich the 40 newest HubSpo"
+  ✓  13 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember approvals (4.8s)
+  ✓  12 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignments (5.2s)
+  ✓  15 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignment-detail (4.0s)
+  ✓  14 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignments (4.3s)
+  ✓  16 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember workflows (4.5s)
+  ✓  17 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignment-detail (4.9s)
+  ✓  18 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember schedules (4.6s)
+  ✓  19 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember workflows (5.7s)
+  ✓  20 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember settings-roles (4.0s)
+  ✓  21 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember schedules (4.9s)
+  ✓  22 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember lite-tasks (3.2s)
+  ✓  23 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember settings-roles (3.6s)
+AUDIT	mobile-chromium	smbOwner	home	focus-not-visible: input "<input id="gvAsk" class="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" autocomplete="
+  ✓  24 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner home (4.2s)
+  ✓  25 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember lite-tasks (3.6s)
+AUDIT	mobile-chromium	smbOwner	goals	focus-not-visible: input "<input aria-label="Search goals" placeholder="Search objectives, categories or departments" value="">"
+AUDIT	mobile-chromium	smbOwner	goals	focus-not-visible: select "<select aria-label="Goal department"><option value="" selected="">All</option><option value="Customer Success">Customer "
+AUDIT	mobile-chromium	smbOwner	goals	focus-not-visible: select "<select aria-label="Sort goals"><option value="recent" selected="">Newest first</option><option value="due">Due soonest<"
+  ✓  26 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goals (3.3s)
+  ✓  27 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner home (4.2s)
+  ✓  28 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goal-detail (3.5s)
+AUDIT	mobile-chromium	smbOwner	plays	focus-not-visible: select "<select><option value="all">All</option><option value="">Cross department</option><option value="customer_success">Custo"
+AUDIT	mobile-chromium	smbOwner	plays	focus-not-visible: select "<select><option value="all">All</option><option value="ready">Ready to observe</option><option value="connector">Needs a"
+  ✓  30 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner plays (3.3s)
+  ✓  29 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goals (4.2s)
+  ✓  31 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner play-detail (2.0s)
+  ✓  32 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goal-detail (3.3s)
+AUDIT	mobile-chromium	smbOwner	approvals	focus-not-visible: input "<input aria-label="Filter requests" placeholder="Filter by agent, app or action" type="search" value="">"
+  ✓  33 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner approvals (4.0s)
+  ✓  34 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner plays (4.2s)
+AUDIT	mobile-chromium	smbOwner	assignments	focus-not-visible: input "<input id="gvAssign" class="asg-composer-input" placeholder="Describe the work, for example: enrich the 40 newest HubSpo"
+  ✓  35 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignments (3.5s)
+  ✓  36 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner play-detail (2.1s)
+  ✓  37 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignment-detail (3.5s)
+  ✓  38 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner approvals (3.6s)
+  ✓  39 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner workflows (4.4s)
+  ✓  40 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignments (4.1s)
+  ✓  41 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner schedules (4.1s)
+  ✓  42 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignment-detail (5.2s)
+  ✓  43 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner settings-roles (3.9s)
+  ✓  44 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner workflows (5.2s)
+  ✓  45 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner lite-tasks (4.3s)
+AUDIT	mobile-chromium	msp	home	focus-not-visible: input "<input id="gvAsk" class="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" autocomplete="
+  ✓  47 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp home (4.4s)
+  ✓  46 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner schedules (5.9s)
+AUDIT	mobile-chromium	msp	goals	focus-not-visible: input "<input aria-label="Search goals" placeholder="Search objectives, categories or departments" value="">"
+AUDIT	mobile-chromium	msp	goals	focus-not-visible: select "<select aria-label="Goal department"><option value="" selected="">All</option><option value="Customer Success">Customer "
+AUDIT	mobile-chromium	msp	goals	focus-not-visible: select "<select aria-label="Sort goals"><option value="recent" selected="">Newest first</option><option value="due">Due soonest<"
+  ✓  48 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goals (4.0s)
+  ✓  49 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner settings-roles (4.6s)
+  ✓  50 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goal-detail (2.5s)
+  ✓  51 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner lite-tasks (3.7s)
+AUDIT	mobile-chromium	msp	plays	focus-not-visible: select "<select><option value="all">All</option><option value="">Cross department</option><option value="customer_success">Custo"
+AUDIT	mobile-chromium	msp	plays	focus-not-visible: select "<select><option value="all">All</option><option value="ready">Ready to observe</option><option value="connector">Needs a"
+  ✓  52 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp plays (3.1s)
+  ✓  54 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp play-detail (2.0s)
+  ✓  53 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp home (5.0s)
+AUDIT	mobile-chromium	msp	approvals	focus-not-visible: input "<input aria-label="Filter requests" placeholder="Filter by agent, app or action" type="search" value="">"
+  ✓  55 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp approvals (3.5s)
+  ✓  56 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goals (4.2s)
+AUDIT	mobile-chromium	msp	assignments	focus-not-visible: input "<input id="gvAssign" class="asg-composer-input" placeholder="Describe the work, for example: enrich the 40 newest HubSpo"
+  ✓  57 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignments (3.4s)
+  ✓  58 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goal-detail (4.0s)
+  ✓  59 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignment-detail (3.7s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓  60 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp plays (4.3s)
+  ✓  61 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp workflows (4.3s)
+  ✓  62 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp play-detail (2.0s)
+  ✓  63 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp schedules (4.4s)
+  ✓  64 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp approvals (4.0s)
+  ✓  65 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp settings-roles (3.9s)
+  ✓  66 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignments (5.2s)
+  ✓  67 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp lite-tasks (2.9s)
+AUDIT	mobile-chromium	enterprise	home	focus-not-visible: input "<input id="gvAsk" class="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" autocomplete="
+  ✓  69 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise home (3.1s)
+  ✓  68 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignment-detail (4.5s)
+AUDIT	mobile-chromium	enterprise	goals	focus-not-visible: input "<input aria-label="Search goals" placeholder="Search objectives, categories or departments" value="">"
+AUDIT	mobile-chromium	enterprise	goals	focus-not-visible: select "<select aria-label="Goal department"><option value="" selected="">All</option><option value="Customer Success">Customer "
+AUDIT	mobile-chromium	enterprise	goals	focus-not-visible: select "<select aria-label="Sort goals"><option value="recent" selected="">Newest first</option><option value="due">Due soonest<"
+  ✓  70 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goals (4.1s)
+  ✓  71 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp workflows (5.2s)
+  ✓  72 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goal-detail (2.7s)
+AUDIT	mobile-chromium	enterprise	plays	focus-not-visible: select "<select><option value="all">All</option><option value="">Cross department</option><option value="customer_success">Custo"
+AUDIT	mobile-chromium	enterprise	plays	focus-not-visible: select "<select><option value="all">All</option><option value="ready">Ready to observe</option><option value="connector">Needs a"
+  ✓  74 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise plays (3.4s)
+  ✓  73 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp schedules (5.4s)
+  ✓  75 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise play-detail (2.1s)
+  ✓  76 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp settings-roles (3.7s)
+AUDIT	mobile-chromium	enterprise	approvals	focus-not-visible: input "<input aria-label="Filter requests" placeholder="Filter by agent, app or action" type="search" value="">"
+  ✓  77 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise approvals (3.5s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+AUDIT	mobile-chromium	enterprise	assignments	focus-not-visible: input "<input id="gvAssign" class="asg-composer-input" placeholder="Describe the work, for example: enrich the 40 newest HubSpo"
+  ✓  79 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignments (3.9s)
+  ✓  78 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp lite-tasks (5.2s)
+  ✓  80 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignment-detail (3.8s)
+  ✓  81 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise home (5.6s)
+  ✓  82 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise workflows (5.2s)
+  ✓  83 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goals (4.5s)
+  ✓  85 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goal-detail (3.2s)
+  ✓  84 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise schedules (4.9s)
+  ✓  87 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise settings-roles (4.1s)
+AUDIT	desktop-chromium	enterprise	plays	no-h1
+  ✓  86 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise plays (5.0s)
+  ✓  89 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise play-detail (2.2s)
+  ✓  88 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise lite-tasks (4.3s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+  ✓  90 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise approvals (4.9s)
+  ✓  91 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignments (3.4s)
+  ✓  92 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignment-detail (3.8s)
+  ✓  93 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise workflows (3.7s)
+  ✓  94 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise schedules (4.6s)
+  ✓  95 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise settings-roles (3.2s)
+  ✓  96 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise lite-tasks (3.1s)
+
+  96 passed (3.5m)
+done

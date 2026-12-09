@@ -1,0 +1,241 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts (15 tests | 12 failed) 22ms
+   × positive control: three distinct scope-bound captures of one run > every stage is verified and nothing is violated 4ms
+     → (0 , m1EvidenceReport) is not a function
+   × false pass 1: a run id in task state alone doesn't prove the workspace > task state naming the right run, captured in another workspace, is refused 10ms
+     → expected '' to match /…/assistant response: captured in workspace org-other, not org-goal
+   × false pass 1: a run id in task state alone doesn't prove the workspace > task state with no capture context at all doesn't count 1ms
+     → expected '' to match /…/assistant response: no capture context
+   × false pass 1: a run id in task state alone doesn't prove the workspace > a loose task state with no captures fails the stage instead of passing 0ms
+     → (0 , m1EvidenceReport) is not a function
+   × false pass 1: a run id in task state alone doesn't prove the workspace > wrong environment and unauthenticated captures are refused too 1ms
+     → expected '' to match /captured in environment staging, not …/
+   × false pass 2: one post-measurement answer doesn't stand for the whole run > only the after-attestation stage has captures: before and after replay are reported unverified 0ms
+     → (0 , m1EvidenceReport) is not a function
+   × false pass 2: one post-measurement answer doesn't stand for the whole run > the same Voice capture copied into every stage is refused 1ms
+     → expected '' to match /capture v-one is used for both before…/
+   × false pass 2: one post-measurement answer doesn't stand for the whole run > two captures claiming one stage, and a fixture of two runs, are refused 0ms
+     → (0 , m1EvidenceReport) is not a function
+   × conflicting identifiers and wrong-scope refusals > the Voice answer for another run is refused (Algo's real Voice readout, BLOCKED_DIFFERENT_RUNS) 1ms
+     → expected 'after_attestation: Voice/assistant an…' to match /…/assistant response is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4
+   × conflicting identifiers and wrong-scope refusals > a readout relabelled with the Goal run but stating another workspace is refused 0ms
+     → expected 'after_attestation: Voice/assistant an…' to match /says workspace aaaaaaaa/
+   × conflicting identifiers and wrong-scope refusals > a Goal response for another Goal, or a view not rendered from the capture, is refused 0ms
+     → expected '' to match /Goal response is for 00000000-0000-00…/
+   × conflicting identifiers and wrong-scope refusals > a wrong-workspace request must be refused; a 200 there, or no refusal captured, fails 0ms
+     → expected '' to match /wrong_workspace: expected a refusal, …/
+   ✓ Front reads Algo's Goal capture (Goal path only) > unknown before measurement (not zero), one credit after, none on replay 1ms
+   ✓ Front reads Algo's Goal capture (Goal path only) > three metrics and two outcomes on one receipt are one verified write, not several 1ms
+   ✓ Front reads Algo's Goal capture (Goal path only) > a cancelled run earns nothing and is shown as cancelled 0ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 12 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > positive control: three distinct scope-bound captures of one run > every stage is verified and nothing is violated
+TypeError: (0 , m1EvidenceReport) is not a function
+ ❯ __tests__/gravitre/m1-same-run.test.ts:69:12
+     67|   it("every stage is verified and nothing is violated", () => {
+     68|     const f = joined(all())
+     69|     expect(m1EvidenceReport(f).stages.map((s) => [s.phase, s.verified]…
+       |            ^
+     70|       ["before_measurement", true], ["after_attestation", true], ["aft…
+     71|     ])
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 1: a run id in task state alone doesn't prove the workspace > task state naming the right run, captured in another workspace, is refused
+AssertionError: expected '' to match /…/assistant response: captured in workspace org-other, not org-goal
+
+[32m- Expected:[39m 
+/after_attestation: Voice\/assistant response: captured in workspace org-other, not org-goal/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:79:55
+     77|   it("task state naming the right run, captured in another workspace, …
+     78|     const s = [stage("before_measurement"), stage("after_attestation",…
+     79|     expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/after_a…
+       |                                                       ^
+     80|   })
+     81|   it("task state with no capture context at all doesn't count", () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 1: a run id in task state alone doesn't prove the workspace > task state with no capture context at all doesn't count
+AssertionError: expected '' to match /…/assistant response: no capture context
+
+[32m- Expected:[39m 
+/after_attestation: Voice\/assistant response: no capture context/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:84:55
+     82|     const s = all()
+     83|     s[1] = { ...s[1], evidence: { ...s[1].evidence!, voice: { ...s[1].…
+     84|     expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/after_a…
+       |                                                       ^
+     85|   })
+     86|   it("a loose task state with no captures fails the stage instead of p…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 1: a run id in task state alone doesn't prove the workspace > a loose task state with no captures fails the stage instead of passing
+TypeError: (0 , m1EvidenceReport) is not a function
+ ❯ __tests__/gravitre/m1-same-run.test.ts:89:12
+     87|     const s = all()
+     88|     s[0] = { ...s[0], evidence: null }
+     89|     expect(m1EvidenceReport(joined(s)).stages[0]).toEqual({ phase: "be…
+       |            ^
+     90|   })
+     91|   it("wrong environment and unauthenticated captures are refused too",…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 1: a run id in task state alone doesn't prove the workspace > wrong environment and unauthenticated captures are refused too
+AssertionError: expected '' to match /captured in environment staging, not …/
+
+[32m- Expected:[39m 
+/captured in environment staging, not production/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:93:57
+     91|   it("wrong environment and unauthenticated captures are refused too",…
+     92|     const env = [stage("before_measurement"), stage("after_attestation…
+     93|     expect(m1FixtureViolations(joined(env)).join("\n")).toMatch(/captu…
+       |                                                         ^
+     94|     const anon = [stage("before_measurement"), stage("after_attestatio…
+     95|     expect(m1FixtureViolations(joined(anon)).join("\n")).toMatch(/not …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 2: one post-measurement answer doesn't stand for the whole run > only the after-attestation stage has captures: before and after replay are reported unverified
+TypeError: (0 , m1EvidenceReport) is not a function
+ ❯ __tests__/gravitre/m1-same-run.test.ts:102:15
+    100|   it("only the after-attestation stage has captures: before and after …
+    101|     const s = [{ ...stage("before_measurement"), evidence: null }, sta…
+    102|     const r = m1EvidenceReport(joined(s))
+       |               ^
+    103|     expect(r.stages.filter((x) => !x.verified).map((x) => x.phase)).to…
+    104|     expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/before_…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 2: one post-measurement answer doesn't stand for the whole run > the same Voice capture copied into every stage is refused
+AssertionError: expected '' to match /capture v-one is used for both before…/
+
+[32m- Expected:[39m 
+/capture v-one is used for both before_measurement and after_attestation/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:108:55
+    106|   it("the same Voice capture copied into every stage is refused", () =…
+    107|     const s = [stage("before_measurement", { id: "v-one" }), stage("af…
+    108|     expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/capture…
+       |                                                       ^
+    109|   })
+    110|   it("two captures claiming one stage, and a fixture of two runs, are …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 2: one post-measurement answer doesn't stand for the whole run > two captures claiming one stage, and a fixture of two runs, are refused
+TypeError: (0 , m1EvidenceReport) is not a function
+ ❯ __tests__/gravitre/m1-same-run.test.ts:112:12
+    110|   it("two captures claiming one stage, and a fixture of two runs, are …
+    111|     const twice = [...all(), stage("after_replay", { id: "v-extra" })]
+    112|     expect(m1EvidenceReport(joined(twice)).stages[2].problems).toEqual…
+       |            ^
+    113|   })
+    114| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > conflicting identifiers and wrong-scope refusals > the Voice answer for another run is refused (Algo's real Voice readout, BLOCKED_DIFFERENT_RUNS)
+AssertionError: expected 'after_attestation: Voice/assistant an…' to match /…/assistant response is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4
+
+[32m- Expected:[39m 
+/Voice\/assistant response is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4/
+
+[31m+ Received:[39m 
+"after_attestation: Voice/assistant answer is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4
+after_attestation: Voice/assistant answer is from workspace aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa, not org-goal"
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:120:15
+    118|     const s = [stage("before_measurement"), stage("after_attestation",…
+    119|     const v = m1FixtureViolations(joined(s)).join("\n")
+    120|     expect(v).toMatch(new RegExp(`Voice/assistant response is for run …
+       |               ^
+    121|     expect(v).toMatch(/says workspace aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa…
+    122|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > conflicting identifiers and wrong-scope refusals > a readout relabelled with the Goal run but stating another workspace is refused
+AssertionError: expected 'after_attestation: Voice/assistant an…' to match /says workspace aaaaaaaa/
+
+[32m- Expected:[39m 
+/says workspace aaaaaaaa/
+
+[31m+ Received:[39m 
+"after_attestation: Voice/assistant answer is from workspace aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa, not org-goal"
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:126:55
+    124|     const relabelled = { ...voiceDto.completed, runId: RUN }
+    125|     const s = [stage("before_measurement"), stage("after_attestation",…
+    126|     expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/says wo…
+       |                                                       ^
+    127|   })
+    128|   it("a Goal response for another Goal, or a view not rendered from th…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > conflicting identifiers and wrong-scope refusals > a Goal response for another Goal, or a view not rendered from the capture, is refused
+AssertionError: expected '' to match /Goal response is for 00000000-0000-00…/
+
+[32m- Expected:[39m 
+/Goal response is for 00000000-0000-0000-0000-000000000065/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:131:55
+    129|     const s = all()
+    130|     s[1] = { ...s[1], evidence: { ...s[1].evidence!, goal: cap("goal-w…
+    131|     expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/Goal re…
+       |                                                       ^
+    132|     const edited = all()
+    133|     edited[2] = { ...edited[2], goals: { [GOAL]: { ...goalHttp.http.re…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > conflicting identifiers and wrong-scope refusals > a wrong-workspace request must be refused; a 200 there, or no refusal captured, fails
+AssertionError: expected '' to match /wrong_workspace: expected a refusal, …/
+
+[32m- Expected:[39m 
+/wrong_workspace: expected a refusal, Core answered 200/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:137:123
+    135|   })
+    136|   it("a wrong-workspace request must be refused; a 200 there, or no re…
+    137|     expect(m1FixtureViolations(joined(all(), [{ ...refusal, capture: {…
+       |                                                                                                                           ^
+    138|     expect(m1FixtureViolations(joined(all(), [])).join("\n")).toMatch(…
+    139|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/12]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  12 failed | 3 passed (15)
+   Start at  23:27:34
+   Duration  532ms (transform 181ms, setup 34ms, collect 262ms, tests 22ms, environment 0ms, prepare 51ms)
+

@@ -1,0 +1,42 @@
+[WebServer] ⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+[WebServer]  We detected multiple lockfiles and selected the directory of /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/pnpm-lock.yaml as the root directory.
+[WebServer]  To silence this warning, set `turbopack.root` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+[WebServer]    See https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack#root-directory for more information.
+[WebServer]  Detected additional lockfiles: 
+[WebServer]    * /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/pnpm-lock.yaml
+[WebServer] 
+[WebServer] ⚠ The Edge Runtime is deprecated. You can use the "nodejs" runtime instead. Learn more: https://nextjs.org/docs/messages/edge-runtime-deprecated
+
+Running 12 tests using 1 worker
+
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+DIAG desktop-chromium old#1: read +977ms, focus +5958ms, gap 4981ms, reads before focus 1, after 2, revalidated=true (wait began +455ms)
+  ✓   1 [desktop-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › old timing #1 (9.2s)
+DIAG desktop-chromium old#2: read +1199ms, focus +5967ms, gap 4768ms, reads before focus 1, after 1, revalidated=false (wait began +459ms)
+  ✓   2 [desktop-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › old timing #2 (9.2s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+DIAG desktop-chromium old#3: read +972ms, focus +5952ms, gap 4980ms, reads before focus 1, after 2, revalidated=true (wait began +448ms)
+  ✓   3 [desktop-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › old timing #3 (9.0s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+DIAG desktop-chromium new#1: read +997ms, focus +6499ms, gap 5502ms, reads before focus 1, after 2, revalidated=true (wait began +997ms)
+  ✓   4 [desktop-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › new timing #1 (9.5s)
+DIAG desktop-chromium new#2: read +960ms, focus +6462ms, gap 5502ms, reads before focus 1, after 2, revalidated=true (wait began +960ms)
+  ✓   5 [desktop-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › new timing #2 (9.5s)
+DIAG desktop-chromium new#3: read +983ms, focus +6485ms, gap 5502ms, reads before focus 1, after 2, revalidated=true (wait began +983ms)
+  ✓   6 [desktop-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › new timing #3 (9.5s)
+DIAG mobile-chromium old#1: read +887ms, focus +5919ms, gap 5032ms, reads before focus 1, after 2, revalidated=true (wait began +416ms)
+  ✓   7 [mobile-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › old timing #1 (9.4s)
+DIAG mobile-chromium old#2: read +967ms, focus +5975ms, gap 5008ms, reads before focus 1, after 2, revalidated=true (wait began +470ms)
+  ✓   8 [mobile-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › old timing #2 (9.4s)
+DIAG mobile-chromium old#3: read +869ms, focus +5922ms, gap 5053ms, reads before focus 1, after 2, revalidated=true (wait began +421ms)
+  ✓   9 [mobile-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › old timing #3 (9.3s)
+DIAG mobile-chromium new#1: read +898ms, focus +6399ms, gap 5501ms, reads before focus 1, after 2, revalidated=true (wait began +898ms)
+  ✓  10 [mobile-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › new timing #1 (9.8s)
+[WebServer] [browser] Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template). 
+DIAG mobile-chromium new#2: read +951ms, focus +6454ms, gap 5503ms, reads before focus 1, after 2, revalidated=true (wait began +951ms)
+  ✓  11 [mobile-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › new timing #2 (9.8s)
+DIAG mobile-chromium new#3: read +875ms, focus +6377ms, gap 5502ms, reads before focus 1, after 2, revalidated=true (wait began +875ms)
+  ✓  12 [mobile-chromium] › e2e/front-journey/zz-focus-diag.spec.ts:15:9 › new timing #3 (9.7s)
+
+  12 passed (1.9m)

@@ -1,0 +1,46 @@
+head=1432900c19fb314f96f75859db007981bc853b4e apps/desktop tree=61b65a5a2be66217ea9a28e6fc5df4fae8f1fd83
+TAP version 13
+# (node:10272) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/components/approvals/decision-queue/model.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Undo and a workspace reset discard already queued timer callbacks
+ok 1 - Undo and a workspace reset discard already queued timer callbacks
+  ---
+  duration_ms: 4.212661
+  type: 'test'
+  ...
+# Subtest: an in-flight approval is not repeated and a stale Undo cannot cancel it
+ok 2 - an in-flight approval is not repeated and a stale Undo cannot cancel it
+  ---
+  duration_ms: 0.159838
+  type: 'test'
+  ...
+# Subtest: approved action uses the original workspace; a changed scope before send issues no POST
+ok 3 - approved action uses the original workspace; a changed scope before send issues no POST
+  ---
+  duration_ms: 21.372292
+  type: 'test'
+  ...
+# Subtest: an old in-flight refresh cannot restore a previous workspace or send an approval
+ok 4 - an old in-flight refresh cannot restore a previous workspace or send an approval
+  ---
+  duration_ms: 0.507981
+  type: 'test'
+  ...
+# Subtest: a 401 from an obsolete approval cannot refresh or sign out the replacement
+ok 5 - a 401 from an obsolete approval cannot refresh or sign out the replacement
+  ---
+  duration_ms: 0.346737
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 128.335361
+exit=0

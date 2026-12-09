@@ -1,0 +1,12 @@
+abacd303ed181fe5a3828c14023676cbcbde835459b645e1e24acd36818c8cd0  ./check-preimages.sh
+58d9864a53996c694cbe50d671d48fbcde31bd524543c443fe8c48de5377db6e  ./combined.diff
+e3592ecd0e1b659c18ced8744b5163860934588b85a624f2b9cf2d7f09c9a17f  ./files.sha256
+d4cc277799ea62c822e21428c06a665dbbfb3dbf4e1624efbbb561f144269deb  ./gravitre-front-5b8828b-to-1432900.bundle
+1acb15b9c6533f7cc49b0f6bbd67ed5142da09bb1e99abfd1b8058d8d94cdc6a  ./ordered-commits.txt
+fc1c7b819a3c9dae47f81fa911eeae504a92e3b5f672e0a6c84ab00d66b7ca39  ./patches/0001-M1-harness-require-scope-bound-captures-for-every-st.patch
+5990cad78062faeede4b7bbfbbbfdda9acf15bc3f2fcf1ef393f28d6d2085204  ./patches/0002-DEC-016-a-Voice-turn-stream-that-closes-before-its-f.patch
+82f119219fc5f4379ad2fbb8d084cd56ee1d992e5858270d7df2cd9bb2811508  ./patches/0003-Push-hold-journey-start-the-focus-window-at-the-page.patch
+dfbf5bc1b8f095b9422a04d955771d487e9f97aaacdb95e3c42b86b697762be3  ./patches/0004-Push-a-later-delivery-time-from-Core-doesn-t-release.patch
+27a75f3186c023dc9b69c0db7619a6466fcf2f9696c28a3a9dc131b55054bb05  ./patches/0005-Desktop-a-QA-build-is-a-separate-app-and-macOS-keeps.patch
+baa00069a4db44518f99ed5bfb89f871225e89cb5ecc60f6acc8319291013f04  ./patches/0006-Desktop-QA-build-its-own-binary-name-so-it-installs-.patch
+6bd82e252922f172c6fa1c7dac2ed47bf4a076dc70e36429e8764c645c855625  ./verify.sh

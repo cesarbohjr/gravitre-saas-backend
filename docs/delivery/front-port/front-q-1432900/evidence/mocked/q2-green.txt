@@ -1,0 +1,11 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ✓ __tests__/api/dec016-voice-turn-stream.test.ts (8 tests) 826ms
+   ✓ DEC-016: streamed output is passed on whole > a first frame that arrives late is still the first thing the caller reads  405ms
+
+ Test Files  1 passed (1)
+      Tests  8 passed (8)
+   Start at  23:29:04
+   Duration  1.18s (transform 67ms, setup 30ms, collect 96ms, tests 826ms, environment 0ms, prepare 60ms)
+
