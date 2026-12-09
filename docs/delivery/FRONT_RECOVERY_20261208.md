@@ -87,3 +87,11 @@ Not run, and why:
 - Signed and installed desktop builds, and Windows or macOS runs: no signing identities or devices here.
 - Authenticated UI on gravitre.app, Plays production acceptance, `/health` alignment: these need production credentials, a deploy and `workflow_dispatch`. None are authorized here.
 - Backend pytest and integration smoke: this recovery changes no Core code. The recovered commits touch `apps/web` and `apps/desktop` only.
+
+## Development integration: not done; for Algo
+
+- `development` is at `f0e2081b7` (tree `efb3b6bc3606456bc5783faeef77250f12034d61`): `3e489a3d7` plus Core intakes #635 and #636. Core intake #637 is open. Each intake says "Algo owns acceptance and merge into development". `main` is unchanged at `3e489a3d7`.
+- The Front head can't go to `development` as it is. It is built on about 1,400 commits of Core lineage that `development` hasn't accepted, and Core's own intake sources (`8d52ead2e`, `41297d802`, `cc858ef84`, …) aren't in that lineage. Integration needs Algo to sequence a Core baseline that both sides share.
+- **Live defect on `development` and `main`:** after a membership 403, `apiFetch` replays the request in the recovered workspace, writes included. The recovered test shows a denied POST replayed in workspace B that succeeds (200 where 403 is expected). The Front head doesn't have this defect: `mayRecoverWorkspaceRequest` allows only unpinned reads.
+- **Proposed first Front intake:** `26d6c83aa`, a cherry-pick of `98f7d1b2e` onto `f0e2081b7`. It changes `apps/web/lib/fetcher.ts` (only GET and HEAD are replayed) and adds `org-membership-write-no-replay.test.ts`. On that candidate: web vitest 2,009/2,009, `tsc` 0, eslint 0 on the changed files, all run with the port's pinned `node_modules`. It is not pushed: no branch other than the session branch is authorized, and Algo hasn't accepted it.
+- Other recovered commits don't apply to `development` without the Core lineage: DEC-017 conflicts in `backend-proxy.ts` and `voice-api-proxy.ts`, and desktop open links conflicts in `store.tsx` and `Approvals.tsx`.
