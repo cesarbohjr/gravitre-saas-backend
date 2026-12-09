@@ -546,15 +546,20 @@ def build_pipecat_voice_task(
 
     @transport.event_handler("on_client_connected")
     async def _on_client_connected(_transport, _websocket):
+        # Claim before announcing readiness. A delayed cross-worker claim
+        # refused by the shared owner must not warm TTS or recover old state.
+        _claim_connection()
+        if voice_session.superseded:
+            return
         # Emit after the receive loop is up so early text ingress is not dropped.
         try:
             await websocket.send_json({"type": "session.ready", **session_meta})
         except Exception as exc:  # noqa: BLE001
             logger.warning("pipecat_session_ready_send_failed error=%s", exc)
-        # This connection now owns the conversation: an older socket on it (a
-        # reconnect) stops delivering output, and what its work did while the
-        # user was away is recovered here from the stored records.
-        _claim_and_recover()
+        if voice_session.superseded:
+            return
+        _schedule_recovery()
+
         # Silent TTS warm-up — preconnect WS, no audible opener text.
         try:
             warm = await warm_elevenlabs_tts_connection(tts)
@@ -585,7 +590,7 @@ def build_pipecat_voice_task(
             )
             idle_refresh_tasks.append(asyncio.create_task(refresher.run()))
 
-    def _claim_and_recover() -> None:
+    def _claim_connection() -> None:
         from app.services.pipecat_voice.voice_connection_recovery import claim_conversation
 
         loop = asyncio.get_running_loop()
@@ -610,6 +615,8 @@ def build_pipecat_voice_task(
             llm.replaced_connection = bool(previous)
         except Exception as exc:  # noqa: BLE001 - ownership is best effort, never blocks Talk
             logger.warning("pipecat_voice_connection_claim_failed error=%s", exc)
+
+    def _schedule_recovery() -> None:
         recover = getattr(llm, "prepare_connection_recovery", None)
         if callable(recover):
             task = asyncio.create_task(recover())
