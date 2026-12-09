@@ -350,3 +350,54 @@ async def test_marker_release_waits_for_the_shared_stop_write(db: FakeSupabase, 
     await asyncio.wait_for(settle, timeout=5.0)
     assert chat_turn_cancel_service.is_stop_requested(ORG, conv) is False
     await reporter.flush_bookkeeping()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("speech_only", [False, True])
+@pytest.mark.parametrize("original,reconnect,expected", [
+    ("interrupted-context", False, ["interrupted-context"]),
+    (None, False, []),
+    ("interrupted-context", True, []),
+])
+async def test_deferred_provider_cancel_never_targets_next_reply(db, speech_only, original, reconnect, expected):
+    from app.services.pipecat_voice.voice_audio_origin import VoicePipelineSession
+
+    class LocalTTS:
+        _websocket = object()
+        active = original
+        closed: list[str]
+
+        def __init__(self):
+            self.closed = []
+
+        def get_active_audio_context_id(self):
+            return self.active
+
+        async def _close_context(self, context_id):
+            self.closed.append(context_id)
+
+    tts = LocalTTS()
+    session = VoicePipelineSession()
+    reporter, pushed = await _reporter(tts_service=tts, voice_session=session)
+    session.begin_reply()
+    await reporter.process_frame(LLMFullResponseStartFrame(), FrameDirection.DOWNSTREAM)
+
+    async def switch_on_stop(frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM):
+        pushed.append(frame)
+        if isinstance(frame, InterruptionFrame):
+            # Downstream stop returns after the next reply acquired a context.
+            # The deferred provider cancel may only use the original target.
+            session.begin_reply()
+            tts.active = "new-context"
+            if reconnect:
+                tts._websocket = object()
+
+    reporter.push_frame = switch_on_stop  # type: ignore[method-assign]
+    if speech_only:
+        assert await reporter.silence_current_reply(notice=False)
+    else:
+        await reporter.process_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+    await reporter.flush_bookkeeping()
+    assert session.reply_id == 2
+    assert not session.reply_audio_suppressed(2)
+    assert tts.closed == expected
