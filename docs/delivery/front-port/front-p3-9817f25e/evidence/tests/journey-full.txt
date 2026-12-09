@@ -1,0 +1,32 @@
+
+Running 26 tests using 1 worker
+
+  ✓   1 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:66:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (1.6s)
+  ✓   2 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:91:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (1.4s)
+  ✓   3 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:103:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (1.6s)
+  ✓   4 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:115:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (12.7s)
+  ✓   5 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (4.6s)
+  ✓   6 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:153:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (7.5s)
+  ✓   7 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (2.7s)
+  -   8 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:193:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav
+  ✓   9 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (5.8s)
+  ✓  10 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (4.4s)
+  ✓  11 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (4.6s)
+  ✓  12 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight (4.2s)
+  ✓  13 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice (2.8s)
+  ✓  14 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:66:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (1.9s)
+  ✓  15 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:91:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (1.7s)
+  ✓  16 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:103:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (1.6s)
+  ✓  17 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:115:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (3.8s)
+  ✓  18 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (4.4s)
+  ✓  19 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:153:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (2.0s)
+  ✓  20 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (3.2s)
+  ✓  21 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:193:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav (15.3s)
+  ✓  22 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (6.3s)
+  ✓  23 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (4.0s)
+  ✓  24 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (4.3s)
+  -  25 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight
+  -  26 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice
+
+  3 skipped
+  23 passed (1.8m)

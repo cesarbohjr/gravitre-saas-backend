@@ -1,0 +1,26 @@
+Front correction on joined batch 032591ae — local test evidence, 2026-12-08 UTC
+Base 032591ae920196a77c26b2561c646636d051c00e (tree 568b7f5b2c99c5961e2e4b7a5ec5659a00624384)
+Head 95f9058333ac0711038be4449b1a7fd3866f8a32 (tree 08bf149c2f724cd5d13211fb7c459b2cca7ca9ed)
+
+New test: apps/web/__tests__/connectors/connector-recommendations-dismiss.test.tsx
+  On 032591ae code (fix stashed, test kept):
+    x does not offer dismiss to members
+    v lets admins dismiss
+    x says so and restores the card when Core refuses the dismiss
+    Tests  2 failed | 1 passed (3)
+  On 95f905833:
+    Tests  3 passed (3)
+
+Full runs on 95f905833:
+  Web  npx tsc --noEmit                         0 errors
+  Web  npx eslint <3 changed files>             0 errors, 3 warnings (lines 1105, 1368 and 2566 of
+                                                connectors/page.tsx; none on the changed line, present before)
+  Web  npx vitest run                           Test Files 356 passed | 3 skipped (359)
+                                                Tests 2321 passed | 4 skipped (2325)
+  Desktop npx tsc --noEmit -p .                 0 errors
+  Desktop npx vitest run                        43 passed
+  Desktop node --test tests/*.test.mjs          5 passed, 0 failed
+  Rust cargo test --lib links                   4 passed
+
+Before the fix: apps/ in 032591ae is byte-identical to 7dc892720 (c091a630 and 032591ae change nothing under apps/),
+where the web suite was 2318 passed | 4 skipped. 2321 = 2318 + the 3 new tests.

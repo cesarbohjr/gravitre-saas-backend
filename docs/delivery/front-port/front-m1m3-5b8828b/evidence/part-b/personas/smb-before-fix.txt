@@ -1,0 +1,25 @@
+ FAIL  __tests__/gravitre/play-start-hold.test.tsx > First governed Play start safeguard > the person can release a held start only by saying they checked activity; nothing retries
+AssertionError: expected undefined to be truthy
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ __tests__/gravitre/play-start-hold.test.tsx:81:21
+     79|     await mount(); await click(button())
+     80|     const release = [...container.querySelectorAll("button")].find((b)…
+     81|     expect(release).toBeTruthy()
+       |                     ^
+     82|     await click(release)
+     83|     expect(state.start).toHaveBeenCalledTimes(1)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  4 failed | 3 passed (7)
+   Start at  21:03:56
+   Duration  1.10s (transform 186ms, setup 29ms, collect 416ms, tests 111ms, environment 313ms, prepare 59ms)
+

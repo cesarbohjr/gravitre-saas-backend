@@ -1,0 +1,82 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts (9 tests | 3 failed) 19ms
+   ✓ Front reads Algo's Goal capture (Goal path only, one run) > before measurement the total is unknown, not zero; after, one credit; replay adds nothing 2ms
+   ✓ Front reads Algo's Goal capture (Goal path only, one run) > the write check and the SLA measurement share one receipt: the run is shown once, verified 7ms
+   ✓ Front reads Algo's Goal capture (Goal path only, one run) > holds the M1 Goal rules across before, after and replay; the wrong Goal gets nothing 1ms
+   ✓ Front reads Algo's Goal capture (Goal path only, one run) > a cancelled run earns nothing and is shown as cancelled 0ms
+   ✓ Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS) > Algo's identity check says these are different runs 0ms
+   × Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS) > a Goal stage paired with the Voice readout of another run is a violation, not a joined run 6ms
+     → expected '' to match /…/assistant answer is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4
+   × Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS) > a Voice readout from another workspace is a violation even with the same run id 1ms
+     → expected '' to match /…/assistant answer is from workspace aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+   × Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS) > a fixture marked joined is refused when no Voice/assistant answer from Core names the Goal run 1ms
+     → expected '' to match /n…/assistant answer from Core names run
+   ✓ Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS) > control: a Voice readout Core published for the same run in the same workspace is accepted 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS) > a Goal stage paired with the Voice readout of another run is a violation, not a joined run
+AssertionError: expected '' to match /…/assistant answer is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4
+
+[32m- Expected:[39m 
+/Voice\/assistant answer is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:72:47
+     70|   it("a Goal stage paired with the Voice readout of another run is a v…
+     71|     const stitched = stage("after measurement + Voice readout", "after…
+     72|     expect(m1Violations(stitched).join("\n")).toMatch(new RegExp(`Voic…
+       |                                               ^
+     73|   })
+     74| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS) > a Voice readout from another workspace is a violation even with the same run id
+AssertionError: expected '' to match /…/assistant answer is from workspace aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+
+[32m- Expected:[39m 
+/Voice\/assistant answer is from workspace aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:77:49
+     75|   it("a Voice readout from another workspace is a violation even with …
+     76|     const relabelled = stage("relabelled", "after", { voiceOutcome: { …
+     77|     expect(m1Violations(relabelled).join("\n")).toMatch(/Voice\/assist…
+       |                                                 ^
+     78|   })
+     79| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > Front refuses to join two runs (BLOCKED_DIFFERENT_RUNS) > a fixture marked joined is refused when no Voice/assistant answer from Core names the Goal run
+AssertionError: expected '' to match /n…/assistant answer from Core names run
+
+[32m- Expected:[39m 
+/no Voice\/assistant answer from Core names run/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:86:53
+     84|       stages: [stage("before", "before"), stage("after", "after"), sta…
+     85|     }
+     86|     expect(m1FixtureViolations(fixture).join("\n")).toMatch(/no Voice\…
+       |                                                     ^
+     87|   })
+     88| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 6 passed (9)
+   Start at  22:46:10
+   Duration  609ms (transform 193ms, setup 35ms, collect 322ms, tests 19ms, environment 0ms, prepare 54ms)
+

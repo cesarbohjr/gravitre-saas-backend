@@ -1,0 +1,303 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/lib/assignment-push-hold.test.ts (8 tests | 1 failed | 7 skipped) 9ms
+   ↓ Push hold > Core's own outcome_uncertain record holds, with or without a remembered push
+   ↓ Push hold > a remembered push is released only by a delivery Core recorded after it
+   ↓ Push hold > an older, equal or unreadable delivery time from Core keeps the hold
+   ↓ Push hold > an unreadable remembered time is never released by a comparison
+   ↓ Push hold > control: nothing remembered and no uncertain record is not held
+   ↓ Push hold > is kept per user and workspace, per assignment
+   ↓ Push hold > unreadable storage reads as nothing remembered, and the destination comes from Core's record
+   × Saving a hold > reports true only when the hold reads back 8ms
+     → expected true to be false // Object.is equality
+stderr | __tests__/gravitre/assignment-read-and-push.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx (31 tests | 5 failed | 24 skipped) 372ms
+   ↓ Assignment read > is keyed and sent per workspace
+   ↓ Assignment read > a 403 from Core is shown as no access, and cached content is not kept on screen
+   ↓ Assignment read > a 404 says it isn't in this workspace
+   ↓ Assignment read > no answer from Core is not called missing
+   ↓ Assignment read > control: a failed refresh with no answer keeps the last retrieved assignment
+   ↓ Push > is sent pinned to the workspace
+   ↓ Push > no answer from Core: said in place with focus, Push not offered again, no retry
+   ↓ Push > Core answered that the destination didn't confirm: held the same way, not called a failure
+   ↓ Push > control: a refusal says nothing was pushed and Push stays available
+   ↓ Deliverable edit > is sent pinned to the workspace and closes on success
+   ↓ Deliverable edit > no answer from Core: says it may have saved and keeps the draft open
+   ↓ Deliverable edit > control: a refusal says nothing was changed
+   ↓ Deliverable edit > not sent when the workspace changed
+   ↓ Push hold across reloads > a push with no answer stays held after a reload, without taking focus on load
+   ↓ Push hold across reloads > the hold is written before the push is sent, so a reload mid-flight keeps it
+   ↓ Push hold across reloads > Core's own outcome_uncertain record holds Push with nothing remembered in this browser
+   ↓ Push hold across reloads > released once Core records a delivery after the held push, and says so
+   ↓ Push hold across reloads > control: Core's record unchanged since the held push keeps it held
+   ↓ Push hold across reloads > a delivery time from Core older than, or the same instant as, the held push keeps it held
+   ↓ Push hold across reloads > a 409 for a push Core recorded as outcome_uncertain is held, not called nothing pushed
+   ↓ Push hold across reloads > control: a 409 Core blocked the push for says nothing was pushed and releases the hold
+   ↓ Push hold across reloads > a 409 whose record can't be read is held
+   ↓ Push hold across reloads > a hold made in another tab reaches this one
+   ↓ Push hold across reloads > control: a confirmed push leaves nothing held
+   ✓ Push safeguard: nothing is sent unless the hold is saved > control: with working storage the hold is saved before the one POST 133ms
+   × Push safeguard: nothing is sent unless the hold is saved > denied storage: zero POSTs, said in place with focus, no toast 49ms
+     → expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "assignment",
+      Object {
+        "environment": "production",
+        "orgId": "org",
+      },
+    ]
+
+
+Number of calls: 1
+
+   × Push safeguard: nothing is sent unless the hold is saved > a quota error: zero POSTs and the same notice 40ms
+     → expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "assignment",
+      Object {
+        "environment": "production",
+        "orgId": "org",
+      },
+    ]
+
+
+Number of calls: 1
+
+   × Push safeguard: nothing is sent unless the hold is saved > a store that silently drops the write: zero POSTs 48ms
+     → expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "assignment",
+      Object {
+        "environment": "production",
+        "orgId": "org",
+      },
+    ]
+
+
+Number of calls: 1
+
+   × Push safeguard: nothing is sent unless the hold is saved > a workspace switch before send: zero POSTs, nothing held, said in place 26ms
+     → expected undefined to be 'Nothing was sent, because your worksp…' // Object.is equality
+   × Push safeguard: nothing is sent unless the hold is saved > a workspace change caught at send (nothing left the browser): hold released, said in place 36ms
+     → expected undefined to be 'Nothing was sent, because your worksp…' // Object.is equality
+   ✓ Push safeguard: nothing is sent unless the hold is saved > a workspace change after the request left: held, not called not sent 38ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push safeguard: nothing is sent unless the hold is saved > denied storage: zero POSTs, said in place with focus, no toast
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "assignment",
+      Object {
+        "environment": "production",
+        "orgId": "org",
+      },
+    ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:282:28
+    280|     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { …
+    281|     await pushWith()
+    282|     expect(state.push).not.toHaveBeenCalled()
+       |                            ^
+    283|     expect(notSent()?.textContent).toBe(SAFEGUARD)
+    284|     expect(document.activeElement).toBe(notSent())
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push safeguard: nothing is sent unless the hold is saved > a quota error: zero POSTs and the same notice
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "assignment",
+      Object {
+        "environment": "production",
+        "orgId": "org",
+      },
+    ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:293:28
+    291|     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { …
+    292|     await pushWith()
+    293|     expect(state.push).not.toHaveBeenCalled()
+       |                            ^
+    294|     expect(notSent()?.textContent).toBe(SAFEGUARD)
+    295|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push safeguard: nothing is sent unless the hold is saved > a store that silently drops the write: zero POSTs
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "assignment",
+      Object {
+        "environment": "production",
+        "orgId": "org",
+      },
+    ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:300:28
+    298|     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => un…
+    299|     await pushWith()
+    300|     expect(state.push).not.toHaveBeenCalled()
+       |                            ^
+    301|     expect(notSent()?.textContent).toBe(SAFEGUARD)
+    302|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push safeguard: nothing is sent unless the hold is saved > a workspace switch before send: zero POSTs, nothing held, said in place
+AssertionError: expected undefined to be 'Nothing was sent, because your worksp…' // Object.is equality
+
+- Expected: 
+"Nothing was sent, because your workspace or environment changed."
+
++ Received: 
+undefined
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:308:36
+    306|     await act(async () => button("Push")!.click())
+    307|     expect(state.push).not.toHaveBeenCalled()
+    308|     expect(notSent()?.textContent).toBe("Nothing was sent, because you…
+       |                                    ^
+    309|     expect(window.localStorage.getItem(HOLDS)).toBeNull()
+    310|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push safeguard: nothing is sent unless the hold is saved > a workspace change caught at send (nothing left the browser): hold released, said in place
+AssertionError: expected undefined to be 'Nothing was sent, because your worksp…' // Object.is equality
+
+- Expected: 
+"Nothing was sent, because your workspace or environment changed."
+
++ Received: 
+undefined
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:317:36
+    315|     expect(state.push).toHaveBeenCalledTimes(1)
+    316|     expect(window.localStorage.getItem(HOLDS)).toBeNull()
+    317|     expect(notSent()?.textContent).toBe("Nothing was sent, because you…
+       |                                    ^
+    318|     expect(toast.error).not.toHaveBeenCalled()
+    319|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  __tests__/lib/assignment-push-hold.test.ts > Saving a hold > reports true only when the hold reads back
+AssertionError: expected true to be false // Object.is equality
+
+- Expected
++ Received
+
+- false
++ true
+
+ ❯ __tests__/lib/assignment-push-hold.test.ts:78:42
+     76|     expect(writePushHold(A, "j2", null)).toBe(false)
+     77|     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => un…
+     78|     expect(writePushHold(A, "j3", null)).toBe(false)
+       |                                          ^
+     79|     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { …
+     80|     expect(writePushHold(A, "j4", null)).toBe(false)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 3 unhandled errors during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+TypeError: Cannot read properties of undefined (reading 'ok')
+ ❯ handlePush app/(app)/assignments/[id]/page.tsx:344:17
+    342|     }
+    343|     if (!isCurrent()) return
+    344|     if (!result.ok) {
+       |                 ^
+    345|       setPushJustHeld(true)
+    346|       return
+
+This error originated in "__tests__/gravitre/assignment-read-and-push.test.tsx" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "denied storage: zero POSTs, said in place with focus, no toast". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+TypeError: Cannot read properties of undefined (reading 'ok')
+ ❯ handlePush app/(app)/assignments/[id]/page.tsx:344:17
+    342|     }
+    343|     if (!isCurrent()) return
+    344|     if (!result.ok) {
+       |                 ^
+    345|       setPushJustHeld(true)
+    346|       return
+
+This error originated in "__tests__/gravitre/assignment-read-and-push.test.tsx" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "a quota error: zero POSTs and the same notice". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+TypeError: Cannot read properties of undefined (reading 'ok')
+ ❯ handlePush app/(app)/assignments/[id]/page.tsx:344:17
+    342|     }
+    343|     if (!isCurrent()) return
+    344|     if (!result.ok) {
+       |                 ^
+    345|       setPushJustHeld(true)
+    346|       return
+
+This error originated in "__tests__/gravitre/assignment-read-and-push.test.tsx" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "a store that silently drops the write: zero POSTs". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  2 failed (2)
+      Tests  6 failed | 2 passed | 31 skipped (39)
+     Errors  3 errors
+   Start at  20:45:45
+   Duration  1.99s (transform 678ms, setup 48ms, collect 1.15s, tests 381ms, environment 541ms, prepare 106ms)
+

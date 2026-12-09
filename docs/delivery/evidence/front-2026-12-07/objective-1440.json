@@ -1,0 +1,23 @@
+{
+  "entry": {
+    "h1": [
+      "What result do you want to change?"
+    ],
+    "focusedAfterTab": "_r_0_-target",
+    "saveButton": "Save as draft",
+    "axe": []
+  },
+  "detail": {
+    "axe": []
+  },
+  "confirm": {
+    "dialogFocus": "Cancel",
+    "axe": []
+  },
+  "started": {
+    "afterEscape": "Cancel",
+    "text": "1 run started\n\nFollow up on warm replies\n\nStarted, waiting for your approval\n\nEnrich new leads\n\nNot started: the Play is not installed\n\nReview pending writes in the Decision queue. Starting again would create new runs, so reload this page first if you mean to.",
+    "startDisabled": true
+  },
+  "errors": []
+}

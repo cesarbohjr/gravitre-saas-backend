@@ -1,0 +1,62 @@
+[
+ {
+  "w": 1440,
+  "scheme": "light",
+  "axe": [],
+  "overflow": false,
+  "selected": "Top recommendations",
+  "featured": "Overdue invoice follow-up",
+  "groups": [
+   "goal: Collect 40 overdue invoices this quarter",
+   "evidence: From records in your connected systems",
+   "library: Ready to set up with what\u2019s connected"
+  ],
+  "bad": false,
+  "errors": []
+ },
+ {
+  "w": 1440,
+  "scheme": "dark",
+  "axe": [],
+  "overflow": false,
+  "selected": "Top recommendations",
+  "featured": "Overdue invoice follow-up",
+  "groups": [
+   "goal: Collect 40 overdue invoices this quarter",
+   "evidence: From records in your connected systems",
+   "library: Ready to set up with what\u2019s connected"
+  ],
+  "bad": false,
+  "errors": []
+ },
+ {
+  "w": 390,
+  "scheme": "light",
+  "axe": [],
+  "overflow": false,
+  "selected": "Top recommendations",
+  "featured": "Overdue invoice follow-up",
+  "groups": [
+   "goal: Collect 40 overdue invoices this quarter",
+   "evidence: From records in your connected systems",
+   "library: Ready to set up with what\u2019s connected"
+  ],
+  "bad": false,
+  "errors": []
+ },
+ {
+  "w": 390,
+  "scheme": "dark",
+  "axe": [],
+  "overflow": false,
+  "selected": "Top recommendations",
+  "featured": "Overdue invoice follow-up",
+  "groups": [
+   "goal: Collect 40 overdue invoices this quarter",
+   "evidence: From records in your connected systems",
+   "library: Ready to set up with what\u2019s connected"
+  ],
+  "bad": false,
+  "errors": []
+ }
+]

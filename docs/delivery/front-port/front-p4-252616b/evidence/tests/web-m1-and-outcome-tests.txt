@@ -1,0 +1,12 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ✓ __tests__/gravitre/gravitre-ai-presence.test.ts (11 tests) 4ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts (11 tests | 1 skipped) 9ms
+ ✓ __tests__/lib/assistant-approve-outcome.test.ts (13 tests) 7ms
+
+ Test Files  3 passed (3)
+      Tests  34 passed | 1 skipped (35)
+   Start at  09:26:04
+   Duration  754ms (transform 533ms, setup 141ms, collect 981ms, tests 20ms, environment 0ms, prepare 217ms)
+

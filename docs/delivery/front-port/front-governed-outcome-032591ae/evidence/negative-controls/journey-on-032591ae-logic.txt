@@ -1,0 +1,15 @@
+  ✘  1 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:65:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (31.5s)
+  ✓  2 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:90:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (1.6s)
+  ✓  3 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:102:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (1.5s)
+  ✓  4 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:114:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (2.6s)
+  ✓  5 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:126:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (3.0s)
+  ✘  6 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:149:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (30.9s)
+  ✘  7 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:158:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (32.2s)
+    Error: expect(locator).toBeVisible() failed
+    ../../journey-negative/artifacts/governed-outcome-journey-G-acfe1-progress-before-measurement-desktop-chromium/test-failed-1.png
+    Error: expect(locator).toBeVisible() failed
+    ../../journey-negative/artifacts/governed-outcome-journey-E-2222b-r-gets-an-accessible-denial-desktop-chromium/test-failed-1.png
+    Error: expect(locator).toHaveCount(expected) failed
+    ../../journey-negative/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-desktop-chromium/test-failed-1.png
+  3 failed
+  4 passed (1.8m)

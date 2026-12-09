@@ -1,0 +1,8 @@
+== Part B pre-images against a plain e53a330 checkout (without Part A)
+21 same, 0 differ
+Part B git am onto e53a330 without Part A: OK
+Part B post-images without Part A: 21 of 21 match
+
+== Rollback: revert Part B then Part A on the integrated clone
+revert Part B (5 commits, newest first) returns to Part A's tree 00795bdf: OK
+revert Part A returns to P13's tree 8224c60e: OK

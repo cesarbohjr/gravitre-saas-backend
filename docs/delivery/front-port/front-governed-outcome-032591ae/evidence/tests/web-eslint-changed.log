@@ -1,0 +1,9 @@
+
+/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/app/(app)/connectors/page.tsx
+  1105:17  warning  Do not use `window.location.assign()` to navigate to internal Next.js pages. Use `redirect()` in the render phase, or `useRouter().push()` in Client Components' event handlers instead. See: https://nextjs.org/docs/messages/no-location-assign-relative-destination  @next/next/no-location-assign-relative-destination
+  1368:6   warning  React Hook useEffect has a missing dependency: 'handleSelectConnector'. Either include it or remove the dependency array                                                                                                                                                react-hooks/exhaustive-deps
+  2566:9   warning  The 'publishedConnectors' logical expression could make the dependencies of useMemo Hook (at line 2569) change on every render. To fix this, wrap the initialization of 'publishedConnectors' in its own useMemo() Hook                                                 react-hooks/exhaustive-deps
+
+✖ 3 problems (0 errors, 3 warnings)
+
+EXIT=0

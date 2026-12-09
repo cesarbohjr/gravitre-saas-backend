@@ -1,0 +1,8 @@
+# Rendered assignment spec before the fix (dev server, desktop project).
+  ✘  1 [desktop-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:51:7 › Assignment: an unconfirmed decision › no answer from Core: said in the dialog with focus, nothing offered again, page keeps saying so (30.3s)
+  ✓  2 [desktop-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:75:7 › Assignment: an unconfirmed decision › control: a refusal Core answered stays a refusal and the decision stays available (3.7s)
+    Error: expect(locator).toBeVisible() failed
+    Error: element(s) not found
+    e2e/front-journey/results/artifacts/assignment-approval-unconf-9490e--again-page-keeps-saying-so-desktop-chromium/test-failed-1.png
+  1 failed
+  1 passed (36.2s)

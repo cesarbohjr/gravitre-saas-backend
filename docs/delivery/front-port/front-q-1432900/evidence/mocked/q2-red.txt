@@ -1,0 +1,98 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/api/dec016-voice-turn-stream.test.ts (8 tests | 4 failed) 6684ms
+   × DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer > 200 with content-length 0 36ms
+     → expected 200 to be 502 // Object.is equality
+   × DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer > 200, chunked, closed without a frame 3059ms
+     → expected 200 to be 502 // Object.is equality
+   × DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer > 200, then the connection drops before any byte 53ms
+     → expected 200 to be 502 // Object.is equality
+   × DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer > the backend doesn't answer at all 4ms
+     → fetch failed
+   ✓ DEC-016: streamed output is passed on whole > a first frame that arrives late is still the first thing the caller reads  405ms
+   ✓ DEC-016: streamed output is passed on whole > many frames, in order, nothing dropped or repeated 111ms
+   ✓ DEC-016: streamed output is passed on whole > a refusal keeps its status and is not retried 5ms
+   ✓ DEC-016: streamed output is passed on whole > the caller cancelling mid-stream closes the upstream request, once, with no retry  3009ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/api/dec016-voice-turn-stream.test.ts > DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer > 200 with content-length 0
+AssertionError: expected 200 to be 502 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 502[39m
+[31m+ 200[39m
+
+ ❯ __tests__/api/dec016-voice-turn-stream.test.ts:52:24
+     50|     const seen = await upstream((_q, res) => { res.writeHead(200, { ..…
+     51|     const res = await POST(turn())
+     52|     expect(res.status).toBe(502)
+       |                        ^
+     53|     expect(await res.json()).toMatchObject({ error: "Voice service una…
+     54|     expect(seen.requests).toBe(1)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  __tests__/api/dec016-voice-turn-stream.test.ts > DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer > 200, chunked, closed without a frame
+AssertionError: expected 200 to be 502 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 502[39m
+[31m+ 200[39m
+
+ ❯ __tests__/api/dec016-voice-turn-stream.test.ts:59:24
+     57|     const seen = await upstream((_q, res) => { res.writeHead(200, { ..…
+     58|     const res = await POST(turn())
+     59|     expect(res.status).toBe(502)
+       |                        ^
+     60|     expect(await res.json()).toMatchObject({ error: "Voice service una…
+     61|     expect(seen.requests).toBe(1)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  __tests__/api/dec016-voice-turn-stream.test.ts > DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer > 200, then the connection drops before any byte
+AssertionError: expected 200 to be 502 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 502[39m
+[31m+ 200[39m
+
+ ❯ __tests__/api/dec016-voice-turn-stream.test.ts:66:24
+     64|     const seen = await upstream((_q, res) => { res.writeHead(200, ndjs…
+     65|     const res = await POST(turn())
+     66|     expect(res.status).toBe(502)
+       |                        ^
+     67|     expect(seen.requests).toBe(1)
+     68|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  __tests__/api/dec016-voice-turn-stream.test.ts > DEC-016: an upstream 200 with zero bytes is unavailable, not an empty answer > the backend doesn't answer at all
+TypeError: fetch failed
+ ❯ POST app/api/voice/session/turn/route.ts:10:20
+      8|   headers.set("content-type", "application/json")
+      9|   const body = await request.text()
+     10|   const upstream = await fetch(`${base}/api/voice/session/turn`, {
+       |                    ^
+     11|     method: "POST", headers, body, cache: "no-store",
+     12|   })
+ ❯ __tests__/api/dec016-voice-turn-stream.test.ts:74:17
+
+Caused by: Error: connect ECONNREFUSED 127.0.0.1:40839
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { errno: -111, code: 'ECONNREFUSED', syscall: 'connect', address: '127.0.0.1', port: 40839 }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  4 failed | 4 passed (8)
+   Start at  23:28:31
+   Duration  7.04s (transform 78ms, setup 33ms, collect 121ms, tests 6.68s, environment 0ms, prepare 55ms)
+

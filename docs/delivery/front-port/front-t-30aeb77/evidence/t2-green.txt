@@ -1,0 +1,373 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, profile missing (reads as production): blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, profile missing (reads as production): blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, profile missing (reads as production): blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, QA origins missing: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, QA origins missing: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, QA origins missing: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > production package built with the QA profile: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > production package built with the QA profile: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > production package built with the QA profile: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > identity can't be read: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > identity can't be read: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > identity can't be read: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > unknown identity: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > unknown identity: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > unknown identity: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > positive control: a matching QA app starts, and only then does the app run
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > positive control: a matching QA app starts, and only then does the app run
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > positive control: a matching QA app starts, and only then does the app run
+The current testing environment is not configured to support act(...)
+
+ ✓ src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, profile missing (reads as production): blocked, and nothing is fetched, restored or opened 23ms
+ ✓ src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, QA origins missing: blocked, and nothing is fetched, restored or opened 4ms
+ ✓ src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > production package built with the QA profile: blocked, and nothing is fetched, restored or opened 4ms
+ ✓ src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > identity can't be read: blocked, and nothing is fetched, restored or opened 2ms
+ ✓ src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > unknown identity: blocked, and nothing is fetched, restored or opened 6ms
+ ✓ src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > positive control: a matching QA app starts, and only then does the app run 3ms
+ ✓ src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a QA app discards a production session left in its store, without reading its tokens 14ms
+ ✓ src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a QA app restores its own QA session 2ms
+ ✓ src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a QA session without an app origin gets the QA origin, never production's 2ms
+ ✓ src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a QA session pointing its web links at production is discarded 2ms
+ ✓ src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > production restores its own session and refuses a non-Gravitre origin 5ms
+ ✓ src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a profile error restores nothing and touches no credential 2ms
+ ✓ src/__tests__/qa-isolation.test.tsx > QA and production stay separate > own identifier, callback scheme, origins and release feed 1ms
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > what workspace A heard is not asked in workspace B after a switch
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > control: one turn in one workspace hears, asks, answers and speaks 108ms
+ ✓ src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > a recording in progress when the workspace switches is never sent anywhere 51ms
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > ending Voice while the answer is on its way: no transcript line, no sound
+An update to VoiceStage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > ending Voice while the answer is on its way: no transcript line, no sound
+An update to VoiceStage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Ask stops with the workspace it started in > control: a message in one workspace starts a conversation and is asked once 122ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Ask stops with the workspace it started in > unsent: the conversation comes back after a switch, so the message is not asked in B 60ms
+ ✓ src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > what workspace A heard is not asked in workspace B after a switch 98ms
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Voice inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Ask stops with the workspace it started in > unsent: the conversation comes back after sign-out, so nothing is asked 54ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Ask stops with the workspace it started in > sent: a question asked in A before the switch is asked once, not again, and its answer stays out of B 61ms
+ ✓ src/__tests__/session-keychain.test.ts > desktop tokens live in the OS credential store > moves tokens an older build left in localStorage into the keychain and removes them from localStorage 7ms
+ ✓ src/__tests__/session-keychain.test.ts > desktop tokens live in the OS credential store > never writes tokens to localStorage when saving 55ms
+ ✓ src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > ending Voice while the answer is on its way: no transcript line, no sound 93ms
+ ✓ src/__tests__/voice-stops-with-its-workspace.test.tsx > Voice stops with the workspace it started in > signing out while the answer is being voiced: nothing plays 100ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Ask stops with the workspace it started in > a failed answer is announced, and is not asked again 54ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask stops with the workspace it started in > control: a message in one workspace starts a conversation and is asked once 15ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask stops with the workspace it started in > unsent: the conversation comes back after a switch, so the message is not asked in B 45ms
+ ✓ src/__tests__/session-keychain.test.ts > desktop tokens live in the OS credential store > keeps the last of several quick saves (refresh rotation order) 53ms
+ ✓ src/__tests__/session-keychain.test.ts > desktop tokens live in the OS credential store > with no credential store, keeps legacy tokens in memory only and removes them from disk 2ms
+ ✓ src/__tests__/session-keychain.test.ts > desktop tokens live in the OS credential store > never pairs an older keychain credential with the newer workspace after a failed save 105ms
+ ✓ src/__tests__/session-keychain.test.ts > desktop tokens live in the OS credential store > sign-out deletes the keychain entry 2ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask stops with the workspace it started in > unsent: the conversation comes back after sign-out, so nothing is asked 42ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask stops with the workspace it started in > sent: a question asked in A before the switch is asked once, not again, and its answer stays out of B 47ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask stops with the workspace it started in > a failed answer is announced, and is not asked again 47ms
+ ✓ src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask status is announced > the waiting line sits in a polite status region, and focus starts in the composer 29ms
+ ✓ src/__tests__/assignments-decision-recovery.test.tsx > desktop assignment decisions without a confirmed answer > doesn't send an approval while offline, and says nothing changed 75ms
+ ✓ src/__tests__/assignments-decision-recovery.test.tsx > desktop assignment decisions without a confirmed answer > keeps a timed-out approval as unconfirmed, sends it once, and doesn't call it done or failed 20ms
+ ✓ src/__tests__/assignments-decision-recovery.test.tsx > desktop assignment decisions without a confirmed answer > settles an unconfirmed decision from Core's list, reporting Core's status rather than claiming it 28ms
+ ✓ src/__tests__/assignments-decision-recovery.test.tsx > desktop assignment decisions without a confirmed answer > shows Core's refusal and records nothing as unconfirmed 13ms
+ ✓ src/__tests__/assignments-decision-recovery.test.tsx > desktop assignment decisions without a confirmed answer > keeps assignment and approval recovery separate per workspace 0ms
+ ✓ src/__tests__/agent-choice-per-workspace.test.tsx > desktop agent choice per workspace > keeps each workspace's choice and never carries one into another workspace 63ms
+ ✓ src/__tests__/agent-choice-per-workspace.test.tsx > desktop agent choice per workspace > keeps production and staging choices apart in the same workspace 0ms
+ ✓ src/__tests__/agent-choice-per-workspace.test.tsx > desktop agent choice per workspace > drops a late agent list, account and role answer from the previous workspace 41ms
+ ✓ src/__tests__/agent-choice-per-workspace.test.tsx > desktop agent choice per workspace > falls back to the default agent when the stored choice isn't one of this workspace's agents 6ms
+ ✓ src/__tests__/agent-choice-per-workspace.test.tsx > desktop agent choice per workspace > forgets every workspace's choice at sign-out 9ms
+ ✓ src/__tests__/agent-choice-per-workspace.test.tsx > desktop agent choice per workspace > drops the old computer-wide choice instead of assigning it to a workspace 0ms
+ ✓ src/__tests__/voice-microphone-recovery.test.tsx > Voice: the microphone problem is named, in place, with the right fix > control: the chosen microphone works and Voice listens 66ms
+ ✓ src/__tests__/voice-microphone-recovery.test.tsx > Voice: the microphone problem is named, in place, with the right fix > the chosen microphone was unplugged: says so and points to Settings, not to system permissions 11ms
+ ✓ src/__tests__/voice-microphone-recovery.test.tsx > Voice: the microphone problem is named, in place, with the right fix > permission refused: said in place, where a screen reader finds it 9ms
+ ✓ src/__tests__/voice-microphone-recovery.test.tsx > Voice: the microphone problem is named, in place, with the right fix > no microphone at all, or one held by another app, each get their own fix 23ms
+ ✓ src/__tests__/store-workspace-switch.test.tsx > desktop store across a workspace switch (A→B) > drops an approvals response for workspace A that lands after switching to B 43ms
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > renders the app only once the identity matches
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > renders the app only once the identity matches
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > renders the app only once the identity matches
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > a QA package without its profile shows why and never renders the app
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > a QA package without its profile shows why and never renders the app
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > a QA package without its profile shows why and never renders the app
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > an identity that can't be read blocks too
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > an identity that can't be read blocks too
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > an identity that can't be read blocks too
+The current testing environment is not configured to support act(...)
+
+ ✓ src/__tests__/startup-guard.test.tsx > startupBlock: the build profile must match the packaged app > each app with its own profile starts 1ms
+ ✓ src/__tests__/startup-guard.test.tsx > startupBlock: the build profile must match the packaged app > the QA package with a missing profile (read as production) refuses to start 0ms
+ ✓ src/__tests__/startup-guard.test.tsx > startupBlock: the build profile must match the packaged app > the production package built with the QA profile refuses to start 0ms
+ ✓ src/__tests__/startup-guard.test.tsx > startupBlock: the build profile must match the packaged app > a profile error, an unknown app or an unreadable identity refuses to start 0ms
+ ✓ src/__tests__/startup-guard.test.tsx > StartupGate > renders the app only once the identity matches 12ms
+ ✓ src/__tests__/startup-guard.test.tsx > StartupGate > a QA package without its profile shows why and never renders the app 11ms
+ ✓ src/__tests__/startup-guard.test.tsx > StartupGate > an identity that can't be read blocks too 9ms
+ ✓ src/__tests__/store-approval-recovery.test.tsx > desktop approvals without a confirmed answer > doesn't send an approval while offline, and says it wasn't sent 24ms
+ ✓ src/__tests__/store-approval-recovery.test.tsx > desktop approvals without a confirmed answer > keeps an unconfirmed approval and settles it from Core's history on the next load 14ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > opens Gravitre paths on the session's web app, tagged with its workspace 3ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > lets ordinary https links through untagged 1ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses javascript:alert(1) 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses file:///etc/passwd 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses data:text/html,<b>x</b> 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses gravitre://auth?access_token=x&org_id=y 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses http://example.com/plain 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses https://user:pass@gravitre.app.evil.example/ 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses https://gravitre.app@evil.example/ 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses //evil.example/path 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses /runs/ x 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > refuses  0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > safeLink > never resolves a path against an unsafe app base 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > updatePlan > tells available from required from current 1ms
+ ✓ src/__tests__/links-update-recovery.test.ts > updatePlan > says nothing it can't back up 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > updatePlan > drops release notes links that aren't safe 0ms
+ ✓ src/__tests__/links-update-recovery.test.ts > unconfirmed decisions > keeps each workspace's entries apart 1ms
+ ✓ src/__tests__/links-update-recovery.test.ts > unconfirmed decisions > settles only from Core's lists, and keeps what Core lists nowhere 1ms
+ ✓ src/__tests__/links-update-recovery.test.ts > unconfirmed decisions > forgets an entry after a week 0ms
+ ✓ src/__tests__/rich-text-links.test.tsx > RichText links from answers > keeps plain https links as links 19ms
+ ✓ src/__tests__/rich-text-links.test.tsx > RichText links from answers > shows unsafe links as text only 4ms
+ ✓ src/__tests__/store-sign-out.test.tsx > desktop sign-out > never sends an approval still in its undo window, clears the stored session, and ignores late answers 25ms
+ ✓ src/__tests__/store-sign-out.test.tsx > desktop sign-out > leaves nothing from this account for the next person: tray counts and unconfirmed decisions are cleared 6ms
+ ✓ src/__tests__/qa-profile.test.ts > desktop build profiles > production is the default, with its own scheme and origins 1ms
+ ✓ src/__tests__/qa-profile.test.ts > desktop build profiles > QA has its own scheme, origins and release feed 0ms
+ ✓ src/__tests__/qa-profile.test.ts > desktop build profiles > QA never falls back to production: missing, unsafe or production origins refuse to start 0ms
+ ✓ src/__tests__/qa-profile.test.ts > cross-rejection of sign-in links > production accepts gravitre:// and refuses gravitre-qa:// 0ms
+ ✓ src/__tests__/qa-profile.test.ts > cross-rejection of sign-in links > QA accepts gravitre-qa:// only, and keeps its own origins whatever the link says 0ms
+ ✓ src/__tests__/session-recovery.test.ts > desktop session refresh > keeps the new tokens when the same sign-in switched workspace during a refresh, and refuses the stale caller 54ms
+ ✓ src/__tests__/session-recovery.test.ts > desktop session refresh > discards tokens from a refresh when a different sign-in replaced the session 52ms
+ ✓ src/__tests__/session-recovery.test.ts > desktop session refresh > signs out, and does not loop, when the refresh token is rejected 1ms
+ ✓ src/__tests__/session-recovery.test.ts > desktop session refresh > stays signed in when the network is down during a refresh 1ms
+ ✓ src/__tests__/session-recovery.test.ts > desktop session refresh > renews concurrent expired requests with a single refresh 1ms
+ ✓ src/__tests__/session-recovery.test.ts > intentional 403 from Core > is a refusal, not an expired session: no refresh, no sign-out, Core's reason kept 1ms
+ ✓ src/__tests__/session-recovery.test.ts > approval bound to the scope it was made in > is not sent once the person has left that scope 0ms
+ ✓ src/__tests__/session-recovery.test.ts > approval receipts > only says approved when Core did not report a failure or a pending state 0ms
+ ✓ src/__tests__/session-recovery.test.ts > approval receipts > shows a decision someone else made as a neutral notice, not a success or a failure of yours 0ms
+ ✓ src/__tests__/session-recovery.test.ts > approval receipts > never calls a decision failed or done when no answer came back 0ms
+ ✓ src/__tests__/session-recovery.test.ts > load errors > say the connection is down in plain words, not the engine's 'Failed to fetch' 0ms
+ ✓ src/__tests__/session-recovery.test.ts > gravitre://auth deep links > rejects hosts outside Gravitre's and falls back to production 0ms
+ ✓ src/__tests__/session-recovery.test.ts > gravitre://auth deep links > ignores links that are not sign-in links or lack a token 0ms
+
+ Test Files  15 passed (15)
+      Tests  101 passed (101)
+   Start at  02:39:55
+   Duration  3.39s (transform 577ms, setup 0ms, collect 1.74s, tests 1.99s, environment 3.47s, prepare 788ms)
+
+vitest_exit=0
+tsc_exit=0
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 114.103672

@@ -1,0 +1,6 @@
+
+Running 160 tests using 1 worker
+
+  ✘    1 [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry (30.6s)
+  ✘    2 [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:60:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed (30.6s)
+suite exit 143

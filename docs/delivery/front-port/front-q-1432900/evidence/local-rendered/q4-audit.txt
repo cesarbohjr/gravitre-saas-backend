@@ -1,0 +1,134 @@
+
+Running 96 tests using 2 workers
+
+AUDIT	mobile-chromium	smbMember	home	focus-not-visible: input "<input id="gvAsk" class="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" autocomplete="
+  ✓   2 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember home (3.2s)
+  ✓   1 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember home (3.3s)
+AUDIT	mobile-chromium	smbMember	goals	focus-not-visible: input "<input aria-label="Search goals" placeholder="Search objectives, categories or departments" value="">"
+AUDIT	mobile-chromium	smbMember	goals	focus-not-visible: select "<select aria-label="Goal department"><option value="">All</option><option value="Customer Success">Customer Success</opt"
+AUDIT	mobile-chromium	smbMember	goals	focus-not-visible: select "<select aria-label="Sort goals"><option value="recent">Newest first</option><option value="due">Due soonest</option><opt"
+  ✓   3 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goals (2.7s)
+  ✓   4 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goals (2.6s)
+  ✓   5 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goal-detail (2.2s)
+  ✓   6 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember goal-detail (2.4s)
+AUDIT	mobile-chromium	smbMember	plays	focus-not-visible: select "<select><option value="all">All</option><option value="">Cross department</option><option value="customer_success">Custo"
+AUDIT	mobile-chromium	smbMember	plays	focus-not-visible: select "<select><option value="all">All</option><option value="ready">Ready to observe</option><option value="connector">Needs a"
+  ✓   7 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember plays (2.6s)
+  ✓   8 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember plays (2.8s)
+  ✓   9 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember play-detail (1.7s)
+  ✓  10 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember play-detail (1.6s)
+AUDIT	mobile-chromium	smbMember	approvals	focus-not-visible: input "<input aria-label="Filter requests" placeholder="Filter by agent, app or action" type="search" value="">"
+  ✓  11 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember approvals (2.4s)
+  ✓  12 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember approvals (2.6s)
+AUDIT	mobile-chromium	smbMember	assignments	focus-not-visible: input "<input id="gvAssign" class="asg-composer-input" placeholder="Describe the work, for example: enrich the 40 newest HubSpo"
+  ✓  13 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignments (2.8s)
+  ✓  14 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignments (2.6s)
+  ✓  15 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignment-detail (2.0s)
+  ✓  16 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember assignment-detail (2.3s)
+  ✓  17 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember workflows (2.5s)
+  ✓  18 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember workflows (2.8s)
+  ✓  19 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember schedules (2.7s)
+  ✓  20 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember schedules (2.9s)
+  ✓  21 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember settings-roles (2.8s)
+  ✓  22 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember settings-roles (2.4s)
+  ✓  23 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember lite-tasks (2.4s)
+  ✓  24 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbMember lite-tasks (2.3s)
+AUDIT	mobile-chromium	smbOwner	home	focus-not-visible: input "<input id="gvAsk" class="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" autocomplete="
+  ✓  25 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner home (2.4s)
+  ✓  26 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner home (2.6s)
+AUDIT	mobile-chromium	smbOwner	goals	focus-not-visible: input "<input aria-label="Search goals" placeholder="Search objectives, categories or departments" value="">"
+AUDIT	mobile-chromium	smbOwner	goals	focus-not-visible: select "<select aria-label="Goal department"><option value="">All</option><option value="Customer Success">Customer Success</opt"
+AUDIT	mobile-chromium	smbOwner	goals	focus-not-visible: select "<select aria-label="Sort goals"><option value="recent">Newest first</option><option value="due">Due soonest</option><opt"
+  ✓  27 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goals (2.5s)
+  ✓  28 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goals (2.3s)
+  ✓  29 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goal-detail (2.0s)
+  ✓  30 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner goal-detail (2.1s)
+AUDIT	mobile-chromium	smbOwner	plays	focus-not-visible: select "<select><option value="all">All</option><option value="">Cross department</option><option value="customer_success">Custo"
+AUDIT	mobile-chromium	smbOwner	plays	focus-not-visible: select "<select><option value="all">All</option><option value="ready">Ready to observe</option><option value="connector">Needs a"
+  ✓  31 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner plays (2.2s)
+  ✓  32 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner plays (2.5s)
+  ✓  33 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner play-detail (1.6s)
+  ✓  34 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner play-detail (1.6s)
+AUDIT	mobile-chromium	smbOwner	approvals	focus-not-visible: input "<input aria-label="Filter requests" placeholder="Filter by agent, app or action" type="search" value="">"
+  ✓  35 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner approvals (2.3s)
+  ✓  36 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner approvals (2.4s)
+AUDIT	mobile-chromium	smbOwner	assignments	focus-not-visible: input "<input id="gvAssign" class="asg-composer-input" placeholder="Describe the work, for example: enrich the 40 newest HubSpo"
+  ✓  37 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignments (2.6s)
+  ✓  38 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignments (2.4s)
+  ✓  39 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignment-detail (2.1s)
+  ✓  40 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner assignment-detail (2.4s)
+  ✓  41 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner workflows (2.6s)
+  ✓  42 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner workflows (2.7s)
+  ✓  43 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner schedules (2.6s)
+  ✓  44 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner schedules (2.3s)
+  ✓  45 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner settings-roles (2.6s)
+  ✓  46 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner settings-roles (2.5s)
+  ✓  47 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner lite-tasks (2.2s)
+  ✓  48 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › smbOwner lite-tasks (2.2s)
+AUDIT	mobile-chromium	msp	home	focus-not-visible: input "<input id="gvAsk" class="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" autocomplete="
+  ✓  49 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp home (2.4s)
+  ✓  50 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp home (2.6s)
+AUDIT	mobile-chromium	msp	goals	focus-not-visible: input "<input aria-label="Search goals" placeholder="Search objectives, categories or departments" value="">"
+AUDIT	mobile-chromium	msp	goals	focus-not-visible: select "<select aria-label="Goal department"><option value="">All</option><option value="Customer Success">Customer Success</opt"
+AUDIT	mobile-chromium	msp	goals	focus-not-visible: select "<select aria-label="Sort goals"><option value="recent">Newest first</option><option value="due">Due soonest</option><opt"
+  ✓  51 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goals (2.5s)
+  ✓  52 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goals (2.3s)
+  ✓  53 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goal-detail (2.1s)
+  ✓  54 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp goal-detail (2.1s)
+AUDIT	mobile-chromium	msp	plays	focus-not-visible: select "<select><option value="all">All</option><option value="">Cross department</option><option value="customer_success">Custo"
+AUDIT	mobile-chromium	msp	plays	focus-not-visible: select "<select><option value="all">All</option><option value="ready">Ready to observe</option><option value="connector">Needs a"
+  ✓  55 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp plays (2.2s)
+  ✓  56 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp plays (2.4s)
+  ✓  57 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp play-detail (1.6s)
+  ✓  58 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp play-detail (1.5s)
+AUDIT	mobile-chromium	msp	approvals	focus-not-visible: input "<input aria-label="Filter requests" placeholder="Filter by agent, app or action" type="search" value="">"
+  ✓  59 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp approvals (2.2s)
+  ✓  60 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp approvals (2.3s)
+AUDIT	mobile-chromium	msp	assignments	focus-not-visible: input "<input id="gvAssign" class="asg-composer-input" placeholder="Describe the work, for example: enrich the 40 newest HubSpo"
+  ✓  61 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignments (2.5s)
+  ✓  62 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignments (2.1s)
+  ✓  63 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignment-detail (1.9s)
+  ✓  64 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp assignment-detail (2.0s)
+  ✓  65 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp workflows (2.2s)
+  ✓  66 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp workflows (2.4s)
+  ✓  67 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp schedules (2.5s)
+  ✓  68 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp schedules (2.7s)
+  ✓  69 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp settings-roles (2.6s)
+  ✓  70 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp settings-roles (2.5s)
+  ✓  71 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp lite-tasks (2.2s)
+  ✓  72 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › msp lite-tasks (2.3s)
+AUDIT	mobile-chromium	enterprise	home	focus-not-visible: input "<input id="gvAsk" class="gv-input" placeholder="Ask Gravitre anything about your agents, runs or pipeline" autocomplete="
+  ✓  73 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise home (2.3s)
+  ✓  74 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise home (2.4s)
+AUDIT	mobile-chromium	enterprise	goals	focus-not-visible: input "<input aria-label="Search goals" placeholder="Search objectives, categories or departments" value="">"
+AUDIT	mobile-chromium	enterprise	goals	focus-not-visible: select "<select aria-label="Goal department"><option value="">All</option><option value="Customer Success">Customer Success</opt"
+AUDIT	mobile-chromium	enterprise	goals	focus-not-visible: select "<select aria-label="Sort goals"><option value="recent">Newest first</option><option value="due">Due soonest</option><opt"
+  ✓  75 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goals (2.5s)
+  ✓  76 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goals (2.6s)
+  ✓  77 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goal-detail (2.1s)
+  ✓  78 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise goal-detail (2.4s)
+AUDIT	mobile-chromium	enterprise	plays	focus-not-visible: select "<select><option value="all">All</option><option value="">Cross department</option><option value="customer_success">Custo"
+AUDIT	mobile-chromium	enterprise	plays	focus-not-visible: select "<select><option value="all">All</option><option value="ready">Ready to observe</option><option value="connector">Needs a"
+  ✓  79 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise plays (2.3s)
+  ✓  81 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise play-detail (1.7s)
+  ✓  80 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise plays (2.8s)
+AUDIT	mobile-chromium	enterprise	approvals	focus-not-visible: input "<input aria-label="Filter requests" placeholder="Filter by agent, app or action" type="search" value="">"
+  ✓  82 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise approvals (2.3s)
+  ✓  83 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise play-detail (1.5s)
+AUDIT	mobile-chromium	enterprise	assignments	focus-not-visible: input "<input id="gvAssign" class="asg-composer-input" placeholder="Describe the work, for example: enrich the 40 newest HubSpo"
+  ✓  84 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignments (2.5s)
+  ✓  85 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise approvals (2.4s)
+  ✓  86 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignment-detail (2.1s)
+  ✓  87 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignments (2.3s)
+  ✓  88 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise workflows (2.4s)
+  ✓  89 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise assignment-detail (2.3s)
+  ✓  90 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise schedules (2.8s)
+  ✓  91 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise workflows (2.8s)
+  ✓  92 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise settings-roles (2.9s)
+  ✓  93 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise schedules (2.8s)
+  ✓  94 [mobile-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise lite-tasks (2.5s)
+  ✓  95 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise settings-roles (2.7s)
+  ✓  96 [desktop-chromium] › e2e/front-journey/zz-a11y-audit.spec.ts:9:9 › enterprise lite-tasks (2.2s)
+
+  96 passed (1.9m)
+all-done

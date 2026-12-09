@@ -1,0 +1,980 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+stderr | __tests__/gravitre/assignment-read-and-push.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > carries a max-md offset that clears MobileBottomNav's 56px bar + safe-area inset + a gap
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > keeps the desktop offset (bottom-5, 20px) unchanged above the md breakpoint
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > reserves a mounted mobile action dock's space for Marketplace and Approvals
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > parks one compact corner card on workspace routes, the same size everywhere
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > keeps the corner anchor clear of the rail on the Workflow Builder canvas
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > drops to the icon-only pill below xl on the Workflow Builder so it clears the canvas toolbar
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > keeps the labelled pill from sm up on other routes
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > scrolls keyboard focus clear of the launcher without painting a band (WCAG 2.4.11)
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper-mobile-offset.test.ts > GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > stacks above MobileBottomNav (z-30) but below modal sheets and dialogs (z-50)
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/ai-helper-mobile-offset.test.ts (11 tests) 3661ms
+   ✓ GravitreAIHelper — mobile offset does not collide with MobileBottomNav (B7) > carries a max-md offset that clears MobileBottomNav's 56px bar + safe-area inset + a gap  3266ms
+ ✓ __tests__/plays/my-plays.test.tsx (16 tests) 1296ms
+   ✓ My plays: workspace scope > keys every read by the active workspace  553ms
+ ✓ __tests__/gravitre/assignment-read-and-push.test.tsx (31 tests) 747ms
+stderr | __tests__/gravitre/deep-agent-journeys.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/training-multi-agent-journeys.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/training-multi-agent-journeys.test.tsx > retries a partial starter import into the already created dataset
+[training] Starter dataset failed: Error: offline
+    at [90m/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39m__tests__/gravitre/training-multi-agent-journeys.test.tsx:298:28
+    at [90mfile:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:155:11
+    at [90mfile:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:752:26
+    at [90mfile:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1897:20
+    at new Promise (<anonymous>)
+    at runWithTimeout [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1863:10[90m)[39m
+    at runTest [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1574:12[90m)[39m
+    at runSuite [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1729:8[90m)[39m
+    at runFiles [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1787:3[90m)[39m
+    at startTests [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1820:3[90m)[39m
+
+stderr | __tests__/gravitre/training-multi-agent-journeys.test.tsx > retains deletion confirmation and dataset on failure
+[v0] Delete dataset failed: Error: offline
+    at [90m/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39m__tests__/gravitre/training-multi-agent-journeys.test.tsx:311:41
+    at [90mfile:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:155:11
+    at [90mfile:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:752:26
+    at [90mfile:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1897:20
+    at new Promise (<anonymous>)
+    at runWithTimeout [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1863:10[90m)[39m
+    at runTest [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1574:12[90m)[39m
+    at runSuite [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1729:8[90m)[39m
+    at runFiles [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1787:3[90m)[39m
+    at startTests [90m(file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1820:3[90m)[39m
+
+stderr | __tests__/gravitre/training-multi-agent-journeys.test.tsx > freezes training creation during persistence and retains a failed name
+[v0] Create dataset failed: Error: offline
+    at [90m/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39m__tests__/gravitre/training-multi-agent-journeys.test.tsx:489:40
+    at Proxy.process.env.NODE_ENV.exports.act [90m(/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/react@19.2.4/node_modules/[4mreact[24m/cjs/react.development.js:814:22[90m)[39m
+    at [90m/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39m__tests__/gravitre/training-multi-agent-journeys.test.tsx:489:9
+    at [90mfile:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:752:20
+
+ ✓ __tests__/gravitre/training-multi-agent-journeys.test.tsx (19 tests) 522ms
+stderr | __tests__/goals/objective-goal-page.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/goals-marketplace-journeys.test.tsx (24 tests) 541ms
+ ✓ __tests__/gravitre/deep-agent-journeys.test.tsx (15 tests) 595ms
+ ✓ __tests__/goals/objective-goal-page.test.tsx (21 tests) 535ms
+stderr | __tests__/gravitre/assignment-goal-details.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/goals-redesign.test.tsx (16 tests) 487ms
+ ✓ __tests__/settings/trust-safety-controls.test.tsx (12 tests) 546ms
+ ✓ __tests__/gravitre/assignment-goal-details.test.tsx (13 tests) 450ms
+stderr | __tests__/gravitre/assignment-nested-surfaces.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/agents-roster-limits.test.tsx (8 tests) 465ms
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > renders nothing when the flag is explicitly off — kill-switch proof
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > renders the bubble when the flag is on and the route is not /ai
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > renders nothing for a logged-out visitor, even on a route it would otherwise show on
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > renders nothing for a logged-out visitor on the marketing homepage
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > renders nothing while the session is still resolving
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > removes the launcher when the session goes away mid-session (logout while mounted)
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > exposes the required accessible name and a real button element
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > still renders nothing on /ai even when the flag is on
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/ai-helper.test.ts > GravitreAIHelper > clicking the bubble opens at the contextual default without navigating to /ai
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/ai-helper.test.ts (11 tests) 370ms
+ ✓ __tests__/gravitre/ai-mobile-sheet.test.ts (14 tests) 403ms
+ ✓ __tests__/gravitre/assignment-nested-surfaces.test.tsx (16 tests) 404ms
+stderr | __tests__/gravitre/source-inventory-inspection.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/source-inventory-inspection.test.tsx (6 tests) 339ms
+stderr | __tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/approval-local-review.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/trust-safety/trust-safety-unconfirmed-decision.test.tsx (6 tests) 321ms
+ ✓ __tests__/gravitre/agents-work-map.test.tsx (4 tests) 403ms
+ ✓ __tests__/gravitre/approval-local-review.test.tsx (2 tests) 395ms
+stderr | __tests__/goals/goal-promotion.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/goals/goal-promotion.test.tsx (15 tests) 337ms
+ ✓ __tests__/gravitre/settings-workspace-sections.test.tsx (15 tests) 296ms
+stderr | __tests__/gravitre/workflow-governance-evidence.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/settings/trust-safety-roles-audit.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/settings/trust-safety-roles-audit.test.tsx (7 tests) 324ms
+ ✓ __tests__/gravitre/marketplace-nested-flow.test.tsx (9 tests) 329ms
+ ✓ __tests__/gravitre/workflow-governance-evidence.test.tsx (14 tests) 317ms
+stderr | __tests__/gravitre/audit-operating-list.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/settings-forms.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/audit-operating-list.test.tsx > exports the whole range with the current filters and reports failures honestly
+[audit] export failed: Error: Export failed (500)
+    at handleExport [90m(/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/[39mcomponents/settings/audit-trail.tsx:303:31[90m)[39m
+[90m    at processTicksAndRejections (node:internal/process/task_queues:103:5)[39m
+
+ ✓ __tests__/gravitre/audit-operating-list.test.tsx (10 tests) 276ms
+ ✓ __tests__/gravitre/settings-forms.test.tsx (10 tests) 346ms
+stderr | __tests__/home/ai-native-approve.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/environments-pipeline.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/home/ai-native-approve.test.tsx (6 tests) 266ms
+ ✓ __tests__/gravitre/environments-pipeline.test.tsx (9 tests) 214ms
+ ✓ __tests__/intelligence/training-permission-dialog.test.tsx (8 tests) 251ms
+ ✓ __tests__/trust-safety/trust-safety-approvals-routing.test.tsx (5 tests) 169ms
+stderr | __tests__/gravitre/notification-inbox.test.tsx > keeps destination links separate from actions and discloses loaded count scope
+You have Reduced Motion enabled on your device. Animations may not appear as expected.. For more information and steps for solving, visit https://motion.dev/troubleshooting/reduced-motion-disabled
+
+ ✓ __tests__/gravitre/notification-inbox.test.tsx (10 tests) 239ms
+ ✓ __tests__/gravitre/agent-voice-journey.test.tsx (7 tests) 248ms
+stderr | __tests__/schedules/detail-disclosure.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/intelligence/model-studio-reference-journey.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/schedules/detail-disclosure.test.tsx (4 tests) 211ms
+stderr | __tests__/gravitre/design-intent-evidence.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/design-intent-evidence.test.tsx (7 tests) 199ms
+ ✓ __tests__/lib/billing-late-402-scope.test.ts (5 tests) 263ms
+stderr | __tests__/gravitre/connector-responsive-inspection.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/intelligence/model-studio-reference-journey.test.tsx (5 tests) 190ms
+ ✓ __tests__/gravitre/connector-responsive-inspection.test.tsx (4 tests) 183ms
+stderr | __tests__/gravitre/ai-workspace-shell-bridge-composition.test.ts
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/workspace-isolation.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/marketplace-installed-inspection.test.tsx (3 tests) 136ms
+stderr | __tests__/workspace-isolation.test.tsx > workspace-scoped reads > keys evidence recommendations and the play catalog by workspace and reads them with its scope
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-scoped reads > reads nothing before a workspace is known
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-scoped reads > shares the Plays page cache entry for connector usage and reads it scoped
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > refuses to start a play once the workspace has changed, sending nothing
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > refuses to start a play once the workspace has changed, sending nothing
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > refuses to start a play once the workspace has changed, sending nothing
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > refuses to start a play once the workspace has changed, sending nothing
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > refuses to start a play once the workspace has changed, sending nothing
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > refuses to start a play once the workspace has changed, sending nothing
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > holds the request after an uncertain failure instead of claiming nothing happened
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > holds the request after an uncertain failure instead of claiming nothing happened
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > holds the request after an uncertain failure instead of claiming nothing happened
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > holds the request after an uncertain failure instead of claiming nothing happened
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > holds the request after an uncertain failure instead of claiming nothing happened
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > holds the request after an uncertain failure instead of claiming nothing happened
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > starts the play with the workspace it was opened in
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > starts the play with the workspace it was opened in
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > starts the play with the workspace it was opened in
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > starts the play with the workspace it was opened in
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > starts the play with the workspace it was opened in
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > starts the play with the workspace it was opened in
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/workspace-isolation.test.tsx > workspace-bound writes > starts the play with the workspace it was opened in
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+ ✓ __tests__/workspace-isolation.test.tsx (6 tests) 160ms
+ ✓ __tests__/gravitre/ai-workspace-shell-bridge-composition.test.ts (5 tests) 182ms
+ ✓ __tests__/gravitre/selection-inspector.test.tsx (4 tests) 185ms
+ ✓ __tests__/lib/managed-oauth-dialog.test.tsx (3 tests) 153ms
+ ✓ __tests__/gravitre/window-manager-hydration.test.ts (4 tests) 141ms
+stderr | __tests__/intelligence/overview-brain-render.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/ai-workspace-shell.test.ts (10 tests) 152ms
+ ✓ __tests__/intelligence/overview-brain-render.test.tsx (2 tests) 121ms
+ ✓ __tests__/gravitre/settings-team-members.test.tsx (4 tests) 130ms
+stderr | __tests__/gravitre/marketplace-template-detail.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/marketplace-template-detail.test.tsx (5 tests) 118ms
+ ✓ __tests__/gravitre/settings-navigation.test.tsx (5 tests) 130ms
+stderr | __tests__/assignments/assignments-page.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/assignments/assignments-page.test.tsx (4 tests) 136ms
+ ✓ __tests__/gravitre/chat-window-controls.test.ts (15 tests) 112ms
+ ✓ __tests__/gravitre/ai-floating-workspace.test.ts (4 tests) 116ms
+ ✓ __tests__/connectors/connector-recommendations-dismiss.test.tsx (4 tests) 119ms
+stderr | __tests__/gravitre/ai-mobile-sheet-bridge.test.ts
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/settings-route-loading.test.tsx (2 tests) 69ms
+ ✓ __tests__/gravitre/ai-mobile-sheet-bridge.test.ts (5 tests) 86ms
+stderr | __tests__/settings/enterprise-command-center-admin.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/meson-addons-settings.test.tsx (5 tests) 76ms
+ ✓ __tests__/settings/enterprise-command-center-admin.test.tsx (4 tests) 81ms
+ ✓ __tests__/trust-safety/trust-safety-overlays.test.tsx (5 tests) 91ms
+ ✓ __tests__/gravitre/use-gravitre-ai-shortcut.test.ts (5 tests) 104ms
+stderr | __tests__/settings/enterprise-sections.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/msp-delegation-uncertain.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/settings/enterprise-sections.test.tsx (5 tests) 89ms
+ ✓ __tests__/gravitre/msp-delegation-uncertain.test.tsx (5 tests) 88ms
+stderr | __tests__/plays/top-recommendations.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/plays/top-recommendations.test.tsx (9 tests) 79ms
+ ✓ __tests__/gravitre/gravitre-inspector.test.ts (2 tests) 102ms
+stderr | __tests__/settings/msp-clients.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/settings/msp-clients.test.tsx (6 tests) 102ms
+ ✓ __tests__/agents/agents-overlays.test.tsx (9 tests) 64ms
+stderr | __tests__/gravitre/play-start-hold.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/play-start-hold.test.tsx (7 tests) 58ms
+ ✓ __tests__/lib/core-403-contract.test.ts (8 tests) 295ms
+ ✓ __tests__/gravitre/ai-presence-announcer.test.ts (4 tests) 89ms
+stderr | __tests__/gravitre/lite-operating-states.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/lite-operating-states.test.tsx (6 tests) 65ms
+ ✓ __tests__/gravitre/persistent-app-shell.test.tsx (7 tests) 219ms
+stderr | __tests__/gravitre/ai-workspace-shell-bridge.test.ts
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/ai-workspace-shell-bridge.test.ts (5 tests) 80ms
+stderr | __tests__/gravitre/ai-workspace-float-bridge.test.ts
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/ai-workspace-float-bridge.test.ts (3 tests) 53ms
+ ✓ __tests__/accounts/phase9-surfaces.test.tsx (5 tests) 49ms
+stderr | __tests__/settings/enterprise-command-center.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/components/vendor-tile.test.tsx (3 tests) 44ms
+ ✓ __tests__/settings/enterprise-command-center.test.tsx (2 tests) 43ms
+ ✓ __tests__/assistant/why-this-answer.test.tsx (8 tests) 68ms
+ ✓ __tests__/lib/use-org-admin-selected-workspace.test.tsx (18 tests) 55ms
+stderr | __tests__/gravitre/ai-workspace-float-bridge-window-modes.test.ts
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/ai-workspace-provider.test.ts (18 tests) 48ms
+ ✓ __tests__/gravitre/ai-workspace-float-bridge-window-modes.test.ts (3 tests) 33ms
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > drops the old workspace's data and remounts on a switch in this tab
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > drops the old workspace's data and remounts on a switch in this tab
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > drops the old workspace's data and remounts on a switch in this tab
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > drops the old workspace's data and remounts on a switch in this tab
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > drops the old workspace's data and remounts on a switch in this tab
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > never renders an answer that was in flight for the old workspace
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > never renders an answer that was in flight for the old workspace
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > never renders an answer that was in flight for the old workspace
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > follows a switch made in another tab, including this tab's in-memory org and environment
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > follows a switch made in another tab, including this tab's in-memory org and environment
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > follows a switch made in another tab, including this tab's in-memory org and environment
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > follows a switch made in another tab, including this tab's in-memory org and environment
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > treats an environment change as a workspace change
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > treats an environment change as a workspace change
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > treats an environment change as a workspace change
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > treats an environment change as a workspace change
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > does nothing when the same workspace is selected again
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > does nothing when the same workspace is selected again
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-boundary.test.tsx > WorkspaceBoundary > does nothing when the same workspace is selected again
+The current testing environment is not configured to support act(...)
+
+ ✓ __tests__/gravitre/workspace-boundary.test.tsx (5 tests) 55ms
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > shows nothing for an untagged link
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > shows nothing for an untagged link
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > drops the tags silently when the link is for the active workspace
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > drops the tags silently when the link is for the active workspace
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > names the other workspace and switches only when asked
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > names the other workspace and switches only when asked
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > never offers a workspace the person isn't a member of
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > never offers a workspace the person isn't a member of
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > handles an environment-only difference
+The current testing environment is not configured to support act(...)
+
+stderr | __tests__/gravitre/workspace-link-notice.test.tsx > links from Gravitre for desktop > handles an environment-only difference
+The current testing environment is not configured to support act(...)
+
+ ✓ __tests__/gravitre/workspace-link-notice.test.tsx (5 tests) 31ms
+ ✓ __tests__/gravitre/outcome-pack-certification.test.tsx (5 tests) 46ms
+ ✓ __tests__/gravitre/voice-orb-container-sizing.test.ts (5 tests) 32ms
+ ✓ __tests__/intelligence/intelligence-overlays.test.tsx (4 tests) 56ms
+ ✓ __tests__/gravitre/extrovert-responsive.test.tsx (3 tests) 39ms
+ ✓ __tests__/gravitre/ai-runtime-details.test.ts (6 tests) 31ms
+stderr | __tests__/gravitre/ai-shot-host-boundary.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/ai-shot-host-boundary.test.tsx (3 tests) 27ms
+ ✓ __tests__/settings/storage-usage-card.test.tsx (4 tests) 41ms
+ ✓ __tests__/gravitre/marketplace-featured-outcome.test.tsx (1 test) 33ms
+ ✓ __tests__/gravitre/use-window-resize.test.ts (8 tests) 38ms
+stderr | __tests__/gravitre/federation-workspace-scope.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/federation-workspace-scope.test.tsx (5 tests) 44ms
+ ✓ __tests__/gravitre/mobile-bottom-nav-chat.test.ts (2 tests) 31ms
+ ✓ __tests__/gravitre/outcome-pack-blueprints.test.tsx (1 test) 34ms
+ ✓ __tests__/connectors/outbound-provider-cards-no-third-party.test.tsx (1 test) 37ms
+ ✓ __tests__/gravitre/use-focus-trap.test.ts (5 tests) 35ms
+ ✓ __tests__/components/connectors-toaster.test.tsx (1 test) 31ms
+ ✓ __tests__/lib/use-org-admin-optimistic.test.tsx (6 tests) 25ms
+ ✓ __tests__/gravitre/toggle-group-sizing.test.ts (1 test) 27ms
+ ✓ __tests__/gravitre/ai-workspace-provider-window-preference.test.ts (8 tests) 25ms
+ ✓ __tests__/gravitre/use-gravitre-mobile-viewport.test.ts (7 tests) 25ms
+ ✓ __tests__/gravitre/ai-conversation-core.test.ts (4 tests) 19ms
+ ✓ __tests__/gravitre/nucleo-icons-phase4.test.ts (58 tests) 17ms
+ ✓ __tests__/intelligence/snapshot-tenant-isolation.test.tsx (1 test) 17ms
+stderr | __tests__/intelligence/learning-capabilities-panel.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/intelligence/learning-capabilities-panel.test.tsx (3 tests) 15ms
+ ✓ __tests__/lib/settings-people-pages.test.ts (9 tests) 27ms
+stderr | __tests__/hooks/agent-voice-playback-stop-fence.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/lib/auth-shot-token.test.ts (9 tests) 14ms
+ ✓ __tests__/hooks/agent-voice-playback-stop-fence.test.tsx (3 tests) 18ms
+ ✓ __tests__/assignments/use-async-job-links.test.tsx (2 tests) 23ms
+ ✓ __tests__/lib/org-membership-recover.test.ts (1 test) 6ms
+ ✓ __tests__/pointer-events-guard.test.ts (2 tests) 14ms
+ ✓ __tests__/lib/assignment-push-hold.test.ts (7 tests) 5ms
+ ✓ __tests__/lib/ai-conversation-storage-purge.test.ts (10 tests) 5ms
+ ✓ __tests__/lib/billing-status-cache.test.ts (4 tests) 4ms
+ ✓ __tests__/intelligence/i9-reports-mobile-spatial.test.ts (4 tests) 5ms
+ ✓ __tests__/lib/billing-plan-required-scope.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/voice-audio-dsp.test.ts (31 tests) 410ms
+ ✓ __tests__/api/dec016-voice-turn-stream.test.ts (8 tests) 808ms
+   ✓ DEC-016: streamed output is passed on whole > a first frame that arrives late is still the first thing the caller reads  405ms
+ ✓ __tests__/gravitre/customer-copy-guard.test.ts (1 test) 538ms
+   ✓ customer-visible copy guard > keeps internal build language out of customer routes and components  537ms
+ ✓ __tests__/gravitre/micro-label-guard.test.ts (4 tests) 140ms
+ ✓ __tests__/auth/callback-hash-handoff.test.ts (1 test) 59ms
+ ✓ __tests__/lib/approval-batch-contract.test.ts (4 tests) 73ms
+ ✓ __tests__/lib/voice-socket-reconnect.test.ts (18 tests) 95ms
+ ✓ __tests__/api/goals-backend-write-path.test.ts (2 tests) 68ms
+ ✓ __tests__/marketing/mobile-scenes.test.tsx (7 tests) 101ms
+ ✓ __tests__/lib/voice-orb-sizing.test.ts (16 tests) 112ms
+ ✓ __tests__/gravitre/global-color-tokens.test.ts (3 tests) 175ms
+ ✓ __tests__/gravitre/creative-grammar.test.ts (2 tests) 25ms
+ ✓ __tests__/api/ai-route-intent-auth.test.ts (5 tests) 266ms
+ ✓ __tests__/gravitre/assistant-markdown.test.tsx (40 tests) 73ms
+ ✓ __tests__/api/route-client-no-service-role-fallback.test.ts (4 tests) 30ms
+ ✓ __tests__/api/goal-progress-milestones.test.ts (2 tests) 35ms
+ ✓ __tests__/api/settings-team-role-change-auth.test.ts (10 tests) 49ms
+ ✓ __tests__/lib/tier1-voice-client-status-fallback.test.ts (4 tests) 36ms
+ ✓ __tests__/api/settings-organization-patch.test.ts (3 tests) 54ms
+ ✓ __tests__/lib/static-preview.test.ts (3 tests) 55ms
+ ✓ __tests__/settings/billing-mapping.test.ts (9 tests) 23ms
+ ✓ __tests__/lib/chat-stop.test.ts (2 tests) 26ms
+ ✓ __tests__/assignments/assignment-queue.test.tsx (5 tests) 25ms
+ ✓ __tests__/gravitre/ios-input-zoom-guard.test.ts (5 tests) 19ms
+ ✓ __tests__/assistant/chat-execution-plain-answer.test.tsx (4 tests) 27ms
+ ✓ __tests__/gravitre/workflow-fleet-summary.test.tsx (2 tests) 16ms
+ ✓ __tests__/gravitre/ai-workspace-flags.test.ts (3 tests) 26ms
+ ✓ __tests__/lib/voice-playback-unlock.test.ts (4 tests) 24ms
+ ✓ __tests__/lib/top-recommendations.test.ts (16 tests) 22ms
+ ✓ __tests__/intelligence/learning-insight-display.test.ts (2 tests) 12ms
+ ✓ __tests__/lib/chat-message-time.test.ts (5 tests) 14ms
+stderr | __tests__/api/sessions-route-auth.test.ts > /api/sessions auth and error handling > GET sanitizes database errors
+sessions GET query failed {
+  orgId: [32m'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'[39m,
+  activeRunsError: [32m'permission denied for table runs'[39m,
+  recentRunsError: [32m'permission denied for table runs'[39m,
+  recentApprovalsError: [32m'permission denied for table runs'[39m
+}
+
+stderr | __tests__/api/sessions-route-auth.test.ts > /api/sessions auth and error handling > POST creates session for members with sanitized insert errors
+sessions POST insert failed {
+  orgId: [32m'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'[39m,
+  message: [32m'permission denied for table sessions'[39m
+}
+
+ ✓ __tests__/api/sessions-route-auth.test.ts (7 tests) 29ms
+ ✓ __tests__/intelligence/overview-flow-model.test.ts (5 tests) 21ms
+ ✓ __tests__/intelligence/revenue-opportunity-card.test.ts (3 tests) 12ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts (15 tests) 18ms
+ ✓ __tests__/marketing/creative-experience-system.test.ts (36 tests) 12ms
+ ✓ __tests__/intelligence/model-catalog-display.test.ts (7 tests) 21ms
+ ✓ __tests__/intelligence/impact-model.test.ts (6 tests) 14ms
+ ✓ __tests__/api/backend-routing.audit.test.ts (12 tests) 21ms
+ ✓ __tests__/lib/play-history.test.ts (4 tests) 22ms
+ ✓ __tests__/api/path-segment-forwarding.test.ts (2 tests) 28ms
+ ✓ __tests__/lib/supabase-url.test.ts (6 tests) 25ms
+ ✓ __tests__/lib/marketing-gtm.test.ts (4 tests) 2ms
+ ✓ __tests__/intelligence/brain-model.test.ts (7 tests) 19ms
+ ✓ __tests__/gravitre/phase-3-product-ia.test.ts (13 tests) 11ms
+ ✓ __tests__/lib/outcome-trace.test.ts (9 tests) 18ms
+ ✓ __tests__/lib/voice-orb-state.test.ts (25 tests) 13ms
+ ✓ __tests__/intelligence/model-studio-external-datasets.test.ts (12 tests) 10ms
+ ✓ __tests__/lib/managed-connector-auth.test.ts (9 tests) 16ms
+ ✓ __tests__/lib/outcome-ledger.test.ts (19 tests) 15ms
+ ✓ __tests__/lib/write-outcome.test.ts (12 tests) 11ms
+ ✓ __tests__/lib/voice-acoustic-acceptance.test.ts (6 tests) 11ms
+ ✓ __tests__/intelligence/map-kind-nucleo-icons.test.ts (1 test) 11ms
+ ✓ __tests__/billing/promotions.test.ts (9 tests) 14ms
+ ✓ __tests__/lib/voice-playback-progress.test.ts (22 tests) 12ms
+ ✓ __tests__/marketing/reduced-motion-hydration.test.tsx (4 tests) 10ms
+ ✓ __tests__/lib/outcome-replay.test.ts (4 tests) 9ms
+ ✓ __tests__/goals/goal-ledger-core-shapes.test.ts (9 tests) 17ms
+ ✓ __tests__/lib/request-workspace-scope.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/automate-redesign-models.test.ts (19 tests) 13ms
+ ✓ __tests__/gravitre/provider-registry.test.ts (22 tests) 10ms
+ ✓ __tests__/api/agent-tool-permissions.test.ts (4 tests) 4ms
+ ✓ __tests__/lib/scoped-run-outcome.test.ts (11 tests) 7ms
+ ✓ __tests__/gravitre/final-composition.test.ts (15 tests) 17ms
+ ✓ __tests__/lib/agents-roster.test.ts (6 tests) 11ms
+ ✓ __tests__/lib/marketplace-platform-sources.test.ts (5 tests) 5ms
+ ✓ __tests__/lib/voice-pcm-player-dispose.test.ts (3 tests) 10ms
+ ✓ __tests__/lib/play-run-handoff.test.ts (5 tests) 8ms
+ ✓ __tests__/marketing/blog-content-registry.test.ts (6 tests) 6ms
+ ✓ __tests__/lib/run-detail-approval-scope.test.ts (11 tests) 10ms
+ ✓ __tests__/lib/marketplace-template-detail.test.ts (10 tests) 7ms
+ ✓ __tests__/lib/voice-overlap-duck.test.ts (9 tests) 6ms
+ ✓ __tests__/lib/scoped-approval-fetch.test.ts (6 tests) 7ms
+ ✓ __tests__/lib/agent-guardrail-limits-and-apps.test.ts (4 tests) 8ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts (11 tests | 1 skipped) 5ms
+ ✓ __tests__/gravitre/ai-workspace-turn-hygiene.test.ts (4 tests) 2ms
+ ✓ __tests__/intelligence/forecasts-model.test.ts (4 tests) 5ms
+ ✓ __tests__/chat-progress-steps.test.ts (13 tests) 10ms
+ ✓ __tests__/settings/lite-seats-mapping.test.ts (6 tests) 9ms
+ ✓ __tests__/marketplace/agent-connector-recommendations.test.tsx (1 test) 8ms
+ ✓ __tests__/lib/gravitre-ai-runtime-state.test.ts (13 tests) 4ms
+ ✓ __tests__/lib/conversation-transcript.test.ts (14 tests) 3ms
+ ✓ __tests__/lib/assignment-read-and-writes.test.ts (5 tests) 6ms
+ ✓ __tests__/lib/app-routes.test.ts (9 tests) 4ms
+ ✓ __tests__/gravitre/phase-6-remaining-ia.test.ts (6 tests) 5ms
+ ✓ __tests__/lib/builder-agent-library.test.ts (3 tests) 7ms
+ ✓ __tests__/lib/pipecat-voice-routing.test.ts (13 tests) 10ms
+ ✓ __tests__/lib/chat-continue.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/brand-green-contrast.test.ts (13 tests) 8ms
+ ✓ __tests__/gravitre/phase-7-progressive-disclosure.test.ts (5 tests) 5ms
+ ✓ __tests__/intelligence/data-page.test.ts (7 tests) 4ms
+ ✓ __tests__/intelligence/normalize-domain-predictions.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/ai-route-intent.test.ts (9 tests) 7ms
+ ✓ __tests__/marketing/company-social-profiles.test.ts (2 tests) 3ms
+ ✓ __tests__/home/operating-flow.test.ts (3 tests) 4ms
+ ✓ __tests__/lib/assignment-decision-errors.test.ts (4 tests) 6ms
+ ✓ __tests__/gravitre/phase-5-contextual-ask.test.ts (3 tests) 4ms
+ ✓ __tests__/lib/voice-no-unsolicited-speech.test.ts (11 tests) 4ms
+ ✓ __tests__/dashboard-layout.test.ts (9 tests) 10ms
+ ✓ __tests__/assignments/deliverable-editor.test.ts (7 tests) 4ms
+ ✓ __tests__/voice-local-cancel-shadow-probe.test.ts (3 tests) 5ms
+ ✓ __tests__/intelligence/graph-interaction-controller.test.ts (5 tests) 4ms
+ ✓ __tests__/lib/voice-pcm-diagnostics.test.ts (9 tests) 5ms
+ ✓ __tests__/gravitre/nav-rail-focus.test.ts (3 tests) 3ms
+ ✓ __tests__/intelligence/graph-lod.test.ts (4 tests) 4ms
+ ✓ __tests__/intelligence/overview-model.test.ts (6 tests) 4ms
+ ✓ __tests__/lib/gravitre-ai-presentation.test.ts (5 tests) 2ms
+ ✓ __tests__/intelligence/quality-copy.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/voice-audio-output.test.ts (29 tests) 6ms
+ ✓ __tests__/api/require-authenticated-org.test.ts (4 tests) 12ms
+ ✓ __tests__/lib/voice-pcm-jitter.test.ts (5 tests) 4ms
+ ✓ __tests__/intelligence/reports-v2-model.test.ts (8 tests) 5ms
+ ✓ __tests__/lib/approval-decision-receipt.test.ts (20 tests) 4ms
+ ✓ __tests__/lib/lifecycle-envelope.test.ts (7 tests) 3ms
+ ✓ __tests__/lib/plays-discovery-ux.test.ts (6 tests) 4ms
+ ✓ __tests__/runs/step-summary-activity.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/gravitre-window-manager.test.ts (6 tests) 3ms
+ ✓ __tests__/intelligence/prediction-display.test.ts (6 tests) 3ms
+ ✓ __tests__/intelligence/agent-improvements.test.ts (8 tests) 3ms
+ ✓ __tests__/intelligence/map-node-labels.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/chat-window-state.test.ts (19 tests) 6ms
+ ✓ __tests__/lib/enrichment-workflow-setup.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/branch-wiring.test.ts (7 tests) 5ms
+ ✓ __tests__/lib/marketplace-category-art.test.ts (20 tests) 5ms
+ ✓ __tests__/lib/catalog-oauth-coverage.test.ts (14 tests) 7ms
+ ✓ __tests__/lib/voice-socket-diagnostics.test.ts (7 tests) 4ms
+ ✓ __tests__/gravitre/backend-frontend-reconciliation.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/builder-connector-bind.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/plays-production-acceptance.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/ai-state-matrix.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/pipecat-voice-energy.test.ts (6 tests) 3ms
+ ✓ __tests__/intelligence/i11-hub-contract.test.ts (4 tests) 6ms
+ ✓ __tests__/gravitre/voice-orb-failure-copy.test.ts (9 tests) 3ms
+ ✓ __tests__/lib/assignment-signals.test.ts (5 tests) 12ms
+ ✓ __tests__/lib/voice-parity-contract.test.ts (4 tests) 2ms
+ ✓ __tests__/lib/marketing-provider-tree.test.ts (31 tests) 3ms
+ ✓ __tests__/components/why-gravitre-panel.test.ts (12 tests) 5ms
+ ✓ __tests__/api/msp-delegations.test.ts (5 tests) 4ms
+ ✓ __tests__/lib/relationships-graph-utils.test.ts (11 tests) 5ms
+ ✓ __tests__/lib/speech-text.test.ts (11 tests) 3ms
+ ✓ __tests__/intelligence/learning-filters.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/chat-agent-status.test.ts (10 tests) 5ms
+ ✓ __tests__/lib/assistant-approve-outcome.test.ts (13 tests) 5ms
+ ✓ __tests__/lib/conversation-title.test.ts (6 tests) 3ms
+ ✓ __tests__/lib/production-topology.audit.test.ts (5 tests) 3ms
+ ✓ __tests__/components/voice-orb-copy.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/marketing-consent.test.ts (5 tests) 4ms
+ ✓ __tests__/lib/resolve-default-agent.test.ts (9 tests) 5ms
+ ✓ __tests__/gravitre/capability-convergence.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/page-family.test.ts (7 tests) 5ms
+ ✓ __tests__/intelligence-evidence-api.test.ts (3 tests) 4ms
+ ✓ __tests__/intelligence/memory-source-connector.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/play-setup-governance.test.ts (5 tests) 3ms
+ ✓ __tests__/components/ai-auth-gate.test.ts (13 tests) 3ms
+ ✓ __tests__/lib/voice-pcm-player-stale-inactive.test.ts (2 tests) 3ms
+ ✓ __tests__/intelligence/canonical-graph-topology.test.ts (4 tests) 7ms
+ ✓ __tests__/lib/chat-replay.test.ts (5 tests) 5ms
+ ✓ __tests__/intelligence/visibility-layer.test.ts (16 tests) 4ms
+ ✓ __tests__/intelligence/canonical-attention.test.ts (2 tests) 2ms
+ ✓ __tests__/gravitre/phase-4-workspace-motion.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/marketing-gtg-proxy.test.ts (5 tests) 3ms
+ ✓ __tests__/gravitre/gravitre-30-chat-surface.test.ts (7 tests) 4ms
+ ✓ __tests__/lib/marketing-intelligence-truth.test.ts (5 tests) 4ms
+ ✓ __tests__/gravitre/gravitre-ai-presence.test.ts (11 tests) 3ms
+ ✓ __tests__/intelligence/build-change-events.test.ts (3 tests) 3ms
+ ✓ __tests__/gravitre/builder-header-labels.test.ts (3 tests) 3ms
+ ✓ __tests__/marketplace/listing-identity.test.ts (10 tests) 4ms
+ ✓ __tests__/lib/voice-generation-fence.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/tier1-voice-client-tts-error.test.ts (6 tests) 4ms
+ ✓ __tests__/lib/managed-oauth-callback.test.ts (2 tests) 3ms
+ ✓ __tests__/gravitre/ai-mission-spine.test.ts (8 tests) 4ms
+ ✓ __tests__/intelligence/status-language.test.ts (5 tests) 6ms
+ ✓ __tests__/lib/voice-mic-capture.test.ts (11 tests) 4ms
+ ✓ __tests__/intelligence/build-intelligence-matrix.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/connectors-hub-visibility.test.ts (7 tests) 3ms
+ ✓ __tests__/gravitre/canonical-artifact-presentation.test.ts (1 test) 2ms
+ ✓ __tests__/lib/gravitre-ai-composition.test.ts (5 tests) 3ms
+ ✓ __tests__/components/connector-departments.test.ts (3 tests) 2ms
+ ✓ __tests__/settings/enterprise-helpers.test.ts (9 tests) 3ms
+ ✓ __tests__/lib/conversation-history-controls.test.ts (4 tests) 3ms
+ ✓ __tests__/agents/council-seats.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/agent-job-result-deliverables.test.ts (2 tests) 4ms
+ ✓ __tests__/gravitre/builder-meson-panel-default.test.ts (5 tests) 11ms
+ ✓ __tests__/lib/agent-knowledge-assign.test.ts (4 tests) 3ms
+ ✓ __tests__/intelligence/performance-display.test.ts (5 tests) 5ms
+ ✓ __tests__/gravitre/run-governed-actions.test.ts (4 tests) 4ms
+ ✓ __tests__/runs/normalize-step-logs.test.ts (5 tests) 2ms
+ ✓ __tests__/lib/gravitre-workspace-focus.test.ts (8 tests) 3ms
+ ✓ __tests__/lib/assignments-readable-text.test.ts (4 tests) 3ms
+ ✓ __tests__/gravitre/marketplace-mobile-actions.test.ts (2 tests) 2ms
+ ✓ __tests__/intelligence/learning-map-focus.test.ts (4 tests) 3ms
+ ✓ __tests__/intelligence/i10-a11y-perf-hardening.test.ts (4 tests) 6ms
+ ✓ __tests__/gravitre/run-compensation-context.test.ts (2 tests) 3ms
+ ✓ __tests__/gravitre/phase-1a-runtime-convergence.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/desktop-release.test.ts (2 tests) 2ms
+ ✓ __tests__/activity/activity-trace-panel.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/intelligence-surface-consistency.test.ts (2 tests) 2ms
+ ✓ __tests__/intelligence/heuristic-suggestion-cards.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/pre-action-card.test.ts (3 tests) 2ms
+ ✓ __tests__/voice-local-cancel-candidate.test.ts (6 tests) 4ms
+ ✓ __tests__/workflows/builder-connector-validation.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/gravitre-ai-context-label.test.ts (3 tests) 2ms
+ ✓ __tests__/billing/billing-payment-truth.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/outcome-pack-composition.test.ts (2 tests) 3ms
+ ✓ __tests__/task-side-panel-threshold.test.ts (2 tests) 2ms
+ ✓ __tests__/intelligence/model-insights.test.ts (5 tests) 3ms
+ ✓ __tests__/gravitre/ai-float-geometry.test.ts (5 tests) 7ms
+ ✓ __tests__/lib/agent-display-departments.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/selected-entity-context.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/builder-node-readiness.test.ts (5 tests) 2ms
+ ✓ __tests__/intelligence/snapshot-state.test.ts (6 tests) 2ms
+ ✓ __tests__/intelligence/built-in-model-catalog.test.ts (4 tests) 3ms
+ ✓ __tests__/intelligence/resolve-inspector-context.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/gravitre-ai-runtime.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/voice-agent-scope.test.ts (8 tests) 3ms
+ ✓ __tests__/lib/chat-canvas-themes.test.ts (2 tests) 2ms
+ ✓ __tests__/schedules/kind-styles.test.ts (3 tests) 2ms
+ ✓ __tests__/gravitre/dialogue-mode-chip-visibility.test.ts (18 tests) 3ms
+ ✓ __tests__/marketing/route-root-access.test.ts (3 tests) 2ms
+ ✓ __tests__/gravitre/ai-workspace-voice-interruption.test.ts (8 tests) 3ms
+ ✓ __tests__/settings/federation-mapping.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/billing-proxy-routes.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/consolidation-verification-boundary.test.ts (4 tests) 2ms
+ ✓ __tests__/gravitre/phase-2-visual-simplification.test.ts (4 tests) 4ms
+ ✓ __tests__/components/resolve-ask-map-focus.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/effective-voice-label.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/cancelled-uncertain-outcome.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/billing-trial-state.test.ts (6 tests) 2ms
+ ✓ __tests__/intelligence/assistant-visualization.test.ts (5 tests) 4ms
+ ✓ __tests__/lib/play-execution-ux.test.ts (3 tests) 4ms
+ ✓ __tests__/lib/model-runtime-honesty.test.ts (5 tests) 2ms
+ ✓ __tests__/home/dashboard-views.test.ts (4 tests) 2ms
+ ✓ __tests__/lib/production-surface-stability.test.ts (3 tests) 2ms
+ ✓ __tests__/gravitre/e2e-nav-items-sync.test.ts (1 test) 2ms
+ ✓ __tests__/gravitre-command-os.test.ts (6 tests) 2ms
+ ✓ __tests__/lib/enterprise-brand-color.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/voice-speech-stop.test.ts (6 tests) 3ms
+ ✓ __tests__/lib/connector-oauth-callback.test.ts (1 test) 1ms
+ ✓ __tests__/components/map-spatial-focus.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/active-conversation-recovery.test.ts (4 tests) 2ms
+ ✓ __tests__/connector-data-removal.test.ts (4 tests) 2ms
+ ✓ __tests__/lib/user-avatar.test.ts (4 tests) 2ms
+ ✓ __tests__/lib/activity-view-summary.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/surface-action-ux.test.ts (4 tests) 2ms
+ ✓ __tests__/gravitre/reported-value-honesty.test.ts (3 tests) 3ms
+ ✓ __tests__/intelligence/knowledge-entities.test.ts (2 tests) 3ms
+ ✓ __tests__/intelligence/selection-relations.test.ts (3 tests) 4ms
+ ✓ __tests__/lib/run-outcome-display.test.ts (2 tests) 3ms
+ ✓ __tests__/gravitre/run-approval-receipt.test.ts (5 tests) 2ms
+ ✓ __tests__/home/flow-column-template.test.ts (4 tests) 2ms
+ ✓ __tests__/lib/pipecat-barge-in-authority.test.ts (2 tests) 3ms
+ ✓ __tests__/gravitre/marketplace-department-pipeline.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/agent-patch-handled-keys.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/play-outcome-ux.test.ts (3 tests) 2ms
+ ✓ __tests__/home/attention-strip.test.ts (2 tests) 2ms
+ ✓ __tests__/gravitre/app-shell-chrome.test.ts (2 tests) 3ms
+ ✓ __tests__/gravitre/agent-hero-status.test.ts (2 tests) 2ms
+ ✓ __tests__/intelligence/overview-field-state.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/chat-proxy-max-duration.test.ts (2 tests) 2ms
+ ✓ __tests__/intelligence/business-labels.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/voice-duplex-capability.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/extract-error-message.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/plans-marketing-price.test.ts (2 tests) 3ms
+ ✓ __tests__/gravitre/onboarding-checklist-mobile-offset.test.ts (2 tests) 3ms
+ ✓ __tests__/assistant/resolve-business-outcome.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/desktop-callback.test.ts (2 tests) 3ms
+ ✓ __tests__/components/knowledge-citation-card.test.tsx (2 tests) 2ms
+ ↓ __tests__/gravitre/business-outcome-core-proof.test.tsx (1 test | 1 skipped)
+ ↓ __tests__/gravitre/voice-core-business-outcome-proof.test.tsx (1 test | 1 skipped)
+ ↓ __tests__/gravitre/voice-play-pending-front.test.tsx (2 tests | 2 skipped)
+
+ Test Files  380 passed | 3 skipped (383)
+      Tests  2520 passed | 5 skipped (2525)
+   Start at  00:28:54
+   Duration  65.71s (transform 20.47s, setup 6.14s, collect 67.49s, tests 27.07s, environment 33.52s, prepare 20.62s)
+
+exit=0

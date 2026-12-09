@@ -1,0 +1,10 @@
+abacd303ed181fe5a3828c14023676cbcbde835459b645e1e24acd36818c8cd0  ./check-preimages.sh
+911880199bcb52346baaafa9984d7b1235c4103c3a1fd8c022b8f8474e1e4a7e  ./combined.diff
+3836764b67caf62d69a87cd9f07316a291e78f7962c306ff047529d17bd59b15  ./files.sha256
+99154fe099edf9b0fc6190945296cd9b24842528c66ffc7b4bfa808745c9d565  ./gravitre-front-1432900-to-9035049.bundle
+a5280e754485dafca5bcb400069a0a45edfaaed9e57033f7332904080be506d2  ./ordered-commits.txt
+2c4ef66c3dc25a7e5b61a2d44b14c73e7b4227536ba913bdb4b62bb9c0911ed4  ./patches/0001-M1-harness-a-Voice-result-must-name-this-run-s-Goal-.patch
+c8c808087f6584da8d7790fdd4eedd66aa8526167bc49452a26adff64faf2b12  ./patches/0002-Desktop-a-package-whose-build-profile-doesn-t-match-.patch
+c734e776883c3adf9ac3a30b9860f3aa85f1b37f311fcfa5a2360d0dc251b244  ./patches/0003-Accessibility-axe-WCAG-2.2-checks-on-fixture-pages-a.patch
+447cddee0e080e99081bb210ae6496e85bafb24b70dae3605b0b6940e5807a11  ./patches/0004-FRONT-002-capability-to-experience-map-for-web-and-d.patch
+059e06567e57c7020161400cfcbf59956bbd041812ca17b754663cd2c57f8c8b  ./verify.sh

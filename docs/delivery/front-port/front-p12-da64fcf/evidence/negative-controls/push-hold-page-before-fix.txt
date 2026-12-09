@@ -1,0 +1,238 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+stderr | __tests__/gravitre/assignment-read-and-push.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx (23 tests | 8 failed | 13 skipped) 434ms
+   ↓ Assignment read > is keyed and sent per workspace
+   ↓ Assignment read > a 403 from Core is shown as no access, and cached content is not kept on screen
+   ↓ Assignment read > a 404 says it isn't in this workspace
+   ↓ Assignment read > no answer from Core is not called missing
+   ↓ Assignment read > control: a failed refresh with no answer keeps the last retrieved assignment
+   ↓ Push > is sent pinned to the workspace
+   ↓ Push > no answer from Core: said in place with focus, Push not offered again, no retry
+   ↓ Push > Core answered that the destination didn't confirm: held the same way, not called a failure
+   ↓ Push > control: a refusal says nothing was pushed and Push stays available
+   ↓ Deliverable edit > is sent pinned to the workspace and closes on success
+   ↓ Deliverable edit > no answer from Core: says it may have saved and keeps the draft open
+   ↓ Deliverable edit > control: a refusal says nothing was changed
+   ↓ Deliverable edit > not sent when the workspace changed
+   × Push hold across reloads > a push with no answer stays held after a reload, without taking focus on load 122ms
+     → expected false to be true // Object.is equality
+   × Push hold across reloads > the hold is written before the push is sent, so a reload mid-flight keeps it 28ms
+     → Cannot convert undefined or null to object
+   × Push hold across reloads > Core's own outcome_uncertain record holds Push with nothing remembered in this browser 18ms
+     → expected false to be true // Object.is equality
+   × Push hold across reloads > released once Core records a delivery after the held push, and says so 52ms
+     → expected false to be true // Object.is equality
+   × Push hold across reloads > control: Core's record unchanged since the held push keeps it held 60ms
+     → expected false to be true // Object.is equality
+   × Push hold across reloads > a 409 for a push Core recorded as outcome_uncertain is held, not called nothing pushed 30ms
+     → expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "Nothing was pushed",
+      Object {
+        "description": "The push to HubSpot may have gone through before the connection dropped.",
+      },
+    ]
+
+
+Number of calls: 1
+
+   ✓ Push hold across reloads > control: a 409 Core blocked the push for says nothing was pushed and releases the hold 40ms
+   × Push hold across reloads > a 409 whose record can't be read is held 26ms
+     → expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "Nothing was pushed",
+      Object {
+        "description": "Conflict",
+      },
+    ]
+
+
+Number of calls: 1
+
+   × Push hold across reloads > a hold made in another tab reaches this one 14ms
+     → expected false to be true // Object.is equality
+   ✓ Push hold across reloads > control: a confirmed push leaves nothing held 44ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 8 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push hold across reloads > a push with no answer stays held after a reload, without taking focus on load
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:165:38
+    163|     await act(async () => button("Push")!.click())
+    164|     reload()
+    165|     expect(button("Push")!.disabled).toBe(true)
+       |                                      ^
+    166|     expect(notice()).toBeDefined()
+    167|     expect(document.activeElement).not.toBe(notice())
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/8]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push hold across reloads > the hold is written before the push is sent, so a reload mid-flight keeps it
+TypeError: Cannot convert undefined or null to object
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:175:61
+    173|     state.push.mockReturnValue(new Promise(() => {})); state.data = wi…
+    174|     await act(async () => button("Push")!.click())
+    175|     expect(JSON.parse(window.localStorage.getItem(HOLDS)!)).toHaveProp…
+       |                                                             ^
+    176|     reload()
+    177|     expect(button("Push")!.disabled).toBe(true)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/8]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push hold across reloads > Core's own outcome_uncertain record holds Push with nothing remembered in this browser
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:183:38
+    181|   it("Core's own outcome_uncertain record holds Push with nothing reme…
+    182|     state.data = withResult({ push_status: "outcome_uncertain", push_a…
+    183|     expect(button("Push")!.disabled).toBe(true)
+       |                                      ^
+    184|     expect(notice()?.textContent).toContain("Check HubSpot before push…
+    185|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/8]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push hold across reloads > released once Core records a delivery after the held push, and says so
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:191:38
+    189|     await act(async () => button("Push")!.click())
+    190|     reload()
+    191|     expect(button("Push")!.disabled).toBe(true)
+       |                                      ^
+    192|     state.data = withResult({ push_status: "sent", pushed_at: "2026-12…
+    193|     expect(button("Push")!.disabled).toBe(false)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/8]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push hold across reloads > control: Core's record unchanged since the held push keeps it held
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:203:38
+    201|     await act(async () => button("Push")!.click())
+    202|     reload(); reload()
+    203|     expect(button("Push")!.disabled).toBe(true)
+       |                                      ^
+    204|   })
+    205| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/8]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push hold across reloads > a 409 for a push Core recorded as outcome_uncertain is held, not called nothing pushed
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "Nothing was pushed",
+      Object {
+        "description": "The push to HubSpot may have gone through before the connection dropped.",
+      },
+    ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:211:29
+    209|     state.data = withResult({}); render()
+    210|     await act(async () => button("Push")!.click())
+    211|     expect(toast.error).not.toHaveBeenCalled()
+       |                             ^
+    212|     expect(button("Push")!.disabled).toBe(true)
+    213|     expect(document.activeElement).toBe(notice())
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/8]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push hold across reloads > a 409 whose record can't be read is held
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "Nothing was pushed",
+      Object {
+        "description": "Conflict",
+      },
+    ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:231:29
+    229|     state.data = withResult({}); render()
+    230|     await act(async () => button("Push")!.click())
+    231|     expect(toast.error).not.toHaveBeenCalled()
+       |                             ^
+    232|     expect(button("Push")!.disabled).toBe(true)
+    233|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/8]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push hold across reloads > a hold made in another tab reaches this one
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:240:38
+    238|     window.localStorage.setItem(HOLDS, JSON.stringify({ assignment: { …
+    239|     act(() => { window.dispatchEvent(new StorageEvent("storage", { key…
+    240|     expect(button("Push")!.disabled).toBe(true)
+       |                                      ^
+    241|   })
+    242| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/8]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  8 failed | 2 passed | 13 skipped (23)
+   Start at  19:33:57
+   Duration  2.05s (transform 612ms, setup 27ms, collect 1.09s, tests 434ms, environment 291ms, prepare 56ms)
+

@@ -1,0 +1,10 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ✓ __tests__/lib/assignment-push-hold.test.ts (7 tests) 6ms
+
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+   Start at  23:30:34
+   Duration  574ms (transform 49ms, setup 27ms, collect 30ms, tests 6ms, environment 307ms, prepare 75ms)
+

@@ -1,0 +1,14 @@
+11e1fed0544f81242071f5c16d53056eacbd824d 31aca095f8c9e3c690acd884b91dce7d95b443f3 feat(goals): Gen 2 Goals overview on CR-1/CR-3, scoped to the active workspace
+5096204b38077fd09b0c094588c01676dfd33100 e5423143e2d7731b1602e26a11e222baa7d1ddc0 fix(goals): signed incomplete totals and unsuccessful outcomes in the Gen 2 ledger
+74b6fb7879555e41ccd821216029564f66e0afe8 54a384299c683da1a3d889c7fb684707cbde5a0a fix(goals): overview never counts an incomplete total as moved
+4f8ec1632c77a53a03dff254875c16573484a9cb 11decaebdde649165e214f269d110e9df3cddc59 feat(plays): Gen 2 My plays on the candidate Plays page, scoped to the active workspace
+b0337cd460d353bd5abe2c0568511da67f86bd08 5f86bf70aab95451eb7abd3a9574e75b9eac257a feat(plays): Top recommendations on the candidate Plays page, scoped, with a label audit
+35ee33f1433609b05d43f9b8d1386ce3346f71e4 ff97b2a96c9da1fb033f0a8de11b326b8662fa41 Front: bind remaining Plays, evidence and goal reads and writes to the active workspace
+27eec0f5bdeeb8cc69a95996eec2209463c71d1a 0444c9651c666e921741e85c16d8c2ac637b29fa Front: never present an uncertain write as a confirmed non-event
+b837e2cd000f8f8e61106c36eb2ce2eb2b2bc5d4 e77d2dbd8a266479b0caec982dccb73481cc1f1b Front: drop and remount workspace data on any org or environment change
+0f0c7aa2b3a132b3655ea27d85636d3b68aa8a2a 12f25729941f80721288127d29c1cf5b22f6d5cc Desktop: safe links, offline decisions, unconfirmed-approval recovery, update policy
+0e8eb354eea94ecce5da215f0b096e63ef1a35a8 3a497c77b1c2f9cda2b1fe990557feb68dbf3d5b Front: native link gate, narrower desktop capabilities, workspace-tagged links
+e5a9362439f8e595ccca083aa0fb4a9967a392bd f1c623a2d6b731ef7219c1bc0760dd931c8a060a fix(goals): the goal wizard no longer says an approved plan is running
+a08a46624a508d87ecc63a22b98303a9338a3501 2b69aa973d7b7e2dd496f61ac76eaadd4f12c730 fix(goals): Goal detail lists objective plan steps by name
+8a0f8f827f5e29372dc08a3d7adb5fd43fd0f8a9 9a173523466879e69a7b56eb233ab2fe75b6dc44 fix(enterprise): Active risks card stops loading forever when health fails
+eae511046a83186aa3c314df85e768d9bacfa416 222044dee8680ffe4f3712b70cb956cec634da51 fix(a11y): names of the search, Ask Gravitre and workspace controls start with their visible text

@@ -1,0 +1,4 @@
+Goal-detail navigation timing, local production build, one sample each (observation, not a budget).
+P7 baseline   desktop-chromium: domContentLoaded 195 ms, load 211 ms | mobile-chromium: domContentLoaded 197 ms, load 213 ms
+5b8828b48     desktop-chromium: domContentLoaded 211 ms, load 218 ms | mobile-chromium: domContentLoaded 192 ms, load 192 ms
+Single-sample differences of a few ms to ~16 ms are within run-to-run noise on this container; no regression is claimed or excluded. Hosted Web Vitals: NOT RUN.

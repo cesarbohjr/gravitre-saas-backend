@@ -1,0 +1,144 @@
+
+Running 10 tests using 1 worker
+
+  ✘   1 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (36.1s)
+  ✘   2 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (32.9s)
+  ✓   3 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (5.5s)
+  ✓   4 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight (5.0s)
+  ✓   5 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice (2.9s)
+  ✘   6 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (35.9s)
+  ✘   7 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (32.7s)
+  ✓   8 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (4.8s)
+  -   9 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight
+  -  10 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice
+
+
+  1) [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  getByRole('button', { name: 'Scan audit data' })
+    Expected: 0
+    Received: 1
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toHaveCount" with timeout 30000ms
+      - waiting for getByRole('button', { name: 'Scan audit data' })
+        63 × locator resolved to 1 element
+           - unexpected value "1"
+
+
+      62 |
+      63 | async function expectReadOnly(page: Page) {
+    > 64 |   await expect(scan(page)).toHaveCount(0)
+         |                            ^
+      65 |   await expect(snapshot(page)).toHaveCount(0)
+      66 |   await expect(recs(page).getByRole("button", { name: "Dismiss" })).toHaveCount(0)
+      67 |   // Reading stays open: the recommendation and its Apply action are still there.
+        at expectReadOnly (/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/workspace-switch-authority.spec.ts:64:28)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/workspace-switch-authority.spec.ts:81:11
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/workspace-switch-authority-fc332-ants-nothing-in-the-new-one-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/workspace-switch-authority-fc332-ants-nothing-in-the-new-one-desktop-chromium/error-context.md
+
+  2) [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('button', { name: 'Scan audit data' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('button', { name: 'Scan audit data' })
+
+
+       95 |     // While that answer is in flight nothing is granted.
+       96 |     await expect(scan(page)).toHaveCount(0)
+    >  97 |     await expect(scan(page)).toBeVisible()
+          |                              ^
+       98 |     expect((await scopes(page, "GET /api/auth/me")).at(-1)?.org).toBe(MSP_ORG)
+       99 |     expect(errors).toEqual([])
+      100 |   })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/workspace-switch-authority.spec.ts:97:30
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/workspace-switch-authority-96d48-he-newly-selected-workspace-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/workspace-switch-authority-96d48-he-newly-selected-workspace-desktop-chromium/error-context.md
+
+  3) [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  getByRole('button', { name: 'Scan audit data' })
+    Expected: 0
+    Received: 1
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toHaveCount" with timeout 30000ms
+      - waiting for getByRole('button', { name: 'Scan audit data' })
+        63 × locator resolved to 1 element
+           - unexpected value "1"
+
+
+      62 |
+      63 | async function expectReadOnly(page: Page) {
+    > 64 |   await expect(scan(page)).toHaveCount(0)
+         |                            ^
+      65 |   await expect(snapshot(page)).toHaveCount(0)
+      66 |   await expect(recs(page).getByRole("button", { name: "Dismiss" })).toHaveCount(0)
+      67 |   // Reading stays open: the recommendation and its Apply action are still there.
+        at expectReadOnly (/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/workspace-switch-authority.spec.ts:64:28)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/workspace-switch-authority.spec.ts:81:11
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/workspace-switch-authority-fc332-ants-nothing-in-the-new-one-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/workspace-switch-authority-fc332-ants-nothing-in-the-new-one-mobile-chromium/error-context.md
+
+  4) [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('button', { name: 'Scan audit data' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('button', { name: 'Scan audit data' })
+
+
+       95 |     // While that answer is in flight nothing is granted.
+       96 |     await expect(scan(page)).toHaveCount(0)
+    >  97 |     await expect(scan(page)).toBeVisible()
+          |                              ^
+       98 |     expect((await scopes(page, "GET /api/auth/me")).at(-1)?.org).toBe(MSP_ORG)
+       99 |     expect(errors).toEqual([])
+      100 |   })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/workspace-switch-authority.spec.ts:97:30
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/workspace-switch-authority-96d48-he-newly-selected-workspace-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/workspace-switch-authority-96d48-he-newly-selected-workspace-mobile-chromium/error-context.md
+
+  4 failed
+    [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one 
+    [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace 
+    [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one 
+    [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace 
+  2 skipped
+  4 passed (2.7m)

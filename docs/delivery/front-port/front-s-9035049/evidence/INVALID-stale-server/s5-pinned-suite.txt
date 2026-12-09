@@ -1,0 +1,1332 @@
+head=4471666491fadcc5edceec7b5d1b067871e3801d build=vt5ZNkZrdq6KhVwGQgnNH
+
+Running 192 tests using 1 worker
+
+[1/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › home as smbOwner
+[2/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goals as smbOwner
+[3/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goal-detail as smbMember
+[4/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › plays as smbOwner
+[5/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner
+  1) [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1').first()
+
+
+      61 |       await page.waitForLoadState("networkidle")
+      62 |       const heading = c.ready ? page.getByRole("heading", { name: c.ready }) : page.locator("h1").first()
+    > 63 |       await expect(heading).toBeVisible()
+         |                             ^
+      64 |       const violations = await axe(page)
+      65 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      66 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:63:29
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-ba90e-peline-recovery-as-smbOwner-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-ba90e-peline-recovery-as-smbOwner-desktop-chromium/error-context.md
+
+
+[6/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember
+  2) [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1').first()
+
+
+      61 |       await page.waitForLoadState("networkidle")
+      62 |       const heading = c.ready ? page.getByRole("heading", { name: c.ready }) : page.locator("h1").first()
+    > 63 |       await expect(heading).toBeVisible()
+         |                             ^
+      64 |       const violations = await axe(page)
+      65 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      66 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:63:29
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-5805c-ges-run-detail-as-smbMember-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-5805c-ges-run-detail-as-smbMember-desktop-chromium/error-context.md
+
+
+[7/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › approvals as enterpriseAdmin
+[8/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignments as mspOperatorInClient
+[9/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignment-detail as mspOperatorInClient
+[10/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember
+[11/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › billing-states as smbOwner
+[12/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › connectors as enterpriseAdmin
+[13/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin
+[14/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-roles as enterpriseAdmin
+[15/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-security as enterpriseAdmin
+[16/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › audit as enterpriseAdmin
+[17/192] [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry
+  3) [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      55 |     expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1)
+      56 |     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-approval-unconfirmed.png` })
+    > 57 |     expect(errors).toEqual([])
+         |                    ^
+      58 |   })
+      59 |
+      60 |   test("control: a refusal Core answered stays a refusal and is not called unconfirmed", async ({ page }) => {
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/approval-unconfirmed.spec.ts:57:20
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/approval-unconfirmed-Appro-1ca93--no-second-Approve-no-retry-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/approval-unconfirmed-Appro-1ca93--no-second-Approve-no-retry-desktop-chromium/error-context.md
+
+
+[18/192] [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:60:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed
+  4) [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:60:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      65 |     await page.waitForTimeout(400)
+      66 |     expect(await calls(page, APPROVE)).toBe(1)
+    > 67 |     expect(errors).toEqual([])
+         |                    ^
+      68 |   })
+      69 | })
+      70 |
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/approval-unconfirmed.spec.ts:67:20
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/approval-unconfirmed-Appro-734f1-d-is-not-called-unconfirmed-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/approval-unconfirmed-Appro-734f1-d-is-not-called-unconfirmed-desktop-chromium/error-context.md
+
+
+[19/192] [desktop-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:51:7 › Assignment: an unconfirmed decision › no answer from Core: said in the dialog with focus, nothing offered again, page keeps saying so
+[20/192] [desktop-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:75:7 › Assignment: an unconfirmed decision › control: a refusal Core answered stays a refusal and the decision stays available
+[21/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:55:7 › Assignment: an unconfirmed push stays held › no answer, then reload: still held, Push not offered, nothing sent again
+[22/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:71:7 › Assignment: an unconfirmed push stays held › a newer delivery time from Core is shown, but doesn't release the hold or send anything
+[23/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:101:7 › Assignment: an unconfirmed push stays held › an older or equivalent delivery time from Core keeps it held
+[24/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:127:7 › Assignment: an unconfirmed push stays held › a 409 Core recorded as outcome_uncertain is held, not called nothing pushed
+[25/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:140:7 › Assignment: an unconfirmed push stays held › control: a 409 Core blocked the push for is a refusal, and Push stays available after a reload
+[26/192] [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:55:7 › Assignment: no push without a saved safeguard › control: working storage saves the safeguard, then sends one push
+[27/192] [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus
+[28/192] [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus
+[29/192] [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place
+[30/192] [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried
+[31/192] [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available
+[32/192] [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment
+[33/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:72:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement
+[34/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:97:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown
+[35/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:109:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound
+[36/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:121:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control
+[37/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry
+  5) [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      152 |     expect(await calls(page, `POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`)).toBe(1)
+      153 |     await snap(page, "connectors-owner-403-recovered")
+    > 154 |     expect(productErrors(page)).toEqual([])
+          |                                 ^
+      155 |   })
+      156 | })
+      157 |
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:154:33
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-R-37439--the-card-back-and-no-retry-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-R-37439--the-card-back-and-no-retry-desktop-chromium/error-context.md
+
+
+[38/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:159:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial
+[39/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry
+  6) [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      195 |     await expectFits(page)
+      196 |     await snap(page, "enterprise-admin-403-read-only")
+    > 197 |     expect(productErrors(page)).toEqual([])
+          |                                 ^
+      198 |   })
+      199 |   test("on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav", async ({ page }, info) => {
+      200 |     test.skip(info.project.name !== "mobile-chromium", "mobile bottom nav only")
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:197:33
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-desktop-chromium/error-context.md
+
+
+[40/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:199:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav
+[41/192] [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:30:7 › Goal outcome trace (mocked fixtures) › each run shows proposed, decision, provider confirmation and goal measurement, honestly
+[42/192] [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said
+[43/192] [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several
+[44/192] [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:114:7 › Goal outcome trace (mocked fixtures) › keyboard: the trace adds no tab stops, and each run's link is reachable in order
+[45/192] [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval
+  7) [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval 
+
+    Test timeout of 120000ms exceeded.
+
+    Error: locator.click: Test timeout of 120000ms exceeded.
+    Call log:
+      - waiting for getByRole('button', { name: /Run play|Starting/ })
+
+
+      56 |   test("control: a confirmed start sends once and links the approval", async ({ page }) => {
+      57 |     const errors = await open(page, { [START]: confirmed })
+    > 58 |     await runButton(page).click()
+         |                           ^
+      59 |     await expect(page.getByRole("link", { name: /Review workflow approval/ })).toBeVisible()
+      60 |     expect(await calls(page, START)).toBe(1)
+      61 |     await expect(runButton(page)).toBeEnabled()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/play-start-safeguard.spec.ts:58:27
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-f676b-once-and-links-the-approval-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-f676b-once-and-links-the-approval-desktop-chromium/error-context.md
+
+
+[46/192] [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries
+  8) [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries 
+
+    Test timeout of 120000ms exceeded.
+
+    Error: locator.click: Test timeout of 120000ms exceeded.
+    Call log:
+      - waiting for getByRole('button', { name: /Run play|Starting/ })
+
+
+      65 |   test("an unanswered start stays held after a reload; Run play stays off; nothing retries", async ({ page }, info) => {
+      66 |     const errors = await open(page, { [START]: { status: 504, body: { detail: "Gateway timeout" } } })
+    > 67 |     await runButton(page).click()
+         |                           ^
+      68 |     const held = page.getByRole("alert").filter({ hasText: "The Play start could not be confirmed." })
+      69 |     await expect(held).toBeVisible()
+      70 |     await page.reload()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/play-start-safeguard.spec.ts:67:27
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-5d1d3-y-stays-off-nothing-retries-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-5d1d3-y-stays-off-nothing-retries-desktop-chromium/error-context.md
+
+
+[47/192] [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus
+  9) [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus 
+
+    Test timeout of 120000ms exceeded.
+
+    Error: locator.click: Test timeout of 120000ms exceeded.
+    Call log:
+      - waiting for getByRole('button', { name: /Run play|Starting/ })
+
+
+      81 |   test("denied storage: zero starts, said in place with focus", async ({ page }) => {
+      82 |     const errors = await open(page, { [START]: confirmed }, true)
+    > 83 |     await runButton(page).click()
+         |                           ^
+      84 |     const note = page.getByRole("status").filter({ hasText: /^Nothing was started/ })
+      85 |     await expect(note).toHaveText("Nothing was started. This browser couldn't save the start safeguard.")
+      86 |     await expect(note).toBeFocused()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/play-start-safeguard.spec.ts:83:27
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-9dfef-ts-said-in-place-with-focus-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-9dfef-ts-said-in-place-with-focus-desktop-chromium/error-context.md
+
+
+[48/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375
+  10) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-a799f-re-pages-goals-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-a799f-re-pages-goals-at-phone-375-desktop-chromium/error-context.md
+
+
+[49/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at phone-375
+[50/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375
+  11) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-e32cc-ages-approvals-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-e32cc-ages-approvals-at-phone-375-desktop-chromium/error-context.md
+
+
+[51/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375
+  12) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-7e792-re-pages-plays-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-7e792-re-pages-plays-at-phone-375-desktop-chromium/error-context.md
+
+
+[52/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375
+  13) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-b0f52-eline-recovery-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-b0f52-eline-recovery-at-phone-375-desktop-chromium/error-context.md
+
+
+[53/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375
+  14) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-20764-ges-run-detail-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-20764-ges-run-detail-at-phone-375-desktop-chromium/error-context.md
+
+
+[54/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375
+  15) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-a7439-xture-pages-ai-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-a7439-xture-pages-ai-at-phone-375-desktop-chromium/error-context.md
+
+
+[55/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at phone-375
+[56/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768
+  16) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-788ba-e-pages-goals-at-tablet-768-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-788ba-e-pages-goals-at-tablet-768-desktop-chromium/error-context.md
+
+
+[57/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at tablet-768
+[58/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768
+  17) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-d156b-ges-approvals-at-tablet-768-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-d156b-ges-approvals-at-tablet-768-desktop-chromium/error-context.md
+
+
+[59/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768
+  18) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-5b5ec-e-pages-plays-at-tablet-768-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-5b5ec-e-pages-plays-at-tablet-768-desktop-chromium/error-context.md
+
+
+[60/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768
+  19) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-7c370-line-recovery-at-tablet-768-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-7c370-line-recovery-at-tablet-768-desktop-chromium/error-context.md
+
+
+[61/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768
+  20) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-26c33-es-run-detail-at-tablet-768-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-26c33-es-run-detail-at-tablet-768-desktop-chromium/error-context.md
+
+
+[62/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768
+  21) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-c7cf9-ture-pages-ai-at-tablet-768-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-c7cf9-ture-pages-ai-at-tablet-768-desktop-chromium/error-context.md
+
+
+[63/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at tablet-768
+[64/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024
+  22) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-6a2bd--goals-at-small-laptop-1024-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-6a2bd--goals-at-small-laptop-1024-desktop-chromium/error-context.md
+
+
+[65/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024
+[66/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024
+  23) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-f0f0d-rovals-at-small-laptop-1024-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-f0f0d-rovals-at-small-laptop-1024-desktop-chromium/error-context.md
+
+
+[67/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024
+  24) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-7b66e--plays-at-small-laptop-1024-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-7b66e--plays-at-small-laptop-1024-desktop-chromium/error-context.md
+
+
+[68/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024
+  25) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-9f3df-covery-at-small-laptop-1024-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-9f3df-covery-at-small-laptop-1024-desktop-chromium/error-context.md
+
+
+[69/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024
+  26) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-b7459-detail-at-small-laptop-1024-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-b7459-detail-at-small-laptop-1024-desktop-chromium/error-context.md
+
+
+[70/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024
+  27) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-2f3c5-ges-ai-at-small-laptop-1024-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-2f3c5-ges-ai-at-small-laptop-1024-desktop-chromium/error-context.md
+
+
+[71/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024
+[72/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280
+  28) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-af990--pages-goals-at-laptop-1280-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-af990--pages-goals-at-laptop-1280-desktop-chromium/error-context.md
+
+
+[73/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at laptop-1280
+[74/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280
+  29) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-2d0a8-es-approvals-at-laptop-1280-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-2d0a8-es-approvals-at-laptop-1280-desktop-chromium/error-context.md
+
+
+[75/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280
+  30) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-069a5--pages-plays-at-laptop-1280-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-069a5--pages-plays-at-laptop-1280-desktop-chromium/error-context.md
+
+
+[76/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280
+  31) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-1ecfc-ine-recovery-at-laptop-1280-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-1ecfc-ine-recovery-at-laptop-1280-desktop-chromium/error-context.md
+
+
+[77/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280
+  32) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-cf9af-s-run-detail-at-laptop-1280-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-cf9af-s-run-detail-at-laptop-1280-desktop-chromium/error-context.md
+
+
+[78/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280
+  33) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-3c29e-ure-pages-ai-at-laptop-1280-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-3c29e-ure-pages-ai-at-laptop-1280-desktop-chromium/error-context.md
+
+
+[79/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at laptop-1280
+[80/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440
+  34) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-67e6c-pages-goals-at-desktop-1440-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-67e6c-pages-goals-at-desktop-1440-desktop-chromium/error-context.md
+
+
+[81/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at desktop-1440
+[82/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440
+  35) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-0cd2c-s-approvals-at-desktop-1440-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-0cd2c-s-approvals-at-desktop-1440-desktop-chromium/error-context.md
+
+
+[83/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440
+  36) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-50dde-pages-plays-at-desktop-1440-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-50dde-pages-plays-at-desktop-1440-desktop-chromium/error-context.md
+
+
+[84/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440
+  37) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-81cc5-ne-recovery-at-desktop-1440-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-81cc5-ne-recovery-at-desktop-1440-desktop-chromium/error-context.md
+
+
+[85/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440
+  38) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1:visible, h2:visible').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1:visible, h2:visible').first()
+
+
+      59 |         const res = await p.goto(`/e2e/shots/${page}`)
+      60 |         expect(res?.status()).toBe(200)
+    > 61 |         await expect(p.locator("h1:visible, h2:visible").first()).toBeVisible()
+         |                                                                   ^
+      62 |         await p.waitForLoadState("networkidle")
+      63 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      64 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:61:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-5eab4--run-detail-at-desktop-1440-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-5eab4--run-detail-at-desktop-1440-desktop-chromium/error-context.md
+
+
+[86/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440
+  39) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Refused to apply style from 'http://localhost:3003/_next/static/chunks/2fnl6f0x49f-i.css' because its MIME type ('text/plain') is not a supported stylesheet MIME type, and strict MIME checking is enabled.",
+    + ]
+
+      67 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      68 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 69 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      70 |       })
+      71 |     }
+      72 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:69:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-29ee9-re-pages-ai-at-desktop-1440-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-29ee9-re-pages-ai-at-desktop-1440-desktop-chromium/error-context.md
+
+
+[87/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at desktop-1440
+[88/192] [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:77:7 › Run page: an unconfirmed approval decision › execute approval: no answer from Core is held, announced and not offered again
+  40) [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:77:7 › Run page: an unconfirmed approval decision › execute approval: no answer from Core is held, announced and not offered again 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Execute approval required', level: 2 })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('heading', { name: 'Execute approval required', level: 2 })
+
+
+      78 |     const call = `POST /api/approvals/${RUN}/approve`
+      79 |     const errors = await open(page, { [`/api/runs/${RUN}`]: { body: runAt("pending_approval") }, [call]: TIMEOUT })
+    > 80 |     await expect(page.getByRole("heading", { level: 2, name: "Execute approval required" })).toBeVisible()
+         |                                                                                              ^
+      81 |     await panel(page).getByRole("button", { name: "Approve" }).click()
+      82 |     await expectHeld(page, call)
+      83 |     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-run-approval-unconfirmed.png` })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/run-approval-unconfirmed.spec.ts:80:94
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-51a13-unced-and-not-offered-again-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-51a13-unced-and-not-offered-again-desktop-chromium/error-context.md
+
+
+[89/192] [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:87:7 › Run page: an unconfirmed approval decision › single in-graph approval: no answer from Core is held the same way
+  41) [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:87:7 › Run page: an unconfirmed approval decision › single in-graph approval: no answer from Core is held the same way 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'In-graph approval required', level: 2 })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('heading', { name: 'In-graph approval required', level: 2 })
+
+
+      92 |       [call]: TIMEOUT,
+      93 |     })
+    > 94 |     await expect(page.getByRole("heading", { level: 2, name: "In-graph approval required" })).toBeVisible()
+         |                                                                                               ^
+      95 |     const reject = panel(page).getByRole("button", { name: "Reject" })
+      96 |     await reject.focus()
+      97 |     await page.keyboard.press("Enter")
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/run-approval-unconfirmed.spec.ts:94:95
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-68fdd-m-Core-is-held-the-same-way-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-68fdd-m-Core-is-held-the-same-way-desktop-chromium/error-context.md
+
+
+[90/192] [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again
+  42) [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByText('Batch review (2 items)')
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByText('Batch review (2 items)')
+
+
+      107 |       [call]: TIMEOUT,
+      108 |     })
+    > 109 |     await expect(page.getByText("Batch review (2 items)")).toBeVisible()
+          |                                                            ^
+      110 |     for (const label of ["Reassign ticket #88213", "Reassign ticket #88214"]) {
+      111 |       await panel(page).getByText(label).locator("xpath=ancestor::*[.//button][1]").getByRole("button", { name: "Approve" }).click()
+      112 |     }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/run-approval-unconfirmed.spec.ts:109:60
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-16db3--batch-is-not-offered-again-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/run-approval-unconfirmed-R-16db3--batch-is-not-offered-again-desktop-chromium/error-context.md
+
+
+[91/192] [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:118:7 › Run page: an unconfirmed approval decision › control: a refusal Core answered stays a refusal and the decision stays available

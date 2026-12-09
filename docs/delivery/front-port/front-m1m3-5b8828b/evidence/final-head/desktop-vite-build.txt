@@ -1,0 +1,3 @@
+dist/assets/core-BUhCcD2K.js                                      2.70 kB │ gzip:   1.11 kB
+dist/assets/index-DQw-D759.js                                   375.02 kB │ gzip: 112.97 kB
+✓ built in 1.69s

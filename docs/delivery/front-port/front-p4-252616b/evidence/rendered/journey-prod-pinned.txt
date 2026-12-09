@@ -1,0 +1,112 @@
+
+Running 106 tests using 1 worker
+
+  ✓    1 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:72:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (832ms)
+  ✓    2 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:97:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (804ms)
+  ✓    3 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:109:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (771ms)
+  ✓    4 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:121:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (1.5s)
+  ✓    5 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (2.3s)
+  ✓    6 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:159:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (885ms)
+  ✓    7 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (1.9s)
+  -    8 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:199:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav
+  ✓    9 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375 (1.4s)
+  ✓   10 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at phone-375 (1.2s)
+  ✓   11 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375 (1.4s)
+  ✓   12 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375 (1.5s)
+  ✓   13 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375 (1.2s)
+  ✓   14 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375 (1.4s)
+  ✓   15 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375 (1.6s)
+  ✓   16 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at phone-375 (951ms)
+  ✓   17 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768 (1.5s)
+  ✓   18 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at tablet-768 (1.5s)
+  ✓   19 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768 (1.4s)
+  ✓   20 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768 (1.8s)
+  ✓   21 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768 (1.3s)
+  ✓   22 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768 (1.4s)
+  ✓   23 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768 (1.6s)
+  ✓   24 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at tablet-768 (988ms)
+  ✓   25 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024 (1.7s)
+  ✓   26 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024 (1.3s)
+  ✓   27 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024 (1.5s)
+  ✓   28 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024 (1.6s)
+  ✓   29 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024 (1.3s)
+  ✓   30 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024 (1.3s)
+  ✓   31 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024 (1.6s)
+  ✓   32 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024 (928ms)
+  ✓   33 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280 (1.6s)
+  ✓   34 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at laptop-1280 (1.3s)
+  ✓   35 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280 (1.6s)
+  ✓   36 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280 (1.8s)
+  ✓   37 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280 (1.5s)
+  ✓   38 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280 (1.4s)
+  ✓   39 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280 (1.8s)
+  ✓   40 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at laptop-1280 (987ms)
+  ✓   41 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440 (1.8s)
+  ✓   42 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at desktop-1440 (1.4s)
+  ✓   43 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440 (1.6s)
+  ✓   44 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440 (1.8s)
+  ✓   45 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440 (1.4s)
+  ✓   46 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440 (1.5s)
+  ✓   47 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440 (1.6s)
+  ✓   48 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at desktop-1440 (1.1s)
+  ✓   49 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (4.9s)
+  ✓   50 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (2.8s)
+  ✓   51 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (2.6s)
+  ✓   52 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight (3.6s)
+  ✓   53 [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice (1.5s)
+  ✓   54 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:72:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (1.1s)
+  ✓   55 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:97:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (982ms)
+  ✓   56 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:109:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (947ms)
+  ✓   57 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:121:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (2.4s)
+  ✓   58 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (2.5s)
+  ✓   59 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:159:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (947ms)
+  ✓   60 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (2.1s)
+  ✓   61 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:199:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav (8.8s)
+  -   62 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375
+  -   63 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at phone-375
+  -   64 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375
+  -   65 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375
+  -   66 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375
+  -   67 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375
+  -   68 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375
+  -   69 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at phone-375
+  -   70 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768
+  -   71 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at tablet-768
+  -   72 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768
+  -   73 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768
+  -   74 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768
+  -   75 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768
+  -   76 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768
+  -   77 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at tablet-768
+  -   78 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024
+  -   79 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024
+  -   80 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024
+  -   81 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024
+  -   82 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024
+  -   83 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024
+  -   84 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024
+  -   85 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024
+  -   86 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280
+  -   87 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at laptop-1280
+  -   88 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280
+  -   89 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280
+  -   90 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280
+  -   91 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280
+  -   92 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280
+  -   93 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at laptop-1280
+  -   94 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440
+  -   95 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at desktop-1440
+  -   96 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440
+  -   97 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440
+  -   98 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440
+  -   99 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440
+  -  100 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440
+  -  101 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at desktop-1440
+  ✓  102 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (4.8s)
+  ✓  103 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (2.7s)
+  ✓  104 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (2.4s)
+  -  105 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight
+  -  106 [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice
+
+  43 skipped
+  63 passed (2.0m)

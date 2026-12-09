@@ -1,0 +1,155 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts (22 tests | 6 failed) 15ms
+   ✓ positive control: three distinct scope-bound captures of one run > every stage is verified and nothing is violated 3ms
+   ✓ false pass 1: a run id in task state alone doesn't prove the workspace > task state naming the right run, captured in another workspace, is refused 1ms
+   ✓ false pass 1: a run id in task state alone doesn't prove the workspace > task state with no capture context at all doesn't count 0ms
+   ✓ false pass 1: a run id in task state alone doesn't prove the workspace > a loose task state with no captures fails the stage instead of passing 0ms
+   ✓ false pass 1: a run id in task state alone doesn't prove the workspace > wrong environment and unauthenticated captures are refused too 0ms
+   ✓ false pass 2: one post-measurement answer doesn't stand for the whole run > only the after-attestation stage has captures: before and after replay are reported unverified 0ms
+   ✓ false pass 2: one post-measurement answer doesn't stand for the whole run > the same Voice capture copied into every stage is refused 0ms
+   ✓ false pass 2: one post-measurement answer doesn't stand for the whole run > two captures claiming one stage, and a fixture of two runs, are refused 0ms
+   ✓ conflicting identifiers and wrong-scope refusals > the Voice answer for another run is refused (Algo's real Voice readout, BLOCKED_DIFFERENT_RUNS) 0ms
+   ✓ conflicting identifiers and wrong-scope refusals > a readout relabelled with the Goal run but stating another workspace is refused 0ms
+   ✓ conflicting identifiers and wrong-scope refusals > a Goal response for another Goal, or a view not rendered from the capture, is refused 0ms
+   ✓ conflicting identifiers and wrong-scope refusals > a wrong-workspace request must be refused; a 200 there, or no refusal captured, fails 0ms
+   ✓ false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > positive control: a readout naming this run, Goal and receipt verifies 0ms
+   × false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > the right run reported against another Goal is refused 5ms
+     → expected '' to match /…/assistant response is for Goal goal-other, not 00000000-0000-0000-0000-000000000004
+   × false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > the right run and Goal with a receipt the Goal response doesn't record for this run is refused 1ms
+     → expected '' to match /…/assistant response names receipt receipt-other, which the Goal response doesn't record for run 206d6e38-3732-4724-a14c-d8ce5ec9a3f4
+   × false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > a result that names no Goal or no receipt after attestation is unverified, with the missing field named 0ms
+     → expected '' to match /…/assistant response names no Goal \(objectiveId\)
+   × false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > a receipt claimed before measurement is refused 0ms
+     → expected '' to match /…/assistant response names receipt .*, which the Goal response doesn't record
+   × false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > every accepted path is bound: task state and execute response with another Goal are refused 0ms
+     → expected '' to match /is for Goal goal-other/
+   × false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > conflicting Goals inside one answer are refused 1ms
+     → expected '' to match /is for Goal goal-other/
+   ✓ Front reads Algo's Goal capture (Goal path only) > unknown before measurement (not zero), one credit after, none on replay 0ms
+   ✓ Front reads Algo's Goal capture (Goal path only) > three metrics and two outcomes on one receipt are one verified write, not several 0ms
+   ✓ Front reads Algo's Goal capture (Goal path only) > a cancelled run earns nothing and is shown as cancelled 0ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > the right run reported against another Goal is refused
+AssertionError: expected '' to match /…/assistant response is for Goal goal-other, not 00000000-0000-0000-0000-000000000004
+
+[32m- Expected:[39m 
+/after_attestation: Voice\/assistant response is for Goal goal-other, not 00000000-0000-0000-0000-000000000004/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:161:8
+    159|   it("the right run reported against another Goal is refused", () => {
+    160|     expect(m1FixtureViolations(joined(at("after_attestation", readout(…
+    161|       .toMatch(new RegExp(`after_attestation: Voice/assistant response…
+       |        ^
+    162|   })
+    163|   it("the right run and Goal with a receipt the Goal response doesn't …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > the right run and Goal with a receipt the Goal response doesn't record for this run is refused
+AssertionError: expected '' to match /…/assistant response names receipt receipt-other, which the Goal response doesn't record for run 206d6e38-3732-4724-a14c-d8ce5ec9a3f4
+
+[32m- Expected:[39m 
+/after_replay: Voice\/assistant response names receipt receipt-other, which the Goal response doesn't record for run 206d6e38-3732-4724-a14c-d8ce5ec9a3f4/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:165:8
+    163|   it("the right run and Goal with a receipt the Goal response doesn't …
+    164|     expect(m1FixtureViolations(joined(at("after_replay", readout({ rec…
+    165|       .toMatch(new RegExp(`after_replay: Voice/assistant response name…
+       |        ^
+    166|   })
+    167|   it("a result that names no Goal or no receipt after attestation is u…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > a result that names no Goal or no receipt after attestation is unverified, with the missing field named
+AssertionError: expected '' to match /…/assistant response names no Goal \(objectiveId\)
+
+[32m- Expected:[39m 
+/after_attestation: Voice\/assistant response names no Goal \(objectiveId\)/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:169:85
+    167|   it("a result that names no Goal or no receipt after attestation is u…
+    168|     const { objectiveId: _g, ...noGoal } = readout({})
+    169|     expect(m1FixtureViolations(joined(at("after_attestation", noGoal))…
+       |                                                                                     ^
+    170|     const { receiptId: _r, ...noReceipt } = readout({})
+    171|     expect(m1FixtureViolations(joined(at("after_replay", noReceipt))).…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > a receipt claimed before measurement is refused
+AssertionError: expected '' to match /…/assistant response names receipt .*, which the Goal response doesn't record
+
+[32m- Expected:[39m 
+/before_measurement: Voice\/assistant response names receipt .*, which the Goal response doesn't record/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:175:8
+    173|   it("a receipt claimed before measurement is refused", () => {
+    174|     expect(m1FixtureViolations(joined(at("before_measurement", readout…
+    175|       .toMatch(/before_measurement: Voice\/assistant response names re…
+       |        ^
+    176|   })
+    177|   it("every accepted path is bound: task state and execute response wi…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > every accepted path is bound: task state and execute response with another Goal are refused
+AssertionError: expected '' to match /is for Goal goal-other/
+
+[32m- Expected:[39m 
+/is for Goal goal-other/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:179:95
+    177|   it("every accepted path is bound: task state and execute response wi…
+    178|     const ts = { lifecycle_envelope: { run_id: RUN, objective_id: "goa…
+    179|     expect(m1FixtureViolations(joined(at("after_attestation", ts, "tas…
+       |                                                                                               ^
+    180|     const ex = { execution_result: { structured: { runId: RUN, objecti…
+    181|     expect(m1FixtureViolations(joined(at("after_attestation", ex, "exe…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > conflicting Goals inside one answer are refused
+AssertionError: expected '' to match /is for Goal goal-other/
+
+[32m- Expected:[39m 
+/is for Goal goal-other/
+
+[31m+ Received:[39m 
+""
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:185:101
+    183|   it("conflicting Goals inside one answer are refused", () => {
+    184|     const ex = { execution_result: { structured: { runId: RUN, objecti…
+    185|     expect(m1FixtureViolations(joined(at("after_attestation", ex, "exe…
+       |                                                                                                     ^
+    186|   })
+    187| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  6 failed | 16 passed (22)
+   Start at  01:08:27
+   Duration  566ms (transform 174ms, setup 30ms, collect 281ms, tests 15ms, environment 0ms, prepare 104ms)
+

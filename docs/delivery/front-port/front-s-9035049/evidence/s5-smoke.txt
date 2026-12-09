@@ -1,0 +1,14 @@
+build=vt5ZNkZrdq6KhVwGQgnNH
+200 0.041105s /
+200 0.007261s /login
+307 0.001055s /plays
+307 0.000911s /goals
+307 0.000782s /workflows
+307 0.008298s /schedules
+307 0.000827s /approvals
+200 0.006324s /desktop/connect
+200 0.018241s /download
+200 0.000699s /illustrations/hero-plays.svg
+200 0.008182s /e2e/shots/run-detail
+200 0.008874s /e2e/shots/settings-enterprise
+POST /api/voice/session/turn (backend unreachable): {"error":"Voice service unavailable","detail":"no answer from the Voice service"} 502

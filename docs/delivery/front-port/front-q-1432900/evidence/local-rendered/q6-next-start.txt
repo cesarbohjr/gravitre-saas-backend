@@ -1,0 +1,13 @@
+▲ Next.js 16.4.5
+- Local:         http://localhost:3003
+- Network:       http://192.0.2.2:3003
+✓ Ready in 1835ms
+⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+ We detected multiple lockfiles and selected the directory of /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/pnpm-lock.yaml as the root directory.
+ To silence this warning, set `outputFileTracingRoot` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+   See https://nextjs.org/docs/app/api-reference/config/next-config-js/output#caveats for more information.
+ Detected additional lockfiles: 
+   * /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/pnpm-lock.yaml
+
+✓ Running next.config.mjs took 26ms
+Killed

@@ -1,0 +1,44 @@
+<testsuites id="" name="" tests="16" failures="0" skipped="1" errors="0" time="52.988724999999995">
+<testsuite name="governed-outcome-journey.spec.ts" timestamp="2026-12-08T07:26:26.230Z" hostname="desktop-chromium" tests="8" failures="0" skipped="1" time="16.902" errors="0">
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement" classname="governed-outcome-journey.spec.ts" time="1.922">
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown" classname="governed-outcome-journey.spec.ts" time="1.744">
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound" classname="governed-outcome-journey.spec.ts" time="1.552">
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › a member can read recommendations but gets no dismiss control" classname="governed-outcome-journey.spec.ts" time="3.353">
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry" classname="governed-outcome-journey.spec.ts" time="3.599">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial" classname="governed-outcome-journey.spec.ts" time="1.732">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry" classname="governed-outcome-journey.spec.ts" time="2.877">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav" classname="governed-outcome-journey.spec.ts">
+<properties>
+<property name="skip" value="mobile bottom nav only">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+<testsuite name="governed-outcome-journey.spec.ts" timestamp="2026-12-08T07:26:26.230Z" hostname="mobile-chromium" tests="8" failures="0" skipped="0" time="34.338" errors="0">
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement" classname="governed-outcome-journey.spec.ts" time="2.008">
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown" classname="governed-outcome-journey.spec.ts" time="1.936">
+</testcase>
+<testcase name="Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound" classname="governed-outcome-journey.spec.ts" time="1.817">
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › a member can read recommendations but gets no dismiss control" classname="governed-outcome-journey.spec.ts" time="3.955">
+</testcase>
+<testcase name="Recommendation dismiss follows Core&apos;s admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry" classname="governed-outcome-journey.spec.ts" time="4.078">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial" classname="governed-outcome-journey.spec.ts" time="1.973">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry" classname="governed-outcome-journey.spec.ts" time="3.021">
+</testcase>
+<testcase name="Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav" classname="governed-outcome-journey.spec.ts" time="15.55">
+</testcase>
+</testsuite>
+</testsuites>

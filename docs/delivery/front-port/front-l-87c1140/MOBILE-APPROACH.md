@@ -1,0 +1,58 @@
+# Gravitre for phones — approach and status (FRONT-007)
+
+## Decision
+
+A Tauri 2 mobile target on the same React 19 / Vite 6 / TypeScript stack as the desktop companion.
+
+Evidence from the repository:
+
+- The desktop companion already shares code with web through an `@web` alias.
+- 12 of its 14 `src/lib` modules import nothing from Tauri. This app reuses them through `@companion`:
+  - session parsing and the sign-in code;
+  - the API client with single-use refresh;
+  - Core-receipt wording;
+  - unconfirmed-decision recovery.
+- Approvals behaviour therefore cannot drift between desktop and phone. There is one implementation, with tests in both apps.
+- Tauri 2 builds iOS and Android from the same crate (`tauri ios`, `tauri android`). The rejected alternatives are:
+  - React Native or Expo, which needs a second UI stack;
+  - a PWA, which has no Keychain or Keystore for tokens.
+
+## What this first slice does
+
+| Area | Behaviour | Where |
+|---|---|---|
+| Sign-in | The phone shows a 6-character code and opens `gravitre.app/mobile/connect?code=…` in the browser. It accepts `gravitre://auth` only for the sign-in it started, within 5 minutes, with the same code. Other links are ignored and nothing is saved. API hosts are restricted to Gravitre's. | `src/lib/sign-in.ts`, `src/screens/SignIn.tsx`, web `app/mobile/connect` |
+| Session storage | Tokens are stored only in platform secure storage, through native `secret_*` commands. On iOS that is the Keychain, via keyring apple-native. A save counts only when the value reads back. If the store refuses, the session is kept in memory for this launch only, and the screen says the sign-in won't be remembered. Tokens are never written to localStorage or sessionStorage, and a test checks this. | `src/lib/secure-store.ts`, `src/lib/session-keeper.ts`, `src-tauri/src/lib.rs` |
+| Approvals | Approve and reject each send one request, with no retry. When no answer comes back (offline, a timeout or a 5xx), the request is held per workspace and survives an app restart. The buttons stay hidden until Core's history settles the request, or the person taps "I checked, let me decide again". A 409 reads "Someone already decided this". Core's refusal text is shown as is. "Approved" appears only when Core's answer says so. | `src/lib/decide.ts`, `src/screens/Approvals.tsx` |
+| Interruption | Core's lists are read again when the app returns to the foreground and when the connection comes back. Nothing in flight is re-sent. | `src/lib/lifecycle.ts` |
+| Offline | Decisions are turned off, and the screen says "Nothing is queued". | `src/lib/decide.ts` |
+| Workspace | Decisions are pinned to the signed-in workspace. A changed workspace sends nothing and says so. | `src/App.tsx`, `src/lib/decide.ts` |
+| Sign-out | Clears the Keychain entry and every held decision, so the next account is never told about "your earlier decision". | `src/App.tsx` |
+
+## Blocked on Core (routed to Algo)
+
+- **`client: "mobile"`.** `POST /api/auth/companion-session` accepts only `"desktop" | "extension"`, in `backend/app/routers/companion_auth.py`. The web page asks for `"mobile"`. Until Core accepts it, the page says "Your phone wasn't connected" and sends nothing to the phone. Front did not label phone sessions as desktop to work around this.
+
+## Not run here, and why
+
+| Check | Status | Blocker |
+|---|---|---|
+| iOS build, simulator or device | NOT RUN | No Xcode or macOS in this container |
+| Android build, emulator or device | NOT RUN | No Android SDK or NDK |
+| Keychain read-back on a real iPhone | NOT RUN | Needs a device or simulator |
+| Android secure storage | OPEN | keyring has no Android backend. The native commands refuse, so the app keeps the sign-in for one launch. A Keystore-backed store, via a Tauri plugin, is the next native slice. |
+| `gravitre://` deep link registered by the OS | NOT RUN | Needs a device. Configured in `tauri.conf.json` under `plugins.deep-link.mobile` |
+| Signing, TestFlight, Play Console | NOT AUTHORIZED | No signing or distribution action is authorized |
+| Real sign-in against production | NOT AUTHORIZED | No live provider or customer data; also blocked on `client: "mobile"` |
+
+## What ran here
+
+- `vitest`: 23 tests. Six mutations were each caught by a failing test:
+  - no hold guard;
+  - sending while offline;
+  - no read-back;
+  - a web-storage fallback;
+  - accepting any code;
+  - no foreground re-read.
+- `tsc --noEmit` and `vite build` (production bundle).
+- `cargo test` on the Linux host: 2 Rust tests on secret-name allow-listing, and on refusing a write when no secure store exists.

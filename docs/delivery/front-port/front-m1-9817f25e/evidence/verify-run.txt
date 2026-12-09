@@ -1,0 +1,13 @@
+checksums: OK
+base 9817f25e and its tree: OK
+/tmp/claude-0/s/189057212450/scratchpad/pkg-m1/front-m1-9817f25e/gravitre-front-9817f25e-to-628be5880.bundle is okay
+bundle prerequisite: OK
+bundle head: OK
+bundle tree: OK
+five commits: OK
+commit order: OK
+only Front paths change: OK
+pre-images: 8 OK
+patch tree: OK
+post-images: 8 OK
+Delivery verified. Integrate with: git -C /tmp/claude-0/s/189057212450/scratchpad/jr-9817f25e/replay merge --ff-only refs/front-delivery/m1-9817f25e (or git am patches/*.patch).

@@ -1,0 +1,4 @@
+vite build --mode qa:
+{VITE_GRAVITRE_PROFILE:"qa"}
+vite build (production):
+(none = production profile)

@@ -1,0 +1,423 @@
+
+Running 80 tests using 1 worker
+
+  ✓   1 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at phone-375 (13.2s)
+  ✓   2 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at phone-375 (1.9s)
+  ✘   3 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at phone-375 (5.9s)
+  ✓   4 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at phone-375 (5.7s)
+  ✘   5 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at phone-375 (1.5s)
+  ✓   6 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at phone-375 (3.2s)
+  ✘   7 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at phone-375 (34.3s)
+  ✘   8 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at phone-375 (3.1s)
+  ✓   9 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at tablet-768 (2.5s)
+  ✓  10 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at tablet-768 (2.1s)
+  ✓  11 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at tablet-768 (2.6s)
+  ✓  12 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at tablet-768 (2.3s)
+  ✘  13 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at tablet-768 (575ms)
+  ✓  14 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at tablet-768 (2.4s)
+  ✘  15 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at tablet-768 (31.4s)
+  ✓  16 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at tablet-768 (1.6s)
+  ✓  17 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at small-laptop-1024 (2.3s)
+  ✓  18 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024 (2.0s)
+  ✓  19 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at small-laptop-1024 (2.3s)
+  ✓  20 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at small-laptop-1024 (2.1s)
+  ✘  21 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at small-laptop-1024 (576ms)
+  ✓  22 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024 (2.3s)
+  ✘  23 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at small-laptop-1024 (31.1s)
+  ✓  24 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024 (1.5s)
+  ✓  25 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at laptop-1280 (2.1s)
+  ✓  26 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at laptop-1280 (2.0s)
+  ✓  27 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at laptop-1280 (2.1s)
+  ✓  28 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at laptop-1280 (2.2s)
+  ✘  29 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at laptop-1280 (670ms)
+  ✓  30 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at laptop-1280 (2.3s)
+  ✘  31 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at laptop-1280 (31.0s)
+  ✓  32 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at laptop-1280 (1.3s)
+  ✓  33 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at desktop-1440 (2.2s)
+  ✓  34 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at desktop-1440 (1.7s)
+  ✓  35 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at desktop-1440 (2.3s)
+  ✓  36 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at desktop-1440 (2.3s)
+  ✘  37 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at desktop-1440 (547ms)
+  ✓  38 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at desktop-1440 (2.3s)
+  ✘  39 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at desktop-1440 (31.0s)
+  ✓  40 [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at desktop-1440 (1.4s)
+  -  41 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at phone-375
+  -  42 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at phone-375
+  -  43 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at phone-375
+  -  44 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at phone-375
+  -  45 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at phone-375
+  -  46 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at phone-375
+  -  47 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at phone-375
+  -  48 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at phone-375
+  -  49 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at tablet-768
+  -  50 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at tablet-768
+  -  51 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at tablet-768
+  -  52 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at tablet-768
+  -  53 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at tablet-768
+  -  54 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at tablet-768
+  -  55 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at tablet-768
+  -  56 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at tablet-768
+  -  57 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at small-laptop-1024
+  -  58 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024
+  -  59 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at small-laptop-1024
+  -  60 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at small-laptop-1024
+  -  61 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at small-laptop-1024
+  -  62 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024
+  -  63 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at small-laptop-1024
+  -  64 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024
+  -  65 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at laptop-1280
+  -  66 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at laptop-1280
+  -  67 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at laptop-1280
+  -  68 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at laptop-1280
+  -  69 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at laptop-1280
+  -  70 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at laptop-1280
+  -  71 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at laptop-1280
+  -  72 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at laptop-1280
+  -  73 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goals at desktop-1440
+  -  74 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › goal-detail at desktop-1440
+  -  75 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at desktop-1440
+  -  76 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › plays at desktop-1440
+  -  77 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at desktop-1440
+  -  78 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › run-detail at desktop-1440
+  -  79 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at desktop-1440
+  -  80 [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at desktop-1440
+
+
+  1) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at phone-375 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).",
+    + ]
+
+      46 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      47 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 48 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      49 |       })
+      50 |     }
+      51 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:48:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-e32cc-ages-approvals-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-e32cc-ages-approvals-at-phone-375-desktop-chromium/error-context.md
+
+  2) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at phone-375 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      37 |         await p.setViewportSize({ width: size.width, height: size.height })
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+    > 39 |         expect(res?.status()).toBe(200)
+         |                               ^
+      40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:39:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-5ce1e-es-play-detail-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-5ce1e-es-play-detail-at-phone-375-desktop-chromium/error-context.md
+
+  3) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at phone-375 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('h1, h2').first()
+    Expected: visible
+    Received: hidden
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1, h2').first()
+        61 × locator resolved to <h2 data-slot="dialog-title" id="radix-_R_tinebnabn5rd9lbH1_" class="break-words text-lg leading-none font-semibold">Command Palette</h2>
+           - unexpected value "hidden"
+
+
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+      39 |         expect(res?.status()).toBe(200)
+    > 40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+         |                                                   ^
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      43 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:40:51
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-a7439-xture-pages-ai-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-a7439-xture-pages-ai-at-phone-375-desktop-chromium/error-context.md
+
+  4) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at phone-375 
+
+    Error: no script errors
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).",
+    + ]
+
+      46 |         expect(scrollWidth, "no sideways scrolling").toBeLessThanOrEqual(innerWidth)
+      47 |         expect([...external], "no request leaves localhost").toEqual([])
+    > 48 |         expect(errors, "no script errors").toEqual([])
+         |                                            ^
+      49 |       })
+      50 |     }
+      51 |   }
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:48:44
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-d5b9e-outcome-states-at-phone-375-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-d5b9e-outcome-states-at-phone-375-desktop-chromium/error-context.md
+
+  5) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at tablet-768 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      37 |         await p.setViewportSize({ width: size.width, height: size.height })
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+    > 39 |         expect(res?.status()).toBe(200)
+         |                               ^
+      40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:39:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-581b9-s-play-detail-at-tablet-768-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-581b9-s-play-detail-at-tablet-768-desktop-chromium/error-context.md
+
+  6) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at tablet-768 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('h1, h2').first()
+    Expected: visible
+    Received: hidden
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1, h2').first()
+        61 × locator resolved to <h2 data-slot="dialog-title" id="radix-_R_tinebnabn5rd9lbH1_" class="break-words text-lg leading-none font-semibold">Command Palette</h2>
+           - unexpected value "hidden"
+
+
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+      39 |         expect(res?.status()).toBe(200)
+    > 40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+         |                                                   ^
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      43 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:40:51
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-c7cf9-ture-pages-ai-at-tablet-768-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-c7cf9-ture-pages-ai-at-tablet-768-desktop-chromium/error-context.md
+
+  7) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at small-laptop-1024 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      37 |         await p.setViewportSize({ width: size.width, height: size.height })
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+    > 39 |         expect(res?.status()).toBe(200)
+         |                               ^
+      40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:39:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-99b06-detail-at-small-laptop-1024-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-99b06-detail-at-small-laptop-1024-desktop-chromium/error-context.md
+
+  8) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at small-laptop-1024 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('h1, h2').first()
+    Expected: visible
+    Received: hidden
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1, h2').first()
+        61 × locator resolved to <h2 data-slot="dialog-title" id="radix-_R_tinebnabn5rd9lbH1_" class="break-words text-lg leading-none font-semibold">Command Palette</h2>
+           - unexpected value "hidden"
+
+
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+      39 |         expect(res?.status()).toBe(200)
+    > 40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+         |                                                   ^
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      43 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:40:51
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-2f3c5-ges-ai-at-small-laptop-1024-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-2f3c5-ges-ai-at-small-laptop-1024-desktop-chromium/error-context.md
+
+  9) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at laptop-1280 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      37 |         await p.setViewportSize({ width: size.width, height: size.height })
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+    > 39 |         expect(res?.status()).toBe(200)
+         |                               ^
+      40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:39:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-e2122--play-detail-at-laptop-1280-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-e2122--play-detail-at-laptop-1280-desktop-chromium/error-context.md
+
+  10) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at laptop-1280 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('h1, h2').first()
+    Expected: visible
+    Received: hidden
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1, h2').first()
+        61 × locator resolved to <h2 data-slot="dialog-title" id="radix-_R_tinebnabn5rd9lbH1_" class="break-words text-lg leading-none font-semibold">Command Palette</h2>
+           - unexpected value "hidden"
+
+
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+      39 |         expect(res?.status()).toBe(200)
+    > 40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+         |                                                   ^
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      43 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:40:51
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-3c29e-ure-pages-ai-at-laptop-1280-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-3c29e-ure-pages-ai-at-laptop-1280-desktop-chromium/error-context.md
+
+  11) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at desktop-1440 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      37 |         await p.setViewportSize({ width: size.width, height: size.height })
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+    > 39 |         expect(res?.status()).toBe(200)
+         |                               ^
+      40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:39:31
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-f1aa0-play-detail-at-desktop-1440-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-f1aa0-play-detail-at-desktop-1440-desktop-chromium/error-context.md
+
+  12) [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at desktop-1440 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('h1, h2').first()
+    Expected: visible
+    Received: hidden
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1, h2').first()
+        61 × locator resolved to <h2 data-slot="dialog-title" id="radix-_R_tinebnabn5rd9lbH1_" class="break-words text-lg leading-none font-semibold">Command Palette</h2>
+           - unexpected value "hidden"
+
+
+      38 |         const res = await p.goto(`/e2e/shots/${page}`)
+      39 |         expect(res?.status()).toBe(200)
+    > 40 |         await expect(p.locator("h1, h2").first()).toBeVisible()
+         |                                                   ^
+      41 |         await p.waitForLoadState("networkidle")
+      42 |         const { scrollWidth, innerWidth } = await p.evaluate(() => ({
+      43 |           scrollWidth: document.documentElement.scrollWidth,
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/responsive-cases.spec.ts:40:51
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/responsive-cases-Responsiv-29ee9-re-pages-ai-at-desktop-1440-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/responsive-cases-Responsiv-29ee9-re-pages-ai-at-desktop-1440-desktop-chromium/error-context.md
+
+  12 failed
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › approvals at phone-375 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at phone-375 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at phone-375 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › outcome-states at phone-375 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at tablet-768 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at tablet-768 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at small-laptop-1024 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at small-laptop-1024 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at laptop-1280 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at laptop-1280 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › play-detail at desktop-1440 
+    [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:26:11 › Responsive cases on fixture pages › ai at desktop-1440 
+  40 skipped
+  28 passed (4.2m)

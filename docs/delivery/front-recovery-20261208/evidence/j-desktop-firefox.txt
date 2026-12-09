@@ -1,0 +1,389 @@
+2026-12-09T05:26:04Z
+
+Running 115 tests using 1 worker
+
+  ✓    1 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › home as smbOwner (3.2s)
+  ✓    2 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goals as smbOwner (2.8s)
+  ✓    3 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goal-detail as smbMember (2.1s)
+  ✓    4 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › plays as smbOwner (2.5s)
+  ✓    5 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner (2.1s)
+  ✓    6 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember (2.0s)
+  ✓    7 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › approvals as enterpriseAdmin (2.8s)
+  ✓    8 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignments as mspOperatorInClient (2.6s)
+  ✓    9 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignment-detail as mspOperatorInClient (2.0s)
+  ✓   10 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember (3.3s)
+  ✓   11 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › billing-states as smbOwner (2.4s)
+  ✓   12 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › connectors as enterpriseAdmin (3.1s)
+  ✓   13 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin (2.7s)
+  ✓   14 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-roles as enterpriseAdmin (3.0s)
+  ✓   15 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-security as enterpriseAdmin (2.8s)
+  ✓   16 [desktop-firefox] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › audit as enterpriseAdmin (2.7s)
+  ✓   17 [desktop-firefox] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry (2.5s)
+  ✓   18 [desktop-firefox] › e2e/front-journey/approval-unconfirmed.spec.ts:60:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed (2.6s)
+  ✓   19 [desktop-firefox] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:51:7 › Assignment: an unconfirmed decision › no answer from Core: said in the dialog with focus, nothing offered again, page keeps saying so (3.3s)
+  ✓   20 [desktop-firefox] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:75:7 › Assignment: an unconfirmed decision › control: a refusal Core answered stays a refusal and the decision stays available (3.0s)
+  ✓   21 [desktop-firefox] › e2e/front-journey/assignment-push-hold.spec.ts:55:7 › Assignment: an unconfirmed push stays held › no answer, then reload: still held, Push not offered, nothing sent again (2.4s)
+  ✓   22 [desktop-firefox] › e2e/front-journey/assignment-push-hold.spec.ts:71:7 › Assignment: an unconfirmed push stays held › a newer delivery time from Core is shown, but doesn't release the hold or send anything (9.6s)
+  ✓   23 [desktop-firefox] › e2e/front-journey/assignment-push-hold.spec.ts:101:7 › Assignment: an unconfirmed push stays held › an older or equivalent delivery time from Core keeps it held (12.9s)
+  ✓   24 [desktop-firefox] › e2e/front-journey/assignment-push-hold.spec.ts:127:7 › Assignment: an unconfirmed push stays held › a 409 Core recorded as outcome_uncertain is held, not called nothing pushed (2.3s)
+  ✓   25 [desktop-firefox] › e2e/front-journey/assignment-push-hold.spec.ts:140:7 › Assignment: an unconfirmed push stays held › control: a 409 Core blocked the push for is a refusal, and Push stays available after a reload (1.8s)
+  ✓   26 [desktop-firefox] › e2e/front-journey/assignment-push-safeguard.spec.ts:55:7 › Assignment: no push without a saved safeguard › control: working storage saves the safeguard, then sends one push (1.3s)
+  ✓   27 [desktop-firefox] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus (1.6s)
+  ✓   28 [desktop-firefox] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus (1.6s)
+  ✓   29 [desktop-firefox] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place (1.6s)
+  ✓   30 [desktop-firefox] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried (2.6s)
+  ✓   31 [desktop-firefox] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available (1.2s)
+  ✓   32 [desktop-firefox] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment (1.0s)
+  ✓   33 [desktop-firefox] › e2e/front-journey/enterprise-federation.spec.ts:49:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › a member sees the invite as pending, with no consent or invite controls (1.5s)
+  ✓   34 [desktop-firefox] › e2e/front-journey/enterprise-federation.spec.ts:59:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an admin's refused consent shows Core's reason, stays pending, and isn't retried (3.1s)
+  ✓   35 [desktop-firefox] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace (4.1s)
+  -   36 [desktop-firefox] › e2e/front-journey/front-001-contrast-comparisons.spec.ts:88:9 › FRONT-001 contrast comparisons (on demand) › 1-amber-pending-pill
+  -   37 [desktop-firefox] › e2e/front-journey/front-001-contrast-comparisons.spec.ts:88:9 › FRONT-001 contrast comparisons (on demand) › 2-run-none-recorded
+  -   38 [desktop-firefox] › e2e/front-journey/front-001-contrast-comparisons.spec.ts:88:9 › FRONT-001 contrast comparisons (on demand) › 3-enterprise-small-text
+  ✓   39 [desktop-firefox] › e2e/front-journey/governed-outcome-journey.spec.ts:72:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (1.3s)
+  ✓   40 [desktop-firefox] › e2e/front-journey/governed-outcome-journey.spec.ts:97:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (1.1s)
+  ✓   41 [desktop-firefox] › e2e/front-journey/governed-outcome-journey.spec.ts:109:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (1.2s)
+  ✓   42 [desktop-firefox] › e2e/front-journey/governed-outcome-journey.spec.ts:121:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (2.4s)
+  ✓   43 [desktop-firefox] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (3.7s)
+  ✓   44 [desktop-firefox] › e2e/front-journey/governed-outcome-journey.spec.ts:159:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (1.5s)
+  ✓   45 [desktop-firefox] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (2.6s)
+  -   46 [desktop-firefox] › e2e/front-journey/governed-outcome-journey.spec.ts:199:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav
+  ✓   47 [desktop-firefox] › e2e/front-journey/msp-clients-isolation.spec.ts:55:7 › MSP Clients follow the selected workspace (fixtures) › a member of a workspace that isn't a partner sees why, with no join control (1.3s)
+  ✓   48 [desktop-firefox] › e2e/front-journey/msp-clients-isolation.spec.ts:62:7 › MSP Clients follow the selected workspace (fixtures) › another tab switches the workspace: this tab drops the partner's clients and billing, and asks again for the new one (3.7s)
+  ✓   49 [desktop-firefox] › e2e/front-journey/msp-clients-isolation.spec.ts:76:7 › MSP Clients follow the selected workspace (fixtures) › a late client list for the previous workspace is never shown in the new one (4.5s)
+  ✓   50 [desktop-firefox] › e2e/front-journey/msp-clients-isolation.spec.ts:88:7 › MSP Clients follow the selected workspace (fixtures) › a refused billing sync shows Core's reason and isn't retried (2.2s)
+  ✓   51 [desktop-firefox] › e2e/front-journey/outcome-trace.spec.ts:30:7 › Goal outcome trace (mocked fixtures) › each run shows proposed, decision, provider confirmation and goal measurement, honestly (1.3s)
+  ✓   52 [desktop-firefox] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said (1.3s)
+  ✓   53 [desktop-firefox] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several (2.5s)
+  ✓   54 [desktop-firefox] › e2e/front-journey/outcome-trace.spec.ts:114:7 › Goal outcome trace (mocked fixtures) › keyboard: the trace adds no tab stops, and each run's link is reachable in order (1.2s)
+  -   55 [desktop-firefox] › e2e/front-journey/perf-paired.spec.ts:74:7 › Paired performance (on demand) › base vs head, alternating
+  ✓   56 [desktop-firefox] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval (1.1s)
+  ✓   57 [desktop-firefox] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries (2.3s)
+  ✓   58 [desktop-firefox] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus (1.5s)
+  -   59 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375
+  -   60 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at phone-375
+  -   61 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375
+  -   62 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375
+  -   63 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375
+  -   64 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375
+  -   65 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375
+  -   66 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at phone-375
+  -   67 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768
+  -   68 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at tablet-768
+  -   69 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768
+  -   70 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768
+  -   71 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768
+  -   72 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768
+  -   73 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768
+  -   74 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at tablet-768
+  -   75 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024
+  -   76 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024
+  -   77 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024
+  -   78 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024
+  -   79 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024
+  -   80 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024
+  -   81 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024
+  -   82 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024
+  -   83 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280
+  -   84 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at laptop-1280
+  -   85 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280
+  -   86 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280
+  -   87 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280
+  -   88 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280
+  -   89 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280
+  -   90 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at laptop-1280
+  -   91 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440
+  -   92 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at desktop-1440
+  -   93 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440
+  -   94 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440
+  -   95 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440
+  -   96 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440
+  -   97 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440
+  -   98 [desktop-firefox] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at desktop-1440
+  ✓   99 [desktop-firefox] › e2e/front-journey/run-approval-unconfirmed.spec.ts:77:7 › Run page: an unconfirmed approval decision › execute approval: no answer from Core is held, announced and not offered again (1.7s)
+  ✓  100 [desktop-firefox] › e2e/front-journey/run-approval-unconfirmed.spec.ts:87:7 › Run page: an unconfirmed approval decision › single in-graph approval: no answer from Core is held the same way (1.8s)
+  ✓  101 [desktop-firefox] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again (1.9s)
+  ✓  102 [desktop-firefox] › e2e/front-journey/run-approval-unconfirmed.spec.ts:118:7 › Run page: an unconfirmed approval decision › control: a refusal Core answered stays a refusal and the decision stays available (1.0s)
+  ✘  103 [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › home (2.8s)
+  ✘  104 [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › goal-detail (3.0s)
+  ✘  105 [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › approvals (3.3s)
+  ✘  106 [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › play-detail (2.8s)
+  ✘  107 [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › run-detail (2.9s)
+  ✘  108 [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › assignment-detail (2.8s)
+  ✘  109 [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › settings-enterprise (3.6s)
+  ✘  110 [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › billing-states (3.1s)
+  ✓  111 [desktop-firefox] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one (6.1s)
+  ✓  112 [desktop-firefox] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace (3.5s)
+  ✓  113 [desktop-firefox] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here (3.2s)
+  ✓  114 [desktop-firefox] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight (3.8s)
+  ✓  115 [desktop-firefox] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice (2.0s)
+
+
+  1) [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › home
+
+    Error: A snapshot doesn't exist at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/home.png, writing actual.
+
+      52 |       await expect(page.locator("h1").first()).toBeVisible()
+      53 |       await page.evaluate(() => document.fonts.ready)
+    > 54 |       await expect(page).toHaveScreenshot(`${s.name}.png`, {
+         |       ^
+      55 |         animations: "disabled",
+      56 |         caret: "hide",
+      57 |         scale: "css",
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/visual-baselines.spec.ts:54:7
+
+    attachment #1: home (image/png) ────────────────────────────────────────────────────────────────
+    Expected: e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/home.png
+    Received: e2e/front-journey/results/artifacts/visual-baselines-Reviewed-screenshot-baselines-fixtures-home-desktop-firefox/home-actual.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed-screenshot-baselines-fixtures-home-desktop-firefox/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/visual-baselines-Reviewed-screenshot-baselines-fixtures-home-desktop-firefox/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed-screenshot-baselines-fixtures-home-desktop-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace e2e/front-journey/results/artifacts/visual-baselines-Reviewed-screenshot-baselines-fixtures-home-desktop-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › goal-detail
+
+    Error: A snapshot doesn't exist at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/goal-detail.png, writing actual.
+
+      52 |       await expect(page.locator("h1").first()).toBeVisible()
+      53 |       await page.evaluate(() => document.fonts.ready)
+    > 54 |       await expect(page).toHaveScreenshot(`${s.name}.png`, {
+         |       ^
+      55 |         animations: "disabled",
+      56 |         caret: "hide",
+      57 |         scale: "css",
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/visual-baselines.spec.ts:54:7
+
+    attachment #1: goal-detail (image/png) ─────────────────────────────────────────────────────────
+    Expected: e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/goal-detail.png
+    Received: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--8b184-elines-fixtures-goal-detail-desktop-firefox/goal-detail-actual.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--8b184-elines-fixtures-goal-detail-desktop-firefox/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--8b184-elines-fixtures-goal-detail-desktop-firefox/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--8b184-elines-fixtures-goal-detail-desktop-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace e2e/front-journey/results/artifacts/visual-baselines-Reviewed--8b184-elines-fixtures-goal-detail-desktop-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3) [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › approvals
+
+    Error: A snapshot doesn't exist at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/approvals.png, writing actual.
+
+      52 |       await expect(page.locator("h1").first()).toBeVisible()
+      53 |       await page.evaluate(() => document.fonts.ready)
+    > 54 |       await expect(page).toHaveScreenshot(`${s.name}.png`, {
+         |       ^
+      55 |         animations: "disabled",
+      56 |         caret: "hide",
+      57 |         scale: "css",
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/visual-baselines.spec.ts:54:7
+
+    attachment #1: approvals (image/png) ───────────────────────────────────────────────────────────
+    Expected: e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/approvals.png
+    Received: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--a4a83-aselines-fixtures-approvals-desktop-firefox/approvals-actual.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--a4a83-aselines-fixtures-approvals-desktop-firefox/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--a4a83-aselines-fixtures-approvals-desktop-firefox/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--a4a83-aselines-fixtures-approvals-desktop-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace e2e/front-journey/results/artifacts/visual-baselines-Reviewed--a4a83-aselines-fixtures-approvals-desktop-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  4) [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › play-detail
+
+    Error: A snapshot doesn't exist at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/play-detail.png, writing actual.
+
+      52 |       await expect(page.locator("h1").first()).toBeVisible()
+      53 |       await page.evaluate(() => document.fonts.ready)
+    > 54 |       await expect(page).toHaveScreenshot(`${s.name}.png`, {
+         |       ^
+      55 |         animations: "disabled",
+      56 |         caret: "hide",
+      57 |         scale: "css",
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/visual-baselines.spec.ts:54:7
+
+    attachment #1: play-detail (image/png) ─────────────────────────────────────────────────────────
+    Expected: e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/play-detail.png
+    Received: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--584c5-elines-fixtures-play-detail-desktop-firefox/play-detail-actual.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--584c5-elines-fixtures-play-detail-desktop-firefox/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--584c5-elines-fixtures-play-detail-desktop-firefox/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--584c5-elines-fixtures-play-detail-desktop-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace e2e/front-journey/results/artifacts/visual-baselines-Reviewed--584c5-elines-fixtures-play-detail-desktop-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  5) [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › run-detail
+
+    Error: A snapshot doesn't exist at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/run-detail.png, writing actual.
+
+      52 |       await expect(page.locator("h1").first()).toBeVisible()
+      53 |       await page.evaluate(() => document.fonts.ready)
+    > 54 |       await expect(page).toHaveScreenshot(`${s.name}.png`, {
+         |       ^
+      55 |         animations: "disabled",
+      56 |         caret: "hide",
+      57 |         scale: "css",
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/visual-baselines.spec.ts:54:7
+
+    attachment #1: run-detail (image/png) ──────────────────────────────────────────────────────────
+    Expected: e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/run-detail.png
+    Received: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--ac7fc-selines-fixtures-run-detail-desktop-firefox/run-detail-actual.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--ac7fc-selines-fixtures-run-detail-desktop-firefox/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--ac7fc-selines-fixtures-run-detail-desktop-firefox/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--ac7fc-selines-fixtures-run-detail-desktop-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace e2e/front-journey/results/artifacts/visual-baselines-Reviewed--ac7fc-selines-fixtures-run-detail-desktop-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  6) [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › assignment-detail
+
+    Error: A snapshot doesn't exist at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/assignment-detail.png, writing actual.
+
+      52 |       await expect(page.locator("h1").first()).toBeVisible()
+      53 |       await page.evaluate(() => document.fonts.ready)
+    > 54 |       await expect(page).toHaveScreenshot(`${s.name}.png`, {
+         |       ^
+      55 |         animations: "disabled",
+      56 |         caret: "hide",
+      57 |         scale: "css",
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/visual-baselines.spec.ts:54:7
+
+    attachment #1: assignment-detail (image/png) ───────────────────────────────────────────────────
+    Expected: e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/assignment-detail.png
+    Received: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--d530a--fixtures-assignment-detail-desktop-firefox/assignment-detail-actual.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--d530a--fixtures-assignment-detail-desktop-firefox/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--d530a--fixtures-assignment-detail-desktop-firefox/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--d530a--fixtures-assignment-detail-desktop-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace e2e/front-journey/results/artifacts/visual-baselines-Reviewed--d530a--fixtures-assignment-detail-desktop-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  7) [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › settings-enterprise
+
+    Error: A snapshot doesn't exist at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/settings-enterprise.png, writing actual.
+
+      52 |       await expect(page.locator("h1").first()).toBeVisible()
+      53 |       await page.evaluate(() => document.fonts.ready)
+    > 54 |       await expect(page).toHaveScreenshot(`${s.name}.png`, {
+         |       ^
+      55 |         animations: "disabled",
+      56 |         caret: "hide",
+      57 |         scale: "css",
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/visual-baselines.spec.ts:54:7
+
+    attachment #1: settings-enterprise (image/png) ─────────────────────────────────────────────────
+    Expected: e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/settings-enterprise.png
+    Received: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--3472a-ixtures-settings-enterprise-desktop-firefox/settings-enterprise-actual.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--3472a-ixtures-settings-enterprise-desktop-firefox/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--3472a-ixtures-settings-enterprise-desktop-firefox/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--3472a-ixtures-settings-enterprise-desktop-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace e2e/front-journey/results/artifacts/visual-baselines-Reviewed--3472a-ixtures-settings-enterprise-desktop-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  8) [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › billing-states
+
+    Error: A snapshot doesn't exist at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/billing-states.png, writing actual.
+
+      52 |       await expect(page.locator("h1").first()).toBeVisible()
+      53 |       await page.evaluate(() => document.fonts.ready)
+    > 54 |       await expect(page).toHaveScreenshot(`${s.name}.png`, {
+         |       ^
+      55 |         animations: "disabled",
+      56 |         caret: "hide",
+      57 |         scale: "css",
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/visual-baselines.spec.ts:54:7
+
+    attachment #1: billing-states (image/png) ──────────────────────────────────────────────────────
+    Expected: e2e/front-journey/__screenshots__/desktop-firefox/visual-baselines.spec.ts/billing-states.png
+    Received: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--f7340-nes-fixtures-billing-states-desktop-firefox/billing-states-actual.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--f7340-nes-fixtures-billing-states-desktop-firefox/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/visual-baselines-Reviewed--f7340-nes-fixtures-billing-states-desktop-firefox/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/visual-baselines-Reviewed--f7340-nes-fixtures-billing-states-desktop-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace e2e/front-journey/results/artifacts/visual-baselines-Reviewed--f7340-nes-fixtures-billing-states-desktop-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  8 failed
+    [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › home
+    [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › goal-detail
+    [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › approvals
+    [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › play-detail
+    [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › run-detail
+    [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › assignment-detail
+    [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › settings-enterprise
+    [desktop-firefox] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › billing-states
+  45 skipped
+  62 passed (3.3m)
+2026-12-09T05:29:25Z

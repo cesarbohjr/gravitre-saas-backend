@@ -1,0 +1,54 @@
+
+Running 2 tests using 1 worker
+
+[1/2] [desktop-chromium] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace
+  1) [desktop-chromium] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: false
+    Received: true
+
+      87 |     await page.waitForTimeout(2000)
+      88 |     expect(await calls(page, "POST /api/federation/partnerships/fp-1/accept")).toBe(1)
+    > 89 |     expect(await everSeen(page)).toBe(false)
+         |                                  ^
+      90 |     await expect(page.getByText("Partnership activated")).toHaveCount(0)
+      91 |     await expect(page.getByText("Fabrikam Health")).toHaveCount(0)
+      92 |     expect(errors).toEqual([])
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/enterprise-federation.spec.ts:89:34
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/enterprise-federation-Ente-292fe--shown-in-the-new-workspace-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/enterprise-federation-Ente-292fe--shown-in-the-new-workspace-desktop-chromium/error-context.md
+
+
+[2/2] [mobile-chromium] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace
+  2) [mobile-chromium] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: false
+    Received: true
+
+      87 |     await page.waitForTimeout(2000)
+      88 |     expect(await calls(page, "POST /api/federation/partnerships/fp-1/accept")).toBe(1)
+    > 89 |     expect(await everSeen(page)).toBe(false)
+         |                                  ^
+      90 |     await expect(page.getByText("Partnership activated")).toHaveCount(0)
+      91 |     await expect(page.getByText("Fabrikam Health")).toHaveCount(0)
+      92 |     expect(errors).toEqual([])
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/enterprise-federation.spec.ts:89:34
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/enterprise-federation-Ente-292fe--shown-in-the-new-workspace-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/enterprise-federation-Ente-292fe--shown-in-the-new-workspace-mobile-chromium/error-context.md
+
+
+  2 failed
+    [desktop-chromium] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace 
+    [mobile-chromium] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace 

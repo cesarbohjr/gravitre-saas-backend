@@ -1,0 +1,85 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop
+
+ ❯ src/__tests__/ask-stops-with-its-workspace.test.tsx (11 tests | 4 failed) 1585ms
+   ✓ Ask stops with the workspace it started in > control: a message in one workspace starts a conversation and is asked once 103ms
+   × Ask stops with the workspace it started in > unsent: the conversation comes back after a switch, so the message is not asked in B 70ms
+     → expected [ { …(3) } ] to deeply equal []
+   ✓ Ask stops with the workspace it started in > unsent: the conversation comes back after sign-out, so nothing is asked 58ms
+   ✓ Ask stops with the workspace it started in > sent: a question asked in A before the switch is asked once, not again, and its answer stays out of B 68ms
+   ✓ Ask stops with the workspace it started in > a failed answer is announced, and is not asked again 68ms
+   ✓ Quick Ask stops with the workspace it started in > control: a message in one workspace starts a conversation and is asked once 23ms
+   × Quick Ask stops with the workspace it started in > unsent: the conversation comes back after a switch, so the message is not asked in B 56ms
+     → expected [ { …(3) } ] to deeply equal []
+   ✓ Quick Ask stops with the workspace it started in > unsent: the conversation comes back after sign-out, so nothing is asked 48ms
+   ✓ Quick Ask stops with the workspace it started in > sent: a question asked in A before the switch is asked once, not again, and its answer stays out of B 50ms
+   × Quick Ask stops with the workspace it started in > a failed answer is announced, and is not asked again 1023ms
+     → the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+   × Quick Ask status is announced > the waiting line sits in a polite status region, and focus starts in the composer 16ms
+     → expected undefined to be 'polite' // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/__tests__/ask-stops-with-its-workspace.test.tsx > Ask stops with the workspace it started in > unsent: the conversation comes back after a switch, so the message is not asked in B
+ FAIL  src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask stops with the workspace it started in > unsent: the conversation comes back after a switch, so the message is not asked in B
+AssertionError: expected [ { …(3) } ] to deeply equal []
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   {[39m
+[31m+     "method": "POST",[39m
+[31m+     "org": "org_b",[39m
+[31m+     "path": "/api/assistant/chat",[39m
+[31m+   },[39m
+[31m+ ][39m
+
+ ❯ src/__tests__/ask-stops-with-its-workspace.test.tsx:139:23
+    137|       await act(async () => hold["POST /api/conversations"]!())
+    138|       await settle()
+    139|       expect(chats()).toEqual([])
+       |                       ^
+    140|       await act(async () => root.unmount())
+    141|     })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask stops with the workspace it started in > a failed answer is announced, and is not asked again
+AssertionError: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+ ❯ src/__tests__/ask-stops-with-its-workspace.test.tsx:172:88
+    170|       const { host, root } = await mount(surface)
+    171|       await typeAndSend(host, "Move the renewal to Friday")
+    172|       await vi.waitFor(() => expect(host.querySelector("[role='alert']…
+       |                                                                                        ^
+    173|       await settle()
+    174|       expect(chats()).toHaveLength(1)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  src/__tests__/ask-stops-with-its-workspace.test.tsx > Quick Ask status is announced > the waiting line sits in a polite status region, and focus starts in the composer
+AssertionError: expected undefined to be 'polite' // Object.is equality
+
+[32m- Expected:[39m 
+"polite"
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ src/__tests__/ask-stops-with-its-workspace.test.tsx:188:47
+    186|     await vi.waitFor(() => expect(hold["POST /api/assistant/chat"]).to…
+    187|     const status = host.querySelector("[role='status']")
+    188|     expect(status?.getAttribute("aria-live")).toBe("polite")
+       |                                               ^
+    189|     expect(status?.textContent).toMatch(/\S/)
+    190|     await act(async () => hold["POST /api/assistant/chat"]!())
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  4 failed | 7 passed (11)
+   Start at  14:45:54
+   Duration  2.63s (transform 322ms, setup 0ms, collect 488ms, tests 1.58s, environment 339ms, prepare 63ms)
+

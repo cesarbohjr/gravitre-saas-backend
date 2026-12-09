@@ -1,0 +1,124 @@
+
+Running 4 tests using 1 worker
+
+  ✘  1 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (34.8s)
+  ✘  2 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (32.9s)
+  ✘  3 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (3.9s)
+  ✘  4 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (2.9s)
+
+
+  1) [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry 
+
+    Error: expect(locator).toBeFocused() failed
+
+    Locator:  getByRole('region', { name: 'Recommended connectors' }).getByRole('heading', { name: 'Recommended for you' })
+    Expected: focused
+    Received: inactive
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toBeFocused" with timeout 30000ms
+      - waiting for getByRole('region', { name: 'Recommended connectors' }).getByRole('heading', { name: 'Recommended for you' })
+        63 × locator resolved to <h2 class="text-sm font-semibold text-foreground">Recommended for you</h2>
+           - unexpected value "inactive"
+
+
+      143 |     await expect(dismiss).toHaveCount(0)
+      144 |     // Focus stays in the section instead of falling back to the page.
+    > 145 |     await expect(section.getByRole("heading", { name: "Recommended for you" })).toBeFocused()
+          |                                                                                 ^
+      146 |     expect(await calls(page, `POST /api/enterprise/integration-suggestions/${suggestion.id}/dismiss`)).toBe(1)
+      147 |     await snap(page, "connectors-owner-403-recovered")
+      148 |     expect(productErrors(page)).toEqual([])
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:145:81
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-R-37439--the-card-back-and-no-retry-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-R-37439--the-card-back-and-no-retry-desktop-chromium/error-context.md
+
+  2) [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 
+
+    Error: expect(locator).toBeFocused() failed
+
+    Locator:  locator('section').filter({ has: getByRole('heading', { name: 'Recommendations' }) }).getByRole('heading', { name: 'Recommendations' })
+    Expected: focused
+    Received: inactive
+    Timeout:  30000ms
+
+    Call log:
+      - Expect "toBeFocused" with timeout 30000ms
+      - waiting for locator('section').filter({ has: getByRole('heading', { name: 'Recommendations' }) }).getByRole('heading', { name: 'Recommendations' })
+        63 × locator resolved to <h3>Recommendations</h3>
+           - unexpected value "inactive"
+
+
+      182 |     await expect(recs.getByRole("button", { name: "Dismiss" })).toHaveCount(0)
+      183 |     // The refused control is gone; focus moves to the section heading rather than the page.
+    > 184 |     await expect(recs.getByRole("heading", { name: "Recommendations" })).toBeFocused()
+          |                                                                          ^
+      185 |     // Reading stays: the recommendation and its Apply action remain.
+      186 |     await expect(recs.getByText(suggestion.title, { exact: false })).toBeVisible()
+      187 |     await expect(recs.getByRole("button", { name: "Apply" })).toBeVisible()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:184:74
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-desktop-chromium/error-context.md
+
+  3) [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry 
+
+    Error: settled toast clear of the mobile bottom nav
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 41
+
+      139 |     await page.keyboard.press("Enter")
+      140 |     await expect(page.getByText("Only workspace admins can dismiss recommendations. Your access may have changed.")).toBeVisible()
+    > 141 |     expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
+          |                                                                                                   ^
+      142 |     await expect(section.getByText(suggestion.title)).toBeVisible()
+      143 |     await expect(dismiss).toHaveCount(0)
+      144 |     // Focus stays in the section instead of falling back to the page.
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:141:99
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-R-37439--the-card-back-and-no-retry-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-R-37439--the-card-back-and-no-retry-mobile-chromium/error-context.md
+
+  4) [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 
+
+    Error: settled toast clear of the mobile bottom nav
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 0
+    Received: 41
+
+      177 |     await scan.click()
+      178 |     await expect(page.getByText("Only workspace admins can do this. Your access may have changed.")).toBeVisible()
+    > 179 |     expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
+          |                                                                                                   ^
+      180 |     await expect(page.getByRole("button", { name: "Scan audit data" })).toHaveCount(0)
+      181 |     await expect(page.getByRole("button", { name: "Record snapshot" })).toHaveCount(0)
+      182 |     await expect(recs.getByRole("button", { name: "Dismiss" })).toHaveCount(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/governed-outcome-journey.spec.ts:179:99
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/governed-outcome-journey-E-3985e-ance-controls-with-no-retry-mobile-chromium/error-context.md
+
+  4 failed
+    [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry 
+    [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 
+    [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry 
+    [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:162:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry 

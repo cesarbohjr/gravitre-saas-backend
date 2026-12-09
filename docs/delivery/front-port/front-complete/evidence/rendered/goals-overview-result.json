@@ -1,0 +1,82 @@
+[
+ {
+  "w": 1440,
+  "scheme": "light",
+  "overview": [],
+  "dialog": [],
+  "overflow": false,
+  "stats": [
+   "Measured goals=1",
+   "Moved by verified results=0",
+   "Awaiting confirmation=2",
+   "Need a number=4"
+  ],
+  "rows": [
+   "Collect 40 overdue invoices this quarter -> Review decision",
+   "Recover $1.2M of stalled Q3 pipeline -> Open goal",
+   "Cut first-90-day churn below 4% -> Open goal"
+  ],
+  "dialogHasConfirm": true,
+  "errors": []
+ },
+ {
+  "w": 1440,
+  "scheme": "dark",
+  "overview": [],
+  "dialog": [],
+  "overflow": false,
+  "stats": [
+   "Measured goals=1",
+   "Moved by verified results=0",
+   "Awaiting confirmation=2",
+   "Need a number=4"
+  ],
+  "rows": [
+   "Collect 40 overdue invoices this quarter -> Review decision",
+   "Recover $1.2M of stalled Q3 pipeline -> Open goal",
+   "Cut first-90-day churn below 4% -> Open goal"
+  ],
+  "dialogHasConfirm": true,
+  "errors": []
+ },
+ {
+  "w": 390,
+  "scheme": "light",
+  "overview": [],
+  "dialog": [],
+  "overflow": false,
+  "stats": [
+   "Measured goals=1",
+   "Moved by verified results=0",
+   "Awaiting confirmation=2",
+   "Need a number=4"
+  ],
+  "rows": [
+   "Collect 40 overdue invoices this quarter -> Review decision",
+   "Recover $1.2M of stalled Q3 pipeline -> Open goal",
+   "Cut first-90-day churn below 4% -> Open goal"
+  ],
+  "dialogHasConfirm": true,
+  "errors": []
+ },
+ {
+  "w": 390,
+  "scheme": "dark",
+  "overview": [],
+  "dialog": [],
+  "overflow": false,
+  "stats": [
+   "Measured goals=1",
+   "Moved by verified results=0",
+   "Awaiting confirmation=2",
+   "Need a number=4"
+  ],
+  "rows": [
+   "Collect 40 overdue invoices this quarter -> Review decision",
+   "Recover $1.2M of stalled Q3 pipeline -> Open goal",
+   "Cut first-90-day churn below 4% -> Open goal"
+  ],
+  "dialogHasConfirm": true,
+  "errors": []
+ }
+]

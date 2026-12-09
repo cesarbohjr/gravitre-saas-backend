@@ -1,0 +1,153 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ✓ __tests__/lib/approval-batch-contract.test.ts (4 tests) 71ms
+ ✓ __tests__/lib/voice-socket-reconnect.test.ts (18 tests) 103ms
+ ✓ __tests__/lib/tier1-voice-client-status-fallback.test.ts (4 tests) 72ms
+ ✓ __tests__/lib/voice-orb-sizing.test.ts (16 tests) 106ms
+ ✓ __tests__/lib/chat-stop.test.ts (2 tests) 42ms
+ ✓ __tests__/lib/voice-orb-state.test.ts (25 tests) 13ms
+ ✓ __tests__/lib/static-preview.test.ts (3 tests) 32ms
+ ✓ __tests__/lib/voice-playback-progress.test.ts (22 tests) 18ms
+ ✓ __tests__/lib/voice-audio-dsp.test.ts (31 tests) 873ms
+   ✓ StreamingResampler > is block-size invariant (no state lost at block edges)  318ms
+   ✓ StreamingResampler > flush emits exactly the held-back tail, whatever the buffer state  356ms
+ ✓ __tests__/lib/voice-playback-unlock.test.ts (4 tests) 28ms
+ ✓ __tests__/lib/managed-connector-auth.test.ts (9 tests) 30ms
+ ✓ __tests__/lib/voice-acoustic-acceptance.test.ts (6 tests) 21ms
+ ✓ __tests__/lib/outcome-trace.test.ts (9 tests) 31ms
+ ✓ __tests__/lib/top-recommendations.test.ts (16 tests) 26ms
+ ✓ __tests__/lib/play-history.test.ts (4 tests) 18ms
+ ✓ __tests__/lib/outcome-ledger.test.ts (19 tests) 15ms
+ ✓ __tests__/lib/voice-pcm-player-dispose.test.ts (3 tests) 16ms
+ ✓ __tests__/lib/chat-message-time.test.ts (5 tests) 19ms
+ ✓ __tests__/lib/run-detail-approval-scope.test.ts (11 tests) 13ms
+ ✓ __tests__/lib/write-outcome.test.ts (12 tests) 40ms
+ ✓ __tests__/lib/automate-redesign-models.test.ts (19 tests) 15ms
+ ✓ __tests__/lib/agents-roster.test.ts (6 tests) 15ms
+ ✓ __tests__/lib/ai-route-intent.test.ts (9 tests) 7ms
+ ✓ __tests__/lib/voice-pcm-diagnostics.test.ts (9 tests) 8ms
+ ✓ __tests__/lib/approval-decision-receipt.test.ts (20 tests) 10ms
+ ✓ __tests__/lib/assignment-read-and-writes.test.ts (5 tests) 11ms
+ ✓ __tests__/lib/voice-audio-output.test.ts (29 tests) 16ms
+ ✓ __tests__/lib/outcome-replay.test.ts (4 tests) 21ms
+ ✓ __tests__/lib/supabase-url.test.ts (6 tests) 13ms
+ ✓ __tests__/lib/assistant-approve-outcome.test.ts (13 tests) 7ms
+ ✓ __tests__/lib/chat-window-state.test.ts (19 tests) 9ms
+ ✓ __tests__/lib/connectors-hub-visibility.test.ts (7 tests) 4ms
+ ✓ __tests__/lib/scoped-run-outcome.test.ts (11 tests) 9ms
+ ✓ __tests__/lib/agent-guardrail-limits-and-apps.test.ts (4 tests) 10ms
+ ✓ __tests__/lib/voice-no-unsolicited-speech.test.ts (11 tests) 5ms
+ ✓ __tests__/lib/brand-green-contrast.test.ts (13 tests) 17ms
+ ✓ __tests__/lib/voice-socket-diagnostics.test.ts (7 tests) 7ms
+ ✓ __tests__/lib/scoped-approval-fetch.test.ts (6 tests) 10ms
+ ✓ __tests__/lib/builder-agent-library.test.ts (3 tests) 10ms
+ ✓ __tests__/lib/plays-discovery-ux.test.ts (6 tests) 12ms
+ ✓ __tests__/lib/page-family.test.ts (7 tests) 4ms
+ ✓ __tests__/lib/play-run-handoff.test.ts (5 tests) 17ms
+ ✓ __tests__/lib/assignment-signals.test.ts (5 tests) 5ms
+ ✓ __tests__/lib/voice-overlap-duck.test.ts (9 tests) 9ms
+ ✓ __tests__/lib/marketplace-template-detail.test.ts (10 tests) 7ms
+ ✓ __tests__/lib/gravitre-window-manager.test.ts (6 tests) 4ms
+ ✓ __tests__/lib/assignment-decision-errors.test.ts (4 tests) 7ms
+ ✓ __tests__/lib/marketplace-category-art.test.ts (20 tests) 10ms
+ ✓ __tests__/lib/play-setup-governance.test.ts (5 tests) 8ms
+ ✓ __tests__/lib/voice-duplex-capability.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/ai-state-matrix.test.ts (4 tests) 4ms
+ ✓ __tests__/lib/relationships-graph-utils.test.ts (11 tests) 6ms
+ ✓ __tests__/lib/pipecat-voice-routing.test.ts (13 tests) 11ms
+ ✓ __tests__/lib/chat-agent-status.test.ts (10 tests) 6ms
+ ✓ __tests__/lib/voice-pcm-jitter.test.ts (5 tests) 4ms
+ ✓ __tests__/lib/selected-entity-context.test.ts (2 tests) 4ms
+ ✓ __tests__/lib/gravitre-ai-runtime-state.test.ts (13 tests) 5ms
+ ✓ __tests__/lib/voice-agent-scope.test.ts (8 tests) 4ms
+ ✓ __tests__/lib/consolidation-verification-boundary.test.ts (4 tests) 6ms
+ ✓ __tests__/lib/marketing-consent.test.ts (5 tests) 5ms
+ ✓ __tests__/lib/app-routes.test.ts (9 tests) 4ms
+ ✓ __tests__/lib/agent-job-result-deliverables.test.ts (2 tests) 7ms
+ ✓ __tests__/lib/gravitre-ai-composition.test.ts (5 tests) 4ms
+ ✓ __tests__/lib/marketing-gtg-proxy.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/catalog-oauth-coverage.test.ts (14 tests) 6ms
+ ✓ __tests__/lib/pipecat-voice-energy.test.ts (6 tests) 4ms
+ ✓ __tests__/lib/voice-mic-capture.test.ts (11 tests) 5ms
+ ✓ __tests__/lib/tier1-voice-client-tts-error.test.ts (6 tests) 5ms
+ ✓ __tests__/lib/surface-action-ux.test.ts (4 tests) 6ms
+ ✓ __tests__/lib/branch-wiring.test.ts (7 tests) 6ms
+ ✓ __tests__/lib/resolve-default-agent.test.ts (9 tests) 5ms
+ ✓ __tests__/lib/chat-replay.test.ts (5 tests) 9ms
+ ✓ __tests__/lib/marketing-provider-tree.test.ts (31 tests) 4ms
+ ✓ __tests__/lib/marketplace-platform-sources.test.ts (5 tests) 5ms
+ ✓ __tests__/lib/intelligence-surface-consistency.test.ts (2 tests) 4ms
+ ✓ __tests__/lib/marketing-gtm.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/conversation-transcript.test.ts (14 tests) 5ms
+ ✓ __tests__/lib/speech-text.test.ts (11 tests) 4ms
+ ✓ __tests__/lib/voice-speech-stop.test.ts (6 tests) 4ms
+ ✓ __tests__/lib/desktop-release.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/builder-connector-bind.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/builder-node-readiness.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/voice-pcm-player-stale-inactive.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/agent-knowledge-assign.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/gravitre-workspace-focus.test.ts (8 tests) 3ms
+ ✓ __tests__/lib/gravitre-ai-context-label.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/managed-oauth-callback.test.ts (2 tests) 5ms
+ ✓ __tests__/lib/marketing-intelligence-truth.test.ts (5 tests) 6ms
+ ✓ __tests__/lib/extract-error-message.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/gravitre-ai-runtime.test.ts (4 tests) 4ms
+ ✓ __tests__/lib/conversation-title.test.ts (6 tests) 3ms
+ ✓ __tests__/lib/conversation-history-controls.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/production-topology.audit.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/enrichment-workflow-setup.test.ts (2 tests) 5ms
+ ✓ __tests__/lib/agent-patch-handled-keys.test.ts (4 tests) 4ms
+ ✓ __tests__/lib/production-surface-stability.test.ts (3 tests) 3ms
+ ✓ __tests__/lib/voice-parity-contract.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/pre-action-card.test.ts (3 tests) 4ms
+ ✓ __tests__/lib/enterprise-brand-color.test.ts (3 tests) 4ms
+ ✓ __tests__/lib/assignments-readable-text.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/model-runtime-honesty.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/lifecycle-envelope.test.ts (7 tests) 5ms
+ ✓ __tests__/lib/voice-generation-fence.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/billing-trial-state.test.ts (6 tests) 3ms
+ ✓ __tests__/lib/active-conversation-recovery.test.ts (4 tests) 8ms
+ ✓ __tests__/lib/outcome-pack-composition.test.ts (2 tests) 4ms
+ ✓ __tests__/lib/play-outcome-ux.test.ts (3 tests) 2ms
+ ✓ __tests__/lib/gravitre-ai-presentation.test.ts (5 tests) 3ms
+ ✓ __tests__/lib/agent-display-departments.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/pipecat-barge-in-authority.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/user-avatar.test.ts (4 tests) 3ms
+ ✓ __tests__/lib/play-execution-ux.test.ts (3 tests) 5ms
+ ✓ __tests__/lib/request-workspace-scope.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/activity-view-summary.test.ts (3 tests) 7ms
+ ✓ __tests__/lib/connector-oauth-callback.test.ts (1 test) 2ms
+ ✓ __tests__/lib/plans-marketing-price.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/chat-proxy-max-duration.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/run-outcome-display.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/plays-production-acceptance.test.ts (3 tests) 4ms
+ ✓ __tests__/lib/chat-canvas-themes.test.ts (2 tests) 4ms
+ ✓ __tests__/lib/billing-proxy-routes.test.ts (2 tests) 2ms
+ ✓ __tests__/lib/chat-continue.test.ts (2 tests) 3ms
+ ✓ __tests__/lib/effective-voice-label.test.ts (2 tests) 2ms
+stderr | __tests__/gravitre/assignment-goal-details.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+stderr | __tests__/gravitre/assignment-read-and-push.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/lib/billing-late-402-scope.test.ts (5 tests) 273ms
+ ✓ __tests__/lib/managed-oauth-dialog.test.tsx (3 tests) 229ms
+ ✓ __tests__/gravitre/assignment-read-and-push.test.tsx (13 tests) 502ms
+ ✓ __tests__/gravitre/assignment-goal-details.test.tsx (13 tests) 657ms
+ ✓ __tests__/lib/core-403-contract.test.ts (8 tests) 62ms
+ ✓ __tests__/lib/use-org-admin-selected-workspace.test.tsx (18 tests) 57ms
+ ✓ __tests__/lib/auth-shot-token.test.ts (9 tests) 20ms
+ ✓ __tests__/lib/use-org-admin-optimistic.test.tsx (6 tests) 37ms
+ ✓ __tests__/lib/settings-people-pages.test.ts (9 tests) 22ms
+ ✓ __tests__/lib/billing-status-cache.test.ts (4 tests) 7ms
+ ✓ __tests__/lib/org-membership-recover.test.ts (1 test) 13ms
+ ✓ __tests__/lib/ai-conversation-storage-purge.test.ts (10 tests) 8ms
+ ✓ __tests__/lib/billing-plan-required-scope.test.ts (3 tests) 5ms
+
+ Test Files  136 passed (136)
+      Tests  986 passed (986)
+   Start at  19:02:58
+   Duration  16.76s (transform 4.69s, setup 3.44s, collect 11.41s, tests 4.08s, environment 4.32s, prepare 9.61s)
+

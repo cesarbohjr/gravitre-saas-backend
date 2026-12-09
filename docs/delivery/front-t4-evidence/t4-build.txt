@@ -1,0 +1,665 @@
+2026-12-09T03:06:35Z
+▲ Next.js 16.4.5 (Turbopack)
+⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+ We detected multiple lockfiles and selected the directory of /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/pnpm-lock.yaml as the root directory.
+ To silence this warning, set `turbopack.root` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+   See https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack#root-directory for more information.
+ Detected additional lockfiles:
+   * /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/pnpm-lock.yaml
+
+✓ Running next.config.mjs took 22ms
+- Experiments (use with caution):
+  · optimizePackageImports
+
+⚠ The Edge Runtime is deprecated. You can use the "nodejs" runtime instead. Learn more: https://nextjs.org/docs/messages/edge-runtime-deprecated
+  Creating an optimized production build ...
+✓ Compiled successfully in 46s
+  Running TypeScript ...
+  Finished TypeScript in 46s ...
+  Collecting page data using 3 workers ...
+⚠ Using edge runtime on a page currently disables static generation for that page
+  Generating static pages using 3 workers (0/429) ...
+  Generating static pages using 3 workers (107/429)
+  Generating static pages using 3 workers (214/429)
+  Generating static pages using 3 workers (321/429)
+✓ Generating static pages using 3 workers (429/429) in 2.2s
+Turbopack build encountered 5 warnings:
+./apps/web/app/e2e/static/[...path]/static-preview.ts:72:16
+Warning: The file pattern (<dynamic> '/desktop/dist' | '/ROOT/apps/desktop/dist' | <dynamic> 'desktop/dist' | '/ROOT/appsdesktop/dist' | <dynamic> '/extension' | '/ROOT/apps/extension' | <dynamic> 'extension' | '/ROOT/appsextension' | <dynamic> '/' <dynamic> | '/ROOT/apps/' <dynamic> | <dynamic> | '/ROOT/apps' <dynamic>) matches 24577 files in [project]/apps/web
+  [90m70 |[0m   [36mif[0m (!relRoot) [36mreturn[0m [36mnew[0m [33mResponse[0m([32m"Not found"[0m, { status: [35m404[0m })
+  [90m71 |[0m
+[33m[1m>[0m [90m72 |[0m   [36mconst[0m root = path.join(appsDir(), relRoot)
+  [90m   |[0m                [33m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m73 |[0m   [36mconst[0m file = path.resolve(root, rest.length ? rest.join([32m"/"[0m) : [32m"index.html"[0m)
+  [90m74 |[0m   [36mif[0m (!file.startsWith(root + path.sep)) [36mreturn[0m [36mnew[0m [33mResponse[0m([32m"Not found"[0m, { status: [35m404[0m })
+  [90m75 |[0m
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import trace:
+  App Route:
+    ./apps/web/app/e2e/static/[...path]/static-preview.ts
+    ./apps/web/app/e2e/static/[...path]/route.ts
+
+
+./apps/web/app/e2e/static/[...path]/static-preview.ts:78:18
+Warning: The file pattern (<dynamic> '/desktop/dist/' <dynamic> | '/ROOT/apps/desktop/dist/' <dynamic> | <dynamic> 'desktop/dist/' <dynamic> | '/ROOT/appsdesktop/dist/' <dynamic> | <dynamic> '/extension/' <dynamic> | '/ROOT/apps/extension/' <dynamic> | <dynamic> 'extension/' <dynamic> | '/ROOT/appsextension/' <dynamic> | <dynamic> '/' <dynamic> '/' <dynamic> | '/ROOT/apps/' <dynamic> '/' <dynamic> | <dynamic> '/' <dynamic> | '/ROOT/apps' <dynamic> '/' <dynamic> | <dynamic> '/desktop/dist' <dynamic> | '/ROOT/apps/desktop/dist' <dynamic> | <dynamic> 'desktop/dist' <dynamic> | '/ROOT/appsdesktop/dist' <dynamic> | <dynamic> '/extension' <dynamic> | '/ROOT/apps/extension' <dynamic> | <dynamic> 'extension' <dynamic> | '/ROOT/appsextension' <dynamic> | <dynamic> '/' <dynamic> | '/ROOT/apps/' <dynamic> | <dynamic> | '/ROOT/apps' <dynamic>) matches 24577 files in [project]/apps/web
+  [90m76 |[0m   [36mlet[0m body: [33mBuffer[0m
+  [90m77 |[0m   [36mtry[0m {
+[33m[1m>[0m [90m78 |[0m     body = [36mawait[0m readFile(file)
+  [90m   |[0m                  [33m[1m^^^^^^^^^^^^^^[0m
+  [90m79 |[0m   } [36mcatch[0m {
+  [90m80 |[0m     [36mreturn[0m [36mnew[0m [33mResponse[0m([32m"Not found"[0m, { status: [35m404[0m })
+  [90m81 |[0m   }
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import trace:
+  App Route:
+    ./apps/web/app/e2e/static/[...path]/static-preview.ts
+    ./apps/web/app/e2e/static/[...path]/route.ts
+
+
+./apps/web/app/e2e/static/[...path]/static-preview.ts:78:18
+Warning: Dynamic filesystem access causes tracing of the whole project
+  [90m76 |[0m   [36mlet[0m body: [33mBuffer[0m
+  [90m77 |[0m   [36mtry[0m {
+[33m[1m>[0m [90m78 |[0m     body = [36mawait[0m readFile(file)
+  [90m   |[0m                  [33m[1m^^^^^^^^^^^^^^[0m
+  [90m79 |[0m   } [36mcatch[0m {
+  [90m80 |[0m     [36mreturn[0m [36mnew[0m [33mResponse[0m([32m"Not found"[0m, { status: [35m404[0m })
+  [90m81 |[0m   }
+
+Static analysis determined that this filesystem access causes the whole project to be traced and included in the output.
+This is usually unintentional and leads to all source files (including the public folder) to be deployed as part of the server code.
+This can slow down deployments or lead to failures when size limits are exceeded.
+To resolve this, you can
+- make sure the path is statically scoped to some subfolder, for example path.join(process.cwd(), 'data', bar), or
+- only use them in development, or
+- opt out by adding an ignore comment to the highlighted call: fs.readFile(/*turbopackIgnore: true*/ ...), or
+- remove them.
+
+Import trace:
+  App Route:
+    ./apps/web/app/e2e/static/[...path]/static-preview.ts
+    ./apps/web/app/e2e/static/[...path]/route.ts
+
+
+./apps/web/app/e2e/static/[...path]/static-preview.ts:72:16
+Warning: Dynamic filesystem access causes tracing of the whole project
+  [90m70 |[0m   [36mif[0m (!relRoot) [36mreturn[0m [36mnew[0m [33mResponse[0m([32m"Not found"[0m, { status: [35m404[0m })
+  [90m71 |[0m
+[33m[1m>[0m [90m72 |[0m   [36mconst[0m root = path.join(appsDir(), relRoot)
+  [90m   |[0m                [33m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m73 |[0m   [36mconst[0m file = path.resolve(root, rest.length ? rest.join([32m"/"[0m) : [32m"index.html"[0m)
+  [90m74 |[0m   [36mif[0m (!file.startsWith(root + path.sep)) [36mreturn[0m [36mnew[0m [33mResponse[0m([32m"Not found"[0m, { status: [35m404[0m })
+  [90m75 |[0m
+
+Static analysis determined that this filesystem access causes the whole project to be traced and included in the output.
+This is usually unintentional and leads to all source files (including the public folder) to be deployed as part of the server code.
+This can slow down deployments or lead to failures when size limits are exceeded.
+To resolve this, you can
+- make sure the path is statically scoped to some subfolder, for example path.join(process.cwd(), 'data', bar), or
+- only use them in development, or
+- opt out by adding an ignore comment to the highlighted call: path.join(/*turbopackIgnore: true*/ ...), or
+- remove them.
+
+Import trace:
+  App Route:
+    ./apps/web/app/e2e/static/[...path]/static-preview.ts
+    ./apps/web/app/e2e/static/[...path]/route.ts
+
+
+./apps/web/app/e2e/static/[...path]/static-preview.ts:18:23
+Warning: Dynamic filesystem access causes tracing of the whole project
+  [90m16 |[0m
+  [90m17 |[0m [36mfunction[0m appsDir() {
+[33m[1m>[0m [90m18 |[0m   [36mconst[0m candidates = [path.resolve(process.cwd(), [32m".."[0m), path.resolve(process.cwd(), [32m"apps"[0m)]
+  [90m   |[0m                       [33m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m19 |[0m   [36mreturn[0m candidates.find((dir) => existsSync(path.join(dir, [32m"extension"[0m, [32m"manifest.json"[0m))...
+  [90m20 |[0m }
+  [90m21 |[0m
+
+Static analysis determined that this filesystem access causes the whole project to be traced and included in the output.
+This is usually unintentional and leads to all source files (including the public folder) to be deployed as part of the server code.
+This can slow down deployments or lead to failures when size limits are exceeded.
+To resolve this, you can
+- make sure the path is statically scoped to some subfolder, for example path.join(process.cwd(), 'data', bar), or
+- only use them in development, or
+- opt out by adding an ignore comment to the highlighted call: path.resolve(/*turbopackIgnore: true*/ ...), or
+- remove them.
+
+Import trace:
+  App Route:
+    ./apps/web/app/e2e/static/[...path]/static-preview.ts
+    ./apps/web/app/e2e/static/[...path]/route.ts
+
+
+  Finalizing page optimization ...
+
+Route (app)
+┌ ƒ /
+├ ƒ /_not-found
+├ ƒ /about
+├ ƒ /activity
+├ ƒ /admin/commercial
+├ ƒ /admin/intelligence
+├ ƒ /agents
+├ ƒ /agents/[id]
+├ ƒ /agents/[id]/capabilities
+├ ƒ /agents/[id]/chat
+├ ƒ /agents/[id]/knowledge
+├ ƒ /agents/[id]/memory
+├ ƒ /agents/new
+├ ƒ /agents/swarm
+├ ƒ /ai
+├ ƒ /ai/help/context
+├ ƒ /ai/help/control
+├ ƒ /api
+├ ƒ /api/activity/recent
+├ ƒ /api/agent-interrupts
+├ ƒ /api/agent-jobs
+├ ƒ /api/agent-jobs/[jobId]
+├ ƒ /api/agent-jobs/[jobId]/approve
+├ ƒ /api/agent-jobs/[jobId]/cancel
+├ ƒ /api/agent-jobs/[jobId]/goal
+├ ƒ /api/agent-jobs/[jobId]/pause
+├ ƒ /api/agent-jobs/[jobId]/reject
+├ ƒ /api/agent-jobs/[jobId]/retry
+├ ƒ /api/agent-jobs/[jobId]/retry-failed
+├ ƒ /api/agents
+├ ƒ /api/agents/[id]
+├ ƒ /api/agents/[id]/avatar
+├ ƒ /api/agents/[id]/capabilities
+├ ƒ /api/agents/[id]/improvements
+├ ƒ /api/agents/[id]/knowledge-assignments
+├ ƒ /api/agents/[id]/knowledge-assignments/[assignmentId]
+├ ƒ /api/agents/[id]/knowledge-assignments/[assignmentId]/sync
+├ ƒ /api/agents/[id]/knowledge-assignments/test-retrieval
+├ ƒ /api/agents/[id]/memories
+├ ƒ /api/agents/[id]/memories/[memoryId]
+├ ƒ /api/agents/[id]/memories/search
+├ ƒ /api/agents/[id]/performance
+├ ƒ /api/agents/[id]/start
+├ ƒ /api/agents/[id]/stop
+├ ƒ /api/ai/route-intent
+├ ƒ /api/approvals
+├ ƒ /api/approvals/[id]/approve
+├ ƒ /api/approvals/[id]/delegate
+├ ƒ /api/approvals/[id]/edit
+├ ƒ /api/approvals/[id]/reject
+├ ƒ /api/approvals/[id]/snooze
+├ ƒ /api/approvals/delegates
+├ ƒ /api/assignments
+├ ƒ /api/assignments/[id]/approve
+├ ƒ /api/assignments/[id]/deliverable
+├ ƒ /api/assignments/[id]/push
+├ ƒ /api/assignments/[id]/reject
+├ ƒ /api/assistant/business-signals
+├ ƒ /api/assistant/business-signals/priorities
+├ ƒ /api/assistant/business-signals/source-audit
+├ ƒ /api/assistant/daily-briefing
+├ ƒ /api/assistant/org-context
+├ ƒ /api/assistant/preferences
+├ ƒ /api/audit
+├ ƒ /api/audit/export
+├ ƒ /api/audit/summary
+├ ƒ /api/auth/avatar
+├ ƒ /api/auth/callback/clickup
+├ ƒ /api/auth/callback/hubspot
+├ ƒ /api/auth/callback/pagerduty
+├ ƒ /api/auth/change-password
+├ ƒ /api/auth/me
+├ ƒ /api/auth/sessions
+├ ƒ /api/auth/sessions/[id]
+├ ƒ /api/auth/sessions/revoke-all
+├ ƒ /api/billing
+├ ƒ /api/billing/admin/[...path]
+├ ƒ /api/billing/cancel
+├ ƒ /api/billing/checkout
+├ ƒ /api/billing/portal
+├ ƒ /api/billing/reactivate
+├ ƒ /api/billing/status
+├ ƒ /api/billing/subscribe
+├ ƒ /api/billing/top-up/voice-minutes
+├ ƒ /api/chat
+├ ƒ /api/chat/replay
+├ ƒ /api/chat/stop
+├ ƒ /api/connectors
+├ ƒ /api/connectors/[id]
+├ ƒ /api/connectors/[id]/activity
+├ ƒ /api/connectors/[id]/delete
+├ ƒ /api/connectors/[id]/freshservice-triggers
+├ ƒ /api/connectors/[id]/google-ads/customer
+├ ƒ /api/connectors/[id]/google-ads/customers
+├ ƒ /api/connectors/[id]/google-analytics/properties
+├ ƒ /api/connectors/[id]/google-analytics/property
+├ ƒ /api/connectors/[id]/google-search-console/site
+├ ƒ /api/connectors/[id]/google-search-console/sites
+├ ƒ /api/connectors/[id]/health
+├ ƒ /api/connectors/[id]/sync
+├ ƒ /api/connectors/[id]/test
+├ ƒ /api/connectors/catalog/actions
+├ ƒ /api/connectors/catalog/actions/[vendor]
+├ ƒ /api/connectors/catalog/source-action-destination
+├ ƒ /api/connectors/oauth/[provider]/callback
+├ ƒ /api/connectors/oauth/[provider]/start
+├ ƒ /api/connectors/oauth/callback
+├ ƒ /api/connectors/plaid/exchange
+├ ƒ /api/connectors/plaid/link-token
+├ ƒ /api/conversations
+├ ƒ /api/conversations/[id]
+├ ƒ /api/conversations/[id]/archive
+├ ƒ /api/conversations/[id]/messages
+├ ƒ /api/conversations/bulk-delete
+├ ƒ /api/councils/[id]/resolve
+├ ƒ /api/councils/[id]/status
+├ ƒ /api/councils/debate
+├ ƒ /api/department-pipelines
+├ ƒ /api/department-pipelines/by-department/[department]
+├ ƒ /api/department-pipelines/sync-back-policy
+├ ƒ /api/e2e-shot-upload
+├ ƒ /api/entitlements
+├ ƒ /api/environments
+├ ƒ /api/goals
+├ ƒ /api/goals/[id]
+├ ƒ /api/goals/[id]/generate-plan
+├ ƒ /api/goals/[id]/progress
+├ ƒ /api/goals/templates
+├ ƒ /api/marketing/gibe-honesty
+├ ƒ /api/marketplace/analytics/roi
+├ ƒ /api/marketplace/analytics/summary
+├ ƒ /api/marketplace/assets
+├ ƒ /api/marketplace/assets/[assetRef]
+├ ƒ /api/marketplace/assets/[assetRef]/approve
+├ ƒ /api/marketplace/assets/[assetRef]/certification
+├ ƒ /api/marketplace/assets/[assetRef]/certification/install
+├ ƒ /api/marketplace/assets/[assetRef]/certification/run
+├ ƒ /api/marketplace/assets/[assetRef]/checkout
+├ ƒ /api/marketplace/assets/[assetRef]/clone
+├ ƒ /api/marketplace/assets/[assetRef]/entitlement
+├ ƒ /api/marketplace/assets/[assetRef]/install
+├ ƒ /api/marketplace/assets/[assetRef]/install-check
+├ ƒ /api/marketplace/assets/[assetRef]/pricing
+├ ƒ /api/marketplace/assets/[assetRef]/reject
+├ ƒ /api/marketplace/assets/[assetRef]/reviews
+├ ƒ /api/marketplace/assets/[assetRef]/reviews/mine
+├ ƒ /api/marketplace/assets/[assetRef]/rollback
+├ ƒ /api/marketplace/assets/[assetRef]/save
+├ ƒ /api/marketplace/assets/[assetRef]/submit-for-public-review
+├ ƒ /api/marketplace/assets/[assetRef]/submit-for-review
+├ ƒ /api/marketplace/assets/[assetRef]/uninstall
+├ ƒ /api/marketplace/assets/[assetRef]/versions
+├ ƒ /api/marketplace/billing/connect/onboard
+├ ƒ /api/marketplace/billing/connect/sync
+├ ƒ /api/marketplace/billing/pricing
+├ ƒ /api/marketplace/billing/pricing/[registryId]
+├ ƒ /api/marketplace/billing/status
+├ ƒ /api/marketplace/categories
+├ ƒ /api/marketplace/federated-connectors
+├ ƒ /api/marketplace/installs
+├ ƒ /api/marketplace/org/assets
+├ ƒ /api/marketplace/outcome-pack-blueprints
+├ ƒ /api/marketplace/outcome-pack-blueprints/[packId]/draft
+├ ƒ /api/marketplace/platform/assets/[assetRef]/approve
+├ ƒ /api/marketplace/platform/assets/[assetRef]/featured
+├ ƒ /api/marketplace/platform/assets/[assetRef]/pricing
+├ ƒ /api/marketplace/platform/assets/[assetRef]/reject
+├ ƒ /api/marketplace/platform/assets/[assetRef]/review
+├ ƒ /api/marketplace/platform/assets/[assetRef]/verified
+├ ƒ /api/marketplace/platform/catalog
+├ ƒ /api/marketplace/platform/review-queue
+├ ƒ /api/marketplace/private-bundles
+├ ƒ /api/marketplace/private-bundles/[id]
+├ ƒ /api/marketplace/private-bundles/[id]/activate
+├ ƒ /api/marketplace/private-bundles/[id]/disable
+├ ƒ /api/marketplace/publisher/analytics
+├ ƒ /api/marketplace/publisher/me
+├ ƒ /api/marketplace/publisher/onboard
+├ ƒ /api/marketplace/publisher/payouts/sync
+├ ƒ /api/marketplace/registry
+├ ƒ /api/marketplace/role-packs
+├ ƒ /api/marketplace/role-packs/[packId]
+├ ƒ /api/marketplace/role-packs/[packId]/install
+├ ƒ /api/marketplace/sandbox
+├ ƒ /api/marketplace/sandbox/demo
+├ ƒ /api/marketplace/sandbox/reset
+├ ƒ /api/marketplace/saves
+├ ƒ /api/marketplace/submissions
+├ ƒ /api/marketplace/submissions/[id]
+├ ƒ /api/marketplace/submissions/[id]/rescan
+├ ƒ /api/marketplace/submissions/[id]/review
+├ ƒ /api/marketplace/submissions/mine
+├ ƒ /api/meson/alerts
+├ ƒ /api/meson/deploy
+├ ƒ /api/meson/feedback
+├ ƒ /api/meson/feedback/metrics
+├ ƒ /api/meson/insights
+├ ƒ /api/meson/interpret
+├ ƒ /api/meson/optimizations/[workflowId]
+├ ƒ /api/meson/page-context
+├ ƒ /api/meson/preferences
+├ ƒ /api/meson/suggestions
+├ ƒ /api/metrics/agent-roster
+├ ƒ /api/metrics/export
+├ ƒ /api/metrics/home-reports
+├ ƒ /api/metrics/insights
+├ ƒ /api/metrics/overview
+├ ƒ /api/metrics/runs
+├ ƒ /api/metrics/weekly-throughput
+├ ƒ /api/notifications/stream
+├ ƒ /api/onboarding
+├ ƒ /api/onboarding/bootstrap
+├ ƒ /api/onboarding/complete-step
+├ ƒ /api/onboarding/reset
+├ ƒ /api/onboarding/skip
+├ ƒ /api/operators/execute-action
+├ ƒ /api/operators/sessions
+├ ƒ /api/operators/sessions/[id]
+├ ƒ /api/operators/sessions/[id]/task
+├ ƒ /api/plays/[key]/installation
+├ ƒ /api/rag
+├ ƒ /api/runs
+├ ƒ /api/runs/[id]
+├ ƒ /api/runs/[id]/cancel
+├ ƒ /api/runs/[id]/compensate
+├ ƒ /api/runs/[id]/pause
+├ ƒ /api/runs/[id]/resume-paused
+├ ƒ /api/runs/[id]/retry
+├ ƒ /api/runs/[id]/rollback
+├ ƒ /api/runs/[id]/steps/[stepId]/retry
+├ ƒ /api/search
+├ ƒ /api/search/history
+├ ƒ /api/search/history/[id]
+├ ƒ /api/sessions
+├ ƒ /api/sessions/[id]/task
+├ ƒ /api/settings
+├ ƒ /api/settings/agents-fleet
+├ ƒ /api/settings/api-keys
+├ ƒ /api/settings/billing-usage
+├ ƒ /api/settings/dashboard-layout
+├ ƒ /api/settings/hitl-policies
+├ ƒ /api/settings/hitl-policies/[policyId]
+├ ƒ /api/settings/home-reports-layout
+├ ƒ /api/settings/lite-membership
+├ ƒ /api/settings/lite-seats
+├ ƒ /api/settings/lite-seats/members
+├ ƒ /api/settings/memory-entity-embeddings
+├ ƒ /api/settings/meson-addons
+├ ƒ /api/settings/models
+├ ƒ /api/settings/notifications
+├ ƒ /api/settings/organization
+├ ƒ /api/settings/organization/logo
+├ ƒ /api/settings/storage/byo
+├ ƒ /api/settings/storage/byo/test
+├ ƒ /api/settings/storage/usage
+├ ƒ /api/settings/team
+├ ƒ /api/settings/voice-access
+├ ƒ /api/settings/webhooks
+├ ƒ /api/sources
+├ ƒ /api/sources/[id]
+├ ƒ /api/sources/[id]/agent-assignments
+├ ƒ /api/sources/[id]/query
+├ ƒ /api/sources/[id]/schema
+├ ƒ /api/sources/[id]/sync
+├ ƒ /api/sources/[id]/sync-history
+├ ƒ /api/sources/[id]/test
+├ ƒ /api/sources/connectors
+├ ƒ /api/sources/test
+├ ƒ /api/sources/types
+├ ƒ /api/systems
+├ ƒ /api/systems/[id]
+├ ƒ /api/training/[...path]
+├ ƒ /api/voice/design
+├ ƒ /api/voice/design/save
+├ ƒ /api/voice/library
+├ ƒ /api/voice/output-diagnostics
+├ ƒ /api/voice/preview
+├ ƒ /api/voice/session/cancel
+├ ƒ /api/voice/session/turn
+├ ƒ /api/voice/status
+├ ƒ /api/voice/stt
+├ ƒ /api/voice/stt/live-token
+├ ƒ /api/voice/tts
+├ ƒ /api/voice/turn-taking/event
+├ ƒ /api/work-objects
+├ ƒ /api/work-objects/[id]
+├ ƒ /api/work-objects/coverage
+├ ƒ /api/workflows
+├ ƒ /api/workflows/[id]
+├ ƒ /api/workflows/[id]/ab-test
+├ ƒ /api/workflows/[id]/builder
+├ ƒ /api/workflows/[id]/health
+├ ƒ /api/workflows/[id]/recommendations
+├ ƒ /api/workflows/[id]/recommendations/[rec_id]/apply
+├ ƒ /api/workflows/[id]/versions
+├ ƒ /api/workflows/digital-twin
+├ ƒ /api/workflows/dry-run
+├ ƒ /api/workflows/execute
+├ ƒ /api/workflows/failure-predictions
+├ ƒ /api/workflows/runs/[id]/resume
+├ ƒ /api/workflows/stats
+├ ƒ /approvals
+├ ƒ /assignments
+├ ƒ /assignments/[id]
+├ ƒ /assignments/new
+├ ƒ /assistant
+├ ƒ /audit
+├ ƒ /auth/callback
+├ ƒ /auth/callback/complete
+├ ƒ /blog
+├ ƒ /blog/[slug]
+├ ƒ /careers
+├ ƒ /changelog
+├ ƒ /chat
+├ ƒ /connectors
+├ ƒ /connectors/[id]
+├ ƒ /contact
+├ ƒ /deck
+├ ƒ /deliverables
+├ ƒ /desktop/connect
+├ ƒ /dev/ai-workspace-preview
+├ ƒ /dev/carbon-board
+├ ƒ /dev/slice-0-foundation
+├ ƒ /dev/slice-1-workspace
+├ ƒ /docs
+├ ƒ /docs/[...slug]
+├ ƒ /docs/api/openapi.json
+├ ƒ /docs/api/swagger
+├ ƒ /docs/faq
+├ ƒ /docs/integrations
+├ ƒ /download
+├ ƒ /e2e/chat-progress
+├ ƒ /e2e/execution-result
+├ ƒ /e2e/shot-upload
+├ ƒ /e2e/shots/activity
+├ ƒ /e2e/shots/agent-capabilities
+├ ƒ /e2e/shots/agent-chat
+├ ƒ /e2e/shots/agent-detail
+├ ƒ /e2e/shots/agent-knowledge
+├ ƒ /e2e/shots/agent-memory
+├ ƒ /e2e/shots/agent-new
+├ ƒ /e2e/shots/agents
+├ ƒ /e2e/shots/agents-4
+├ ƒ /e2e/shots/ai
+├ ƒ /e2e/shots/ai-turn
+├ ƒ /e2e/shots/approvals
+├ ƒ /e2e/shots/assignment-detail
+├ ƒ /e2e/shots/assignments
+├ ƒ /e2e/shots/audit
+├ ƒ /e2e/shots/avatar-states
+├ ƒ /e2e/shots/billing-states
+├ ƒ /e2e/shots/builder
+├ ƒ /e2e/shots/connector-detail/[id]
+├ ƒ /e2e/shots/connectors
+├ ƒ /e2e/shots/goal-detail
+├ ƒ /e2e/shots/goal-detail/[id]
+├ ƒ /e2e/shots/goals
+├ ƒ /e2e/shots/home
+├ ƒ /e2e/shots/intelligence
+├ ƒ /e2e/shots/intelligence-data
+├ ƒ /e2e/shots/intelligence-field
+├ ƒ /e2e/shots/intelligence-learning
+├ ƒ /e2e/shots/intelligence-memory
+├ ƒ /e2e/shots/intelligence-performance
+├ ƒ /e2e/shots/intelligence-predictive
+├ ƒ /e2e/shots/intelligence-reports
+├ ƒ /e2e/shots/learning-4
+├ ƒ /e2e/shots/lite-assign
+├ ƒ /e2e/shots/lite-deliverables
+├ ƒ /e2e/shots/lite-results
+├ ƒ /e2e/shots/lite-tasks
+├ ƒ /e2e/shots/marketplace
+├ ƒ /e2e/shots/marketplace-installed
+├ ƒ /e2e/shots/marketplace-pack/[slug]
+├ ƒ /e2e/shots/metrics
+├ ƒ /e2e/shots/model-detail
+├ ƒ /e2e/shots/model-studio
+├ ƒ /e2e/shots/models
+├ ƒ /e2e/shots/multi-agent-run
+├ ƒ /e2e/shots/notifications
+├ ƒ /e2e/shots/outcome-states
+├ ƒ /e2e/shots/play-detail/[key]
+├ ƒ /e2e/shots/play-evidence/[key]/[outcomeId]
+├ ƒ /e2e/shots/plays
+├ ƒ /e2e/shots/proof
+├ ƒ /e2e/shots/relationships
+├ ƒ /e2e/shots/run-detail
+├ ƒ /e2e/shots/schedules
+├ ƒ /e2e/shots/settings
+├ ƒ /e2e/shots/settings-audit
+├ ƒ /e2e/shots/settings-clients
+├ ƒ /e2e/shots/settings-enterprise
+├ ƒ /e2e/shots/settings-environments
+├ ƒ /e2e/shots/settings-federation
+├ ƒ /e2e/shots/settings-roles
+├ ƒ /e2e/shots/settings-security
+├ ƒ /e2e/shots/source-agents/[id]
+├ ƒ /e2e/shots/source-detail/[id]
+├ ƒ /e2e/shots/sources
+├ ƒ /e2e/shots/training
+├ ƒ /e2e/shots/voice-states
+├ ƒ /e2e/shots/welcome
+├ ƒ /e2e/shots/workflows
+├ ƒ /e2e/static/[...path]
+├ ƒ /e2e/task-side-panel
+├ ƒ /e2e/voice-duplex
+├ ƒ /extension/connect
+├ ƒ /features
+├ ƒ /features/extension
+├ ƒ /features/marketplace
+├ ƒ /features/technology
+├ ƒ /forgot-password
+├ ƒ /get-started
+├ ƒ /goals
+├ ƒ /goals/[id]
+├ ƒ /gtg
+├ ƒ /gtg/[...path]
+├ ƒ /guides
+├ ƒ /home
+├ ƒ /integrations
+├ ƒ /integrations/[id]
+├ ƒ /integrations/new
+├ ƒ /intelligence
+├ ƒ /intelligence/agents
+├ ƒ /intelligence/agents/[id]
+├ ƒ /intelligence/data
+├ ƒ /intelligence/learning
+├ ƒ /intelligence/memory
+├ ƒ /intelligence/model-studio
+├ ƒ /intelligence/models
+├ ƒ /intelligence/models/[name]
+├ ƒ /intelligence/performance
+├ ƒ /intelligence/predictive
+├ ƒ /intelligence/reports
+├ ƒ /lite
+├ ƒ /lite/assign
+├ ƒ /lite/deliverables
+├ ƒ /lite/results
+├ ƒ /lite/tasks
+├ ƒ /login
+├ ƒ /marketplace/admin
+├ ƒ /marketplace/analytics
+├ ƒ /marketplace/analytics/roi
+├ ƒ /marketplace/assets
+├ ƒ /marketplace/assets/[slug]
+├ ƒ /marketplace/assets/[slug]/opengraph-image-zhk5r6
+├ ƒ /marketplace/billing
+├ ƒ /marketplace/capabilities
+├ ƒ /marketplace/connectors
+├ ƒ /marketplace/installed
+├ ƒ /marketplace/org
+├ ƒ /marketplace/org-admin
+├ ƒ /marketplace/org/assets/new
+├ ƒ /marketplace/platform-admin
+├ ƒ /marketplace/private
+├ ƒ /marketplace/publisher
+├ ƒ /marketplace/publisher/analytics
+├ ƒ /marketplace/role-packs
+├ ƒ /marketplace/sandbox
+├ ƒ /marketplace/saved
+├ ƒ /marketplace/submit
+├ ƒ /metrics
+├ ƒ /metrics/business/[metricKey]
+├ ƒ /models
+├ ƒ /models/[id]
+├ ƒ /models/built-in
+├ ƒ /models/built-in/[name]
+├ ƒ /multi-agent-run
+├ ƒ /notifications
+├ ƒ /objectives/[objectiveId]
+├ ƒ /onboarding
+├ ƒ /operator
+├ ƒ /outcomes
+├ ƒ /platform/cs-workspace
+├ ƒ /plays
+├ ƒ /plays/[key]
+├ ƒ /plays/[key]/results/[outcomeId]
+├ ƒ /pricing
+├ ƒ /privacy
+├ ƒ /roadmap
+├ ƒ /runs
+├ ƒ /runs/[id]
+├ ƒ /schedules
+├ ƒ /search
+├ ƒ /security
+├ ƒ /settings
+├ ƒ /settings/audit
+├ ƒ /settings/billing
+├ ƒ /settings/billing-usage
+├ ƒ /settings/billing/checkout
+├ ƒ /settings/clients
+├ ƒ /settings/enterprise
+├ ƒ /settings/environments
+├ ƒ /settings/federation
+├ ƒ /settings/organizations
+├ ƒ /settings/profile
+├ ƒ /settings/roles
+├ ƒ /settings/security
+├ ○ /sitemap.xml
+├ ƒ /sources
+├ ƒ /sources/[id]
+├ ƒ /sources/[id]/agents
+├ ƒ /support
+├ ƒ /systems
+├ ƒ /tasks
+├ ƒ /terms
+├ ƒ /training
+├ ƒ /trust-safety
+├ ƒ /welcome
+├ ƒ /workflows
+├ ƒ /workflows/[id]
+├ ƒ /workflows/[id]/builder
+├ ƒ /workflows/[id]/schedules
+├ ƒ /workflows/failure-predictions
+├ ƒ /workflows/new
+└ ƒ /workflows/new/builder
+
+
+ƒ Proxy (Middleware)
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+
+exit=0
+2026-12-09T03:08:12Z

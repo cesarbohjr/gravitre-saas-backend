@@ -1,0 +1,16 @@
+  ✓  1 [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval (2.2s)
+  ✘  2 [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries (32.4s)
+  ✘  3 [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus (32.1s)
+  ✓  4 [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval (2.0s)
+  ✘  5 [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries (32.8s)
+  ✘  6 [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus (32.1s)
+    Error: expect(locator).toBeVisible() failed
+    e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-5d1d3-y-stays-off-nothing-retries-desktop-chromium/test-failed-1.png
+    Error: expect(locator).toHaveText(expected) failed
+    e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-9dfef-ts-said-in-place-with-focus-desktop-chromium/test-failed-1.png
+    Error: expect(locator).toBeVisible() failed
+    e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-5d1d3-y-stays-off-nothing-retries-mobile-chromium/test-failed-1.png
+    Error: expect(locator).toHaveText(expected) failed
+    e2e/front-journey/results/artifacts/play-start-safeguard-SMB-f-9dfef-ts-said-in-place-with-focus-mobile-chromium/test-failed-1.png
+  4 failed
+  2 passed (2.3m)

@@ -1,0 +1,9 @@
+Intake of private review 252616b (archive 02ab1c35-gravitre-m1-review-252616b.zip)
+Archive sha256 bc257fa8cc9b006e4e097fd834720184c098dc5ca7d1eb74f3ff76903ff7e6ac; archive SHA256SUMS 22/22 OK.
+Replayed in a fresh clone holding 9817f25e (tree 6ea1e6f1a1d8c3f9341031ed945fd305e2a000b6), hooks off, fetch.fsckObjects on:
+  bundle verify OK; HEAD 252616b1a5363e564aa4498768f04fedbf00a1b7, tree ca76414a67fe5a0de942c73f8e27878e90e86c2b
+  9817f25e..HEAD = 22 commits = ordered-delta-commits.txt; 26d0c76f..HEAD = 139 commits = ordered-all-commits.txt
+  changed-files.sha256: 359/359 OK; deleted-files: 0; working tree clean
+Front parity: the 25 files of the previous Front handoff (head 156dbee32) are byte-identical at 252616b;
+  no other apps/web, apps/desktop or e2e/front-journey file differs from 156dbee32.
+This package starts from 252616b and does not replay any earlier Front commit.

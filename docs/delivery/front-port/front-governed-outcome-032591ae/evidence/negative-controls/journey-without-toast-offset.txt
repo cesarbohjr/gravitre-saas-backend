@@ -1,0 +1,10 @@
+  ✘  1 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (3.7s)
+  ✘  2 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:160:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (3.0s)
+    Error: settled toast clear of the mobile bottom nav
+    Expected: 0
+    Received: 41
+    > 141 |     expect(await toastOverlapWithBottomNav(page), "settled toast clear of the mobile bottom nav").toBe(0)
+    ../../journey-negative-toast/governed-outcome-journey-R-37439--the-card-back-and-no-retry-mobile-chromium/test-failed-1.png
+    Error: settled toast clear of the mobile bottom nav
+    Expected: 0
+    Received: 41

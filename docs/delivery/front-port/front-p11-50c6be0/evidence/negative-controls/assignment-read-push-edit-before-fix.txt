@@ -1,0 +1,466 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/lib/assignment-read-and-writes.test.ts (5 tests | 5 failed) 20ms
+   × assignment read > is sent pinned to the workspace 7ms
+     → Cannot read properties of undefined (reading 'workspaceScope')
+   × assignment read > keeps Core's 403 instead of calling it not found 7ms
+     → expected { kind: 'uncertain' } to match object { kind: 'refused', status: 403 }
+   × assignment read > a lost connection stays a lost connection, not "not found" 1ms
+     → expected 'Assignment not found' not to be 'Assignment not found' // Object.is equality
+   × push and edit > are sent pinned to the workspace 2ms
+     → expected undefined to be { orgId: 'org-a', …(2) } // Object.is equality
+   × push and edit > keep Core's status, so a refusal isn't taken for no answer 2ms
+     → expected 'uncertain' to be 'refused' // Object.is equality
+stderr | __tests__/gravitre/assignment-read-and-push.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx (13 tests | 10 failed) 448ms
+   × Assignment read > is keyed and sent per workspace 106ms
+     → expected [ 'agent-job-assignment', null, …(1) ] to deep equally contain [ 'agent-job', 'assignment', …(1) ]
+   × Assignment read > a 403 from Core is shown as no access, and cached content is not kept on screen 31ms
+     → expected 'Assignments/DeliveredAgent taskResear…' to contain 'You don\'t have access to this assign…'
+   × Assignment read > a 404 says it isn't in this workspace 4ms
+     → expected 'AssignmentsAssignment not foundNot fo…' to contain 'It may belong to another workspace'
+   × Assignment read > no answer from Core is not called missing 4ms
+     → expected 'AssignmentsAssignment not foundFailed…' to contain 'Couldn\'t load this assignment'
+   ✓ Assignment read > control: a failed refresh with no answer keeps the last retrieved assignment 17ms
+   × Push > is sent pinned to the workspace 44ms
+     → expected "spy" to be called with arguments: [ Array(2) ]
+
+Received: 
+
+  1st spy call:
+
+  [
+    "assignment",
+-   {
+-     "environment": "production",
+-     "orgId": "org",
+-   },
+  ]
+
+
+Number of calls: 1
+
+   × Push > no answer from Core: said in place with focus, Push not offered again, no retry 43ms
+     → expected undefined to be defined
+   × Push > Core answered that the destination didn't confirm: held the same way, not called a failure 49ms
+     → expected false to be true // Object.is equality
+   × Push > control: a refusal says nothing was pushed and Push stays available 37ms
+     → expected "spy" to be called with arguments: [ 'Nothing was pushed', …(1) ]
+
+Received: 
+
+  1st spy call:
+
+  [
+-   "Nothing was pushed",
++   "Push failed",
+    {
+      "description": "Pushing needs an admin",
+    },
+  ]
+
+
+Number of calls: 1
+
+   × Deliverable edit > is sent pinned to the workspace and closes on success 33ms
+     → expected "spy" to be called with arguments: [ 'assignment', 'New text', { …(2) } ]
+
+Received: 
+
+  1st spy call:
+
+  [
+    "assignment",
+    "New text",
+-   {
+-     "environment": "production",
+-     "orgId": "org",
+-   },
+  ]
+
+
+Number of calls: 1
+
+   ✓ Deliverable edit > no answer from Core: says it may have saved and keeps the draft open 29ms
+   ✓ Deliverable edit > control: a refusal says nothing was changed 24ms
+   × Deliverable edit > not sent when the workspace changed 24ms
+     → expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "assignment",
+      "New text",
+    ]
+
+
+Number of calls: 1
+
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 15 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Assignment read > is keyed and sent per workspace
+AssertionError: expected [ 'agent-job-assignment', null, …(1) ] to deep equally contain [ 'agent-job', 'assignment', …(1) ]
+
+- Expected
++ Received
+
+  [
+-   "agent-job",
+-   "assignment",
+-   "[\"org\",\"production\"]",
++   "agent-job-assignment",
++   null,
++   "agent-departments",
+  ]
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:58:24
+     56|   it("is keyed and sent per workspace", () => {
+     57|     state.data = job; render()
+     58|     expect(state.keys).toContainEqual(["agent-job", "assignment", '["o…
+       |                        ^
+     59|     expect(state.fetchJob).toHaveBeenCalledWith("assignment", SCOPE)
+     60|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Assignment read > a 403 from Core is shown as no access, and cached content is not kept on screen
+AssertionError: expected 'Assignments/DeliveredAgent taskResear…' to contain 'You don\'t have access to this assign…'
+
+Expected: "You don't have access to this assignment in this workspace"
+Received: "Assignments/DeliveredAgent taskResearch agent·Created Oct 4, 2026·DeliveredCould not refresh assignment. Showing the last retrieved assignment. Retry for the current state.RetryOutcomeDeliveredThe agent finished this assignment. Review the deliverable below.DeliverableActions0Steps0DeliverableEditExportPushReturned reportPush marks this deliverable as delivered and keeps it ready to export.View original textExactly as returned. Copy and Export use this text.CopyReturned reportAction resultsNo tool actions were reported for this assignment.Execution trace0 reported steps · 0 tool callsExecution traceNo trace reported · Progress not reportedStep-level trace not reported. Assignment status: completed.BriefNo brief was recorded.Trust signalsConfidence, agent reported0%LowMediumHighTool callsNot reportedNo retrieved sources were reported for this output."
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:64:35
+     62|   it("a 403 from Core is shown as no access, and cached content is not…
+     63|     state.data = job; state.error = coreError(403, "Not allowed"); ren…
+     64|     expect(container.textContent).toContain("You don't have access to …
+       |                                   ^
+     65|     expect(container.textContent).not.toContain("Returned report")
+     66|     expect(container.textContent).not.toContain("Could not refresh ass…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Assignment read > a 404 says it isn't in this workspace
+AssertionError: expected 'AssignmentsAssignment not foundNot fo…' to contain 'It may belong to another workspace'
+
+Expected: "It may belong to another workspace"
+Received: "AssignmentsAssignment not foundNot foundRetry"
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:72:35
+     70|     state.error = coreError(404, "Not found"); render()
+     71|     expect(container.textContent).toContain("Assignment not found")
+     72|     expect(container.textContent).toContain("It may belong to another …
+       |                                   ^
+     73|   })
+     74| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Assignment read > no answer from Core is not called missing
+AssertionError: expected 'AssignmentsAssignment not foundFailed…' to contain 'Couldn\'t load this assignment'
+
+Expected: "Couldn't load this assignment"
+Received: "AssignmentsAssignment not foundFailed to fetchRetry"
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:77:35
+     75|   it("no answer from Core is not called missing", () => {
+     76|     state.error = new TypeError("Failed to fetch"); render()
+     77|     expect(container.textContent).toContain("Couldn't load this assign…
+       |                                   ^
+     78|     expect(container.textContent).not.toContain("Assignment not found")
+     79|     expect(button("Retry")).toBeDefined()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push > is sent pinned to the workspace
+AssertionError: expected "spy" to be called with arguments: [ Array(2) ]
+
+Received: 
+
+  1st spy call:
+
+  [
+    "assignment",
+-   {
+-     "environment": "production",
+-     "orgId": "org",
+-   },
+  ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:93:24
+     91|     state.push.mockResolvedValue({ ok: true, destination: "HubSpot" })…
+     92|     await act(async () => button("Push")!.click())
+     93|     expect(state.push).toHaveBeenCalledWith("assignment", SCOPE)
+       |                        ^
+     94|     expect(toast.success).toHaveBeenCalledWith("Pushed to HubSpot")
+     95|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push > no answer from Core: said in place with focus, Push not offered again, no retry
+AssertionError: expected undefined to be defined
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:101:20
+     99|     await act(async () => button("Push")!.click())
+    100|     const notice = [...container.querySelectorAll('[role="status"]')].…
+    101|     expect(notice).toBeDefined()
+       |                    ^
+    102|     expect(document.activeElement).toBe(notice)
+    103|     expect(button("Push")!.disabled).toBe(true)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push > Core answered that the destination didn't confirm: held the same way, not called a failure
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:112:38
+    110|     state.push.mockResolvedValue({ ok: false }); state.data = job; ren…
+    111|     await act(async () => button("Push")!.click())
+    112|     expect(button("Push")!.disabled).toBe(true)
+       |                                      ^
+    113|     expect(container.textContent).toContain("may or may not have been …
+    114|     expect(toast.error).not.toHaveBeenCalled()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Push > control: a refusal says nothing was pushed and Push stays available
+AssertionError: expected "spy" to be called with arguments: [ 'Nothing was pushed', …(1) ]
+
+Received: 
+
+  1st spy call:
+
+  [
+-   "Nothing was pushed",
++   "Push failed",
+    {
+      "description": "Pushing needs an admin",
+    },
+  ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:120:25
+    118|     state.push.mockRejectedValue(coreError(403, "Pushing needs an admi…
+    119|     await act(async () => button("Push")!.click())
+    120|     expect(toast.error).toHaveBeenCalledWith("Nothing was pushed", { d…
+       |                         ^
+    121|     expect(button("Push")!.disabled).toBe(false)
+    122|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Deliverable edit > is sent pinned to the workspace and closes on success
+AssertionError: expected "spy" to be called with arguments: [ 'assignment', 'New text', { …(2) } ]
+
+Received: 
+
+  1st spy call:
+
+  [
+    "assignment",
+    "New text",
+-   {
+-     "environment": "production",
+-     "orgId": "org",
+-   },
+  ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:131:26
+    129|     state.update.mockResolvedValue(job); await openEditor()
+    130|     await act(async () => { await editor.onSave!("New text") })
+    131|     expect(state.update).toHaveBeenCalledWith("assignment", "New text"…
+       |                          ^
+    132|     expect(toast.success).toHaveBeenCalledWith("Deliverable updated")
+    133|     expect(container.textContent).not.toContain("Editor open")
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/15]⎯
+
+ FAIL  __tests__/gravitre/assignment-read-and-push.test.tsx > Deliverable edit > not sent when the workspace changed
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      "assignment",
+      "New text",
+    ]
+
+
+Number of calls: 1
+
+ ❯ __tests__/gravitre/assignment-read-and-push.test.tsx:151:30
+    149|     await openEditor(); state.current = false
+    150|     await expect(act(async () => { await editor.onSave!("New text") })…
+    151|     expect(state.update).not.toHaveBeenCalled()
+       |                              ^
+    152|   })
+    153| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/15]⎯
+
+ FAIL  __tests__/lib/assignment-read-and-writes.test.ts > assignment read > is sent pinned to the workspace
+TypeError: Cannot read properties of undefined (reading 'workspaceScope')
+ ❯ __tests__/lib/assignment-read-and-writes.test.ts:23:44
+     21|     mocks.apiFetch.mockImplementation(async () => reply(200, { jobId: …
+     22|     await fetchAssignmentJob("job-1", scope)
+     23|     expect(mocks.apiFetch.mock.calls[0][1].workspaceScope).toBe(scope)
+       |                                            ^
+     24|   })
+     25| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/15]⎯
+
+ FAIL  __tests__/lib/assignment-read-and-writes.test.ts > assignment read > keeps Core's 403 instead of calling it not found
+AssertionError: expected { kind: 'uncertain' } to match object { kind: 'refused', status: 403 }
+
+- Expected
++ Received
+
+  {
+-   "kind": "refused",
+-   "status": 403,
++   "kind": "uncertain",
+  }
+
+ ❯ __tests__/lib/assignment-read-and-writes.test.ts:29:39
+     27|     mocks.apiFetch.mockImplementation(async () => reply(403, { detail:…
+     28|     const err = await fetchAssignmentJob("job-1", scope).catch((e: unk…
+     29|     expect(classifyWriteFailure(err)).toMatchObject({ kind: "refused",…
+       |                                       ^
+     30|     expect((err as Error).message).toBe("Not a member of this workspac…
+     31|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/15]⎯
+
+ FAIL  __tests__/lib/assignment-read-and-writes.test.ts > assignment read > a lost connection stays a lost connection, not "not found"
+AssertionError: expected 'Assignment not found' not to be 'Assignment not found' // Object.is equality
+ ❯ __tests__/lib/assignment-read-and-writes.test.ts:36:40
+     34|     mocks.apiFetch.mockImplementation(async () => { throw new TypeErro…
+     35|     const err = await fetchAssignmentJob("job-1", scope).catch((e: unk…
+     36|     expect((err as Error).message).not.toBe("Assignment not found")
+       |                                        ^
+     37|     expect(classifyWriteFailure(err).kind).toBe("uncertain")
+     38|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/15]⎯
+
+ FAIL  __tests__/lib/assignment-read-and-writes.test.ts > push and edit > are sent pinned to the workspace
+AssertionError: expected undefined to be { orgId: 'org-a', …(2) } // Object.is equality
+
+- Expected: 
+{
+  "environment": "production",
+  "isCurrent": [Function isCurrent],
+  "orgId": "org-a",
+}
+
++ Received: 
+undefined
+
+ ❯ __tests__/lib/assignment-read-and-writes.test.ts:46:82
+     44|     await pushAssignmentDeliverable("job-1", scope)
+     45|     await updateAssignmentDeliverable("job-1", "text", scope)
+     46|     for (const call of mocks.apiFetch.mock.calls) expect(call[1].works…
+       |                                                                                  ^
+     47|   })
+     48| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/15]⎯
+
+ FAIL  __tests__/lib/assignment-read-and-writes.test.ts > push and edit > keep Core's status, so a refusal isn't taken for no answer
+AssertionError: expected 'uncertain' to be 'refused' // Object.is equality
+
+Expected: "refused"
+Received: "uncertain"
+
+ ❯ __tests__/lib/assignment-read-and-writes.test.ts:51:106
+     49|   it("keep Core's status, so a refusal isn't taken for no answer", asy…
+     50|     mocks.apiFetch.mockImplementation(async () => reply(403, { detail:…
+     51|     expect(classifyWriteFailure(await pushAssignmentDeliverable("job-1…
+       |                                                                                                          ^
+     52|     expect(classifyWriteFailure(await updateAssignmentDeliverable("job…
+     53|     mocks.apiFetch.mockImplementation(async () => reply(502, { detail:…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/15]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 3 unhandled errors during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+AssertionError: expected [Function] to throw error including 'We couldn\'t confirm whether this was…' but got 'Failed to fetch'
+
+Expected: "We couldn't confirm whether this was saved"
+Received: "Failed to fetch"
+
+ ❯ _Assertion.<anonymous> node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1420:16
+ ❯ _Assertion.<anonymous> node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1029:14
+ ❯ _Assertion.methodWrapper node_modules/.pnpm/chai@5.3.3/node_modules/chai/index.js:1686:25
+ ❯ node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1639:20
+ ❯ node_modules/.pnpm/react@19.2.4/node_modules/react/cjs/react.development.js:875:21
+
+This error originated in "__tests__/gravitre/assignment-read-and-push.test.tsx" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "control: a refusal says nothing was changed". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+AssertionError: expected [Function] to throw error including 'Editing needs an admin. Nothing was c…' but got 'Editing needs an admin'
+
+Expected: "Editing needs an admin. Nothing was changed."
+Received: "Editing needs an admin"
+
+ ❯ _Assertion.<anonymous> node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1420:16
+ ❯ _Assertion.<anonymous> node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1029:14
+ ❯ _Assertion.methodWrapper node_modules/.pnpm/chai@5.3.3/node_modules/chai/index.js:1686:25
+ ❯ node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1639:20
+ ❯ node_modules/.pnpm/react@19.2.4/node_modules/react/cjs/react.development.js:875:21
+
+This error originated in "__tests__/gravitre/assignment-read-and-push.test.tsx" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "not sent when the workspace changed". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+AssertionError: expected [Function] to throw error including 'Nothing was sent' but got 'Editing needs an admin'
+
+Expected: "Nothing was sent"
+Received: "Editing needs an admin"
+
+ ❯ _Assertion.<anonymous> node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1420:16
+ ❯ _Assertion.<anonymous> node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1029:14
+ ❯ _Assertion.methodWrapper node_modules/.pnpm/chai@5.3.3/node_modules/chai/index.js:1686:25
+ ❯ node_modules/.pnpm/@vitest+expect@3.2.7/node_modules/@vitest/expect/dist/index.js:1639:20
+ ❯ node_modules/.pnpm/react@19.2.4/node_modules/react/cjs/react.development.js:875:21
+
+This error originated in "__tests__/gravitre/assignment-read-and-push.test.tsx" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  2 failed (2)
+      Tests  15 failed | 3 passed (18)
+     Errors  3 errors
+   Start at  19:00:59
+   Duration  2.04s (transform 724ms, setup 68ms, collect 1.39s, tests 468ms, environment 319ms, prepare 131ms)
+

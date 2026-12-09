@@ -1,0 +1,230 @@
+{
+  "samples": 9,
+  "base": "http://localhost:3004",
+  "head": "http://localhost:3003",
+  "browser": "149.0.7827.55",
+  "pages": {
+    "home": {
+      "ttfb": {
+        "baseMedian": 19.399999999906868,
+        "headMedian": 16.700000000186265,
+        "medianPairedDiff": -2.3999999999068677,
+        "headSlowerIn": 2,
+        "of": 9
+      },
+      "dcl": {
+        "baseMedian": 152.5,
+        "headMedian": 150.10000000009313,
+        "medianPairedDiff": 10.5,
+        "headSlowerIn": 5,
+        "of": 9
+      },
+      "load": {
+        "baseMedian": 322.29999999981374,
+        "headMedian": 348,
+        "medianPairedDiff": 9.200000000186265,
+        "headSlowerIn": 7,
+        "of": 9
+      },
+      "lcp": {
+        "baseMedian": 516,
+        "headMedian": 524,
+        "medianPairedDiff": 12,
+        "headSlowerIn": 6,
+        "of": 9
+      },
+      "jsBytes": {
+        "baseMedian": 1504121,
+        "headMedian": 1523555,
+        "medianPairedDiff": 19434,
+        "headSlowerIn": 9,
+        "of": 9
+      }
+    },
+    "goal-detail": {
+      "ttfb": {
+        "baseMedian": 12.899999999906868,
+        "headMedian": 14,
+        "medianPairedDiff": 0.39999999990686774,
+        "headSlowerIn": 5,
+        "of": 9
+      },
+      "dcl": {
+        "baseMedian": 125.90000000037253,
+        "headMedian": 142.70000000018626,
+        "medianPairedDiff": 20.299999999813735,
+        "headSlowerIn": 8,
+        "of": 9
+      },
+      "load": {
+        "baseMedian": 141.39999999990687,
+        "headMedian": 156.6999999997206,
+        "medianPairedDiff": 15.700000000186265,
+        "headSlowerIn": 8,
+        "of": 9
+      },
+      "lcp": {
+        "baseMedian": 396,
+        "headMedian": 404,
+        "medianPairedDiff": 28,
+        "headSlowerIn": 6,
+        "of": 9
+      },
+      "jsBytes": {
+        "baseMedian": 505485,
+        "headMedian": 505484,
+        "medianPairedDiff": -1,
+        "headSlowerIn": 0,
+        "of": 9
+      }
+    },
+    "approvals": {
+      "ttfb": {
+        "baseMedian": 17.700000000186265,
+        "headMedian": 15.899999999906868,
+        "medianPairedDiff": -1.8999999999068677,
+        "headSlowerIn": 0,
+        "of": 9
+      },
+      "dcl": {
+        "baseMedian": 156.29999999981374,
+        "headMedian": 164.59999999962747,
+        "medianPairedDiff": -3.6999999997206032,
+        "headSlowerIn": 4,
+        "of": 9
+      },
+      "load": {
+        "baseMedian": 292.1999999997206,
+        "headMedian": 332.6999999997206,
+        "medianPairedDiff": 10,
+        "headSlowerIn": 7,
+        "of": 9
+      },
+      "lcp": {
+        "baseMedian": 528,
+        "headMedian": 524,
+        "medianPairedDiff": 12,
+        "headSlowerIn": 5,
+        "of": 9
+      },
+      "jsBytes": {
+        "baseMedian": 1504121,
+        "headMedian": 1523555,
+        "medianPairedDiff": 19434,
+        "headSlowerIn": 9,
+        "of": 9
+      }
+    },
+    "play-detail/pipeline_recovery": {
+      "ttfb": {
+        "baseMedian": 16.90000000037253,
+        "headMedian": 14.399999999906868,
+        "medianPairedDiff": -2.6000000000931323,
+        "headSlowerIn": 0,
+        "of": 9
+      },
+      "dcl": {
+        "baseMedian": 156.5,
+        "headMedian": 139.3000000002794,
+        "medianPairedDiff": -4,
+        "headSlowerIn": 3,
+        "of": 9
+      },
+      "load": {
+        "baseMedian": 165.60000000009313,
+        "headMedian": 149.10000000009313,
+        "medianPairedDiff": -13,
+        "headSlowerIn": 3,
+        "of": 9
+      },
+      "lcp": {
+        "baseMedian": 436,
+        "headMedian": 416,
+        "medianPairedDiff": -12,
+        "headSlowerIn": 4,
+        "of": 9
+      },
+      "jsBytes": {
+        "baseMedian": 504696,
+        "headMedian": 504695,
+        "medianPairedDiff": -1,
+        "headSlowerIn": 0,
+        "of": 9
+      }
+    },
+    "run-detail": {
+      "ttfb": {
+        "baseMedian": 14.5,
+        "headMedian": 14.5,
+        "medianPairedDiff": 0.7999999998137355,
+        "headSlowerIn": 5,
+        "of": 9
+      },
+      "dcl": {
+        "baseMedian": 128.89999999990687,
+        "headMedian": 135.60000000009313,
+        "medianPairedDiff": -12,
+        "headSlowerIn": 4,
+        "of": 9
+      },
+      "load": {
+        "baseMedian": 166.39999999990687,
+        "headMedian": 163.79999999981374,
+        "medianPairedDiff": -9.199999999720603,
+        "headSlowerIn": 3,
+        "of": 9
+      },
+      "lcp": {
+        "baseMedian": 444,
+        "headMedian": 436,
+        "medianPairedDiff": -20,
+        "headSlowerIn": 4,
+        "of": 9
+      },
+      "jsBytes": {
+        "baseMedian": 532588,
+        "headMedian": 532587,
+        "medianPairedDiff": -1,
+        "headSlowerIn": 0,
+        "of": 9
+      }
+    },
+    "settings-enterprise?section=command-center": {
+      "ttfb": {
+        "baseMedian": 16.299999999813735,
+        "headMedian": 15.700000000186265,
+        "medianPairedDiff": -0.599999999627471,
+        "headSlowerIn": 1,
+        "of": 9
+      },
+      "dcl": {
+        "baseMedian": 138,
+        "headMedian": 123.10000000009313,
+        "medianPairedDiff": -14.899999999906868,
+        "headSlowerIn": 2,
+        "of": 9
+      },
+      "load": {
+        "baseMedian": 327.09999999962747,
+        "headMedian": 321.70000000018626,
+        "medianPairedDiff": -11.299999999813735,
+        "headSlowerIn": 4,
+        "of": 9
+      },
+      "lcp": {
+        "baseMedian": 500,
+        "headMedian": 480,
+        "medianPairedDiff": -16,
+        "headSlowerIn": 2,
+        "of": 9
+      },
+      "jsBytes": {
+        "baseMedian": 1504121,
+        "headMedian": 1523555,
+        "medianPairedDiff": 19434,
+        "headSlowerIn": 9,
+        "of": 9
+      }
+    }
+  }
+}

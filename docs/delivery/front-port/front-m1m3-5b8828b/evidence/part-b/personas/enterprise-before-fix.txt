@@ -1,0 +1,11 @@
+   × Enterprise federation: lists and actions belong to one workspace > every federation list is cached per signed-in user and workspace 45ms
+   × Enterprise federation: lists and actions belong to one workspace > without a resolved workspace nothing is read 12ms
+   ✓ Enterprise federation: lists and actions belong to one workspace > control: a revoke answered in the same workspace says so 7ms
+   × Enterprise federation: lists and actions belong to one workspace > an action from a page whose workspace already changed sends nothing 8ms
+   × Enterprise federation: lists and actions belong to one workspace > a late answer after a workspace switch says nothing in the new workspace 5ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected '"federation/partnerships"' to contain 'org-a'
+AssertionError: expected [ 'federation/partnerships', …(3) ] to deeply equal []
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times[90m
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times[90m
+      Tests  4 failed | 1 passed (5)

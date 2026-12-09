@@ -1,0 +1,12 @@
+   × assignment decisions keep Core's answer > a 403 from Core is a refusal with Core's reason 12ms
+   ✓ assignment decisions keep Core's answer > a 504 is no answer: the decision may have gone through 1ms
+   × assignment decisions keep Core's answer > a 409 means Core already has a decision 2ms
+   × assignment decisions keep Core's answer > is sent pinned to the workspace it was made in 1ms
+   × Home quick Approve > is sent pinned to the workspace and reports Core's answer, not a fixed success 147ms
+   × Home quick Approve > keeps the card when Core says the request still needs approval 47ms
+   × Home quick Approve > no answer from Core: said in place with focus, no second Approve, no retry, no error toast 39ms
+   ✓ Home quick Approve > control: a refusal stays a refusal, with Core's reason and no invitation to retry 38ms
+   × Home quick Approve > an answer that arrives after a workspace switch is not shown in the new workspace 29ms
+   × Home quick Approve > an assignment approval is pinned too and reports the job state Core returned 39ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 8 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  8 failed | 2 passed (10)

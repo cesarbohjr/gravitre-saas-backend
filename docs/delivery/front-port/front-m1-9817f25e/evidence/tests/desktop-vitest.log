@@ -1,0 +1,17 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop
+
+ ✓ src/__tests__/store-approval-recovery.test.tsx (2 tests) 41ms
+ ✓ src/__tests__/store-workspace-switch.test.tsx (1 test) 52ms
+ ✓ src/__tests__/session-keychain.test.ts (6 tests) 269ms
+ ✓ src/__tests__/links-update-recovery.test.ts (19 tests) 11ms
+ ✓ src/__tests__/store-sign-out.test.tsx (1 test) 30ms
+ ✓ src/__tests__/rich-text-links.test.tsx (2 tests) 27ms
+ ✓ src/__tests__/session-recovery.test.ts (13 tests) 121ms
+
+ Test Files  7 passed (7)
+      Tests  44 passed (44)
+   Start at  07:28:53
+   Duration  1.81s (transform 411ms, setup 0ms, collect 846ms, tests 552ms, environment 1.96s, prepare 503ms)
+
+EXIT=0

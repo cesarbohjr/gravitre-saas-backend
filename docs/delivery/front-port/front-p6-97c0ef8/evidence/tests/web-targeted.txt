@@ -1,0 +1,18 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ✓ __tests__/gravitre/phase-5-contextual-ask.test.ts (3 tests) 15ms
+ ✓ __tests__/gravitre/phase-3-product-ia.test.ts (13 tests) 15ms
+ ✓ __tests__/gravitre/phase-2-visual-simplification.test.ts (4 tests) 6ms
+ ✓ __tests__/gravitre/backend-frontend-reconciliation.test.ts (3 tests) 3ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts (11 tests | 1 skipped) 8ms
+stderr | __tests__/gravitre/approval-local-review.test.tsx
+Supabase public env vars are missing; auth will not work until configured.
+
+ ✓ __tests__/gravitre/approval-local-review.test.tsx (2 tests) 467ms
+
+ Test Files  6 passed (6)
+      Tests  35 passed | 1 skipped (36)
+   Start at  14:54:22
+   Duration  2.41s (transform 832ms, setup 217ms, collect 1.98s, tests 514ms, environment 412ms, prepare 456ms)
+

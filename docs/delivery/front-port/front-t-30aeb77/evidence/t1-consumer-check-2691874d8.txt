@@ -1,0 +1,63 @@
+REPORT {
+  "outcome": {
+    "problems": [],
+    "before_measurement": {
+      "total": "unknown",
+      "proves": true
+    },
+    "after_attestation": {
+      "total": "measured:1",
+      "credits": 1,
+      "proves": true
+    },
+    "after_replay": {
+      "total": "measured:1",
+      "creditsAdded": 0,
+      "proves": true
+    }
+  },
+  "stages": [
+    {
+      "phase": "before_measurement",
+      "verified": false,
+      "problems": [
+        "environment \"\" is not an environment UUID",
+        "Goal response: no capture context, so it can't show which workspace it came from",
+        "Voice/assistant response: no capture context, so it can't show which workspace it came from",
+        "Voice/assistant response is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
+        "Voice/assistant response names no Goal (objectiveId); producer: Core business-outcome readout presented by the assistant and Voice"
+      ]
+    },
+    {
+      "phase": "after_attestation",
+      "verified": false,
+      "problems": [
+        "environment \"\" is not an environment UUID",
+        "Goal response: no capture context, so it can't show which workspace it came from",
+        "Voice/assistant response: no capture context, so it can't show which workspace it came from",
+        "Voice/assistant response is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
+        "Voice/assistant response names no Goal (objectiveId); producer: Core business-outcome readout presented by the assistant and Voice",
+        "Voice/assistant response names no receipt (receiptId); producer: Core business-outcome readout presented by the assistant and Voice"
+      ]
+    },
+    {
+      "phase": "after_replay",
+      "verified": false,
+      "problems": [
+        "environment \"\" is not an environment UUID",
+        "Goal response: no capture context, so it can't show which workspace it came from",
+        "Voice/assistant response: no capture context, so it can't show which workspace it came from",
+        "Voice/assistant response is for run bfa335b8-491e-4bb0-b27e-f0400ffb18b5, not 206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
+        "Voice/assistant response names no Goal (objectiveId); producer: Core business-outcome readout presented by the assistant and Voice",
+        "Voice/assistant response names no receipt (receiptId); producer: Core business-outcome readout presented by the assistant and Voice"
+      ]
+    }
+  ],
+  "problems": [
+    "fixture clock (none) is not UTC or America/Vancouver",
+    "no wrong-workspace refusal captured",
+    "wrong_environment: no capture context"
+  ]
+}
+
+ ✓ __tests__/gravitre/zz-dump.test.ts (1 test) 3ms

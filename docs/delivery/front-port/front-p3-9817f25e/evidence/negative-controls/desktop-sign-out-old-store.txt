@@ -1,0 +1,4 @@
+   ✓ desktop sign-out > never sends an approval still in its undo window, clears the stored session, and ignores late answers 28ms
+   × desktop sign-out > leaves nothing from this account for the next person: tray counts and unconfirmed decisions are cleared 1016ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 1 passed (2)

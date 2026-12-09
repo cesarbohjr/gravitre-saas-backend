@@ -1,0 +1,9 @@
+head=1432900c19fb314f96f75859db007981bc853b4e
+
+ Test Files  13 passed (13)
+      Tests  81 passed (81)
+   Start at  00:38:22
+   Duration  2.90s (transform 506ms, setup 0ms, collect 1.39s, tests 2.06s, environment 2.89s, prepare 687ms)
+
+exit=0
+tsc exit=0

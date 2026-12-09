@@ -1,0 +1,10 @@
+abacd303ed181fe5a3828c14023676cbcbde835459b645e1e24acd36818c8cd0  check-preimages.sh
+f2ce354703d8a62d784dbadf162b7298759d42a49ee272bafe9011a2080942c5  combined.diff
+8a20793d12b39d1bf6d621ccf678539a6907e22d6045a3719a8fe4549ac2b925  files.sha256
+91ffa14d23087bf04f3baccfb2d5d545d4c2a3b96f4b7c3c942031068d7fc32b  gravitre-front-5b8828b-to-87c1140.bundle
+6e0d28755d67370520203b286bb30c586e4baf6056b36cfbba1e7639a640d077  ordered-commits.txt
+d0b5da0264ecf4d82755f1567a7ce532ca7e930c4c0517cf43cb7027a3806c2e  verify.sh
+23039a5c6d285a0d29727a5708b9e2c8dcd29b1e9f272a610201af3373450351  patches/0001-Web-tests-collect-the-five-test-files-that-never-ran.patch
+8b4cd0edb0dd1dc99e1dca78a2734bbb44ce6bf14c7179ecc3892742ffd1e441  patches/0002-DEC-017-every-server-side-backend-caller-uses-one-re.patch
+59599b5b6d5484c3ebd0ac013129b06b5545ab27c5605de6d92a42402ba6345b  patches/0003-DEC-016-the-Voice-session-turn-proxy-never-passes-a-.patch
+23145a77b5e2c8aaff20e28eb99b2ddd82a46d1a811dbc5901f1bd8ab3a92fa2  patches/0004-FRONT-007-phone-app-first-slice-sign-in-by-code-Keyc.patch

@@ -1,0 +1,192 @@
+
+Running 6 tests using 1 worker
+
+  ✘  1 [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried (32.0s)
+  ✘  2 [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available (31.9s)
+  ✘  3 [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment (30.7s)
+  ✘  4 [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried (31.9s)
+  ✘  5 [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available (31.9s)
+  ✘  6 [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment (30.8s)
+
+
+  1) [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('status').filter({ hasText: 'may or may not have been delivered' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('status').filter({ hasText: 'may or may not have been delivered' })
+
+
+      53 |     await pushButton(page).click()
+      54 |     await expect.poll(() => calls(page, PUSH)).toBe(1)
+    > 55 |     await expect(notice(page)).toBeVisible()
+         |                                ^
+      56 |     await expect(notice(page)).toContainText("Check HubSpot before pushing again")
+      57 |     await expect(notice(page)).toBeFocused()
+      58 |     await expect(pushButton(page)).toBeDisabled()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-read-push.spec.ts:55:32
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-read-push-Assig-4f835-fered-again-nothing-retried-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-read-push-Assig-4f835-fered-again-nothing-retried-desktop-chromium/error-context.md
+
+  2) [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByText('Nothing was pushed')
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByText('Nothing was pushed')
+
+
+      70 |     const errors = await open(page, { [PUSH]: { status: 403, body: { detail: "Pushing needs an admin" } } })
+      71 |     await pushButton(page).click()
+    > 72 |     await expect(page.getByText("Nothing was pushed")).toBeVisible()
+         |                                                        ^
+      73 |     await expect(page.getByText("Pushing needs an admin")).toBeVisible()
+      74 |     await expect(notice(page)).toHaveCount(0)
+      75 |     await expect(pushButton(page)).toBeEnabled()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-read-push.spec.ts:72:56
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-read-push-Assig-bda1a-ed-and-Push-stays-available-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-read-push-Assig-bda1a-ed-and-Push-stays-available-desktop-chromium/error-context.md
+
+  3) [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('alert').filter({ hasText: 'No access' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('alert').filter({ hasText: 'No access' })
+
+
+      81 |     const errors = await open(page, { [READ]: { status: 403, body: { detail: "Not a member of this workspace" } } })
+      82 |     const alert = page.getByRole("alert").filter({ hasText: "No access" })
+    > 83 |     await expect(alert).toBeVisible()
+         |                         ^
+      84 |     await expect(alert).toContainText("You don't have access to this assignment in this workspace")
+      85 |     await expect(alert.getByRole("link", { name: "Back to assignments" })).toBeVisible()
+      86 |     await expect(page.getByText("Assignment not found")).toHaveCount(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-read-push.spec.ts:83:25
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-read-push-Assig-bf725--missing-or-demo-assignment-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-read-push-Assig-bf725--missing-or-demo-assignment-desktop-chromium/error-context.md
+
+  4) [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('status').filter({ hasText: 'may or may not have been delivered' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('status').filter({ hasText: 'may or may not have been delivered' })
+
+
+      53 |     await pushButton(page).click()
+      54 |     await expect.poll(() => calls(page, PUSH)).toBe(1)
+    > 55 |     await expect(notice(page)).toBeVisible()
+         |                                ^
+      56 |     await expect(notice(page)).toContainText("Check HubSpot before pushing again")
+      57 |     await expect(notice(page)).toBeFocused()
+      58 |     await expect(pushButton(page)).toBeDisabled()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-read-push.spec.ts:55:32
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-read-push-Assig-4f835-fered-again-nothing-retried-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-read-push-Assig-4f835-fered-again-nothing-retried-mobile-chromium/error-context.md
+
+  5) [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByText('Nothing was pushed')
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByText('Nothing was pushed')
+
+
+      70 |     const errors = await open(page, { [PUSH]: { status: 403, body: { detail: "Pushing needs an admin" } } })
+      71 |     await pushButton(page).click()
+    > 72 |     await expect(page.getByText("Nothing was pushed")).toBeVisible()
+         |                                                        ^
+      73 |     await expect(page.getByText("Pushing needs an admin")).toBeVisible()
+      74 |     await expect(notice(page)).toHaveCount(0)
+      75 |     await expect(pushButton(page)).toBeEnabled()
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-read-push.spec.ts:72:56
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-read-push-Assig-bda1a-ed-and-Push-stays-available-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-read-push-Assig-bda1a-ed-and-Push-stays-available-mobile-chromium/error-context.md
+
+  6) [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('alert').filter({ hasText: 'No access' })
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for getByRole('alert').filter({ hasText: 'No access' })
+
+
+      81 |     const errors = await open(page, { [READ]: { status: 403, body: { detail: "Not a member of this workspace" } } })
+      82 |     const alert = page.getByRole("alert").filter({ hasText: "No access" })
+    > 83 |     await expect(alert).toBeVisible()
+         |                         ^
+      84 |     await expect(alert).toContainText("You don't have access to this assignment in this workspace")
+      85 |     await expect(alert.getByRole("link", { name: "Back to assignments" })).toBeVisible()
+      86 |     await expect(page.getByText("Assignment not found")).toHaveCount(0)
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/assignment-read-push.spec.ts:83:25
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/assignment-read-push-Assig-bf725--missing-or-demo-assignment-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/assignment-read-push-Assig-bf725--missing-or-demo-assignment-mobile-chromium/error-context.md
+
+  6 failed
+    [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried 
+    [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available 
+    [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment 
+    [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried 
+    [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available 
+    [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment 

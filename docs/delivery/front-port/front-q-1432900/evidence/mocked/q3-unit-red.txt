@@ -1,0 +1,51 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ❯ __tests__/lib/assignment-push-hold.test.ts (7 tests | 2 failed) 19ms
+   ✓ Push hold > Core's own outcome_uncertain record holds, with or without a remembered push 2ms
+   × Push hold > a remembered push stays held, even when Core later records a delivery: that time isn't tied to this push 9ms
+     → expected 'reconciled' to be 'held' // Object.is equality
+   × Push hold > a later delivery is reported for display only, and only when it's a readable instant after the baseline 1ms
+     → (0 , laterDeliveryRecorded) is not a function
+   ✓ Push hold > control: nothing remembered and no uncertain record is not held 0ms
+   ✓ Push hold > is kept per user and workspace, per assignment 2ms
+   ✓ Push hold > unreadable storage reads as nothing remembered, and the destination comes from Core's record 1ms
+   ✓ Saving a hold > reports true only when the hold reads back 2ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/lib/assignment-push-hold.test.ts > Push hold > a remembered push stays held, even when Core later records a delivery: that time isn't tied to this push
+AssertionError: expected 'reconciled' to be 'held' // Object.is equality
+
+Expected: [32m"[7mhel[27md"[39m
+Received: [31m"[7mreconcile[27md"[39m
+
+ ❯ __tests__/lib/assignment-push-hold.test.ts:29:79
+     27|     expect(state({})).toBe("held")
+     28|     expect(state({ push_status: "sent", pushed_at: "2026-12-01T07:00:0…
+     29|     expect(state({ push_status: "sent", pushed_at: "2026-12-08T07:10:0…
+       |                                                                               ^
+     30|     expect(pushHoldState(corePushRecord(job({ push_status: "sent", pus…
+     31|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  __tests__/lib/assignment-push-hold.test.ts > Push hold > a later delivery is reported for display only, and only when it's a readable instant after the baseline
+TypeError: (0 , laterDeliveryRecorded) is not a function
+ ❯ later __tests__/lib/assignment-push-hold.test.ts:35:43
+     33|   it("a later delivery is reported for display only, and only when it'…
+     34|     const held = { baselinePushedAt: "2026-12-08T07:10:00Z", heldAt: "…
+     35|     const later = (pushed_at: unknown) => laterDeliveryRecorded(corePu…
+       |                                           ^
+     36|     expect(later("2026-12-01T07:00:00Z")).toBeNull() // older: a stale…
+     37|     expect(later("2026-12-08T07:10:00Z")).toBeNull() // equal
+ ❯ __tests__/lib/assignment-push-hold.test.ts:36:12
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 5 passed (7)
+   Start at  23:30:33
+   Duration  582ms (transform 52ms, setup 28ms, collect 37ms, tests 19ms, environment 276ms, prepare 49ms)
+

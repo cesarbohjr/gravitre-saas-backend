@@ -1,0 +1,27 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop
+
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/__tests__/qa-profile.test.ts [ src/__tests__/qa-profile.test.ts ]
+Error: Cannot find module '../lib/profile' imported from '/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/src/__tests__/qa-profile.test.ts'
+ ❯ src/__tests__/qa-profile.test.ts:3:1
+      1| import { describe, expect, it } from "vitest"
+      2| 
+      3| import { PRODUCTION_PROFILE, desktopProfile } from "../lib/profile"
+       | ^
+      4| import { parseAuthDeepLink } from "../lib/session"
+      5| 
+
+Caused by: Error: Failed to load url ../lib/profile (resolved id: ../lib/profile) in /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/src/__tests__/qa-profile.test.ts. Does the file exist?
+ ❯ loadAndTransform node_modules/.pnpm/vite@6.4.3/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:35835:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  no tests
+   Start at  23:32:07
+   Duration  258ms (transform 36ms, setup 0ms, collect 0ms, tests 0ms, environment 0ms, prepare 56ms)
+

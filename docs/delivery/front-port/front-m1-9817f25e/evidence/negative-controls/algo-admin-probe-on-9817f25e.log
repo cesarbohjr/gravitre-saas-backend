@@ -1,0 +1,60 @@
+
+ RUN  v3.2.7 <workspace>/front-b829-intake/review/apps/web
+
+ ❯ __tests__/lib/org-admin-unbound-review.local.test.tsx (7 tests | 2 failed) 99ms
+   ✓ useOrgAdmin in the selected workspace > does not treat admin of another org (an MSP's own org) as admin of the selected client org 52ms
+   ✓ useOrgAdmin in the selected workspace > grants workspace admin for owner/admin of the selected org 12ms
+   ✓ useOrgAdmin in the selected workspace > grants workspace admin to a platform admin, as require_admin does 5ms
+   ✓ useOrgAdmin in the selected workspace > keeps a department manager out of require_admin controls 3ms
+   ✓ useOrgAdmin in the selected workspace > ignores an auth/me answer resolved for a different org 3ms
+   × integration review: authority without a confirmed selection > does not enable controls from an auth/me answer with no org_id 15ms
+     → expected true to be false // Object.is equality
+   × integration review: authority without a confirmed selection > does not enable controls while no workspace is selected 4ms
+     → expected true to be false // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/lib/org-admin-unbound-review.local.test.tsx > integration review: authority without a confirmed selection > does not enable controls from an auth/me answer with no org_id
+AssertionError: expected true to be false // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- false[39m
+[31m+ true[39m
+
+ ❯ __tests__/lib/org-admin-unbound-review.local.test.tsx:94:38
+     92|     answer({ is_admin: false }, { org_id: null, role: "owner", platfor…
+     93|     render()
+     94|     expect(state().isWorkspaceAdmin).toBe(false)
+       |                                      ^
+     95|   })
+     96|   it("does not enable controls while no workspace is selected", () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  __tests__/lib/org-admin-unbound-review.local.test.tsx > integration review: authority without a confirmed selection > does not enable controls while no workspace is selected
+AssertionError: expected true to be false // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- false[39m
+[31m+ true[39m
+
+ ❯ __tests__/lib/org-admin-unbound-review.local.test.tsx:100:38
+     98|     answer({ is_admin: true }, { org_id: "org-client", role: "owner", …
+     99|     render()
+    100|     expect(state().isWorkspaceAdmin).toBe(false)
+       |                                      ^
+    101|   })
+    102| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 5 passed (7)
+   Start at  22:48:20
+   Duration  2.41s (transform 264ms, setup 173ms, collect 203ms, tests 99ms, environment 821ms, prepare 230ms)
+

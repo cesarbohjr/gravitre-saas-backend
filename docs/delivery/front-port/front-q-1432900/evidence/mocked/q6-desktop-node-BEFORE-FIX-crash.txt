@@ -1,0 +1,33 @@
+TAP version 13
+# file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/src/lib/profile.ts:40
+#   const name = String(env.VITE_GRAVITRE_PROFILE ?? "").trim() || "production"
+#                           ^
+# TypeError: Cannot read properties of undefined (reading 'VITE_GRAVITRE_PROFILE')
+#     at desktopProfile (file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/src/lib/profile.ts:40:27)
+#     at file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/src/lib/profile.ts:52:30
+#     at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+#     at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+#     at async file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/tests/approval-window.test.mjs:18:51
+# Node.js v22.23.5
+# Subtest: tests/approval-window.test.mjs
+not ok 1 - tests/approval-window.test.mjs
+  ---
+  duration_ms: 96.229292
+  type: 'test'
+  location: '/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/tests/approval-window.test.mjs:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 101.341311
+exit=1

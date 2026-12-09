@@ -1,0 +1,13 @@
+checksums: OK
+base 032591ae and its tree: OK
+/tmp/claude-0/s/189057212450/scratchpad/pkg-governed/front-governed-outcome/gravitre-front-032591ae-to-b829c1317.bundle is okay
+bundle prerequisite: OK
+bundle head: OK
+bundle tree: OK
+seven commits: OK
+commit order: OK
+only Front paths change: OK
+pre-images: 22 OK
+patch tree: OK
+post-images: 22 OK
+Delivery verified. Integrate with: git -C /tmp/claude-0/s/189057212450/scratchpad/jb-032591ae/replay merge --ff-only refs/front-delivery/governed-outcome (or git am patches/*.patch).

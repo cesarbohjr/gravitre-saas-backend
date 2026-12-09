@@ -1,0 +1,4 @@
+f61eb6332726825a1858c25f08cc9f0cab87b54e1ef67c48745ca0b13bb4f3b2  ./HANDOFF.md
+65d4b9af7f8a71c131a8617b707691e9be65c22ba82bbe0b135c64ba10e5982a  ./evidence/same-run-after-fix.txt
+5d7c8589f074a752a7f1adad8021c8d191d7fbaf0f397b7db94d764c16ee014a  ./evidence/same-run-before-fix.txt
+18ccc8d1c9acd23c0715b0e19f92ae3a612492021c2680ec3a11c8275846c3d6  ./evidence/web-vitest.txt

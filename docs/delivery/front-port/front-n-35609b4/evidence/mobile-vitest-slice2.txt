@@ -1,0 +1,14 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/mobile
+
+ ✓ src/__tests__/approval-detail.test.ts (3 tests) 5ms
+ ✓ src/__tests__/sign-in.test.ts (5 tests) 13ms
+ ✓ src/__tests__/approvals-screen.test.tsx (8 tests) 163ms
+ ✓ src/__tests__/decide.test.ts (9 tests) 8ms
+ ✓ src/__tests__/session-keeper.test.ts (5 tests) 5ms
+
+ Test Files  5 passed (5)
+      Tests  30 passed (30)
+   Start at  23:01:52
+   Duration  1.43s (transform 284ms, setup 0ms, collect 493ms, tests 194ms, environment 1.90s, prepare 396ms)
+

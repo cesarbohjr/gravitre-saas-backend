@@ -1,0 +1,10 @@
+   ✓ MSP partner access: unanswered grant or removal is not called a failure > control: a confirmed grant says so 96ms
+   ✓ MSP partner access: unanswered grant or removal is not called a failure > control: a refusal keeps Core's reason 18ms
+   × MSP partner access: unanswered grant or removal is not called a failure > an unanswered grant is uncertain, re-reads the list, and doesn't invite a second grant 20ms
+   × MSP partner access: unanswered grant or removal is not called a failure > an unanswered removal is not called a failure either 10ms
+   × MSP partner access: unanswered grant or removal is not called a failure > a late answer after switching to another client says nothing in that client 18ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  __tests__/gravitre/msp-delegation-uncertain.test.tsx > MSP partner access: unanswered grant or removal is not called a failure > an unanswered grant is uncertain, re-reads the list, and doesn't invite a second grant
+ FAIL  __tests__/gravitre/msp-delegation-uncertain.test.tsx > MSP partner access: unanswered grant or removal is not called a failure > an unanswered removal is not called a failure either
+ FAIL  __tests__/gravitre/msp-delegation-uncertain.test.tsx > MSP partner access: unanswered grant or removal is not called a failure > a late answer after switching to another client says nothing in that client
+      Tests  3 failed | 2 passed (5)

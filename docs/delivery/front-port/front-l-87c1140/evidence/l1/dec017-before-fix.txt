@@ -1,0 +1,12 @@
+   × DEC-017: no server-side caller reaches localhost in a deployed build > Voice TTS: deployed without FASTAPI_BASE_URL uses the canonical backend 34ms
+   ✓ DEC-017: no server-side caller reaches localhost in a deployed build > Voice TTS: the not-yet-live api.gravitre.app alias resolves to the canonical backend 6ms
+   ✓ DEC-017: no server-side caller reaches localhost in a deployed build > Voice TTS: control, local development without an origin keeps localhost 5ms
+   × DEC-017: no server-side caller reaches localhost in a deployed build > Voice STT: deployed without FASTAPI_BASE_URL uses the canonical backend 17ms
+   ✓ DEC-017: no server-side caller reaches localhost in a deployed build > Voice STT: the not-yet-live api.gravitre.app alias resolves to the canonical backend 5ms
+   ✓ DEC-017: no server-side caller reaches localhost in a deployed build > Voice STT: control, local development without an origin keeps localhost 4ms
+   × DEC-017: no server-side caller reaches localhost in a deployed build > OpenAPI export: deployed without FASTAPI_BASE_URL uses the canonical backend 12ms
+   × DEC-017: no server-side caller reaches localhost in a deployed build > OpenAPI export: the not-yet-live api.gravitre.app alias resolves to the canonical backend 6ms
+   ✓ DEC-017: no server-side caller reaches localhost in a deployed build > OpenAPI export: control, local development without an origin keeps localhost 3ms
+   × DEC-017: no server-side caller reaches localhost in a deployed build > no module keeps a private localhost fallback outside the shared resolver 49ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  5 failed | 5 passed (10)

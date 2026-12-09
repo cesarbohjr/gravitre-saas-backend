@@ -1,0 +1,13 @@
+6d127ae04f3e95c644be829bf375ad3d2b6cc425 aaa647ecbd9408209ce22e9a4dfac90ebce3b7a1 fix(web): restore the two failing Front checks on the common source
+018dff4d55f86efe2eec637c8dedb8f94c7bf5db 106d3524dedeb1c76483f5d5439c8cc1a92fcf98 feat(goals): CR-1/CR-3/CR-7 client contracts and a ledger built on Core's linked records
+435365902988fd819d9c48b0a4e69ca8fd0578a9 ef8ff6cb3a5c8f5b69b4dd239fe318e01e0cc467 feat(goals): Goal detail on Core's linked records for Core-measured goals
+1e37848898872cf68ef099a700eff5582f441823 a4efa769fbb7fc2d29c76484450d83e4e18f7149 feat(goals): Gen 2 Goals overview on CR-1/CR-3, scoped to the active workspace
+01082023cb4062d91b57737f3143fb3282120fac 27540dd36b3eccf285a4665cb3b9520e3067ac89 fix(goals): signed incomplete totals and unsuccessful outcomes in the Gen 2 ledger
+a99f524e0996cc151f626ba835d1a589f2591128 cb3a68d11c31df9083355904148d93a1c1ee318f fix(goals): overview never counts an incomplete total as moved
+784edf75b42072fbed015c9b3166feaf76d204f9 69ea35ce594cd5f4185381e62a203ca09a69fece feat(plays): Gen 2 My plays on the candidate Plays page, scoped to the active workspace
+f9b1a8ad33867147072d5bf03b8524f09c513123 53a092b9f2de94dbcfe5c3b0a5622ac0777706da feat(plays): Top recommendations on the candidate Plays page, scoped, with a label audit
+33dc0280206bcbc7447a01163180c618c8470099 d48eef02becf1361e548286dcea3d0f698cc9e21 Front: bind remaining Plays, evidence and goal reads and writes to the active workspace
+de7f401a1bf1622143e1b2340c5db8d5d261414e 6cb3771b0574e4d09ace9b8fcceb0b1c60e6023c Front: never present an uncertain write as a confirmed non-event
+bb7618c96551e990bccf01a43c95d9aa67e7d08a e7499c780ba91f9cacb5a24795a1b05c6d6e5b15 Front: drop and remount workspace data on any org or environment change
+8e63d8b3a6176cd5befced8a489bec64de4470bc 894b543a8603b16dc158aecea674bb4dd1af4895 Desktop: safe links, offline decisions, unconfirmed-approval recovery, update policy
+6934f6a494d8769a3d7eb7d0059716c1fe00f271 95689c116467318a1e29713176f1a8e09f94d783 Front: native link gate, narrower desktop capabilities, workspace-tagged links

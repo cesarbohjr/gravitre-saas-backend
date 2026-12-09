@@ -1,0 +1,21 @@
+warning: use of deprecated method `tauri_plugin_shell::Shell::<R>::open`: Use tauri-plugin-opener instead.
+  --> src/lib.rs:53:10
+   |
+53 |         .open(url, None)
+   |          ^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: `gravitre-desktop` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.17s
+     Running unittests src/lib.rs (/tmp/claude-0/s/189057212450/scratchpad/cargo-target/debug/deps/gravitre_desktop_lib-9624bc1a5cdf9ec5)
+
+running 4 tests
+test links::tests::never_trusts_an_unsafe_configured_base ... ok
+test links::tests::opens_https_links ... ok
+test links::tests::refuses_everything_else ... ok
+test links::tests::opens_paths_on_the_web_app ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT=0

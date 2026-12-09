@@ -1,0 +1,104 @@
+[
+ {
+  "w": 1440,
+  "scheme": "light",
+  "axe": [],
+  "overflow": false,
+  "stats": [
+   "Remaining23",
+   "Confirmed from this goal\u2019s Plays11 \u00b7 Incomplete",
+   "Done, awaiting confirmation2"
+  ],
+  "kinds": [
+   "approval",
+   "verified",
+   "awaiting",
+   "run_finished",
+   "verified_failure",
+   "evidence_unavailable",
+   "failed"
+  ],
+  "bad": false,
+  "errors": [
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ },
+ {
+  "w": 1440,
+  "scheme": "dark",
+  "axe": [],
+  "overflow": false,
+  "stats": [
+   "Remaining23",
+   "Confirmed from this goal\u2019s Plays11 \u00b7 Incomplete",
+   "Done, awaiting confirmation2"
+  ],
+  "kinds": [
+   "approval",
+   "verified",
+   "awaiting",
+   "run_finished",
+   "verified_failure",
+   "evidence_unavailable",
+   "failed"
+  ],
+  "bad": false,
+  "errors": [
+   "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozill",
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ },
+ {
+  "w": 390,
+  "scheme": "light",
+  "axe": [],
+  "overflow": false,
+  "stats": [
+   "Remaining23",
+   "Confirmed from this goal\u2019s Plays11 \u00b7 Incomplete",
+   "Done, awaiting confirmation2"
+  ],
+  "kinds": [
+   "approval",
+   "verified",
+   "awaiting",
+   "run_finished",
+   "verified_failure",
+   "evidence_unavailable",
+   "failed"
+  ],
+  "bad": false,
+  "errors": [
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ },
+ {
+  "w": 390,
+  "scheme": "dark",
+  "axe": [],
+  "overflow": false,
+  "stats": [
+   "Remaining23",
+   "Confirmed from this goal\u2019s Plays11 \u00b7 Incomplete",
+   "Done, awaiting confirmation2"
+  ],
+  "kinds": [
+   "approval",
+   "verified",
+   "awaiting",
+   "run_finished",
+   "verified_failure",
+   "evidence_unavailable",
+   "failed"
+  ],
+  "bad": false,
+  "errors": [
+   "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozill",
+   "Loading the script 'https://va.vercel-scripts.com/v1/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://js.stripe.com h",
+   "Loading the script 'https://va.vercel-scripts.com/v1/speed-insights/script.debug.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-eval' 'unsafe-inline' https://"
+  ]
+ }
+]

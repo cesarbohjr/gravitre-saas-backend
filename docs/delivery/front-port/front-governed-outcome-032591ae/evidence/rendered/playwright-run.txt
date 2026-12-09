@@ -1,0 +1,19 @@
+
+Running 14 tests using 1 worker
+
+  ✓   1 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:66:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (1.6s)
+  ✓   2 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:91:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (1.7s)
+  ✓   3 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:103:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (1.6s)
+  ✓   4 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:115:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (3.2s)
+  ✓   5 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (4.0s)
+  ✓   6 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:151:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (1.7s)
+  ✓   7 [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:160:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (2.8s)
+  ✓   8 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:66:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement (1.9s)
+  ✓   9 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:91:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown (2.0s)
+  ✓  10 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:103:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound (1.8s)
+  ✓  11 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:115:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control (3.4s)
+  ✓  12 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:127:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry (4.1s)
+  ✓  13 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:151:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial (1.9s)
+  ✓  14 [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:160:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry (3.2s)
+
+  14 passed (36.5s)
