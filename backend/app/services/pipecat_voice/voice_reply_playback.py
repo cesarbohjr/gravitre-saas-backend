@@ -285,15 +285,25 @@ class ReplyPlayback:
 
     # ---- played ----------------------------------------------------------------
     def apply_client_report(self, report: dict[str, Any]) -> bool:
+        # This reply's heard boundary is immutable once the browser reports
+        # the cut. Late progress and duplicate final reports must not extend it.
+        if self.client_interrupted:
+            return False
         played = _ms_or_none(report.get("played_ms"))
         received = _ms_or_none(report.get("received_ms"))
-        if played is None and received is None:
+        interrupted = report.get("interrupted") is True
+        # Received audio is not heard audio and cannot settle an interruption.
+        if played is None and (received is None or interrupted):
+            return False
+        # A positive claim before the first observed PCM cannot legitimately
+        # settle an interrupted reply or become a permanent playback maximum.
+        # Explicit zero progress still acknowledges a cut before first audio.
+        if not self.sent_audio_ms and (played or received):
             return False
         # played <= received <= sent: the browser cannot receive audio the
         # server never sent, nor play audio it never received. Frame rounding
         # gets a little slack; anything beyond it is clamped, not believed.
-        # (No ceiling while the server has seen none of this reply's audio.)
-        ceiling = self.sent_audio_ms + REPORT_SLACK_MS if self.sent_audio_ms > 0 else float("inf")
+        ceiling = self.sent_audio_ms + REPORT_SLACK_MS if self.sent_audio_ms > 0 else 0.0
         if received is not None:
             received = min(received, ceiling)
             self.client_received_ms = max(self.client_received_ms or 0.0, received)
@@ -302,10 +312,12 @@ class ReplyPlayback:
                 self.client_received_ms is not None
             ) else ceiling
             played = min(played, limit)
-            # Reports can arrive late or out of order: played only grows.
-            self.client_played_ms = max(self.client_played_ms or 0.0, played)
+            # Periodic progress can arrive out of order. The final local cut
+            # is the boundary used for transcript recovery, not an earlier
+            # periodic high-water mark. Once set it cannot be extended.
+            self.client_played_ms = played if interrupted else max(self.client_played_ms or 0.0, played)
         self.client_reports += 1
-        if bool(report.get("interrupted")):
+        if interrupted:
             self.client_interrupted = True
             if self._report_event is not None:
                 self._report_event.set()
@@ -316,6 +328,10 @@ class ReplyPlayback:
         played = max(0.0, float(played_ms))
         slack_ms = 5.0  # frame rounding
         if self.word_marks:
+            # Timing tolerance can reconcile two positive audio clocks. It
+            # cannot turn an explicit zero-played boundary into heard speech.
+            if played == 0.0:
+                return 0, "word_timings"
             heard = 0
             marks = self.word_marks
             marks_audio_ms = self.generated_audio_ms if self._gen_words else self.sent_audio_ms
@@ -367,6 +383,8 @@ def _round(value: float | None) -> int | None:
 
 
 def _ms_or_none(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         ms = float(value)
     except (TypeError, ValueError):
