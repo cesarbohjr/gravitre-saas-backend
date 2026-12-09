@@ -978,11 +978,10 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
           <GravitreSurface className="p-4" padded={false}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-foreground">Completed work</h2>
+                <h2 className="text-sm font-semibold text-foreground">Step results</h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  What landed in connected tools (Apollo, HubSpot, Outlook, Ads, Analytics, etc.) —
-                  not just whether the run finished. Open each item in the source system when a link
-                  is available.
+                  What each step wrote to connected tools, including steps that failed or were
+                  skipped. Open an item in its source system when a link is available.
                 </p>
               </div>
               {run.conversationId ? (
