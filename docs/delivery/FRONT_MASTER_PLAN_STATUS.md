@@ -16,7 +16,7 @@ Statuses: **Complete**, **In Progress**, **Blocked** or **Not Started**. An item
 | FRONT-002 Capability traceability | **In Progress** | Map in `FRONT_002_CAPABILITY_MAP.md`. Mobile rows are added below. | The "hosted" and "installed" columns need hosted and installed runs → **release owner** |
 | FRONT-003 Persona journeys | **Blocked** | SMB, MSP and enterprise journeys pass locally against fixtures (see FRONT-005). | Hosted sign-in for each role (`front-port/front-q-1432900/ROLE-MATRIX.md`) → **release owner** |
 | FRONT-004 Integrated acceptance | **In Progress** | Build, smoke and suite on the exact candidate `9ff219665` (below). | Joined captures on the integrated tree → **Algo**; hosted evidence → **release owner** |
-| FRONT-005 Web browser app | **In Progress** | Chromium: suite passes on the exact candidate. Firefox: every functional journey passes; see the engine table. | WebKit result (running); Firefox/WebKit screenshot baselines need a reviewer (not replaced by Front); screen readers and hosted Web Vitals → **QA** |
+| FRONT-005 Web browser app | **In Progress** | Chromium: suite passes on the exact candidate. Firefox and WebKit: every functional, accessibility (axe) and safeguard journey passes; see the engine table. | Firefox/WebKit screenshot baselines need a reviewer (not replaced by Front); screen readers and hosted Web Vitals → **QA** |
 | FRONT-006 Desktop | **Blocked** | QA profile, audio entitlement, hardened runtime; local unsigned build; tests in `FRONT_006_DESKTOP_RUNBOOK.md`. | Signing certificate, notarization, updater key, QA origins, devices → **release owner** (`front-port/front-q-1432900/DESKTOP-DISTRIBUTION-MATRIX.md`) |
 | FRONT-007 Mobile | **In Progress** | Slices 1–4 on `development` (below). | Core to accept `client: "mobile"` (**Core owner**, via Algo); Android Keystore; device, simulator, signing (**release owner**); Activity, Nexus and Voice slices (Front) |
 
@@ -39,8 +39,10 @@ Run on `e68ba3345` against `next build` + `next start`, with the pinned Playwrig
 | Engine | Functional journeys | Screenshot comparisons | Status |
 |---|---|---|---|
 | Chromium 1228 | Pass | Pass against the reviewed baselines | PASS (local, fixtures) |
-| Firefox 1532 | Pass | 8 of 8 fail: no Firefox baselines exist, so there was nothing to compare against | Functional PASS; visual **OPEN** — needs reviewed Firefox baselines |
-| WebKit 2311 | Running | Running | **Pending** |
+| Firefox 1532 | 62 passed, 0 failed | 8 of 8 fail with "A snapshot doesn't exist": no Firefox baselines exist, so nothing was compared | Functional PASS (local, fixtures); visual **OPEN** — needs reviewed Firefox baselines |
+| WebKit 2311 | 62 passed, 0 failed | 8 of 8 fail with "A snapshot doesn't exist": no WebKit baselines exist | Functional PASS (local, fixtures); visual **OPEN** — needs reviewed WebKit baselines |
+
+The whole run: 124 passed, 16 failed (all of them the missing baselines above), 90 skipped by the engine split, 7.6 minutes. Log: `cycle-logs/engines.log` in the engineering scratchpad.
 
 Front did not create or replace any baseline. The reviewed Chromium baselines are unchanged.
 
