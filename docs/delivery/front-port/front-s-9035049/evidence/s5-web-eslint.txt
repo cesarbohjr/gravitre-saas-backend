@@ -1,0 +1,5 @@
+
+✖ 204 problems (0 errors, 204 warnings)
+  0 errors and 8 warnings potentially fixable with the `--fix` option.
+
+eslint exit=0

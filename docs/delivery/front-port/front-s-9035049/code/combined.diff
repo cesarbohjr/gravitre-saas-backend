@@ -1,0 +1,782 @@
+diff --git a/apps/desktop/package.json b/apps/desktop/package.json
+index 06afbd431..af79ce499 100644
+--- a/apps/desktop/package.json
++++ b/apps/desktop/package.json
+@@ -6,6 +6,7 @@
+   "scripts": {
+     "dev": "vite",
+     "build": "tsc -b && vite build",
++    "build:qa": "tsc -b && vite build --mode qa",
+     "preview": "vite preview",
+     "tauri": "tauri",
+     "tauri:dev": "tauri dev",
+diff --git a/apps/desktop/src-tauri/tauri.qa.conf.json b/apps/desktop/src-tauri/tauri.qa.conf.json
+index c2836e724..b81ada741 100644
+--- a/apps/desktop/src-tauri/tauri.qa.conf.json
++++ b/apps/desktop/src-tauri/tauri.qa.conf.json
+@@ -3,6 +3,9 @@
+   "productName": "Gravitre QA",
+   "mainBinaryName": "gravitre-desktop-qa",
+   "identifier": "app.gravitre.desktop.qa",
++  "build": {
++    "beforeBuildCommand": "pnpm build:qa"
++  },
+   "app": {
+     "windows": [
+       {
+diff --git a/apps/desktop/src/StartupGate.tsx b/apps/desktop/src/StartupGate.tsx
+new file mode 100644
+index 000000000..4ed1d4991
+--- /dev/null
++++ b/apps/desktop/src/StartupGate.tsx
+@@ -0,0 +1,38 @@
++import { useEffect, useState, type ReactNode } from "react"
++
++import { startupBlock, type DesktopProfile } from "./lib/profile"
++
++type Props = {
++  profile: DesktopProfile | { error: string }
++  /** Reads the identifier the app was packaged with (Tauri's getIdentifier). */
++  readIdentifier: () => Promise<string>
++  children: ReactNode
++}
++
++/**
++ * Renders the app only when its build profile matches the app it was packaged as. Until then it
++ * renders nothing (no store, no network, no deep links); on a mismatch it says why and stops.
++ */
++export function StartupGate({ profile, readIdentifier, children }: Props) {
++  const [state, setState] = useState<{ checked: false } | { checked: true; block: string | null }>({ checked: false })
++  useEffect(() => {
++    let live = true
++    readIdentifier().then(
++      (id) => { if (live) setState({ checked: true, block: startupBlock(profile, id) }) },
++      () => { if (live) setState({ checked: true, block: startupBlock(profile, null) }) },
++    )
++    return () => { live = false }
++  }, [profile, readIdentifier])
++  if (!state.checked) return null
++  if (state.block) {
++    return (
++      <main style={{ padding: 32, fontFamily: "system-ui, sans-serif", maxWidth: 520 }}>
++        <div role="alert">
++          <h1 style={{ fontSize: 18, margin: "0 0 8px" }}>This build can't start</h1>
++          <p style={{ margin: 0 }}>{state.block}</p>
++        </div>
++      </main>
++    )
++  }
++  return <>{children}</>
++}
+diff --git a/apps/desktop/src/__tests__/startup-guard.test.tsx b/apps/desktop/src/__tests__/startup-guard.test.tsx
+new file mode 100644
+index 000000000..bda91f50b
+--- /dev/null
++++ b/apps/desktop/src/__tests__/startup-guard.test.tsx
+@@ -0,0 +1,65 @@
++// @vitest-environment jsdom
++import { act, type ReactNode } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, describe, expect, it } from "vitest"
++
++import { APP_IDENTIFIERS, PRODUCTION_PROFILE, desktopProfile, startupBlock } from "../lib/profile"
++import { StartupGate } from "../StartupGate"
++
++/**
++ * A packaged app refuses to start unless its build profile matches the app it was packaged as. A QA
++ * package (app.gravitre.desktop.qa) built without the QA profile would otherwise run with the
++ * production profile and talk to production.
++ */
++const QA_ENV = { VITE_GRAVITRE_PROFILE: "qa", VITE_GRAVITRE_QA_APP_BASE: "https://qa.gravitre.app", VITE_GRAVITRE_QA_API_BASE: "https://gravitre-saas-backend-qa.up.railway.app" }
++const qa = desktopProfile(QA_ENV)
++
++describe("startupBlock: the build profile must match the packaged app", () => {
++  it("each app with its own profile starts", () => {
++    expect(startupBlock(PRODUCTION_PROFILE, APP_IDENTIFIERS.production)).toBeNull()
++    expect(startupBlock(qa, APP_IDENTIFIERS.qa)).toBeNull()
++  })
++  it("the QA package with a missing profile (read as production) refuses to start", () => {
++    expect(startupBlock(desktopProfile({}), APP_IDENTIFIERS.qa)).toMatch(/Gravitre QA.*production/)
++  })
++  it("the production package built with the QA profile refuses to start", () => {
++    expect(startupBlock(qa, APP_IDENTIFIERS.production)).toMatch(/production.*QA/)
++  })
++  it("a profile error, an unknown app or an unreadable identity refuses to start", () => {
++    expect(startupBlock(desktopProfile({ VITE_GRAVITRE_PROFILE: "qa" }), APP_IDENTIFIERS.qa)).toMatch(/no QA Gravitre origin/)
++    expect(startupBlock(PRODUCTION_PROFILE, "com.example.other")).toMatch(/isn't a Gravitre app/)
++    expect(startupBlock(PRODUCTION_PROFILE, null)).toMatch(/couldn't confirm/)
++  })
++})
++
++describe("StartupGate", () => {
++  let root: Root | null = null
++  let host: HTMLDivElement
++  afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null })
++  const mount = async (node: ReactNode) => {
++    host = document.createElement("div")
++    document.body.appendChild(host)
++    root = createRoot(host)
++    await act(async () => { root!.render(node) })
++    await act(async () => { await Promise.resolve() })
++  }
++  const child = <p>Gravitre app</p>
++  it("renders the app only once the identity matches", async () => {
++    let release: (id: string) => void = () => {}
++    const pending = new Promise<string>((r) => { release = r })
++    await mount(<StartupGate profile={PRODUCTION_PROFILE} readIdentifier={() => pending}>{child}</StartupGate>)
++    expect(host.textContent).not.toContain("Gravitre app")
++    await act(async () => { release(APP_IDENTIFIERS.production); await pending })
++    expect(host.textContent).toContain("Gravitre app")
++  })
++  it("a QA package without its profile shows why and never renders the app", async () => {
++    await mount(<StartupGate profile={desktopProfile({})} readIdentifier={async () => APP_IDENTIFIERS.qa}>{child}</StartupGate>)
++    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/This build can't start/)
++    expect(host.textContent).not.toContain("Gravitre app")
++  })
++  it("an identity that can't be read blocks too", async () => {
++    await mount(<StartupGate profile={PRODUCTION_PROFILE} readIdentifier={async () => { throw new Error("no tauri") }}>{child}</StartupGate>)
++    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/couldn't confirm/)
++    expect(host.textContent).not.toContain("Gravitre app")
++  })
++})
+diff --git a/apps/desktop/src/lib/profile.ts b/apps/desktop/src/lib/profile.ts
+index 39c57d98c..5d66f5f97 100644
+--- a/apps/desktop/src/lib/profile.ts
++++ b/apps/desktop/src/lib/profile.ts
+@@ -5,8 +5,10 @@
+  * to production: without safe, non-production QA origins it refuses to start, and each build
+  * refuses the other's sign-in links.
+  *
+- * Build a QA app with VITE_GRAVITRE_PROFILE=qa, VITE_GRAVITRE_QA_APP_BASE and
+- * VITE_GRAVITRE_QA_API_BASE, and `tauri build --config src-tauri/tauri.qa.conf.json`.
++ * Build a QA app with VITE_GRAVITRE_QA_APP_BASE and VITE_GRAVITRE_QA_API_BASE set and
++ * `tauri build --config src-tauri/tauri.qa.conf.json`, which runs `pnpm build:qa` (vite's qa mode sets
++ * VITE_GRAVITRE_PROFILE=qa). At startup the app also checks that its profile matches the identifier it
++ * was packaged as, and refuses to start otherwise (StartupGate).
+  */
+ export type DesktopProfile = {
+   name: "production" | "qa"
+@@ -51,3 +53,21 @@ export function desktopProfile(env: Record<string, string | boolean | undefined>
+ /** This build's profile, read once from the build's environment. */
+ // `import.meta.env` exists only under Vite; plain Node (tests/*.test.mjs) reads it as production.
+ export const BUILD_PROFILE = desktopProfile(((import.meta as { env?: Record<string, string | undefined> }).env) ?? {})
++
++/** The app identifier each profile is packaged as (tauri.conf.json and tauri.qa.conf.json). */
++export const APP_IDENTIFIERS = Object.freeze({ production: "app.gravitre.desktop", qa: "app.gravitre.desktop.qa" })
++
++/**
++ * Why this app must not start, or null when it may. The build profile has to match the app it was
++ * packaged as: a QA package built without the QA profile would otherwise run as production.
++ */
++export function startupBlock(profile: DesktopProfile | { error: string }, identifier: string | null): string | null {
++  if ("error" in profile) return profile.error
++  if (!identifier) return "Gravitre couldn't confirm which app this is, so it won't start."
++  const packagedAs = identifier === APP_IDENTIFIERS.qa ? "qa" : identifier === APP_IDENTIFIERS.production ? "production" : null
++  if (!packagedAs) return `This build isn't a Gravitre app it recognizes (${identifier}), so it won't start.`
++  if (packagedAs === profile.name) return null
++  return packagedAs === "qa"
++    ? "This is the Gravitre QA app, but it was built with the production settings, so it won't start. Rebuild it with the QA profile."
++    : "This is the production Gravitre app, but it was built with the QA settings, so it won't start. Rebuild it without the QA profile."
++}
+diff --git a/apps/desktop/src/main.tsx b/apps/desktop/src/main.tsx
+index f7629cddd..47a8abb78 100644
+--- a/apps/desktop/src/main.tsx
++++ b/apps/desktop/src/main.tsx
+@@ -1,10 +1,15 @@
+ import React from "react"
+ import ReactDOM from "react-dom/client"
++import { getIdentifier } from "@tauri-apps/api/app"
+ import App from "./App"
++import { BUILD_PROFILE } from "./lib/profile"
++import { StartupGate } from "./StartupGate"
+ import "./styles.css"
+ 
+ ReactDOM.createRoot(document.getElementById("root")!).render(
+   <React.StrictMode>
+-    <App />
++    <StartupGate profile={BUILD_PROFILE} readIdentifier={getIdentifier}>
++      <App />
++    </StartupGate>
+   </React.StrictMode>,
+ )
+diff --git a/apps/desktop/tests/qa-package-config.test.mjs b/apps/desktop/tests/qa-package-config.test.mjs
+new file mode 100644
+index 000000000..230877ab9
+--- /dev/null
++++ b/apps/desktop/tests/qa-package-config.test.mjs
+@@ -0,0 +1,21 @@
++import assert from "node:assert/strict"
++import { readFileSync } from "node:fs"
++import { test } from "node:test"
++
++// The QA package config must build the QA profile, so a QA package can't be built as production by
++// leaving out an environment variable. (StartupGate refuses a mismatch at startup as well.)
++const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8")
++
++test("tauri.qa.conf.json runs the QA build, which sets VITE_GRAVITRE_PROFILE=qa", () => {
++  const conf = JSON.parse(read("src-tauri/tauri.qa.conf.json"))
++  assert.equal(conf.identifier, "app.gravitre.desktop.qa")
++  assert.equal(conf.build?.beforeBuildCommand, "pnpm build:qa")
++  assert.match(JSON.parse(read("package.json")).scripts["build:qa"], /vite build --mode qa/)
++  assert.match(read("vite.config.ts"), /if \(mode === "qa"\) process\.env\.VITE_GRAVITRE_PROFILE = "qa"/)
++})
++
++test("the production config keeps the production identifier and build", () => {
++  const conf = JSON.parse(read("src-tauri/tauri.conf.json"))
++  assert.equal(conf.identifier, "app.gravitre.desktop")
++  assert.equal(conf.build.beforeBuildCommand, "pnpm build")
++})
+diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
+index d74088021..014c368bb 100644
+--- a/apps/desktop/vite.config.ts
++++ b/apps/desktop/vite.config.ts
+@@ -5,7 +5,11 @@ import { fileURLToPath } from "node:url"
+ 
+ const host = process.env.TAURI_DEV_HOST
+ 
+-export default defineConfig({
++export default defineConfig(({ mode }) => {
++  // `vite build --mode qa` (pnpm build:qa, run by tauri.qa.conf.json) always builds the QA profile.
++  // Vite reads VITE_* from process.env after this config runs.
++  if (mode === "qa") process.env.VITE_GRAVITRE_PROFILE = "qa"
++  return {
+   plugins: [react()],
+   // Pure view-model modules shared with the web app (no web-only imports).
+   resolve: {
+@@ -36,4 +40,5 @@ export default defineConfig({
+     minify: !process.env.TAURI_DEBUG ? "esbuild" : false,
+     sourcemap: !!process.env.TAURI_DEBUG,
+   },
++}
+ })
+diff --git a/apps/web/__tests__/gravitre/m1-same-run.test.ts b/apps/web/__tests__/gravitre/m1-same-run.test.ts
+index 4a8d2b61f..88f303f0e 100644
+--- a/apps/web/__tests__/gravitre/m1-same-run.test.ts
++++ b/apps/web/__tests__/gravitre/m1-same-run.test.ts
+@@ -37,7 +37,14 @@ const ctx = (captureId: string, over: Partial<CaptureContext> = {}): CaptureCont
+   path: `/api/goals/objectives/${GOAL}/progress`, capturedAt: `2026-12-08T22:${captureId.length}0:00Z`, ...over,
+ })
+ const cap = <T,>(captureId: string, body: T, over: Partial<CaptureContext> = {}, status = 200): ScopedCapture<T> => ({ context: ctx(captureId, over), status, body })
+-const taskState = (stageName: string) => ({ lifecycle_envelope: { run_id: RUN, customer_stage: stageName } })
++const RECEIPT = buildLedger(goalHttp.http.after.body.linkedRecords)[0].effects[0].receiptId as string
++/** Front-made Voice task state: names its run and Goal, and from attestation on the receipt it reports. */
++const taskState = (stageName: string) => ({
++  lifecycle_envelope: {
++    run_id: RUN, customer_stage: stageName, objective_id: GOAL,
++    ...(stageName === "before_measurement" ? {} : { receipt_id: RECEIPT }),
++  },
++})
+ 
+ const goalKey: Record<M1Phase, "before" | "after" | "replay"> = { before_measurement: "before", after_attestation: "after", after_replay: "replay" }
+ 
+@@ -139,6 +146,46 @@ describe("conflicting identifiers and wrong-scope refusals", () => {
+   })
+ })
+ 
++describe("false pass 3: a Voice result is bound to the Goal and the receipt, not just the run", () => {
++  const readout = (over: Record<string, unknown>) => ({ runId: RUN, objectiveId: GOAL, receiptId: RECEIPT, ...over })
++  const at = (phase: M1Phase, body: Record<string, unknown>, kind: VoiceAnswerKind = "outcome_readout") =>
++    M1_ORDER.map((p) => (p === phase ? stage(p, { id: `v-${phase}-bound`, kind, body }) : stage(p)))
++  const M1_ORDER: M1Phase[] = ["before_measurement", "after_attestation", "after_replay"]
++  it("positive control: a readout naming this run, Goal and receipt verifies", () => {
++    const f = joined(at("after_attestation", readout({})))
++    expect(m1EvidenceReport(f).stages.every((x) => x.verified)).toBe(true)
++    expect(m1FixtureViolations(f)).toEqual([])
++  })
++  it("the right run reported against another Goal is refused", () => {
++    expect(m1FixtureViolations(joined(at("after_attestation", readout({ objectiveId: "goal-other" })))).join("\n"))
++      .toMatch(new RegExp(`after_attestation: Voice/assistant response is for Goal goal-other, not ${GOAL}`))
++  })
++  it("the right run and Goal with a receipt the Goal response doesn't record for this run is refused", () => {
++    expect(m1FixtureViolations(joined(at("after_replay", readout({ receiptId: "receipt-other" })))).join("\n"))
++      .toMatch(new RegExp(`after_replay: Voice/assistant response names receipt receipt-other, which the Goal response doesn't record for run ${RUN}`))
++  })
++  it("a result that names no Goal or no receipt after attestation is unverified, with the missing field named", () => {
++    const { objectiveId: _g, ...noGoal } = readout({})
++    expect(m1FixtureViolations(joined(at("after_attestation", noGoal))).join("\n")).toMatch(/after_attestation: Voice\/assistant response names no Goal \(objectiveId\)/)
++    const { receiptId: _r, ...noReceipt } = readout({})
++    expect(m1FixtureViolations(joined(at("after_replay", noReceipt))).join("\n")).toMatch(/after_replay: Voice\/assistant response names no receipt \(receiptId\)/)
++  })
++  it("a receipt claimed before measurement is refused", () => {
++    expect(m1FixtureViolations(joined(at("before_measurement", readout({})))).join("\n"))
++      .toMatch(/before_measurement: Voice\/assistant response names receipt .*, which the Goal response doesn't record/)
++  })
++  it("every accepted path is bound: task state and execute response with another Goal are refused", () => {
++    const ts = { lifecycle_envelope: { run_id: RUN, objective_id: "goal-other", receipt_id: RECEIPT } }
++    expect(m1FixtureViolations(joined(at("after_attestation", ts, "task_state"))).join("\n")).toMatch(/is for Goal goal-other/)
++    const ex = { execution_result: { structured: { runId: RUN, objectiveId: GOAL, receiptId: "receipt-other" } } }
++    expect(m1FixtureViolations(joined(at("after_attestation", ex, "execute_response"))).join("\n")).toMatch(/names receipt receipt-other/)
++  })
++  it("conflicting Goals inside one answer are refused", () => {
++    const ex = { execution_result: { structured: { runId: RUN, objectiveId: GOAL, receiptId: RECEIPT } }, task_state: { lifecycle_envelope: { run_id: RUN, objective_id: "goal-other" } } }
++    expect(m1FixtureViolations(joined(at("after_attestation", ex, "execute_response"))).join("\n")).toMatch(/is for Goal goal-other/)
++  })
++})
++
+ describe("Front reads Algo's Goal capture (Goal path only)", () => {
+   it("unknown before measurement (not zero), one credit after, none on replay", () => {
+     expect(attributedValue(goalHttp.http.before.body, METRIC)).toEqual({ state: "unknown" })
+diff --git a/apps/web/app/(app)/runs/[id]/page.tsx b/apps/web/app/(app)/runs/[id]/page.tsx
+index 0f2bdbcec..62cadefdf 100644
+--- a/apps/web/app/(app)/runs/[id]/page.tsx
++++ b/apps/web/app/(app)/runs/[id]/page.tsx
+@@ -836,7 +836,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+                   <dd
+                     className={cn(
+                       "min-w-0 text-pretty first-letter:uppercase",
+-                      value ? "text-foreground" : "text-muted-foreground/70",
++                      value ? "text-foreground" : "text-muted-foreground",
+                     )}
+                   >
+                     {value ?? "None recorded"}
+diff --git a/apps/web/components/activity/activity-stat-strip.tsx b/apps/web/components/activity/activity-stat-strip.tsx
+index f6c6c8fb4..0633a10cd 100644
+--- a/apps/web/components/activity/activity-stat-strip.tsx
++++ b/apps/web/components/activity/activity-stat-strip.tsx
+@@ -15,7 +15,7 @@ const DOT: Record<ActivityStat["tone"], string> = {
+ 
+ const ACTIVE: Record<ActivityStat["tone"], string> = {
+   info: "bg-info/10 text-info",
+-  attention: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]",
++  attention: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]",
+   neutral: "bg-[color:var(--g-surface-2)] text-foreground",
+   brand: "bg-[color:var(--g-emerald-pale)] text-[color:var(--g-brand-active)] dark:bg-[color:var(--g-emerald-soft)] dark:text-[color:var(--g-brand)]",
+ }
+diff --git a/apps/web/components/gravitre/workflow-card.tsx b/apps/web/components/gravitre/workflow-card.tsx
+index f94afb2e7..199c4e79a 100644
+--- a/apps/web/components/gravitre/workflow-card.tsx
++++ b/apps/web/components/gravitre/workflow-card.tsx
+@@ -75,9 +75,9 @@ const nodeIconMap: Record<string, IconName> = {
+ const nodeColors: Record<string, string> = {
+   source: "border-[color:var(--g-emerald)]/25 bg-[color:var(--g-emerald)]/10 text-[color:var(--g-emerald)]",
+   agent: "border-[color:var(--g-intelligence)]/25 bg-[color:var(--g-intelligence)]/10 text-[color:var(--g-intelligence)]",
+-  task: "border-[color:var(--g-approval)]/25 bg-[color:var(--g-approval)]/10 text-[color:var(--g-approval)]",
++  task: "border-[color:var(--g-approval)]/25 bg-[color:var(--g-approval)]/10 text-[color:var(--g-approval-bright)]",
+   connector: "border-[color:var(--g-signal)]/25 bg-[color:var(--g-signal)]/10 text-[color:var(--g-signal)]",
+-  approval: "border-[color:var(--g-approval)]/30 bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]",
++  approval: "border-[color:var(--g-approval)]/30 bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]",
+ }
+ 
+ const statusConfig = {
+diff --git a/apps/web/components/plays/play-results.tsx b/apps/web/components/plays/play-results.tsx
+index 8422624e0..7832062d9 100644
+--- a/apps/web/components/plays/play-results.tsx
++++ b/apps/web/components/plays/play-results.tsx
+@@ -31,7 +31,7 @@ const STATE_STYLE: Record<string, { rail: string; pill: string }> = {
+   },
+   "VERIFIED FAILURE": { rail: "bg-destructive", pill: "bg-destructive/10 text-destructive" },
+ }
+-const PENDING_STYLE = { rail: "bg-[color:var(--g-approval)]", pill: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]" }
++const PENDING_STYLE = { rail: "bg-[color:var(--g-approval)]", pill: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]" }
+ 
+ function statusIcon(state: string) {
+   if (state === "VERIFIED SUCCESS") return <CheckCircle2 className="size-4 text-[color:var(--g-emerald)]" />
+diff --git a/apps/web/components/settings/enterprise-sections.css b/apps/web/components/settings/enterprise-sections.css
+index 0644599bd..ff1433880 100644
+--- a/apps/web/components/settings/enterprise-sections.css
++++ b/apps/web/components/settings/enterprise-sections.css
+@@ -25,7 +25,7 @@
+ .gv-set .ent-card-sub { margin: 4px 0 12px; font-size: 13px; color: var(--gs-muted); }
+ .gv-set .ent-title { display: flex; gap: 8px; align-items: center; color: var(--gs-green); }
+ .gv-set .ent-title h3 { color: var(--gs-ink); }
+-.gv-set .ent-foot-note { font-size: 12px; color: var(--gs-faint); margin-top: 10px; line-height: 1.5; }
++.gv-set .ent-foot-note { font-size: 12px; color: var(--gs-muted); margin-top: 10px; line-height: 1.5; }
+ 
+ /* Health ring */
+ .gv-set .ent-hero { padding: 22px; display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
+@@ -41,11 +41,11 @@
+ .gv-set .ent-hero-text { flex: 1 1 260px; min-width: 0; }
+ .gv-set .ent-hero-text h3 { margin: 0; font-size: 18px; font-weight: 600; }
+ .gv-set .ent-hero-text p { margin: 8px 0 0; font-size: 14px; color: var(--gs-ink-3); line-height: 1.55; }
+-.gv-set .ent-updated { font-size: 12px; color: var(--gs-faint); margin-top: 8px; }
++.gv-set .ent-updated { font-size: 12px; color: var(--gs-muted); margin-top: 8px; }
+ 
+ .gv-set .ent-dim { padding: 8px 0; }
+ .gv-set .ent-dim-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+-.gv-set .ent-dim-head .w { color: var(--gs-faint); }
++.gv-set .ent-dim-head .w { color: var(--gs-muted); }
+ .gv-set .ent-dim .gs-track { margin-top: 6px; }
+ .gv-set .ent-dim-sum { font-size: 12px; color: var(--gs-muted); margin-top: 4px; }
+ 
+@@ -66,7 +66,7 @@
+ .gv-set .ent-bars { display: flex; align-items: flex-end; gap: 6px; height: 90px; margin-top: 14px; }
+ .gv-set .ent-bars span { flex: 1; min-width: 0; border-radius: 3px 3px 0 0; background: var(--gs-green-bright); transform-origin: bottom; animation: gsGrowY 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
+ .gv-set .ent-bars span.zero { background: var(--gs-red); }
+-.gv-set .ent-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--gs-faint); margin-top: 6px; }
++.gv-set .ent-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--gs-muted); margin-top: 6px; }
+ 
+ /* Regions and white label */
+ .gv-set .ent-regions { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+diff --git a/apps/web/lib/m1-consumer-view.ts b/apps/web/lib/m1-consumer-view.ts
+index 2128787e2..7b1f655be 100644
+--- a/apps/web/lib/m1-consumer-view.ts
++++ b/apps/web/lib/m1-consumer-view.ts
+@@ -178,6 +178,32 @@ export function voiceAnswerRunIds(kind: VoiceAnswerKind, body: Record<string, un
+   return [...ids]
+ }
+ 
++/**
++ * The Goal and receipt ids a Voice/assistant answer states, read from the same places as its run id.
++ * Names follow Core's Goal response (`objectiveId`/`goalId`, `receiptId`), in camel or snake case.
++ * Front adds no field: an answer that states neither is reported as missing them.
++ */
++export function voiceAnswerBindings(kind: VoiceAnswerKind, body: Record<string, unknown>): { goalIds: string[]; receiptIds: string[] } {
++  const goals = new Set<string>()
++  const receipts = new Set<string>()
++  const read = (o: Record<string, unknown> | null | undefined) => {
++    if (!o) return
++    for (const k of ["objectiveId", "objective_id", "goalId", "goal_id"]) { const t = text(o[k]); if (t) goals.add(t) }
++    for (const k of ["receiptId", "receipt_id"]) { const t = text(o[k]); if (t) receipts.add(t) }
++  }
++  if (kind === "execute_response") {
++    const result = rec(body.execution_result)
++    read(rec(result?.structured))
++    for (const a of Array.isArray(result?.artifacts) ? result.artifacts : []) read(rec(rec(a)?.metadata))
++    read(rec(rec(body.task_state)?.lifecycle_envelope))
++  } else if (kind === "task_state") {
++    read(rec(body.lifecycle_envelope))
++  } else {
++    read(body)
++  }
++  return { goalIds: [...goals], receiptIds: [...receipts] }
++}
++
+ /** Workspace ids a response body states about itself; they must agree with the capture context. */
+ function bodyOrgIds(body: Record<string, unknown>): string[] {
+   return [text(body.orgId), text(body.org_id)].filter((v): v is string => Boolean(v))
+@@ -215,6 +241,16 @@ export function stageEvidenceProblems(stage: M1Stage): string[] {
+   for (const org of bodyOrgIds(voiceBody)) {
+     if (ev.voice?.context && org !== ev.voice.context.orgId) out.push(`Voice/assistant response says workspace ${org}, but was captured in ${ev.voice.context.orgId}`)
+   }
++  const bound = voiceAnswerBindings(ev.voice?.answerKind, voiceBody)
++  if (bound.goalIds.length === 0) out.push("Voice/assistant response names no Goal (objectiveId)")
++  for (const g of bound.goalIds) if (g !== stage.originatingGoalId) out.push(`Voice/assistant response is for Goal ${g}, not ${stage.originatingGoalId}`)
++  const runReceipts = new Set(
++    buildLedger(goalBody.linkedRecords as never).filter((r) => r.runId === stage.runId).flatMap((r) => r.effects.map((e) => e.receiptId)),
++  )
++  for (const r of bound.receiptIds) {
++    if (!runReceipts.has(r)) out.push(`Voice/assistant response names receipt ${r}, which the Goal response doesn't record for run ${stage.runId}`)
++  }
++  if (ev.phase !== "before_measurement" && bound.receiptIds.length === 0) out.push("Voice/assistant response names no receipt (receiptId)")
+   const rendered =
+     ev.voice?.answerKind === "task_state" ? stage.taskState
+       : ev.voice?.answerKind === "execute_response" ? stage.executeResponse
+diff --git a/docs/delivery/FRONT_002_CAPABILITY_MAP.md b/docs/delivery/FRONT_002_CAPABILITY_MAP.md
+new file mode 100644
+index 000000000..358d705fe
+--- /dev/null
++++ b/docs/delivery/FRONT_002_CAPABILITY_MAP.md
+@@ -0,0 +1,237 @@
++# FRONT-002: capability-to-experience map (web and desktop)
++
++**Source:** Front head at `28d470bed` (port of common source 4ae2a4bb).
++**Master Plan:** 7e9dd32, FRONT-002.
++**Status: NOT CERTIFIED.** No capability below is certified.
++
++This map links each capability to:
++- its routes on web and desktop;
++- who may see or act;
++- the UI states Front shows;
++- what the screen claims;
++- the evidence that exists today.
++
++It is drawn from source and from the Front delivery packages under `docs/delivery/front-port/`.
++
++## Evidence kinds
++
++These are never added together.
++
++| Code | Kind | What it covers |
++|---|---|---|
++| **U** | Unit/mocked | vitest with mocked Core answers |
++| **LR** | Local rendered | Pinned Chromium on a local production build with fixtures. Desktop 1280×800 and Pixel 7. |
++| **J** | Joined | Captures from one real run (Algo) |
++| **AH** | Hosted | Authenticated hosted run, by role |
++| **ID/IS** | Installed | Desktop installed on devices, unsigned/signed |
++
++No capability has J, AH or ID/IS evidence, apart from what the J column states.
++
++## Status meanings
++
++| Status | Meaning |
++|---|---|
++| **Implemented** | Present in source with Front tests. Not certified. |
++| **Partial** | Present, but a part named in the row is missing or unverified. |
++| **Gated** | Intentionally shown only to some roles, plans or environments. |
++| **Unsupported** | Not offered. Front must not imply it is. |
++
++## Roles
++
++| Code | Role |
++|---|---|
++| S-O | SMB owner |
++| S-M | SMB member |
++| M-OP | MSP operator: owner in the MSP org, member in a client org |
++| E-A | Enterprise admin |
++| E-M | Enterprise member |
++| P-A | Platform admin |
++
++**Authority stays with Core.** Core enforces auth, tenancy, governance, billing, entitlements and execution, through `x-org-id`, `x-environment` and 403/402 answers. Front only hides or holds controls. A role gate in Front is never the authority.
++
++## Map
++
++### Chat (assistant)
++
++| | |
++|---|---|
++| **Web routes** | `/ai`, `/chat`, `/ai/help/*`. API proxies: `/api/assistant`, `/api/chat`, `/api/conversations` |
++| **Desktop** | Ask |
++| **Roles and gates** | All signed-in roles, scoped to the selected workspace. A 402 shows the billing state. Writes go through approvals. |
++| **UI states and claims** | Streaming, then pending task, then approval, then verified or uncertain. An answer for another workspace or a late answer is dropped. An unconfirmed Approve is held and never retried. Execution language says "sent" only on Core's receipt. |
++| **Evidence** | U: 18 web unit files; desktop `ask-stops-with-its-workspace`. LR: none dedicated (only within the governed-outcome journey). J: NOT RUN. AH: NOT RUN. |
++| **Status** | **Partial**: no dedicated rendered Chat journey and no hosted run |
++
++### Voice
++
++| | |
++|---|---|
++| **Web routes** | Voice in `/ai`. API proxies: `/api/voice/session/turn` and `/cancel` |
++| **Desktop** | Voice view (microphone choice and recovery) |
++| **Roles and gates** | Same scope as Chat. Shares authority and the lifecycle envelope with Chat. |
++| **UI states and claims** | Unavailable when the stream closes before its first byte (DEC-016), with no retry. Interruption and cancel. Outcome readout only from Core's readout. Microphone failures are named on desktop. |
++| **Evidence** | U: 38 web unit files; DEC-016 loopback 8/8; desktop microphone 4. LR: smoke only (unreachable → 502 "Voice service unavailable"). J: **BLOCKED**. Algo's Voice readout is for a different run and lacks Goal and receipt fields. AH, ID: NOT RUN. |
++| **Status** | **Partial**: live transport (DEC-015 contract) and joined capture are missing |
++
++### Agents
++
++| | |
++|---|---|
++| **Web routes** | `/agents`, `/agents/[id]/*`, `/agents/new`, `/agents/swarm`, `/intelligence/agents`, `/multi-agent-run` |
++| **Desktop** | Agent choice per workspace (inside Ask) |
++| **Roles and gates** | Create and edit require admin (`isOrgAdmin` checks); members read |
++| **UI states and claims** | List, detail, capabilities, knowledge, memory, chat. Training freezes creation during persistence. |
++| **Evidence** | U: 22 web unit files; desktop `agent-choice-per-workspace`. LR: responsive shots only. AH: NOT RUN. |
++| **Status** | **Partial**: no rendered role journey |
++
++### Plays and workflows
++
++| | |
++|---|---|
++| **Web routes** | `/plays`, `/plays/[key]`, `/plays/[key]/results/[outcomeId]`, `/workflows/*`, `/schedules`, `/runs`, `/runs/[id]` |
++| **Desktop** | Deep links to web |
++| **Roles and gates** | Start needs write permission, and writes pause for approval. Admin-only retry. Top Recommendations sit within Plays. |
++| **UI states and claims** | An unconfirmed Play start is held across reloads per user, workspace and installation, with no duplicate runs. The pipeline and calendar show honest truncation. |
++| **Evidence** | U: 12 web unit files. LR: `play-start-safeguard`, responsive. AH: NOT RUN (the Plays production acceptance workflow needs a human). |
++| **Status** | **Implemented** (U, LR); not certified |
++
++### Nexus (intelligence and recommendations)
++
++| | |
++|---|---|
++| **Web routes** | `/intelligence/*` (data, learning, memory, models, performance, predictive, reports), `/home` recommendations, `/admin/intelligence` |
++| **Desktop** | Home summary |
++| **Roles and gates** | Enterprise Command center scan, dismiss and snapshot are admin only (c462ca4). Home recommendation gating isn't verified in this map. P-A has its own admin pages. |
++| **UI states and claims** | Recommendations are advisory only. Learning-admission rejection is shown as rejected, not learned. |
++| **Evidence** | U: 55 web unit files. LR: responsive shots only. J: Nexus rejected the joined run as unmeasured (Master Plan bounded evidence). AH: NOT RUN. |
++| **Status** | **Partial**: Decision Genome and positive learning aren't certified (Core/Nexus) |
++
++### Connectors and marketplace
++
++| | |
++|---|---|
++| **Web routes** | `/connectors`, `/connectors/[id]`, `/sources/*`, `/marketplace/*` (connectors, installed, org, publisher, platform-admin) |
++| **Desktop** | — |
++| **Roles and gates** | Org-admin and platform-admin marketplace pages exist for those roles. The publisher profile and billing load only for admins (`isAdmin`), and billing only once publishing is enabled. Install gating isn't verified in this map. |
++| **UI states and claims** | No third-party favicon requests on cards. Install states. |
++| **Evidence** | U: 14 web unit files. LR: none dedicated. AH: NOT RUN. |
++| **Status** | **Partial** |
++
++### API keys / OAuth for external access
++
++| | |
++|---|---|
++| **Web routes** | Settings scaffolds only |
++| **Desktop** | — |
++| **Roles and gates** | — |
++| **UI states and claims** | Front must not offer these as working. |
++| **Evidence** | Master Plan: "NOT STARTED for backend authorization; frontend scaffolds only". |
++| **Status** | **Unsupported** (Core) |
++
++### Approvals
++
++| | |
++|---|---|
++| **Web routes** | `/approvals`, `/trust-safety`, run page (execute, in-graph, batch), `/assignments/[id]` review, Home quick Approve |
++| **Desktop** | Approvals view (undo window and recovery) |
++| **Roles and gates** | Decide needs `approve_writes`; members without it see no decide controls; a 403 removes them |
++| **UI states and claims** | An unconfirmed decision is held on every surface with no second Approve. A refusal keeps Core's reason. Focus is kept and the change announced. |
++| **Evidence** | U: 11 web unit files; desktop `store-approval-recovery`. LR: `approval-unconfirmed`, `run-approval-unconfirmed`, `assignment-approval-unconfirmed`. AH: NOT RUN. |
++| **Status** | **Implemented** (U, LR); not certified |
++
++### Assignments and Push
++
++| | |
++|---|---|
++| **Web routes** | `/assignments`, `/assignments/[id]`, `/assignments/new`, `/lite/*` |
++| **Desktop** | Assignments view |
++| **Roles and gates** | Read pinned to the workspace; edit and push per role |
++| **UI states and claims** | An unconfirmed push is held across reloads and tabs. A later delivery time from Core is shown but doesn't release the hold. A refusal says nothing was pushed. |
++| **Evidence** | U: lib 7 plus page tests. LR: `assignment-push-hold`, `-safeguard`, `-read-push` (24 checks). AH: NOT RUN. |
++| **Status** | **Implemented**; durable reconciliation is Core's |
++
++### Outcomes and Goals
++
++| | |
++|---|---|
++| **Web routes** | `/goals`, `/goals/[id]`, `/objectives/[objectiveId]` (internal), `/plays/.../results/[outcomeId]`, `/outcomes` |
++| **Desktop** | — |
++| **Roles and gates** | Read per workspace; Goal-scoped |
++| **UI states and claims** | Unmeasured, measured zero, incomplete. One receipt counts once, and a replay counts once. Credit goes only to the originating Goal, after verification. Each run gets a trace and a last-verified line. |
++| **Evidence** | U: 25 web unit files; M1 harness 22 + 11. LR: `governed-outcome-journey`, `outcome-trace`. J: **BLOCKED**. Goal capture exists; Voice capture lacks fields. AH: NOT RUN. |
++| **Status** | **Partial**: joined acceptance is open |
++
++### Reporting and audit
++
++| | |
++|---|---|
++| **Web routes** | `/metrics`, `/metrics/business/[metricKey]`, `/intelligence/reports`, `/audit`, `/settings/audit`, `/activity` |
++| **Desktop** | Activity view |
++| **Roles and gates** | Role gating of audit export isn't verified in this map |
++| **UI states and claims** | Export failure is stated, not silent. |
++| **Evidence** | U: 7 web unit files. LR: none dedicated. AH: NOT RUN. |
++| **Status** | **Partial** |
++
++### Billing, subscriptions and entitlements
++
++| | |
++|---|---|
++| **Web routes** | `/settings/billing`, `/settings/billing-usage`, `/settings/billing/checkout`, `/marketplace/billing`. API proxies: `/api/billing`, `/api/entitlements` |
++| **Desktop** | Settings shows the plan |
++| **Roles and gates** | Owner/admin manage billing. A 402 is scoped to the workspace that sent it, including late answers across tabs and environments. |
++| **UI states and claims** | Trial, past due, and a late 402 shown in the right workspace only. Checkout goes to Core through `proxyToFastApi`. |
++| **Evidence** | U: 8 web unit files. LR: billing-states shot and late-402 journeys (earlier package). AH: NOT RUN. The billing Playwright spec is skipped in hosted CI (Master Plan). |
++| **Status** | **Partial**: no hosted billing run |
++
++### MSP administration and client isolation
++
++| | |
++|---|---|
++| **Web routes** | `/settings/clients`, `/settings/organizations`, workspace switcher, `/platform/cs-workspace` |
++| **Desktop** | Workspace switch (store) |
++| **Roles and gates** | M-OP is owner in the MSP org and member in a client org. Client data is shown only inside the client. Partner health grants follow Core's status. |
++| **UI states and claims** | A switch drops late answers and stale admin answers. A grant timeout is "couldn't be confirmed", not a failure that invites a second grant. |
++| **Evidence** | U: 6 web unit files; desktop `store-workspace-switch`. LR: `workspace-switch-authority` (same-tab, cross-tab and environment-switch cases). AH: NOT RUN. |
++| **Status** | **Implemented** (U, LR); partner grant panel is U only |
++
++### Enterprise identity, federation and governance
++
++| | |
++|---|---|
++| **Web routes** | `/settings/enterprise` (Command center), `/settings/federation`, `/settings/roles`, `/settings/security`, `/settings/environments`, `/admin/commercial` (P-A) |
++| **Desktop** | — |
++| **Roles and gates** | E-A only for writes. Scan, dismiss and snapshot are admin only, matching Core. Federation lists are keyed by user and workspace. |
++| **UI states and claims** | A 403 makes the page read-only and moves focus to the heading. An action from a stale page sends nothing. |
++| **Evidence** | U: 8 web unit files. LR: responsive shot only (federation and roles unit only). AH: NOT RUN. SSO with a real identity provider: NOT RUN. |
++| **Status** | **Partial** |
++
++### Desktop shell
++
++| | |
++|---|---|
++| **Web routes** | `/desktop/connect`, `/download` |
++| **Desktop** | Sign-in, deep links, tray, shortcut, notifications, offline, update notice, StartupGate |
++| **Roles and gates** | Per profile: production `gravitre://`, QA `gravitre-qa://`. Keychain entries are per app identifier. |
++| **UI states and claims** | A profile and package mismatch won't start. Each app refuses the other's links. Update notice only; no in-app updater. |
++| **Evidence** | U: vitest 88, node 7, cargo 3. Local unsigned `.deb`. ID/IS: NOT RUN. |
++| **Status** | **Partial**: Windows/macOS packaging, signing and devices are missing |
++
++### Responsive web
++
++| | |
++|---|---|
++| **Web routes** | All app routes at 5 widths |
++| **Desktop** | — |
++| **Roles and gates** | — |
++| **UI states and claims** | No sideways scroll. The mobile toast clears the bottom nav. |
++| **Evidence** | LR: `responsive-cases` and the 96-case audit, Chromium only. LR axe-core WCAG 2.2 A/AA (`accessibility-axe`): 16 pages × desktop and phone, 0 serious or critical violations after the contrast fixes in 28d470bed. WebKit, Firefox, screen readers and human review NOT RUN. |
++| **Status** | **Partial** |
++| | Native mobile (FRONT-007) is postlaunch and outside this map. |
++
++## What this map shows is missing
++
++1. **Rendered journeys.** There are none for Chat, Agents, connectors, reporting, or enterprise federation and roles. These can be added locally with fixtures.
++2. **Joined evidence.** Only the Goal capture exists. The Voice capture lacks the Goal and receipt fields (owner: Algo/Core).
++3. **Hosted evidence.** None, by role (owner: release owner).
++4. **Installed desktop.** None (owner: release owner).
++5. **Browser engines and assistive technology.** No WebKit, Firefox or screen-reader runs (QA).
+diff --git a/e2e/front-journey/accessibility-axe.spec.ts b/e2e/front-journey/accessibility-axe.spec.ts
+new file mode 100644
+index 000000000..f673b2afb
+--- /dev/null
++++ b/e2e/front-journey/accessibility-axe.spec.ts
+@@ -0,0 +1,70 @@
++import { existsSync, realpathSync } from "node:fs"
++import { join } from "node:path"
++
++import { expect, test, type Page } from "@playwright/test"
++
++import { enterpriseReads, installOverrides, persona, type Overrides } from "./fixtures"
++
++/**
++ * Automated WCAG 2.2 A/AA checks (axe-core) on the fixture pages, per persona, desktop and phone.
++ * LOCAL FIXTURES only. axe-core is the version eslint-plugin-jsx-a11y already pins in the lockfile
++ * (through eslint-config-next), so no dependency is added. axe finds a subset of WCAG failures;
++ * this is not a screen-reader or human accessibility review.
++ */
++/** apps/web → eslint-config-next → eslint-plugin-jsx-a11y → axe-core, through pnpm's real directories. Read lazily so a
++ * missing package fails these tests only, not the whole suite's load. */
++function axePath(): string {
++  const sibling = (pkgDir: string, name: string) => realpathSync(join(realpathSync(pkgDir), "..", name))
++  const next = join(__dirname, "..", "..", "apps", "web", "node_modules", "eslint-config-next")
++  const file = join(sibling(sibling(next, "eslint-plugin-jsx-a11y"), "axe-core"), "axe.min.js")
++  if (!existsSync(file)) throw new Error(`axe-core not found at ${file}`)
++  return file
++}
++
++const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
++
++/** `ready` names the page's main heading; the assistant opens as a window over the current page, so its heading is an h2. */
++type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string }
++const CASES: Case[] = [
++  { page: "home", who: "smbOwner" },
++  { page: "goals", who: "smbOwner" },
++  { page: "goal-detail", who: "smbMember" },
++  { page: "plays", who: "smbOwner" },
++  { page: "play-detail/pipeline_recovery", who: "smbOwner" },
++  { page: "run-detail", who: "smbMember" },
++  { page: "approvals", who: "enterpriseAdmin" },
++  { page: "assignments", who: "mspOperatorInClient" },
++  { page: "assignment-detail", who: "mspOperatorInClient" },
++  { page: "ai", who: "smbMember", ready: "What do you want to get done?" },
++  { page: "billing-states", who: "smbOwner" },
++  { page: "connectors", who: "enterpriseAdmin" },
++  { page: "settings-enterprise?section=command-center", who: "enterpriseAdmin", extra: enterpriseReads },
++  { page: "settings-roles", who: "enterpriseAdmin" },
++  { page: "settings-security", who: "enterpriseAdmin" },
++  { page: "audit", who: "enterpriseAdmin" },
++]
++
++async function axe(page: Page) {
++  await page.addScriptTag({ path: axePath() })
++  return page.evaluate(async (tags) => {
++    const w = window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: Array<{ id: string; impact: string | null; help: string; nodes: Array<{ target: unknown[] }> }> }> } }
++    const r = await w.axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] })
++    return r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, targets: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }))
++  }, TAGS)
++}
++
++test.describe("Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages", () => {
++  for (const c of CASES) {
++    test(`${c.page} as ${c.who}`, async ({ page }) => {
++      await installOverrides(page, { ...persona[c.who], ...c.extra })
++      await page.goto(`/e2e/shots/${c.page}`)
++      await page.waitForLoadState("networkidle")
++      const heading = c.ready ? page.getByRole("heading", { name: c.ready }) : page.locator("h1").first()
++      await expect(heading).toBeVisible()
++      const violations = await axe(page)
++      const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
++      test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
++      expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
++    })
++  }
++})

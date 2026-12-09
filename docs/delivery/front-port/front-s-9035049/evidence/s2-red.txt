@@ -1,0 +1,168 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > renders the app only once the identity matches
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > renders the app only once the identity matches
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > a QA package without its profile shows why and never renders the app
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > a QA package without its profile shows why and never renders the app
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > an identity that can't be read blocks too
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/startup-guard.test.tsx > StartupGate > an identity that can't be read blocks too
+The current testing environment is not configured to support act(...)
+
+ ❯ src/__tests__/startup-guard.test.tsx (7 tests | 7 failed) 35ms
+   × startupBlock: the build profile must match the packaged app > each app with its own profile starts 5ms
+     → Cannot read properties of undefined (reading 'production')
+   × startupBlock: the build profile must match the packaged app > the QA package with a missing profile (read as production) refuses to start 1ms
+     → Cannot read properties of undefined (reading 'qa')
+   × startupBlock: the build profile must match the packaged app > the production package built with the QA profile refuses to start 0ms
+     → Cannot read properties of undefined (reading 'production')
+   × startupBlock: the build profile must match the packaged app > a profile error, an unknown app or an unreadable identity refuses to start 1ms
+     → Cannot read properties of undefined (reading 'qa')
+   × StartupGate > renders the app only once the identity matches 13ms
+     → Cannot read properties of undefined (reading 'production')
+   × StartupGate > a QA package without its profile shows why and never renders the app 10ms
+     → .toMatch() expects to receive a string, but got undefined
+   × StartupGate > an identity that can't be read blocks too 4ms
+     → .toMatch() expects to receive a string, but got undefined
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 7 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/__tests__/startup-guard.test.tsx > startupBlock: the build profile must match the packaged app > each app with its own profile starts
+TypeError: Cannot read properties of undefined (reading 'production')
+ ❯ src/__tests__/startup-guard.test.tsx:19:61
+     17| describe("startupBlock: the build profile must match the packaged app"…
+     18|   it("each app with its own profile starts", () => {
+     19|     expect(startupBlock(PRODUCTION_PROFILE, APP_IDENTIFIERS.production…
+       |                                                             ^
+     20|     expect(startupBlock(qa, APP_IDENTIFIERS.qa)).toBeNull()
+     21|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/7]⎯
+
+ FAIL  src/__tests__/startup-guard.test.tsx > startupBlock: the build profile must match the packaged app > the QA package with a missing profile (read as production) refuses to start
+TypeError: Cannot read properties of undefined (reading 'qa')
+ ❯ src/__tests__/startup-guard.test.tsx:23:61
+     21|   })
+     22|   it("the QA package with a missing profile (read as production) refus…
+     23|     expect(startupBlock(desktopProfile({}), APP_IDENTIFIERS.qa)).toMat…
+       |                                                             ^
+     24|   })
+     25|   it("the production package built with the QA profile refuses to star…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/7]⎯
+
+ FAIL  src/__tests__/startup-guard.test.tsx > startupBlock: the build profile must match the packaged app > the production package built with the QA profile refuses to start
+TypeError: Cannot read properties of undefined (reading 'production')
+ ❯ src/__tests__/startup-guard.test.tsx:26:45
+     24|   })
+     25|   it("the production package built with the QA profile refuses to star…
+     26|     expect(startupBlock(qa, APP_IDENTIFIERS.production)).toMatch(/prod…
+       |                                             ^
+     27|   })
+     28|   it("a profile error, an unknown app or an unreadable identity refuse…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/7]⎯
+
+ FAIL  src/__tests__/startup-guard.test.tsx > startupBlock: the build profile must match the packaged app > a profile error, an unknown app or an unreadable identity refuses to start
+TypeError: Cannot read properties of undefined (reading 'qa')
+ ❯ src/__tests__/startup-guard.test.tsx:29:90
+     27|   })
+     28|   it("a profile error, an unknown app or an unreadable identity refuse…
+     29|     expect(startupBlock(desktopProfile({ VITE_GRAVITRE_PROFILE: "qa" }…
+       |                                                                                          ^
+     30|     expect(startupBlock(PRODUCTION_PROFILE, "com.example.other")).toMa…
+     31|     expect(startupBlock(PRODUCTION_PROFILE, null)).toMatch(/couldn't c…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/7]⎯
+
+ FAIL  src/__tests__/startup-guard.test.tsx > StartupGate > renders the app only once the identity matches
+TypeError: Cannot read properties of undefined (reading 'production')
+ ❯ src/__tests__/startup-guard.test.tsx:52:53
+     50|     await mount(<StartupGate profile={PRODUCTION_PROFILE} readIdentifi…
+     51|     expect(host.textContent).not.toContain("Gravitre app")
+     52|     await act(async () => { release(APP_IDENTIFIERS.production); await…
+       |                                                     ^
+     53|     expect(host.textContent).toContain("Gravitre app")
+     54|   })
+ ❯ process.env.NODE_ENV.exports.act node_modules/.pnpm/react@19.2.8/node_modules/react/cjs/react.development.js:814:22
+ ❯ src/__tests__/startup-guard.test.tsx:52:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/7]⎯
+
+ FAIL  src/__tests__/startup-guard.test.tsx > StartupGate > a QA package without its profile shows why and never renders the app
+TypeError: .toMatch() expects to receive a string, but got undefined
+ ❯ src/__tests__/startup-guard.test.tsx:57:63
+     55|   it("a QA package without its profile shows why and never renders the…
+     56|     await mount(<StartupGate profile={desktopProfile({})} readIdentifi…
+     57|     expect(host.querySelector('[role="alert"]')?.textContent).toMatch(…
+       |                                                               ^
+     58|     expect(host.textContent).not.toContain("Gravitre app")
+     59|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/7]⎯
+
+ FAIL  src/__tests__/startup-guard.test.tsx > StartupGate > an identity that can't be read blocks too
+TypeError: .toMatch() expects to receive a string, but got undefined
+ ❯ src/__tests__/startup-guard.test.tsx:62:63
+     60|   it("an identity that can't be read blocks too", async () => {
+     61|     await mount(<StartupGate profile={PRODUCTION_PROFILE} readIdentifi…
+     62|     expect(host.querySelector('[role="alert"]')?.textContent).toMatch(…
+       |                                                               ^
+     63|     expect(host.textContent).not.toContain("Gravitre app")
+     64|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/7]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 2 unhandled errors during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+TypeError: (0 , startupBlock) is not a function
+ ❯ src/StartupGate.tsx:22:58
+     20|     readIdentifier().then(
+     21|       (id) => { if (live) setState({ checked: true, block: startupBloc…
+     22|       () => { if (live) setState({ checked: true, block: startupBlock(…
+       |                                                          ^
+     23|     )
+     24|     return () => { live = false }
+
+This error originated in "src/__tests__/startup-guard.test.tsx" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "a QA package without its profile shows why and never renders the app". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+TypeError: (0 , startupBlock) is not a function
+ ❯ src/StartupGate.tsx:22:58
+     20|     readIdentifier().then(
+     21|       (id) => { if (live) setState({ checked: true, block: startupBloc…
+     22|       () => { if (live) setState({ checked: true, block: startupBlock(…
+       |                                                          ^
+     23|     )
+     24|     return () => { live = false }
+
+This error originated in "src/__tests__/startup-guard.test.tsx" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "an identity that can't be read blocks too". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  1 failed (1)
+      Tests  7 failed (7)
+     Errors  2 errors
+   Start at  01:11:43
+   Duration  556ms (transform 49ms, setup 0ms, collect 95ms, tests 35ms, environment 246ms, prepare 41ms)
+

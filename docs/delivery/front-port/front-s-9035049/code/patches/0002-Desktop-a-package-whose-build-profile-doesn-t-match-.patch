@@ -1,0 +1,287 @@
+From b94cff3f367a8194a5e61588043ecdf53359ea4c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 01:10:40 +0000
+Subject: [PATCH 2/4] Desktop: a package whose build profile doesn't match it
+ won't start
+
+A QA package (app.gravitre.desktop.qa) built without VITE_GRAVITRE_PROFILE
+read its profile as production and ran against production. Two changes:
+
+- tauri.qa.conf.json now runs `pnpm build:qa` (vite build --mode qa), and
+  vite.config.ts sets VITE_GRAVITRE_PROFILE=qa in that mode, so the QA
+  package config always builds the QA profile. QA origins are still
+  required; without them it can't start.
+- At startup StartupGate reads the packaged identifier (getIdentifier, in
+  core:default) and renders the app only when it matches the build profile.
+  A QA package with production settings, a production package with QA
+  settings, an unknown identifier, an unreadable identity or a profile error
+  each show "This build can't start" with the reason; nothing else renders,
+  so no store, deep link or request starts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/desktop/package.json                     |  1 +
+ apps/desktop/src-tauri/tauri.qa.conf.json     |  3 +
+ apps/desktop/src/StartupGate.tsx              | 38 +++++++++++
+ .../src/__tests__/startup-guard.test.tsx      | 65 +++++++++++++++++++
+ apps/desktop/src/lib/profile.ts               | 24 ++++++-
+ apps/desktop/src/main.tsx                     |  7 +-
+ apps/desktop/tests/qa-package-config.test.mjs | 21 ++++++
+ apps/desktop/vite.config.ts                   |  7 +-
+ 8 files changed, 162 insertions(+), 4 deletions(-)
+ create mode 100644 apps/desktop/src/StartupGate.tsx
+ create mode 100644 apps/desktop/src/__tests__/startup-guard.test.tsx
+ create mode 100644 apps/desktop/tests/qa-package-config.test.mjs
+
+diff --git a/apps/desktop/package.json b/apps/desktop/package.json
+index 06afbd431..af79ce499 100644
+--- a/apps/desktop/package.json
++++ b/apps/desktop/package.json
+@@ -6,6 +6,7 @@
+   "scripts": {
+     "dev": "vite",
+     "build": "tsc -b && vite build",
++    "build:qa": "tsc -b && vite build --mode qa",
+     "preview": "vite preview",
+     "tauri": "tauri",
+     "tauri:dev": "tauri dev",
+diff --git a/apps/desktop/src-tauri/tauri.qa.conf.json b/apps/desktop/src-tauri/tauri.qa.conf.json
+index c2836e724..b81ada741 100644
+--- a/apps/desktop/src-tauri/tauri.qa.conf.json
++++ b/apps/desktop/src-tauri/tauri.qa.conf.json
+@@ -3,6 +3,9 @@
+   "productName": "Gravitre QA",
+   "mainBinaryName": "gravitre-desktop-qa",
+   "identifier": "app.gravitre.desktop.qa",
++  "build": {
++    "beforeBuildCommand": "pnpm build:qa"
++  },
+   "app": {
+     "windows": [
+       {
+diff --git a/apps/desktop/src/StartupGate.tsx b/apps/desktop/src/StartupGate.tsx
+new file mode 100644
+index 000000000..4ed1d4991
+--- /dev/null
++++ b/apps/desktop/src/StartupGate.tsx
+@@ -0,0 +1,38 @@
++import { useEffect, useState, type ReactNode } from "react"
++
++import { startupBlock, type DesktopProfile } from "./lib/profile"
++
++type Props = {
++  profile: DesktopProfile | { error: string }
++  /** Reads the identifier the app was packaged with (Tauri's getIdentifier). */
++  readIdentifier: () => Promise<string>
++  children: ReactNode
++}
++
++/**
++ * Renders the app only when its build profile matches the app it was packaged as. Until then it
++ * renders nothing (no store, no network, no deep links); on a mismatch it says why and stops.
++ */
++export function StartupGate({ profile, readIdentifier, children }: Props) {
++  const [state, setState] = useState<{ checked: false } | { checked: true; block: string | null }>({ checked: false })
++  useEffect(() => {
++    let live = true
++    readIdentifier().then(
++      (id) => { if (live) setState({ checked: true, block: startupBlock(profile, id) }) },
++      () => { if (live) setState({ checked: true, block: startupBlock(profile, null) }) },
++    )
++    return () => { live = false }
++  }, [profile, readIdentifier])
++  if (!state.checked) return null
++  if (state.block) {
++    return (
++      <main style={{ padding: 32, fontFamily: "system-ui, sans-serif", maxWidth: 520 }}>
++        <div role="alert">
++          <h1 style={{ fontSize: 18, margin: "0 0 8px" }}>This build can't start</h1>
++          <p style={{ margin: 0 }}>{state.block}</p>
++        </div>
++      </main>
++    )
++  }
++  return <>{children}</>
++}
+diff --git a/apps/desktop/src/__tests__/startup-guard.test.tsx b/apps/desktop/src/__tests__/startup-guard.test.tsx
+new file mode 100644
+index 000000000..bda91f50b
+--- /dev/null
++++ b/apps/desktop/src/__tests__/startup-guard.test.tsx
+@@ -0,0 +1,65 @@
++// @vitest-environment jsdom
++import { act, type ReactNode } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, describe, expect, it } from "vitest"
++
++import { APP_IDENTIFIERS, PRODUCTION_PROFILE, desktopProfile, startupBlock } from "../lib/profile"
++import { StartupGate } from "../StartupGate"
++
++/**
++ * A packaged app refuses to start unless its build profile matches the app it was packaged as. A QA
++ * package (app.gravitre.desktop.qa) built without the QA profile would otherwise run with the
++ * production profile and talk to production.
++ */
++const QA_ENV = { VITE_GRAVITRE_PROFILE: "qa", VITE_GRAVITRE_QA_APP_BASE: "https://qa.gravitre.app", VITE_GRAVITRE_QA_API_BASE: "https://gravitre-saas-backend-qa.up.railway.app" }
++const qa = desktopProfile(QA_ENV)
++
++describe("startupBlock: the build profile must match the packaged app", () => {
++  it("each app with its own profile starts", () => {
++    expect(startupBlock(PRODUCTION_PROFILE, APP_IDENTIFIERS.production)).toBeNull()
++    expect(startupBlock(qa, APP_IDENTIFIERS.qa)).toBeNull()
++  })
++  it("the QA package with a missing profile (read as production) refuses to start", () => {
++    expect(startupBlock(desktopProfile({}), APP_IDENTIFIERS.qa)).toMatch(/Gravitre QA.*production/)
++  })
++  it("the production package built with the QA profile refuses to start", () => {
++    expect(startupBlock(qa, APP_IDENTIFIERS.production)).toMatch(/production.*QA/)
++  })
++  it("a profile error, an unknown app or an unreadable identity refuses to start", () => {
++    expect(startupBlock(desktopProfile({ VITE_GRAVITRE_PROFILE: "qa" }), APP_IDENTIFIERS.qa)).toMatch(/no QA Gravitre origin/)
++    expect(startupBlock(PRODUCTION_PROFILE, "com.example.other")).toMatch(/isn't a Gravitre app/)
++    expect(startupBlock(PRODUCTION_PROFILE, null)).toMatch(/couldn't confirm/)
++  })
++})
++
++describe("StartupGate", () => {
++  let root: Root | null = null
++  let host: HTMLDivElement
++  afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null })
++  const mount = async (node: ReactNode) => {
++    host = document.createElement("div")
++    document.body.appendChild(host)
++    root = createRoot(host)
++    await act(async () => { root!.render(node) })
++    await act(async () => { await Promise.resolve() })
++  }
++  const child = <p>Gravitre app</p>
++  it("renders the app only once the identity matches", async () => {
++    let release: (id: string) => void = () => {}
++    const pending = new Promise<string>((r) => { release = r })
++    await mount(<StartupGate profile={PRODUCTION_PROFILE} readIdentifier={() => pending}>{child}</StartupGate>)
++    expect(host.textContent).not.toContain("Gravitre app")
++    await act(async () => { release(APP_IDENTIFIERS.production); await pending })
++    expect(host.textContent).toContain("Gravitre app")
++  })
++  it("a QA package without its profile shows why and never renders the app", async () => {
++    await mount(<StartupGate profile={desktopProfile({})} readIdentifier={async () => APP_IDENTIFIERS.qa}>{child}</StartupGate>)
++    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/This build can't start/)
++    expect(host.textContent).not.toContain("Gravitre app")
++  })
++  it("an identity that can't be read blocks too", async () => {
++    await mount(<StartupGate profile={PRODUCTION_PROFILE} readIdentifier={async () => { throw new Error("no tauri") }}>{child}</StartupGate>)
++    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/couldn't confirm/)
++    expect(host.textContent).not.toContain("Gravitre app")
++  })
++})
+diff --git a/apps/desktop/src/lib/profile.ts b/apps/desktop/src/lib/profile.ts
+index 39c57d98c..5d66f5f97 100644
+--- a/apps/desktop/src/lib/profile.ts
++++ b/apps/desktop/src/lib/profile.ts
+@@ -5,8 +5,10 @@
+  * to production: without safe, non-production QA origins it refuses to start, and each build
+  * refuses the other's sign-in links.
+  *
+- * Build a QA app with VITE_GRAVITRE_PROFILE=qa, VITE_GRAVITRE_QA_APP_BASE and
+- * VITE_GRAVITRE_QA_API_BASE, and `tauri build --config src-tauri/tauri.qa.conf.json`.
++ * Build a QA app with VITE_GRAVITRE_QA_APP_BASE and VITE_GRAVITRE_QA_API_BASE set and
++ * `tauri build --config src-tauri/tauri.qa.conf.json`, which runs `pnpm build:qa` (vite's qa mode sets
++ * VITE_GRAVITRE_PROFILE=qa). At startup the app also checks that its profile matches the identifier it
++ * was packaged as, and refuses to start otherwise (StartupGate).
+  */
+ export type DesktopProfile = {
+   name: "production" | "qa"
+@@ -51,3 +53,21 @@ export function desktopProfile(env: Record<string, string | boolean | undefined>
+ /** This build's profile, read once from the build's environment. */
+ // `import.meta.env` exists only under Vite; plain Node (tests/*.test.mjs) reads it as production.
+ export const BUILD_PROFILE = desktopProfile(((import.meta as { env?: Record<string, string | undefined> }).env) ?? {})
++
++/** The app identifier each profile is packaged as (tauri.conf.json and tauri.qa.conf.json). */
++export const APP_IDENTIFIERS = Object.freeze({ production: "app.gravitre.desktop", qa: "app.gravitre.desktop.qa" })
++
++/**
++ * Why this app must not start, or null when it may. The build profile has to match the app it was
++ * packaged as: a QA package built without the QA profile would otherwise run as production.
++ */
++export function startupBlock(profile: DesktopProfile | { error: string }, identifier: string | null): string | null {
++  if ("error" in profile) return profile.error
++  if (!identifier) return "Gravitre couldn't confirm which app this is, so it won't start."
++  const packagedAs = identifier === APP_IDENTIFIERS.qa ? "qa" : identifier === APP_IDENTIFIERS.production ? "production" : null
++  if (!packagedAs) return `This build isn't a Gravitre app it recognizes (${identifier}), so it won't start.`
++  if (packagedAs === profile.name) return null
++  return packagedAs === "qa"
++    ? "This is the Gravitre QA app, but it was built with the production settings, so it won't start. Rebuild it with the QA profile."
++    : "This is the production Gravitre app, but it was built with the QA settings, so it won't start. Rebuild it without the QA profile."
++}
+diff --git a/apps/desktop/src/main.tsx b/apps/desktop/src/main.tsx
+index f7629cddd..47a8abb78 100644
+--- a/apps/desktop/src/main.tsx
++++ b/apps/desktop/src/main.tsx
+@@ -1,10 +1,15 @@
+ import React from "react"
+ import ReactDOM from "react-dom/client"
++import { getIdentifier } from "@tauri-apps/api/app"
+ import App from "./App"
++import { BUILD_PROFILE } from "./lib/profile"
++import { StartupGate } from "./StartupGate"
+ import "./styles.css"
+ 
+ ReactDOM.createRoot(document.getElementById("root")!).render(
+   <React.StrictMode>
+-    <App />
++    <StartupGate profile={BUILD_PROFILE} readIdentifier={getIdentifier}>
++      <App />
++    </StartupGate>
+   </React.StrictMode>,
+ )
+diff --git a/apps/desktop/tests/qa-package-config.test.mjs b/apps/desktop/tests/qa-package-config.test.mjs
+new file mode 100644
+index 000000000..230877ab9
+--- /dev/null
++++ b/apps/desktop/tests/qa-package-config.test.mjs
+@@ -0,0 +1,21 @@
++import assert from "node:assert/strict"
++import { readFileSync } from "node:fs"
++import { test } from "node:test"
++
++// The QA package config must build the QA profile, so a QA package can't be built as production by
++// leaving out an environment variable. (StartupGate refuses a mismatch at startup as well.)
++const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8")
++
++test("tauri.qa.conf.json runs the QA build, which sets VITE_GRAVITRE_PROFILE=qa", () => {
++  const conf = JSON.parse(read("src-tauri/tauri.qa.conf.json"))
++  assert.equal(conf.identifier, "app.gravitre.desktop.qa")
++  assert.equal(conf.build?.beforeBuildCommand, "pnpm build:qa")
++  assert.match(JSON.parse(read("package.json")).scripts["build:qa"], /vite build --mode qa/)
++  assert.match(read("vite.config.ts"), /if \(mode === "qa"\) process\.env\.VITE_GRAVITRE_PROFILE = "qa"/)
++})
++
++test("the production config keeps the production identifier and build", () => {
++  const conf = JSON.parse(read("src-tauri/tauri.conf.json"))
++  assert.equal(conf.identifier, "app.gravitre.desktop")
++  assert.equal(conf.build.beforeBuildCommand, "pnpm build")
++})
+diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
+index d74088021..014c368bb 100644
+--- a/apps/desktop/vite.config.ts
++++ b/apps/desktop/vite.config.ts
+@@ -5,7 +5,11 @@ import { fileURLToPath } from "node:url"
+ 
+ const host = process.env.TAURI_DEV_HOST
+ 
+-export default defineConfig({
++export default defineConfig(({ mode }) => {
++  // `vite build --mode qa` (pnpm build:qa, run by tauri.qa.conf.json) always builds the QA profile.
++  // Vite reads VITE_* from process.env after this config runs.
++  if (mode === "qa") process.env.VITE_GRAVITRE_PROFILE = "qa"
++  return {
+   plugins: [react()],
+   // Pure view-model modules shared with the web app (no web-only imports).
+   resolve: {
+@@ -36,4 +40,5 @@ export default defineConfig({
+     minify: !process.env.TAURI_DEBUG ? "esbuild" : false,
+     sourcemap: !!process.env.TAURI_DEBUG,
+   },
++}
+ })

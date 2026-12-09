@@ -1,0 +1,199 @@
+head=4471666491fadcc5edceec7b5d1b067871e3801d build=vt5ZNkZrdq6KhVwGQgnNH server=10969
+
+Running 192 tests using 1 worker
+
+[1/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › home as smbOwner
+[2/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goals as smbOwner
+[3/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goal-detail as smbMember
+[4/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › plays as smbOwner
+[5/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner
+[6/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember
+[7/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › approvals as enterpriseAdmin
+[8/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignments as mspOperatorInClient
+[9/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignment-detail as mspOperatorInClient
+[10/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember
+[11/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › billing-states as smbOwner
+[12/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › connectors as enterpriseAdmin
+[13/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin
+[14/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-roles as enterpriseAdmin
+[15/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-security as enterpriseAdmin
+[16/192] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › audit as enterpriseAdmin
+[17/192] [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry
+[18/192] [desktop-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:60:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed
+[19/192] [desktop-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:51:7 › Assignment: an unconfirmed decision › no answer from Core: said in the dialog with focus, nothing offered again, page keeps saying so
+[20/192] [desktop-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:75:7 › Assignment: an unconfirmed decision › control: a refusal Core answered stays a refusal and the decision stays available
+[21/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:55:7 › Assignment: an unconfirmed push stays held › no answer, then reload: still held, Push not offered, nothing sent again
+[22/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:71:7 › Assignment: an unconfirmed push stays held › a newer delivery time from Core is shown, but doesn't release the hold or send anything
+[23/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:101:7 › Assignment: an unconfirmed push stays held › an older or equivalent delivery time from Core keeps it held
+[24/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:127:7 › Assignment: an unconfirmed push stays held › a 409 Core recorded as outcome_uncertain is held, not called nothing pushed
+[25/192] [desktop-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:140:7 › Assignment: an unconfirmed push stays held › control: a 409 Core blocked the push for is a refusal, and Push stays available after a reload
+[26/192] [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:55:7 › Assignment: no push without a saved safeguard › control: working storage saves the safeguard, then sends one push
+[27/192] [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus
+[28/192] [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus
+[29/192] [desktop-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place
+[30/192] [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried
+[31/192] [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available
+[32/192] [desktop-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment
+[33/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:72:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement
+[34/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:97:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown
+[35/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:109:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound
+[36/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:121:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control
+[37/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry
+[38/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:159:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial
+[39/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry
+[40/192] [desktop-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:199:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav
+[41/192] [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:30:7 › Goal outcome trace (mocked fixtures) › each run shows proposed, decision, provider confirmation and goal measurement, honestly
+[42/192] [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said
+[43/192] [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several
+[44/192] [desktop-chromium] › e2e/front-journey/outcome-trace.spec.ts:114:7 › Goal outcome trace (mocked fixtures) › keyboard: the trace adds no tab stops, and each run's link is reachable in order
+[45/192] [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval
+[46/192] [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries
+[47/192] [desktop-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus
+[48/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375
+[49/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at phone-375
+[50/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375
+[51/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375
+[52/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375
+[53/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375
+[54/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375
+[55/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at phone-375
+[56/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768
+[57/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at tablet-768
+[58/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768
+[59/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768
+[60/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768
+[61/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768
+[62/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768
+[63/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at tablet-768
+[64/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024
+[65/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024
+[66/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024
+[67/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024
+[68/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024
+[69/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024
+[70/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024
+[71/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024
+[72/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280
+[73/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at laptop-1280
+[74/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280
+[75/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280
+[76/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280
+[77/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280
+[78/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280
+[79/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at laptop-1280
+[80/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440
+[81/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at desktop-1440
+[82/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440
+[83/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440
+[84/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440
+[85/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440
+[86/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440
+[87/192] [desktop-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at desktop-1440
+[88/192] [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:77:7 › Run page: an unconfirmed approval decision › execute approval: no answer from Core is held, announced and not offered again
+[89/192] [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:87:7 › Run page: an unconfirmed approval decision › single in-graph approval: no answer from Core is held the same way
+[90/192] [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again
+[91/192] [desktop-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:118:7 › Run page: an unconfirmed approval decision › control: a refusal Core answered stays a refusal and the decision stays available
+[92/192] [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one
+[93/192] [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace
+[94/192] [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here
+[95/192] [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight
+[96/192] [desktop-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice
+[97/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › home as smbOwner
+[98/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goals as smbOwner
+[99/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goal-detail as smbMember
+[100/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › plays as smbOwner
+[101/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner
+[102/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember
+[103/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › approvals as enterpriseAdmin
+[104/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignments as mspOperatorInClient
+[105/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignment-detail as mspOperatorInClient
+[106/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember
+[107/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › billing-states as smbOwner
+[108/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › connectors as enterpriseAdmin
+[109/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin
+[110/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-roles as enterpriseAdmin
+[111/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-security as enterpriseAdmin
+[112/192] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:58:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › audit as enterpriseAdmin
+[113/192] [mobile-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:32:7 › Approvals: an unconfirmed Approve › no answer from Core: announced in place, focus kept, no second Approve, no retry
+[114/192] [mobile-chromium] › e2e/front-journey/approval-unconfirmed.spec.ts:60:7 › Approvals: an unconfirmed Approve › control: a refusal Core answered stays a refusal and is not called unconfirmed
+[115/192] [mobile-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:51:7 › Assignment: an unconfirmed decision › no answer from Core: said in the dialog with focus, nothing offered again, page keeps saying so
+[116/192] [mobile-chromium] › e2e/front-journey/assignment-approval-unconfirmed.spec.ts:75:7 › Assignment: an unconfirmed decision › control: a refusal Core answered stays a refusal and the decision stays available
+[117/192] [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:55:7 › Assignment: an unconfirmed push stays held › no answer, then reload: still held, Push not offered, nothing sent again
+[118/192] [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:71:7 › Assignment: an unconfirmed push stays held › a newer delivery time from Core is shown, but doesn't release the hold or send anything
+[119/192] [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:101:7 › Assignment: an unconfirmed push stays held › an older or equivalent delivery time from Core keeps it held
+[120/192] [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:127:7 › Assignment: an unconfirmed push stays held › a 409 Core recorded as outcome_uncertain is held, not called nothing pushed
+[121/192] [mobile-chromium] › e2e/front-journey/assignment-push-hold.spec.ts:140:7 › Assignment: an unconfirmed push stays held › control: a 409 Core blocked the push for is a refusal, and Push stays available after a reload
+[122/192] [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:55:7 › Assignment: no push without a saved safeguard › control: working storage saves the safeguard, then sends one push
+[123/192] [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › denied storage: zero POSTs, said in place with focus
+[124/192] [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:65:9 › Assignment: no push without a saved safeguard › a quota error: zero POSTs, said in place with focus
+[125/192] [mobile-chromium] › e2e/front-journey/assignment-push-safeguard.spec.ts:80:7 › Assignment: no push without a saved safeguard › a workspace switch before send: zero POSTs, said in place
+[126/192] [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:51:7 › Assignment: read and push › no answer to a push: said in place with focus, Push not offered again, nothing retried
+[127/192] [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:69:7 › Assignment: read and push › control: a refusal Core answered says nothing was pushed and Push stays available
+[128/192] [mobile-chromium] › e2e/front-journey/assignment-read-push.spec.ts:80:7 › Assignment: read and push › a read Core refuses is shown as no access, not as a missing or demo assignment
+[129/192] [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:72:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a completed run or confirmed ticket action shows no SLA progress before measurement
+[130/192] [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:97:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a measured zero is shown as zero, not unknown
+[131/192] [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:109:7 › Goal ledger: pending, declined, uncertain and measured states (SMB owner) › a signed incomplete total is marked incomplete and not a bound
+[132/192] [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:121:7 › Recommendation dismiss follows Core's admin rule (SMB) › a member can read recommendations but gets no dismiss control
+[133/192] [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:133:7 › Recommendation dismiss follows Core's admin rule (SMB) › an owner whose role is withdrawn sees the refusal, the card back, and no retry
+[134/192] [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:159:7 › Enterprise command center (MSP and enterprise) › an MSP owner inside a client org where they are a member gets an accessible denial
+[135/192] [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:168:7 › Enterprise command center (MSP and enterprise) › an admin keeps read access after a 403 removes the maintenance controls, with no retry
+[136/192] [mobile-chromium] › e2e/front-journey/governed-outcome-journey.spec.ts:199:7 › Enterprise command center (MSP and enterprise) › on a notched phone with a slow CPU, the refusal toast settles clear of the bottom nav
+[137/192] [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:30:7 › Goal outcome trace (mocked fixtures) › each run shows proposed, decision, provider confirmation and goal measurement, honestly
+[138/192] [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:67:7 › Goal outcome trace (mocked fixtures) › replay: the same receipt is shown once, counted once, and the repeat is said
+[139/192] [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:93:7 › Goal outcome trace (mocked fixtures) › several outcomes on one receipt read as one write, not several
+[140/192] [mobile-chromium] › e2e/front-journey/outcome-trace.spec.ts:114:7 › Goal outcome trace (mocked fixtures) › keyboard: the trace adds no tab stops, and each run's link is reachable in order
+[141/192] [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:56:7 › SMB first governed Play: start safeguard › control: a confirmed start sends once and links the approval
+[142/192] [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:65:7 › SMB first governed Play: start safeguard › an unanswered start stays held after a reload; Run play stays off; nothing retries
+[143/192] [mobile-chromium] › e2e/front-journey/play-start-safeguard.spec.ts:81:7 › SMB first governed Play: start safeguard › denied storage: zero starts, said in place with focus
+[144/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at phone-375
+[145/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at phone-375
+[146/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at phone-375
+[147/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at phone-375
+[148/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at phone-375
+[149/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at phone-375
+[150/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at phone-375
+[151/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at phone-375
+[152/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at tablet-768
+[153/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at tablet-768
+[154/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at tablet-768
+[155/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at tablet-768
+[156/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at tablet-768
+[157/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at tablet-768
+[158/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at tablet-768
+[159/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at tablet-768
+[160/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at small-laptop-1024
+[161/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at small-laptop-1024
+[162/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at small-laptop-1024
+[163/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at small-laptop-1024
+[164/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at small-laptop-1024
+[165/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at small-laptop-1024
+[166/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at small-laptop-1024
+[167/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at small-laptop-1024
+[168/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at laptop-1280
+[169/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at laptop-1280
+[170/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at laptop-1280
+[171/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at laptop-1280
+[172/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at laptop-1280
+[173/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at laptop-1280
+[174/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at laptop-1280
+[175/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at laptop-1280
+[176/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goals at desktop-1440
+[177/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › goal-detail at desktop-1440
+[178/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › approvals at desktop-1440
+[179/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › plays at desktop-1440
+[180/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › play-detail/pipeline_recovery at desktop-1440
+[181/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › run-detail at desktop-1440
+[182/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › ai at desktop-1440
+[183/192] [mobile-chromium] › e2e/front-journey/responsive-cases.spec.ts:40:11 › Responsive cases on fixture pages › outcome-states at desktop-1440
+[184/192] [mobile-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:77:7 › Run page: an unconfirmed approval decision › execute approval: no answer from Core is held, announced and not offered again
+[185/192] [mobile-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:87:7 › Run page: an unconfirmed approval decision › single in-graph approval: no answer from Core is held the same way
+[186/192] [mobile-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:102:7 › Run page: an unconfirmed approval decision › batch approval: no answer from Core is held and the batch is not offered again
+[187/192] [mobile-chromium] › e2e/front-journey/run-approval-unconfirmed.spec.ts:118:7 › Run page: an unconfirmed approval decision › control: a refusal Core answered stays a refusal and the decision stays available
+[188/192] [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:73:7 › Admin controls follow the selected workspace (fixtures) › same tab: a late answer for the previous workspace grants nothing in the new one
+[189/192] [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:88:7 › Admin controls follow the selected workspace (fixtures) › same tab: controls return only when Core answers admin for the newly selected workspace
+[190/192] [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:102:7 › Admin controls follow the selected workspace (fixtures) › another tab: switching the workspace there removes controls here
+[191/192] [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:120:7 › Admin controls follow the selected workspace (fixtures) › environment switch: no control from the previous environment while the new answer is in flight
+[192/192] [mobile-chromium] › e2e/front-journey/workspace-switch-authority.spec.ts:132:7 › Admin controls follow the selected workspace (fixtures) › environment switch: a member answer in the new environment removes the admin page, with a notice
+  43 skipped
+  149 passed (4.2m)
+exit=0 seconds=250

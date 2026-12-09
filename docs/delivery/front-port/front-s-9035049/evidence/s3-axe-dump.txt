@@ -1,0 +1,97 @@
+
+Running 16 tests using 1 worker
+
+[1/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › home as smbOwner
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › home as smbOwner
+AXEDUMP home []
+
+[2/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › goals as smbOwner
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › goals as smbOwner
+AXEDUMP goals []
+
+[3/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › goal-detail as smbMember
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › goal-detail as smbMember
+AXEDUMP goal-detail []
+
+[4/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › plays as smbOwner
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › plays as smbOwner
+AXEDUMP plays []
+
+[5/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › play-detail/pipeline_recovery as smbOwner
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › play-detail/pipeline_recovery as smbOwner
+AXEDUMP play-detail/pipeline_recovery [{"id":"color-contrast","nodes":[{"t":".bg-\\[color\\:var\\(--g-approval\\)\\]\\/12","html":"<span class=\"rounded-full px-2 py-0.5 text-[11px] font-medium capitalize bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]\">inconclusive</span>","d":{"fgColor":"#e2a33a","bgColor":"#fcf4e7","contrastRatio":2.01,"fontSize":"8.3pt (11px)","fontWeight":"normal","messageKey":null,"expectedContrastRatio":"4.5:1"}}]}]
+
+[6/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › run-detail as smbMember
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › run-detail as smbMember
+AXEDUMP run-detail [{"id":"color-contrast","nodes":[{"t":".contents:nth-child(2) > dd","html":"<dd class=\"min-w-0 text-pretty first-letter:uppercase text-muted-foreground/70\">None recorded</dd>","d":{"fgColor":"#88918b","bgColor":"#f4f4f1","contrastRatio":2.94,"fontSize":"10.5pt (14px)","fontWeight":"normal","messageKey":null,"expectedContrastRatio":"4.5:1"}},{"t":".contents:nth-child(4) > dd","html":"<dd class=\"min-w-0 text-pretty first-letter:uppercase text-muted-foreground/70\">None recorded</dd>","d":{"fgColor":"#88918b","bgColor":"#f4f4f1","contrastRatio":2.94,"fontSize":"10.5pt (14px)","fontWeight":"normal","messageKey":null,"expectedContrastRatio":"4.5:1"}},{"t":".contents:nth-child(5) > dd","html":"<dd class=\"min-w-0 text-pretty first-letter:uppercase text-muted-foreground/70\">None recorded</dd>","d":{"fgColor":"#88918b","bgColor":"#f4f4f1","contrastRatio":2.94,"fontSize":"10.5pt (14px)","fontWeight":"normal","messageKey":null,"expectedContrastRatio":"4.5:1"}}]}]
+
+[7/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › approvals as enterpriseAdmin
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › approvals as enterpriseAdmin
+AXEDUMP approvals []
+
+[8/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › assignments as mspOperatorInClient
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › assignments as mspOperatorInClient
+AXEDUMP assignments []
+
+[9/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › assignment-detail as mspOperatorInClient
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › assignment-detail as mspOperatorInClient
+AXEDUMP assignment-detail []
+
+[10/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › ai as smbMember
+  1) [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › ai as smbMember 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1').first()
+
+
+      59 |       await page.goto(`/e2e/shots/${c.page}`)
+      60 |       await page.waitForLoadState("networkidle")
+    > 61 |       await expect(page.locator("h1").first()).toBeVisible()
+         |                                                ^
+      62 |       const violations = await axe(page)
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/zz-axe-dump.spec.ts:61:48
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/zz-axe-dump-zz-axe-dump-ai-as-smbMember-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/zz-axe-dump-zz-axe-dump-ai-as-smbMember-desktop-chromium/error-context.md
+
+
+[11/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › billing-states as smbOwner
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › billing-states as smbOwner
+AXEDUMP billing-states []
+
+[12/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › connectors as enterpriseAdmin
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › connectors as enterpriseAdmin
+AXEDUMP connectors []
+
+[13/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › settings-enterprise?section=command-center as enterpriseAdmin
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › settings-enterprise?section=command-center as enterpriseAdmin
+AXEDUMP settings-enterprise?section=command-center [{"id":"color-contrast","nodes":[{"t":".ent-updated","html":"<div class=\"ent-updated\">Updated Dec 8, 8:00 AM</div>","d":{"fgColor":"#8a8b85","bgColor":"#ffffff","contrastRatio":3.43,"fontSize":"9.0pt (12px)","fontWeight":"normal","messageKey":null,"expectedContrastRatio":"4.5:1"}},{"t":".ent-dim:nth-child(3) > .ent-dim-head > span:nth-child(1) > .w","html":"<span class=\"w\"> · 50%</span>","d":{"fgColor":"#8a8b85","bgColor":"#ffffff","contrastRatio":3.43,"fontSize":"9.8pt (13px)","fontWeight":"normal","messageKey":null,"expectedContrastRatio":"4.5:1"}},{"t":".ent-dim:nth-child(4) > .ent-dim-head > span:nth-child(1) > .w","html":"<span class=\"w\"> · 50%</span>","d":{"fgColor":"#8a8b85","bgColor":"#ffffff","contrastRatio":3.43,"fontSize":"9.8pt (13px)","fontWeight":"normal","messageKey":null,"expectedContrastRatio":"4.5:1"}}]}]
+
+[14/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › settings-roles as enterpriseAdmin
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › settings-roles as enterpriseAdmin
+AXEDUMP settings-roles []
+
+[15/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › settings-security as enterpriseAdmin
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › settings-security as enterpriseAdmin
+AXEDUMP settings-security []
+
+[16/16] [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › audit as enterpriseAdmin
+[desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › audit as enterpriseAdmin
+AXEDUMP audit []
+
+  1 failed
+    [desktop-chromium] › e2e/front-journey/zz-axe-dump.spec.ts:57:9 › zz axe dump › ai as smbMember 
+  15 passed (57.0s)

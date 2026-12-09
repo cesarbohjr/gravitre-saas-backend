@@ -1,0 +1,8 @@
+head=4471666491fadcc5edceec7b5d1b067871e3801d
+
+ Test Files  380 passed | 3 skipped (383)
+      Tests  2527 passed | 5 skipped (2532)
+   Start at  01:46:11
+   Duration  59.24s (transform 13.63s, setup 6.51s, collect 56.97s, tests 24.32s, environment 30.67s, prepare 20.57s)
+
+vitest exit=0

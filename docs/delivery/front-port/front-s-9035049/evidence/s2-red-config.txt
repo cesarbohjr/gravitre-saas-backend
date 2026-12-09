@@ -1,0 +1,42 @@
+TAP version 13
+# Subtest: tauri.qa.conf.json runs the QA build, which sets VITE_GRAVITRE_PROFILE=qa
+not ok 1 - tauri.qa.conf.json runs the QA build, which sets VITE_GRAVITRE_PROFILE=qa
+  ---
+  duration_ms: 1.32476
+  type: 'test'
+  location: '/tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/tests/qa-package-config.test.mjs:9:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + undefined
+    - 'pnpm build:qa'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'pnpm build:qa'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop/tests/qa-package-config.test.mjs:12:10)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.start (node:internal/test_runner/test:944:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)
+  ...
+# Subtest: the production config keeps the production identifier and build
+ok 2 - the production config keeps the production identifier and build
+  ---
+  duration_ms: 0.227651
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 1
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 46.89604
+exit=1

@@ -1,0 +1,147 @@
+From fa4fb61c8ef7b716dc95496dbe7f868ef8dcfadc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 01:08:57 +0000
+Subject: [PATCH 1/4] M1 harness: a Voice result must name this run's Goal and
+ receipt
+
+The harness bound a Voice/assistant answer to the run and workspace but not
+to the Goal or the receipt, so an answer reporting the right run against
+another Goal, or with a receipt the Goal response doesn't record for that
+run, still verified.
+
+Each answer kind (task state, execute response, result readout) is now read
+for the Goal and receipt it states, under the names Core's Goal response
+uses (objectiveId/goalId, receiptId). A stage is refused when the Goal
+differs, when a receipt isn't one the same stage's Goal response records for
+the run (so a receipt claimed before measurement fails), or when an answer
+after attestation or replay names no Goal or no receipt; the missing field
+is named.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../__tests__/gravitre/m1-same-run.test.ts    | 49 ++++++++++++++++++-
+ apps/web/lib/m1-consumer-view.ts              | 36 ++++++++++++++
+ 2 files changed, 84 insertions(+), 1 deletion(-)
+
+diff --git a/apps/web/__tests__/gravitre/m1-same-run.test.ts b/apps/web/__tests__/gravitre/m1-same-run.test.ts
+index 4a8d2b61f..88f303f0e 100644
+--- a/apps/web/__tests__/gravitre/m1-same-run.test.ts
++++ b/apps/web/__tests__/gravitre/m1-same-run.test.ts
+@@ -37,7 +37,14 @@ const ctx = (captureId: string, over: Partial<CaptureContext> = {}): CaptureCont
+   path: `/api/goals/objectives/${GOAL}/progress`, capturedAt: `2026-12-08T22:${captureId.length}0:00Z`, ...over,
+ })
+ const cap = <T,>(captureId: string, body: T, over: Partial<CaptureContext> = {}, status = 200): ScopedCapture<T> => ({ context: ctx(captureId, over), status, body })
+-const taskState = (stageName: string) => ({ lifecycle_envelope: { run_id: RUN, customer_stage: stageName } })
++const RECEIPT = buildLedger(goalHttp.http.after.body.linkedRecords)[0].effects[0].receiptId as string
++/** Front-made Voice task state: names its run and Goal, and from attestation on the receipt it reports. */
++const taskState = (stageName: string) => ({
++  lifecycle_envelope: {
++    run_id: RUN, customer_stage: stageName, objective_id: GOAL,
++    ...(stageName === "before_measurement" ? {} : { receipt_id: RECEIPT }),
++  },
++})
+ 
+ const goalKey: Record<M1Phase, "before" | "after" | "replay"> = { before_measurement: "before", after_attestation: "after", after_replay: "replay" }
+ 
+@@ -139,6 +146,46 @@ describe("conflicting identifiers and wrong-scope refusals", () => {
+   })
+ })
+ 
++describe("false pass 3: a Voice result is bound to the Goal and the receipt, not just the run", () => {
++  const readout = (over: Record<string, unknown>) => ({ runId: RUN, objectiveId: GOAL, receiptId: RECEIPT, ...over })
++  const at = (phase: M1Phase, body: Record<string, unknown>, kind: VoiceAnswerKind = "outcome_readout") =>
++    M1_ORDER.map((p) => (p === phase ? stage(p, { id: `v-${phase}-bound`, kind, body }) : stage(p)))
++  const M1_ORDER: M1Phase[] = ["before_measurement", "after_attestation", "after_replay"]
++  it("positive control: a readout naming this run, Goal and receipt verifies", () => {
++    const f = joined(at("after_attestation", readout({})))
++    expect(m1EvidenceReport(f).stages.every((x) => x.verified)).toBe(true)
++    expect(m1FixtureViolations(f)).toEqual([])
++  })
++  it("the right run reported against another Goal is refused", () => {
++    expect(m1FixtureViolations(joined(at("after_attestation", readout({ objectiveId: "goal-other" })))).join("\n"))
++      .toMatch(new RegExp(`after_attestation: Voice/assistant response is for Goal goal-other, not ${GOAL}`))
++  })
++  it("the right run and Goal with a receipt the Goal response doesn't record for this run is refused", () => {
++    expect(m1FixtureViolations(joined(at("after_replay", readout({ receiptId: "receipt-other" })))).join("\n"))
++      .toMatch(new RegExp(`after_replay: Voice/assistant response names receipt receipt-other, which the Goal response doesn't record for run ${RUN}`))
++  })
++  it("a result that names no Goal or no receipt after attestation is unverified, with the missing field named", () => {
++    const { objectiveId: _g, ...noGoal } = readout({})
++    expect(m1FixtureViolations(joined(at("after_attestation", noGoal))).join("\n")).toMatch(/after_attestation: Voice\/assistant response names no Goal \(objectiveId\)/)
++    const { receiptId: _r, ...noReceipt } = readout({})
++    expect(m1FixtureViolations(joined(at("after_replay", noReceipt))).join("\n")).toMatch(/after_replay: Voice\/assistant response names no receipt \(receiptId\)/)
++  })
++  it("a receipt claimed before measurement is refused", () => {
++    expect(m1FixtureViolations(joined(at("before_measurement", readout({})))).join("\n"))
++      .toMatch(/before_measurement: Voice\/assistant response names receipt .*, which the Goal response doesn't record/)
++  })
++  it("every accepted path is bound: task state and execute response with another Goal are refused", () => {
++    const ts = { lifecycle_envelope: { run_id: RUN, objective_id: "goal-other", receipt_id: RECEIPT } }
++    expect(m1FixtureViolations(joined(at("after_attestation", ts, "task_state"))).join("\n")).toMatch(/is for Goal goal-other/)
++    const ex = { execution_result: { structured: { runId: RUN, objectiveId: GOAL, receiptId: "receipt-other" } } }
++    expect(m1FixtureViolations(joined(at("after_attestation", ex, "execute_response"))).join("\n")).toMatch(/names receipt receipt-other/)
++  })
++  it("conflicting Goals inside one answer are refused", () => {
++    const ex = { execution_result: { structured: { runId: RUN, objectiveId: GOAL, receiptId: RECEIPT } }, task_state: { lifecycle_envelope: { run_id: RUN, objective_id: "goal-other" } } }
++    expect(m1FixtureViolations(joined(at("after_attestation", ex, "execute_response"))).join("\n")).toMatch(/is for Goal goal-other/)
++  })
++})
++
+ describe("Front reads Algo's Goal capture (Goal path only)", () => {
+   it("unknown before measurement (not zero), one credit after, none on replay", () => {
+     expect(attributedValue(goalHttp.http.before.body, METRIC)).toEqual({ state: "unknown" })
+diff --git a/apps/web/lib/m1-consumer-view.ts b/apps/web/lib/m1-consumer-view.ts
+index 2128787e2..7b1f655be 100644
+--- a/apps/web/lib/m1-consumer-view.ts
++++ b/apps/web/lib/m1-consumer-view.ts
+@@ -178,6 +178,32 @@ export function voiceAnswerRunIds(kind: VoiceAnswerKind, body: Record<string, un
+   return [...ids]
+ }
+ 
++/**
++ * The Goal and receipt ids a Voice/assistant answer states, read from the same places as its run id.
++ * Names follow Core's Goal response (`objectiveId`/`goalId`, `receiptId`), in camel or snake case.
++ * Front adds no field: an answer that states neither is reported as missing them.
++ */
++export function voiceAnswerBindings(kind: VoiceAnswerKind, body: Record<string, unknown>): { goalIds: string[]; receiptIds: string[] } {
++  const goals = new Set<string>()
++  const receipts = new Set<string>()
++  const read = (o: Record<string, unknown> | null | undefined) => {
++    if (!o) return
++    for (const k of ["objectiveId", "objective_id", "goalId", "goal_id"]) { const t = text(o[k]); if (t) goals.add(t) }
++    for (const k of ["receiptId", "receipt_id"]) { const t = text(o[k]); if (t) receipts.add(t) }
++  }
++  if (kind === "execute_response") {
++    const result = rec(body.execution_result)
++    read(rec(result?.structured))
++    for (const a of Array.isArray(result?.artifacts) ? result.artifacts : []) read(rec(rec(a)?.metadata))
++    read(rec(rec(body.task_state)?.lifecycle_envelope))
++  } else if (kind === "task_state") {
++    read(rec(body.lifecycle_envelope))
++  } else {
++    read(body)
++  }
++  return { goalIds: [...goals], receiptIds: [...receipts] }
++}
++
+ /** Workspace ids a response body states about itself; they must agree with the capture context. */
+ function bodyOrgIds(body: Record<string, unknown>): string[] {
+   return [text(body.orgId), text(body.org_id)].filter((v): v is string => Boolean(v))
+@@ -215,6 +241,16 @@ export function stageEvidenceProblems(stage: M1Stage): string[] {
+   for (const org of bodyOrgIds(voiceBody)) {
+     if (ev.voice?.context && org !== ev.voice.context.orgId) out.push(`Voice/assistant response says workspace ${org}, but was captured in ${ev.voice.context.orgId}`)
+   }
++  const bound = voiceAnswerBindings(ev.voice?.answerKind, voiceBody)
++  if (bound.goalIds.length === 0) out.push("Voice/assistant response names no Goal (objectiveId)")
++  for (const g of bound.goalIds) if (g !== stage.originatingGoalId) out.push(`Voice/assistant response is for Goal ${g}, not ${stage.originatingGoalId}`)
++  const runReceipts = new Set(
++    buildLedger(goalBody.linkedRecords as never).filter((r) => r.runId === stage.runId).flatMap((r) => r.effects.map((e) => e.receiptId)),
++  )
++  for (const r of bound.receiptIds) {
++    if (!runReceipts.has(r)) out.push(`Voice/assistant response names receipt ${r}, which the Goal response doesn't record for run ${stage.runId}`)
++  }
++  if (ev.phase !== "before_measurement" && bound.receiptIds.length === 0) out.push("Voice/assistant response names no receipt (receiptId)")
+   const rendered =
+     ev.voice?.answerKind === "task_state" ? stage.taskState
+       : ev.voice?.answerKind === "execute_response" ? stage.executeResponse

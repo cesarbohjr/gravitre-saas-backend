@@ -1,0 +1,5 @@
+      Tests  88 passed (88)
+# tests 7
+# pass 7
+# fail 0
+tsc=0

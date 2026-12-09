@@ -1,0 +1,393 @@
+
+Running 32 tests using 2 workers
+
+[1/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › home as smbOwner
+[2/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › home as smbOwner
+[3/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goals as smbOwner
+[4/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goals as smbOwner
+[5/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goal-detail as smbMember
+[6/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › goal-detail as smbMember
+[7/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › plays as smbOwner
+[8/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › plays as smbOwner
+[9/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner
+[10/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner
+  1) [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner 
+
+    Error: [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "targets": [
+          ".bg-\\[color\\:var\\(--g-approval\\)\\]\\/12"
+        ]
+      }
+    ]
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  -  1
+    + Received  + 10
+
+    - Array []
+    + Array [
+    +   Object {
+    +     "help": "Elements must meet minimum color contrast ratio thresholds",
+    +     "id": "color-contrast",
+    +     "impact": "serious",
+    +     "targets": Array [
+    +       ".bg-\\[color\\:var\\(--g-approval\\)\\]\\/12",
+    +     ],
+    +   },
+    + ]
+
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+    > 65 |       expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
+         |                                                         ^
+      66 |     })
+      67 |   }
+      68 | })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:65:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-ba90e-peline-recovery-as-smbOwner-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-ba90e-peline-recovery-as-smbOwner-desktop-chromium/error-context.md
+
+
+  2) [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner 
+
+    Error: [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "targets": [
+          ".bg-\\[color\\:var\\(--g-approval\\)\\]\\/12"
+        ]
+      }
+    ]
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  -  1
+    + Received  + 10
+
+    - Array []
+    + Array [
+    +   Object {
+    +     "help": "Elements must meet minimum color contrast ratio thresholds",
+    +     "id": "color-contrast",
+    +     "impact": "serious",
+    +     "targets": Array [
+    +       ".bg-\\[color\\:var\\(--g-approval\\)\\]\\/12",
+    +     ],
+    +   },
+    + ]
+
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+    > 65 |       expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
+         |                                                         ^
+      66 |     })
+      67 |   }
+      68 | })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:65:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-ba90e-peline-recovery-as-smbOwner-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-ba90e-peline-recovery-as-smbOwner-mobile-chromium/error-context.md
+
+
+[11/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember
+[12/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember
+  3) [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember 
+
+    Error: [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "targets": [
+          ".contents:nth-child(2) > dd",
+          ".contents:nth-child(4) > dd",
+          ".contents:nth-child(5) > dd"
+        ]
+      }
+    ]
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  -  1
+    + Received  + 12
+
+    - Array []
+    + Array [
+    +   Object {
+    +     "help": "Elements must meet minimum color contrast ratio thresholds",
+    +     "id": "color-contrast",
+    +     "impact": "serious",
+    +     "targets": Array [
+    +       ".contents:nth-child(2) > dd",
+    +       ".contents:nth-child(4) > dd",
+    +       ".contents:nth-child(5) > dd",
+    +     ],
+    +   },
+    + ]
+
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+    > 65 |       expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
+         |                                                         ^
+      66 |     })
+      67 |   }
+      68 | })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:65:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-5805c-ges-run-detail-as-smbMember-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-5805c-ges-run-detail-as-smbMember-desktop-chromium/error-context.md
+
+
+  4) [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember 
+
+    Error: [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "targets": [
+          ".contents:nth-child(2) > dd",
+          ".contents:nth-child(4) > dd",
+          ".contents:nth-child(5) > dd"
+        ]
+      }
+    ]
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  -  1
+    + Received  + 12
+
+    - Array []
+    + Array [
+    +   Object {
+    +     "help": "Elements must meet minimum color contrast ratio thresholds",
+    +     "id": "color-contrast",
+    +     "impact": "serious",
+    +     "targets": Array [
+    +       ".contents:nth-child(2) > dd",
+    +       ".contents:nth-child(4) > dd",
+    +       ".contents:nth-child(5) > dd",
+    +     ],
+    +   },
+    + ]
+
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+    > 65 |       expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
+         |                                                         ^
+      66 |     })
+      67 |   }
+      68 | })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:65:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-5805c-ges-run-detail-as-smbMember-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-5805c-ges-run-detail-as-smbMember-mobile-chromium/error-context.md
+
+
+[13/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › approvals as enterpriseAdmin
+[14/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › approvals as enterpriseAdmin
+[15/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignments as mspOperatorInClient
+[16/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignments as mspOperatorInClient
+[17/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignment-detail as mspOperatorInClient
+[18/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › assignment-detail as mspOperatorInClient
+[19/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember
+[20/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember
+  5) [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1').first()
+
+
+      59 |       await page.goto(`/e2e/shots/${c.page}`)
+      60 |       await page.waitForLoadState("networkidle")
+    > 61 |       await expect(page.locator("h1").first()).toBeVisible()
+         |                                                ^
+      62 |       const violations = await axe(page)
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:61:48
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-3e113-xture-pages-ai-as-smbMember-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-3e113-xture-pages-ai-as-smbMember-desktop-chromium/error-context.md
+
+
+[21/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › billing-states as smbOwner
+  6) [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('h1').first()
+    Expected: visible
+    Timeout: 30000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('h1').first()
+
+
+      59 |       await page.goto(`/e2e/shots/${c.page}`)
+      60 |       await page.waitForLoadState("networkidle")
+    > 61 |       await expect(page.locator("h1").first()).toBeVisible()
+         |                                                ^
+      62 |       const violations = await axe(page)
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:61:48
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-3e113-xture-pages-ai-as-smbMember-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-3e113-xture-pages-ai-as-smbMember-mobile-chromium/error-context.md
+
+
+[22/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › billing-states as smbOwner
+[23/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › connectors as enterpriseAdmin
+[24/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › connectors as enterpriseAdmin
+[25/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin
+[26/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin
+  7) [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin 
+
+    Error: [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "targets": [
+          ".ent-updated",
+          ".ent-dim:nth-child(3) > .ent-dim-head > span:nth-child(1) > .w",
+          ".ent-dim:nth-child(4) > .ent-dim-head > span:nth-child(1) > .w"
+        ]
+      }
+    ]
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  -  1
+    + Received  + 12
+
+    - Array []
+    + Array [
+    +   Object {
+    +     "help": "Elements must meet minimum color contrast ratio thresholds",
+    +     "id": "color-contrast",
+    +     "impact": "serious",
+    +     "targets": Array [
+    +       ".ent-updated",
+    +       ".ent-dim:nth-child(3) > .ent-dim-head > span:nth-child(1) > .w",
+    +       ".ent-dim:nth-child(4) > .ent-dim-head > span:nth-child(1) > .w",
+    +     ],
+    +   },
+    + ]
+
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+    > 65 |       expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
+         |                                                         ^
+      66 |     })
+      67 |   }
+      68 | })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:65:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-6665c-d-center-as-enterpriseAdmin-desktop-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-6665c-d-center-as-enterpriseAdmin-desktop-chromium/error-context.md
+
+
+  8) [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin 
+
+    Error: [
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "targets": [
+          ".ent-updated"
+        ]
+      }
+    ]
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  -  1
+    + Received  + 10
+
+    - Array []
+    + Array [
+    +   Object {
+    +     "help": "Elements must meet minimum color contrast ratio thresholds",
+    +     "id": "color-contrast",
+    +     "impact": "serious",
+    +     "targets": Array [
+    +       ".ent-updated",
+    +     ],
+    +   },
+    + ]
+
+      63 |       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      64 |       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
+    > 65 |       expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
+         |                                                         ^
+      66 |     })
+      67 |   }
+      68 | })
+        at /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/e2e/front-journey/accessibility-axe.spec.ts:65:57
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e/front-journey/results/artifacts/accessibility-axe-Accessib-6665c-d-center-as-enterpriseAdmin-mobile-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e/front-journey/results/artifacts/accessibility-axe-Accessib-6665c-d-center-as-enterpriseAdmin-mobile-chromium/error-context.md
+
+
+[27/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-roles as enterpriseAdmin
+[28/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-roles as enterpriseAdmin
+[29/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-security as enterpriseAdmin
+[30/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-security as enterpriseAdmin
+[31/32] [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › audit as enterpriseAdmin
+[32/32] [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › audit as enterpriseAdmin
+  8 failed
+    [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner 
+    [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember 
+    [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember 
+    [desktop-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin 
+    [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › play-detail/pipeline_recovery as smbOwner 
+    [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › run-detail as smbMember 
+    [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › ai as smbMember 
+    [mobile-chromium] › e2e/front-journey/accessibility-axe.spec.ts:57:9 › Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages › settings-enterprise?section=command-center as enterpriseAdmin 
+  24 passed (1.1m)

@@ -1,0 +1,199 @@
+From 28d470bedd3912ab0a242a93bb6fffb1d2913b2e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 01:18:16 +0000
+Subject: [PATCH 3/4] Accessibility: axe WCAG 2.2 checks on fixture pages, and
+ the contrast failures they found
+
+New rendered spec: axe-core (the copy eslint-plugin-jsx-a11y already pins,
+so no dependency is added) runs WCAG 2.0/2.1/2.2 A and AA rules on 16 fixture
+pages across SMB, MSP and enterprise personas, desktop and phone, and fails
+on any serious or critical violation.
+
+It found text below 4.5:1, fixed with existing tokens:
+- Amber status pills (Play results pending, activity attention, workflow
+  task/approval): #e2a33a on its 12% tint was 2.01:1; the text now uses
+  --g-approval-bright (5.42:1). Dark mode keeps its light amber.
+- Run detail "None recorded": muted-foreground at 70% was 2.94:1; now
+  muted-foreground (5.46:1).
+- Enterprise Command center small text (updated time, weights, axis, foot
+  note): --gs-faint was 3.43:1 on white; now --gs-muted (5.38:1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/web/app/(app)/runs/[id]/page.tsx         |  2 +-
+ .../activity/activity-stat-strip.tsx          |  2 +-
+ .../web/components/gravitre/workflow-card.tsx |  4 +-
+ apps/web/components/plays/play-results.tsx    |  2 +-
+ .../settings/enterprise-sections.css          |  8 +--
+ e2e/front-journey/accessibility-axe.spec.ts   | 70 +++++++++++++++++++
+ 6 files changed, 79 insertions(+), 9 deletions(-)
+ create mode 100644 e2e/front-journey/accessibility-axe.spec.ts
+
+diff --git a/apps/web/app/(app)/runs/[id]/page.tsx b/apps/web/app/(app)/runs/[id]/page.tsx
+index 0f2bdbcec..62cadefdf 100644
+--- a/apps/web/app/(app)/runs/[id]/page.tsx
++++ b/apps/web/app/(app)/runs/[id]/page.tsx
+@@ -836,7 +836,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
+                   <dd
+                     className={cn(
+                       "min-w-0 text-pretty first-letter:uppercase",
+-                      value ? "text-foreground" : "text-muted-foreground/70",
++                      value ? "text-foreground" : "text-muted-foreground",
+                     )}
+                   >
+                     {value ?? "None recorded"}
+diff --git a/apps/web/components/activity/activity-stat-strip.tsx b/apps/web/components/activity/activity-stat-strip.tsx
+index f6c6c8fb4..0633a10cd 100644
+--- a/apps/web/components/activity/activity-stat-strip.tsx
++++ b/apps/web/components/activity/activity-stat-strip.tsx
+@@ -15,7 +15,7 @@ const DOT: Record<ActivityStat["tone"], string> = {
+ 
+ const ACTIVE: Record<ActivityStat["tone"], string> = {
+   info: "bg-info/10 text-info",
+-  attention: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]",
++  attention: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]",
+   neutral: "bg-[color:var(--g-surface-2)] text-foreground",
+   brand: "bg-[color:var(--g-emerald-pale)] text-[color:var(--g-brand-active)] dark:bg-[color:var(--g-emerald-soft)] dark:text-[color:var(--g-brand)]",
+ }
+diff --git a/apps/web/components/gravitre/workflow-card.tsx b/apps/web/components/gravitre/workflow-card.tsx
+index f94afb2e7..199c4e79a 100644
+--- a/apps/web/components/gravitre/workflow-card.tsx
++++ b/apps/web/components/gravitre/workflow-card.tsx
+@@ -75,9 +75,9 @@ const nodeIconMap: Record<string, IconName> = {
+ const nodeColors: Record<string, string> = {
+   source: "border-[color:var(--g-emerald)]/25 bg-[color:var(--g-emerald)]/10 text-[color:var(--g-emerald)]",
+   agent: "border-[color:var(--g-intelligence)]/25 bg-[color:var(--g-intelligence)]/10 text-[color:var(--g-intelligence)]",
+-  task: "border-[color:var(--g-approval)]/25 bg-[color:var(--g-approval)]/10 text-[color:var(--g-approval)]",
++  task: "border-[color:var(--g-approval)]/25 bg-[color:var(--g-approval)]/10 text-[color:var(--g-approval-bright)]",
+   connector: "border-[color:var(--g-signal)]/25 bg-[color:var(--g-signal)]/10 text-[color:var(--g-signal)]",
+-  approval: "border-[color:var(--g-approval)]/30 bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]",
++  approval: "border-[color:var(--g-approval)]/30 bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]",
+ }
+ 
+ const statusConfig = {
+diff --git a/apps/web/components/plays/play-results.tsx b/apps/web/components/plays/play-results.tsx
+index 8422624e0..7832062d9 100644
+--- a/apps/web/components/plays/play-results.tsx
++++ b/apps/web/components/plays/play-results.tsx
+@@ -31,7 +31,7 @@ const STATE_STYLE: Record<string, { rail: string; pill: string }> = {
+   },
+   "VERIFIED FAILURE": { rail: "bg-destructive", pill: "bg-destructive/10 text-destructive" },
+ }
+-const PENDING_STYLE = { rail: "bg-[color:var(--g-approval)]", pill: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]" }
++const PENDING_STYLE = { rail: "bg-[color:var(--g-approval)]", pill: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]" }
+ 
+ function statusIcon(state: string) {
+   if (state === "VERIFIED SUCCESS") return <CheckCircle2 className="size-4 text-[color:var(--g-emerald)]" />
+diff --git a/apps/web/components/settings/enterprise-sections.css b/apps/web/components/settings/enterprise-sections.css
+index 0644599bd..ff1433880 100644
+--- a/apps/web/components/settings/enterprise-sections.css
++++ b/apps/web/components/settings/enterprise-sections.css
+@@ -25,7 +25,7 @@
+ .gv-set .ent-card-sub { margin: 4px 0 12px; font-size: 13px; color: var(--gs-muted); }
+ .gv-set .ent-title { display: flex; gap: 8px; align-items: center; color: var(--gs-green); }
+ .gv-set .ent-title h3 { color: var(--gs-ink); }
+-.gv-set .ent-foot-note { font-size: 12px; color: var(--gs-faint); margin-top: 10px; line-height: 1.5; }
++.gv-set .ent-foot-note { font-size: 12px; color: var(--gs-muted); margin-top: 10px; line-height: 1.5; }
+ 
+ /* Health ring */
+ .gv-set .ent-hero { padding: 22px; display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
+@@ -41,11 +41,11 @@
+ .gv-set .ent-hero-text { flex: 1 1 260px; min-width: 0; }
+ .gv-set .ent-hero-text h3 { margin: 0; font-size: 18px; font-weight: 600; }
+ .gv-set .ent-hero-text p { margin: 8px 0 0; font-size: 14px; color: var(--gs-ink-3); line-height: 1.55; }
+-.gv-set .ent-updated { font-size: 12px; color: var(--gs-faint); margin-top: 8px; }
++.gv-set .ent-updated { font-size: 12px; color: var(--gs-muted); margin-top: 8px; }
+ 
+ .gv-set .ent-dim { padding: 8px 0; }
+ .gv-set .ent-dim-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+-.gv-set .ent-dim-head .w { color: var(--gs-faint); }
++.gv-set .ent-dim-head .w { color: var(--gs-muted); }
+ .gv-set .ent-dim .gs-track { margin-top: 6px; }
+ .gv-set .ent-dim-sum { font-size: 12px; color: var(--gs-muted); margin-top: 4px; }
+ 
+@@ -66,7 +66,7 @@
+ .gv-set .ent-bars { display: flex; align-items: flex-end; gap: 6px; height: 90px; margin-top: 14px; }
+ .gv-set .ent-bars span { flex: 1; min-width: 0; border-radius: 3px 3px 0 0; background: var(--gs-green-bright); transform-origin: bottom; animation: gsGrowY 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
+ .gv-set .ent-bars span.zero { background: var(--gs-red); }
+-.gv-set .ent-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--gs-faint); margin-top: 6px; }
++.gv-set .ent-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--gs-muted); margin-top: 6px; }
+ 
+ /* Regions and white label */
+ .gv-set .ent-regions { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+diff --git a/e2e/front-journey/accessibility-axe.spec.ts b/e2e/front-journey/accessibility-axe.spec.ts
+new file mode 100644
+index 000000000..f673b2afb
+--- /dev/null
++++ b/e2e/front-journey/accessibility-axe.spec.ts
+@@ -0,0 +1,70 @@
++import { existsSync, realpathSync } from "node:fs"
++import { join } from "node:path"
++
++import { expect, test, type Page } from "@playwright/test"
++
++import { enterpriseReads, installOverrides, persona, type Overrides } from "./fixtures"
++
++/**
++ * Automated WCAG 2.2 A/AA checks (axe-core) on the fixture pages, per persona, desktop and phone.
++ * LOCAL FIXTURES only. axe-core is the version eslint-plugin-jsx-a11y already pins in the lockfile
++ * (through eslint-config-next), so no dependency is added. axe finds a subset of WCAG failures;
++ * this is not a screen-reader or human accessibility review.
++ */
++/** apps/web → eslint-config-next → eslint-plugin-jsx-a11y → axe-core, through pnpm's real directories. Read lazily so a
++ * missing package fails these tests only, not the whole suite's load. */
++function axePath(): string {
++  const sibling = (pkgDir: string, name: string) => realpathSync(join(realpathSync(pkgDir), "..", name))
++  const next = join(__dirname, "..", "..", "apps", "web", "node_modules", "eslint-config-next")
++  const file = join(sibling(sibling(next, "eslint-plugin-jsx-a11y"), "axe-core"), "axe.min.js")
++  if (!existsSync(file)) throw new Error(`axe-core not found at ${file}`)
++  return file
++}
++
++const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
++
++/** `ready` names the page's main heading; the assistant opens as a window over the current page, so its heading is an h2. */
++type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string }
++const CASES: Case[] = [
++  { page: "home", who: "smbOwner" },
++  { page: "goals", who: "smbOwner" },
++  { page: "goal-detail", who: "smbMember" },
++  { page: "plays", who: "smbOwner" },
++  { page: "play-detail/pipeline_recovery", who: "smbOwner" },
++  { page: "run-detail", who: "smbMember" },
++  { page: "approvals", who: "enterpriseAdmin" },
++  { page: "assignments", who: "mspOperatorInClient" },
++  { page: "assignment-detail", who: "mspOperatorInClient" },
++  { page: "ai", who: "smbMember", ready: "What do you want to get done?" },
++  { page: "billing-states", who: "smbOwner" },
++  { page: "connectors", who: "enterpriseAdmin" },
++  { page: "settings-enterprise?section=command-center", who: "enterpriseAdmin", extra: enterpriseReads },
++  { page: "settings-roles", who: "enterpriseAdmin" },
++  { page: "settings-security", who: "enterpriseAdmin" },
++  { page: "audit", who: "enterpriseAdmin" },
++]
++
++async function axe(page: Page) {
++  await page.addScriptTag({ path: axePath() })
++  return page.evaluate(async (tags) => {
++    const w = window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: Array<{ id: string; impact: string | null; help: string; nodes: Array<{ target: unknown[] }> }> }> } }
++    const r = await w.axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] })
++    return r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, targets: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }))
++  }, TAGS)
++}
++
++test.describe("Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages", () => {
++  for (const c of CASES) {
++    test(`${c.page} as ${c.who}`, async ({ page }) => {
++      await installOverrides(page, { ...persona[c.who], ...c.extra })
++      await page.goto(`/e2e/shots/${c.page}`)
++      await page.waitForLoadState("networkidle")
++      const heading = c.ready ? page.getByRole("heading", { name: c.ready }) : page.locator("h1").first()
++      await expect(heading).toBeVisible()
++      const violations = await axe(page)
++      const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
++      test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
++      expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
++    })
++  }
++})
