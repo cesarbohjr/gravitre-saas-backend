@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any
 
 from app.config import Settings
@@ -313,18 +314,28 @@ def _has_citable_source(rows: list[dict[str, Any]]) -> bool:
     return False
 
 
-def _has_freshness_signal(rows: list[dict[str, Any]]) -> bool:
-    keys = (
-        "freshness_score",
-        "effective_at",
-        "valid_from",
-        "last_updated",
-        "published_at",
-    )
-    for row in rows:
-        if isinstance(row, dict) and any(row.get(k) is not None for k in keys):
-            return True
-    return False
+def _freshness_signals(row: dict[str, Any]) -> list[str]:
+    """Use the same validated signals for the prompt and its missing-date note."""
+    signals: list[str] = []
+    for key in ("effective_at", "valid_from", "last_updated", "published_at"):
+        raw = row.get(key)
+        if not isinstance(raw, str) or not raw or len(raw) > 40:
+            continue
+        try:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+                value = date.fromisoformat(raw).isoformat()
+            else:
+                stamp = datetime.fromisoformat(raw)
+                if stamp.utcoffset() is None:
+                    continue
+                value = stamp.isoformat()
+        except (ValueError, OverflowError):
+            continue
+        signals.append(f"{key}={value}")
+    score = row.get("freshness_score")
+    if type(score) in (int, float) and 0 <= score <= 1:
+        signals.append(f"freshness_estimate={score:g}")
+    return signals
 
 
 def substantive_rows(rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -391,10 +402,7 @@ def _evidence_digest(rows: list[dict[str, Any]]) -> str:
         meta_bits = []
         if row.get("authority_score") is not None:
             meta_bits.append(f"authority={row.get('authority_score')}")
-        for date_key in ("effective_at", "valid_from", "last_updated"):
-            if row.get(date_key):
-                meta_bits.append(f"{date_key}={row.get(date_key)}")
-                break
+        meta_bits.extend(_freshness_signals(row))
         suffix = f" ({'; '.join(meta_bits)})" if meta_bits else ""
         lines.append(f"[{index}] {label}{suffix}\n{body}")
     return "\n\n".join(lines)
@@ -429,7 +437,8 @@ async def assess_evidence_sufficiency(
             stance=STANCE_CORRECT,
         )
 
-    substantive = substantive_rows(rows)[:_MAX_SHOWN_SOURCES]
+    candidate_rows = substantive_rows(rows)
+    substantive = candidate_rows[:_MAX_SHOWN_SOURCES]
     if len(substantive) < max(1, bar.min_sources):
         return SufficiencyVerdict(
             sufficient=False,
@@ -474,9 +483,7 @@ async def assess_evidence_sufficiency(
             stance=STANCE_AMBIGUOUS,
         )
 
-    freshness_missing = bar.require_freshness_signal and not _has_freshness_signal(
-        substantive
-    )
+    freshness_missing = bar.require_freshness_signal and not any(map(_freshness_signals, substantive))
     digest = _evidence_digest(substantive)
     tried = ", ".join(sources_tried or []) or "unknown"
     prompt = (
@@ -488,7 +495,8 @@ async def assess_evidence_sufficiency(
         f"({bar.reason or 'general'}).\n"
         + (
             "A regulatory/legal standard means: the evidence must directly state the "
-            "answer, be attributable to a citable authority, and be current.\n"
+            "answer, be attributable to a citable authority, and be current. "
+            "The load-bearing subset must retain the source that supplies attribution.\n"
             if bar.name == BAR_REGULATORY
             else "A business standard means: the evidence must directly address the "
             "question well enough to answer without guessing.\n"
@@ -567,6 +575,20 @@ async def assess_evidence_sufficiency(
                 reason = "assessor referenced evidence outside the reviewed excerpts"
             else:
                 keep_indices = list(dict.fromkeys(ref - 1 for ref in keep))
+        if stance == STANCE_CORRECT:
+            retained = [substantive[index] for index in keep_indices] if keep_indices else substantive
+            if bar.require_citable_source and not _has_citable_source(retained):
+                # Refinement cannot borrow attribution from a source it drops.
+                stance = STANCE_AMBIGUOUS
+                keep_indices = []
+                gaps = ["no_citable_source", *(gap for gap in gaps if gap != "no_citable_source")]
+                confidence = None
+                reason = "the excerpts supporting the answer do not retain an attributable source"
+                freshness_missing = bar.require_freshness_signal and not any(map(_freshness_signals, retained))
+            elif not keep_indices and len(candidate_rows) > len(substantive):
+                # No explicit subset endorsed: use the reviewed prefix, not the
+                # unseen tail. Indices still refer to the same substantive list.
+                keep_indices = list(range(len(substantive)))
         sufficient = stance == STANCE_CORRECT
         # Keep the undated-evidence fact visible in the shortfall record when the
         # assessor concluded the evidence falls short, so the reported reason
