@@ -8,6 +8,9 @@ import { defineConfig, devices } from "@playwright/test"
  */
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3001"
 const port = new URL(baseURL).port || "3001"
+// Firefox and WebKit are opt-in (FJ_ENGINES=all): they need their own browser builds for the pinned
+// Playwright, which a Chromium-only machine doesn't have. Their results are reported separately.
+const otherEngines = process.env.FJ_ENGINES === "all"
 
 export default defineConfig({
   testDir: "./e2e/front-journey",
@@ -19,6 +22,8 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   reporter: [["list"], ["junit", { outputFile: "e2e/front-journey/results/junit.xml" }]],
   outputDir: "e2e/front-journey/results/artifacts",
+  // Reviewed screenshot baselines: one directory per project, no OS suffix; they are Linux renders.
+  snapshotPathTemplate: "{testDir}/__screenshots__/{projectName}/{testFilePath}/{arg}{ext}",
   use: {
     baseURL,
     trace: "retain-on-failure",
@@ -29,6 +34,12 @@ export default defineConfig({
   projects: [
     { name: "desktop-chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } } },
     { name: "mobile-chromium", use: { ...devices["Pixel 7"] } },
+    ...(otherEngines
+      ? [
+          { name: "desktop-firefox", use: { ...devices["Desktop Firefox"], viewport: { width: 1280, height: 800 } } },
+          { name: "desktop-webkit", use: { ...devices["Desktop Safari"], viewport: { width: 1280, height: 800 } } },
+        ]
+      : []),
   ],
   webServer: {
     command: `pnpm exec next dev --port ${port}`,
