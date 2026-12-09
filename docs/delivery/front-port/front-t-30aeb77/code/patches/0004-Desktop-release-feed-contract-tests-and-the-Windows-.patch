@@ -1,0 +1,208 @@
+From 7ed0eb3144a225cd93126def2ceffe7b380960c4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 02:41:17 +0000
+Subject: [PATCH 04/10] Desktop: release-feed contract tests and the
+ Windows/macOS runbook
+
+tests/release-feed-contract.test.mjs keeps the desktop app and the web
+release file in step: the feed has every field desktopRelease reads,
+the app version is equal in package.json, tauri.conf.json and
+Cargo.toml, a build is never older than the feed's minimum, and no
+in-app updater is added without a signing key and release decision.
+
+docs/delivery/FRONT_006_DESKTOP_RUNBOOK.md gives the exact Windows and
+macOS build, signature, notarization, install, update, rollback,
+uninstall and tamper steps for the production and QA apps, with the
+prerequisite for each. Nothing in it has been run on a device; the
+results matrix is all NOT RUN. The feed (0.3.0) behind the app (0.4.1)
+is recorded as a release step, not changed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../tests/release-feed-contract.test.mjs      |  46 +++++++
+ docs/delivery/FRONT_006_DESKTOP_RUNBOOK.md    | 122 ++++++++++++++++++
+ 2 files changed, 168 insertions(+)
+ create mode 100644 apps/desktop/tests/release-feed-contract.test.mjs
+ create mode 100644 docs/delivery/FRONT_006_DESKTOP_RUNBOOK.md
+
+diff --git a/apps/desktop/tests/release-feed-contract.test.mjs b/apps/desktop/tests/release-feed-contract.test.mjs
+new file mode 100644
+index 000000000..0a88706a6
+--- /dev/null
++++ b/apps/desktop/tests/release-feed-contract.test.mjs
+@@ -0,0 +1,46 @@
++import { test } from "node:test"
++import assert from "node:assert/strict"
++import { readFileSync } from "node:fs"
++import { dirname, join } from "node:path"
++import { fileURLToPath } from "node:url"
++
++// The desktop app reads the same release file the web /download page serves
++// (apps/web/public/desktop/latest.json -> /desktop/latest.json on each profile's own web origin).
++// These checks keep the two in step; moving the feed to a new version is a release step, not code.
++const here = dirname(fileURLToPath(import.meta.url))
++const desktop = join(here, "..")
++const feed = JSON.parse(readFileSync(join(desktop, "..", "web", "public", "desktop", "latest.json"), "utf8"))
++const VERSION = /^\d+(\.\d+){0,3}$/
++const parts = (v) => v.split(".").map((n) => Number.parseInt(n, 10) || 0)
++const newer = (a, b) => {
++  const x = parts(a), y = parts(b)
++  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
++  return false
++}
++
++test("the feed has every field the desktop app reads (src/lib/api.ts desktopRelease)", () => {
++  assert.match(feed.version, VERSION)
++  assert.match(feed.minimumSupported, VERSION)
++  assert.ok(!newer(feed.minimumSupported, feed.version), "minimumSupported can't be newer than version")
++  assert.match(feed.releaseUrl, /^https:\/\//)
++})
++
++test("the app version is the same in package.json, tauri.conf.json and Cargo.toml", () => {
++  const pkg = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).version
++  const conf = JSON.parse(readFileSync(join(desktop, "src-tauri", "tauri.conf.json"), "utf8")).version
++  const cargo = /^version\s*=\s*"([^"]+)"/m.exec(readFileSync(join(desktop, "src-tauri", "Cargo.toml"), "utf8"))?.[1]
++  assert.equal(conf, pkg)
++  assert.equal(cargo, pkg)
++})
++
++test("a build is never older than the minimum the feed requires, or it would refuse to run on release", () => {
++  const app = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).version
++  assert.ok(!newer(feed.minimumSupported, app), `app ${app} is older than minimumSupported ${feed.minimumSupported}`)
++})
++
++test("no in-app updater is configured until a signing key and release decision exist", () => {
++  const conf = JSON.parse(readFileSync(join(desktop, "src-tauri", "tauri.conf.json"), "utf8"))
++  assert.equal(conf.bundle?.createUpdaterArtifacts, false)
++  assert.equal(conf.plugins?.updater, undefined)
++  assert.doesNotMatch(readFileSync(join(desktop, "src-tauri", "Cargo.toml"), "utf8"), /tauri-plugin-updater/)
++})
+diff --git a/docs/delivery/FRONT_006_DESKTOP_RUNBOOK.md b/docs/delivery/FRONT_006_DESKTOP_RUNBOOK.md
+new file mode 100644
+index 000000000..44acc2cdd
+--- /dev/null
++++ b/docs/delivery/FRONT_006_DESKTOP_RUNBOOK.md
+@@ -0,0 +1,122 @@
++# FRONT-006 desktop: Windows and macOS build, install, update, rollback and uninstall
++
++**Status: prepared, NOT RUN.** Nothing here has been run on a Windows or macOS device, signed or
++notarized. Each step needs the prerequisite named and a person authorized to run it. Results are
++recorded in the matrix at the end, never assumed.
++
++Source: `apps/desktop` (Tauri v2), version 0.4.1 in `package.json`, `src-tauri/tauri.conf.json` and
++`src-tauri/Cargo.toml` (kept equal by `tests/release-feed-contract.test.mjs`).
++
++## What the app does about updates today
++
++- There is **no in-app updater**: no `tauri-plugin-updater`, no `plugins.updater`, no updater key,
++  `bundle.createUpdaterArtifacts: false`. The contract test fails if one is added without that decision.
++- The app reads its profile's release feed (`<appBase>/desktop/latest.json`, the same file as the web
++  `/download` page) and shows "update available" or, below `minimumSupported`, a blocking
++  "update required" screen that links to the release page. It never downloads or installs anything.
++- **Feed gap:** the feed says 0.3.0 while the app is 0.4.1. A 0.4.1 build reports "current". Moving
++  the feed (version, `minimumSupported`, `releaseUrl`, download URLs) is a release step done in the
++  same release as the installers, by the release owner. Front doesn't change it.
++- An in-app updater needs, in order: a release decision; an updater key pair (private key held by
++  the release owner, public key in `tauri.conf.json`); `createUpdaterArtifacts: true`; signed update
++  artifacts; and an invalid-signature test. Front implements it only after that decision.
++
++## Two apps: production and QA
++
++| | Production | QA |
++|---|---|---|
++| Build | `pnpm tauri build` | `pnpm tauri build --config src-tauri/tauri.qa.conf.json` with `VITE_GRAVITRE_QA_APP_BASE` and `VITE_GRAVITRE_QA_API_BASE` (https, not production) |
++| Identifier / name | `app.gravitre.desktop` / Gravitre | `app.gravitre.desktop.qa` / Gravitre QA |
++| Callback scheme | `gravitre://` | `gravitre-qa://` |
++| Credential store entry | service `app.gravitre.desktop`, account `session` | service `app.gravitre.desktop.qa`, account `session` |
++| Release feed | `https://gravitre.app/desktop/latest.json` | `<QA app origin>/desktop/latest.json` |
++
++A package whose build profile doesn't match its identifier shows "This build can't start" and makes
++no request. A QA app discards a session stored for other origins without reading its tokens.
++
++## Prerequisites (all owned by the release owner unless noted)
++
++| Need | Windows | macOS |
++|---|---|---|
++| Build host | Windows 10/11 x64, Node 20, pnpm, Rust stable (`x86_64-pc-windows-msvc`), WebView2, NSIS/WiX fetched by the Tauri CLI | macOS 13+, Xcode CLT, Node 20, pnpm, Rust stable with `aarch64-apple-darwin` and `x86_64-apple-darwin` |
++| Signing | Code-signing certificate (EV or OV) on the host; `bundle.windows.certificateThumbprint` and `timestampUrl` (or a `signCommand`) in a release-only config passed with `--config` | Developer ID Application certificate in the login keychain; `APPLE_SIGNING_IDENTITY` |
++| Notarization | — | `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_PATH` (or `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) |
++| Devices | Clean Windows 10 and 11 machines | Clean Apple silicon and Intel Macs on macOS 11+ |
++| QA origins (QA app only) | Real https QA web and API origins, and a QA web deploy with `NEXT_PUBLIC_DESKTOP_CALLBACK_SCHEME=gravitre-qa` (release owner / Algo) | same |
++
++Signing material never goes into the repository.
++
++## Windows
++
++```powershell
++cd apps\desktop
++pnpm install --frozen-lockfile
++pnpm test                                   # vitest + node tests
++pnpm tauri build --bundles nsis,msi --config <release-only signing config>
++# QA: $env:VITE_GRAVITRE_QA_APP_BASE="https://<qa web>"; $env:VITE_GRAVITRE_QA_API_BASE="https://<qa api>"
++#     pnpm tauri build --bundles nsis,msi --config src-tauri\tauri.qa.conf.json --config <signing config>
++```
++
++Artifacts: `src-tauri\target\release\bundle\nsis\Gravitre_0.4.1_x64-setup.exe` and
++`...\bundle\msi\Gravitre_0.4.1_x64_en-US.msi`.
++
++| Step | Command / action | Expected |
++|---|---|---|
++| Hash | `Get-FileHash -Algorithm SHA256 <file>` | Recorded next to the release |
++| Signature | `Get-AuthenticodeSignature <file>` | `Status: Valid`, signer is the release certificate, timestamped |
++| Install (per-user NSIS) | Run the `.exe`, or `.\Gravitre_0.4.1_x64-setup.exe /S` | Installs under `%LOCALAPPDATA%\Gravitre`; Start menu entry; `gravitre://` registered |
++| Install (MSI) | `msiexec /i Gravitre_0.4.1_x64_en-US.msi /qn /l*v install.log` | Same, per machine |
++| First run | Launch; SmartScreen | No "unknown publisher" warning (EV) or the expected reputation prompt (OV); sign in by browser code; session in Credential Manager |
++| Update | Install the next version's installer over this one | Same identifier, so the Credential Manager entry and settings stay; app shows the new version |
++| Rollback | Install the previous signed installer over the newer one (Tauri NSIS allows downgrade by default; check `bundle.windows.allowDowngrades` in the release config) | Previous version runs; session kept, or sign-in asked; never a broken state |
++| Uninstall (NSIS) | Settings → Apps → Gravitre → Uninstall, or `"%LOCALAPPDATA%\Gravitre\uninstall.exe" /S` | App and shortcuts removed. **The Credential Manager entry and WebView data remain** (no uninstall hook; product decision open) |
++| Uninstall (MSI) | `msiexec /x Gravitre_0.4.1_x64_en-US.msi /qn` | As above |
++| Tamper check | Change one byte of a copy of the signed `.exe`; run `Get-AuthenticodeSignature` | `HashMismatch`; Windows refuses or warns |
++
++## macOS
++
++```bash
++cd apps/desktop
++pnpm install --frozen-lockfile
++pnpm test
++export APPLE_SIGNING_IDENTITY="Developer ID Application: <team> (<TEAMID>)"
++export APPLE_API_ISSUER=... APPLE_API_KEY=... APPLE_API_KEY_PATH=...
++pnpm tauri build --target aarch64-apple-darwin --bundles app,dmg
++pnpm tauri build --target x86_64-apple-darwin --bundles app,dmg
++# QA: add VITE_GRAVITRE_QA_APP_BASE / VITE_GRAVITRE_QA_API_BASE and --config src-tauri/tauri.qa.conf.json
++```
++
++Artifacts: `src-tauri/target/<target>/release/bundle/dmg/Gravitre_0.4.1_<arch>.dmg` and
++`.../bundle/macos/Gravitre.app`.
++
++| Step | Command / action | Expected |
++|---|---|---|
++| Hash | `shasum -a 256 <dmg>` | Recorded next to the release |
++| Signature | `codesign --verify --deep --strict --verbose=2 Gravitre.app` | Valid, Developer ID, hardened runtime |
++| Microphone entitlement | `codesign -d --entitlements :- Gravitre.app \| grep audio-input` | `com.apple.security.device.audio-input` present |
++| Notarization | `xcrun stapler validate Gravitre.app` and `spctl -a -vvv -t install Gravitre.app` | Stapled; `accepted`, `source=Notarized Developer ID` |
++| Install | `hdiutil attach <dmg>`; `cp -R "/Volumes/Gravitre/Gravitre.app" /Applications/`; `hdiutil detach /Volumes/Gravitre` | Opens without a Gatekeeper block; `gravitre://` registered |
++| First Voice use | Talk | One microphone prompt; refusal, no mic and busy mic each show their own fix |
++| Update | Replace `/Applications/Gravitre.app` with the next version | Keychain item (service `app.gravitre.desktop`, account `session`) and settings stay |
++| Rollback | Replace with the previous notarized app | Previous version runs; session kept or sign-in asked |
++| Uninstall | Quit; `rm -rf /Applications/Gravitre.app` | App removed. **Keychain item and `~/Library/Application Support/app.gravitre.desktop` remain** (policy open). Manual clean-up: `security delete-generic-password -s app.gravitre.desktop -a session` |
++| Tamper check | Edit a resource inside a copy of the signed app; `codesign --verify` | Fails; Gatekeeper refuses |
++
++For QA, every command is the same with `Gravitre QA.app` and service `app.gravitre.desktop.qa`.
++
++## Results matrix (fill when run; everything NOT RUN today)
++
++| # | Case | Windows 10 | Windows 11 | macOS Apple silicon | macOS Intel |
++|---|---|---|---|---|---|
++| 1 | Signed build + hash recorded | NOT RUN — signing certificate | NOT RUN | NOT RUN — Developer ID | NOT RUN |
++| 2 | Notarized and stapled | — | — | NOT RUN — notarization credentials | NOT RUN |
++| 3 | Fresh install + first run, no OS warning | NOT RUN — clean device | NOT RUN | NOT RUN | NOT RUN |
++| 4 | Sign in, token in OS store | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
++| 5 | Microphone prompt and the four failure fixes | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
++| 6 | Deep link while running and while closed | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
++| 7 | Update over the previous version keeps session | NOT RUN — two signed versions | NOT RUN | NOT RUN | NOT RUN |
++| 8 | Rollback to the previous version | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
++| 9 | Uninstall, and what remains | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
++| 10 | Tampered installer refused | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
++| 11 | QA and production side by side; each refuses the other's link; no shared session | NOT RUN — real QA origins | NOT RUN | NOT RUN | NOT RUN |
++| 12 | QA package built without the QA profile shows "This build can't start", zero requests | NOT RUN on device (unit-tested) | NOT RUN | NOT RUN | NOT RUN |

@@ -1,0 +1,40 @@
+TypeError: (0 , m1OutcomeProof) is not a function
+ ❯ __tests__/gravitre/m1-same-run.test.ts:299:12
+    297|   })
+    298|   it("states what the captures prove: unknown before, one credit after…
+    299|     expect(m1OutcomeProof(joined(all()))).toEqual({
+       |            ^
+    300|       before_measurement: { total: "unknown", proves: true },
+    301|       after_attestation: { total: "measured:1", credits: 1, proves: tr…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/12]⎯
+
+ FAIL  __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > a missing Voice field is named with the endpoint that should produce it
+AssertionError: expected 'before_measurement: Voice/assistant r…' to match /names no Goal \(objectiveId\); produc…/
+
+[32m- Expected:[39m 
+/names no Goal \(objectiveId\); producer: Core conversation task_state\.lifecycle_envelope/
+
+[31m+ Received:[39m 
+"before_measurement: Voice/assistant response names no Goal (objectiveId)
+after_attestation: Voice/assistant response names no Goal (objectiveId)
+after_attestation: Voice/assistant response names no receipt (receiptId)
+after_replay: Voice/assistant response names no Goal (objectiveId)
+after_replay: Voice/assistant response names no receipt (receiptId)"
+
+ ❯ __tests__/gravitre/m1-same-run.test.ts:312:15
+    310|     const s = ORDER.map((p) => stage(p, { id: `v-ts-${p}`, kind: "task…
+    311|     const v = m1FixtureViolations(joined(s)).join("\n")
+    312|     expect(v).toMatch(/names no Goal \(objectiveId\); producer: Core c…
+       |               ^
+    313|     expect(v).toMatch(/names no receipt \(receiptId\); producer: Core …
+    314|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/12]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  12 failed | 22 passed (34)
+   Start at  02:34:21
+   Duration  516ms (transform 149ms, setup 26ms, collect 241ms, tests 23ms, environment 0ms, prepare 98ms)
+

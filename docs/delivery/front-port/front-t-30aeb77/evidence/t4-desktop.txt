@@ -1,0 +1,10 @@
+ Test Files  15 passed (15)
+      Tests  101 passed (101)
+   Start at  03:09:46
+   Duration  3.86s (transform 781ms, setup 0ms, collect 2.00s, tests 2.21s, environment 3.91s, prepare 974ms)
+
+vitest=0
+tsc=0
+# tests 11
+# pass 11
+# fail 0

@@ -1,0 +1,18 @@
+
+Running 14 tests using 1 worker
+
+[1/14] [desktop-chromium] › e2e/front-journey/enterprise-federation.spec.ts:49:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › a member sees the invite as pending, with no consent or invite controls
+[2/14] [desktop-chromium] › e2e/front-journey/enterprise-federation.spec.ts:59:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an admin's refused consent shows Core's reason, stays pending, and isn't retried
+[3/14] [desktop-chromium] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace
+[4/14] [desktop-chromium] › e2e/front-journey/msp-clients-isolation.spec.ts:55:7 › MSP Clients follow the selected workspace (fixtures) › a member of a workspace that isn't a partner sees why, with no join control
+[5/14] [desktop-chromium] › e2e/front-journey/msp-clients-isolation.spec.ts:62:7 › MSP Clients follow the selected workspace (fixtures) › another tab switches the workspace: this tab drops the partner's clients and billing, and asks again for the new one
+[6/14] [desktop-chromium] › e2e/front-journey/msp-clients-isolation.spec.ts:76:7 › MSP Clients follow the selected workspace (fixtures) › a late client list for the previous workspace is never shown in the new one
+[7/14] [desktop-chromium] › e2e/front-journey/msp-clients-isolation.spec.ts:88:7 › MSP Clients follow the selected workspace (fixtures) › a refused billing sync shows Core's reason and isn't retried
+[8/14] [mobile-chromium] › e2e/front-journey/enterprise-federation.spec.ts:49:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › a member sees the invite as pending, with no consent or invite controls
+[9/14] [mobile-chromium] › e2e/front-journey/enterprise-federation.spec.ts:59:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an admin's refused consent shows Core's reason, stays pending, and isn't retried
+[10/14] [mobile-chromium] › e2e/front-journey/enterprise-federation.spec.ts:74:7 › Enterprise federation follows Core's consent and the selected workspace (fixtures) › an accept answered after a workspace switch is not announced or shown in the new workspace
+[11/14] [mobile-chromium] › e2e/front-journey/msp-clients-isolation.spec.ts:55:7 › MSP Clients follow the selected workspace (fixtures) › a member of a workspace that isn't a partner sees why, with no join control
+[12/14] [mobile-chromium] › e2e/front-journey/msp-clients-isolation.spec.ts:62:7 › MSP Clients follow the selected workspace (fixtures) › another tab switches the workspace: this tab drops the partner's clients and billing, and asks again for the new one
+[13/14] [mobile-chromium] › e2e/front-journey/msp-clients-isolation.spec.ts:76:7 › MSP Clients follow the selected workspace (fixtures) › a late client list for the previous workspace is never shown in the new one
+[14/14] [mobile-chromium] › e2e/front-journey/msp-clients-isolation.spec.ts:88:7 › MSP Clients follow the selected workspace (fixtures) › a refused billing sync shows Core's reason and isn't retried
+  14 passed (43.6s)

@@ -1,0 +1,9 @@
+A-harness (patches 0001) alone on 90350498c: applies; 3 files, 0 differ from head
+B-desktop (patches 0002 0003 0004) alone on 90350498c: applies; 5 files, 0 differ from head
+C-map (patches 0006) alone on 90350498c: applies; 1 files, 0 differ from head
+D-qa-evidence (patches 0005 0007 0008 0009 0010) alone on 90350498c: applies; 61 files, 0 differ from head
+--- without front-s-9035049 (on 1432900c1):
+B-desktop alone on 1432900c1: applies; 0 file(s) differ from head
+D-qa-evidence alone on 1432900c1: applies; 0 file(s) differ from head
+A-harness alone on 1432900c1: does not apply (needs front-s-9035049)
+C-map alone on 1432900c1: does not apply (needs front-s-9035049)

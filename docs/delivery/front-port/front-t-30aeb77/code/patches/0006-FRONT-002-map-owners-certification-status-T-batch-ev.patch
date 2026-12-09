@@ -1,0 +1,188 @@
+From 26560bcedfd5afca44d4cf0d89bb99efca6a18cd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 03:03:12 +0000
+Subject: [PATCH 06/10] FRONT-002 map: owners, certification status, T-batch
+ evidence
+
+Adds an Owner row to every capability and a status line saying nothing
+is certified; joined review 95d2e7d is unreachable, so joined status is
+unverified. Evidence rows now cite the MSP clients and federation route
+cases, the desktop QA-isolation and release-feed checks with the
+Windows/macOS runbook, and what Algo's untouched captures do and don't
+prove for the M1 harness.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ docs/delivery/FRONT_002_CAPABILITY_MAP.md | 33 +++++++++++++++++------
+ 1 file changed, 25 insertions(+), 8 deletions(-)
+
+diff --git a/docs/delivery/FRONT_002_CAPABILITY_MAP.md b/docs/delivery/FRONT_002_CAPABILITY_MAP.md
+index 358d705fe..6315f56aa 100644
+--- a/docs/delivery/FRONT_002_CAPABILITY_MAP.md
++++ b/docs/delivery/FRONT_002_CAPABILITY_MAP.md
+@@ -1,6 +1,6 @@
+ # FRONT-002: capability-to-experience map (web and desktop)
+ 
+-**Source:** Front head at `28d470bed` (port of common source 4ae2a4bb).
++**Source:** Front source `front/q-5b8828b` (port of common source 4ae2a4bb); this revision adds owners and the T-batch evidence. The joined review 95d2e7d isn't reachable from this session, so joined status is unverified.
+ **Master Plan:** 7e9dd32, FRONT-002.
+ **Status: NOT CERTIFIED.** No capability below is certified.
+ 
+@@ -35,6 +35,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **Partial** | Present, but a part named in the row is missing or unverified. |
+ | **Gated** | Intentionally shown only to some roles, plans or environments. |
+ | **Unsupported** | Not offered. Front must not imply it is. |
++| **Certified** | Accepted on the integrated build with joined, hosted-by-role and (desktop) signed-device evidence. **No capability is certified.** |
+ 
+ ## Roles
+ 
+@@ -61,6 +62,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | Streaming, then pending task, then approval, then verified or uncertain. An answer for another workspace or a late answer is dropped. An unconfirmed Approve is held and never retried. Execution language says "sent" only on Core's receipt. |
+ | **Evidence** | U: 18 web unit files; desktop `ask-stops-with-its-workspace`. LR: none dedicated (only within the governed-outcome journey). J: NOT RUN. AH: NOT RUN. |
+ | **Status** | **Partial**: no dedicated rendered Chat journey and no hosted run |
++| **Owner** | Front (Claude): UI states and copy. Core (Codex): assistant, approval and lifecycle contract. |
+ 
+ ### Voice
+ 
+@@ -72,6 +74,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | Unavailable when the stream closes before its first byte (DEC-016), with no retry. Interruption and cancel. Outcome readout only from Core's readout. Microphone failures are named on desktop. |
+ | **Evidence** | U: 38 web unit files; DEC-016 loopback 8/8; desktop microphone 4. LR: smoke only (unreachable → 502 "Voice service unavailable"). J: **BLOCKED**. Algo's Voice readout is for a different run and lacks Goal and receipt fields. AH, ID: NOT RUN. |
+ | **Status** | **Partial**: live transport (DEC-015 contract) and joined capture are missing |
++| **Owner** | Front (Claude): customer-facing Voice UX. Algo: Voice transport, routing, reconnect and the joined M1 run. Core (Codex): lifecycle envelope and receipts. |
+ 
+ ### Agents
+ 
+@@ -83,6 +86,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | List, detail, capabilities, knowledge, memory, chat. Training freezes creation during persistence. |
+ | **Evidence** | U: 22 web unit files; desktop `agent-choice-per-workspace`. LR: responsive shots only. AH: NOT RUN. |
+ | **Status** | **Partial**: no rendered role journey |
++| **Owner** | Front (Claude): UI. Core (Codex): agent APIs and admin rule. |
+ 
+ ### Plays and workflows
+ 
+@@ -94,6 +98,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | An unconfirmed Play start is held across reloads per user, workspace and installation, with no duplicate runs. The pipeline and calendar show honest truncation. |
+ | **Evidence** | U: 12 web unit files. LR: `play-start-safeguard`, responsive. AH: NOT RUN (the Plays production acceptance workflow needs a human). |
+ | **Status** | **Implemented** (U, LR); not certified |
++| **Owner** | Front (Claude): UI. Core (Codex): runs, approvals and retries. Release owner: the Plays production acceptance workflow. |
+ 
+ ### Nexus (intelligence and recommendations)
+ 
+@@ -105,6 +110,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | Recommendations are advisory only. Learning-admission rejection is shown as rejected, not learned. |
+ | **Evidence** | U: 55 web unit files. LR: responsive shots only. J: Nexus rejected the joined run as unmeasured (Master Plan bounded evidence). AH: NOT RUN. |
+ | **Status** | **Partial**: Decision Genome and positive learning aren't certified (Core/Nexus) |
++| **Owner** | Front (Claude): UI. Algo: Nexus admission and learning. Core (Codex): decisions and admin rule. |
+ 
+ ### Connectors and marketplace
+ 
+@@ -116,6 +122,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | No third-party favicon requests on cards. Install states. |
+ | **Evidence** | U: 14 web unit files. LR: none dedicated. AH: NOT RUN. |
+ | **Status** | **Partial** |
++| **Owner** | Front (Claude): UI. Algo: connector integration. Core (Codex): grants and credentials. |
+ 
+ ### API keys / OAuth for external access
+ 
+@@ -127,6 +134,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | Front must not offer these as working. |
+ | **Evidence** | Master Plan: "NOT STARTED for backend authorization; frontend scaffolds only". |
+ | **Status** | **Unsupported** (Core) |
++| **Owner** | Front (Claude): UI. Core (Codex): keys, scopes and OAuth. |
+ 
+ ### Approvals
+ 
+@@ -138,6 +146,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | An unconfirmed decision is held on every surface with no second Approve. A refusal keeps Core's reason. Focus is kept and the change announced. |
+ | **Evidence** | U: 11 web unit files; desktop `store-approval-recovery`. LR: `approval-unconfirmed`, `run-approval-unconfirmed`, `assignment-approval-unconfirmed`. AH: NOT RUN. |
+ | **Status** | **Implemented** (U, LR); not certified |
++| **Owner** | Front (Claude): UI, hold-on-unconfirmed. Core (Codex): the one approval authority. |
+ 
+ ### Assignments and Push
+ 
+@@ -149,6 +158,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | An unconfirmed push is held across reloads and tabs. A later delivery time from Core is shown but doesn't release the hold. A refusal says nothing was pushed. |
+ | **Evidence** | U: lib 7 plus page tests. LR: `assignment-push-hold`, `-safeguard`, `-read-push` (24 checks). AH: NOT RUN. |
+ | **Status** | **Implemented**; durable reconciliation is Core's |
++| **Owner** | Front (Claude): UI and the local hold. Core (Codex): durable Push reconciliation (per-attempt record). |
+ 
+ ### Outcomes and Goals
+ 
+@@ -158,8 +168,9 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **Desktop** | — |
+ | **Roles and gates** | Read per workspace; Goal-scoped |
+ | **UI states and claims** | Unmeasured, measured zero, incomplete. One receipt counts once, and a replay counts once. Credit goes only to the originating Goal, after verification. Each run gets a trace and a last-verified line. |
+-| **Evidence** | U: 25 web unit files; M1 harness 22 + 11. LR: `governed-outcome-journey`, `outcome-trace`. J: **BLOCKED**. Goal capture exists; Voice capture lacks fields. AH: NOT RUN. |
++| **Evidence** | U: 25 web unit files; M1 harness: 50 passing, 1 skipped (environment UUID, one run/Goal/workspace/receipt across stages, source provenance, WebSocket refusal, separate UTC and Vancouver runs). LR: `governed-outcome-journey`, `outcome-trace`. J: **BLOCKED**. Algo's untouched captures (2691874d8) prove unknown → 1 credit → +0 on replay, but every stage is unverified: no capture context, a different Voice run, no Goal or receipt, environment not a UUID. 79ce705: NOT AVAILABLE. AH: NOT RUN. |
+ | **Status** | **Partial**: joined acceptance is open |
++| **Owner** | Front (Claude): ledger and outcome UI. Core (Codex): receipts and credit. Algo: joined same-run capture. |
+ 
+ ### Reporting and audit
+ 
+@@ -171,6 +182,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | Export failure is stated, not silent. |
+ | **Evidence** | U: 7 web unit files. LR: none dedicated. AH: NOT RUN. |
+ | **Status** | **Partial** |
++| **Owner** | Front (Claude): UI. Core (Codex): audit and report data. |
+ 
+ ### Billing, subscriptions and entitlements
+ 
+@@ -182,6 +194,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | Trial, past due, and a late 402 shown in the right workspace only. Checkout goes to Core through `proxyToFastApi`. |
+ | **Evidence** | U: 8 web unit files. LR: billing-states shot and late-402 journeys (earlier package). AH: NOT RUN. The billing Playwright spec is skipped in hosted CI (Master Plan). |
+ | **Status** | **Partial**: no hosted billing run |
++| **Owner** | Front (Claude): billing states and 402 handling. Core (Codex): billing, Stripe and entitlements. |
+ 
+ ### MSP administration and client isolation
+ 
+@@ -191,8 +204,9 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **Desktop** | Workspace switch (store) |
+ | **Roles and gates** | M-OP is owner in the MSP org and member in a client org. Client data is shown only inside the client. Partner health grants follow Core's status. |
+ | **UI states and claims** | A switch drops late answers and stale admin answers. A grant timeout is "couldn't be confirmed", not a failure that invites a second grant. |
+-| **Evidence** | U: 6 web unit files; desktop `store-workspace-switch`. LR: `workspace-switch-authority` (same-tab, cross-tab and environment-switch cases). AH: NOT RUN. |
++| **Evidence** | U: 6 web unit files; desktop `store-workspace-switch`. LR: `workspace-switch-authority` (same-tab, cross-tab and environment-switch cases); `msp-clients-isolation` on `/settings/clients` (member sees no join control; a cross-tab switch drops the client list and re-asks for the new org; a late client list isn't shown; a refused billing sync shows Core's reason after one call), desktop and phone, 9e3e478b2. AH: NOT RUN. |
+ | **Status** | **Implemented** (U, LR); partner grant panel is U only |
++| **Owner** | Front (Claude): Clients UI and the workspace boundary. Core (Codex): MSP program, client relationships and wholesale billing. |
+ 
+ ### Enterprise identity, federation and governance
+ 
+@@ -202,8 +216,9 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **Desktop** | — |
+ | **Roles and gates** | E-A only for writes. Scan, dismiss and snapshot are admin only, matching Core. Federation lists are keyed by user and workspace. |
+ | **UI states and claims** | A 403 makes the page read-only and moves focus to the heading. An action from a stale page sends nothing. |
+-| **Evidence** | U: 8 web unit files. LR: responsive shot only (federation and roles unit only). AH: NOT RUN. SSO with a real identity provider: NOT RUN. |
+-| **Status** | **Partial** |
++| **Evidence** | U: 8 web unit files. LR: `enterprise-federation` on `/settings/federation` (a member sees a pending invite with no consent controls; an admin's refused accept shows Core's reason, stays pending and isn't retried; an accept answered after a workspace switch is never announced and the old partner isn't shown), desktop and phone, 9e3e478b2. Removing the post-answer guard fails the switch case on both. Roles: unit only. AH: NOT RUN. SSO with a real identity provider: NOT RUN. |
++| **Status** | **Partial**: roles and security have no rendered case; SSO/SCIM is Core's |
++| **Owner** | Front (Claude): UI. Core (Codex): federation consent, SSO/SCIM and admin policy. |
+ 
+ ### Desktop shell
+ 
+@@ -212,9 +227,10 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **Web routes** | `/desktop/connect`, `/download` |
+ | **Desktop** | Sign-in, deep links, tray, shortcut, notifications, offline, update notice, StartupGate |
+ | **Roles and gates** | Per profile: production `gravitre://`, QA `gravitre-qa://`. Keychain entries are per app identifier. |
+-| **UI states and claims** | A profile and package mismatch won't start. Each app refuses the other's links. Update notice only; no in-app updater. |
+-| **Evidence** | U: vitest 88, node 7, cargo 3. Local unsigned `.deb`. ID/IS: NOT RUN. |
++| **UI states and claims** | A profile and package mismatch won't start, and nothing is restored or requested first. Each app refuses the other's links and sessions. Update notice only; no in-app updater. The published feed (0.3.0) is behind the app (0.4.1): publishing it is a release step. |
++| **Evidence** | U: vitest 101 (incl. `qa-isolation`: a missing or mismatched profile makes zero fetch and native calls; a session made for the other profile is removed, not restored), node 11 (incl. `release-feed-contract`), cargo 3. Runbook: `FRONT_006_DESKTOP_RUNBOOK.md` (Windows/macOS build, install, update, rollback, uninstall). Local unsigned `.deb`. ID/IS, signing, notarization: NOT RUN. |
+ | **Status** | **Partial**: Windows/macOS packaging, signing and devices are missing |
++| **Owner** | Front (Claude): app, profiles and runbook. Release owner: signing, notarization, devices, updater key, feed. |
+ 
+ ### Responsive web
+ 
+@@ -226,11 +242,12 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
+ | **UI states and claims** | No sideways scroll. The mobile toast clears the bottom nav. |
+ | **Evidence** | LR: `responsive-cases` and the 96-case audit, Chromium only. LR axe-core WCAG 2.2 A/AA (`accessibility-axe`): 16 pages × desktop and phone, 0 serious or critical violations after the contrast fixes in 28d470bed. WebKit, Firefox, screen readers and human review NOT RUN. |
+ | **Status** | **Partial** |
++| **Owner** | Front (Claude): layouts and rendered checks. Release owner / QA: hosted roles, engines, human usability. |
+ | | Native mobile (FRONT-007) is postlaunch and outside this map. |
+ 
+ ## What this map shows is missing
+ 
+-1. **Rendered journeys.** There are none for Chat, Agents, connectors, reporting, or enterprise federation and roles. These can be added locally with fixtures.
++1. **Rendered journeys.** There are none for Chat, Agents, connectors, reporting, or enterprise roles and security. These can be added locally with fixtures. MSP clients and federation now have route cases.
+ 2. **Joined evidence.** Only the Goal capture exists. The Voice capture lacks the Goal and receipt fields (owner: Algo/Core).
+ 3. **Hosted evidence.** None, by role (owner: release owner).
+ 4. **Installed desktop.** None (owner: release owner).

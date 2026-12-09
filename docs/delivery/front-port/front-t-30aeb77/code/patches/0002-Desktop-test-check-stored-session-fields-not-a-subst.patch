@@ -1,0 +1,57 @@
+From 70196e370019b622be53e42f9d375d5106270db7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 02:39:54 +0000
+Subject: [PATCH 02/10] Desktop test: check stored session fields, not a
+ substring of the JSON
+
+Two keychain tests asserted the stored metadata JSON didn't contain
+"acc". That JSON also holds a random storage-generation UUID, and about
+1 in 140 UUIDs contains "acc" as hex, so the test failed at random
+(seen once in this batch's run). The assertion now reads the stored
+fields: no accessToken or refreshToken, and no field equal to either
+token. Test-only; no behaviour change. 40/40 consecutive runs pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ apps/desktop/src/__tests__/session-keychain.test.ts | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/apps/desktop/src/__tests__/session-keychain.test.ts b/apps/desktop/src/__tests__/session-keychain.test.ts
+index 6d65a4339..05cf06b05 100644
+--- a/apps/desktop/src/__tests__/session-keychain.test.ts
++++ b/apps/desktop/src/__tests__/session-keychain.test.ts
+@@ -15,6 +15,15 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+ const KEY = "gravitre.desktop.session"
+ const meta = { orgId: "org_a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app", expiresAt: null }
+ 
++/** Read the stored fields: a substring check also matched the random storage generation id. */
++function expectNoTokensOnDisk() {
++  const kept = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>
++  expect(kept).not.toHaveProperty("accessToken")
++  expect(kept).not.toHaveProperty("refreshToken")
++  expect(Object.values(kept)).not.toContain("acc")
++  expect(Object.values(kept)).not.toContain("ref")
++}
++
+ async function fresh() {
+   vi.resetModules()
+   return import("../lib/session")
+@@ -36,7 +45,7 @@ describe("desktop tokens live in the OS credential store", () => {
+     const s = await fresh()
+     const session = await s.restoreSession()
+     expect(session).toMatchObject({ accessToken: "acc", refreshToken: "ref", orgId: "org_a" })
+-    expect(localStorage.getItem(KEY)).not.toMatch(/acc|ref"/)
++    expectNoTokensOnDisk()
+     expect(JSON.parse(keychain.get("session")!)).toMatchObject({ accessToken: "acc", refreshToken: "ref", storageGeneration: expect.any(String) })
+     expect(s.sessionPersistence()).toBe("keychain")
+   })
+@@ -61,7 +70,7 @@ describe("desktop tokens live in the OS credential store", () => {
+     localStorage.setItem(KEY, JSON.stringify({ ...meta, accessToken: "acc", refreshToken: "ref" }))
+     const s = await fresh()
+     expect((await s.restoreSession())?.accessToken).toBe("acc")
+-    expect(localStorage.getItem(KEY)).not.toContain("acc")
++    expectNoTokensOnDisk()
+     expect(s.sessionPersistence()).toBe("memory")
+   })
+ 

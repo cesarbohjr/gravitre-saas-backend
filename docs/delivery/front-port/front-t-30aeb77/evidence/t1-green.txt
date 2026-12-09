@@ -1,0 +1,60 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web
+
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 consumer view on a MOCK fixture > before approval: Approve is offered, nothing is complete, the run waits in its own Goal 2ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 consumer view on a MOCK fixture > after write verification but before SLA measurement: the write is complete, the Goal total hasn't moved 0ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 consumer view on a MOCK fixture > after independent SLA credit: the originating Goal's total moves once, no other Goal changes 1ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 consumer view on a MOCK fixture > when measurement is withheld: the total is marked incomplete, never a new value or zero 0ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 consumer view on a MOCK fixture > an accepted but unverified write is not announced and not called Complete 0ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 rules catch a wrong result (MOCK negative cases) > a result credited to another Goal 0ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 rules catch a wrong result (MOCK negative cases) > the run listed in a second Goal 0ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 rules catch a wrong result (MOCK negative cases) > the run listed twice in its Goal is shown once 0ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 rules catch a wrong result (MOCK negative cases) > credit before the run is verified 0ms
+ ✓ __tests__/gravitre/m1-consumer-view.test.ts > M1 rules catch a wrong result (MOCK negative cases) > credit counted twice for one run 0ms
+ ↓ __tests__/gravitre/m1-consumer-view.test.ts > M1 consumer view on Algo's JOINED execution-produced fixture > holds every M1 rule on the same run's Core answers
+ ✓ __tests__/lib/outcome-replay.test.ts > the same receipt on replay counts once > one run listing the same outcome twice shows one verified result 1ms
+ ✓ __tests__/lib/outcome-replay.test.ts > the same receipt on replay counts once > two distinct outcomes in one run stay two 5ms
+ ✓ __tests__/lib/outcome-replay.test.ts > the same receipt on replay counts once > a receipt already shown on a newer run is marked on the older one and not counted again 1ms
+ ✓ __tests__/lib/outcome-replay.test.ts > the same receipt on replay counts once > the M1 view shows a replayed run once, with no violation 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > positive control: three distinct scope-bound captures of one run > every stage is verified and nothing is violated 4ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 1: a run id in task state alone doesn't prove the workspace > task state naming the right run, captured in another workspace, is refused 1ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 1: a run id in task state alone doesn't prove the workspace > task state with no capture context at all doesn't count 1ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 1: a run id in task state alone doesn't prove the workspace > a loose task state with no captures fails the stage instead of passing 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 1: a run id in task state alone doesn't prove the workspace > wrong environment and unauthenticated captures are refused too 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 2: one post-measurement answer doesn't stand for the whole run > only the after-attestation stage has captures: before and after replay are reported unverified 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 2: one post-measurement answer doesn't stand for the whole run > the same Voice capture copied into every stage is refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 2: one post-measurement answer doesn't stand for the whole run > two captures claiming one stage, and a fixture of two runs, are refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > conflicting identifiers and wrong-scope refusals > the Voice answer for another run is refused (Algo's real Voice readout, BLOCKED_DIFFERENT_RUNS) 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > conflicting identifiers and wrong-scope refusals > a readout relabelled with the Goal run but stating another workspace is refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > conflicting identifiers and wrong-scope refusals > a Goal response for another Goal, or a view not rendered from the capture, is refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > conflicting identifiers and wrong-scope refusals > a wrong-workspace request must be refused; a 200 there, or no refusal captured, fails 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > positive control: a readout naming this run, Goal and receipt verifies 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > the right run reported against another Goal is refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > the right run and Goal with a receipt the Goal response doesn't record for this run is refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > a result that names no Goal or no receipt after attestation is unverified, with the missing field named 3ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > a receipt claimed before measurement is refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > every accepted path is bound: task state and execute response with another Goal are refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 3: a Voice result is bound to the Goal and the receipt, not just the run > conflicting Goals inside one answer are refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > Front reads Algo's Goal capture (Goal path only) > unknown before measurement (not zero), one credit after, none on replay 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > Front reads Algo's Goal capture (Goal path only) > three metrics and two outcomes on one receipt are one verified write, not several 1ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > Front reads Algo's Goal capture (Goal path only) > a cancelled run earns nothing and is shown as cancelled 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > the environment must be Core's environment UUID, not a name 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > a Voice answer stating another environment is refused, even when captured in the right one 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > stages scoped to different workspaces, environments, runs or Goals are one fixture only if all agree 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > the receipt after replay must be the receipt after attestation 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > request provenance must come from the source: request id and recorder, never blank 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > a reused request or capture is refused, also within one stage 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > stages out of time order are refused 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > UTC and Vancouver runs stay separate: one clock per fixture 1ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > the Voice wrong-workspace denial is the WebSocket's own answer: an error frame and close 1008 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > an HTTP status on a WebSocket refusal is invented and refused; so are a missing close or error frame 1ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > states what the captures prove: unknown before, one credit after attestation, none added on replay 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source > a missing Voice field is named with the endpoint that should produce it 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > consumer check: Algo's captures exactly as delivered (2691874d8), nothing added > the Goal path proves unknown before, one credit after attestation and none added on replay 0ms
+ ✓ __tests__/gravitre/m1-same-run.test.ts > consumer check: Algo's captures exactly as delivered (2691874d8), nothing added > the same-run gate stays closed, and each missing field is named 0ms
+
+ Test Files  3 passed (3)
+      Tests  50 passed | 1 skipped (51)
+   Start at  02:36:15
+   Duration  490ms (transform 229ms, setup 109ms, collect 730ms, tests 34ms, environment 0ms, prepare 162ms)
+

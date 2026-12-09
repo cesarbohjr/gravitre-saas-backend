@@ -1,0 +1,209 @@
+
+ RUN  v3.2.7 /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/desktop
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, profile missing (reads as production): blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, profile missing (reads as production): blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, profile missing (reads as production): blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, QA origins missing: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, QA origins missing: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > QA package, QA origins missing: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > production package built with the QA profile: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > production package built with the QA profile: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > production package built with the QA profile: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > identity can't be read: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > identity can't be read: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > identity can't be read: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > unknown identity: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > unknown identity: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > unknown identity: blocked, and nothing is fetched, restored or opened
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > positive control: a matching QA app starts, and only then does the app run
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > positive control: a matching QA app starts, and only then does the app run
+The current testing environment is not configured to support act(...)
+
+stderr | src/__tests__/qa-isolation.test.tsx > missing or mismatched profile: zero calls of any kind > positive control: a matching QA app starts, and only then does the app run
+The current testing environment is not configured to support act(...)
+
+ ❯ src/__tests__/qa-isolation.test.tsx (13 tests | 5 failed) 72ms
+   ✓ missing or mismatched profile: zero calls of any kind > QA package, profile missing (reads as production): blocked, and nothing is fetched, restored or opened 23ms
+   ✓ missing or mismatched profile: zero calls of any kind > QA package, QA origins missing: blocked, and nothing is fetched, restored or opened 5ms
+   ✓ missing or mismatched profile: zero calls of any kind > production package built with the QA profile: blocked, and nothing is fetched, restored or opened 4ms
+   ✓ missing or mismatched profile: zero calls of any kind > identity can't be read: blocked, and nothing is fetched, restored or opened 3ms
+   ✓ missing or mismatched profile: zero calls of any kind > unknown identity: blocked, and nothing is fetched, restored or opened 3ms
+   ✓ missing or mismatched profile: zero calls of any kind > positive control: a matching QA app starts, and only then does the app run 3ms
+   × session restore is bound to this build's profile > a QA app discards a production session left in its store, without reading its tokens 16ms
+     → expected { accessToken: 'acc', …(6) } to be null
+   ✓ session restore is bound to this build's profile > a QA app restores its own QA session 3ms
+   × session restore is bound to this build's profile > a QA session without an app origin gets the QA origin, never production's 3ms
+     → expected 'https://gravitre.app' to be 'https://qa.gravitre.app' // Object.is equality
+   × session restore is bound to this build's profile > a QA session pointing its web links at production is discarded 4ms
+     → expected { accessToken: 'acc', …(6) } to be null
+   × session restore is bound to this build's profile > production restores its own session and refuses a non-Gravitre origin 3ms
+     → expected { accessToken: 'acc', …(6) } to be null
+   × session restore is bound to this build's profile > a profile error restores nothing and touches no credential 1ms
+     → expected { accessToken: 'acc', …(6) } to be null
+   ✓ QA and production stay separate > own identifier, callback scheme, origins and release feed 0ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a QA app discards a production session left in its store, without reading its tokens
+AssertionError: expected { accessToken: 'acc', …(6) } to be null
+
+[32m- Expected:[39m 
+null
+
+[31m+ Received:[39m 
+{
+  "accessToken": "acc",
+  "apiBase": "https://gravitre-saas-backend-production.up.railway.app",
+  "appBase": "https://gravitre.app",
+  "environment": "production",
+  "expiresAt": null,
+  "orgId": "org_a",
+  "refreshToken": "ref",
+}
+
+ ❯ src/__tests__/qa-isolation.test.tsx:100:40
+     98|     stored({ apiBase: PROD_API, appBase: "https://gravitre.app" })
+     99|     const s = await session()
+    100|     expect(await s.restoreSession(QA)).toBeNull()
+       |                                        ^
+    101|     expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["secret_del…
+    102|     expect(localStorage.getItem(KEY)).toBeNull()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a QA session without an app origin gets the QA origin, never production's
+AssertionError: expected 'https://gravitre.app' to be 'https://qa.gravitre.app' // Object.is equality
+
+Expected: [32m"https://[7mqa.[27mgravitre.app"[39m
+Received: [31m"https://gravitre.app"[39m
+
+ ❯ src/__tests__/qa-isolation.test.tsx:114:51
+    112|     stored({ apiBase: QA.apiBase })
+    113|     const s = await session()
+    114|     expect((await s.restoreSession(QA))?.appBase).toBe(QA.appBase)
+       |                                                   ^
+    115|   })
+    116|   it("a QA session pointing its web links at production is discarded",…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a QA session pointing its web links at production is discarded
+AssertionError: expected { accessToken: 'acc', …(6) } to be null
+
+[32m- Expected:[39m 
+null
+
+[31m+ Received:[39m 
+{
+  "accessToken": "acc",
+  "apiBase": "https://gravitre-saas-backend-qa.up.railway.app",
+  "appBase": "https://gravitre.app",
+  "environment": "production",
+  "expiresAt": null,
+  "orgId": "org_a",
+  "refreshToken": "ref",
+}
+
+ ❯ src/__tests__/qa-isolation.test.tsx:119:40
+    117|     stored({ apiBase: QA.apiBase, appBase: "https://gravitre.app" })
+    118|     const s = await session()
+    119|     expect(await s.restoreSession(QA)).toBeNull()
+       |                                        ^
+    120|   })
+    121|   it("production restores its own session and refuses a non-Gravitre o…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > production restores its own session and refuses a non-Gravitre origin
+AssertionError: expected { accessToken: 'acc', …(6) } to be null
+
+[32m- Expected:[39m 
+null
+
+[31m+ Received:[39m 
+{
+  "accessToken": "acc",
+  "apiBase": "https://evil.example.com",
+  "appBase": "https://gravitre.app",
+  "environment": "production",
+  "expiresAt": null,
+  "orgId": "org_a",
+  "refreshToken": "ref",
+}
+
+ ❯ src/__tests__/qa-isolation.test.tsx:125:72
+    123|     expect((await (await session()).restoreSession(PRODUCTION_PROFILE)…
+    124|     stored({ apiBase: "https://evil.example.com", appBase: "https://gr…
+    125|     expect(await (await session()).restoreSession(PRODUCTION_PROFILE))…
+       |                                                                        ^
+    126|   })
+    127|   it("a profile error restores nothing and touches no credential", asy…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  src/__tests__/qa-isolation.test.tsx > session restore is bound to this build's profile > a profile error restores nothing and touches no credential
+AssertionError: expected { accessToken: 'acc', …(6) } to be null
+
+[32m- Expected:[39m 
+null
+
+[31m+ Received:[39m 
+{
+  "accessToken": "acc",
+  "apiBase": "https://gravitre-saas-backend-qa.up.railway.app",
+  "appBase": "https://qa.gravitre.app",
+  "environment": "production",
+  "expiresAt": null,
+  "orgId": "org_a",
+  "refreshToken": "ref",
+}
+
+ ❯ src/__tests__/qa-isolation.test.tsx:130:63
+    128|     stored({ apiBase: QA.apiBase, appBase: QA.appBase })
+    129|     const s = await session()
+    130|     expect(await s.restoreSession({ error: "no QA origin" })).toBeNull…
+       |                                                               ^
+    131|     expect(invoke).not.toHaveBeenCalled()
+    132|     expect(keychain.has("session")).toBe(true)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  5 failed | 8 passed (13)
+   Start at  02:37:51
+   Duration  562ms (transform 60ms, setup 0ms, collect 103ms, tests 72ms, environment 224ms, prepare 45ms)
+

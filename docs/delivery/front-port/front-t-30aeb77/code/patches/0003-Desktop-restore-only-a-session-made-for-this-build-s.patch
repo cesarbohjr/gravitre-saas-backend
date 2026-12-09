@@ -1,0 +1,263 @@
+From 8d47a688ef24d89b27a9e73304823b3b1ac14814 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 02:39:54 +0000
+Subject: [PATCH 03/10] Desktop: restore only a session made for this build's
+ profile
+
+restoreSession accepted any stored API and web origin and filled a
+missing web origin with production's. A QA app that had once run with
+production settings (the missing-profile case) kept that production
+session after being rebuilt correctly, and kept calling production.
+
+Restore now takes the build profile. A QA app keeps only a session for
+its own QA origins; production keeps only origins its sign-in accepts.
+Another profile's session is dropped unread: metadata removed and this
+app's own keychain entry deleted, with no token read and no request.
+A missing web origin is the profile's, never production's. A build
+with a profile error restores nothing and touches no credential.
+
+New tests also pin the startup gate: with a missing or mismatched
+profile, an unreadable or unknown identity, nothing under the gate
+runs (no fetch, no keychain call); a matching QA app runs. QA and
+production keep separate identifiers, schemes, origins and release
+feeds. Entitlements, deep-link, approval and offline code unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELSDe5omzd6spXjmih3
+---
+ .../src/__tests__/qa-isolation.test.tsx       | 142 ++++++++++++++++++
+ apps/desktop/src/lib/session.ts               |  37 +++--
+ 2 files changed, 168 insertions(+), 11 deletions(-)
+ create mode 100644 apps/desktop/src/__tests__/qa-isolation.test.tsx
+
+diff --git a/apps/desktop/src/__tests__/qa-isolation.test.tsx b/apps/desktop/src/__tests__/qa-isolation.test.tsx
+new file mode 100644
+index 000000000..0c08c486b
+--- /dev/null
++++ b/apps/desktop/src/__tests__/qa-isolation.test.tsx
+@@ -0,0 +1,142 @@
++// @vitest-environment jsdom
++import { act, useEffect, type ReactNode } from "react"
++import { createRoot, type Root } from "react-dom/client"
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
++
++import { APP_IDENTIFIERS, PRODUCTION_PROFILE, desktopProfile, type DesktopProfile } from "../lib/profile"
++import { StartupGate } from "../StartupGate"
++
++/**
++ * QA isolation, end to end at the boundaries Front owns. With a missing or mismatched profile nothing
++ * under the gate runs: no session restore, no sign-in, no release feed, no request. A correct QA app
++ * restores only a session for its own origins; a session a production-profile build left in its
++ * store is discarded unread, never used against production.
++ */
++const keychain = new Map<string, string>()
++const invoke = vi.fn(async (cmd: string, args: { name: string; value?: string }) => {
++  if (cmd === "secret_get") return keychain.get(args.name) ?? null
++  if (cmd === "secret_set") return void keychain.set(args.name, args.value!)
++  if (cmd === "secret_delete") return void keychain.delete(args.name)
++  throw new Error(cmd)
++})
++vi.mock("@tauri-apps/api/core", () => ({ invoke }))
++
++const QA_ENV = { VITE_GRAVITRE_PROFILE: "qa", VITE_GRAVITRE_QA_APP_BASE: "https://qa.gravitre.app", VITE_GRAVITRE_QA_API_BASE: "https://gravitre-saas-backend-qa.up.railway.app" }
++const QA = desktopProfile(QA_ENV) as DesktopProfile
++const KEY = "gravitre.desktop.session"
++const PROD_API = PRODUCTION_PROFILE.apiBase
++
++let fetchSpy: ReturnType<typeof vi.fn>
++beforeEach(() => {
++  ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
++  keychain.clear()
++  localStorage.clear()
++  invoke.mockClear()
++  fetchSpy = vi.fn(async () => new Response("{}"))
++  vi.stubGlobal("fetch", fetchSpy)
++})
++afterEach(() => {
++  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
++  vi.unstubAllGlobals()
++})
++
++async function session() {
++  vi.resetModules()
++  return import("../lib/session")
++}
++function stored(meta: Record<string, unknown>, tokens = { accessToken: "acc", refreshToken: "ref" }) {
++  const storageGeneration = "gen-1"
++  localStorage.setItem(KEY, JSON.stringify({ orgId: "org_a", environment: "production", expiresAt: null, ...meta, storageGeneration }))
++  keychain.set("session", JSON.stringify({ ...tokens, storageGeneration }))
++}
++
++describe("missing or mismatched profile: zero calls of any kind", () => {
++  let root: Root | null = null
++  let host: HTMLDivElement
++  afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null })
++  /** Stands in for the app: on mount it restores a session and asks production for the release feed. */
++  function Probe() {
++    useEffect(() => {
++      void invoke("secret_get", { name: "session" })
++      void fetch(`${PROD_API}/api/auth/companion-refresh`)
++      void fetch(PRODUCTION_PROFILE.releaseFeed)
++    }, [])
++    return <p>app</p>
++  }
++  const mount = async (node: ReactNode) => {
++    host = document.createElement("div")
++    document.body.appendChild(host)
++    root = createRoot(host)
++    await act(async () => { root!.render(node) })
++    await act(async () => { await Promise.resolve() })
++  }
++  const cases: [string, DesktopProfile | { error: string }, () => Promise<string>][] = [
++    ["QA package, profile missing (reads as production)", desktopProfile({}), async () => APP_IDENTIFIERS.qa],
++    ["QA package, QA origins missing", desktopProfile({ VITE_GRAVITRE_PROFILE: "qa" }), async () => APP_IDENTIFIERS.qa],
++    ["production package built with the QA profile", QA, async () => APP_IDENTIFIERS.production],
++    ["identity can't be read", QA, async () => { throw new Error("no tauri") }],
++    ["unknown identity", PRODUCTION_PROFILE, async () => "com.example.other"],
++  ]
++  for (const [name, profile, readIdentifier] of cases) {
++    it(`${name}: blocked, and nothing is fetched, restored or opened`, async () => {
++      await mount(<StartupGate profile={profile} readIdentifier={readIdentifier}><Probe /></StartupGate>)
++      expect(host.querySelector('[role="alert"]')).not.toBeNull()
++      expect(host.textContent).not.toContain("app​")
++      expect(fetchSpy).not.toHaveBeenCalled()
++      expect(invoke).not.toHaveBeenCalled()
++    })
++  }
++  it("positive control: a matching QA app starts, and only then does the app run", async () => {
++    await mount(<StartupGate profile={QA} readIdentifier={async () => APP_IDENTIFIERS.qa}><Probe /></StartupGate>)
++    expect(fetchSpy).toHaveBeenCalledTimes(2)
++    expect(invoke).toHaveBeenCalledTimes(1)
++  })
++})
++
++describe("session restore is bound to this build's profile", () => {
++  it("a QA app discards a production session left in its store, without reading its tokens", async () => {
++    stored({ apiBase: PROD_API, appBase: "https://gravitre.app" })
++    const s = await session()
++    expect(await s.restoreSession(QA)).toBeNull()
++    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["secret_delete"])
++    expect(localStorage.getItem(KEY)).toBeNull()
++    expect(keychain.has("session")).toBe(false)
++    expect(fetchSpy).not.toHaveBeenCalled()
++  })
++  it("a QA app restores its own QA session", async () => {
++    stored({ apiBase: QA.apiBase, appBase: QA.appBase })
++    const s = await session()
++    expect(await s.restoreSession(QA)).toMatchObject({ accessToken: "acc", apiBase: QA.apiBase, appBase: QA.appBase })
++  })
++  it("a QA session without an app origin gets the QA origin, never production's", async () => {
++    stored({ apiBase: QA.apiBase })
++    const s = await session()
++    expect((await s.restoreSession(QA))?.appBase).toBe(QA.appBase)
++  })
++  it("a QA session pointing its web links at production is discarded", async () => {
++    stored({ apiBase: QA.apiBase, appBase: "https://gravitre.app" })
++    const s = await session()
++    expect(await s.restoreSession(QA)).toBeNull()
++  })
++  it("production restores its own session and refuses a non-Gravitre origin", async () => {
++    stored({ apiBase: PROD_API, appBase: "https://gravitre.app" })
++    expect((await (await session()).restoreSession(PRODUCTION_PROFILE))?.apiBase).toBe(PROD_API)
++    stored({ apiBase: "https://evil.example.com", appBase: "https://gravitre.app" })
++    expect(await (await session()).restoreSession(PRODUCTION_PROFILE)).toBeNull()
++  })
++  it("a profile error restores nothing and touches no credential", async () => {
++    stored({ apiBase: QA.apiBase, appBase: QA.appBase })
++    const s = await session()
++    expect(await s.restoreSession({ error: "no QA origin" })).toBeNull()
++    expect(invoke).not.toHaveBeenCalled()
++    expect(keychain.has("session")).toBe(true)
++  })
++})
++
++describe("QA and production stay separate", () => {
++  it("own identifier, callback scheme, origins and release feed", () => {
++    expect(APP_IDENTIFIERS.qa).not.toBe(APP_IDENTIFIERS.production)
++    expect(QA.scheme).not.toBe(PRODUCTION_PROFILE.scheme)
++    for (const k of ["appBase", "apiBase", "releaseFeed"] as const) expect(QA[k]).not.toBe(PRODUCTION_PROFILE[k])
++  })
++})
+diff --git a/apps/desktop/src/lib/session.ts b/apps/desktop/src/lib/session.ts
+index d6f35d6e0..76d1d0ea8 100644
+--- a/apps/desktop/src/lib/session.ts
++++ b/apps/desktop/src/lib/session.ts
+@@ -1,4 +1,4 @@
+-import { PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
++import { BUILD_PROFILE, PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
+ 
+ export type DesktopSession = {
+   accessToken: string
+@@ -48,8 +48,20 @@ function readStored(): StoredSession | null {
+   }
+ }
+ 
+-function complete(meta: Partial<DesktopSession>, tokens: Partial<Tokens>): DesktopSession | null {
+-  if (!tokens.accessToken || !meta.orgId || !meta.apiBase) return null
++/**
++ * Whether a stored session was made for this build's origins. A QA app keeps only sessions for its
++ * own QA origins; production keeps only origins its sign-in accepts. Anything else, such as a session
++ * a production-profile build left in the QA app's store, is never used.
++ */
++function belongsTo(meta: Partial<DesktopSession>, profile: DesktopProfile): boolean {
++  if (!meta.apiBase) return false
++  if (profile.name === "qa") return meta.apiBase === profile.apiBase && (!meta.appBase || meta.appBase === profile.appBase)
++  const ok = (v: string) => allowedBase(v, "") === v
++  return ok(meta.apiBase) && (!meta.appBase || ok(meta.appBase))
++}
++
++function complete(meta: Partial<DesktopSession>, tokens: Partial<Tokens>, profile: DesktopProfile): DesktopSession | null {
++  if (!tokens.accessToken || !meta.orgId || !meta.apiBase || !belongsTo(meta, profile)) return null
+   return {
+     accessToken: tokens.accessToken,
+     refreshToken: tokens.refreshToken || "",
+@@ -57,14 +69,14 @@ function complete(meta: Partial<DesktopSession>, tokens: Partial<Tokens>): Deskt
+     orgId: meta.orgId,
+     environment: meta.environment || "production",
+     apiBase: meta.apiBase,
+-    appBase: meta.appBase || "https://gravitre.app",
++    appBase: meta.appBase || profile.appBase,
+   }
+ }
+ 
+ /** Browser preview only: the whole session in localStorage. The desktop app never keeps tokens there. */
+-export function loadSession(): DesktopSession | null {
++export function loadSession(profile: DesktopProfile = PRODUCTION_PROFILE): DesktopSession | null {
+   const stored = readStored()
+-  return stored ? complete(stored, stored) : null
++  return stored ? complete(stored, stored, profile) : null
+ }
+ 
+ function writeMeta(session: DesktopSession, storageGeneration: string) {
+@@ -78,15 +90,18 @@ function writeMeta(session: DesktopSession, storageGeneration: string) {
+  * removed from localStorage either way. With no credential store, they stay in memory only:
+  * the person signs in again next launch rather than having tokens written to disk in plain text.
+  */
+-export async function restoreSession(): Promise<DesktopSession | null> {
++export async function restoreSession(profile: DesktopProfile | { error: string } = BUILD_PROFILE): Promise<DesktopSession | null> {
++  // A build without a usable profile restores nothing and touches no credential.
++  if ("error" in profile) return null
+   if (!inTauri()) {
+     persistence = "browser"
+-    return loadSession()
++    return loadSession(profile)
+   }
+   const before = localStorage.getItem(KEY)
+   const stored = readStored()
+-  if (!stored) {
+-    // Never let cleanup race a later sign-in's queued write.
++  if (!stored || !belongsTo(stored, profile)) {
++    // Another profile's session is dropped unread. Never let cleanup race a later sign-in's queued write.
++    if (stored) localStorage.removeItem(KEY)
+     await queue(() => secret("secret_delete", {}).catch(() => {}))
+     return null
+   }
+@@ -112,7 +127,7 @@ export async function restoreSession(): Promise<DesktopSession | null> {
+     tokens = legacy.accessToken ? legacy : null
+   }
+   if (localStorage.getItem(KEY) !== before) return null
+-  const session = complete(stored, tokens || {})
++  const session = complete(stored, tokens || {}, profile)
+   if (session && storageGeneration) writeMeta(session, storageGeneration)
+   else localStorage.removeItem(KEY)
+   return session
