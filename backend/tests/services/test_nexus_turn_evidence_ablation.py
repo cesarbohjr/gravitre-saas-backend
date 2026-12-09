@@ -106,6 +106,8 @@ async def test_unscoped_agent_correlation_cannot_rank_a_goal_recommendation(spok
         {"status": "correlational_insufficient_data"},
         {"status": "correlational_fallback", "best_agent_win_rate": 0.95,
          "best_agent_id": "unscoped-agent", "causation_established": True},
+        {"status": "unknown_fixture_status", "best_agent_win_rate": 0.95},
+        {"status": "revoked", "best_agent_win_rate": 0.95},
     )
     if grouped:
         service._run_catalog_capabilities = AsyncMock(return_value={

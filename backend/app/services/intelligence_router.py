@@ -44,8 +44,8 @@ logger = get_logger(__name__)
 
 CAPABILITY_NAMES = ("contextual", "sentiment", "causal", "temporal", "relational", "adaptive", "predictive")
 ENRICHMENT_TIMEOUT_SECONDS = 1.5
-# Preserve known domain-prediction uncertainty labels, never their payloads.
-_DOMAIN_PREDICTION_STATUS_ONLY = frozenset({
+# Preserve known evidence uncertainty labels, never their payloads.
+_STATUS_ONLY_EVIDENCE = frozenset({
     "correlational_insufficient_data", "deferred", "disabled", "disabled_or_unavailable",
     "dormant", "expired", "insufficient_data", "insufficient_entity_match",
     "insufficient_samples", "missing_entity", "not_available", "not_requested",
@@ -63,6 +63,36 @@ CATALOG_CAPABILITIES = {
     "retrieval_memory_learner": "adaptive", "memory_promotion_scorer": "adaptive",
     "active_learning": "adaptive", "meta_learning": "adaptive", "federated_learning": "adaptive",
 }
+
+
+def _evidence_status(capability: str, value: Any) -> str:
+    if isinstance(value, str) and (
+        value in _STATUS_ONLY_EVIDENCE or value in {"ok", "available"}
+        or (capability == "causal" and value == "correlational_fallback")
+    ):
+        return value
+    return "unavailable"
+
+
+def _service_advisory_data(capability: str, slot: dict[str, Any]) -> Any:
+    status = _evidence_status(capability, slot.get("status"))
+    data = slot.get("data")
+    if status not in _STATUS_ONLY_EVIDENCE:
+        return data
+    summary = {"status": status}
+    if (capability == "causal" and status in {"insufficient_data", "insufficient_samples"}
+            and isinstance(data, dict) and data.get("causation_established") is False):
+        summary["causation_established"] = False
+    return summary
+
+
+def _catalog_advisory_result(result: Any) -> dict[str, Any]:
+    if isinstance(result, dict) and result.get("status") == "ok" and result.get("used_fallback") is False:
+        return result
+    status = result.get("status") if isinstance(result, dict) else None
+    if not isinstance(status, str) or status not in _STATUS_ONLY_EVIDENCE:
+        status = "not_verified"
+    return {"status": status, "used_fallback": True, "advisory_only": True}
 
 
 def _causal_prompt_evidence(slot: dict[str, Any]) -> dict[str, Any]:
@@ -117,6 +147,18 @@ def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role
     for key in CAPABILITY_NAMES:
         value = capabilities.get(key)
         if not isinstance(value, dict):
+            continue
+        status = _evidence_status(key, value.get("status"))
+        if status in _STATUS_ONLY_EVIDENCE:
+            status_only = {
+                "status": status,
+                "source": str(value.get("source") or "unknown")[:120],
+                "advisory_only": True,
+            }
+            summary = _service_advisory_data(key, value)
+            if "causation_established" in summary:
+                status_only["data"] = {"causation_established": False}
+            bounded[key] = status_only
             continue
         if key == "causal":
             value = _causal_prompt_evidence(value)
@@ -471,7 +513,7 @@ class IntelligenceRouter:
             else:
                 status = retrieved.get("status")
                 graph = {"status": status if isinstance(status, str)
-                         and status in _DOMAIN_PREDICTION_STATUS_ONLY else "unavailable"}
+                         and status in _STATUS_ONLY_EVIDENCE else "unavailable"}
                 enrichments["graph"] = graph
 
         def evidence(source: str, value: Any, *, default: str = "not_requested") -> dict[str, Any]:
@@ -510,15 +552,16 @@ class IntelligenceRouter:
             slot = enrichments["capabilities"][capability]
             successful = any(isinstance(row, dict) and row.get("status") == "ok"
                              and row.get("used_fallback") is False for row in models.values())
-            base_status = slot["status"]
+            base_status = _evidence_status(capability, slot["status"])
             status = "available" if successful else base_status
             if base_status in {"not_requested", "missing_entity", "unavailable", "disabled_or_unavailable"} and not successful:
                 status = ("deferred" if deferred else "unavailable" if any(
                     isinstance(row, dict) and row.get("status") == "unavailable" for row in models.values()
                 ) else "insufficient_data")
             enrichments["capabilities"][capability] = evidence(slot["source"], {
-                "status": status, "service_evidence": slot.get("data"),
-                "catalog_models": models, "advisory_only": True,
+                "status": status, "service_evidence": _service_advisory_data(capability, slot),
+                "catalog_models": {name: _catalog_advisory_result(row) for name, row in models.items()},
+                "advisory_only": True,
             })
         return enrichments
 
@@ -583,7 +626,7 @@ class IntelligenceRouter:
                     predictions[model] = row
                     continue
                 status = "not_verified"
-            status = status if isinstance(status, str) and status in _DOMAIN_PREDICTION_STATUS_ONLY else "unavailable"
+            status = status if isinstance(status, str) and status in _STATUS_ONLY_EVIDENCE else "unavailable"
             predictions[model] = {"status": status, "advisory_only": True}
         return {"domain": domain, "predictions": predictions, "scope_note": SCOPE_NOTE,
                 "advisory_only": True, "status": "available" if any(
