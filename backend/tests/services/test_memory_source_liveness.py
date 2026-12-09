@@ -516,19 +516,15 @@ async def test_connector_delete_route_invalidates_before_provider_revoke(monkeyp
 # ---------------------------------------------------------------- workflow outcome memory
 
 
-def test_workflow_outcome_memory_drops_provider_error_text_with_lineage_on():
-    """An untagged outcome memory cannot be purged by source, so with lineage on it keeps
-    the error count, not the provider's text. Off: unchanged."""
+def test_workflow_outcome_memory_never_retains_provider_error_text():
+    """Derived run memory always keeps only the count, regardless of lineage."""
     from app.workflows.execution_engine_runtime import _outcome_memory_insight
 
-    errors = ["HubSpot 400: contact jane@acme.com is archived", "b", "c", "d"]
-    assert _outcome_memory_insight("r1", "failed", errors, OFF) == (
-        "Run r1 finished with status failed. Errors: HubSpot 400: contact jane@acme.com is archived; b; c"
-    )
-    assert _outcome_memory_insight("r1", "failed", errors, ON) == (
+    errors = ["synthetic private provider detail", "b", "c", "d"]
+    assert _outcome_memory_insight("r1", "failed", errors) == (
         "Run r1 finished with status failed. 4 step error(s); details are on the run."
     )
-    assert _outcome_memory_insight("r1", "completed", [], ON) == "Run r1 finished with status completed."
+    assert _outcome_memory_insight("r1", "completed", []) == "Run r1 finished with status completed."
 
 
 # ---------------------------------------------------------------- context engine account inputs

@@ -81,6 +81,21 @@ class CacheService:
         self._record(namespace, hit=False)
         return None
 
+    def get_revocation_epoch_sync(self, namespace: str, org_id: str) -> str:
+        """Read the configured shared authority, never its local fallback."""
+        if not str(getattr(self.settings, "redis_url", "") or "").strip():
+            value = self.get_sync(namespace, org_id)
+        else:
+            if self._redis is None:
+                raise ConnectionError("Shared revocation storage unavailable")
+            raw = self._redis.get(self._key(namespace, org_id))
+            value = json.loads(raw) if raw is not None else None
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("Invalid revocation epoch")
+        return value
+
     def set_sync(self, namespace: str, value: Any, ttl_seconds: int, *parts: str) -> None:
         key = self._key(namespace, *parts)
         payload = json.dumps(value, default=str)
