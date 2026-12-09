@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { createApi } from "@companion/api"
-import { scopeKey, clearAllUnconfirmed } from "@companion/recovery"
+import { scopeKey, jobScopeKey, clearAllUnconfirmed } from "@companion/recovery"
 import { Approvals } from "./screens/Approvals"
+import { Assignments } from "./screens/Assignments"
 import { SignIn } from "./screens/SignIn"
 import { acceptAuthLink } from "./lib/sign-in"
 import { NOT_REMEMBERED, type SessionKeeper } from "./lib/session-keeper"
@@ -17,6 +18,7 @@ export function App(props: {
   const session = useSyncExternalStore(keeper.subscribe, keeper.get)
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [tab, setTab] = useState<"approvals" | "assignments">("approvals")
   const api = useMemo(() => createApi(keeper), [keeper])
 
   useEffect(() => { void keeper.restore().finally(() => setReady(true)) }, [keeper])
@@ -36,10 +38,22 @@ export function App(props: {
 
   const pinned = session
   const scope = scopeKey(pinned.orgId, pinned.environment)
+  const jobScope = jobScopeKey(pinned.orgId, pinned.environment)
+  // Every read and write is pinned to the workspace this screen was opened for.
+  const stillCurrent = () => keeper.get()?.orgId === pinned.orgId && keeper.get()?.environment === pinned.environment
+  const openWeb = (path: string) => void props.openWeb(`${pinned.appBase}${path}`)
   return (
     <>
       {notice ? <p role="status" className="note banner">{notice}</p> : null}
-      <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={(path) => void props.openWeb(`${pinned.appBase}${path}`)} stillCurrent={() => keeper.get()?.orgId === pinned.orgId && keeper.get()?.environment === pinned.environment} />
+      {tab === "approvals" ? (
+        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} />
+      ) : (
+        <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} />
+      )}
+      <nav className="tabs" aria-label="Sections">
+        <button className={tab === "approvals" ? "on" : ""} aria-current={tab === "approvals" ? "page" : undefined} onClick={() => setTab("approvals")}>Approvals</button>
+        <button className={tab === "assignments" ? "on" : ""} aria-current={tab === "assignments" ? "page" : undefined} onClick={() => setTab("assignments")}>Assignments</button>
+      </nav>
       <footer className="bar">
         <button className="btn secondary" onClick={() => { clearAllUnconfirmed(); void keeper.clear() }}>Sign out</button>
       </footer>

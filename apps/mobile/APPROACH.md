@@ -30,6 +30,18 @@ Evidence from the repository:
 | Workspace | Decisions are pinned to the signed-in workspace. A changed workspace sends nothing and says so. | `src/App.tsx`, `src/lib/decide.ts` |
 | Sign-out | Clears the Keychain entry and every held decision, so the next account is never told about "your earlier decision". | `src/App.tsx` |
 
+## Slice 3: Assignments (FRONT-007)
+
+| Area | Behaviour | Where |
+|---|---|---|
+| Sections | A bottom tab bar switches between Approvals and Assignments. Both screens are keyed by the signed-in workspace and environment, so a change of workspace remounts them and drops what the previous one showed. | `src/App.tsx` |
+| List | Core's own assignment list (`GET /api/agent-jobs`), mapped with the desktop companion's `toAssignment`, so status words match desktop. Waiting for a person comes first, then running, then the rest. The list never offers a decision. A list that arrives after the workspace changed is dropped. | `src/screens/Assignments.tsx` |
+| Detail | Objective, Core's approval prompt or outcome, and the plan with each step's state. Approve and reject appear only when Core shows the assignment waiting; Pause only when it shows it running. | `src/screens/Assignments.tsx` |
+| Decisions | The same rules as approvals and as desktop: one request per tap, no retry, nothing sent or queued offline, the workspace checked just before sending. No answer (lost connection, timeout, 5xx) holds an approve or reject per workspace until Core's list settles it, using the desktop's `reconcileJobs`. A pause with no answer is never called done and isn't held. Core's refusal is shown as written. The reject reason is trimmed and capped at 500 characters. | `src/lib/assignments.ts` |
+| Role | Without `approve_writes` in Core's capabilities the buttons are off and the screen says an admin can decide. Unknown capabilities leave them on, as on desktop; Core enforces the role either way. | `src/screens/Assignments.tsx` |
+
+Slice 3 checks: `vitest` 47 tests (17 new). Ten mutations were each caught by a failing test: no hold guard, sending offline, no workspace check, a pause held or called done, an untrimmed reason, deciding a non-waiting assignment, waiting not listed first, the role ignored, a stale-workspace list shown, and no re-read after a decision.
+
 ## Blocked on Core (routed to Algo)
 
 - **`client: "mobile"`.** `POST /api/auth/companion-session` accepts only `"desktop" | "extension"`, in `backend/app/routers/companion_auth.py`. The web page asks for `"mobile"`. Until Core accepts it, the page says "Your phone wasn't connected" and sends nothing to the phone. Front did not label phone sessions as desktop to work around this.
