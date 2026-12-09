@@ -1,0 +1,80 @@
+TAP version 13
+# (node:19892) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/components/approvals/decision-queue/model.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /tmp/claude-0/s/189057212450/scratchpad/replay-4ae2a4bb/port/apps/web/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Undo and a workspace reset discard already queued timer callbacks
+ok 1 - Undo and a workspace reset discard already queued timer callbacks
+  ---
+  duration_ms: 2.044211
+  type: 'test'
+  ...
+# Subtest: an in-flight approval is not repeated and a stale Undo cannot cancel it
+ok 2 - an in-flight approval is not repeated and a stale Undo cannot cancel it
+  ---
+  duration_ms: 0.159204
+  type: 'test'
+  ...
+# Subtest: approved action uses the original workspace; a changed scope before send issues no POST
+ok 3 - approved action uses the original workspace; a changed scope before send issues no POST
+  ---
+  duration_ms: 19.153054
+  type: 'test'
+  ...
+# Subtest: an old in-flight refresh cannot restore a previous workspace or send an approval
+ok 4 - an old in-flight refresh cannot restore a previous workspace or send an approval
+  ---
+  duration_ms: 0.655671
+  type: 'test'
+  ...
+# Subtest: a 401 from an obsolete approval cannot refresh or sign out the replacement
+ok 5 - a 401 from an obsolete approval cannot refresh or sign out the replacement
+  ---
+  duration_ms: 0.418387
+  type: 'test'
+  ...
+# Subtest: tauri.qa.conf.json runs the QA build, which sets VITE_GRAVITRE_PROFILE=qa
+ok 6 - tauri.qa.conf.json runs the QA build, which sets VITE_GRAVITRE_PROFILE=qa
+  ---
+  duration_ms: 0.945706
+  type: 'test'
+  ...
+# Subtest: the production config keeps the production identifier and build
+ok 7 - the production config keeps the production identifier and build
+  ---
+  duration_ms: 0.214637
+  type: 'test'
+  ...
+# Subtest: the feed has every field the desktop app reads (src/lib/api.ts desktopRelease)
+ok 8 - the feed has every field the desktop app reads (src/lib/api.ts desktopRelease)
+  ---
+  duration_ms: 0.845424
+  type: 'test'
+  ...
+# Subtest: the app version is the same in package.json, tauri.conf.json and Cargo.toml
+ok 9 - the app version is the same in package.json, tauri.conf.json and Cargo.toml
+  ---
+  duration_ms: 0.367192
+  type: 'test'
+  ...
+# Subtest: a build is never older than the minimum the feed requires, or it would refuse to run on release
+ok 10 - a build is never older than the minimum the feed requires, or it would refuse to run on release
+  ---
+  duration_ms: 0.22072
+  type: 'test'
+  ...
+# Subtest: no in-app updater is configured until a signing key and release decision exist
+ok 11 - no in-app updater is configured until a signing key and release decision exist
+  ---
+  duration_ms: 0.278058
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 124.943579

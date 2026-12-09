@@ -1,0 +1,36 @@
+warning: use of deprecated method `tauri_plugin_shell::Shell::<R>::open`: Use tauri-plugin-opener instead.
+  --> src/lib.rs:54:10
+   |
+54 |         .open(url, None)
+   |          ^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: `gravitre-desktop` (lib) generated 1 warning
+warning: `gravitre-desktop` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s
+     Running unittests src/lib.rs (/tmp/claude-0/s/189057212450/scratchpad/cargo-target/debug/deps/gravitre_desktop_lib-9624bc1a5cdf9ec5)
+
+running 7 tests
+test links::tests::refuses_everything_else ... ok
+test links::tests::never_trusts_an_unsafe_configured_base ... ok
+test links::tests::opens_paths_on_the_web_app ... ok
+test links::tests::opens_https_links ... ok
+test secrets::tests::production_keeps_its_existing_service ... ok
+test secrets::tests::unknown_identities_and_names_are_refused ... ok
+test secrets::tests::qa_has_its_own_service ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/tmp/claude-0/s/189057212450/scratchpad/cargo-target/debug/deps/gravitre_desktop-0f92d69e634155a8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests gravitre_desktop_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
