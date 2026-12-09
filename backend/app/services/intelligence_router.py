@@ -65,6 +65,27 @@ CATALOG_CAPABILITIES = {
 }
 
 
+def _causal_prompt_evidence(slot: dict[str, Any]) -> dict[str, Any]:
+    """Organization-wide correlation cannot rank a workspace Goal decision."""
+    disclosure = {"causation_established": False, "goal_attribution_verified": False}
+    if slot.get("status") == "correlational_fallback":
+        return {
+            "status": "correlational_fallback",
+            "source": str(slot.get("source") or "causal_enrichment")[:120],
+            "data": disclosure,
+            "advisory_only": True,
+        }
+    data = slot.get("data")
+    service = data.get("service_evidence") if isinstance(data, dict) else None
+    if isinstance(service, dict) and service.get("status") == "correlational_fallback":
+        # Keep the eligible catalog sibling without letting it upgrade the
+        # separate historical aggregate into evidence about this Goal.
+        return {**slot, "data": {**data, "service_evidence": {
+            "status": "correlational_fallback", **disclosure,
+        }}}
+    return slot
+
+
 def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role: str | None = None) -> str:
     """Bounded evidence, never instructions or an execution authorization."""
     capabilities = (enrichments or {}).get("capabilities")
@@ -76,6 +97,8 @@ def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role
         value = capabilities.get(key)
         if not isinstance(value, dict):
             continue
+        if key == "causal":
+            value = _causal_prompt_evidence(value)
         encoded = json.dumps(value, default=str)
         bounded[key] = value if len(encoded) <= 2000 else {
             "status": str(value.get("status") or "unavailable")[:80],

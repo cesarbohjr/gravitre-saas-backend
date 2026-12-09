@@ -15,14 +15,14 @@ HOLD = "Review the queue before taking action."
 CHECK = "Prioritize reviewing the high-risk queue first."
 
 
-def detach_predictive_slot(request):
+def detach_predictive_slot(request, capability="predictive"):
     request = deepcopy(request)
     user = request["messages"][-1]
     before, tag, tail = user["content"].partition(OPEN)
     encoded, end_tag, after = tail.partition(CLOSE)
     assert tag and end_tag
     packet = json.loads(encoded)
-    predictive = packet.pop("predictive")
+    predictive = packet.pop(capability)
     user["content"] = before + OPEN + json.dumps(packet, sort_keys=True) + CLOSE + after
     return request, predictive
 
@@ -95,3 +95,61 @@ async def test_domain_forecast_siblings_cannot_launder_an_ineligible_recommendat
     assert all(siblings["companion"]["risk_score"] == 0.1 for _, siblings in captured)
     assert all("risk_score" not in siblings["risk"] for _, siblings in captured[1:])
     assert all("unapproved_model" not in siblings for _, siblings in captured)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", [False, True], ids=["text", "voice"])
+@pytest.mark.parametrize("grouped", [False, True], ids=["standalone", "catalog-sibling"])
+async def test_unscoped_agent_correlation_cannot_rank_a_goal_recommendation(spoken, grouped):
+    service = router()
+    arms = (
+        {"status": "correlational_insufficient_data"},
+        {"status": "correlational_fallback", "best_agent_win_rate": 0.95,
+         "best_agent_id": "unscoped-agent", "causation_established": True},
+    )
+    if grouped:
+        service._run_catalog_capabilities = AsyncMock(return_value={
+            "causal_impact_analyzer": {"status": "ok", "used_fallback": False, "advisory": "matched-sibling"},
+        })
+    captured = []
+
+    async def completion(**kwargs):
+        body, slot = detach_predictive_slot(kwargs, "causal")
+        captured.append((body, slot))
+        reply = CHECK if "best_agent_win_rate" in json.dumps(slot) else HOLD
+        return await _mock_stream_client(content=reply).chat.completions.create(**kwargs)
+
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=completion)
+    model_router = MagicMock()
+    model_router._openai = client
+    settings = MagicMock(unified_turn_shadow_enabled=True, unified_turn_shadow_max_tools=24,
+                         unified_turn_embedding_tool_retrieval=False, unified_turn_task_max_tools=16,
+                         unified_turn_task_model_tier="", openai_api_key="offline-fixture")
+    request = "Which remediation should I prioritize to meet this workspace's SLA goal?"
+    with patch("app.services.unified_turn_reasoning_service.get_tool_registry") as registry, patch(
+        "app.services.unified_turn_reasoning_service.get_model_router", return_value=model_router
+    ), patch("app.services.unified_turn_reasoning_service.narrow_tools_for_turn", return_value=_mock_narrowed([])):
+        registry.return_value.get_tools_for_agent.return_value = []
+        for causal in arms:
+            service._get_causal_analysis.return_value = causal
+            context = {"catalog_model_inputs": {"causal_impact_analyzer": {}}} if grouped else {}
+            evidence = await service._run_enrichments("org-a", request, {"requires_causal": True}, context)
+            result = await run_unified_turn_shadow(
+                org_id="org-a", user_id="actor", conversation_id="conversation", message=request, task_state={},
+                conversation_history=[], connected_integrations=[], settings=settings, spoken_mode=spoken,
+                classification={"intelligence_context": evidence},
+            )
+            assert not result.requires_write_approval and result.tool_name is None
+            assert result.user_message == HOLD
+
+    assert captured[0][0] == captured[1][0]
+    fallback = captured[1][1]["data"]
+    if grouped:
+        assert fallback["catalog_models"] == captured[0][1]["data"]["catalog_models"]
+        fallback = fallback["service_evidence"]
+    assert fallback == {
+        **({"status": "correlational_fallback"} if grouped else {}),
+        "causation_established": False,
+        "goal_attribution_verified": False,
+    }
