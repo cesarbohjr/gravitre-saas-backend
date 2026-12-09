@@ -1,4 +1,4 @@
-import { PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
+import { BUILD_PROFILE, PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
 
 export type DesktopSession = {
   accessToken: string
@@ -48,8 +48,20 @@ function readStored(): StoredSession | null {
   }
 }
 
-function complete(meta: Partial<DesktopSession>, tokens: Partial<Tokens>): DesktopSession | null {
-  if (!tokens.accessToken || !meta.orgId || !meta.apiBase) return null
+/**
+ * Whether a stored session was made for this build's origins. A QA app keeps only sessions for its
+ * own QA origins; production keeps only origins its sign-in accepts. Anything else, such as a session
+ * a production-profile build left in the QA app's store, is never used.
+ */
+function belongsTo(meta: Partial<DesktopSession>, profile: DesktopProfile): boolean {
+  if (!meta.apiBase) return false
+  if (profile.name === "qa") return meta.apiBase === profile.apiBase && (!meta.appBase || meta.appBase === profile.appBase)
+  const ok = (v: string) => allowedBase(v, "") === v
+  return ok(meta.apiBase) && (!meta.appBase || ok(meta.appBase))
+}
+
+function complete(meta: Partial<DesktopSession>, tokens: Partial<Tokens>, profile: DesktopProfile): DesktopSession | null {
+  if (!tokens.accessToken || !meta.orgId || !meta.apiBase || !belongsTo(meta, profile)) return null
   return {
     accessToken: tokens.accessToken,
     refreshToken: tokens.refreshToken || "",
@@ -57,14 +69,14 @@ function complete(meta: Partial<DesktopSession>, tokens: Partial<Tokens>): Deskt
     orgId: meta.orgId,
     environment: meta.environment || "production",
     apiBase: meta.apiBase,
-    appBase: meta.appBase || "https://gravitre.app",
+    appBase: meta.appBase || profile.appBase,
   }
 }
 
 /** Browser preview only: the whole session in localStorage. The desktop app never keeps tokens there. */
-export function loadSession(): DesktopSession | null {
+export function loadSession(profile: DesktopProfile = PRODUCTION_PROFILE): DesktopSession | null {
   const stored = readStored()
-  return stored ? complete(stored, stored) : null
+  return stored ? complete(stored, stored, profile) : null
 }
 
 function writeMeta(session: DesktopSession, storageGeneration: string) {
@@ -78,15 +90,18 @@ function writeMeta(session: DesktopSession, storageGeneration: string) {
  * removed from localStorage either way. With no credential store, they stay in memory only:
  * the person signs in again next launch rather than having tokens written to disk in plain text.
  */
-export async function restoreSession(): Promise<DesktopSession | null> {
+export async function restoreSession(profile: DesktopProfile | { error: string } = BUILD_PROFILE): Promise<DesktopSession | null> {
+  // A build without a usable profile restores nothing and touches no credential.
+  if ("error" in profile) return null
   if (!inTauri()) {
     persistence = "browser"
-    return loadSession()
+    return loadSession(profile)
   }
   const before = localStorage.getItem(KEY)
   const stored = readStored()
-  if (!stored) {
-    // Never let cleanup race a later sign-in's queued write.
+  if (!stored || !belongsTo(stored, profile)) {
+    // Another profile's session is dropped unread. Never let cleanup race a later sign-in's queued write.
+    if (stored) localStorage.removeItem(KEY)
     await queue(() => secret("secret_delete", {}).catch(() => {}))
     return null
   }
@@ -112,7 +127,7 @@ export async function restoreSession(): Promise<DesktopSession | null> {
     tokens = legacy.accessToken ? legacy : null
   }
   if (localStorage.getItem(KEY) !== before) return null
-  const session = complete(stored, tokens || {})
+  const session = complete(stored, tokens || {}, profile)
   if (session && storageGeneration) writeMeta(session, storageGeneration)
   else localStorage.removeItem(KEY)
   return session
