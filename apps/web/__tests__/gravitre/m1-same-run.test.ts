@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import { attributedValue, buildLedger } from "@/lib/goals/outcome-ledger"
 import {
   m1EvidenceReport,
+  m1OutcomeProof,
   m1FixtureViolations,
   type CaptureContext,
   type M1Fixture,
@@ -30,11 +31,16 @@ const RUN = identity.goalRunId as string
 const METRIC = goalHttp.http.after.body.metricKey as string
 const ORG = "org-goal"
 const OTHER_ORG = "org-other"
-const scope = { orgId: ORG, environment: "production" }
+const ENV = "e0000000-0000-4000-8000-000000000001"
+const OTHER_ENV = "e0000000-0000-4000-8000-000000000002"
+const scope = { orgId: ORG, environment: ENV }
+const PHASE_MINUTE: Record<string, string> = { before_measurement: "10", after_attestation: "20", after_replay: "30" }
 
 const ctx = (captureId: string, over: Partial<CaptureContext> = {}): CaptureContext => ({
-  captureId, authenticated: true, orgId: ORG, environment: "production", method: "GET",
-  path: `/api/goals/objectives/${GOAL}/progress`, capturedAt: `2026-12-08T22:${captureId.length}0:00Z`, ...over,
+  captureId, requestId: `req-${captureId}`, recordedBy: "test-capture-harness", transport: "http", timeZone: "UTC",
+  authenticated: true, orgId: ORG, environment: ENV, method: "GET",
+  path: `/api/goals/objectives/${GOAL}/progress`,
+  capturedAt: `2026-12-08T22:${PHASE_MINUTE[captureId.replace(/^(goal|voice)-/, "")] ?? "40"}:00Z`, ...over,
 })
 const cap = <T,>(captureId: string, body: T, over: Partial<CaptureContext> = {}, status = 200): ScopedCapture<T> => ({ context: ctx(captureId, over), status, body })
 const RECEIPT = buildLedger(goalHttp.http.after.body.linkedRecords)[0].effects[0].receiptId as string
@@ -61,13 +67,14 @@ function stage(phase: M1Phase, voice: { id: string; kind?: VoiceAnswerKind; body
     voiceOutcome: kind === "outcome_readout" ? body : null,
     evidence: {
       phase,
-      goal: cap(`goal-${phase}`, goalBody),
-      voice: { ...cap(voice.id, body, { path: "/api/assistant/conversation/c1", ...voice.over }), answerKind: kind },
+      goal: cap(`goal-${phase}`, goalBody, { capturedAt: `2026-12-08T22:${PHASE_MINUTE[phase]}:00Z` }),
+      voice: { ...cap(voice.id, body, { path: "/api/assistant/conversation/c1", capturedAt: `2026-12-08T22:${PHASE_MINUTE[phase]}:30Z`, ...voice.over }), answerKind: kind },
     },
   }
 }
 const refusal = { case: "wrong_workspace" as const, capture: cap("refused-ws", goalHttp.http.wrongEnvironment.body, { orgId: OTHER_ORG }, 404) }
-const joined = (stages: M1Stage[], refusals = [refusal]): M1Fixture => ({ provenance: "joined", source: "test", stages, refusals })
+const joined = (stages: M1Stage[], refusals: M1Fixture["refusals"] = [refusal], timeZone: M1Fixture["timeZone"] = "UTC"): M1Fixture =>
+  ({ provenance: "joined", source: "test", timeZone, stages, refusals })
 const all = () => [stage("before_measurement"), stage("after_attestation"), stage("after_replay")]
 
 describe("positive control: three distinct scope-bound captures of one run", () => {
@@ -96,8 +103,8 @@ describe("false pass 1: a run id in task state alone doesn't prove the workspace
     expect(m1EvidenceReport(joined(s)).stages[0]).toEqual({ phase: "before_measurement", verified: false, problems: ["unverified: no capture for this stage"] })
   })
   it("wrong environment and unauthenticated captures are refused too", () => {
-    const env = [stage("before_measurement"), stage("after_attestation", { id: "v-env", over: { environment: "staging" } }), stage("after_replay")]
-    expect(m1FixtureViolations(joined(env)).join("\n")).toMatch(/captured in environment staging, not production/)
+    const env = [stage("before_measurement"), stage("after_attestation", { id: "v-env", over: { environment: OTHER_ENV } }), stage("after_replay")]
+    expect(m1FixtureViolations(joined(env)).join("\n")).toMatch(new RegExp(`captured in environment ${OTHER_ENV}, not ${ENV}`))
     const anon = [stage("before_measurement"), stage("after_attestation", { id: "v-anon", over: { authenticated: false } }), stage("after_replay")]
     expect(m1FixtureViolations(joined(anon)).join("\n")).toMatch(/not an authenticated request/)
   })
@@ -203,5 +210,148 @@ describe("Front reads Algo's Goal capture (Goal path only)", () => {
     const body = goalHttp.cancelled.goalResponse.body
     expect(attributedValue(body, METRIC)).toEqual({ state: "unknown" })
     expect(buildLedger(body.linkedRecords).map((r) => r.kind)).toEqual(["cancelled"])
+  })
+})
+
+describe("false pass 4: every stage is one Goal, workspace, environment, run and receipt, with provenance from the source", () => {
+  const ORDER: M1Phase[] = ["before_measurement", "after_attestation", "after_replay"]
+  const readout = (over: Record<string, unknown> = {}) => ({ runId: RUN, objectiveId: GOAL, receiptId: RECEIPT, environmentId: ENV, ...over })
+  const withVoice = (phase: M1Phase, body: Record<string, unknown>, over: Partial<CaptureContext> = {}) =>
+    ORDER.map((p) => (p === phase ? stage(p, { id: `v-${phase}-4`, kind: "outcome_readout", body, over }) : stage(p)))
+  const ws = (frames: unknown[], closeCode: number | null, status?: number) => ({
+    case: "wrong_workspace" as const,
+    capture: {
+      context: ctx("refused-voice-ws", { orgId: OTHER_ORG, transport: "websocket", method: "WS", path: "/api/voice/pipecat/ws" }),
+      ...(status === undefined ? {} : { status }),
+      body: null,
+      websocket: { frames, closeCode },
+    } as never,
+  })
+  const FORBIDDEN = { type: "error", error: "Not a member of the requested organization", error_class: "forbidden" }
+  const wsVoice = (phase: M1Phase) => ({ transport: "websocket" as const, method: "WS", path: "/api/voice/pipecat/ws", capturedAt: `2026-12-08T22:${PHASE_MINUTE[phase]}:30Z` })
+
+  it("the environment must be Core's environment UUID, not a name", () => {
+    const named = all().map((s) => ({ ...s, scope: { ...s.scope, environment: "production" } }))
+    expect(m1FixtureViolations(joined(named)).join("\n")).toMatch(/environment "production" is not an environment UUID/)
+  })
+  it("a Voice answer stating another environment is refused, even when captured in the right one", () => {
+    expect(m1FixtureViolations(joined(withVoice("after_attestation", readout({ environmentId: OTHER_ENV })))).join("\n"))
+      .toMatch(new RegExp(`after_attestation: Voice/assistant response says environment ${OTHER_ENV}, but was captured in ${ENV}`))
+  })
+  it("stages scoped to different workspaces, environments, runs or Goals are one fixture only if all agree", () => {
+    const s = all()
+    s[2] = { ...s[2], scope: { orgId: OTHER_ORG, environment: ENV } }
+    s[2].evidence = { ...s[2].evidence!, goal: { ...s[2].evidence!.goal, context: { ...s[2].evidence!.goal.context, orgId: OTHER_ORG } }, voice: { ...s[2].evidence!.voice, context: { ...s[2].evidence!.voice.context, orgId: OTHER_ORG } } }
+    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/stages are scoped to 2 workspaces; one is required/)
+    const g = all()
+    g[0] = { ...g[0], originatingGoalId: "goal-other", goals: { "goal-other": g[0].goals[GOAL] } }
+    expect(m1FixtureViolations(joined(g)).join("\n")).toMatch(/stages name 2 originating Goals; one is required/)
+  })
+  it("the receipt after replay must be the receipt after attestation", () => {
+    const s = ORDER.map((p) =>
+      p === "after_attestation" ? stage(p, { id: "v-a", kind: "outcome_readout", body: readout() })
+        : p === "after_replay" ? stage(p, { id: "v-r", kind: "outcome_readout", body: readout({ receiptId: "receipt-new" }) })
+          : stage(p))
+    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(new RegExp(`after_replay: Voice/assistant names receipt receipt-new; after_attestation named ${RECEIPT}`))
+  })
+  it("request provenance must come from the source: request id and recorder, never blank", () => {
+    expect(m1FixtureViolations(joined(withVoice("after_attestation", readout(), { requestId: "" }))).join("\n"))
+      .toMatch(/after_attestation: Voice\/assistant response: no request id recorded at the source \(context\.requestId, producer: capturing harness\)/)
+    expect(m1FixtureViolations(joined(withVoice("after_attestation", readout(), { recordedBy: "" }))).join("\n"))
+      .toMatch(/no recorder named \(context\.recordedBy, producer: capturing harness\)/)
+  })
+  it("a reused request or capture is refused, also within one stage", () => {
+    expect(m1FixtureViolations(joined(withVoice("after_replay", readout(), { requestId: "req-goal-after_replay" }))).join("\n"))
+      .toMatch(/request req-goal-after_replay is captured twice/)
+    const s = all()
+    s[1] = { ...s[1], evidence: { ...s[1].evidence!, voice: { ...s[1].evidence!.voice, context: { ...s[1].evidence!.voice.context, captureId: "goal-after_attestation" } } } }
+    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/capture goal-after_attestation is used twice in after_attestation/)
+  })
+  it("stages out of time order are refused", () => {
+    const s = all()
+    s[2].evidence!.goal.context.capturedAt = "2026-12-08T22:05:00Z"
+    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/after_replay was captured before after_attestation/)
+  })
+  it("UTC and Vancouver runs stay separate: one clock per fixture", () => {
+    const s = withVoice("after_attestation", readout(), { timeZone: "America/Vancouver", capturedAt: "2026-12-08T14:20:30-08:00" })
+    expect(m1FixtureViolations(joined(s)).join("\n")).toMatch(/after_attestation: Voice\/assistant response: captured on the America\/Vancouver clock; this fixture is the UTC run/)
+    const off = withVoice("after_attestation", readout(), { capturedAt: "2026-12-08T14:20:30-08:00" })
+    expect(m1FixtureViolations(joined(off)).join("\n")).toMatch(/captured at 2026-12-08T14:20:30-08:00, which isn't a UTC time/)
+    const van = all().map((st) => ({ ...st, evidence: { ...st.evidence!,
+      goal: { ...st.evidence!.goal, context: { ...st.evidence!.goal.context, timeZone: "America/Vancouver", capturedAt: st.evidence!.goal.context.capturedAt.replace("T22:", "T14:").replace("Z", "-08:00") } },
+      voice: { ...st.evidence!.voice, context: { ...st.evidence!.voice.context, timeZone: "America/Vancouver", capturedAt: st.evidence!.voice.context.capturedAt.replace("T22:", "T14:").replace("Z", "-08:00") } } } }))
+    const vRef = { ...refusal, capture: { ...refusal.capture, context: { ...refusal.capture.context, timeZone: "America/Vancouver", capturedAt: "2026-12-08T14:45:00-08:00" } } }
+    expect(m1FixtureViolations(joined(van, [vRef], "America/Vancouver"))).toEqual([])
+  })
+  it("the Voice wrong-workspace denial is the WebSocket's own answer: an error frame and close 1008", () => {
+    const s = ORDER.map((p) => stage(p, { id: `v-ws-${p}`, over: wsVoice(p) }))
+    expect(m1FixtureViolations(joined(s, [refusal])).join("\n")).toMatch(/no wrong-workspace refusal captured on the Voice WebSocket/)
+    expect(m1FixtureViolations(joined(s, [refusal, ws([FORBIDDEN], 1008)]))).toEqual([])
+  })
+  it("an HTTP status on a WebSocket refusal is invented and refused; so are a missing close or error frame", () => {
+    const s = ORDER.map((p) => stage(p, { id: `v-ws-${p}`, over: wsVoice(p) }))
+    expect(m1FixtureViolations(joined(s, [refusal, ws([FORBIDDEN], 1008, 403)])).join("\n")).toMatch(/wrong_workspace: a WebSocket refusal has no HTTP status; 403 wasn't observed on the socket/)
+    expect(m1FixtureViolations(joined(s, [refusal, ws([FORBIDDEN], null)])).join("\n")).toMatch(/wrong_workspace: the WebSocket wasn't closed with 1008/)
+    expect(m1FixtureViolations(joined(s, [refusal, ws([{ type: "transcript", text: "hi" }], 1008)])).join("\n")).toMatch(/wrong_workspace: no error frame with error_class "forbidden" or "auth"/)
+    expect(m1FixtureViolations(joined(s, [refusal, ws([FORBIDDEN, { type: "assistant_text", text: "Your ticket was rescued" }], 1008)])).join("\n")).toMatch(/wrong_workspace: the socket sent content after refusing/)
+  })
+  it("states what the captures prove: unknown before, one credit after attestation, none added on replay", () => {
+    expect(m1OutcomeProof(joined(all()))).toEqual({
+      before_measurement: { total: "unknown", proves: true },
+      after_attestation: { total: "measured:1", credits: 1, proves: true },
+      after_replay: { total: "measured:1", creditsAdded: 0, proves: true },
+      problems: [],
+    })
+    const twice = all()
+    twice[2] = { ...twice[2], goals: { [GOAL]: { ...goalHttp.http.replay.body, attributedToObjective: { ...goalHttp.http.replay.body.attributedToObjective, [METRIC]: 2 } } } }
+    expect(m1OutcomeProof(joined(twice)).problems).toContain("after_replay: replay added 1 credit; none is allowed")
+  })
+  it("a missing Voice field is named with the endpoint that should produce it", () => {
+    const s = ORDER.map((p) => stage(p, { id: `v-ts-${p}`, kind: "task_state", body: { lifecycle_envelope: { run_id: RUN } } }))
+    const v = m1FixtureViolations(joined(s)).join("\n")
+    expect(v).toMatch(/names no Goal \(objectiveId\); producer: Core conversation task_state\.lifecycle_envelope/)
+    expect(v).toMatch(/names no receipt \(receiptId\); producer: Core conversation task_state\.lifecycle_envelope/)
+  })
+})
+
+describe("consumer check: Algo's captures exactly as delivered (2691874d8), nothing added", () => {
+  // Each stage pairs Core's Goal body with the only Voice body that exists, with no capture context
+  // because none was recorded. Front writes no context, id or status into them.
+  const asDelivered = (phase: M1Phase, voiceBody: Record<string, unknown>): M1Stage => ({
+    label: phase, scope: { orgId: "", environment: "" }, runId: RUN, originatingGoalId: GOAL, metricKey: METRIC,
+    goals: { [GOAL]: goalHttp.http[goalKey[phase]].body },
+    voiceOutcome: voiceBody,
+    evidence: {
+      phase,
+      goal: { status: goalHttp.http[goalKey[phase]].status, body: goalHttp.http[goalKey[phase]].body } as never,
+      voice: { status: 200, body: voiceBody, answerKind: "outcome_readout" } as never,
+    },
+  })
+  const delivered: M1Fixture = {
+    provenance: "joined", source: identity.sourceSha, timeZone: undefined as never,
+    stages: [asDelivered("before_measurement", voiceDto.pending), asDelivered("after_attestation", voiceDto.completed), asDelivered("after_replay", voiceDto.completed)],
+    refusals: [{ case: "wrong_environment", capture: { status: goalHttp.http.wrongEnvironment.status, body: goalHttp.http.wrongEnvironment.body } as never }],
+  }
+  it("the Goal path proves unknown before, one credit after attestation and none added on replay", () => {
+    expect(m1OutcomeProof(delivered)).toEqual({
+      before_measurement: { total: "unknown", proves: true },
+      after_attestation: { total: "measured:1", credits: 1, proves: true },
+      after_replay: { total: "measured:1", creditsAdded: 0, proves: true },
+      problems: [],
+    })
+  })
+  it("the same-run gate stays closed, and each missing field is named", () => {
+    const r = m1EvidenceReport(delivered)
+    expect(r.stages.every((s) => !s.verified)).toBe(true)
+    const all = [...r.stages.flatMap((s) => s.problems.map((p) => `${s.phase}: ${p}`)), ...r.problems].join("\n")
+    expect(all).toMatch(/Goal response: no capture context/)
+    expect(all).toMatch(/Voice\/assistant response: no capture context/)
+    expect(all).toMatch(new RegExp(`Voice/assistant response is for run ${identity.voiceRunId}, not ${RUN}`))
+    expect(all).toMatch(/names no Goal \(objectiveId\); producer: Core business-outcome readout/)
+    expect(all).toMatch(/names no receipt \(receiptId\); producer: Core business-outcome readout/)
+    expect(all).toMatch(/environment "" is not an environment UUID/)
+    expect(all).toMatch(/fixture clock \(none\) is not UTC or America\/Vancouver/)
+    expect(all).toMatch(/no wrong-workspace refusal captured/)
+    expect(all).toMatch(/wrong_environment: no capture context/)
   })
 })

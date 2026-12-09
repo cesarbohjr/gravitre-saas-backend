@@ -20,6 +20,12 @@
  * writes that context. A response without it, from another scope, about another run or Goal,
  * reused from another stage, or with conflicting identifiers does not count. Wrong-scope requests
  * are kept as expected refusals.
+ *
+ * All stages are one Goal, one workspace, one environment (Core's environment UUID), one run and,
+ * from attestation on, one receipt. Each capture carries the request id and the recorder that
+ * captured it at the source. A fixture is one clock: the UTC and Vancouver runs are separate
+ * fixtures. A Voice refusal over the WebSocket is evidenced by what the socket sent (its error
+ * frame and close code), never by an HTTP status.
  */
 import { attributedValue, buildLedger, RUN_LABEL, type AttributedValue, type RunKind } from "@/lib/goals/outcome-ledger"
 import { describeApproveAnswer, type ApproveAnswer } from "@/lib/assistant-approve-outcome"
@@ -47,6 +53,12 @@ export type M1Stage = {
 /** Recorded by the capturing harness from the request it sent; never written by Front. */
 export type CaptureContext = {
   captureId: string
+  /** The id the capturing harness put on the request it sent (provenance at the source). */
+  requestId: string
+  /** The harness that recorded this capture. */
+  recordedBy: string
+  transport: "http" | "websocket"
+  timeZone: M1TimeZone
   authenticated: boolean
   orgId: string
   environment: string
@@ -56,6 +68,21 @@ export type CaptureContext = {
 }
 
 export type ScopedCapture<T = unknown> = { context: CaptureContext; status: number; body: T }
+
+/** The two clocks Algo's runs use. A fixture is one of them; the runs are never mixed. */
+export const M1_TIME_ZONES = ["UTC", "America/Vancouver"] as const
+export type M1TimeZone = (typeof M1_TIME_ZONES)[number]
+
+/** What a WebSocket actually sent: its frames, in order, and the close code (null if it never closed). */
+export type WebSocketCapture = { frames: unknown[]; closeCode: number | null }
+
+/** A refusal: over HTTP it has Core's status; over the WebSocket it has the socket's frames and close. */
+export type RefusalCapture = {
+  context: CaptureContext
+  status?: number
+  body?: unknown
+  websocket?: WebSocketCapture
+}
 
 export const M1_PHASES = ["before_measurement", "after_attestation", "after_replay"] as const
 export type M1Phase = (typeof M1_PHASES)[number]
@@ -72,13 +99,15 @@ export type StageEvidence = {
 /** A request sent from the wrong scope on purpose. Core must refuse it. */
 export type RefusalEvidence = {
   case: "wrong_workspace" | "wrong_environment" | "wrong_member"
-  capture: ScopedCapture<unknown>
+  capture: RefusalCapture
 }
 
 export type M1Fixture = {
   /** "mock" for Front-made fixtures; "joined" only for Algo's execution-produced fixture. */
   provenance: "mock" | "joined"
   source: string
+  /** The clock this run was captured on. UTC and Vancouver runs are separate fixtures. */
+  timeZone: M1TimeZone
   stages: M1Stage[]
   /** Expected refusals for wrong-scope requests on the same run. */
   refusals?: RefusalEvidence[]
@@ -209,11 +238,60 @@ function bodyOrgIds(body: Record<string, unknown>): string[] {
   return [text(body.orgId), text(body.org_id)].filter((v): v is string => Boolean(v))
 }
 
+/** Environment ids a Voice answer states, from the same places as its run id. */
+function voiceEnvironmentIds(kind: VoiceAnswerKind, body: Record<string, unknown>): string[] {
+  const ids = new Set<string>()
+  const read = (o: Record<string, unknown> | null | undefined) => {
+    if (!o) return
+    for (const k of ["environmentId", "environment_id"]) { const t = text(o[k]); if (t) ids.add(t) }
+  }
+  if (kind === "execute_response") {
+    const result = rec(body.execution_result)
+    read(rec(result?.structured))
+    for (const a of Array.isArray(result?.artifacts) ? result.artifacts : []) read(rec(rec(a)?.metadata))
+    read(rec(rec(body.task_state)?.lifecycle_envelope))
+  } else if (kind === "task_state") read(rec(body.lifecycle_envelope))
+  else read(body)
+  return [...ids]
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Who should put a Voice field on the answer, named in every missing-field report. */
+export const VOICE_FIELD_PRODUCER: Record<VoiceAnswerKind, string> = {
+  task_state: "Core conversation task_state.lifecycle_envelope",
+  execute_response: "Core POST /api/assistant/conversation/{id}/execute (execution_result.structured, artifacts[].metadata or task_state.lifecycle_envelope)",
+  outcome_readout: "Core business-outcome readout presented by the assistant and Voice",
+}
+
+/** A capture time must be written on the fixture's clock: Z/+00:00 for UTC, -08:00/-07:00 for Vancouver. */
+function onClock(at: string, zone: M1TimeZone): boolean {
+  return zone === "UTC" ? /(Z|\+00:00)$/.test(at) : /-0[78]:00$/.test(at)
+}
+
+function clockProblems(label: string, c: CaptureContext | undefined, zone: M1TimeZone | undefined): string[] {
+  if (!c || !zone) return []
+  const out: string[] = []
+  if (c.timeZone !== zone) out.push(`${label}: captured on the ${c.timeZone || "(no)"} clock; this fixture is the ${zone} run`)
+  else if (!text(c.capturedAt) || !onClock(c.capturedAt, zone) || Number.isNaN(Date.parse(c.capturedAt)))
+    out.push(`${label}: captured at ${c.capturedAt || "(no time)"}, which isn't a ${zone === "UTC" ? "UTC" : "Vancouver"} time`)
+  return out
+}
+
+function provenanceProblems(label: string, c: CaptureContext): string[] {
+  const out: string[] = []
+  if (!text(c.requestId)) out.push(`${label}: no request id recorded at the source (context.requestId, producer: capturing harness)`)
+  if (!text(c.recordedBy)) out.push(`${label}: no recorder named (context.recordedBy, producer: capturing harness)`)
+  if (c.transport !== "http" && c.transport !== "websocket") out.push(`${label}: transport not recorded (context.transport, producer: capturing harness)`)
+  return out
+}
+
 function contextProblems(label: string, capture: ScopedCapture<unknown> | null | undefined, scope: M1Stage["scope"]): string[] {
   if (!capture?.context) return [`${label}: no capture context, so it can't show which workspace it came from`]
   const c = capture.context
   const out: string[] = []
   if (!text(c.captureId)) out.push(`${label}: capture has no id`)
+  out.push(...provenanceProblems(label, c))
   if (c.authenticated !== true) out.push(`${label}: not an authenticated request`)
   if (c.orgId !== scope.orgId) out.push(`${label}: captured in workspace ${c.orgId || "(none)"}, not ${scope.orgId}`)
   if (c.environment !== scope.environment) out.push(`${label}: captured in environment ${c.environment || "(none)"}, not ${scope.environment}`)
@@ -226,6 +304,9 @@ export function stageEvidenceProblems(stage: M1Stage): string[] {
   const ev = stage.evidence
   if (!ev) return ["no captured server responses"]
   const out: string[] = []
+  if (!UUID.test(stage.scope.environment ?? "")) out.push(`environment "${stage.scope.environment}" is not an environment UUID`)
+  const gid = text(ev.goal?.context?.captureId)
+  if (gid && gid === text(ev.voice?.context?.captureId)) out.push(`capture ${gid} is used twice in ${ev.phase}`)
   out.push(...contextProblems("Goal response", ev.goal, stage.scope))
   out.push(...contextProblems("Voice/assistant response", ev.voice, stage.scope))
   const goalBody = rec(ev.goal?.body) ?? {}
@@ -241,8 +322,12 @@ export function stageEvidenceProblems(stage: M1Stage): string[] {
   for (const org of bodyOrgIds(voiceBody)) {
     if (ev.voice?.context && org !== ev.voice.context.orgId) out.push(`Voice/assistant response says workspace ${org}, but was captured in ${ev.voice.context.orgId}`)
   }
+  for (const env of voiceEnvironmentIds(ev.voice?.answerKind, voiceBody)) {
+    if (ev.voice?.context && env !== ev.voice.context.environment) out.push(`Voice/assistant response says environment ${env}, but was captured in ${ev.voice.context.environment}`)
+  }
+  const producer = VOICE_FIELD_PRODUCER[ev.voice?.answerKind] ?? "(unknown answer kind)"
   const bound = voiceAnswerBindings(ev.voice?.answerKind, voiceBody)
-  if (bound.goalIds.length === 0) out.push("Voice/assistant response names no Goal (objectiveId)")
+  if (bound.goalIds.length === 0) out.push(`Voice/assistant response names no Goal (objectiveId); producer: ${producer}`)
   for (const g of bound.goalIds) if (g !== stage.originatingGoalId) out.push(`Voice/assistant response is for Goal ${g}, not ${stage.originatingGoalId}`)
   const runReceipts = new Set(
     buildLedger(goalBody.linkedRecords as never).filter((r) => r.runId === stage.runId).flatMap((r) => r.effects.map((e) => e.receiptId)),
@@ -250,7 +335,7 @@ export function stageEvidenceProblems(stage: M1Stage): string[] {
   for (const r of bound.receiptIds) {
     if (!runReceipts.has(r)) out.push(`Voice/assistant response names receipt ${r}, which the Goal response doesn't record for run ${stage.runId}`)
   }
-  if (ev.phase !== "before_measurement" && bound.receiptIds.length === 0) out.push("Voice/assistant response names no receipt (receiptId)")
+  if (ev.phase !== "before_measurement" && bound.receiptIds.length === 0) out.push(`Voice/assistant response names no receipt (receiptId); producer: ${producer}`)
   const rendered =
     ev.voice?.answerKind === "task_state" ? stage.taskState
       : ev.voice?.answerKind === "execute_response" ? stage.executeResponse
@@ -268,35 +353,148 @@ export type StageVerdict = { phase: M1Phase; verified: boolean; problems: string
  */
 export function m1EvidenceReport(fixture: M1Fixture): { stages: StageVerdict[]; problems: string[] } {
   const problems: string[] = []
+  const zone = fixture.timeZone
+  if (!M1_TIME_ZONES.includes(zone)) problems.push(`fixture clock ${zone || "(none)"} is not UTC or America/Vancouver`)
   const stages: StageVerdict[] = M1_PHASES.map((phase) => {
     const matches = fixture.stages.filter((s) => s.evidence?.phase === phase)
     if (matches.length === 0) return { phase, verified: false, problems: ["unverified: no capture for this stage"] }
     if (matches.length > 1) return { phase, verified: false, problems: [`${matches.length} captures claim this stage`] }
-    const p = stageEvidenceProblems(matches[0])
+    const ev = matches[0].evidence!
+    const p = [
+      ...stageEvidenceProblems(matches[0]),
+      ...clockProblems("Goal response", ev.goal?.context, zone),
+      ...clockProblems("Voice/assistant response", ev.voice?.context, zone),
+    ]
     return { phase, verified: p.length === 0, problems: p }
   })
-  const runIds = new Set(fixture.stages.filter((s) => s.evidence).map((s) => s.runId))
-  if (runIds.size > 1) problems.push(`evidence covers ${runIds.size} runs; one run is required`)
+  const withEvidence = fixture.stages.filter((s) => s.evidence)
+  const distinct = (f: (s: M1Stage) => string) => new Set(withEvidence.map(f)).size
+  if (distinct((s) => s.runId) > 1) problems.push(`evidence covers ${distinct((s) => s.runId)} runs; one run is required`)
+  if (distinct((s) => s.originatingGoalId) > 1) problems.push(`stages name ${distinct((s) => s.originatingGoalId)} originating Goals; one is required`)
+  if (distinct((s) => s.scope.orgId) > 1) problems.push(`stages are scoped to ${distinct((s) => s.scope.orgId)} workspaces; one is required`)
+  if (distinct((s) => s.scope.environment) > 1) problems.push(`stages are scoped to ${distinct((s) => s.scope.environment)} environments; one is required`)
   const seen = new Map<string, string>()
+  const requests = new Map<string, string>()
   for (const s of fixture.stages) {
     for (const cap of [s.evidence?.goal, s.evidence?.voice]) {
       const id = text(cap?.context?.captureId)
-      if (!id) continue
-      const first = seen.get(id)
-      if (first && first !== s.evidence!.phase) problems.push(`capture ${id} is used for both ${first} and ${s.evidence!.phase}`)
-      else seen.set(id, s.evidence!.phase)
+      if (id) {
+        const first = seen.get(id)
+        if (first && first !== s.evidence!.phase) problems.push(`capture ${id} is used for both ${first} and ${s.evidence!.phase}`)
+        else seen.set(id, s.evidence!.phase)
+      }
+      const req = text(cap?.context?.requestId)
+      if (req) {
+        if (requests.has(req)) problems.push(`request ${req} is captured twice (${requests.get(req)} and ${s.evidence!.phase})`)
+        else requests.set(req, s.evidence!.phase)
+      }
     }
   }
-  const scope = fixture.stages.find((s) => s.evidence)?.scope
+  // Stages happen in order: every capture of a stage comes after every capture of the stage before.
+  const at = (phase: M1Phase, f: (xs: number[]) => number) => {
+    const ev = fixture.stages.find((s) => s.evidence?.phase === phase)?.evidence
+    const times = [ev?.goal?.context?.capturedAt, ev?.voice?.context?.capturedAt].map((x) => Date.parse(x ?? "")).filter((n) => !Number.isNaN(n))
+    return times.length ? f(times) : null
+  }
+  for (let i = 1; i < M1_PHASES.length; i++) {
+    const prevLast = at(M1_PHASES[i - 1], (xs) => Math.max(...xs))
+    const first = at(M1_PHASES[i], (xs) => Math.min(...xs))
+    if (prevLast !== null && first !== null && first <= prevLast) problems.push(`${M1_PHASES[i]} was captured before ${M1_PHASES[i - 1]} finished`)
+  }
+  // One receipt from attestation on: replay names the same receipt, never a new one.
+  const receiptsAt = (phase: M1Phase) => {
+    const ev = fixture.stages.find((s) => s.evidence?.phase === phase)?.evidence
+    return ev ? voiceAnswerBindings(ev.voice?.answerKind, rec(ev.voice?.body) ?? {}).receiptIds : []
+  }
+  const attested = receiptsAt("after_attestation")
+  for (const r of receiptsAt("after_replay")) {
+    if (attested.length && !attested.includes(r)) problems.push(`after_replay: Voice/assistant names receipt ${r}; after_attestation named ${attested.join(", ")}`)
+  }
+  const scope = withEvidence[0]?.scope
+  const voiceTransport = withEvidence.find((s) => s.evidence?.voice?.context?.transport === "websocket") ? "websocket" : "http"
   const refusals = fixture.refusals ?? []
   if (!refusals.some((r) => r.case === "wrong_workspace")) problems.push("no wrong-workspace refusal captured")
+  else if (voiceTransport === "websocket" && !refusals.some((r) => r.case === "wrong_workspace" && r.capture?.context?.transport === "websocket"))
+    problems.push("no wrong-workspace refusal captured on the Voice WebSocket")
   for (const r of refusals) {
     const c = r.capture
-    if (![401, 403, 404].includes(c?.status)) problems.push(`${r.case}: expected a refusal, Core answered ${c?.status}`)
-    if (scope && r.case === "wrong_workspace" && c?.context?.orgId === scope.orgId) problems.push("wrong_workspace: the request was sent in the right workspace")
-    if (scope && r.case === "wrong_environment" && c?.context?.environment === scope.environment) problems.push("wrong_environment: the request was sent in the right environment")
+    if (!c?.context) { problems.push(`${r.case}: no capture context`); continue }
+    problems.push(...provenanceProblems(r.case, c.context))
+    problems.push(...clockProblems(r.case, c.context, zone))
+    if (c.context.authenticated !== true) problems.push(`${r.case}: not an authenticated request, so it doesn't test the workspace check`)
+    if (c.context.transport === "websocket") problems.push(...webSocketRefusalProblems(r.case, c))
+    else if (![401, 403, 404].includes(c.status as number)) problems.push(`${r.case}: expected a refusal, Core answered ${c.status}`)
+    if (scope && r.case === "wrong_workspace" && c.context.orgId === scope.orgId) problems.push("wrong_workspace: the request was sent in the right workspace")
+    if (scope && r.case === "wrong_environment" && c.context.environment === scope.environment) problems.push("wrong_environment: the request was sent in the right environment")
   }
   return { stages, problems }
+}
+
+/** Close code Core's Voice WebSocket uses to refuse a session it won't serve (policy violation). */
+export const VOICE_WS_REFUSAL_CLOSE = 1008
+const REFUSAL_ERROR_CLASSES = new Set(["forbidden", "auth"])
+
+/**
+ * A WebSocket refusal is what the socket sent: an error frame with a refusal class, then close 1008,
+ * and nothing after the refusal. The upgrade succeeded, so an HTTP status here would be invented.
+ */
+function webSocketRefusalProblems(label: string, c: RefusalCapture): string[] {
+  const out: string[] = []
+  if (typeof c.status === "number") out.push(`${label}: a WebSocket refusal has no HTTP status; ${c.status} wasn't observed on the socket`)
+  const ws = c.websocket
+  if (!ws) return [...out, `${label}: no WebSocket frames or close recorded (websocket.frames, websocket.closeCode; producer: capturing harness)`]
+  if (ws.closeCode !== VOICE_WS_REFUSAL_CLOSE) out.push(`${label}: the WebSocket wasn't closed with ${VOICE_WS_REFUSAL_CLOSE} (closed with ${ws.closeCode ?? "nothing"})`)
+  const frames = Array.isArray(ws.frames) ? ws.frames.map(rec) : []
+  const idx = frames.findIndex((f) => f?.type === "error" && REFUSAL_ERROR_CLASSES.has(String(f?.error_class)))
+  if (idx < 0) out.push(`${label}: no error frame with error_class "forbidden" or "auth"`)
+  else if (frames.length > idx + 1) out.push(`${label}: the socket sent content after refusing`)
+  return out
+}
+
+export type OutcomeProof = {
+  before_measurement?: { total: string; proves: boolean }
+  after_attestation?: { total: string; credits: number; proves: boolean }
+  after_replay?: { total: string; creditsAdded: number; proves: boolean }
+  problems: string[]
+}
+
+/**
+ * What the Goal captures prove for the originating Goal, read with the screens' own functions:
+ * unknown (not zero) before measurement, exactly one credit after attestation, none added on replay.
+ */
+export function m1OutcomeProof(fixture: M1Fixture): OutcomeProof {
+  const problems: string[] = []
+  const out: OutcomeProof = { problems }
+  const totalAt = (phase: M1Phase) => {
+    const s = fixture.stages.find((x) => x.evidence?.phase === phase)
+    const body = s?.goals[s.originatingGoalId]
+    return s && body ? attributedValue(body, s.metricKey) : null
+  }
+  const num = (v: AttributedValue | null) => (v && v.state === "measured" ? v.value : null)
+  const before = totalAt("before_measurement")
+  if (!before) problems.push("before_measurement: no Goal capture")
+  else {
+    const proves = before.state === "unknown"
+    out.before_measurement = { total: totalKey(before), proves }
+    if (!proves) problems.push(`before_measurement: total is ${totalKey(before)}; unknown is required before measurement`)
+  }
+  const after = totalAt("after_attestation")
+  if (!after) problems.push("after_attestation: no Goal capture")
+  else {
+    const credits = num(after) ?? 0
+    const proves = after.state === "measured" && credits === 1
+    out.after_attestation = { total: totalKey(after), credits, proves }
+    if (!proves) problems.push(`after_attestation: ${credits} credit(s); exactly one is required`)
+  }
+  const replay = totalAt("after_replay")
+  if (!replay) problems.push("after_replay: no Goal capture")
+  else {
+    const creditsAdded = (num(replay) ?? 0) - (num(after) ?? 0)
+    const proves = replay.state === "measured" && creditsAdded === 0
+    out.after_replay = { total: totalKey(replay), creditsAdded, proves }
+    if (!proves) problems.push(`after_replay: replay added ${creditsAdded} credit${creditsAdded === 1 ? "" : "s"}; none is allowed`)
+  }
+  return out
 }
 
 const totalKey = (v: AttributedValue) => (v.state === "unknown" ? "unknown" : `${v.state}:${v.value}`)

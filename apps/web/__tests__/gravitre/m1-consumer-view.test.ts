@@ -58,7 +58,7 @@ const withheld: M1Stage = {
   label: "measurement withheld",
   goals: { [GOAL]: progress([run({ verifiedOutcomes: [receipt] })], 4, "partial"), [OTHER]: otherGoal },
 }
-const mock: M1Fixture = { provenance: "mock", source: "front-made", stages: [beforeApproval, afterWrite, afterCredit] }
+const mock: M1Fixture = { provenance: "mock", source: "front-made", timeZone: "UTC", stages: [beforeApproval, afterWrite, afterCredit] }
 
 describe("M1 consumer view on a MOCK fixture", () => {
   it("before approval: Approve is offered, nothing is complete, the run waits in its own Goal", () => {
