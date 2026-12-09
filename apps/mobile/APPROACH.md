@@ -42,6 +42,16 @@ Evidence from the repository:
 
 Slice 3 checks: `vitest` 47 tests (17 new). Ten mutations were each caught by a failing test: no hold guard, sending offline, no workspace check, a pause held or called done, an untrimmed reason, deciding a non-waiting assignment, waiting not listed first, the role ignored, a stale-workspace list shown, and no re-read after a decision.
 
+## Slice 4: Workspace switching (FRONT-007)
+
+| Area | Behaviour | Where |
+|---|---|---|
+| Choices | Only the workspaces Core lists for this person in `GET /api/auth/me` (`organizations`), without duplicates. With one workspace the header names it and offers no picker. | `src/lib/workspaces.ts`, `src/screens/WorkspacePicker.tsx` |
+| Switch | A workspace Core doesn't list, or a switch before Core has answered, is refused and nothing is saved. A switch saves the session with the new `orgId` and keeps the environment, through the same secure keeper as sign-in; if it can't be kept securely the notice says so. | `src/lib/workspaces.ts` |
+| Isolation | Every request after a switch carries the new `x-org-id`, because `createApi` reads the session. Approvals and Assignments are keyed by workspace, so the old workspace's list disappears at once, before the new one answers. Core is asked again who the person is, from inside the new workspace. Core still enforces membership on every request; the phone adds no access rules of its own. | `src/App.tsx` |
+
+Slice 4 checks: `vitest` 55 tests (8 new). Five mutations were each caught by a failing test: accepting an unlisted workspace, resetting the environment, offering duplicates, not remounting the lists on a switch, and not re-reading Core's profile after a switch.
+
 ## Blocked on Core (routed to Algo)
 
 - **`client: "mobile"`.** `POST /api/auth/companion-session` accepts only `"desktop" | "extension"`, in `backend/app/routers/companion_auth.py`. The web page asks for `"mobile"`. Until Core accepts it, the page says "Your phone wasn't connected" and sends nothing to the phone. Front did not label phone sessions as desktop to work around this.

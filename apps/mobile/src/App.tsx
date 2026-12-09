@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
-import { createApi } from "@companion/api"
+import { createApi, type Me } from "@companion/api"
 import { scopeKey, jobScopeKey, clearAllUnconfirmed } from "@companion/recovery"
 import { Approvals } from "./screens/Approvals"
 import { Assignments } from "./screens/Assignments"
+import { WorkspacePicker } from "./screens/WorkspacePicker"
+import { switchWorkspace, workspaceChoices } from "./lib/workspaces"
 import { SignIn } from "./screens/SignIn"
 import { acceptAuthLink } from "./lib/sign-in"
 import { NOT_REMEMBERED, type SessionKeeper } from "./lib/session-keeper"
@@ -19,6 +21,7 @@ export function App(props: {
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [tab, setTab] = useState<"approvals" | "assignments">("approvals")
+  const [me, setMe] = useState<Me | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
 
   useEffect(() => { void keeper.restore().finally(() => setReady(true)) }, [keeper])
@@ -33,6 +36,17 @@ export function App(props: {
     void keeper.save(outcome.session).then((p) => setNotice(p === "secure" ? null : NOT_REMEMBERED))
   }), [keeper, listenForLinks])
 
+  // Core's account answer decides which workspaces can be offered. It is read again after every
+  // sign-in and workspace switch; a different account always passes through sign-out (null) first.
+  const userKey = session ? `${session.apiBase}|${session.orgId}` : null
+  useEffect(() => {
+    setMe(null)
+    if (!userKey) return
+    let live = true
+    void api.me().then((m) => { if (live) setMe(m) }).catch(() => {})
+    return () => { live = false }
+  }, [api, userKey])
+
   if (!ready) return <main className="screen"><p>Opening Gravitre…</p></main>
   if (!session) return <SignIn appBase={APP_BASE} notice={notice} openWeb={props.openWeb} />
 
@@ -44,6 +58,17 @@ export function App(props: {
   const openWeb = (path: string) => void props.openWeb(`${pinned.appBase}${path}`)
   return (
     <>
+      <header className="top">
+        <WorkspacePicker
+          choices={workspaceChoices(me)}
+          current={pinned.orgId}
+          environment={pinned.environment}
+          onSwitch={(orgId) => void switchWorkspace(keeper, me, orgId).then((r) => {
+            if (r.kind === "refused") setNotice(r.message)
+            else if (r.kind === "switched") setNotice(`Now in ${r.name}.${r.persistence === "secure" ? "" : ` ${NOT_REMEMBERED}`}`)
+          })}
+        />
+      </header>
       {notice ? <p role="status" className="note banner">{notice}</p> : null}
       {tab === "approvals" ? (
         <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} />
