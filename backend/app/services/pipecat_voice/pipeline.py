@@ -605,7 +605,7 @@ def build_pipecat_voice_task(
                     logger.debug("pipecat_session_superseded_send_failed", exc_info=True)
 
             with contextlib.suppress(RuntimeError):  # this connection's loop is closed
-                asyncio.run_coroutine_threadsafe(_notify(), loop)
+                loop.call_soon_threadsafe(lambda: loop.create_task(_notify()))
 
         cid = getattr(llm, "_conversation_id", None) or conversation_id
         try:
