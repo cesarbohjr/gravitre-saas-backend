@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from app.config import Settings
+from app.core.ingestion_kill_switch import INGESTION_DISABLED_DETAIL, IngestionDisabledError
 from app.services.hubspot_knowledge_sync_service import (
     hubspot_knowledge_sync_enabled,
     run_hubspot_knowledge_sync,
@@ -277,6 +278,23 @@ _RUNNERS: dict[str, Callable[..., dict[str, Any]]] = {
 }
 
 
+_SYNC_FAILURE = "Knowledge sync failed"
+
+
+class _SyncPreflightError(ValueError):
+    """A fixed, locally authored diagnostic with no dependency payload."""
+
+
+def _safe_sync_error(exc: Exception) -> Exception:
+    if isinstance(exc, _SyncPreflightError):
+        return _SyncPreflightError(str(exc))
+    if isinstance(exc, IngestionDisabledError):
+        return IngestionDisabledError(INGESTION_DISABLED_DETAIL)
+    if isinstance(exc, ValueError):
+        return ValueError(_SYNC_FAILURE)
+    return RuntimeError(_SYNC_FAILURE)
+
+
 def execute_knowledge_sync_job(
     client: Any,
     settings: Settings,
@@ -314,15 +332,15 @@ def execute_knowledge_sync_job(
     try:
         runner = _RUNNERS.get(source_type)
         if not runner:
-            raise ValueError(f"Unsupported knowledge source: {source_type}")
+            raise _SyncPreflightError("Unsupported knowledge source")
         if source_type == "notion" and not get_notion_sync_targets(connector):
-            raise ValueError("No Notion sync targets configured")
+            raise _SyncPreflightError("No Notion sync targets configured")
         if source_type == "confluence" and not get_confluence_sync_targets(connector):
-            raise ValueError("No Confluence sync targets configured")
+            raise _SyncPreflightError("No Confluence sync targets configured")
         if source_type == "hubspot" and not hubspot_knowledge_sync_enabled(connector):
-            raise ValueError("HubSpot knowledge sync is disabled")
+            raise _SyncPreflightError("HubSpot knowledge sync is disabled")
         if source_type == "zendesk" and not zendesk_knowledge_sync_enabled(connector):
-            raise ValueError("Zendesk knowledge sync is disabled")
+            raise _SyncPreflightError("Zendesk knowledge sync is disabled")
 
         result = runner(client, settings, connector, actor_id=actor_id, full_sync=full_sync)
         pages = int(result.get("pages_synced") or 0)
@@ -367,26 +385,25 @@ def execute_knowledge_sync_job(
         )
         return result
     except Exception as exc:  # noqa: BLE001
-        msg = str(exc)[:500]
-        _update_knowledge_sync_job(
-            client,
-            job_id,
-            {
-                "status": "failed",
-                "completed_at": _now_iso(),
-                "error_message": msg,
-            },
-        )
-        write_audit_event(
-            client,
-            org_id=org_id,
-            actor_id=actor_id,
-            action="knowledge.sync.failed",
-            resource_type="knowledge_sync_job",
-            resource_id=job_id,
-            metadata={"connector_id": connector_id, "source_type": source_type, "error": msg},
-        )
-        raise
+        # SDK/DB errors may embed request URLs, response bodies, or document
+        # text. Do not serialize them or chain them into the boundary error.
+        failure = _safe_sync_error(exc)
+    msg = str(failure)
+    _update_knowledge_sync_job(
+        client,
+        job_id,
+        {"status": "failed", "completed_at": _now_iso(), "error_message": msg},
+    )
+    write_audit_event(
+        client,
+        org_id=org_id,
+        actor_id=actor_id,
+        action="knowledge.sync.failed",
+        resource_type="knowledge_sync_job",
+        resource_id=job_id,
+        metadata={"connector_id": connector_id, "source_type": source_type, "error": msg},
+    )
+    raise failure
 
 
 def run_scheduled_knowledge_syncs(
@@ -461,17 +478,14 @@ def run_scheduled_knowledge_syncs(
                 }
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "knowledge_sync_failed connector_id=%s error=%s",
-                connector_id,
-                exc,
-            )
+            msg = str(_safe_sync_error(exc))
+            logger.warning("knowledge_sync_failed connector_id=%s error=%s", connector_id, msg)
             outcomes.append(
                 {
                     "connector_id": connector_id,
                     "job_id": str(job["id"]),
                     "status": "failed",
-                    "error": str(exc)[:200],
+                    "error": msg,
                 }
             )
 
