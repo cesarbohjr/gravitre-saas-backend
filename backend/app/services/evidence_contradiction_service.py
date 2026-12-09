@@ -315,10 +315,12 @@ async def detect_contradictions(
     if len(usable) < 2:
         return []
 
+    excerpts: list[str] = []
     lines: list[str] = []
     for index, row in enumerate(usable):
         label = str(row.get("citation") or row.get("source") or row.get("kind") or "source")
-        body = str(row.get("content") or "").strip().replace("\n", " ")[:420]
+        body = " ".join(str(row.get("content") or "").split())[:420]
+        excerpts.append(body)
         lines.append(f"[{index}] ({row.get('kind') or 'source'} — {label[:70]})\n{body}")
 
     prompt = (
@@ -332,7 +334,9 @@ async def detect_contradictions(
         'Return JSON only: {"contradictions": [{"subject": str, '
         '"claims": [{"index": int, "claim": str}]}]}. '
         "Empty list if the sources genuinely agree. Each contradiction must cite "
-        "at least two source indexes."
+        "at least two source indexes. Each claim must be an exact, contiguous quote "
+        "from that indexed excerpt, at most 300 characters. Include enough words "
+        "to preserve qualifiers, dates, units and negation. Do not paraphrase."
     )
 
     try:
@@ -372,14 +376,23 @@ async def detect_contradictions(
             if type(index) is not int or not 0 <= index < len(usable) or index in seen:
                 break
             quoted = claim.get("claim")
-            if not isinstance(quoted, str) or not quoted.strip():
+            quote = " ".join(quoted.split()) if isinstance(quoted, str) else ""
+            if not quote or len(quote) > 300:
+                break
+            # An index is a pointer, not proof that the assessor read this fact.
+            # Bind quotes to the same bounded text sent to the assessor; word
+            # boundaries prevent treating part of a token/number as the quote.
+            pattern = (r"(?<!\w)" if re.match(r"\w", quote[0]) else "") + re.escape(quote)
+            if re.match(r"\w", quote[-1]):
+                pattern += r"(?!\w)"
+            if not re.search(pattern, excerpts[index]):
                 break
             seen.add(index)
             row = usable[index]
             claims.append(
                 {
                     "index": index,
-                    "claim": quoted.strip()[:300],
+                    "claim": quote,
                     "kind": row.get("kind"),
                     "source": row.get("source") or row.get("citation"),
                     "citation": row.get("citation"),
@@ -389,7 +402,7 @@ async def detect_contradictions(
                 }
             )
         # Do not resolve an altered subset if a reference is invalid.
-        if len(claims) != len(raw_claims):
+        if len(claims) != len(raw_claims) or len({claim["claim"].casefold() for claim in claims}) < 2:
             continue
         found.append(
             resolve_contradiction(

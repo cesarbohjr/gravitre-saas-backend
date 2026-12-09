@@ -7,6 +7,7 @@ pick at full confidence.
 """
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -365,3 +366,41 @@ async def test_default_runtime_does_not_prefer_future_policy_from_question_prose
     [con] = await detect_contradictions(query="What will change in 2090?", rows=rows)
     assert con.winner_index == 0
     assert "do not generalize" in format_contradiction_section([con])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("claims", "expected"),
+    [
+        (("Resolves on Monday", "Resolves on Friday"), True),
+        (("Resolves on Tuesday", "Resolves on Friday"), False),
+        (("outside shown excerpt", "Resolves on Friday"), False),
+        (("Resolves on Mon", "Resolves on Friday"), False),
+        (("Resolves on", "Resolves on"), False),
+        (("Resolves on Friday", "Resolves on Monday"), False),
+    ],
+)
+async def test_conflict_claims_must_match_their_displayed_source(monkeypatch, claims, expected):
+    from app.services import model_router
+
+    async def complete(_task, prompt, **kwargs):
+        assert "outside shown excerpt" not in prompt
+        return SimpleNamespace(content=json.dumps({
+            "contradictions": [{"subject": "resolution date", "claims": [
+                {"index": index, "claim": claim} for index, claim in enumerate(claims)
+            ]}],
+        }))
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    rows = [
+        {"source": "service record", "content": "Resolves on\n   Monday" + " " + "X" * 420
+         + " outside shown excerpt", "authority_score": 0.9},
+        {"source": "operations record", "content": "Resolves on Friday", "authority_score": 0.5},
+    ]
+    found = await detect_contradictions(query="When is resolution due?", rows=rows)
+    if expected:
+        assert len(found) == 1
+        assert found[0].winner_index == 0
+        assert found[0].claims[0]["claim"] == "Resolves on Monday"
+    else:
+        assert found == []
