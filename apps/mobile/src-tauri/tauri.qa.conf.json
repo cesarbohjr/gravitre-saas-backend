@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Gravitre QA",
+  "identifier": "app.gravitre.mobile.qa",
+  "build": {
+    "beforeBuildCommand": "pnpm build:qa"
+  },
+  "app": {
+    "windows": [{ "title": "Gravitre QA", "label": "main", "width": 390, "height": 844 }]
+  },
+  "bundle": {
+    "shortDescription": "Gravitre for your phone (QA)"
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [{ "scheme": ["gravitre-qa"], "appLink": false }],
+      "desktop": { "schemes": ["gravitre-qa"] }
+    }
+  }
+}

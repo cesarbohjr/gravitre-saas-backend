@@ -9,15 +9,17 @@ import { switchWorkspace, workspaceChoices } from "./lib/workspaces"
 import { SignIn } from "./screens/SignIn"
 import { acceptAuthLink } from "./lib/sign-in"
 import { NOT_REMEMBERED, SESSION_ENDED, type SessionKeeper } from "./lib/session-keeper"
-
-const APP_BASE = "https://gravitre.app"
+import { PRODUCTION_PROFILE, type PhoneProfile } from "./lib/profile"
 
 export function App(props: {
   keeper: SessionKeeper
   openWeb: (url: string) => Promise<boolean>
   listenForLinks: (handle: (url: string) => void) => () => void
+  /** This build's profile: which Gravitre it signs in to. Production unless this is the QA app. */
+  profile?: PhoneProfile
 }) {
   const { keeper } = props
+  const profile = props.profile ?? PRODUCTION_PROFILE
   const session = useSyncExternalStore(keeper.subscribe, keeper.get)
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -29,13 +31,13 @@ export function App(props: {
 
   const { listenForLinks } = props
   useEffect(() => listenForLinks((url) => {
-    const outcome = acceptAuthLink(url)
+    const outcome = acceptAuthLink(url, profile)
     if (outcome.kind !== "signed_in") {
       setNotice(outcome.message)
       return
     }
     void keeper.save(outcome.session).then((p) => setNotice(p === "secure" ? null : NOT_REMEMBERED))
-  }), [keeper, listenForLinks])
+  }), [keeper, listenForLinks, profile])
 
   // Core's account answer decides which workspaces can be offered. It is read again after every
   // sign-in and workspace switch; a different account always passes through sign-out (null) first.
@@ -50,7 +52,7 @@ export function App(props: {
 
   if (!ready) return <main className="screen"><p>Opening Gravitre…</p></main>
   // When Core ends the session the person is told why, instead of silently landing on sign-in.
-  if (!session) return <SignIn appBase={APP_BASE} notice={notice ?? (keeper.ended() ? SESSION_ENDED : null)} openWeb={props.openWeb} />
+  if (!session) return <SignIn appBase={profile.appBase} notice={notice ?? (keeper.ended() ? SESSION_ENDED : null)} openWeb={props.openWeb} />
 
   const pinned = session
   const scope = scopeKey(pinned.orgId, pinned.environment)

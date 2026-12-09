@@ -6,3 +6,11 @@
 export function desktopCallbackScheme(configured: string | undefined): "gravitre" | "gravitre-qa" {
   return configured?.trim() === "gravitre-qa" ? "gravitre-qa" : "gravitre"
 }
+
+/**
+ * The scheme /mobile/connect hands the phone sign-in back on, by the same rule: a QA deployment sets
+ * NEXT_PUBLIC_MOBILE_CALLBACK_SCHEME=gravitre-qa (the Gravitre QA phone app); anything else is production.
+ */
+export function mobileCallbackScheme(configured: string | undefined): "gravitre" | "gravitre-qa" {
+  return desktopCallbackScheme(configured)
+}

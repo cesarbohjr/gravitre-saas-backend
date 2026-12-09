@@ -7,6 +7,7 @@ import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { PRODUCTION_BACKEND_URL, publicAppUrl } from "@/lib/public-urls"
 import { Button } from "@/components/ui/button"
 import { createCompanionSession } from "@/lib/companion-session"
+import { mobileCallbackScheme } from "@/lib/desktop-callback"
 
 // The phone shows the same code while it waits, and only accepts a deep link that carries it back.
 const CODE_PATTERN = /^[A-Z0-9]{3} ?[A-Z0-9]{3}$/
@@ -62,7 +63,10 @@ export function MobileConnect() {
         api_base: PRODUCTION_BACKEND_URL,
         app_base: publicAppUrl(),
       })
-      window.location.href = `gravitre://auth?${link.toString()}`
+      // Set per deployment, never per link: a QA deployment hands the session to the QA phone app only.
+      // An absolute custom-scheme URL for the phone app, not a page of this site.
+      const callback = new URL(`${mobileCallbackScheme(process.env.NEXT_PUBLIC_MOBILE_CALLBACK_SCHEME)}://auth?${link.toString()}`)
+      window.location.assign(callback.href)
       window.setTimeout(() => {
         setBusy(false)
         setProblem("If the Gravitre app didn't open, check it's installed on this phone and still showing the code, then start again from the app.")

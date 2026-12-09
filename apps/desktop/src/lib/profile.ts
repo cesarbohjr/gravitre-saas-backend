@@ -61,10 +61,14 @@ export const APP_IDENTIFIERS = Object.freeze({ production: "app.gravitre.desktop
  * Why this app must not start, or null when it may. The build profile has to match the app it was
  * packaged as: a QA package built without the QA profile would otherwise run as production.
  */
-export function startupBlock(profile: DesktopProfile | { error: string }, identifier: string | null): string | null {
+export function startupBlock(
+  profile: DesktopProfile | { error: string },
+  identifier: string | null,
+  identifiers: { production: string; qa: string } = APP_IDENTIFIERS,
+): string | null {
   if ("error" in profile) return profile.error
   if (!identifier) return "Gravitre couldn't confirm which app this is, so it won't start."
-  const packagedAs = identifier === APP_IDENTIFIERS.qa ? "qa" : identifier === APP_IDENTIFIERS.production ? "production" : null
+  const packagedAs = identifier === identifiers.qa ? "qa" : identifier === identifiers.production ? "production" : null
   if (!packagedAs) return `This build isn't a Gravitre app it recognizes (${identifier}), so it won't start.`
   if (packagedAs === profile.name) return null
   return packagedAs === "qa"

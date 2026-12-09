@@ -1,11 +1,12 @@
-import { StrictMode } from "react"
+import { StrictMode, useMemo } from "react"
 import { createRoot } from "react-dom/client"
 import { App } from "./App"
 import { createSessionKeeper } from "./lib/session-keeper"
+import { BUILD_PROFILE, PHONE_IDENTIFIERS, type PhoneProfile } from "./lib/profile"
+import { StartupGate } from "./screens/StartupGate"
 import { inTauri, memorySecureStore, nativeSecureStore } from "./lib/secure-store"
 import "./styles.css"
 
-const keeper = createSessionKeeper(inTauri() ? nativeSecureStore() : memorySecureStore())
 
 async function openWeb(url: string): Promise<boolean> {
   try {
@@ -38,8 +39,23 @@ function listenForLinks(handle: (url: string) => void): () => void {
   }
 }
 
+/** One session keeper per launch, made only after the gate has accepted this build's profile. */
+function Phone({ profile }: { profile: PhoneProfile }) {
+  const keeper = useMemo(() => createSessionKeeper(inTauri() ? nativeSecureStore() : memorySecureStore(), profile), [profile])
+  return <App keeper={keeper} profile={profile} openWeb={openWeb} listenForLinks={listenForLinks} />
+}
+
+/** The identifier the app was packaged with. The browser preview has none, so it is the build's own. */
+async function readIdentifier(): Promise<string> {
+  if (!inTauri()) return "error" in BUILD_PROFILE ? "" : PHONE_IDENTIFIERS[BUILD_PROFILE.name]
+  const { getIdentifier } = await import("@tauri-apps/api/app")
+  return getIdentifier()
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App keeper={keeper} openWeb={openWeb} listenForLinks={listenForLinks} />
+    <StartupGate profile={BUILD_PROFILE} readIdentifier={readIdentifier}>
+      {(profile) => <Phone profile={profile} />}
+    </StartupGate>
   </StrictMode>,
 )

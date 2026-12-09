@@ -63,7 +63,7 @@ Ownership as Algo set it out:
 Points Front carries forward from the handoff:
 - Adding `"mobile"` to Core's list of clients does **not** close FRONT-007. Session credentials must also stay out of redirects (request 2).
 - Web, desktop and extension behaviour must stay as it is.
-- **Open, Front-owned: no isolated QA path for the phone.** `/mobile/connect` always hands the phone `environment: "production"` and the production backend. The phone has no QA profile, unlike desktop's `gravitre-qa://` profile with its own origins and keychain service. So a local or production-default run is not isolated QA proof. The fix is to give the phone the same profile rule desktop uses. It has not been started.
+- **Front-owned gap: no isolated QA path for the phone. Implemented locally, not yet run on a device** (see "Phone QA profile" below).
 
 Acceptance evidence still required (unchanged):
 - Exact iOS and Android builds.
@@ -72,6 +72,30 @@ Acceptance evidence still required (unchanged):
 - Safe storage, refresh and logout across the existing clients.
 - The applicable Voice and device checks.
 
+## Phone QA profile (Front, same rule as desktop)
+
+| Part | What it does | Where |
+|---|---|---|
+| Build profile | Production by default. `pnpm build:qa` (`vite --mode qa`) builds the QA profile from `VITE_GRAVITRE_QA_APP_BASE` and `VITE_GRAVITRE_QA_API_BASE`. These must be https and not production, or the build won't start. The rule and variables are desktop's. | `apps/mobile/src/lib/profile.ts` |
+| App identity | `tauri.qa.conf.json`: `app.gravitre.mobile.qa`, "Gravitre QA", deep-link scheme `gravitre-qa`. | `apps/mobile/src-tauri/tauri.qa.conf.json` |
+| Keychain | The service is the app's identifier, so production and QA never share a session. An unknown identity gets no store. | `apps/mobile/src-tauri/src/lib.rs` |
+| Startup gate | Before any storage read, request or link, the app checks that its build profile matches the identifier it was packaged as. If not, it says why and stops. | `apps/mobile/src/screens/StartupGate.tsx`, `src/main.tsx` |
+| Sign-in link | Each build answers only its own scheme. A QA build keeps its own origins whatever the link says. | `apps/mobile/src/lib/sign-in.ts` |
+| Stored session | Each build restores only its own sessions and deletes any other. | `apps/mobile/src/lib/session-keeper.ts` |
+| Web hand-back | `/mobile/connect` hands the session to `gravitre-qa://` only on a deployment with `NEXT_PUBLIC_MOBILE_CALLBACK_SCHEME=gravitre-qa`. The scheme is set per deployment, never per link, by the same rule as `/desktop/connect`. | `apps/web/lib/desktop-callback.ts`, `apps/web/app/mobile/connect/page.tsx` |
+
+Checks:
+- Phone: vitest 70/70 (7 new); `tsc -b` clean; `vite build` and `vite build --mode qa` both succeed. The QA origin appears only in the QA bundle.
+- Phone Rust: `cargo test` 3/3 on Linux (1 new). The iOS-only Keychain branch doesn't compile on this host and was reviewed by reading the code.
+- Desktop: vitest 111/111, node 11/11, `tsc` clean. Desktop behaviour is unchanged: the identifier list became an optional argument, and `belongsTo` is now exported.
+- Web: the two affected test files pass 8/8; `tsc` and eslint on the changed files are clean.
+- Mutation checks: five mutations were each caught by a failing test. They were keeper ignores the profile, link ignores the profile, QA sign-in sent to the production web app, gate renders on a mismatch, and the phone checked against desktop identifiers.
+
+Not done here:
+- A QA phone build has not run on a device or simulator: no Xcode or Android SDK in this container.
+- The QA web deployment needs `NEXT_PUBLIC_MOBILE_CALLBACK_SCHEME=gravitre-qa` set by its owner. Front sets no deployment configuration.
+- The app's CSP allows `gravitre.app`, `*.gravitre.app` and `*.up.railway.app`. A QA origin outside those is blocked by the CSP, so it fails closed, and it needs a CSP entry in `tauri.qa.conf.json`.
+
 ## What moves FRONT-007 out of Blocked
 
 - Core: requests 1 and 2 published. Request 3 is wanted but isn't needed for the move.
@@ -79,4 +103,4 @@ Acceptance evidence still required (unchanged):
 - Algo: the integrated tree.
 - Release owner: a phone build run on an iOS simulator or device, with the deep link and Keychain read-back observed.
 - Android: secure storage still needs a Keystore-backed store, so Android sign-in lasts one launch until then.
-- Front: an isolated QA profile for the phone (see Algo's findings above), and its QA build used for acceptance.
+- Front: the phone QA profile is implemented. Release owner: its QA build run on a device or simulator for acceptance, with the QA web deployment set to `gravitre-qa`.

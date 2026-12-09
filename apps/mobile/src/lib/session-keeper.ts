@@ -1,4 +1,5 @@
-import { isAllowedBase, type DesktopSession } from "@companion/session"
+import { belongsTo, isAllowedBase, type DesktopSession } from "@companion/session"
+import { PRODUCTION_PROFILE, type PhoneProfile } from "./profile"
 import type { SecureStore } from "./secure-store"
 
 export type MobileSession = DesktopSession
@@ -8,16 +9,20 @@ export type Persistence = "secure" | "this_launch_only"
 
 const NAME = "session"
 
-/** A stored session is used only if it is complete and its tokens go to origins sign-in accepts. */
-function valid(value: unknown): value is MobileSession {
+/**
+ * A stored session is used only if it is complete, its tokens go to origins sign-in accepts, and it
+ * belongs to this build: a QA build keeps only sessions for its own QA origins (same rule as desktop).
+ */
+function valid(value: unknown, profile: PhoneProfile): value is MobileSession {
   if (!value || typeof value !== "object") return false
   const s = value as Record<string, unknown>
   return typeof s.accessToken === "string" && s.accessToken.length > 0
     && typeof s.refreshToken === "string"
     && typeof s.orgId === "string" && s.orgId.length > 0
     && typeof s.environment === "string"
-    && typeof s.apiBase === "string" && isAllowedBase(s.apiBase)
-    && typeof s.appBase === "string" && isAllowedBase(s.appBase)
+    && typeof s.apiBase === "string" && (profile.name === "qa" || isAllowedBase(s.apiBase))
+    && typeof s.appBase === "string" && (profile.name === "qa" || isAllowedBase(s.appBase))
+    && belongsTo(s as Partial<MobileSession>, profile)
 }
 
 /**
@@ -26,7 +31,7 @@ function valid(value: unknown): value is MobileSession {
  * Writes run one at a time in the order they were made, so a slower older write (for example a
  * workspace switch racing a token refresh) can never leave an older refresh token stored last.
  */
-export function createSessionKeeper(secure: SecureStore) {
+export function createSessionKeeper(secure: SecureStore, profile: PhoneProfile = PRODUCTION_PROFILE) {
   let current: MobileSession | null = null
   let persistence: Persistence = "this_launch_only"
   // True when Core ended the session (a refused refresh or a 401), not the person signing out.
@@ -53,7 +58,7 @@ export function createSessionKeeper(secure: SecureStore) {
       try {
         const raw = await secure.get(NAME)
         const parsed = raw ? (JSON.parse(raw) as unknown) : null
-        current = valid(parsed) ? parsed : null
+        current = valid(parsed, profile) ? parsed : null
         persistence = current ? "secure" : "this_launch_only"
         if (raw && !current) await queue(() => secure.delete(NAME)).catch(() => {})
       } catch {

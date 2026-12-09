@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url"
 
 const host = process.env.TAURI_DEV_HOST
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  // `vite build --mode qa` (pnpm build:qa) builds the Gravitre QA phone app's profile, as on desktop.
+  if (mode === "qa") process.env.VITE_GRAVITRE_PROFILE = "qa"
+  return {
   plugins: [react()],
   // The phone app shares the desktop companion's Tauri-free core and the web app's view models.
   resolve: {
@@ -27,4 +30,5 @@ export default defineConfig({
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: { target: "safari15", minify: "esbuild" },
+}
 })

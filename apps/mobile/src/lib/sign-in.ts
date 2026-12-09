@@ -1,4 +1,5 @@
 import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, type DesktopSession } from "@companion/session"
+import { PRODUCTION_PROFILE, type PhoneProfile } from "./profile"
 
 export type DeepLinkOutcome =
   | { kind: "signed_in"; session: DesktopSession }
@@ -9,10 +10,11 @@ export type DeepLinkOutcome =
 
 /**
  * A gravitre://auth link arrived. It is accepted only for the sign-in this phone started, within
- * its time limit, and with the same code: any other link is refused and nothing is saved.
+ * its time limit, with the same code, on this build's own scheme (gravitre-qa:// for a QA build).
+ * Any other link is refused and nothing is saved. A QA build keeps its own origins whatever the link says.
  */
-export function acceptAuthLink(url: string): DeepLinkOutcome {
-  const link = parseAuthDeepLink(url)
+export function acceptAuthLink(url: string, profile: PhoneProfile = PRODUCTION_PROFILE): DeepLinkOutcome {
+  const link = parseAuthDeepLink(url, profile)
   if (!link) return { kind: "invalid", message: "That sign-in link wasn't complete. Start signing in again from this phone." }
   const pending = loadPendingSignIn()
   if (!pending) return { kind: "not_ours", message: "This phone didn't start that sign-in, so it was ignored." }

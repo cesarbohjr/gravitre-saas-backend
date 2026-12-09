@@ -53,7 +53,7 @@ function readStored(): StoredSession | null {
  * own QA origins; production keeps only origins its sign-in accepts. Anything else, such as a session
  * a production-profile build left in the QA app's store, is never used.
  */
-function belongsTo(meta: Partial<DesktopSession>, profile: DesktopProfile): boolean {
+export function belongsTo(meta: Partial<DesktopSession>, profile: DesktopProfile): boolean {
   if (!meta.apiBase) return false
   if (profile.name === "qa") return meta.apiBase === profile.apiBase && (!meta.appBase || meta.appBase === profile.appBase)
   const ok = (v: string) => allowedBase(v, "") === v
