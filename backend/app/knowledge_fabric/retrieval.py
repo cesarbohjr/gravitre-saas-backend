@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.knowledge_fabric.router import KnowledgeRoute, classify_knowledge_query
+from app.knowledge_fabric.temporal import attach_temporal_aliases, document_is_currently_valid
 from app.rag.embedding import get_embedding
 from app.services.retrieval_provenance import build_provenance_envelope
 
@@ -397,7 +399,9 @@ def retrieve_knowledge_fabric(
     health["co_matched"] = sum(1 for c in fused if c.get("match") == MATCH_HYBRID)
     health["fts_only"] = sum(1 for c in fused if c.get("match") == MATCH_FTS)
 
-    ranked = rerank_with_authority(fused)[:top_k]
+    # Validate a bounded shortlist before cutting to the output budget.
+    # An expired high-scoring document must not hide a usable lower-ranked hit.
+    ranked = rerank_with_authority(fused)[:max(0, top_k * 3)]
     source_map = {s["id"]: s for s in sources}
     # Document-level honesty + temporal fields (proposal aliases valid_from/valid_until)
     doc_meta_by_id: dict[str, dict[str, Any]] = {}
@@ -413,22 +417,26 @@ def retrieve_knowledge_fabric(
                 .in_("id", list(dict.fromkeys(doc_ids)))
                 .execute()
             )
-            from app.knowledge_fabric.temporal import attach_temporal_aliases, document_is_currently_valid
-
             for d in docs.data or []:
                 meta = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
                 doc_meta_by_id[str(d["id"])] = meta
                 doc_temporal_by_id[str(d["id"])] = attach_temporal_aliases(d)
-            # Drop chunks from superseded documents (valid_until / superseded_at in the past).
-            ranked = [
-                r
-                for r in ranked
-                if document_is_currently_valid(
-                    doc_temporal_by_id.get(str(r.get("document_id") or ""))
-                )
-            ]
         except Exception as exc:  # noqa: BLE001
-            logger.info("knowledge_fabric.doc_meta_unavailable", extra={"error": str(exc)[:160]})
+            doc_meta_by_id.clear()
+            doc_temporal_by_id.clear()
+            logger.info("knowledge_fabric.doc_meta_unavailable error_type=%s", type(exc).__name__)
+
+    # A successfully fetched undated document is not the same as an absent
+    # document. Never claim applicability based on missing catalog metadata.
+    metadata_unavailable = any(
+        str(row.get("document_id") or "") not in doc_temporal_by_id for row in ranked
+    )
+    as_of = datetime.now(UTC).isoformat()
+    ranked = [
+        row for row in ranked
+        if (document_id := str(row.get("document_id") or "")) in doc_temporal_by_id
+        and document_is_currently_valid(doc_temporal_by_id[document_id], now_iso=as_of)
+    ][:top_k]
 
     provenance = []
     results = []
@@ -492,7 +500,7 @@ def retrieve_knowledge_fabric(
     # because every consumer that has to derive "is this healthy" from parts has so
     # far derived it wrongly at least once.
     health["hybrid"] = health["fts"] == FTS_OK and health["vector"] == VECTOR_OK
-    health["degraded"] = not health["hybrid"]
+    health["degraded"] = not health["hybrid"] or metadata_unavailable
     return {
         "route": route.to_dict(),
         "results": results,
