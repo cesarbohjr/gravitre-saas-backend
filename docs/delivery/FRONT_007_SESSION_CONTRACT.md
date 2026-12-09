@@ -96,6 +96,43 @@ Not done here:
 - The QA web deployment needs `NEXT_PUBLIC_MOBILE_CALLBACK_SCHEME=gravitre-qa` set by its owner. Front sets no deployment configuration.
 - The app's CSP allows `gravitre.app`, `*.gravitre.app` and `*.up.railway.app`. A QA origin outside those is blocked by the CSP, so it fails closed, and it needs a CSP entry in `tauri.qa.conf.json`.
 
+## Request 2 in detail: what Front's clients need from Core (for Work Agent 1)
+
+This is a compatibility statement from the consumer side, not a Core design: Work Agent 1 owns the final shape. It keeps today's model (a separate Supabase session per device, renewed by `companion-refresh`) and changes only how the session reaches the app. It is the standard PKCE pattern for native apps (RFC 7636, RFC 8252).
+
+| Step | Who | What crosses | Credential in a URL? |
+|---|---|---|---|
+| 1 | App | Makes a random `code_verifier` and keeps it in secure storage, so it survives the app being closed while the browser is open. It opens `/mobile/connect?code=XXXXXX&code_challenge=<S256 of the verifier>` (or `/desktop/connect`). | No: the challenge is a hash |
+| 2 | Web → Core | `POST /api/auth/companion-session` with the web bearer and `{client, code_challenge, code_challenge_method: "S256"}`. Core returns `{handoff_id, expires_at}` and **no tokens**. | — |
+| 3 | Web → App | `gravitre://auth?handoff_id=…&code=XXXXXX&org_id=…` (`gravitre-qa://` for QA). | No: the handoff id is useless without the verifier |
+| 4 | App → Core | `POST /api/auth/companion-handoff` with `{handoff_id, code_verifier, client}` over HTTPS. Core returns today's session payload (`access_token`, `refresh_token`, `expires_at`, `user_id`) in the body. | — |
+
+What the clients rely on Core to enforce, with the answer each client needs to tell the cases apart:
+- The handoff is **single use**. A second redeem is refused (for example 409). Recommended: a failed verifier also consumes it.
+- The handoff **expires** within 60 s or less. Redeeming late is refused (for example 410).
+- The **verifier must match** the challenge, and the **client** must match the one that started it. Otherwise refused (for example 403).
+- `client: "mobile"` is admitted (request 1).
+- Workspace, environment and role authority stay server-side on every request, as today. The `org_id` in the link is only a starting selection.
+- Logs carry no token, handoff id or verifier. Today `companion_auth.py` logs client and user id only.
+
+Compatibility during the change: Core could keep returning tokens when no `code_challenge` is sent, so desktop and the extension keep working until Front switches them. Once Front has switched desktop and phone, Core can refuse native clients without a challenge. The extension's flow does not use a custom-scheme callback and is out of scope unless Core says otherwise.
+
+What Front will do once Core publishes the contract on `development`:
+- Web: `/desktop/connect` and `/mobile/connect` send the challenge and hand over only the handoff id.
+- Desktop and phone: make and keep the verifier, redeem the handoff, and refuse any link that still carries tokens.
+- Regression tests: no token in any URL; reused, expired, wrong-verifier and wrong-client handoffs refused; QA and production isolation kept; refresh, expiry and sign-out unchanged.
+
+Front is not building any of this before the contract is published, so there is only ever one source of authority for the session contract.
+
+## Device verification (2026-12-09)
+
+No iOS or Android run is possible from the engineering container: there is no Xcode, Android SDK, simulator or device, and no machine of Cesar's is connected to this session. The flows need an iOS build (production and QA profiles) on a simulator or device, and an Android build on an emulator or device. On each:
+- sign-in through the browser and the deep link;
+- the link refused when reused, expired, for a wrong code or from the other build's scheme;
+- session kept after a relaunch (iOS Keychain; Android only after Keystore storage lands);
+- refresh, an expired session, and sign-out;
+- workspace switching.
+
 ## What moves FRONT-007 out of Blocked
 
 - Core: requests 1 and 2 published. Request 3 is wanted but isn't needed for the move.
