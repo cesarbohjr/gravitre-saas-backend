@@ -31,7 +31,7 @@ const STATE_STYLE: Record<string, { rail: string; pill: string }> = {
   },
   "VERIFIED FAILURE": { rail: "bg-destructive", pill: "bg-destructive/10 text-destructive" },
 }
-const PENDING_STYLE = { rail: "bg-[color:var(--g-approval)]", pill: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]" }
+const PENDING_STYLE = { rail: "bg-[color:var(--g-approval)]", pill: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]" }
 
 function statusIcon(state: string) {
   if (state === "VERIFIED SUCCESS") return <CheckCircle2 className="size-4 text-[color:var(--g-emerald)]" />

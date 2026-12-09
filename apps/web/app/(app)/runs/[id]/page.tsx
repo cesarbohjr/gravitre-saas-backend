@@ -836,7 +836,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <dd
                     className={cn(
                       "min-w-0 text-pretty first-letter:uppercase",
-                      value ? "text-foreground" : "text-muted-foreground/70",
+                      value ? "text-foreground" : "text-muted-foreground",
                     )}
                   >
                     {value ?? "None recorded"}
