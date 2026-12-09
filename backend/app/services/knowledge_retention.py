@@ -69,10 +69,15 @@ def prune_org_expired_documents(
             ids = [str(d["id"]) for d in (docs.data or []) if d.get("id")]
             for i in range(0, len(ids), DELETE_BATCH):
                 batch = ids[i : i + DELETE_BATCH]
-                client.table("rag_documents").delete().eq("org_id", org_id).eq("source_id", sid).in_(
-                    "id", batch
-                ).execute()
-            total += len(ids)
+                # Candidate discovery is not authority to delete a document
+                # that a concurrent sync has since refreshed. Evaluate expiry
+                # again in the DELETE and return IDs only, not document bodies.
+                deleted = (
+                    client.table("rag_documents").delete().eq("org_id", org_id)
+                    .eq("source_id", sid).lt("updated_at", cutoff).in_("id", batch)
+                    .select("id").execute()
+                )
+                total += len(deleted.data or [])
         if total:
             removed[vendor] = total
     return removed

@@ -311,3 +311,62 @@ def test_settings_route_saves_normalized_policy_and_audits(monkeypatch):
     assert audits[0]["metadata"]["before"]["customerContext"]["enabled"] is False
     got = routes.get_source_governance_route({"user_id": "u1"}, ORG, SimpleNamespace())
     assert got == out
+
+
+@pytest.mark.parametrize("race", ["refresh", "already_deleted"])
+def test_retention_rechecks_expiry_and_counts_only_its_own_deletes(monkeypatch, race):
+    client = _retention_client()
+    real_execute = _Q.execute
+    before_delete = []
+
+    # Simulate a refresh or another prune committing after candidate
+    # discovery but before this worker's DELETE reaches the datastore.
+    def execute(query):
+        if query.t == "rag_documents" and query.op == "delete" and not before_delete:
+            before_delete.append(True)
+            rows = client.tables["rag_documents"]
+            old = next(row for row in rows if row["id"] == "old")
+            if race == "refresh":
+                old["updated_at"] = "2026-10-11T00:00:00+00:00"
+            else:
+                rows.remove(old)
+        return real_execute(query)
+
+    monkeypatch.setattr(_Q, "execute", execute)
+    assert kr.prune_org_expired_documents(
+        client, ORG, {"hubspot": 30}, now=datetime(2026, 10, 12, tzinfo=UTC)
+    ) == {}
+    remaining = {d["id"] for d in client.tables["rag_documents"]}
+    assert {"new", "old-notion"} <= remaining
+    assert ("old" in remaining) == (race == "refresh")
+
+
+def test_retention_delete_wire_request_is_scoped_and_returns_ids_only():
+    import httpx
+    from postgrest import SyncPostgrestClient
+
+    deletes = []
+
+    def respond(request):
+        if request.url.path.endswith("/rag_sources"):
+            return httpx.Response(200, json=[{"id": "source"}])
+        if request.method == "GET":
+            return httpx.Response(200, json=[{"id": "refreshed"}, {"id": "expired"}])
+        assert request.method == "DELETE"
+        deletes.append(dict(request.url.params))
+        return httpx.Response(200, json=[{"id": "expired"}])
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        client = SyncPostgrestClient("https://retention.invalid", http_client=http)
+        assert kr.prune_org_expired_documents(
+            client, ORG, {"hubspot": 30}, now=datetime(2026, 10, 12, tzinfo=UTC)
+        ) == {"hubspot": 1}
+
+    assert len(deletes) == 1
+    assert deletes[0] == {
+        "org_id": f"eq.{ORG}",
+        "source_id": "eq.source",
+        "updated_at": "lt.2026-09-12T00:00:00+00:00",
+        "id": 'in.(refreshed,expired)',
+        "select": "id",
+    }
