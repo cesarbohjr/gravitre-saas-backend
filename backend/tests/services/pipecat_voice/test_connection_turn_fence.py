@@ -1,4 +1,10 @@
-"""Provider-free trace through the production Voice ownership/turn fences."""
+"""Provider-free trace through the production Voice ownership/turn fences.
+
+The development base has tagged PCM suppression and stored business outcome
+recovery, but not the separate completed-audio retry cache. These tests use
+the production surfaces available on that base. They do not certify the
+missing retry cache or any physical transport behavior.
+"""
 import asyncio
 from types import SimpleNamespace
 
@@ -40,8 +46,6 @@ async def test_late_reply_and_uncommitted_approval_cannot_follow_the_new_turn(tr
     recovery.claim_conversation(org, conversation, previous)
     old_reply = previous.begin_reply()
     previous.bind_audio_context("old-tts-context", old_reply)
-    previous.remember_completed_reply(old_reply, "The Goal already met its SLA.")
-    previous.recovery_settled = True
     old_turn = TurnCancellation()
     if transition != "reconnect_before_token_binding":
         previous.bind_turn_work(old_turn)
@@ -82,8 +86,10 @@ async def test_late_reply_and_uncommitted_approval_cannot_follow_the_new_turn(tr
     late_reply = previous.bind_audio_context("old-tts-context", new_reply)
     assert late_reply == old_reply
     assert previous.reply_audio_suppressed(late_reply)
-    assert previous.reserve_reply_recovery(old_reply, previous.connection_token) is None
     assert not current.reply_audio_suppressed(new_reply)
+    assert recovery.is_current_connection(org, conversation, current.connection_token)
+    if transition != "correction":
+        assert not recovery.is_current_connection(org, conversation, previous.connection_token)
 
     # A newly read same-Goal revision is pending, not a verified business result.
     state = {
@@ -152,8 +158,6 @@ def test_redis_rejected_connection_is_fenced_before_startup(monkeypatch):
     work = TurnCancellation()
     session.bind_turn_work(work)
     reply_id = session.begin_reply()
-    session.remember_completed_reply(reply_id, "Previous approval result.")
-    session.recovery_settled = True
 
     assert recovery.claim_conversation(
         org, conversation, session, on_superseded=lambda: events.append("superseded")
@@ -162,7 +166,6 @@ def test_redis_rejected_connection_is_fenced_before_startup(monkeypatch):
     assert session.superseded, "the rejected claim must not start as a current conversation"
     assert work.cancelled
     assert session.reply_audio_suppressed(reply_id)
-    assert session.reserve_reply_recovery(reply_id, session.connection_token) is None
     assert events == ["superseded"]
 
     # A confirmed loss must stay closed even if Redis goes away afterwards.
