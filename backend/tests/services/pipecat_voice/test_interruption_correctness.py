@@ -446,3 +446,31 @@ def test_stop_armed_during_the_provider_call_cannot_undo_it(monkeypatch: pytest.
 
     assert _invoke(monkeypatch, _provider).success is True
     assert [e["status"] for e in write_effects_since(ORG, CONV, 0.0)] == ["completed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_started_empty", [False, True])
+async def test_provider_late_pcm_cannot_reopen_older_reply_after_new_audio(old_started_empty) -> None:
+    session = VoicePipelineSession()
+    stamper, out = await _stamper(session)
+    serializer = GravitreJsonAudioSerializer(session=session)
+    direction = FrameDirection.DOWNSTREAM
+    old = session.begin_reply()
+    await stamper.process_frame(_start(old), direction)
+    # An empty first chunk can identify its context without opening playback.
+    first = TTSAudioRawFrame(b"", 16000, 1, context_id="old") if old_started_empty else _audio("old")
+    await stamper.process_frame(first, direction)
+
+    new = session.begin_reply()
+    session.bind_audio_context("new", new)
+    await stamper.process_frame(_start(new), direction)
+    # Opening a reply or receiving an empty chunk cannot cut the old tail.
+    await stamper.process_frame(TTSAudioRawFrame(b"", 16000, 1, context_id="new"), direction)
+    await stamper.process_frame(_audio("old"), direction)
+    await stamper.process_frame(_audio("new"), direction)
+    await stamper.process_frame(_audio("old"), direction)
+    await stamper.process_frame(_audio("new"), direction)
+
+    expected = [old, new, new] if old_started_empty else [old, old, new, new]
+    assert await _transport(serializer, out) == expected
+    assert stamper.dropped_frames == 1

@@ -76,6 +76,8 @@ class ReplyAudioStampProcessor(FrameProcessor):
         self._generation_reply_id: int | None = None
         # Reply id of the last mark queued to the transport (None: re-mark).
         self._marked_reply_id: int | None = None
+        # A queued generation cannot go backwards even without cancellation.
+        self._highest_output_reply_id = -1
         self.dropped_frames = 0
 
     def _current_generation(self) -> int:
@@ -121,15 +123,18 @@ class ReplyAudioStampProcessor(FrameProcessor):
             return
         if isinstance(frame, OutputAudioRawFrame):
             reply_id = self._reply_for(frame)
-            if self._suppressed(reply_id):
+            if not frame.audio:
+                return
+            if reply_id < self._highest_output_reply_id or self._suppressed(reply_id):
                 self.dropped_frames += 1
                 if self.dropped_frames == 1 or self.dropped_frames % 50 == 0:
                     logger.info(
-                        "pipecat_cancelled_reply_audio_dropped reply_id=%s dropped=%s",
+                        "pipecat_stale_reply_audio_dropped reply_id=%s dropped=%s",
                         reply_id,
                         self.dropped_frames,
                     )
                 return
+            self._highest_output_reply_id = reply_id
             setattr(frame, REPLY_ID_ATTR, reply_id)
             if reply_id != self._marked_reply_id:
                 self._marked_reply_id = reply_id
