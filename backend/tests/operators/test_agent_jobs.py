@@ -554,19 +554,23 @@ def test_push_uncertain_outcome_is_recorded_and_not_claimed(monkeypatch):
     assert "pushed_at" not in persisted
 
 
-def test_push_success_after_uncertain_attempt_is_sent(monkeypatch):
+def test_persisted_uncertain_push_cannot_dispatch_again(monkeypatch):
+    from unittest.mock import Mock
+
     import app.services.tool_service as tool_service
-    from app.services.tool_types import NormalizedResult
 
     row = _slack_job_row()
     row["result"]["push_status"] = "outcome_uncertain"
+    row["result"]["push_attempted_at"] = "2026-12-08T12:00:00Z"
     client, store = _single_job_client(row)
     monkeypatch.setattr(jobs, "get_job", lambda c, org, jid: store["agent_jobs"][0])
-    monkeypatch.setattr(
-        tool_service,
-        "invoke_tool",
-        lambda ctx, action, params: NormalizedResult(success=True, action=action),
-    )
-    out = jobs.push_job_deliverable(client, "org-1", "job-slack", user_id="u", settings=get_settings())
-    assert out["ok"] is True
-    assert store["agent_jobs"][0]["result"]["push_status"] == "sent"
+    provider = Mock(side_effect=AssertionError("An unresolved delivery must not invoke the provider"))
+    monkeypatch.setattr(tool_service, "invoke_tool", provider)
+    before = dict(store["agent_jobs"][0]["result"])
+
+    for user in ("original-requester", "another-authorized-requester"):
+        with pytest.raises(jobs.DeliveryBlocked, match="before pushing again"):
+            jobs.push_job_deliverable(client, "org-1", "job-slack", user_id=user, settings=get_settings())
+
+    provider.assert_not_called()
+    assert store["agent_jobs"][0]["result"] == before

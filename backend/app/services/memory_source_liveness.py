@@ -255,6 +255,17 @@ def org_retrieval_epoch(org_id: str | None) -> str:
     return str(value or "")
 
 
+def connector_read_revocation_epoch(org_id: str) -> str | None:
+    """Return None for an unprovable epoch, distinct from a confirmed empty one."""
+    from app.services.cache_service import get_cache_service
+
+    try:
+        return get_cache_service().get_revocation_epoch_sync(RETRIEVAL_EPOCH_NAMESPACE, org_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("connector_read_epoch_unavailable org_id=%s error=%s", org_id, type(exc).__name__)
+        return None
+
+
 def epoch_parts(org_id: str | None, settings: Any = None) -> tuple[str, ...]:
     """Cache key suffix: empty when there is no epoch, so keys are unchanged."""
     parts: list[str] = []
