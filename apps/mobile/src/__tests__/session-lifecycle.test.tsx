@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { savePendingSignIn } from "@companion/session"
+import { App } from "../App"
+import { createSessionKeeper, SESSION_ENDED } from "../lib/session-keeper"
+import type { SecureStore } from "../lib/secure-store"
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const API = "https://api.gravitre.app"
+const session = {
+  accessToken: "access-1", refreshToken: "refresh-1", expiresAt: null as number | null,
+  orgId: "org-a", environment: "production", apiBase: API, appBase: "https://gravitre.app",
+}
+const me = { user_id: "u-1", email: "op@example.com", org_id: "org-a", organizations: [{ id: "org-a", name: "Acme", role: "admin" }] }
+
+function nativeStore(initial?: object): SecureStore & { values: Map<string, string> } {
+  const values = new Map<string, string>(initial ? [["session", JSON.stringify(initial)]] : [])
+  return { kind: "native", values, async get(n) { return values.get(n) ?? null }, async set(n, v) { values.set(n, v) }, async delete(n) { values.delete(n) } }
+}
+
+const stored = (s: { values: Map<string, string> }) => {
+  const raw = s.values.get("session")
+  return raw ? JSON.parse(raw) : null
+}
+
+function webStorageText(): string {
+  let all = ""
+  for (let i = 0; i < localStorage.length; i++) all += `${localStorage.key(i)}=${localStorage.getItem(localStorage.key(i)!)}`
+  for (let i = 0; i < sessionStorage.length; i++) all += `${sessionStorage.key(i)}=${sessionStorage.getItem(sessionStorage.key(i)!)}`
+  return all
+}
+
+function authLink(code: string, scheme = "gravitre") {
+  return `${scheme}://auth?${new URLSearchParams({
+    access_token: "link-access", refresh_token: "link-refresh", expires_at: "", org_id: "org-a", code,
+    environment: "production", api_base: API, app_base: "https://gravitre.app",
+  })}`
+}
+
+describe("phone session keeper: storage rules", () => {
+  it("refuses, and deletes, a stored session whose tokens would go to an origin sign-in doesn't accept", async () => {
+    for (const apiBase of ["https://evil.example", "http://api.gravitre.app"]) {
+      const secure = nativeStore({ ...session, apiBase })
+      const keeper = createSessionKeeper(secure)
+      expect(await keeper.restore()).toBeNull()
+      expect(secure.values.has("session")).toBe(false)
+    }
+  })
+
+  it("writes land in the order they were made, so an older refresh token is never stored last", async () => {
+    const values = new Map<string, string>()
+    const releases: Array<() => void> = []
+    const slow: SecureStore = {
+      kind: "native",
+      async get(n) { return values.get(n) ?? null },
+      set(n, v) { return new Promise<void>((r) => releases.push(() => { values.set(n, v); r() })) },
+      async delete(n) { values.delete(n) },
+    }
+    const keeper = createSessionKeeper(slow)
+    const older = keeper.save({ ...session, orgId: "org-b" })
+    keeper.set({ ...session, orgId: "org-b", accessToken: "access-2", refreshToken: "refresh-2" })
+    // Only the first write has started; the second waits for it.
+    await vi.waitFor(() => expect(releases).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(releases).toHaveLength(1)
+    releases[0]()
+    await older
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+    releases[1]()
+    await vi.waitFor(() => expect(JSON.parse(values.get("session")!).refreshToken).toBe("refresh-2"))
+  })
+})
+
+describe("phone session lifecycle in the app", () => {
+  let host: HTMLDivElement
+  let root: Root
+  let calls: Array<{ path: string; auth: string | null; body?: string }>
+  let refreshAnswer: () => Response
+
+  beforeEach(() => {
+    localStorage.clear(); sessionStorage.clear()
+    calls = []
+    refreshAnswer = () => Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_at: Math.floor(Date.now() / 1000) + 3600 })
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname
+      calls.push({ path, auth: new Headers(init.headers).get("authorization"), body: typeof init.body === "string" ? init.body : undefined })
+      if (path === "/api/auth/companion-refresh") return refreshAnswer()
+      if (path === "/api/auth/me") return Response.json(me)
+      if (path.startsWith("/api/approvals")) return Response.json({ approvals: [] })
+      return Response.json({})
+    }))
+  })
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+  const render = async (secure: SecureStore, links: (h: (u: string) => void) => () => void = () => () => {}) => {
+    const keeper = createSessionKeeper(secure)
+    await act(async () => root.render(<App keeper={keeper} openWeb={async () => true} listenForLinks={links} />))
+    await flush(); await flush(); await flush()
+    return keeper
+  }
+
+  it("persists across launches: a second launch restores the session from secure storage only", async () => {
+    const secure = nativeStore(session)
+    await render(secure)
+    expect(host.textContent).not.toContain("Sign in to Gravitre")
+    expect(calls.some((c) => c.path === "/api/approvals" && c.auth === "Bearer access-1")).toBe(true)
+    expect(webStorageText()).not.toContain("access-1")
+  })
+
+  it("refreshes a session about to expire once, through Core, and keeps the new tokens in secure storage", async () => {
+    const secure = nativeStore({ ...session, expiresAt: Math.floor(Date.now() / 1000) + 30 })
+    await render(secure)
+    const refreshes = calls.filter((c) => c.path === "/api/auth/companion-refresh")
+    expect(refreshes).toHaveLength(1)
+    expect(JSON.parse(refreshes[0].body!)).toEqual({ refresh_token: "refresh-1" })
+    const after = calls.slice(calls.indexOf(refreshes[0]) + 1).filter((c) => c.path !== "/api/auth/companion-refresh")
+    expect(after.length).toBeGreaterThan(0)
+    expect(after.every((c) => c.auth === "Bearer access-2")).toBe(true)
+    await vi.waitFor(() => expect(stored(secure)).toMatchObject({ accessToken: "access-2", refreshToken: "refresh-2" }))
+    expect(webStorageText()).not.toMatch(/access-|refresh-/)
+  })
+
+  it("when Core refuses the refresh, signs out, clears secure storage and says why", async () => {
+    refreshAnswer = () => Response.json({ detail: "Session expired. Sign in again." }, { status: 401 })
+    const secure = nativeStore({ ...session, expiresAt: Math.floor(Date.now() / 1000) + 30 })
+    await render(secure)
+    expect(host.textContent).toContain("Sign in to Gravitre")
+    expect(host.textContent).toContain(SESSION_ENDED)
+    expect(secure.values.has("session")).toBe(false)
+  })
+
+  it("sign out removes the tokens and the pending sign-in, and isn't reported as an ended session", async () => {
+    const secure = nativeStore(session)
+    savePendingSignIn("ABC123")
+    await render(secure)
+    const signOut = [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign out")!
+    await act(async () => signOut.click())
+    await flush()
+    expect(host.textContent).toContain("Sign in to Gravitre")
+    expect(host.textContent).not.toContain(SESSION_ENDED)
+    expect(secure.values.has("session")).toBe(false)
+    expect(webStorageText()).not.toContain("ABC123")
+  })
+
+  it("accepts the sign-in link once, for the code this phone started; a replay or another build's link is refused", async () => {
+    const secure = nativeStore()
+    let deliver: (u: string) => void = () => {}
+    savePendingSignIn("ABC123")
+    await render(secure, (h) => { deliver = h; return () => {} })
+    expect(host.textContent).toContain("Sign in to Gravitre")
+
+    await act(async () => deliver(authLink("ABC123", "gravitre-qa")))
+    await flush()
+    expect(secure.values.has("session")).toBe(false)
+
+    await act(async () => deliver(authLink("ABC123")))
+    await flush(); await flush()
+    expect(stored(secure)).toMatchObject({ accessToken: "link-access", refreshToken: "link-refresh", orgId: "org-a" })
+    // Tokens from the link go to secure storage only.
+    expect(webStorageText()).not.toMatch(/link-access|link-refresh/)
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    const empty = nativeStore()
+    await render(empty, (h) => { h(authLink("ABC123")); return () => {} })
+    expect(empty.values.has("session")).toBe(false)
+    expect(host.textContent).toContain("didn't start that sign-in")
+  })
+
+  it("never writes a token to the console during sign-in, refresh or sign-out", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}))
+    const secure = nativeStore({ ...session, expiresAt: Math.floor(Date.now() / 1000) + 30 })
+    await render(secure)
+    const signOut = [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign out")!
+    await act(async () => signOut.click())
+    const printed = JSON.stringify(spies.flatMap((s) => s.mock.calls))
+    expect(printed).not.toMatch(/access-1|access-2|refresh-1|refresh-2/)
+  })
+})

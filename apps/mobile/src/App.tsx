@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { createApi, type Me } from "@companion/api"
 import { scopeKey, jobScopeKey, clearAllUnconfirmed } from "@companion/recovery"
+import { clearPendingSignIn } from "@companion/session"
 import { Approvals } from "./screens/Approvals"
 import { Assignments } from "./screens/Assignments"
 import { WorkspacePicker } from "./screens/WorkspacePicker"
 import { switchWorkspace, workspaceChoices } from "./lib/workspaces"
 import { SignIn } from "./screens/SignIn"
 import { acceptAuthLink } from "./lib/sign-in"
-import { NOT_REMEMBERED, type SessionKeeper } from "./lib/session-keeper"
+import { NOT_REMEMBERED, SESSION_ENDED, type SessionKeeper } from "./lib/session-keeper"
 
 const APP_BASE = "https://gravitre.app"
 
@@ -48,7 +49,8 @@ export function App(props: {
   }, [api, userKey])
 
   if (!ready) return <main className="screen"><p>Opening Gravitre…</p></main>
-  if (!session) return <SignIn appBase={APP_BASE} notice={notice} openWeb={props.openWeb} />
+  // When Core ends the session the person is told why, instead of silently landing on sign-in.
+  if (!session) return <SignIn appBase={APP_BASE} notice={notice ?? (keeper.ended() ? SESSION_ENDED : null)} openWeb={props.openWeb} />
 
   const pinned = session
   const scope = scopeKey(pinned.orgId, pinned.environment)
@@ -80,7 +82,7 @@ export function App(props: {
         <button className={tab === "assignments" ? "on" : ""} aria-current={tab === "assignments" ? "page" : undefined} onClick={() => setTab("assignments")}>Assignments</button>
       </nav>
       <footer className="bar">
-        <button className="btn secondary" onClick={() => { clearAllUnconfirmed(); void keeper.clear() }}>Sign out</button>
+        <button className="btn secondary" onClick={() => { clearAllUnconfirmed(); clearPendingSignIn(); setNotice(null); void keeper.clear() }}>Sign out</button>
       </footer>
     </>
   )

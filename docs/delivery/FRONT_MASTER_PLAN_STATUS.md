@@ -18,7 +18,7 @@ Statuses: **Complete**, **In Progress**, **Blocked** or **Not Started**. An item
 | FRONT-004 Integrated acceptance | **In Progress** | Build, smoke and suite on the exact candidate `9ff219665` (below). | Joined captures on the integrated tree → **Algo**; hosted evidence → **release owner** |
 | FRONT-005 Web browser app | **In Progress** | Chromium: suite passes on the exact candidate. Firefox and WebKit: every functional, accessibility (axe) and safeguard journey passes; see the engine table. | Firefox/WebKit screenshot baselines need a reviewer (not replaced by Front); screen readers and hosted Web Vitals → **QA** |
 | FRONT-006 Desktop | **Blocked** | QA profile, audio entitlement, hardened runtime; local unsigned build; tests in `FRONT_006_DESKTOP_RUNBOOK.md`. | Signing certificate, notarization, updater key, QA origins, devices → **release owner** (`front-port/front-q-1432900/DESKTOP-DISTRIBUTION-MATRIX.md`) |
-| FRONT-007 Mobile | **In Progress** | Slices 1–4 on `development` (below). | Core to accept `client: "mobile"` (**Core owner**, via Algo); Android Keystore; device, simulator, signing (**release owner**); Activity, Nexus and Voice slices (Front) |
+| FRONT-007 Mobile | **Blocked** | Slices 1–4 and the Front-owned session handling on `development` (below; `FRONT_007_SESSION_CONTRACT.md`). | Core: accept `client: "mobile"`, and keep tokens out of the callback URL (**Work Agent 1**, via Algo). Device or simulator run (**release owner**). Android Keystore, then Activity, Nexus and Voice (Front) |
 
 ## Evidence
 
@@ -69,4 +69,5 @@ FRONT-002 mobile rows:
 ## Interface requests (routed through Algo; Front does not change Core)
 
 1. Core: `POST /api/auth/companion-session` must accept `client: "mobile"` (`backend/app/routers/companion_auth.py`). It blocks real phone sign-in.
+   Also for Core: keep tokens out of the `gravitre://auth` callback URL (a one-time handoff), and server-side sign-out of a companion session. Details: `FRONT_007_SESSION_CONTRACT.md`.
 2. Core: CR-3 `linkedRecords` and `attributionStatus`, needed for verified Goal results.

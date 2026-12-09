@@ -11,7 +11,7 @@ import { switchWorkspace, workspaceChoices, WORKSPACE_NOT_YOURS } from "../lib/w
 
 const session = {
   accessToken: "access", refreshToken: "refresh", expiresAt: null,
-  orgId: "org-a", environment: "production", apiBase: "https://api.example", appBase: "https://gravitre.app",
+  orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
 }
 const me = {
   user_id: "u-1", email: "op@example.com", org_id: "org-a",

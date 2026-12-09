@@ -201,6 +201,11 @@ function allowedBase(value: string, fallback: string): string {
   }
 }
 
+/** Whether an origin is one this app may send tokens to (the same rule the sign-in link uses). */
+export function isAllowedBase(value: string): boolean {
+  return allowedBase(value, "") === value
+}
+
 export type AuthDeepLink = { session: DesktopSession; code: string }
 
 /**

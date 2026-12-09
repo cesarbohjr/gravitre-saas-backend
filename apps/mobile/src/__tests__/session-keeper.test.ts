@@ -4,7 +4,7 @@ import { memorySecureStore, type SecureStore } from "../lib/secure-store"
 
 const session = {
   accessToken: "access-secret", refreshToken: "refresh-secret", expiresAt: null,
-  orgId: "org-1", environment: "production", apiBase: "https://api.example", appBase: "https://gravitre.app",
+  orgId: "org-1", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
 }
 
 function nativeFake(fail = false): SecureStore & { values: Map<string, string> } {
