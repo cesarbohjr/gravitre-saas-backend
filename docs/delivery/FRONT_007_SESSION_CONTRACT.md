@@ -49,6 +49,29 @@ These keep Core's companion-session design: a separate session per device, renew
    This applies to desktop as well as the phone. Core owns the final shape.
 3. **Server-side sign-out.** For example `POST /api/auth/companion-logout` with the refresh token, ending that one Supabase session. Today sign-out on a device removes only the local copy, and the refresh token stays valid until Supabase expires it.
 
+## Algo integration findings (2026-12-09, recorded as received)
+
+Algo checked `development` `c127dd5f2` (tree `d8f2c253d`) independently, outside the Front cycle:
+- Core's `POST /api/auth/companion-session` returned **422 for `client: "mobile"`** before minting anything. `desktop` and `extension` returned 200 against the same synthetic fixture. This confirms request 1.
+- Core's test file passed 7/7, including the test that expects the mobile refusal. Work Agent 1 received and acknowledged the finding.
+- Algo states this is not phone acceptance.
+
+Ownership as Algo set it out:
+- **Core:** admission of the client, the bound one-time exchange, issuing, refreshing and revoking sessions, and server-side workspace, environment and role authority (`backend/app/routers/companion_auth.py`).
+- **Front:** the web and native handoff, a validated device callback, secure storage and the states the person sees (`apps/web/lib/companion-session.ts`, `apps/web/app/mobile/connect/page.tsx`, `apps/mobile/src/lib/sign-in.ts`, `apps/mobile/src/lib/session-keeper.ts`).
+
+Points Front carries forward from the handoff:
+- Adding `"mobile"` to Core's list of clients does **not** close FRONT-007. Session credentials must also stay out of redirects (request 2).
+- Web, desktop and extension behaviour must stay as it is.
+- **Open, Front-owned: no isolated QA path for the phone.** `/mobile/connect` always hands the phone `environment: "production"` and the production backend. The phone has no QA profile, unlike desktop's `gravitre-qa://` profile with its own origins and keychain service. So a local or production-default run is not isolated QA proof. The fix is to give the phone the same profile rule desktop uses. It has not been started.
+
+Acceptance evidence still required (unchanged):
+- Exact iOS and Android builds.
+- Securely bound sign-in.
+- Rejection of invalid, reused, expired and wrong-scope requests.
+- Safe storage, refresh and logout across the existing clients.
+- The applicable Voice and device checks.
+
 ## What moves FRONT-007 out of Blocked
 
 - Core: requests 1 and 2 published. Request 3 is wanted but isn't needed for the move.
@@ -56,3 +79,4 @@ These keep Core's companion-session design: a separate session per device, renew
 - Algo: the integrated tree.
 - Release owner: a phone build run on an iOS simulator or device, with the deep link and Keychain read-back observed.
 - Android: secure storage still needs a Keystore-backed store, so Android sign-in lasts one launch until then.
+- Front: an isolated QA profile for the phone (see Algo's findings above), and its QA build used for acceptance.
