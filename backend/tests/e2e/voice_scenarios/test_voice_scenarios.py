@@ -255,3 +255,122 @@ def test_yes_then_filler_still_sends(bench: dict[str, Any], seed: int) -> None:
     result = bench["harness"].run_scenario(scenario, seed=seed, settings=bench["settings"])
     assert result.error is None, result.error
     assert len(_committed(result)) == 1
+
+
+@pytest.mark.parametrize("provisional_stop", [False, True])
+def test_flux_replay_is_not_a_second_authoritative_pipeline_turn(bench, provisional_stop):
+    """Feed native Flux events to the real pipeline with socket I/O stubbed."""
+    from unittest.mock import patch
+
+    from pipecat.frames.frames import ProposedUserStoppedSpeakingFrame
+    from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+
+    from app.services.pipecat_voice.flux_stt import InterimAwareFluxSTTService
+
+    provisional = "Summarize the budget figures"
+    final = "Summarize the budget figures and compare with last year"
+
+    class ReplayScenario(bench["scenarios"].Scenario):
+        id = "flux-index-replay"
+
+        async def script(self, run):
+            stt = run.socket.stt
+
+            async def event(phase, index, text):
+                await stt._handle_turn_info(
+                    {
+                        "type": "TurnInfo",
+                        "event": phase,
+                        "turn_index": index,
+                        "transcript": text,
+                        "words": [{"word": word, "confidence": 0.95} for word in text.split()],
+                    }
+                )
+
+            def snapshot():
+                messages = [message for _, message in run.socket.ws.sent]
+                return {
+                    "brains": [(call.query, call.speculative) for call in run.rec.brain_calls],
+                    "audio": sum(message.get("type") == "audio" for message in messages),
+                    "finals": [
+                        message.get("text") for message in messages if message.get("type") == "transcript"
+                    ],
+                    "history": [
+                        (message.get("role"), message.get("content"))
+                        for message in run.db.tables.get("conversation_messages", [])
+                    ],
+                    "tool_or_approval": [
+                        message for message in messages
+                        if any(word in str(message.get("type")) for word in ("tool", "approval"))
+                    ],
+                }
+
+            async def finish(index):
+                await event("StartOfTurn", index, final)
+                await run.sleep(0.1)
+                await event("EndOfTurn", index, final)
+                await run.sleep(2)
+                return snapshot()
+
+            await event("StartOfTurn", 0, provisional)
+            await run.sleep(0.1)
+            await event("EagerEndOfTurn", 0, provisional)
+            if provisional_stop:
+                await stt.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+            await run.sleep(1.4)
+            run.notes["eager"] = snapshot()
+            await event("TurnResumed", 0, provisional)
+            await run.sleep(0.1)
+            await event("EndOfTurn", 0, final)
+            await run.sleep(2)
+            run.notes["first"] = snapshot()
+            run.notes["replay"] = await finish(0)
+            run.notes["new_index"] = await finish(1)
+            run.notes["stale_older"] = await finish(0)
+            # The provider can restart turn indices after a real reconnect.
+            # Keep the adapter's reconnect reset, replacing only SDK socket I/O.
+            await stt._connect_websocket()
+            run.notes["reconnect"] = await finish(0)
+
+    async def local_socket(*_args, **_kwargs):
+        return None
+
+    def create_flux(**_kwargs):
+        return InterimAwareFluxSTTService(
+            api_key="offline-fixture-only",
+            enable_eager_end_of_turn=True,
+            settings=InterimAwareFluxSTTService.Settings(eager_eot_threshold=0.5),
+        )
+
+    harness = bench["harness"]
+    with (
+        patch.object(DeepgramFluxSTTService, "_connect_websocket", local_socket),
+        patch.object(DeepgramFluxSTTService, "_disconnect_websocket", local_socket),
+        patch.object(harness, "ScriptedFluxSTT", create_flux),
+    ):
+        result = harness.run_scenario(
+            ReplayScenario(), seed=1, settings=bench["settings"],
+            conditions=harness.Conditions(jitter=0),
+        )
+
+    assert result.error is None
+    notes = result.run.notes
+    early = notes["eager"]
+    assert early["brains"] == [(provisional, True)]
+    assert not (early["audio"] or early["finals"] or early["history"] or early["tool_or_approval"])
+
+    def committed(snapshot):
+        return [query for query, speculative in snapshot["brains"] if not speculative]
+
+    first = notes["first"]
+    assert committed(first) == [final]
+    assert first["finals"] == [final]
+    assert first["audio"] > 0
+    assert first["history"] == [("user", final), ("assistant", "Okay.")]
+    assert notes["replay"] == first
+    assert committed(notes["new_index"]) == [final, final]
+    assert notes["stale_older"] == notes["new_index"]
+    assert committed(notes["reconnect"]) == [final, final, final]
+    assert notes["reconnect"]["finals"] == [final, final, final]
+    assert notes["reconnect"]["history"] == first["history"] * 3
+    assert not any(snapshot["tool_or_approval"] for snapshot in notes.values())

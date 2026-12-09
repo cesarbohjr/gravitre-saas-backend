@@ -44,6 +44,9 @@ class InterimAwareFluxSTTService(DeepgramFluxSTTService):
         index = data.get('turn_index')
         self._dispatch_turn_index = index if type(index) is int and index >= 0 else None
         event, transcript = data.get('event'), data.get('transcript', '')
+        if self._dispatch_turn_index is not None and index <= self._committed_turn_index:
+            # Provider replay cannot create another final, stop or speculative candidate.
+            return
         if (event in ('Update', 'StartOfTurn') and isinstance(transcript, str)
                 and classify_interrupt_intent(transcript) is InterruptIntent.TASK_CANCEL
                 and self.partial_control_enabled()
