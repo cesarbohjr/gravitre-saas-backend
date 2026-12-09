@@ -11,11 +11,10 @@ def test_execution_success_does_not_create_positive_plan_bias() -> None:
     assert result == {"bias_notes": [], "weight_delta": 0.0}
 
 
-def test_measured_business_outcome_can_create_positive_bias() -> None:
+def test_unattested_business_outcome_cannot_create_plan_bias() -> None:
     rows = [{"outcome_event": "business_metric_improved", "entity_id": "pipeline"}]
     result = bias_notes_from_event_rows(rows)
-    assert result["weight_delta"] > 0
-    assert result["bias_notes"]
+    assert result == {"bias_notes": [], "weight_delta": 0.0}
 
 
 def test_approval_is_not_execution_success() -> None:

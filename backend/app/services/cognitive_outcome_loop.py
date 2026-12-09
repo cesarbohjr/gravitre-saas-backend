@@ -69,6 +69,11 @@ def bias_notes_from_event_rows(rows: list[Any], query: str = "") -> dict[str, An
         layer = classify_outcome_layer(event)
         if layer not in {"business_outcomes", "decisions"}:
             continue
+        # This organization-level feed has no current-turn authority or
+        # independently verified measurement. Only explicit human feedback
+        # and decisions belong in its advisory prompt.
+        if layer == "business_outcomes" and event not in {"user_feedback_positive", "user_feedback_negative"}:
+            continue
         entity = str(row.get("entity_id") or row.get("recommendation_id") or "")
         note = f"Prior {layer} {event}" + (f" on {entity[:48]}" if entity else "")
         relevant = (not needle or needle in note.lower() or needle in entity.lower()
@@ -87,16 +92,6 @@ def bias_notes_from_event_rows(rows: list[Any], query: str = "") -> dict[str, An
 
     if needle and not bias_notes:
         return {"bias_notes": [], "weight_delta": 0.0}
-
-    if not bias_notes and any(
-        classify_outcome_layer(str(row.get("outcome_event") or "")) in {"business_outcomes", "decisions"}
-        for row in rows
-        if isinstance(row, dict)
-    ):
-        bias_notes.append(
-            f"Org has recent measured outcomes "
-            f"({positive} positive-leaning, {negative} negative-leaning)."
-        )
 
     if positive or negative:
         weight_delta = round((positive - negative) / max(positive + negative, 1) * 0.1, 4)

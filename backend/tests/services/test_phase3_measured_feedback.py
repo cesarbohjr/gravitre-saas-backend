@@ -33,7 +33,7 @@ class Ledger:
         return SimpleNamespace(data=[r for r in self.rows if r["org_id"] == self.org])
 
 
-def test_verified_play_measurement_reaches_next_relevant_decision_without_cross_tenant_or_entity_bias():
+def test_derived_play_events_alone_cannot_steer_next_decision():
     ledger = Ledger()
     ledger.rows.append({"org_id": "org-a", "outcome_event": "workflow_executed", "entity_id": "account-a"})
     assert bias_from_outcomes(ledger, "org-a", "Review account-a", settings=object())["weight_delta"] == 0
@@ -44,14 +44,12 @@ def test_verified_play_measurement_reaches_next_relevant_decision_without_cross_
         _emit_learning(ledger, "org-b", row, success=False)
         _emit_learning(ledger, "org-a", {**row, "entity_id": "other-account"}, success=False)
     result = bias_from_outcomes(ledger, "org-a", "Review account-a today", settings=object())
-    assert result["weight_delta"] == .1
-    assert len(result["bias_notes"]) == 1
-    assert "business_metric_improved" in result["bias_notes"][0]
-    assert bias_from_outcomes(ledger, "org-b", "Review account-a today", settings=object())["weight_delta"] == -.1
+    assert result == {"bias_notes": [], "weight_delta": 0.0}
+    assert bias_from_outcomes(ledger, "org-b", "Review account-a today", settings=object())["weight_delta"] == 0
     assert bias_from_outcomes(ledger, "org-a", "Review account-ab today", settings=object())["weight_delta"] == 0
 
 
 def test_unrelated_outcomes_cannot_change_matching_entity_feedback_weight():
-    rows = [{"outcome_event": "business_metric_improved", "entity_id": "account-a"},
-            *[{"outcome_event": "business_metric_declined", "entity_id": "account-b"} for _ in range(20)]]
+    rows = [{"outcome_event": "user_feedback_positive", "entity_id": "account-a"},
+            *[{"outcome_event": "user_feedback_negative", "entity_id": "account-b"} for _ in range(20)]]
     assert bias_notes_from_event_rows(rows, "Review account-a")["weight_delta"] == .1
