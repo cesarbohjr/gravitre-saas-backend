@@ -10,6 +10,8 @@ import { apiFetch } from "@/lib/fetcher"
 import { agentsApi, connectorsApi, workflowsApi } from "@/lib/api"
 import { CONNECTOR_CATALOG } from "@/lib/connectors"
 import { useAuth } from "@/lib/auth-context"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import type { GoalRecord } from "@/lib/goals-list"
 import {
   GOAL_CADENCES,
@@ -123,6 +125,20 @@ export function GoalWorkflowWizard({
 }) {
   const router = useRouter()
   const { user } = useAuth()
+  // Every write goes to the workspace the wizard was opened in. If the workspace changes while it
+  // is open (another tab, or an environment switch), the write is refused before it is sent.
+  const { identity: scopeIdentity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(scopeIdentity)
+  const openedScope = useRef<RequestWorkspaceScope | undefined>(undefined)
+  useEffect(() => {
+    if (!open) openedScope.current = undefined
+    else if (!openedScope.current) openedScope.current = scope
+  }, [open, scope])
+  const writeScope = () => {
+    const bound = openedScope.current
+    if (!bound) throw new Error("Select a workspace before saving this goal.")
+    return bound
+  }
   const [step, setStep] = useState(1)
   const [objective, setObjective] = useState("")
   const [department, setDepartment] = useState<GoalDepartmentId | "">("")
@@ -247,6 +263,7 @@ export function GoalWorkflowWizard({
     const response = await apiFetch(id ? `/api/goals/${id}` : "/api/goals", {
       method: id ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
+      workspaceScope: writeScope(),
       body: JSON.stringify({
         objective: objective.trim(),
         category: department || null,
@@ -289,6 +306,7 @@ export function GoalWorkflowWizard({
       const response = await apiFetch(`/api/goals/${id}/generate-plan`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        workspaceScope: writeScope(),
         body: JSON.stringify({
           objective: objective.trim(),
           context: [
@@ -387,6 +405,7 @@ export function GoalWorkflowWizard({
       const response = await apiFetch(`/api/goals/${goalId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
+        workspaceScope: writeScope(),
         body: JSON.stringify({ status: "active" }),
       })
       if (!response.ok)
@@ -927,18 +946,29 @@ export function GoalWorkflowWizard({
                   <div className="gv-ng-done gv-rise">
                     {/* eslint-disable-next-line @next/next/no-img-element -- static SVG scene */}
                     <img src="/illustrations/moment-high-five.svg" alt="" data-illustration="moment-high-five" />
-                    <h2>Plan approved. Your goal is in motion.</h2>
+                    <h2>Plan approved. Nothing has run yet.</h2>
                     <p>
-                      Steps that write to your systems pause in the Decision queue
-                      before they happen.
+                      The goal is active and its plan is saved. Build its workflow to act
+                      on it. Steps that write to your systems still pause in the Decision
+                      queue, and progress counts only results your systems confirm.
                     </p>
                     <div style={{ display: "flex", gap: 10, marginTop: 22, flexWrap: "wrap", justifyContent: "center" }}>
-                      <button type="button" className="gv-btn primary" onClick={() => close(false)}>
+                      <button
+                        type="button"
+                        className="gv-btn primary"
+                        disabled={busy !== null}
+                        onClick={() => void openBuilder()}
+                      >
+                        {busy === "build" ? "Opening builder…" : "Open workflow builder"}
+                      </button>
+                      {goalId ? (
+                        <Link className="gv-btn ghost" href={`/goals/${goalId}`} onClick={() => close(false)}>
+                          Open goal
+                        </Link>
+                      ) : null}
+                      <button type="button" className="gv-btn ghost" onClick={() => close(false)}>
                         Go to Goals
                       </button>
-                      <Link className="gv-btn ghost" href="/approvals" onClick={() => close(false)}>
-                        Open Decision queue
-                      </Link>
                     </div>
                   </div>
                 ) : null}
@@ -1022,7 +1052,7 @@ export function GoalWorkflowWizard({
                     disabled={busy !== null || !plan || !goalId}
                     onClick={() => void approve()}
                   >
-                    Approve plan and start
+                    Approve plan
                     <ArrowRight className="size-4" aria-hidden />
                   </button>
                 )}
@@ -1037,14 +1067,14 @@ export function GoalWorkflowWizard({
                 <WsArt
                   src={`/illustrations/${PREVIEW_ART[department] ?? `dept-${department}`}.svg`}
                   alt=""
-                  status={`${deptLabel} · ${done ? "In motion" : "Draft preview"}`}
+                  status={`${deptLabel} · ${done ? "Approved, not started" : "Draft preview"}`}
                 />
               ) : (
                 <div className="gv-ng-preview-blank">Pick a department to see its scene here</div>
               )}
               <div style={{ padding: 18 }}>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <span className="gv-pill neutral">{done ? "In motion" : "Draft"}</span>
+                  <span className="gv-pill neutral">{done ? "Approved, not started" : "Draft"}</span>
                   {deptLabel ? <span className="gv-pill brand">{deptLabel}</span> : null}
                   <span className="gv-pill outline">
                     {capitalize(priority)} · {capitalize(frequency)}

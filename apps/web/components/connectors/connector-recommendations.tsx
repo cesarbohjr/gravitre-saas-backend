@@ -1,15 +1,18 @@
 "use client"
 
+import { useRef } from "react"
 import useSWR from "swr"
 import { motion } from "framer-motion"
 import { Plug, Loader2 } from "lucide-react"
+import { toast } from "@/components/agents/overlays/toast"
 import { Button } from "@/components/ui/button"
 import {
   NucleoArrowRight,
   NucleoClose,
   NucleoIntelligence,
 } from "@/components/icons/nucleo/semantic"
-import { enterpriseApi } from "@/lib/api"
+import { ApiRequestError, enterpriseApi } from "@/lib/api"
+import { revalidateOrgRole } from "@/lib/use-org-admin"
 import { ESTIMATED_CONFIDENCE_SHORT } from "@/lib/outcome-labels"
 import { cn } from "@/lib/utils"
 import type { IntegrationSuggestion } from "@/types/api"
@@ -17,6 +20,11 @@ import type { IntegrationSuggestion } from "@/types/api"
 interface ConnectorRecommendationsProps {
   /** Called when a recommendation is acted on so the parent can open the add-connector modal pre-filtered. */
   onConnect?: (connectorType: string | null) => void
+  /**
+   * Server-confirmed admin in the selected workspace (`useOrgAdmin().isWorkspaceAdmin`).
+   * Core only lets admins dismiss recommendations, so the control is hidden for everyone else.
+   */
+  canDismiss?: boolean
 }
 
 const CONFIDENCE_TONE = (c: number) => {
@@ -25,7 +33,7 @@ const CONFIDENCE_TONE = (c: number) => {
   return "text-muted-foreground bg-muted/40 border-border"
 }
 
-export function ConnectorRecommendations({ onConnect }: ConnectorRecommendationsProps) {
+export function ConnectorRecommendations({ onConnect, canDismiss = false }: ConnectorRecommendationsProps) {
   const { data, error, isLoading, mutate } = useSWR(
     "integration-suggestions:connect",
     () => enterpriseApi.getIntegrationSuggestions({ status: "open" }),
@@ -38,6 +46,14 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
     .sort((a, b) => b.confidence - a.confidence || a.priority - b.priority)
     .slice(0, 4)
 
+  // The dismissed card (and the button that had focus) leaves the page at once; keep keyboard and
+  // screen-reader users in this section rather than dropping focus to the document.
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const keepFocusInSection = () => {
+    const active = document.activeElement
+    if (!active || active === document.body || !active.isConnected) headingRef.current?.focus()
+  }
+
   const dismiss = async (id: string) => {
     // Optimistic removal, then persist.
     await mutate(
@@ -47,10 +63,19 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
           : current,
       { revalidate: false },
     )
+    keepFocusInSection()
     try {
       await enterpriseApi.dismissIntegrationSuggestion(id)
-    } catch {
-      mutate()
+    } catch (error) {
+      // Not dismissed: show it again and say so rather than letting it silently return.
+      if (error instanceof ApiRequestError && error.status === 403) {
+        toast.error("Only workspace admins can dismiss recommendations. Your access may have changed.")
+        void revalidateOrgRole()
+      } else {
+        toast.error("Could not dismiss the recommendation")
+      }
+      await mutate()
+      keepFocusInSection()
     }
   }
 
@@ -77,7 +102,7 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
         <div className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/15 ring-1 ring-primary/25">
           <NucleoIntelligence size={14} className="text-primary" />
         </div>
-        <h2 className="text-sm font-semibold text-foreground">Recommended for you</h2>
+        <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-foreground">Recommended for you</h2>
         <span className="text-xs text-muted-foreground">Based on how your team works</span>
       </div>
 
@@ -88,7 +113,7 @@ export function ConnectorRecommendations({ onConnect }: ConnectorRecommendations
             suggestion={s}
             index={i}
             onConnect={() => onConnect?.(s.connectorType ?? null)}
-            onDismiss={() => dismiss(s.id)}
+            onDismiss={canDismiss ? () => dismiss(s.id) : undefined}
           />
         ))}
       </div>
@@ -105,7 +130,7 @@ function RecommendationCard({
   suggestion: IntegrationSuggestion
   index: number
   onConnect: () => void
-  onDismiss: () => void
+  onDismiss?: () => void
 }) {
   const confidencePct = Math.round(suggestion.confidence * 100)
 
@@ -116,14 +141,16 @@ function RecommendationCard({
       transition={{ duration: 0.25, delay: index * 0.05 }}
       className="group relative flex flex-col rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40"
     >
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label={`Dismiss ${suggestion.title}`}
-        className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
-      >
-        <NucleoClose size={14} />
-      </button>
+      {onDismiss ? (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label={`Dismiss ${suggestion.title}`}
+          className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
+        >
+          <NucleoClose size={14} />
+        </button>
+      ) : null}
 
       <div className="mb-2 flex items-center gap-2">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary ring-1 ring-border">

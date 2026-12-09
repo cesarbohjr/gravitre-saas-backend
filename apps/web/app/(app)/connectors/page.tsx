@@ -2483,7 +2483,7 @@ function GoogleAdsCustomerPickerModal({
 
 function ConnectorsPageContent() {
   const { user } = useAuth()
-  const { isAdmin: orgIsAdmin } = useOrgAdmin()
+  const { isAdmin: orgIsAdmin, isWorkspaceAdmin } = useOrgAdmin()
   const router = useRouter()
   const searchParams = useSearchParams()
   const consumedConnectPreset = useRef<string | null>(null)
@@ -3076,7 +3076,7 @@ function ConnectorsPageContent() {
             ) : null}
             {connectors.length > 0 ? (
               <div data-testid="connectors-discovery">
-                <ConnectorRecommendations onConnect={(type) => openAddModal(type)} />
+                <ConnectorRecommendations canDismiss={isWorkspaceAdmin} onConnect={(type) => openAddModal(type)} />
                 <AvailableConnectorsStrip
                   entries={availableToConnect}
                   onBrowseAll={() => openAddModal()}

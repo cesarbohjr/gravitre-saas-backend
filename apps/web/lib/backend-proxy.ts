@@ -1,17 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
-import { backendBaseUrl } from "@/lib/public-urls"
+import { serverBackendOrigin } from "@/lib/public-urls"
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" } as const
 const METHODS_WITH_BODY = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
 function getFastApiBaseUrl() {
-  // Prefer Railway prod when FASTAPI_BASE_URL is unset or still points at api.gravitre.app
-  // before DNS is live. Local dev falls back to localhost when nothing is configured.
-  const configured = process.env.FASTAPI_BASE_URL?.trim()
-  if (configured) {
-    return backendBaseUrl()
-  }
-  return "http://localhost:8000"
+  // One resolver for every server-side caller (DEC-017): never this function's own localhost when deployed.
+  return serverBackendOrigin()
 }
 
 function buildBackendUrl(baseUrl: string, backendPath: string, request: NextRequest) {
@@ -148,7 +143,7 @@ export async function callFastApiAsCaller(
 
 /** STA-271 C.2: best-effort mirror of contract workflow row into legacy workflow_defs. */
 export async function syncWorkflowSchemaFromContract(request: NextRequest, workflowId: string) {
-  if (!process.env.FASTAPI_BASE_URL?.trim()) {
+  if (!process.env.FASTAPI_BASE_URL?.trim() && process.env.NODE_ENV !== "production") {
     return
   }
   try {

@@ -17,6 +17,7 @@ import {
 } from "@/lib/dashboard/normalize-metrics"
 import type { DashboardRange } from "@/lib/dashboard/types"
 import type { Agent } from "@/types/api"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 
 export type HomeDashboardData = {
   agents: Agent[]
@@ -85,6 +86,10 @@ function rangeToApi(range: DashboardRange): string {
 }
 
 export function useHomeDashboardData(enabled: boolean, range: DashboardRange = "7d") {
+  // Play reads are keyed by the active workspace and sent with it (shared with Home's PlayOutcomes).
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const playsOn = enabled && Boolean(identity && scope)
   const { data: learning } = useSWR(
     enabled ? "home/learning-progress" : null,
     () => intelligenceApi.learningProgress(),
@@ -136,13 +141,13 @@ export function useHomeDashboardData(enabled: boolean, range: DashboardRange = "
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
   const { data: playImpact } = useSWR(
-    enabled ? "home/play-impact" : null,
-    () => playsApi.impact(),
+    playsOn ? ["home/play-impact", identity?.key] : null,
+    () => playsApi.impact(undefined, scope),
     { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 60_000 },
   )
   const { data: playsData } = useSWR(
-    enabled ? "home/plays" : null,
-    () => playsApi.list(),
+    playsOn ? ["home/plays", identity?.key] : null,
+    () => playsApi.list(scope),
     { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 60_000 },
   )
 

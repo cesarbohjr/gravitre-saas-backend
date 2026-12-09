@@ -8,6 +8,7 @@ import { workflowUsesVendor } from "@/components/connectors/connector-linkage"
 import { readinessOf } from "@/components/plays/plays-board-model"
 import type { PlayListItem } from "@/lib/api"
 import type { Workflow, WorkflowListResponse } from "@/types/api"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 
 /**
  * What uses each connector, from the real catalogs: Plays (GET /api/plays,
@@ -29,10 +30,14 @@ function vendorsOf(group: GroupLike): string[] {
 }
 
 export function usePlays(enabled: boolean) {
-  const { data } = useSWR<{ plays?: PlayListItem[] }>(enabled ? "/api/plays" : null, apiFetcher, {
-    revalidateOnFocus: false,
-    dedupingInterval: 60_000,
-  })
+  // Same key and scoped read as the Plays page, so both share one workspace-bound cache entry.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const { data } = useSWR<{ plays?: PlayListItem[] }>(
+    enabled && identity && scope ? (["/api/plays", identity.key] as const) : null,
+    ([url]: readonly [string, string]) => apiFetcher<{ plays?: PlayListItem[] }>(url, { workspaceScope: scope }),
+    { revalidateOnFocus: false, dedupingInterval: 60_000, keepPreviousData: false },
+  )
   return useMemo(() => {
     const plays = data?.plays ?? []
     const byVendor = new Map<string, PlayRef[]>()

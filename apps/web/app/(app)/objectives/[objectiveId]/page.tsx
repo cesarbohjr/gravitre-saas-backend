@@ -10,15 +10,21 @@ import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-c
 import { Illustration } from "@/components/gravitre/illustration"
 import { TYPE } from "@/lib/design-system"
 import { objectivesApi } from "@/lib/api"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 
 /** Progress on one objective, measured only on results re-read from the source system. */
 export default function ObjectiveProgressPage() {
   const params = useParams<{ objectiveId: string }>()
   const id = params.objectiveId
-  const { data, error, mutate } = useSWR(id ? `objective-progress:${id}` : null, () => objectivesApi.progress(id), {
-    refreshInterval: 60_000,
-  })
+  // Same workspace-bound key and scoped read as the Goal page, so the two share one cache entry.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const { data, error, mutate } = useSWR(
+    id && identity && scope ? (["objective-progress", identity.userId, identity.workspace, id] as const) : null,
+    () => objectivesApi.progress(id, scope),
+    { refreshInterval: 60_000, keepPreviousData: false },
+  )
   const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
   const display = describeBusinessValue(primary, { loading: !data && !error, failed: Boolean(error) })
 

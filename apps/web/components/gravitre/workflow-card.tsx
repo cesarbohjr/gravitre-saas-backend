@@ -75,9 +75,9 @@ const nodeIconMap: Record<string, IconName> = {
 const nodeColors: Record<string, string> = {
   source: "border-[color:var(--g-emerald)]/25 bg-[color:var(--g-emerald)]/10 text-[color:var(--g-emerald)]",
   agent: "border-[color:var(--g-intelligence)]/25 bg-[color:var(--g-intelligence)]/10 text-[color:var(--g-intelligence)]",
-  task: "border-[color:var(--g-approval)]/25 bg-[color:var(--g-approval)]/10 text-[color:var(--g-approval)]",
+  task: "border-[color:var(--g-approval)]/25 bg-[color:var(--g-approval)]/10 text-[color:var(--g-approval-bright)]",
   connector: "border-[color:var(--g-signal)]/25 bg-[color:var(--g-signal)]/10 text-[color:var(--g-signal)]",
-  approval: "border-[color:var(--g-approval)]/30 bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]",
+  approval: "border-[color:var(--g-approval)]/30 bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]",
 }
 
 const statusConfig = {

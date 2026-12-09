@@ -58,7 +58,7 @@ function InputPill({
         <span
           className={
             speaker === "user" && active
-              ? "text-xs font-medium text-[#16a374]"
+              ? "text-xs font-medium text-[color:var(--color-brand)]"
               : "text-xs font-medium text-[#3f5b52] dark:text-[#e9e9e6]"
           }
         >

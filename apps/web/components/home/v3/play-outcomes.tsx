@@ -11,6 +11,7 @@ import useSWR from "swr"
 import { playsApi, type PlayListItem } from "@/lib/api"
 import { APP_ROUTES } from "@/lib/app-routes"
 import type { ReportsRange } from "@/lib/dashboard/home-reports"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 
 const QUIET = { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 60_000 } as const
 const PLAYS_PREVIEW = 3
@@ -28,8 +29,12 @@ const label = { fontSize: 13, color: "var(--gv-muted)" } as const
 const big = { fontSize: 26, fontWeight: 600, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" } as const
 
 export function PlayOutcomes({ enabled, range }: { enabled: boolean; range: ReportsRange }) {
-  const impact = useSWR(enabled ? `home/play-impact:${range}` : null, () => playsApi.impact(range), QUIET)
-  const plays = useSWR(enabled ? "home/plays" : null, () => playsApi.list(), QUIET)
+  // Keyed by the active workspace and read with it; "home/plays" is shared with useHomeDashboardData.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const on = enabled && Boolean(identity && scope)
+  const impact = useSWR(on ? [`home/play-impact:${range}`, identity?.key] : null, () => playsApi.impact(range, scope), QUIET)
+  const plays = useSWR(on ? ["home/plays", identity?.key] : null, () => playsApi.list(scope), QUIET)
   const summary = impact.data
   const list = plays.data?.plays ?? []
   const showImpact = Boolean(summary && (summary.verifiedResultCount > 0 || summary.pendingVerificationCount > 0))

@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
-import { backendBaseUrl } from "@/lib/public-urls"
+import { serverBackendOrigin } from "@/lib/public-urls"
 
 export function voiceFastApiBase(): string {
-  const configured = process.env.FASTAPI_BASE_URL?.trim()
-  if (configured) return backendBaseUrl().replace(/\/+$/, "")
-  return "http://localhost:8000"
+  // Same canonical resolver as every other server-side API route (DEC-017).
+  return serverBackendOrigin()
 }
 
 export function forwardAuthHeaders(
@@ -43,6 +42,11 @@ export async function proxyVoiceJson(
     body: method === "GET" || method === "HEAD" ? undefined : init?.body ?? (await request.text()),
     cache: "no-store",
   })
+  // Bodyless statuses must never be passed to NextResponse with a body.
+  // Preserve the upstream status while avoiding an invalid response.
+  if (upstream.status === 204 || upstream.status === 205 || upstream.status === 304) {
+    return new NextResponse(null, { status: upstream.status })
+  }
   const text = await upstream.text()
   try {
     const json = JSON.parse(text)

@@ -55,6 +55,9 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const objectUrlRef = useRef<string | null>(null)
   const messageIdRef = useRef<string | null>(null)
+  // Bumped by every stop() and every new speak(): a speak() whose ticket is no longer current was
+  // stopped or superseded while synthesis/decoding was in flight, and must not start audio.
+  const speakTicketRef = useRef(0)
   const playbackBlockedRef = useRef(false)
   const webAudioSourceRef = useRef<AudioBufferSourceNode | null>(null)
 
@@ -89,6 +92,7 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
       activeStop = null
     }
     messageIdRef.current = null
+    speakTicketRef.current += 1
     setIsSpeaking(false)
   }, [])
 
@@ -131,11 +135,16 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
       // Fresh attempt — clear prior amber until this call confirms billing again.
       clearErrors()
       messageIdRef.current = options.messageId
+      const ticket = ++speakTicketRef.current
+      const superseded = () => speakTicketRef.current !== ticket
 
       const result = await synthesizeViaElevenLabsDetailed(spokenText, {
         agentId: options.agentId,
         qaForceError: options.qaForceError,
       })
+
+      // Stopped (Stop, barge-in, text mode, conversation switch) or replaced while synthesizing.
+      if (superseded()) return
 
       if (!result.ok) {
         // Disabled provider: no amber billing; leave presence to mic/stream.
@@ -154,10 +163,12 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
       // expired. Decoding the same blob into the shared output context keeps
       // recovery on the physical path unlocked by the Talk gesture.
       const outputCtx = await unlockVoicePlayback()
+      if (superseded()) return
       if (outputCtx?.state === "running") {
         try {
           const encoded = await result.blob.arrayBuffer()
           const buffer = await outputCtx.decodeAudioData(encoded.slice(0))
+          if (superseded()) return
           const source = outputCtx.createBufferSource()
           source.buffer = buffer
           source.connect(outputCtx.destination)

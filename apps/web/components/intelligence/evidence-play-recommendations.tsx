@@ -21,18 +21,24 @@ import { APP_ROUTES } from "@/lib/app-routes"
 import { TYPE } from "@/lib/design-system"
 import { intelligenceEvidenceApi, type EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
 import { cn } from "@/lib/utils"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import { classifyWriteFailure, playStartFailureMessage } from "@/lib/write-outcome"
 
 export const EVIDENCE_FEED_PREFIX = "evidence:"
 
-export function useEvidenceRecommendations(enabled: boolean, orgId: string | null) {
-  const on = enabled && Boolean(orgId)
+export function useEvidenceRecommendations(enabled: boolean) {
+  // Keyed by the active workspace (org and environment) and read with it.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const on = enabled && Boolean(identity && scope)
   const recs = useSWR(
-    on ? ["intelligence/evidence-recommendations", orgId] : null,
-    () => intelligenceEvidenceApi.evidenceRecommendations(),
-    { revalidateOnFocus: false },
+    on ? ["intelligence/evidence-recommendations", identity?.key] : null,
+    () => intelligenceEvidenceApi.evidenceRecommendations(scope),
+    { revalidateOnFocus: false, keepPreviousData: false },
   )
-  const catalog = useSWR(on ? ["intelligence/evidence-play-catalog", orgId] : null, () => playsApi.list(), {
+  const catalog = useSWR(on ? ["intelligence/evidence-play-catalog", identity?.key] : null, () => playsApi.list(scope), {
     revalidateOnFocus: false,
+    keepPreviousData: false,
   })
   return {
     recommendations: recs.data?.recommendations ?? [],
@@ -93,19 +99,29 @@ export function EvidenceRecommendationSheet({
     () => intelligenceEvidenceApi.sweepUsage(),
     { revalidateOnFocus: false },
   )
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
   const { data: lifecycle, mutate: refreshLifecycle } = useSWR(
-    id ? ["intelligence/evidence-handoffs", id] : null,
-    () => intelligenceEvidenceApi.evidenceRecommendationHandoffs(id ?? ""),
-    { revalidateOnFocus: false },
+    id && identity && scope ? ["intelligence/evidence-handoffs", identity.key, id] : null,
+    () => intelligenceEvidenceApi.evidenceRecommendationHandoffs(id ?? "", scope),
+    { revalidateOnFocus: false, keepPreviousData: false },
   )
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  // After an answer we can't trust as final, sending again could start a second run: hold the
+  // button until the person has checked the recorded request.
+  const [held, setHeld] = useState(false)
 
   const key = recommendation?.recommended_play_key ?? ""
   const { entry, installationId } = readyPlay(key, plays)
 
   async function submit() {
     if (!recommendation) return
+    if (held) return
+    if (!scope?.isCurrent?.()) {
+      setNotice(playStartFailureMessage({ kind: "not_sent" }))
+      return
+    }
     if (!installationId) {
       setNotice("Configure an approval-governed, ready Play before requesting execution.")
       return
@@ -113,14 +129,20 @@ export function EvidenceRecommendationSheet({
     setPending(true)
     setNotice(null)
     try {
-      const result = await intelligenceEvidenceApi.runEvidenceRecommendation(recommendation.id, installationId)
+      const result = await intelligenceEvidenceApi.runEvidenceRecommendation(recommendation.id, installationId, scope)
+      if (!scope.isCurrent?.()) return
       void refreshLifecycle()
       setNotice(
         `Play request submitted to the governed runtime. Review its approvals and tracked outcomes under Plays → ${result.playKey}. No business outcome has been verified yet.`,
       )
       onChanged()
     } catch (caught) {
-      setNotice(caught instanceof Error ? caught.message : "The governed Play request was not accepted.")
+      const failure = classifyWriteFailure(caught)
+      setNotice(playStartFailureMessage(failure))
+      if (failure.kind === "uncertain" || failure.kind === "existing") {
+        setHeld(true)
+        if (scope.isCurrent?.()) void refreshLifecycle()
+      }
     } finally {
       setPending(false)
     }
@@ -130,7 +152,10 @@ export function EvidenceRecommendationSheet({
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (!next) setNotice(null)
+        if (!next) {
+          setNotice(null)
+          setHeld(false)
+        }
         onOpenChange(next)
       }}
     >
@@ -169,7 +194,7 @@ export function EvidenceRecommendationSheet({
                     : `${playName(key, plays)} isn't installed yet.`}
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="brand" disabled={pending || !installationId} onClick={() => void submit()}>
+                <Button size="sm" variant="brand" disabled={pending || held || !installationId} onClick={() => void submit()}>
                   {pending ? "Submitting…" : "Request approval-governed Play"}
                 </Button>
                 <Link

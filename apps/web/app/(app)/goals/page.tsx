@@ -10,8 +10,14 @@ import { WsPage } from "@/components/workspace/ws-page"
 import { WsArt } from "@/components/workspace/ws-art"
 import { useWorkforce } from "@/hooks/use-workforce"
 import { GoalWorkflowWizard } from "@/components/gravitre/goal-workflow-wizard"
-import { GoalBoardCard, GoalCard } from "@/components/goals/goal-card"
-import { apiFetch } from "@/lib/fetcher"
+import { GoalBoardCard } from "@/components/goals/goal-card"
+import { GoalRow } from "@/components/goals/goal-row"
+import { GoalPromotionDialog } from "@/components/goals/goal-promotion-dialog"
+import { apiFetch, fetcher as apiFetcher } from "@/lib/fetcher"
+import { objectivesApi } from "@/lib/api"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import { useOrgAdmin } from "@/lib/use-org-admin"
+import { isMeasured, lifecycleAllowed, overviewStats, pendingApprovals, type ProgressRead } from "@/lib/goals/goals-overview"
 import {
   fetchGoalList,
   GOALS_REFRESH_KEY,
@@ -50,7 +56,7 @@ const HOW_IT_RUNS = [
   { t: "Define the outcome", d: "One sentence, one number, one date." },
   { t: "Gravitre drafts a plan", d: "Agents, workflows and data it will use." },
   { t: "You approve the gates", d: "Writes to CRM or email always pause first." },
-  { t: "Progress reports itself", d: "Every run moves the number, with evidence." },
+  { t: "Confirmed results count", d: "Only results your systems confirm move the number." },
 ]
 
 function dueTime(goal: GoalRecord): number {
@@ -104,10 +110,16 @@ export default function GoalsPage() {
   }
   const [editing, setEditing] = useState<GoalRecord | null>(null)
   const [template, setTemplate] = useState<GoalTemplate | null>(null)
+  // Every read on this page is keyed by user, workspace and environment and pinned to that scope,
+  // so a switch never shows one workspace's goals, numbers or decisions in another.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const { isAdmin } = useOrgAdmin()
+  const [promoting, setPromoting] = useState<GoalRecord | null>(null)
   const { data, error, isLoading, isValidating, mutate } = useSWR(
-    GOALS_REFRESH_KEY,
-    fetchGoalList,
-    { refreshInterval: 30_000 },
+    identity && scope ? ([GOALS_REFRESH_KEY, identity.userId, identity.workspace] as const) : null,
+    () => fetchGoalList(scope),
+    { refreshInterval: 30_000, keepPreviousData: false },
   )
   const allGoals = useMemo(() => data ?? [], [data])
   const { data: assignments } = useSWR(
@@ -115,6 +127,30 @@ export default function GoalsPage() {
     fetchAssignmentList,
     { revalidateOnFocus: false },
   )
+
+  // Verified progress for measured goals, read once for the page and keyed by workspace so a
+  // switch never shows one workspace's numbers in another.
+  const measuredIds = useMemo(() => allGoals.filter(isMeasured).map((g) => g.id).sort().slice(0, 40), [allGoals])
+  const { data: progressData } = useSWR(
+    identity && scope && measuredIds.length ? (["goals-progress", identity.userId, identity.workspace, measuredIds.join(",")] as const) : null,
+    async () => {
+      const settled = await Promise.allSettled(measuredIds.map((id) => objectivesApi.progress(id, scope)))
+      return Object.fromEntries(
+        settled.map((r, i): [string, ProgressRead] => [measuredIds[i], r.status === "fulfilled" ? { state: "loaded", progress: r.value } : { state: "failed" }]),
+      )
+    },
+    { refreshInterval: 60_000, keepPreviousData: false },
+  )
+  const reads: Record<string, ProgressRead> = progressData ?? {}
+  const readOf = (goal: GoalRecord): ProgressRead | undefined => (isMeasured(goal) ? (reads[goal.id] ?? { state: "loading" }) : undefined)
+  const stats = overviewStats(allGoals, reads)
+  // The approvals queue's own key and scoped read (see useApprovalWorkspaceQueue): one cache entry.
+  const { data: approvalsData } = useSWR(
+    identity && scope ? (["/api/approvals", identity.userId, identity.workspace] as const) : null,
+    ([url]: readonly [string, string, string]) => apiFetcher<unknown>(url, { workspaceScope: scope }),
+    { revalidateOnFocus: false, refreshInterval: 60_000, keepPreviousData: false },
+  )
+  const waiting = pendingApprovals(approvalsData)
 
   const countOf = useCallback(
     (status: Tab) => allGoals.filter((g) => goalStatusOf(g) === status).length,
@@ -178,10 +214,13 @@ export default function GoalsPage() {
     setWizardOpen(true)
   }
   async function setGoalStatus(goal: GoalRecord, status: GoalStatus) {
-    const response = await apiFetch(`/api/goals/${goal.id}`, {
+    if (!lifecycleAllowed(goal)) throw new Error("Gravitre can't change the status of a measured goal yet.")
+    if (!scope) throw new Error("Your workspace isn't ready yet. Try again in a moment.")
+    const response = await apiFetch(`/api/goals/${encodeURIComponent(goal.id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
+      workspaceScope: scope,
     })
     if (!response.ok) throw new Error("Could not update this goal. Try again.")
     toast.success(
@@ -201,50 +240,63 @@ export default function GoalsPage() {
   return (
     <AppShell>
       <WsPage>
-        <section className="gv-goals-hero">
-          <div className="gv-rise">
-            <div className="gv-eyebrow">Outcomes · Plans · Approval gates</div>
-            <h1 className="gv-h1">Goals</h1>
-            <p className="gv-lede" style={{ maxWidth: 540 }}>
-              Say the outcome you want. Gravitre drafts a plan, links the agents
-              and workflows that can deliver it, and pauses for you before
-              anything executes.
-            </p>
-            <div className="gv-goals-actions">
-              <button type="button" className="gv-btn primary" onClick={() => openNew()}>
-                <Plus className="size-[18px]" aria-hidden />
-                New goal
-              </button>
-              <a className="gv-btn outline" href="#templates">
-                Browse goal templates
-              </a>
-              <button
-                type="button"
-                className="gv-iconbtn"
-                aria-label="Refresh goals"
-                disabled={isValidating}
-                onClick={refreshGoals}
-              >
-                <RefreshCw className={cn("size-[18px]", isValidating && "animate-spin motion-reduce:animate-none")} />
-              </button>
+        <header className="go-head">
+          <div>
+            <h1>Goals</h1>
+            <p>What you want to move, counted only from results Gravitre re-read in the source system.</p>
+          </div>
+          <div className="go-head-actions">
+            <button type="button" className="gv-btn primary" onClick={() => openNew()}>
+              <Plus className="size-[18px]" aria-hidden />
+              New goal
+            </button>
+            <a className="gv-btn outline go-hide-sm" href="#templates">
+              Browse goal templates
+            </a>
+            <button
+              type="button"
+              className="gv-iconbtn go-hide-sm"
+              aria-label="Refresh goals"
+              disabled={isValidating}
+              onClick={refreshGoals}
+            >
+              <RefreshCw className={cn("size-[18px]", isValidating && "animate-spin motion-reduce:animate-none")} />
+            </button>
+          </div>
+        </header>
+
+        {data && allGoals.length > 0 ? (
+          <dl className="gv-card go-stats" aria-label="Goals at a glance">
+            <div>
+              <dt>Measured goals</dt>
+              <dd>
+                {stats.measured}
+                <small>Gravitre counts verified results for these</small>
+              </dd>
             </div>
-          </div>
-          <div className="gv-rise gv-hide-sm" style={{ animationDelay: "120ms" }}>
-            <WsArt
-              className="gv-card gv-goals-art"
-              src="/illustrations/header-goals-office.svg"
-              alt="Three colleagues working in a bright office"
-              status={
-                workforce.working == null
-                  ? null
-                  : workforce.working === 0
-                    ? "No agent working right now"
-                    : `${workforce.working} ${workforce.working === 1 ? "agent" : "agents"} working`
-              }
-              tone={workforce.working ? "green" : "grey"}
-            />
-          </div>
-        </section>
+            <div>
+              <dt>Moved by verified results</dt>
+              <dd>
+                {stats.movedByVerified ?? "–"}
+                <small>{stats.unknown > 0 ? `${stats.unknown} incomplete or unknown, not counted` : "Goals whose own Plays verified a change"}</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Awaiting confirmation</dt>
+              <dd>
+                {stats.awaiting ?? "–"}
+                <small>Actions done, not yet counted</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Need a number</dt>
+              <dd>
+                {stats.needANumber}
+                <small>Can&rsquo;t be counted until measured</small>
+              </dd>
+            </div>
+          </dl>
+        ) : null}
 
         <nav aria-label="Goal status" className="gv-card gv-gtabs">
           {tabs.map((t) => (
@@ -375,7 +427,7 @@ export default function GoalsPage() {
                         <span className="n">{column.length}</span>
                       </h3>
                       {column.length ? (
-                        column.map((g) => <GoalBoardCard key={g.id} goal={g} />)
+                        column.map((g) => <GoalBoardCard key={g.id} goal={g} read={readOf(g)} />)
                       ) : (
                         <div className="gv-board-empty">None</div>
                       )}
@@ -413,26 +465,31 @@ export default function GoalsPage() {
                     )}
                   </div>
                 ) : (
-                  visible.map((goal) => (
-                    <GoalCard
-                      key={goal.id}
-                      goal={goal}
-                      related={
-                        assignments && goalStatusOf(goal) !== "completed" && goalStatusOf(goal) !== "cancelled"
-                          ? findRelatedAssignment(goal, assignments)
-                          : null
-                      }
-                      onContinue={openContinue}
-                      onSetStatus={setGoalStatus}
-                    />
-                  ))
+                  <ol className="gv-card go-list" aria-label={`${tabInfo.heading}`}>
+                    {visible.map((goal) => (
+                      <GoalRow
+                        key={goal.id}
+                        goal={goal}
+                        read={readOf(goal)}
+                        related={
+                          assignments && goalStatusOf(goal) !== "completed" && goalStatusOf(goal) !== "cancelled"
+                            ? findRelatedAssignment(goal, assignments)
+                            : null
+                        }
+                        canAdmin={isAdmin}
+                        onContinue={openContinue}
+                        onSetStatus={setGoalStatus}
+                        onPromote={setPromoting}
+                      />
+                    ))}
+                  </ol>
                 )}
                 <div className="gv-goals-placeholders">
                   {tab !== "active" && countOf("active") === 0 ? (
                     <div className="gv-card gv-goals-ph">
                       <span className="gv-sdot" data-status="active" aria-hidden />
                       <div>
-                        <strong style={{ fontWeight: 600 }}>In motion</strong>
+                        <strong style={{ fontWeight: 600 }}>Active</strong>
                         <div>Approve a plan to start your first goal</div>
                       </div>
                     </div>
@@ -476,9 +533,43 @@ export default function GoalsPage() {
             </section>
           </div>
 
-          <aside className="gv-goals-aside">
-            <div className="gv-card" style={{ padding: "20px 22px" }}>
-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>How a goal runs</h2>
+          <aside className="gv-goals-aside" aria-label="Waiting on you and how goals are counted">
+            {waiting && waiting.length > 0 ? (
+              <section className="gv-card go-rail-card go-wait" aria-labelledby="goals-waiting">
+                <p className="k">Waiting on you</p>
+                <h2 id="goals-waiting">{waiting.length === 1 ? "1 decision" : `${waiting.length} decisions`}</h2>
+                <ul>
+                  {waiting.slice(0, 3).map((a) => (
+                    <li key={a.id}>
+                      <Link href={`/approvals?id=${encodeURIComponent(a.id)}`}>{a.title || "A decision is waiting"}</Link>
+                      {a.requestedBy ? <span>From {a.requestedBy}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+                <Link className="gv-btn" href="/approvals">
+                  Review decisions
+                </Link>
+              </section>
+            ) : null}
+            <section className="gv-card go-rail-card" aria-labelledby="goals-counted">
+              <h2 id="goals-counted">How progress is counted</h2>
+              <ul className="go-key">
+                <li>
+                  <strong>Verified</strong>
+                  Re-read in the source system. Only this moves a goal.
+                </li>
+                <li>
+                  <strong>Awaiting confirmation</strong>
+                  An action was taken. It counts once the source system shows the change.
+                </li>
+                <li>
+                  <strong>Run finished</strong>
+                  The steps ran. That isn&rsquo;t a result by itself.
+                </li>
+              </ul>
+            </section>
+            <section className="gv-card go-rail-card" aria-labelledby="goals-how">
+              <h2 id="goals-how">How a goal runs</h2>
               <ol className="gv-howto">
                 {HOW_IT_RUNS.map((s, i) => (
                   <li key={s.t}>
@@ -490,27 +581,22 @@ export default function GoalsPage() {
                   </li>
                 ))}
               </ol>
-            </div>
-            <div className="gv-card" style={{ padding: "18px 20px" }}>
-              <div className="gv-eyebrow">Health key</div>
-              <div className="gv-health">
-                <span>
-                  <span className="gv-pill brand">On track</span>
-                  <span className="d">Pace meets the target</span>
-                </span>
-                <span>
-                  <span className="gv-pill amber">At risk</span>
-                  <span className="d">Behind pace or blocked</span>
-                </span>
-                <span>
-                  <span className="gv-pill offtrack">Off track</span>
-                  <span className="d">Will miss without action</span>
-                </span>
-              </div>
-            </div>
+            </section>
           </aside>
         </div>
       </WsPage>
+
+      {promoting ? (
+        <GoalPromotionDialog
+          goal={promoting}
+          scope={scope}
+          open
+          onOpenChange={(next) => {
+            if (!next) setPromoting(null)
+          }}
+          onChanged={refreshGoals}
+        />
+      ) : null}
 
       <GoalWorkflowWizard
         open={wizardOpen}

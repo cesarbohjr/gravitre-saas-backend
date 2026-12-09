@@ -899,7 +899,7 @@ function DecisionNode({
           </div>
 
           {/* Corners of the rotated square are the diamond's tips */}
-          {(["-top-2.5 -left-2.5", "-top-2.5 -right-2.5", "-bottom-2.5 -right-2.5", "-bottom-2.5 -left-2.5"] as const).map((position) => (
+          {(["-top-3 -left-3", "-top-3 -right-3", "-bottom-3 -right-3", "-bottom-3 -left-3"] as const).map((position) => (
             <div
               key={position}
               role="button"
@@ -910,7 +910,7 @@ function DecisionNode({
               onMouseUp={() => isDraggingConnection && onConnectionDrop?.(node.id)}
               title={connectState === "invalid" ? "Already connected" : "Drag to connect"}
               className={cn(
-                "group/handle absolute z-10 flex h-5 w-5 items-center justify-center rounded-full outline-none",
+                "group/handle absolute z-10 flex h-6 w-6 items-center justify-center rounded-full outline-none",
                 position,
                 connectState === "invalid" ? "cursor-not-allowed" : "cursor-crosshair",
               )}
@@ -5700,8 +5700,20 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
   strokeWidth="20"
   fill="none"
   style={{ cursor: "pointer", pointerEvents: "all" }}
+  // Keyboard-operable (WCAG 2.1.1): the wide transparent band shows as the focus ring.
+  role="button"
+  tabIndex={0}
+  aria-pressed={isEdgeSelected}
+  className="focus-visible:outline-none focus-visible:[stroke:var(--ring)] focus-visible:[stroke-opacity:0.35]"
   aria-label={`Select connection ${conn.from.name} to ${conn.to.name}`}
   onClick={(e) => {
+    e.stopPropagation()
+    setSelectedNodeId(null)
+    setSelectedEdge(isEdgeSelected ? null : { from: conn.from.id, to: conn.to.id })
+  }}
+  onKeyDown={(e) => {
+    if (e.key !== "Enter" && e.key !== " ") return
+    e.preventDefault()
     e.stopPropagation()
     setSelectedNodeId(null)
     setSelectedEdge(isEdgeSelected ? null : { from: conn.from.id, to: conn.to.id })

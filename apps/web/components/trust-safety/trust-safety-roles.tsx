@@ -1,5 +1,6 @@
 "use client"
 
+import { saveFailureMessage } from "@/lib/write-outcome"
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -123,11 +124,12 @@ export function TrustSafetyRoles() {
       setDrafts(null)
       toast.success("Role permissions saved", { description: "The server enforces the new permissions from the next request." })
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Could not save role permissions."
-      setSaveError(message)
+      const failure = saveFailureMessage(err, "Could not save role permissions")
+      setSaveError(failure.message)
+      if (failure.uncertain) void mutate()
       toast.error("Couldn’t apply the role change", {
-        description: `${message.replace(/\.?$/, ".")} Nothing was changed.`,
-        action: { label: "Try again", onClick: () => void save() },
+        description: failure.message,
+        action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void save() },
       })
     } finally {
       setSaving(false)
@@ -260,7 +262,7 @@ export function TrustSafetyRoles() {
         ) : caps.length === 0 ? (
           <div style={{ padding: "28px 20px", fontSize: 14, color: "#55564F" }}>Your organization has no role capabilities on record.</div>
         ) : view === "matrix" || editing || !cur ? (
-          <div className="ts-tblwrap">
+          <div className="ts-tblwrap" role="region" aria-label="Role permissions table" tabIndex={0}>
             <div style={{ minWidth: 560 }}>
               <div className="ts-tr" style={{ ["--cols" as string]: cols, padding: "0 20px", background: "#F7F7F4", borderBottom: "1px solid #EFEFEA" }}>
                 <div className="ts-th" style={{ paddingLeft: 0 }}>Capability</div>

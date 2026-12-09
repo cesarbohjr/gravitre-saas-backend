@@ -205,7 +205,6 @@ export function TrustSafetyAudit() {
                   style={{ ["--cols" as string]: COLS, padding: "0 8px" }}
                   role="button"
                   tabIndex={0}
-                  aria-label={`Show details for ${eventTitle(log)}`}
                   aria-expanded={selected?.id === log.id}
                   onClick={() => setSelected((cur) => (cur?.id === log.id ? null : log))}
                   onKeyDown={(e) => {

@@ -1,10 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { Illustration } from "@/components/gravitre/illustration"
-import { fetcher } from "@/lib/fetcher"
 import { cn } from "@/lib/utils"
 import { ArrowRight, CheckCircle2, Clock3, ExternalLink, XCircle } from "lucide-react"
 
@@ -33,7 +31,7 @@ const STATE_STYLE: Record<string, { rail: string; pill: string }> = {
   },
   "VERIFIED FAILURE": { rail: "bg-destructive", pill: "bg-destructive/10 text-destructive" },
 }
-const PENDING_STYLE = { rail: "bg-[color:var(--g-approval)]", pill: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]" }
+const PENDING_STYLE = { rail: "bg-[color:var(--g-approval)]", pill: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]" }
 
 function statusIcon(state: string) {
   if (state === "VERIFIED SUCCESS") return <CheckCircle2 className="size-4 text-[color:var(--g-emerald)]" />
@@ -48,9 +46,7 @@ function when(iso?: string | null): string | null {
   return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 }
 
-export function PlayResults({ playKey }: { playKey: string }) {
-  const { data } = useSWR<PlayOutcomesResponse>(`/api/plays/${playKey}/outcomes`, fetcher, { refreshInterval: 30_000 })
-  const rows = data?.outcomes ?? []
+export function PlayResults({ playKey, rows, unavailable, loading }: { playKey: string; rows: Outcome[]; unavailable: boolean; loading: boolean }) {
   return (
     <section className="rounded-[12px] border border-divide bg-[color:var(--g-surface-1)]">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-divide p-4">
@@ -62,7 +58,7 @@ export function PlayResults({ playKey }: { playKey: string }) {
           <Link href="/activity">View all activity <ArrowRight className="size-3.5" /></Link>
         </Button>
       </div>
-      {!rows.length ? <div className="m-4 rounded-lg border border-dashed border-divide p-4 text-center"><Illustration name="moment-focus-time" width={130} className="mx-auto mb-3" /><p className="text-sm text-muted-foreground">No measured results yet. When this Play acts, results will remain pending until Gravitre can verify the business outcome.</p></div> : (
+      {unavailable ? <p role="alert" className="m-4 text-sm text-muted-foreground">Results are unavailable in this workspace.</p> : loading ? <p className="m-4 text-sm text-muted-foreground">Loading measured results…</p> : !rows.length ? <div className="m-4 rounded-lg border border-dashed border-divide p-4 text-center"><Illustration name="moment-focus-time" width={130} className="mx-auto mb-3" /><p className="text-sm text-muted-foreground">No independently measured results yet.</p></div> : (
         <ul className="divide-y divide-divide">
           {rows.slice(0, 10).map((row) => {
             const meta = row.metadata ?? {}

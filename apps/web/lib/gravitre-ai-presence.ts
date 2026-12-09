@@ -13,6 +13,7 @@
  * Deliberately a pure function, independent of React, so it is testable
  * without jsdom/react-dom.
  */
+import { deriveAiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
 import type {
   GravitreAIApprovalSnapshot,
   GravitreAIConversationSnapshot,
@@ -32,6 +33,10 @@ export type GravitreHelperPresence =
   | "executing"
   | "needs_approval"
   | "complete"
+  | "unconfirmed"
+  | "partial"
+  | "not_completed"
+  | "cancelled"
   | "error"
 
 export interface GravitreHelperPresenceInput {
@@ -73,7 +78,22 @@ export function deriveGravitreHelperPresence({
     return "thinking"
   }
 
-  if (approval?.executionResult) return "complete"
+  if (approval?.executionResult) {
+    // Same reading of Core's lifecycle and proof as the runtime status line: a result object alone
+    // is not a completed action.
+    switch (deriveAiRuntimeState({ status: "ready", executionResult: approval.executionResult })) {
+      case "completed":
+        return "complete"
+      case "partial":
+        return "partial"
+      case "failed":
+        return "not_completed"
+      case "cancelled":
+        return "cancelled"
+      default:
+        return "unconfirmed"
+    }
+  }
 
   return "ready"
 }
@@ -85,6 +105,10 @@ export const GRAVITRE_HELPER_PRESENCE_COPY: Record<GravitreHelperPresence, { lab
   executing: { label: "Running the action", tone: "text-[color:var(--g-signal)]" },
   needs_approval: { label: "Needs approval", tone: "text-[color:var(--g-approval)]" },
   complete: { label: "Complete", tone: "text-[color:var(--g-brand)]" },
+  unconfirmed: { label: "Outcome unconfirmed", tone: "text-[color:var(--g-approval)]" },
+  partial: { label: "Partially complete", tone: "text-[color:var(--g-approval)]" },
+  not_completed: { label: "Did not complete", tone: "text-[color:var(--g-danger)]" },
+  cancelled: { label: "Cancelled", tone: "text-[color:var(--g-text-muted)]" },
   error: { label: "Error", tone: "text-[color:var(--g-danger)]" },
 }
 
@@ -95,5 +119,9 @@ export const GRAVITRE_HELPER_PRESENCE_DOT: Record<GravitreHelperPresence, string
   executing: "bg-[color:var(--g-signal)]",
   needs_approval: "bg-[color:var(--g-approval)]",
   complete: "bg-[color:var(--g-brand)]",
+  unconfirmed: "bg-[color:var(--g-approval)]",
+  partial: "bg-[color:var(--g-approval)]",
+  not_completed: "bg-[color:var(--g-danger)]",
+  cancelled: "bg-[color:var(--g-text-muted)]",
   error: "bg-[color:var(--g-danger)]",
 }

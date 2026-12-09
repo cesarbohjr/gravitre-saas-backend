@@ -11,7 +11,6 @@ import {
   transcriptDisposition,
 } from "@/lib/voice-playback-progress"
 import {
-  PLAYED_EXTRAPOLATION_MAX_S,
   createBufferSourcePcmPlayer,
   createWorkletPcmPlayer,
 } from "@/lib/voice-pcm-player"
@@ -89,6 +88,24 @@ describe("playback progress tracker", () => {
     expect(t.reports(0, { reason: "barge_in", interrupted: true })).toEqual([])
   })
 
+  it("does not recreate a retired interruption after the bounded history rolls over", () => {
+    const t = createPlaybackProgressTracker()
+    for (const id of [1, 2, 3, 4, 5, 6]) {
+      t.noteReceived(id, 1600, 16000)
+      expect(t.reports(0.05, { reason: "interrupted", interrupted: true, ensureReplyId: id }))
+        .toEqual([expect.objectContaining({ reply_id: id, played_ms: 50, final: true })])
+      t.reset()
+    }
+    expect(t.reports(0, { reason: "interrupted", interrupted: true, ensureReplyId: 1 })).toEqual([])
+    // Audio counted by the player but no longer attributable to a reply still
+    // occupies its own slot; it must not count for the new reply.
+    t.noteReceived(1, 1600, 16000)
+    t.noteReceived(7, 1600, 16000)
+    expect(t.reports(0.12, { reason: "periodic" })).toEqual([
+      expect.objectContaining({ reply_id: 7, played_ms: 20, received_ms: 100 }),
+    ])
+  })
+
   it("reports an interrupted reply whose audio never arrived as played 0", () => {
     const t = createPlaybackProgressTracker()
     const reports = t.reports(0, { reason: "interrupted", interrupted: true, ensureReplyId: 7 })
@@ -104,6 +121,54 @@ describe("playback progress tracker", () => {
     t.reset() // flush: open entries are dropped, the timeline restarts
     t.noteReceived(6, 8000, 16000)
     expect(t.reports(0.2, { reason: "periodic" }).map((r) => [r.reply_id, r.played_ms])).toEqual([[6, 200]])
+  })
+
+  it("does not credit unlabelled legacy preroll to a later tagged reply", () => {
+    const t = createPlaybackProgressTracker()
+    t.noteReceived(undefined, 8000, 16000) // untagged 500 ms before the reply
+    t.noteReceived(5, 16000, 16000)
+    expect(t.reports(0.4, { reason: "periodic" })[0]).toMatchObject({
+      reply_id: 5, received_ms: 1000, played_ms: 0,
+    })
+    expect(t.reports(0.65, { reason: "barge_in", interrupted: true })[0]).toMatchObject({
+      reply_id: 5, received_ms: 1000, played_ms: 150, final: true,
+    })
+  })
+
+  it("credits delayed legacy audio only at its position in the rendered stream", () => {
+    const t = createPlaybackProgressTracker()
+    t.noteReceived(1, 8000, 16000)
+    t.noteReceived(2, 16000, 16000)
+    t.noteReceived(1, 8000, 16000) // delayed continuation follows reply 2's buffer
+    const reports = t.reports(1, { reason: "periodic" })
+    expect(reports.map((r) => [r.reply_id, r.played_ms, r.final])).toEqual([
+      [1, 500, false], [2, 500, false],
+    ])
+    const cut = t.reports(1.75, { reason: "barge_in", interrupted: true })
+    expect(cut.map((r) => [r.reply_id, r.played_ms, r.final])).toEqual([
+      [1, 750, true], [2, 1000, true],
+    ])
+  })
+
+  it("does not carry an out-of-budget render observation into later audio", () => {
+    const t = createPlaybackProgressTracker()
+    t.noteReceived(1, 8000, 16000)
+    expect(t.reports(4, { reason: "periodic" })[0].played_ms).toBe(500)
+    t.noteReceived(1, 8000, 16000)
+    expect(t.reports(0.5, { reason: "periodic" })[0].played_ms).toBe(500)
+  })
+
+  it("keeps accounting conservative when an interleaved legacy stream exceeds its span budget", () => {
+    const t = createPlaybackProgressTracker()
+    for (let i = 0; i < 160; i++) {
+      t.noteReceived(1, 160, 16000)
+      t.noteReceived(undefined, 160, 16000)
+    }
+    t.noteReceived(2, 1600, 16000)
+    const cut = t.reports(3.25, { reason: "barge_in", interrupted: true })
+    expect(cut.map((r) => [r.reply_id, r.received_ms, r.played_ms])).toEqual([
+      [1, 1600, 1280], [2, 100, 50],
+    ])
   })
 
   it("encodes as the JSON message the server routes", () => {
@@ -159,31 +224,49 @@ function fakeWorkletEnv() {
 describe("worklet player playedSeconds", () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it("follows progress reports, extrapolates briefly, and caps at what was posted", () => {
+  it("never turns elapsed time or queued PCM into heard audio", () => {
     const { ctx, emit } = fakeWorkletEnv()
     const player = createWorkletPcmPlayer(ctx)
     player.enqueue(new Int16Array(24000), 24000) // 1.0 s posted
     emit({ type: "active", active: true, seq: 1 })
     emit({ type: "progress", epoch: 0, played: 24000, frame: 48000 }) // 0.5 s at t=1.0
     ctx.currentTime = 1.02
-    expect(player.playedSeconds()).toBeCloseTo(0.52, 5)
+    expect(player.playedSeconds()).toBe(0.5)
     ctx.currentTime = 3
-    expect(player.playedSeconds()).toBeCloseTo(0.5 + PLAYED_EXTRAPOLATION_MAX_S, 5)
+    expect(player.playedSeconds()).toBe(0.5)
+    for (const invalid of [NaN, Infinity, -1, 1.5, 1e20]) {
+      emit({ type: "progress", epoch: 0, played: invalid })
+      expect(player.playedSeconds()).toBe(0.5)
+    }
+    // An impossible large report must not be converted into a perfectly
+    // plausible but false report for every posted frame.
     emit({ type: "progress", epoch: 0, played: 96000, frame: 144000 })
-    expect(player.playedSeconds()).toBe(1)
+    expect(player.playedSeconds()).toBe(0.5)
+    player.enqueue(new Int16Array(24000), 24000)
+    expect(player.playedSeconds()).toBe(0.5)
+    for (const frame of [undefined, NaN, Infinity, -1, 47999]) {
+      emit({ type: "progress", epoch: 0, played: 36000, frame })
+      expect(player.playedSeconds()).toBe(0.5)
+    }
+    emit({ type: "progress", epoch: 0, played: 36000, frame: 144000 })
+    expect(player.playedSeconds()).toBe(0.75)
   })
 
   it("restarts at a flush and ignores progress from the previous epoch", () => {
     const { ctx, emit, posted } = fakeWorkletEnv()
     const player = createWorkletPcmPlayer(ctx)
-    player.enqueue(new Int16Array(24000), 24000)
+    player.enqueue(new Int16Array(24000), 24000, 7)
     emit({ type: "progress", epoch: 0, played: 24000, frame: 0 })
     player.flush()
-    expect(posted).toContainEqual({ type: "flush", epoch: 1 })
+    expect(posted).toContainEqual({ type: "flush", epoch: 1, cancelledThrough: 7 })
     expect(player.playedSeconds()).toBe(0)
     emit({ type: "progress", epoch: 0, played: 48000, frame: 0 }) // stale
     expect(player.playedSeconds()).toBe(0)
-    player.enqueue(new Int16Array(24000), 24000)
+    const postsAfterFlush = posted.length
+    player.enqueue(new Int16Array(24000), 24000, 7)
+    expect(posted).toHaveLength(postsAfterFlush)
+    player.enqueue(new Int16Array(24000), 24000, 8)
+    expect(posted.at(-1)).toMatchObject({ type: "pcm", epoch: 1, replyId: 8 })
     emit({ type: "progress", epoch: 1, played: 4800, frame: 0 })
     expect(player.playedSeconds()).toBeCloseTo(0.1, 5)
   })

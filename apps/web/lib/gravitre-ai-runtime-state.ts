@@ -88,6 +88,9 @@ export function deriveAiRuntimeState(input: AiRuntimeStateInput): AiRuntimeState
   const lifecycle = parseLifecycleEnvelope({ lifecycle_envelope: result?.lifecycle_envelope })
   if (lifecycle) {
     if (lifecycle.customerStage === "uncertain") return "uncertain"
+    // Core can cancel or fail an action whose effect it couldn't confirm (envelope `uncertain`).
+    // That is not "cancelled" or "failed": part of it may have run, so it is never retried from here.
+    if (lifecycle.uncertain && !(lifecycle.customerStage === "verified" && lifecycle.executionVerified)) return "uncertain"
     if (lifecycle.customerStage === "verifying") return "verifying"
     if (lifecycle.customerStage === "cancelled") return "cancelled"
     if (lifecycle.customerStage === "failed") return "failed"

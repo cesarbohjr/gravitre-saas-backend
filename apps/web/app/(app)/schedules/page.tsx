@@ -421,10 +421,11 @@ function SchedulesCalendar() {
                       type="button"
                       className={cn("au-day", out && "out", key === dayKey(now) && "today")}
                       aria-pressed={key === dayKey(selectedDay)}
-                      aria-label={label}
                       onClick={() => setSelectedDay(date)}
                     >
-                      <span className="num">{date.getDate()}</span>
+                      {/* The name is the full date and count; the number is its visible part (WCAG 2.5.3). */}
+                      <span className="num" aria-hidden>{date.getDate()}</span>
+                      <span className="sr-only">{label}</span>
                       {hasFailure ? <span className="flag" aria-hidden /> : null}
                       {shownChips.map((entry) => (
                         <span key={entry.key} className={cn("dash-cal-item", `st-${entry.state}`)} title={`${timeLabel(entry.date)} ${entry.name}`} aria-hidden>

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }))
-vi.mock("@/lib/fetcher", () => ({ apiFetch }))
+vi.mock("@/lib/fetcher", async (orig) => ({ ...(await orig<typeof import("@/lib/fetcher")>()), apiFetch }))
 
 import { mspDelegationsApi } from "@/lib/msp-delegations"
 
@@ -55,5 +55,10 @@ describe("MSP delegation API contracts", () => {
     })
     await expect(mspDelegationsApi.management("customer-b"))
       .rejects.toThrow("Customer owner required")
+  })
+
+  it("keeps Core's status, so a refusal and an unanswered write stay distinct", async () => {
+    apiFetch.mockResolvedValueOnce({ ok: false, status: 504, json: async () => null })
+    await expect(mspDelegationsApi.revoke("grant-1", "customer-b")).rejects.toMatchObject({ status: 504 })
   })
 })

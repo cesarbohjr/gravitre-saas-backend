@@ -1,0 +1,536 @@
+"use client"
+
+import Link from "next/link"
+import { useId, useMemo, useState } from "react"
+import useSWR from "swr"
+import { Skeleton } from "@/components/ui/skeleton"
+import { AppShell } from "@/components/gravitre/app-shell"
+import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
+import { Illustration } from "@/components/gravitre/illustration"
+import { WsPage } from "@/components/workspace/ws-page"
+import { ObjectivePlanActions } from "@/components/goals/objective-plan-actions"
+import { objectivesApi, type ObjectiveProgress } from "@/lib/api"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
+import {
+  attributedValue,
+  buildLedger,
+  countBy,
+  currentShare,
+  filterLedger,
+  INCOMPLETE_LABEL,
+  LEDGER_FILTERS,
+  ledgerNotes,
+  nextAction,
+  whenLabel,
+  type AttributedValue,
+  type LedgerFilter,
+  type LedgerRun,
+  type NextAction,
+  type RunKind,
+} from "@/lib/goals/outcome-ledger"
+import { lastVerifiedLine, runTrace } from "@/lib/goals/outcome-trace"
+import "@/components/goals/goal-ledger.css"
+
+/** Core measures over a rolling window (PERIOD_RANGE), not a calendar period. */
+const PERIOD_WINDOW: Record<string, string> = { week: "last 7 days", month: "last 30 days", quarter: "last 90 days", year: "last 365 days" }
+
+/** Core plan step status (`objective_capability_composer`): ready, degraded, blocked. */
+const STEP_READINESS: Record<string, string> = {
+  ready: "Connections ready",
+  degraded: "Can run with limits",
+  blocked: "Blocked until set up",
+}
+
+/** Core `_save_plan` reasons. Anything else reads "not recorded", never guessed. */
+const REVISION_REASON: Record<string, string> = {
+  initial: "First plan",
+  scheduled: "Scheduled review",
+  provider_unavailable: "A connected provider became unavailable",
+  legacy_promotion: "Made measurable from an earlier goal",
+}
+
+/** Core `goals_status_check`. "completed" is a status someone set, not proof the target was met. */
+const OBJECTIVE_STATUS: Record<string, string> = {
+  draft: "Status: Draft. No steps start until you start them.",
+  paused: "Status: Paused",
+  completed: "Status: Marked complete. The verified numbers below show what was actually reached.",
+  cancelled: "Status: Cancelled",
+}
+
+function objectiveStatusNote(status: string | null | undefined): string | null {
+  if (!status || status === "active") return null
+  return OBJECTIVE_STATUS[status] ?? `Status: ${status.replace(/_/g, " ")}`
+}
+
+function remainingHint(data: ObjectiveProgress): string {
+  if (typeof data.remaining !== "number") return "Remaining is unknown until both the target and the verified value are known."
+  if (data.remaining === 0) return "The verified value has reached the target."
+  return "Remaining is the gap between the verified value and the target."
+}
+
+/**
+ * Core's verified total. An incomplete total is shown as such, never as a bound: measurements are
+ * signed, so missing ones could raise or lower it. A measured 0 is 0; no total is "Unknown".
+ */
+function confirmedText(value: AttributedValue, unit?: string | null, currency?: string | null): string {
+  if (value.state === "unknown") return "Unknown"
+  const text = formatBusinessValue(value.value, unit, currency)
+  return value.state === "partial" ? `${text} · ${INCOMPLETE_LABEL}` : text
+}
+
+const BADGE: Record<RunKind, string> = {
+  approval: "Needs you",
+  declined: "Declined",
+  awaiting: "Awaiting confirmation",
+  verified: "Verified",
+  verified_failure: "Unsuccessful",
+  evidence_unavailable: "Evidence unavailable",
+  run_finished: "No verified outcome",
+  failed: "Failed",
+  in_progress: "Running",
+  cancelled: "Cancelled",
+}
+
+function runTitle(run: LedgerRun): string {
+  if (run.repeatedReceipt) return "Same result as a newer run"
+  switch (run.kind) {
+    case "verified": {
+      // Counted by receipt: several outcomes on one receipt are one confirmed write.
+      const writes = new Set(run.effects.filter((e) => e.result === "success").map((e) => e.receiptId)).size
+      return writes === 1 ? "1 verified success" : `${writes} verified successes`
+    }
+    case "verified_failure":
+      return "Verified as unsuccessful"
+    case "evidence_unavailable":
+      return "Run finished · evidence unavailable"
+    case "approval":
+      return run.pendingApprovalIds.length > 1 ? `${run.pendingApprovalIds.length} decisions are waiting on you` : "A decision is waiting on you"
+    case "awaiting":
+      return "Done, waiting for the source system to confirm"
+    case "run_finished":
+      return "Run finished with no verified outcome"
+    case "failed":
+      return "Run failed"
+    case "cancelled":
+      return "Run cancelled"
+    case "declined":
+      return "A decision was declined"
+    default:
+      return "Run in progress"
+  }
+}
+
+function runDetail(run: LedgerRun): string {
+  if (run.kind === "verified") {
+    const failed = run.effects.filter((e) => e.result === "failure").length
+    // A confirmed action is not progress: the number above moves only when Core measures the outcome.
+    const measuredNote = "The goal's number moves only when Core measures the outcome."
+    const ok = run.effects.filter((e) => e.result === "success")
+    const writes = new Set(ok.map((e) => e.receiptId)).size
+    if (ok.length > writes && failed === 0)
+      return `Action confirmed in the source system. ${writes === 1 ? "Its receipt carries" : "Their receipts carry"} ${ok.length} outcomes; that is ${writes === 1 ? "one write" : `${writes} writes`}, not ${ok.length}. ${measuredNote}`
+    return failed > 0
+      ? `Action confirmed in the source system. ${failed} more verified as unsuccessful; those carry no measurement. ${measuredNote}`
+      : `Action confirmed in the source system. ${measuredNote}`
+  }
+  if (run.kind === "verified_failure")
+    return "The source system confirmed the action didn't succeed. It carries no measurement and isn't counted."
+  if (run.kind === "evidence_unavailable")
+    return "Gravitre couldn't read proof for this run. That isn't a result or a failure; it's unknown."
+  if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
+  if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
+  if (run.proofUnknown) return "No proof could be read for this run yet."
+  if (run.kind === "approval")
+    return run.pendingApprovalIds.length > 0 ? "Nothing changes until you approve." : "Nothing changes until it's approved. Open the run to see the decision."
+  if (run.kind === "declined") return "Nothing more runs. A declined decision is never retried."
+  return "Not counted until the source system confirms a change."
+}
+
+/** Newest verification time on a run, the only time Core gives for a linked run. */
+function runTime(run: LedgerRun): string | null {
+  return run.effects[0]?.verifiedAt ?? null
+}
+
+function NextStepBody({ action, onStart }: { action: NextAction; onStart: () => void }) {
+  if ("href" in action) {
+    return (
+      <Link href={action.href} className="gv-btn">
+        {action.cta}
+      </Link>
+    )
+  }
+  if (action.kind === "start" && action.title === "Start the plan") {
+    return (
+      <button type="button" className="gv-btn" onClick={onStart}>
+        Go to the plan
+      </button>
+    )
+  }
+  return null
+}
+
+/** One next step: in the rail on wide screens, right after the number on narrow ones. */
+function NextStepCard({ action, onStart, placement }: { action: NextAction; onStart: () => void; placement: "rail" | "inline" }) {
+  const id = useId()
+  return (
+    <section className="gv-card gl-next" data-placement={placement} aria-labelledby={id}>
+      <p className="gl-kicker">Next step</p>
+      <h2 id={id}>{action.title}</h2>
+      <p className="gl-next-detail">{action.detail}</p>
+      <NextStepBody action={action} onStart={onStart} />
+    </section>
+  )
+}
+
+const LEDGER_PAGE = 8
+
+function LedgerSection({ runs, available, notes }: { runs: LedgerRun[]; available: boolean; notes: string[] }) {
+  const [filter, setFilter] = useState<LedgerFilter>("all")
+  const [all, setAll] = useState(false)
+  const headingId = useId()
+  const counts = countBy(runs)
+  const shown = filterLedger(runs, filter)
+  const visible = all ? shown : shown.slice(0, LEDGER_PAGE)
+  return (
+    <section id="ledger" aria-labelledby={headingId}>
+      <div className="gl-sec-head">
+        <h2 id={headingId}>Ledger</h2>
+        <p>Runs Core linked to this goal in this workspace. Only verified results count toward it.</p>
+      </div>
+      {runs.length > 0 ? (
+        <div className="gl-filters" role="group" aria-label="Show ledger entries">
+          {(Object.keys(LEDGER_FILTERS) as LedgerFilter[]).map((f) => (
+            <button
+              key={f}
+              type="button"
+              className="gl-filter"
+              aria-pressed={filter === f}
+              onClick={() => {
+                setFilter(f)
+                setAll(false)
+              }}
+            >
+              {LEDGER_FILTERS[f]} <span className="n">{counts[f]}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="gv-card">
+        {!available ? (
+          <div className="gl-empty">
+            <strong>Couldn&rsquo;t read this goal&rsquo;s runs right now.</strong>
+            The numbers above come from Core. Try again in a moment.
+          </div>
+        ) : runs.length === 0 ? (
+          <div className="gl-empty">
+            <strong>No runs for this goal yet.</strong>
+            Runs appear here once a Play acts for this goal. Results count only after the source system confirms them.
+          </div>
+        ) : shown.length === 0 ? (
+          <div className="gl-empty">No {LEDGER_FILTERS[filter].toLowerCase()} entries.</div>
+        ) : (
+          <ol className="gl-list" aria-label={`${LEDGER_FILTERS[filter]} ledger entries`}>
+            {visible.map((run) => {
+              const at = runTime(run)
+              const href = run.kind === "approval" && run.pendingApprovalIds.length === 1 ? `/approvals?id=${encodeURIComponent(run.pendingApprovalIds[0])}` : run.href
+              return (
+                <li key={run.runId} className="gl-entry" data-kind={run.kind}>
+                  {at ? <time dateTime={at}>{whenLabel(at)}</time> : <span className="gl-when" aria-hidden="true" />}
+                  <div className="gl-body">
+                    <h3>
+                      <Link href={href}>{runTitle(run)}</Link>
+                    </h3>
+                    <p>{runDetail(run)}</p>
+                    <ol className="gl-trace" aria-label="What happened with this run">
+                      {runTrace(run).map((step) => (
+                        <li key={step.key} data-state={step.state}>
+                          <span className="gl-trace-k">{step.label}</span>{" "}
+                          <span className="gl-trace-v">
+                            {step.text}
+                            {step.receiptId ? (
+                              <>
+                                {" · "}receipt <code>{step.receiptId}</code>
+                              </>
+                            ) : null}
+                            {step.at ? (
+                              <>
+                                {" · "}
+                                <time dateTime={step.at}>{whenLabel(step.at)}</time>
+                              </>
+                            ) : null}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                    {run.kind === "approval" ? (
+                      <p>
+                        <Link href={run.href}>Open the run</Link>
+                      </p>
+                    ) : null}
+                  </div>
+                  <span className="gl-badge" data-kind={run.kind}>
+                    {BADGE[run.kind]}
+                  </span>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+      </div>
+      {shown.length > LEDGER_PAGE ? (
+        <button type="button" className="gl-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? "Show fewer" : `Show ${shown.length - LEDGER_PAGE} more`}
+        </button>
+      ) : null}
+      {available
+        ? notes.map((note) => (
+            <p key={note} className="gl-note" role="note">
+              {note}
+            </p>
+          ))
+        : null}
+    </section>
+  )
+}
+
+/**
+ * A Goal backed by Core's canonical objective. Customers reach it as a Goal (`/goals/[id]`); the
+ * objective stays Core's record. Every read and write is pinned to the signed-in user's active
+ * workspace and environment, so switching never shows one workspace's goal in another.
+ */
+export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const { data, error, mutate } = useSWR(
+    identity && scope ? (["objective-progress", identity.userId, identity.workspace, goalId] as const) : null,
+    () => objectivesApi.progress(goalId, scope),
+    { refreshInterval: 60_000, keepPreviousData: false },
+  )
+  const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
+  const display = describeBusinessValue(primary, { loading: !data && !error, failed: Boolean(error) })
+  const runs = useMemo(() => buildLedger(data?.linkedRecords), [data?.linkedRecords])
+  const available = data?.linkedRecords?.status === "available"
+  const notes = data ? ledgerNotes(data, runs) : []
+  const action = data ? nextAction({ progress: data, runs }) : null
+  const share = data ? currentShare(data) : null
+  const confirmed = data ? attributedValue(data, data.metricKey) : null
+  const goToPlan = () => document.getElementById("plan-actions")?.scrollIntoView({ behavior: "smooth", block: "center" })
+  const unit = primary?.unit
+  const currency = primary?.currency
+  const windowLabel = data ? (PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
+  const statusNote = data ? objectiveStatusNote(data.status) : null
+
+  return (
+    <AppShell title={data?.statement ?? "Goal"}>
+      <WsPage>
+        <div className="gl" data-composition="understand">
+          <nav aria-label="Breadcrumb" className="gl-crumb">
+            <Link href="/goals">Goals</Link>
+            <span aria-hidden>/</span>
+            <span>{data ? humanizeMetricKey(data.metricKey) : "Goal"}</span>
+          </nav>
+          <h1 className="gl-title">{data?.statement ?? "Goal"}</h1>
+          {statusNote ? <p className="gl-status">{statusNote}</p> : null}
+
+          {error && !data ? (
+            <div className="gl-grid">
+              <div className="gl-main">
+                <Illustration name="moment-error" width={160} />
+                <WorkSectionErrorCard title="Could not load this goal" message={error instanceof Error ? error.message : "Unknown error"} onRetry={() => void mutate()} />
+              </div>
+            </div>
+          ) : !data ? (
+            <div role="status" aria-label="Loading goal progress" className="gl-grid">
+              <div className="gl-main">
+                <div className="gv-card gl-hero">
+                  <Skeleton className="h-14 w-40" />
+                  <Skeleton className="mt-5 h-3 w-full" />
+                </div>
+                <Skeleton className="h-48 w-full" />
+              </div>
+            </div>
+          ) : (
+            <div className="gl-grid">
+              <div className="gl-main">
+                {error ? (
+                  <WorkSectionErrorCard title="Could not refresh this goal" message="Showing the last numbers Core returned. Retry for the current state." onRetry={() => void mutate()} />
+                ) : null}
+                <section className="gv-card gl-hero" aria-labelledby="goal-number">
+                  <h2 id="goal-number" className="sr-only">
+                    Verified progress
+                  </h2>
+                  <div className="gl-hero-top">
+                    <div>
+                      <p className="gl-num">
+                        <strong>{display.value}</strong>
+                        {typeof data.target === "number" ? <span>of {formatBusinessValue(data.target, unit, currency)}</span> : null}
+                      </p>
+                      <p className="gl-measure">
+                        {humanizeMetricKey(data.metricKey)}, verified in the source system, {windowLabel}
+                      </p>
+                      <p className="gl-measure gl-fresh">
+                        {primary?.latestVerifiedAt ? (
+                          <time dateTime={primary.latestVerifiedAt}>{lastVerifiedLine(primary.latestVerifiedAt, true)}</time>
+                        ) : (
+                          lastVerifiedLine(null, primary?.status === "verified")
+                        )}
+                      </p>
+                    </div>
+                    <dl className="gl-stats">
+                      <div>
+                        <dt>Remaining</dt>
+                        <dd>{typeof data.remaining === "number" ? formatBusinessValue(data.remaining, unit, currency) : "Unknown"}</dd>
+                      </div>
+                      <div>
+                        <dt>Confirmed from this goal&rsquo;s Plays</dt>
+                        <dd>{confirmed ? confirmedText(confirmed, unit, currency) : "Unknown"}</dd>
+                      </div>
+                      <div>
+                        <dt>Done, awaiting confirmation</dt>
+                        <dd>{data.actionsAwaitingVerification}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                  {share !== null && typeof data.target === "number" ? (
+                    <div
+                      className="gl-bar"
+                      role="meter"
+                      aria-label="Verified progress toward the target"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(share * 100)}
+                      aria-valuetext={`${display.value} of ${formatBusinessValue(data.target, unit, currency)}`}
+                    >
+                      <span style={{ width: `${share * 100}%` }} />
+                    </div>
+                  ) : null}
+                  <p className="gl-hint">
+                    {remainingHint(data)} Actions awaiting confirmation aren&rsquo;t counted as progress. A target, not a promise.
+                  </p>
+                </section>
+
+                {action ? <NextStepCard action={action} onStart={goToPlan} placement="inline" /> : null}
+
+                <ul className="gl-jump" aria-label="On this page">
+                  <li>
+                    <a href="#ledger">Ledger</a>
+                  </li>
+                  <li>
+                    <a href="#plan">Plan</a>
+                  </li>
+                  <li>
+                    <a href="#why">Details</a>
+                  </li>
+                </ul>
+
+                <LedgerSection runs={runs} available={available} notes={notes} />
+
+                <section id="plan" aria-labelledby="goal-plan">
+                  <div className="gl-sec-head">
+                    <h2 id="goal-plan">Plan</h2>
+                    <p>Proposed steps. Nothing here has run until it appears in the ledger.</p>
+                  </div>
+                  <div className="gv-card">
+                    {data.plan.length === 0 ? (
+                      <div className="gl-empty">No plan steps yet. Gravitre found no Play that can move this metric with your current connections.</div>
+                    ) : (
+                      <ul className="gl-list">
+                        {data.plan.map((step, index) => (
+                          <li key={`${index}-${step.playKey}`} className="gl-step">
+                            <div>
+                              <h3>
+                                <Link href={`/plays/${encodeURIComponent(step.playKey)}`}>{step.name}</Link>
+                              </h3>
+                              <p>
+                                {STEP_READINESS[step.status] ?? "Readiness not reported"}
+                                {step.movesPrimary ? " · Moves the main number" : " · Supporting"}
+                              </p>
+                              {step.why ? <p>{step.why}</p> : null}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  {data.planHistory.length > 1 ? (
+                    <details className="gl-revisions">
+                      <summary>Plan revised {data.planHistory.length - 1 === 1 ? "once" : `${data.planHistory.length - 1} times`}</summary>
+                      <ol>
+                        {data.planHistory.map((entry, index) => (
+                          <li key={`${entry.revision ?? "unknown"}-${index}`}>
+                            {typeof entry.revision === "number" ? `Revision ${entry.revision}` : "Revision not numbered"}:{" "}
+                            {(entry.reason && REVISION_REASON[entry.reason]) || "Reason not recorded"}
+                            {index === 0 ? " (current)" : ""}
+                          </li>
+                        ))}
+                      </ol>
+                    </details>
+                  ) : null}
+                  <div id="plan-actions" className="mt-4">
+                    <ObjectivePlanActions
+                      objectiveId={data.objectiveId}
+                      scope={scope}
+                      hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
+                      onChanged={() => void mutate()}
+                    />
+                  </div>
+                </section>
+
+                {data.metrics.some((row) => row.metricKey !== data.metricKey) ? (
+                  <section aria-labelledby="goal-supporting">
+                    <div className="gl-sec-head">
+                      <h2 id="goal-supporting">Supporting results</h2>
+                    </div>
+                    <div className="gv-card">
+                      <ul className="gl-list">
+                        {data.metrics
+                          .filter((row) => row.metricKey !== data.metricKey)
+                          .map((row) => {
+                            const value = describeBusinessValue(row)
+                            const fromGoal = attributedValue(data, row.metricKey)
+                            return (
+                              <li key={row.metricKey} className="gl-step">
+                                <h3>
+                                  <Link href={businessEvidenceHref(row.metricKey)}>{humanizeMetricKey(row.metricKey)}</Link>
+                                </h3>
+                                <span className="gl-step-n">
+                                  {value.value}
+                                  {fromGoal.state !== "unknown" ? (
+                                    <span className="block">Confirmed from this goal: {confirmedText(fromGoal, row.unit, row.currency)}</span>
+                                  ) : null}
+                                </span>
+                              </li>
+                            )
+                          })}
+                      </ul>
+                    </div>
+                  </section>
+                ) : null}
+              </div>
+
+              <div className="gl-rail" id="why">
+                {action ? <NextStepCard action={action} onStart={goToPlan} placement="rail" /> : null}
+                <section className="gv-card gl-why" aria-labelledby="goal-counted">
+                  <h2 id="goal-counted">How this is counted</h2>
+                  <p>
+                    {humanizeMetricKey(data.metricKey)} over the {windowLabel}, read from the source system. A run that finishes is not a result; an
+                    action counts only once the source system shows the change.
+                  </p>
+                  {data.truthRule ? <p>{data.truthRule}</p> : null}
+                </section>
+                <section className="gv-card gl-why" aria-labelledby="goal-evidence">
+                  <h2 id="goal-evidence">Evidence</h2>
+                  <p>What Nexus found in your connected systems, and how confident it is.</p>
+                  <p>
+                    <Link href="/intelligence">Open the evidence in Nexus</Link>
+                  </p>
+                </section>
+              </div>
+            </div>
+          )}
+        </div>
+      </WsPage>
+    </AppShell>
+  )
+}

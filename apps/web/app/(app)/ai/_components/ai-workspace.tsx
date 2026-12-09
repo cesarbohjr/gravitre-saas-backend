@@ -12,7 +12,7 @@ import { createPortal } from "react-dom"
 import { usePathname, useSearchParams } from "next/navigation"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, type UIMessage } from "ai"
-import useSWR from "swr"
+import useSWR, { useSWRConfig } from "swr"
 import {
   ArrowUp,
   Info,
@@ -41,6 +41,8 @@ import {
 } from "@/lib/department-context"
 import { resolveOperatorActiveContext } from "@/lib/operator-context"
 import { parseChatError } from "@/lib/chat-errors"
+import { describeApproveAnswer, describeApproveFailure } from "@/lib/assistant-approve-outcome"
+import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
 import { lifecycleStatusLabel, mergeTaskStateMonotonic } from "@/lib/lifecycle-envelope"
 import { isUserChatAbort, recoverCompletedChatTurn, writeLastEventId } from "@/lib/chat-replay"
 import { stopChatTurn } from "@/lib/chat-stop"
@@ -486,6 +488,8 @@ export function AiWorkspace({
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const activeConversationIdRef = useRef<string | null>(activeConversationId)
+  const stopVoiceForSwitchRef = useRef<(() => void) | null>(null)
+  const { mutate: mutateSwrKey } = useSWRConfig()
   const conversationTitleRef = useRef(conversationTitle)
   const submitLockRef = useRef(false)
   const pendingConversationRef = useRef<Promise<string | null> | null>(null)
@@ -852,7 +856,16 @@ export function AiWorkspace({
     setConfirmExecuting(true)
     try {
       const result = await assistantApi.executeConversationTask(conversationId)
-      if (result.execution_result) {
+      // Core answered, but the person has moved to another conversation: don't write this
+      // answer into the thread they are looking at. The history reload shows it where it belongs.
+      const stillActive = activeConversationIdRef.current === conversationId
+      const outcome = describeApproveAnswer(result)
+      if (stillActive && result.task_state) {
+        setTaskState((prev) =>
+          mergeTaskStateMonotonic(prev as Record<string, unknown> | null, result.task_state as Record<string, unknown>) as typeof prev,
+        )
+      }
+      if (result.execution_result && stillActive) {
         setExecutionResult(result.execution_result)
         setDialogueMode("answer")
         setPendingTask(null)
@@ -861,7 +874,7 @@ export function AiWorkspace({
           result.persisted_assistant_text ||
           result.execution_result.body ||
           result.message ||
-          "Done."
+          outcome.fallbackReply
         const stamp = Date.now()
         setMessages((prev) => [
           ...prev,
@@ -878,11 +891,13 @@ export function AiWorkspace({
             createdAt: new Date(stamp + 1),
           } as (typeof prev)[number],
         ])
+      }
+      if (result.execution_result) {
         void mutateConversations()
         if (result.history_persisted === false) {
           toast.error("Action ran, but chat history failed to save. Refresh and verify the outcome card.")
         }
-        if (result.execution_result.success && notifications) {
+        if (outcome.confirmedComplete && notifications) {
           const resultUrl = result.execution_result.result_url ?? undefined
           notifications.addNotification({
             type: "task_complete",
@@ -892,13 +907,24 @@ export function AiWorkspace({
           })
         }
       }
-      if (result.success) {
-        toast.success(result.message)
+      if (outcome.toastTone === "success") {
+        toast.success(outcome.toastText)
+      } else if (outcome.toastTone === "error") {
+        toast.error(outcome.toastText)
       } else {
-        toast.error(result.message)
+        toast.info(outcome.toastText)
       }
     } catch (error) {
-      toast.error(parseChatError(error instanceof Error ? error : new Error(String(error))))
+      const failure = describeApproveFailure(error, (detail) =>
+        `Gravitre refused this approval, so nothing ran.${detail ? ` Reason: ${detail.replace(/[.\s]+$/, "")}.` : ""}`,
+      )
+      if (!failure.offerApproveAgain && activeConversationIdRef.current === conversationId) {
+        // The task may already be running. Remove the Approve control so it is not sent twice;
+        // reloading the conversation shows Core's current state.
+        setPendingTask(null)
+        setDialogueMode("answer")
+      }
+      toast.error(failure.message)
     } finally {
       setConfirmExecuting(false)
     }
@@ -1805,7 +1831,7 @@ export function AiWorkspace({
   useEffect(() => {
     if (!composerIntent) return
     const intent = composerIntent
-    consumeComposerIntent()
+    if (!consumeComposerIntent(intent.nonce)) return
     if (intent.submit && intent.text.trim()) {
       void submitPrompt(intent.text)
       return
@@ -1833,6 +1859,9 @@ export function AiWorkspace({
         return
       }
       setOrgReady(true)
+      // A live voice session is bound to the conversation it started in: end it before
+      // switching, so a reply from the old thread is never spoken or shown in the new one.
+      stopVoiceForSwitchRef.current?.()
 
       // Only a turn that is actually running needs a server-side Stop. Sending one
       // on every switch left a stop flag behind that cancelled the next message
@@ -1893,6 +1922,8 @@ export function AiWorkspace({
   )
 
   const handleNewConversation = useCallback(() => {
+    // A live voice session is bound to the conversation it started in.
+    stopVoiceForSwitchRef.current?.()
     messagesLoadGenerationRef.current += 1
     if (activeConversationId) clearCachedConversationMessages(activeConversationId)
     setMessages([])
@@ -2036,7 +2067,16 @@ export function AiWorkspace({
       modalityRef.current = "voice"
       setModality("voice")
       setDuplexVoiceError(undefined)
+      // The person spoke over a reply the HTTP recovery path is reading aloud: that audio is
+      // outside the live session, so the session's own barge-in can't silence it.
+      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
       voiceAudioRecoveryOwnsTurnRef.current = false
+    },
+    onSpeechInterrupted: () => {
+      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
+    },
+    onSpeechStopped: () => {
+      if (voiceAudioRecoveryOwnsTurnRef.current) stopAgentVoice()
     },
     onConversationId: (id) => {
       if (!id) return
@@ -2047,6 +2087,12 @@ export function AiWorkspace({
     },
     onTurnComplete: (result) => {
       if (result.cancelled && !result.assistantText.trim()) return
+      if (!voiceTurnBelongsToActiveConversation(result.conversationId, activeConversationIdRef.current)) {
+        // This turn ran in a conversation the person has left. Its reply belongs there, not in
+        // the thread on screen; the history reload shows it in the right place.
+        void mutateConversations()
+        return
+      }
       setDuplexVoiceError(undefined)
       const stamp = Date.now()
       const spokeDuringTurn = result.latency?.browser_audio_playback_started === true
@@ -2109,6 +2155,10 @@ export function AiWorkspace({
         return next
       })
       void mutateConversations()
+      // A spoken request can change the task (approval needed, run started, outcome recorded).
+      // Ask Core for the current state instead of leaving the last text-mode state on screen.
+      const stateConversationId = result.conversationId || activeConversationIdRef.current
+      if (stateConversationId) void mutateSwrKey(`ai-conversation-state-${stateConversationId}`)
       if (result.latency?.e2e_speech_end_to_audio_start_ms != null) {
         console.info("voice.duplex.latency", result.latency)
       }
@@ -2183,6 +2233,12 @@ export function AiWorkspace({
 
   const stopDuplex = voiceDuplex.stop
   const duplexIsActive = voiceDuplex.isActive
+  stopVoiceForSwitchRef.current = () => {
+    stopAgentVoice()
+    voiceAudioRecoveryOwnsTurnRef.current = false
+    voiceReplyClaimRef.current = null
+    if (duplexIsActive) stopDuplex()
+  }
   useEffect(() => {
     if (modality !== "voice") {
       stopAgentVoice()

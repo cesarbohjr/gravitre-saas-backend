@@ -1,0 +1,10 @@
+{
+  "sameRunGate": "BLOCKED_DIFFERENT_RUNS",
+  "sourceSha": "2691874d8fadc75bd813233c048753a3f337dd9c",
+  "goalId": "00000000-0000-0000-0000-000000000004",
+  "goalRunId": "206d6e38-3732-4724-a14c-d8ce5ec9a3f4",
+  "goalReceiptId": "dd8d8457-8543-420a-b11b-fabd2d60d55b",
+  "voiceRunId": "bfa335b8-491e-4bb0-b27e-f0400ffb18b5",
+  "voiceSource": "assistant_chat",
+  "missing": "Server-owned same-run linkage from scoped Objective run to Voice conversation and lifecycle/readout"
+}

@@ -28,7 +28,7 @@
   --gs-dark: #141513;
   --gs-dark-hover: #2a2c2a;
   --gs-on-dark: #ffffff;
-  --gs-green: #0b8a5c;
+  --gs-green: #087a51;
   --gs-green-strong: #0a6b47;
   --gs-green-bright: #19c37d;
   --gs-green-bg: #eaf7f0;
@@ -118,7 +118,7 @@
 .gv-set .gs-find input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: 14px; color: var(--gs-ink); }
 .gv-set .gs-nav-groups { display: flex; flex-direction: column; gap: 16px; }
 .gv-set .gs-group { display: flex; flex-direction: column; gap: 1px; }
-.gv-set .gs-group-label { font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gs-faint); padding: 0 12px 6px; }
+.gv-set .gs-group-label { font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gs-muted); padding: 0 12px 6px; }
 .gv-set .gs-nav-item { position: relative; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 0; background: transparent; font: inherit; font-size: 14px; color: var(--gs-ink-2); text-decoration: none; text-align: left; cursor: pointer; width: 100%; }
 .gv-set .gs-nav-item:hover { background: var(--gs-nav-hover); color: var(--gs-ink); }
 .gv-set .gs-nav-item svg { color: var(--gs-faint); flex: 0 0 auto; }
@@ -127,7 +127,7 @@
 .gv-set .gs-nav-item[aria-current="page"] svg { color: var(--gs-green); }
 .gv-set .gs-nav-empty { font-size: 13px; color: var(--gs-muted); padding: 0 12px; }
 .gv-set .gs-main { flex: 1 1 600px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
-.gv-set .gs-group-hint { margin-left: 8px; letter-spacing: 0.04em; text-transform: none; font-family: inherit; color: var(--gs-faint); opacity: 0.8; }
+.gv-set .gs-group-hint { margin-left: 8px; letter-spacing: 0.04em; text-transform: none; font-family: inherit; color: var(--gs-muted); }
 .gv-set .gs-pills { display: none; }
 .gv-set .gs-pill { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--gs-border); background: var(--gs-card); font: inherit; font-size: 14px; color: var(--gs-ink-2); text-decoration: none; white-space: nowrap; cursor: pointer; }
 .gv-set .gs-pill[aria-current="page"] { border-color: var(--gs-ink); color: var(--gs-ink); font-weight: 600; }
@@ -205,7 +205,7 @@
 .gv-set .gs-stat .l { font-size: 13px; color: var(--gs-muted); }
 .gv-set .gs-stat .v { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .gv-set .gs-stat .v.none { color: var(--gs-ghost); }
-.gv-set .gs-stat .h { font-size: 12px; color: var(--gs-faint); margin-top: 2px; }
+.gv-set .gs-stat .h { font-size: 12px; color: var(--gs-muted); margin-top: 2px; }
 .gv-set .gs-mini { background: var(--gs-card); border: 1px solid var(--gs-border); border-radius: 14px; padding: 14px 16px; min-width: 0; }
 .gv-set .gs-mini .l { font-size: 12px; color: var(--gs-muted); }
 .gv-set .gs-mini .v { font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -255,7 +255,7 @@
 .gv-set .gs-field textarea { padding: 10px 12px; min-height: 96px; resize: vertical; }
 .gv-set .gs-field input:focus, .gv-set .gs-field select:focus, .gv-set .gs-field textarea:focus { outline: none; border-color: var(--gs-green); box-shadow: 0 0 0 3px rgba(25, 195, 125, 0.15); }
 .gv-set .gs-field input:disabled, .gv-set .gs-field select:disabled { opacity: 0.6; }
-.gv-set .gs-field .hint { font-size: 12px; color: var(--gs-faint); }
+.gv-set .gs-field .hint { font-size: 12px; color: var(--gs-muted); }
 .gv-set .gs-input { display: flex; align-items: center; gap: 10px; border: 1px solid var(--gs-border); border-radius: 10px; padding: 0 12px; min-height: 40px; background: var(--gs-card); flex: 1 1 260px; min-width: 0; color: var(--gs-faint); }
 .gv-set .gs-input input { flex: 1; min-width: 0; border: 0; outline: none; font: inherit; font-size: 14px; background: transparent; color: var(--gs-ink); }
 .gv-set .gs-input:focus-within { border-color: var(--gs-green); box-shadow: 0 0 0 3px rgba(25, 195, 125, 0.15); }

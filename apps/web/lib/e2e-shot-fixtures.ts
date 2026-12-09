@@ -1627,6 +1627,18 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
   "/api/goals": {
     goals: [
       {
+        id: "goal_overdue",
+        objective: "Collect 40 overdue invoices this quarter",
+        category: "objective",
+        priority: "high",
+        department: "Finance",
+        status: "active",
+        connectedSystems: ["QuickBooks"],
+        successMetrics: { contract: { metricKey: "invoices_collected", metricLabel: "Invoices collected", target: { value: 40, relative: false, period: "quarter" } } },
+        createdAt: T(60 * 24 * 3),
+        updatedAt: T(60 * 24 * 3),
+      },
+      {
         id: "goal_pipeline",
         objective: "Recover $1.2M of stalled Q3 pipeline",
         category: "revenue",
@@ -1666,8 +1678,68 @@ export const SHOT_FIXTURES: Record<string, unknown> = {
         department: "IT",
         status: "draft",
         createdAt: T(60 * 24 * 2),
+        updatedAt: T(60 * 24 * 2),
       },
     ],
+  },
+  // A canonical (Core-measured) goal, rendered by the Goal detail shot. Fictional: Northwind.
+  "/api/goals/objectives/goal_overdue/progress": {
+    objectiveId: "goal_overdue",
+    statement: "Collect 40 overdue invoices this quarter",
+    status: "active",
+    metricKey: "invoices_collected",
+    target: 40,
+    period: "quarter",
+    current: 17,
+    currentStatus: "verified",
+    remaining: 23,
+    metrics: [
+      { metricKey: "invoices_collected", status: "verified", value: 17, unit: "count", currency: null, verifiedResultCount: 17, assistedResultCount: 0, reason: null },
+      { metricKey: "cash_collected", status: "verified", value: 48200, unit: "currency", currency: "USD", verifiedResultCount: 17, assistedResultCount: 0, reason: null },
+    ],
+    attributedToObjective: { invoices_collected: 11, cash_collected: 31400 },
+    // Partial: one run's proof couldn't be read, so Core's signed total is incomplete.
+    attributionStatus: "partial",
+    actionsAwaitingVerification: 2,
+    plan: [
+      { playKey: "invoice_follow_up", name: "Overdue invoice follow-up", why: "Drafts a reminder for each overdue invoice and routes it for approval.", status: "ready", movesPrimary: true },
+      { playKey: "payment_plan_offer", name: "Payment plan offer", why: "Offers a plan to accounts more than 60 days overdue.", status: "blocked", movesPrimary: false },
+    ],
+    planHistory: [
+      { revision: 2, reason: "provider_unavailable" },
+      { revision: 1, reason: "legacy_promotion" },
+    ],
+    truthRule: "An invoice counts once the accounting system shows it paid.",
+    linkedRecords: {
+      status: "available",
+      truncated: false,
+      runs: [
+        { runId: "run_shot_a", playRunId: "prun_a", status: "awaiting_approval", approvalStatus: "pending", approvals: [{ approvalId: "appr_shot_1", status: "pending" }], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_shot_b", playRunId: "prun_b", status: "completed", approvalStatus: "approved", approvals: [{ approvalId: "appr_shot_0", status: "approved" }], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o1", receiptId: "rc1", verifiedAt: AGO(90), result: "success" }, { outcomeId: "o2", receiptId: "rc2", verifiedAt: AGO(80), result: "success" }] },
+        { runId: "run_shot_c", playRunId: "prun_c", status: "verifying", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_shot_d", playRunId: "prun_d", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: [] },
+        { runId: "run_shot_f", playRunId: "prun_f", status: "completed", approvalStatus: "approved", approvals: [], approvalsTruncated: false, verifiedOutcomes: [{ outcomeId: "o3", receiptId: "rc3", verifiedAt: AGO(60 * 26), result: "failure" }] },
+        { runId: "run_shot_g", playRunId: "prun_g", status: "completed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
+        { runId: "run_shot_e", playRunId: "prun_e", status: "failed", approvalStatus: null, approvals: [], approvalsTruncated: false, verifiedOutcomes: null },
+      ],
+    },
+  },
+  // CR-1 preview for the draft goal (read-only; nothing is promoted in the harness). Fictional.
+  "/api/goals/objectives/resolve/goal_onboard": {
+    status: "preview",
+    objectiveId: null,
+    legacyGoalId: "goal_onboard",
+    brief: {
+      contract: {
+        metricKey: "access_requests_fulfilled",
+        metricLabel: "Access requests fulfilled",
+        unit: "count",
+        target: { value: 120, relative: false, period: "month" },
+        alternatives: [{ metricKey: "tickets_resolved", label: "Tickets resolved", score: 1.1 }],
+      },
+      plan: { steps: [{ playKey: "new_hire_provisioning", name: "New-hire access provisioning" }] },
+      summary: "Fulfil 120 access requests in the last 30 days.",
+    },
   },
   "/api/goals/goal_pipeline/progress": {
     goal: {

@@ -1,18 +1,18 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { fetcher } from "@/lib/fetcher"
-import { apiFetch } from "@/lib/fetcher"
+import { savePlaySetup, type PlayInstallation, type PlayInstallationResponse, type PlayOperatingMode } from "@/lib/play-run-handoff"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { CheckCircle2, ShieldCheck } from "lucide-react"
 
-type Mode = "OBSERVE" | "RECOMMEND" | "ACT WITH APPROVAL" | "ACT WITHIN POLICY"
+type Mode = PlayOperatingMode
 type Readiness = { observe_ready?: boolean; recommend_ready?: boolean; act_with_approval_ready?: boolean; act_within_policy_ready?: boolean }
 type Goal = { id: string; objective: string; status?: string }
-type Installation = { id: string; goalId?: string | null; operatingMode: Mode; status: string }
 
 const modes: Array<{ value: Mode; title: string; description: string; readiness: keyof Readiness }> = [
   { value: "OBSERVE", title: "Observe", description: "Find opportunities and risks without recommending or taking action.", readiness: "observe_ready" },
@@ -21,10 +21,17 @@ const modes: Array<{ value: Mode; title: string; description: string; readiness:
   { value: "ACT WITHIN POLICY", title: "Act within policy", description: "Execute automatically only inside configured policies and guardrails.", readiness: "act_within_policy_ready" },
 ]
 
-export function PlaySetup({ playKey, playVersion, readiness }: { playKey: string; playVersion: string; readiness: Readiness }) {
-  const { data, mutate } = useSWR<{ installation: Installation | null }>(`/api/plays/${playKey}/installation`, fetcher)
-  const { data: goalsData } = useSWR<{ goals: Goal[] }>("/api/goals", fetcher)
-  const installation = data?.installation ?? null
+export function PlaySetup({ playKey, playVersion, readiness, installation, scope, workspaceKey, onSaved, onSavingChange }: {
+  playKey: string; playVersion: string; readiness: Readiness; installation: PlayInstallation | null
+  scope: RequestWorkspaceScope; workspaceKey: string; onSaved: (saved: PlayInstallationResponse) => Promise<void>
+  onSavingChange: (saving: boolean) => void
+}) {
+  const { data: goalsData, error: goalsError } = useSWR<{ goals: Goal[] }>(
+    ["/api/goals", workspaceKey] as const,
+    ([url]: readonly [string, string]) => fetcher(url, { workspaceScope: scope }),
+    { keepPreviousData: false },
+  )
+  const saveLock = useRef(false)
   const [selectedMode, setSelectedMode] = useState<Mode>("OBSERVE")
   const [goalId, setGoalId] = useState("")
   const [saving, setSaving] = useState(false)
@@ -39,22 +46,23 @@ export function PlaySetup({ playKey, playVersion, readiness }: { playKey: string
   const dirty = installation ? installation.operatingMode !== selectedMode || (installation.goalId ?? "") !== goalId : true
 
   async function save() {
-    if (!availableModes.has(selectedMode)) return
+    if (saveLock.current || !scope.isCurrent?.() || !availableModes.has(selectedMode)) return
+    saveLock.current = true
+    onSavingChange(true)
     try {
       setSaving(true)
-      const response = await apiFetch(`/api/plays/${playKey}/installation`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ playVersion, operatingMode: selectedMode, goalId: goalId || null, status: "ready" }),
-      })
-      const payload = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Could not save Play setup")
-      await mutate(payload)
-      toast.success("Play setup saved")
+      const saved = await savePlaySetup(playKey, { playVersion, operatingMode: selectedMode, goalId: goalId || null }, scope)
+      if (!scope.isCurrent?.()) return
+      await onSaved(saved)
+      if (scope.isCurrent?.()) toast.success("Play setup saved")
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save Play setup")
+      if (scope.isCurrent?.()) toast.error(error instanceof Error ? error.message : "Could not save Play setup")
     } finally {
-      setSaving(false)
+      saveLock.current = false
+      if (scope.isCurrent?.()) {
+        setSaving(false)
+        onSavingChange(false)
+      }
     }
   }
 
@@ -99,9 +107,9 @@ export function PlaySetup({ playKey, playVersion, readiness }: { playKey: string
       <div className="mt-4 border-t border-divide pt-4">
         <label htmlFor="play-goal" className="text-sm font-medium">Goal</label>
         <p className="mt-1 text-xs text-muted-foreground">Optional. Link this Play to the business objective it is intended to improve.</p>
-        <select id="play-goal" value={goalId} onChange={(event) => setGoalId(event.target.value)} className="mt-3 h-11 w-full rounded-md border border-input bg-background px-3 text-sm">
+        <select id="play-goal" value={goalId} onChange={(event) => setGoalId(event.target.value)} disabled={Boolean(goalsError)} className="mt-3 h-11 w-full rounded-md border border-input bg-background px-3 text-sm">
           <option value="">No linked goal</option>
-          {(goalsData?.goals ?? []).filter((goal) => goal.status !== "cancelled").map((goal) => <option key={goal.id} value={goal.id}>{goal.objective}</option>)}
+          {(goalsError ? [] : goalsData?.goals ?? []).filter((goal) => goal.status !== "cancelled").map((goal) => <option key={goal.id} value={goal.id}>{goal.objective}</option>)}
         </select>
       </div>
 
