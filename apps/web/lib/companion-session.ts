@@ -1,5 +1,5 @@
 /**
- * Separate sign-in for the desktop app and the browser extension.
+ * Separate sign-in for the desktop app, the phone app and the browser extension.
  *
  * Each companion gets its own Supabase session (its own refresh token), so it
  * can stay signed in past the web token's one-hour lifetime without fighting
@@ -12,9 +12,12 @@ export type CompanionSession = {
   expiresAt: number | null
 }
 
+/** "mobile" needs Core's companion-session to accept it; until then Core refuses it and the page says so. */
+export type CompanionClient = "desktop" | "extension" | "mobile"
+
 export async function createCompanionSession(
   webAccessToken: string,
-  client: "desktop" | "extension",
+  client: CompanionClient,
 ): Promise<CompanionSession> {
   const res = await fetch("/api/auth/companion-session", {
     method: "POST",
@@ -28,10 +31,12 @@ export async function createCompanionSession(
     access_token?: string
     refresh_token?: string
     expires_at?: number
-    detail?: string
+    detail?: unknown
   }
   if (!res.ok || !body.access_token || !body.refresh_token) {
-    throw new Error(body.detail || "Could not create a session for this device. Try again.")
+    // A validation error's detail is a list, not a sentence: never show it raw.
+    const detail = typeof body.detail === "string" && body.detail.trim() ? body.detail : ""
+    throw new Error(detail || "Could not create a session for this device. Try again.")
   }
   return {
     accessToken: body.access_token,

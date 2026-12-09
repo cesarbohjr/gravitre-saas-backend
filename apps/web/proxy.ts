@@ -85,6 +85,9 @@ export async function proxy(request: NextRequest) {
     // Desktop companion marketing + release manifest (anonymous downloads)
     "/download",
     "/desktop",
+    // Phone app sign-in bridge: shows the phone's code and its own "Sign in" link, which keeps
+    // the code (a login redirect would drop it). It reads no workspace data.
+    "/mobile/connect",
     // Unlisted seed pitch deck — link-shared, not in nav, reachable anonymously
     "/deck",
     "/api",

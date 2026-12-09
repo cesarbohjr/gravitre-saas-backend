@@ -1,0 +1,114 @@
+"use client"
+
+import { Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { useAuth } from "@/lib/auth-context"
+import { getSelectedOrgFromStorage } from "@/lib/org-context"
+import { PRODUCTION_BACKEND_URL, publicAppUrl } from "@/lib/public-urls"
+import { Button } from "@/components/ui/button"
+import { createCompanionSession } from "@/lib/companion-session"
+
+// The phone shows the same code while it waits, and only accepts a deep link that carries it back.
+const CODE_PATTERN = /^[A-Z0-9]{3} ?[A-Z0-9]{3}$/
+
+/**
+ * Sign-in bridge for the Gravitre phone app. Reuses the web login, asks Core for a separate
+ * session for the phone, and hands it over through the gravitre://auth link. Nothing is sent
+ * until the person checks the code and taps Authorize.
+ */
+export function MobileConnect() {
+  const params = useSearchParams()
+  const rawCode = (params.get("code") || "").toUpperCase()
+  const code = CODE_PATTERN.test(rawCode) ? rawCode.replace(" ", "") : ""
+  const { session, loading } = useAuth()
+  const [orgId, setOrgId] = useState("")
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const status = useRef<HTMLParagraphElement>(null)
+
+  useEffect(() => {
+    setOrgId(getSelectedOrgFromStorage()?.id || "")
+  }, [session])
+
+  const ready = useMemo(() => Boolean(session?.access_token && orgId && code), [session?.access_token, orgId, code])
+
+  const guidance = loading
+    ? "Checking your Gravitre session…"
+    : !session
+      ? "Sign in to Gravitre, then come back here to connect your phone."
+      : !orgId
+        ? "Choose a workspace in Gravitre, then connect your phone."
+        : !code
+          ? "Open this page from the sign-in button in the Gravitre phone app."
+          : "Check that the code below matches the one on your phone, then authorize."
+
+  useEffect(() => {
+    if (problem) status.current?.focus()
+  }, [problem])
+
+  const connect = async () => {
+    if (!ready || !session?.access_token || busy) return
+    setBusy(true)
+    setProblem(null)
+    try {
+      const companion = await createCompanionSession(session.access_token, "mobile")
+      const link = new URLSearchParams({
+        access_token: companion.accessToken,
+        refresh_token: companion.refreshToken,
+        expires_at: String(companion.expiresAt ?? ""),
+        org_id: orgId,
+        code,
+        environment: "production",
+        api_base: PRODUCTION_BACKEND_URL,
+        app_base: publicAppUrl(),
+      })
+      window.location.href = `gravitre://auth?${link.toString()}`
+      window.setTimeout(() => {
+        setBusy(false)
+        setProblem("If the Gravitre app didn't open, check it's installed on this phone and still showing the code, then start again from the app.")
+      }, 1500)
+    } catch (err) {
+      setBusy(false)
+      setProblem(`Your phone wasn't connected. ${err instanceof Error ? err.message : "Could not create a session for this device. Try again."}`)
+    }
+  }
+
+  return (
+    <div className="mx-auto flex min-h-[60vh] max-w-lg flex-col justify-center gap-4 p-6">
+      <h1 className="text-2xl font-semibold tracking-tight">Connect your phone</h1>
+      <p className="text-sm text-muted-foreground">
+        Uses your gravitre.app sign-in and workspace. Your phone gets its own session, which you can sign out of from the app.
+      </p>
+      {code ? (
+        <div className="rounded-lg border border-divide p-4 text-center">
+          <p className="text-xs text-muted-foreground">Sign-in code</p>
+          <p className="mt-1 font-mono text-2xl font-semibold tracking-[0.2em]">{code.replace(/^(.{3})(.{3})$/, "$1 $2")}</p>
+        </div>
+      ) : null}
+      <p className="text-sm">{guidance}</p>
+      {problem ? (
+        <p ref={status} tabIndex={-1} role="status" className="rounded-md bg-muted p-3 text-sm">
+          {problem}
+        </p>
+      ) : null}
+      <div className="flex gap-2">
+        <Button className="min-h-11" disabled={!ready || busy} onClick={connect}>
+          {busy ? "Connecting…" : "Authorize this phone"}
+        </Button>
+        {!session && !loading ? (
+          <Button variant="outline" className="min-h-11" asChild>
+            <a href={`/login?next=${encodeURIComponent(`/mobile/connect${code ? `?code=${code}` : ""}`)}`}>Sign in</a>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+export default function MobileConnectPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading…</div>}>
+      <MobileConnect />
+    </Suspense>
+  )
+}

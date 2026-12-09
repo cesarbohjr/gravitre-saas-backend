@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Gravitre",
+  "version": "0.1.0",
+  "identifier": "app.gravitre.mobile",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1430",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [{ "title": "Gravitre", "label": "main", "width": 390, "height": 844 }],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' https://gravitre.app https://*.gravitre.app https://*.up.railway.app http://localhost:* ws://localhost:*; img-src 'self' data: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [{ "scheme": ["gravitre"], "appLink": false }],
+      "desktop": { "schemes": ["gravitre"] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["../../desktop/src-tauri/icons/128x128.png"],
+    "category": "Productivity",
+    "shortDescription": "Gravitre for your phone",
+    "iOS": { "minimumSystemVersion": "15.0" },
+    "android": { "minSdkVersion": 26 }
+  }
+}

@@ -137,3 +137,16 @@ describe("desktop assignment decisions without a confirmed answer", () => {
     expect(jobScopeKey("org_a", "production")).not.toBe(jobScopeKey("org_a", "staging"))
   })
 })
+
+describe("releasing a held decision", () => {
+  it("only the explicit release clears one entry, and leaves the others held", async () => {
+    const { markUnconfirmed, releaseUnconfirmed, isUnconfirmed, scopeKey } = await import("../lib/recovery")
+    localStorage.clear()
+    const key = scopeKey("org-r", "production")
+    markUnconfirmed(key, { id: "a", title: "A" })
+    markUnconfirmed(key, { id: "b", title: "B" })
+    releaseUnconfirmed(key, "a")
+    expect(isUnconfirmed(key, "a")).toBe(false)
+    expect(isUnconfirmed(key, "b")).toBe(true)
+  })
+})

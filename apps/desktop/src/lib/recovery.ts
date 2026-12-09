@@ -130,6 +130,14 @@ export function reconcileJobs(key: string, rows: JobRow[], now = Date.now()): st
   return lines
 }
 
+/**
+ * The person checked and says the earlier decision didn't land: let them decide again. Only an
+ * explicit action does this; nothing clears an entry on its own except Core's history.
+ */
+export function releaseUnconfirmed(key: string, id: string, now = Date.now()) {
+  write(key, listUnconfirmed(key, now).filter((e) => e.id !== id))
+}
+
 export function isUnconfirmed(key: string, id: string, now = Date.now()): boolean {
   return listUnconfirmed(key, now).some((e) => e.id === id)
 }
