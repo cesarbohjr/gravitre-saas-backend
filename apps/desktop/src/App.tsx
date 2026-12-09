@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { StoreProvider, useStore, type Toast, type View } from "./store"
-import { clearPendingSignIn, loadPendingSignIn, loadSession, parseAuthDeepLink, saveSession, type DesktopSession } from "./lib/session"
-import { desktopRelease, isNewer, openWeb, type DesktopRelease } from "./lib/api"
+import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
+import { desktopRelease, type DesktopRelease } from "./lib/api"
+import { BUILD_PROFILE } from "./lib/profile"
+import { updatePlan } from "./lib/update"
 import { Avatar, Icon, MarkTile, WorkspaceTile, type IconName } from "./ui"
-import { CommandBar, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
+import { CommandBar, LinkPromptCard, Notices, QuickAsk, UserMenu, VIEW_KEYS, WorkspaceMenu } from "./Overlays"
 import { SignIn, SignedIn, Unsupported } from "./views/SignIn"
 import { Home } from "./views/Home"
 import { Ask } from "./views/Ask"
@@ -27,17 +29,19 @@ const COMPACT: View[] = ["ask", "voice"]
 
 /** Links inside answers and pages open in the default browser, never inside the app window. */
 function useExternalLinks(appBase: string) {
+  const { web } = useStore()
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement | null)?.closest?.("a")
       const href = a?.getAttribute("href")
-      if (!a || !href || !/^https?:\/\//.test(href)) return
+      if (!a || !href || href.startsWith("#")) return
+      // Never let a link navigate the app window; `web` opens it only if it is safe.
       e.preventDefault()
-      void openWeb(appBase, href)
+      web(href)
     }
     document.addEventListener("click", onClick)
     return () => document.removeEventListener("click", onClick)
-  }, [appBase])
+  }, [appBase, web])
 }
 
 /** Release info from gravitre.app/desktop/latest.json, the file /download reads. */
@@ -241,19 +245,19 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
     return () => window.removeEventListener("keydown", onKey)
   }, [go, overlay, setOverlay])
 
-  if (version && release?.minimum && isNewer(release.minimum, version)) {
+  const update = updatePlan(version, release, session.appBase)
+  if (update.kind === "required" && release) {
     return <Unsupported release={release} />
   }
   if (welcome) return <SignedIn onDone={onWelcomeDone} />
 
   const view = nav.view
-  const newer = version && release && isNewer(release.version, version) ? release : null
   return (
     <div className="shell">
       <div className="body">
         <Rail />
         <main className="main">
-          {newer ? <UpdateBanner latest={newer.version} notes={newer.notes} /> : null}
+          {update.kind === "available" ? <UpdateBanner latest={update.version} notes={update.notesUrl} /> : null}
           <div className="view" key={`${view}`}>
             {view === "home" ? <Home /> : null}
             {view === "ask" ? <Ask /> : null}
@@ -268,6 +272,7 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
       {toasts.map((t, i) => (
         <ToastView key={t.id} t={t} i={i} />
       ))}
+      <LinkPromptCard />
       <Notices />
       {overlay === "ws" ? <WorkspaceMenu /> : null}
       {overlay === "user" ? <UserMenu /> : null}
@@ -295,7 +300,23 @@ function Themed({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const [session, setSession] = useState<DesktopSession | null>(() => loadSession())
+  const [session, setSession] = useState<DesktopSession | null>(null)
+  // Tokens come from the OS credential store, which answers asynchronously.
+  const [restoring, setRestoring] = useState(true)
+  // A sign-in link handled while restoring wins over whatever was stored before it.
+  const linked = useRef(false)
+  useEffect(() => {
+    let alive = true
+    void restoreSession()
+      .then((stored) => {
+        if (alive && !linked.current) setSession(stored)
+      })
+      .catch(() => {})
+      .finally(() => alive && setRestoring(false))
+    return () => {
+      alive = false
+    }
+  }, [])
   const [notice, setNotice] = useState<string | null>(null)
   const [welcome, setWelcome] = useState(false)
   const systemDark = useSystemDark()
@@ -311,7 +332,7 @@ export default function App() {
   useEffect(() => {
     const handle = (urls: string[]) => {
       for (const url of urls) {
-        const link = parseAuthDeepLink(url)
+        const link = "error" in BUILD_PROFILE ? null : parseAuthDeepLink(url, BUILD_PROFILE)
         if (!link) continue
         const expected = loadPendingSignIn()
         if (!expected || expected.expired || link.code !== expected.code) {
@@ -319,6 +340,7 @@ export default function App() {
           continue
         }
         clearPendingSignIn()
+        linked.current = true
         saveSession(link.session)
         setNotice(null)
         setWelcome(true)
@@ -342,6 +364,9 @@ export default function App() {
     }
   }, [])
 
+  if (restoring && !session) {
+    return <div className={`g ${systemDark ? "dark" : ""}`} aria-busy="true" />
+  }
   if (!session) {
     return (
       <div className={`g ${systemDark ? "dark" : ""}`}>

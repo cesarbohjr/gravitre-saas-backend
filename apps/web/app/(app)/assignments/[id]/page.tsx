@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, use, useMemo, useRef, type FormEvent, type ReactNode } from "react"
+import { useState, use, useEffect, useMemo, useRef, type FormEvent, type ReactNode } from "react"
 import { DepartmentIcon } from "@/components/agents/department-icon"
 import { useAgentDepartments } from "@/lib/use-agent-departments"
 import Link from "next/link"
@@ -26,6 +26,7 @@ import { AppShell } from "@/components/gravitre/app-shell"
 import { WsPage } from "@/components/workspace/ws-page"
 import { WsArt } from "@/components/workspace/ws-art"
 import { GOALS_REFRESH_KEY, fetchGoalList } from "@/lib/goals-list"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { ExecutionModeBadge } from "@/components/intelligence/execution-mode-badge"
 import {
   DropdownMenu,
@@ -41,6 +42,19 @@ import { deliverableExport, parseDeliverable } from "@/lib/assignment-deliverabl
 import { DeliverableEditorDialog } from "@/components/assignments/deliverable-editor"
 import { formatAssignmentOutput } from "@/lib/plain-english"
 import type { AgentJob } from "@/hooks/use-async-job"
+import { assignmentDecisionReceipt } from "@/lib/approvals/approval-receipt"
+import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
+import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
+import {
+  PUSH_SAFEGUARD_NOT_SAVED,
+  PUSH_WORKSPACE_CHANGED,
+  clearPushHold,
+  corePushRecord,
+  laterDeliveryRecorded,
+  pushHoldState,
+  readPushHold,
+  writePushHold,
+} from "@/lib/assignments/push-hold"
 import { parseHandoffResult, buildExecutionSteps } from "@/lib/agent-job-result"
 import { ExecutionTimeline, AssignmentApprovalDialog, reportedAssignmentConfidence } from "@/components/assignments/assignment-detail-surfaces"
 import { DeliverableReport, OriginalDataDisclosure } from "@/components/assignments/deliverable-report"
@@ -101,6 +115,16 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const [editOpen, setEditOpen] = useState(false)
   const [isSavingEdit, setIsSavingEdit] = useState(false)
   const [isPushing, setIsPushing] = useState(false)
+  // Set when a push this page sent goes unconfirmed, so the notice takes focus then, not on load.
+  const [pushJustHeld, setPushJustHeld] = useState(false)
+  const [pushHoldTick, setPushHoldTick] = useState(0)
+  const pushNoticeRef = useRef<HTMLParagraphElement | null>(null)
+  // Set when a push was stopped in the browser: nothing reached Core.
+  const [pushNotSent, setPushNotSent] = useState<string | null>(null)
+  const pushNotSentRef = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => {
+    if (pushNotSent) pushNotSentRef.current?.focus()
+  }, [pushNotSent])
   const [jobAction, setJobAction] = useState<null | "retry" | "cancel" | "rerun" | "retry-failed" | "goal">(null)
   const [goalPick, setGoalPick] = useState("")
   const [activeTab, setActiveTab] = useState<"deliverable" | "actions" | "steps">("deliverable")
@@ -111,9 +135,13 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const actionsRef = useRef<HTMLElement | null>(null)
   const stepsRef = useRef<HTMLElement | null>(null)
 
-  const { data: job, error: loadError, isLoading, mutate } = useSWR(
-    id ? `agent-job-${id}` : null,
-    () => fetchAssignmentJob(id),
+  // Read, decide, edit and push in the workspace this page was opened in. The cache key carries
+  // the workspace, so another workspace's copy of this assignment is never shown here.
+  const { identity } = useApprovalWorkspace()
+  const { scope, isCurrent } = useActiveWorkspaceScope(identity)
+  const { data: job, error: loadError, mutate } = useSWR(
+    id && identity && scope ? (["agent-job", id, identity.workspace] as const) : null,
+    () => fetchAssignmentJob(id, scope),
     {
       // Poll while the agent is still working; stop once the job settles.
       refreshInterval: (latest) => (latest && ACTIVE.includes(latest.status) ? 2000 : 0),
@@ -123,9 +151,14 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
 
   const goalId = job?.goalId ?? null
   const goalLinks = job?.goalLinksEnabled === true
-  const { data: goalList } = useSWR(goalId || goalLinks ? GOALS_REFRESH_KEY : null, fetchGoalList, {
-    revalidateOnFocus: false,
-  })
+  // A decision Core didn't answer may have gone through: never retried, never offered again here.
+  const unconfirmedDecisions = useUnconfirmedDecisions()
+  const decisionUnconfirmed = unconfirmedDecisions.has(id)
+  const { data: goalList } = useSWR(
+    (goalId || goalLinks) && identity && scope ? ([GOALS_REFRESH_KEY, identity.userId, identity.workspace] as const) : null,
+    () => fetchGoalList(scope),
+    { revalidateOnFocus: false, keepPreviousData: false },
+  )
   const linkedGoal = goalId ? goalList?.find((g) => g.id === goalId) ?? null : null
 
   const handoff = useMemo(() => parseHandoffResult(job ?? null), [job])
@@ -159,6 +192,25 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
   const agentName = handoff?.agent_name || "Agent"
   const agentId = handoff?.agent_id
   const departmentOf = useAgentDepartments()
+  // An unconfirmed push stays held across reloads and tabs. A later delivery time in Core's record
+  // is shown, not taken as this push's outcome: the record doesn't say which push it was.
+  const identityKey = identity?.key ?? null
+  const storedPushHold = useMemo(
+    () => (identityKey && id ? readPushHold(identityKey, id) : null),
+    [identityKey, id, pushHoldTick], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const pushRecord = corePushRecord(job)
+  const pushHold = pushHoldState(pushRecord, storedPushHold)
+  const pushHeld = pushHold === "core_uncertain" || pushHold === "held"
+  const laterDelivery = laterDeliveryRecorded(pushRecord, storedPushHold)
+  useEffect(() => {
+    const onStorage = () => setPushHoldTick((t) => t + 1)
+    window.addEventListener("storage", onStorage)
+    return () => window.removeEventListener("storage", onStorage)
+  }, [])
+  useEffect(() => {
+    if (pushJustHeld && pushHeld) pushNoticeRef.current?.focus()
+  }, [pushJustHeld, pushHeld])
   const createdLabel = shortDate(job?.createdAt, true)
   const confidencePercent = reportedAssignmentConfidence(handoff?.confidence)
   const sources = (handoff?.rag_sources ?? []).map((s) => s.source).filter((s): s is string => Boolean(s))
@@ -201,62 +253,124 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     setApprovalRequested(true)
   }
 
-  const handleAssignmentApprove = async () => {
-    if (isDecisionPending) return
+  // Errors are rethrown so the dialog shows Core's refusal, or the unconfirmed notice, in place.
+  // The dialog shows "Approved" or "Rejected" only when this resolves, so every path that sent
+  // nothing, or got no answer, throws.
+  const decide = async (send: () => Promise<AgentJob>) => {
+    if (isDecisionPending) throw new Error("Your decision is still being saved.")
+    if (unconfirmedDecisions.has(id)) throw new Error(UNCONFIRMED_DECISION_NOTICE)
+    if (!scope || !isCurrent()) throw new Error("Nothing was sent, because your workspace or environment changed.")
     setIsDecisionPending(true)
+    let updated: AgentJob
     try {
-      const updated = await approveAssignment(id)
-      await mutate(updated as AgentJob, { revalidate: false })
-      toast.success("Assignment approved")
+      // Only the request itself decides whether Core answered; what happens after is not a decision failure.
+      updated = await send()
     } catch (err) {
-      toast.error("Failed to approve assignment", { description: err instanceof Error ? err.message : "Please try again." })
+      const held = unconfirmedDecisions.hold(id, err)
+      if (!held && isCurrent()) {
+        toast.error("Gravitre refused this decision", { description: err instanceof Error && err.message ? err.message : undefined })
+      }
       throw err
     } finally {
       setIsDecisionPending(false)
     }
+    if (!isCurrent()) return
+    const receipt = assignmentDecisionReceipt(updated)
+    toast[receipt.tone](receipt.title, { description: receipt.description })
+    await mutate(updated, { revalidate: false })
   }
-
-  const handleAssignmentReject = async (reason: string) => {
-    if (isDecisionPending) return
-    setIsDecisionPending(true)
-    try {
-      const updated = await rejectAssignment(id, reason)
-      await mutate(updated as AgentJob, { revalidate: false })
-      toast.success("Assignment rejected")
-    } catch (err) {
-      toast.error("Failed to reject assignment", { description: err instanceof Error ? err.message : "Please try again." })
-      throw err
-    } finally {
-      setIsDecisionPending(false)
-    }
-  }
+  const handleAssignmentApprove = () => decide(() => approveAssignment(id, undefined, scope))
+  const handleAssignmentReject = (reason: string) => decide(() => rejectAssignment(id, reason, scope))
 
   // Errors are rethrown so the editor keeps the draft open and shows them inline.
   const handleSaveEdit = async (content: string) => {
     if (isSavingEdit) return
+    if (!scope || !isCurrent()) throw new Error("Nothing was sent, because your workspace or environment changed.")
     setIsSavingEdit(true)
+    let updated: AgentJob
     try {
-      const updated = await updateAssignmentDeliverable(id, content)
-      await mutate(updated as AgentJob, { revalidate: true })
-      setEditOpen(false)
-      toast.success("Deliverable updated")
+      updated = await updateAssignmentDeliverable(id, content, scope)
+    } catch (err) {
+      // Only a refusal Core answered means nothing changed; otherwise reload before saving again.
+      throw new Error(saveFailureMessage(err, "Gravitre refused this edit").message)
     } finally {
       setIsSavingEdit(false)
     }
+    if (!isCurrent()) return
+    setEditOpen(false)
+    toast.success("Deliverable updated")
+    await mutate(updated, { revalidate: true })
   }
 
+  // A push writes outside Gravitre. The hold is written before the request goes out, so a reload
+  // mid-flight still finds it, and it is released only by Core's answer: a confirmed push, a
+  // refusal, or a request that never left the browser. Anything else may have been delivered.
+  const releasePushHold = () => {
+    if (!identityKey) return
+    clearPushHold(identityKey, id)
+    setPushHoldTick((t) => t + 1)
+  }
   const handlePush = async () => {
-    if (isPushing) return
+    if (isPushing || pushHeld) return
+    setPushNotSent(null)
+    if (!scope || !identityKey || !isCurrent()) {
+      setPushNotSent(PUSH_WORKSPACE_CHANGED)
+      return
+    }
+    // No safeguard, no push: without a saved hold a reload could offer Push again on an
+    // undelivered-or-delivered push.
+    if (!writePushHold(identityKey, id, pushRecord.pushedAt)) {
+      setPushNotSent(PUSH_SAFEGUARD_NOT_SAVED)
+      return
+    }
     setIsPushing(true)
+    setPushHoldTick((t) => t + 1)
+    let result: { ok: boolean; destination?: string }
     try {
-      const result = await pushAssignmentDeliverable(id)
-      if (!result.ok) throw new Error("The destination did not confirm delivery")
-      toast.success(result.destination ? `Pushed to ${result.destination}` : "Deliverable pushed to destination")
+      result = await pushAssignmentDeliverable(id, scope)
     } catch (err) {
-      toast.error("Push failed", { description: err instanceof Error ? err.message : "Configure a destination on this assignment." })
+      const failure = classifyWriteFailure(err)
+      if (failure.kind === "not_sent") {
+        releasePushHold()
+        setPushNotSent(PUSH_WORKSPACE_CHANGED)
+        return
+      }
+      if (!isCurrent()) return
+      if (failure.kind === "uncertain") {
+        setPushJustHeld(true)
+        return
+      }
+      if (failure.kind === "existing") {
+        // Core answers 409 both when it blocks a push and when the destination's answer was lost
+        // (it then records the push as outcome_uncertain). Only its record tells them apart.
+        let fresh: AgentJob | undefined
+        try {
+          fresh = await fetchAssignmentJob(id, scope)
+        } catch {
+          setPushJustHeld(true)
+          return
+        }
+        if (!isCurrent()) return
+        await mutate(fresh, { revalidate: false })
+        if (corePushRecord(fresh).status === "outcome_uncertain") {
+          setPushJustHeld(true)
+          return
+        }
+      }
+      releasePushHold()
+      toast.error("Nothing was pushed", { description: failure.detail || "Gravitre refused this push." })
+      return
     } finally {
       setIsPushing(false)
     }
+    if (!isCurrent()) return
+    if (!result.ok) {
+      setPushJustHeld(true)
+      return
+    }
+    releasePushHold()
+    toast.success(result.destination ? `Pushed to ${result.destination}` : "Deliverable pushed to destination")
+    await mutate().catch(() => undefined)
   }
 
   const handleExport = () => {
@@ -395,7 +509,14 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
       return next
     })
 
-  if (isLoading && !job) {
+  // Core's answer to the read decides what is shown. A refusal (403) or "not found" (404) replaces
+  // the page, cached copy included, so nothing stays on screen that Core no longer shows this
+  // person here. No answer at all keeps the last retrieved copy, marked as such (below).
+  const readFailure = loadError ? classifyWriteFailure(loadError) : null
+  const readDenied = readFailure?.kind === "refused" && readFailure.status === 403
+  const readMissing = readFailure?.kind === "refused" && readFailure.status === 404
+
+  if (!job && !loadError) {
     return (
       <DetailShell>
         <Crumbs />
@@ -407,18 +528,35 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
     )
   }
 
-  if (!job) {
+  if (!job || readDenied || readMissing) {
+    const unanswered = !readDenied && !readMissing && readFailure?.kind !== "refused"
     return (
       <DetailShell>
         <Crumbs />
-        <div className="asgd-notfound">
+        <div className="asgd-notfound" role="alert">
           {/* eslint-disable-next-line @next/next/no-img-element -- static library illustration */}
           <img src="/illustrations/moment-error.svg" alt="" data-illustration="moment-error" />
-          <h1 className="gv-h2">Assignment not found</h1>
-          <p className="gv-hint">{loadError instanceof Error ? loadError.message : "This assignment could not be loaded."}</p>
-          <button type="button" className="gv-btn outline" onClick={() => void mutate()}>
-            Retry
-          </button>
+          <h1 className="gv-h2">
+            {readDenied ? "No access" : readMissing ? "Assignment not found" : "Couldn't load this assignment"}
+          </h1>
+          <p className="gv-hint">
+            {readDenied
+              ? "You don't have access to this assignment in this workspace."
+              : readMissing
+                ? "It may belong to another workspace, or it was removed."
+                : unanswered
+                  ? "Gravitre didn't answer. Check your connection, then retry."
+                  : readFailure?.detail ?? "Gravitre refused this request."}
+          </p>
+          {readDenied || readMissing ? (
+            <Link href="/assignments" className="gv-btn outline">
+              Back to assignments
+            </Link>
+          ) : (
+            <button type="button" className="gv-btn outline" onClick={() => void mutate()}>
+              Retry
+            </button>
+          )}
         </div>
       </DetailShell>
     )
@@ -473,11 +611,13 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
         illustration: "moment-request-waiting",
         eyebrow: "Waiting on you",
         title: handoff?.human_input_prompt ? formatAssignmentOutput(handoff.human_input_prompt) : "This output is waiting for your decision",
-        body: "Approving records your decision. Nothing is sent until you push the output to a destination.",
+        body: decisionUnconfirmed
+          ? UNCONFIRMED_DECISION_NOTICE
+          : "Approving records your decision. Nothing is sent until you push the output to a destination.",
         role: "status",
         actions: (
           <>
-            <button type="button" className="gv-btn primary" onClick={openReview} disabled={isDecisionPending}>
+            <button type="button" className="gv-btn primary" onClick={openReview} disabled={isDecisionPending || decisionUnconfirmed}>
               Review and decide
             </button>
             <Link href="/approvals" className="gv-btn ghost">
@@ -666,6 +806,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
         onApprove={handleAssignmentApprove}
         onReject={handleAssignmentReject}
         isSubmitting={isDecisionPending}
+        unconfirmed={decisionUnconfirmed}
       />
 
       <Crumbs current={laneCrumb} />
@@ -807,7 +948,7 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
                     type="button"
                     className="gv-btn outline sm"
                     onClick={() => void handlePush()}
-                    disabled={!canPush || isPushing}
+                    disabled={!canPush || isPushing || pushHeld}
                     title={canPush ? undefined : (pushNote ?? undefined)}
                   >
                     {isPushing ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Send size={14} aria-hidden />}
@@ -819,7 +960,31 @@ export default function AssignmentDetailPage({ params }: { params: Promise<{ id:
             {deliverable ? (
               <>
                 <div className="asgd-deliverable">{report}</div>
-                {pushNote ? <p className="asgd-note">{pushNote}</p> : null}
+                {pushHeld && !isPushing ? (
+                  <p ref={pushNoticeRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500, color: "var(--gv-amber-text)" }}>
+                    {typeof destination === "string" && destination && destination !== "export"
+                      ? `Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Check ${destination} for it. Push stays off here so it can't be sent twice.`
+                      : "Gravitre didn't get confirmation of this push, so it may or may not have been delivered. Push stays off here so it can't be sent twice."}
+                  </p>
+                ) : pushNotSent ? (
+                  <p ref={pushNotSentRef} tabIndex={-1} role="status" className="asgd-note" style={{ fontWeight: 500 }}>
+                    {pushNotSent}
+                  </p>
+                ) : pushNote ? <p className="asgd-note">{pushNote}</p> : null}
+                {pushHeld && !isPushing && laterDelivery ? (
+                  <p className="asgd-note">
+                    {pushRecord.destination
+                      ? `Gravitre recorded a delivery to ${pushRecord.destination} on ${shortDate(laterDelivery, true)}. It can't tell whether that was this push.`
+                      : `Gravitre recorded a delivery on ${shortDate(laterDelivery, true)}. It can't tell whether that was this push.`}
+                  </p>
+                ) : null}
+                {!pushHeld && pushRecord.pushedAt && (pushRecord.status === "sent" || pushRecord.status === "exported") ? (
+                  <p className="asgd-note">
+                    {pushRecord.status === "sent" && pushRecord.destination
+                      ? `Last pushed to ${pushRecord.destination} on ${shortDate(pushRecord.pushedAt, true)}.`
+                      : `Last marked delivered on ${shortDate(pushRecord.pushedAt, true)}.`}
+                  </p>
+                ) : null}
                 <div className="asgd-original">
                   <OriginalDataDisclosure parsed={deliverable} />
                 </div>

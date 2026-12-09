@@ -82,7 +82,7 @@
   cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
 }
 .ag-btn.sm { min-height: 36px; padding: 0 12px; font-size: 13.5px; }
-.ag-btn.primary { background: #0b8a5c; color: #ffffff; }
+.ag-btn.primary { background: #087a51; color: #ffffff; }
 .ag-btn.primary:hover { background: #0a6b47; }
 .ag-btn.dark { background: #141513; color: #ffffff; }
 .ag-btn.dark:hover { background: #33342f; }

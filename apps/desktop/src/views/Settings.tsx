@@ -3,6 +3,7 @@ import { useStore } from "../store"
 import { ALT, Icon, MOD, SHIFT, Toggle } from "../ui"
 import { desktopRelease, isNewer, type DesktopRelease } from "../lib/api"
 import { hourLabel, type Prefs, type ThemePick } from "../lib/prefs"
+import { sessionPersistence } from "../lib/session"
 
 const WEB_LINKS: { label: string; path: string }[] = [
   { label: "Account and sign-in", path: "/settings/profile" },
@@ -42,6 +43,12 @@ function Row({ title, sub, children }: { title: string; sub?: string; children: 
     </div>
   )
 }
+
+const PERSISTENCE_COPY = {
+  keychain: "Kept in this computer's secure credential store.",
+  memory: "This computer has no secure credential store, so you'll sign in again each time Gravitre opens.",
+  browser: "Browser preview: kept in this browser only.",
+} as const
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -291,6 +298,11 @@ export function Settings({ release }: { release: DesktopRelease | null }) {
                 </button>
               ) : null}
             </div>
+          </Group>
+          <Group title="This computer">
+            <Row title="Sign-in" sub={PERSISTENCE_COPY[sessionPersistence()]}>
+              {null}
+            </Row>
           </Group>
           <Group title="Manage on web">
             {WEB_LINKS.map((w) => (

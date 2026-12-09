@@ -1,10 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { openWeb, type DesktopRelease } from "../lib/api"
 import { clearPendingSignIn, formatCode, loadPendingSignIn, newSignInCode, PENDING_TTL_MS, savePendingSignIn, type PendingSignIn } from "../lib/session"
+import { BUILD_PROFILE } from "../lib/profile"
 import { useStore } from "../store"
 import { Icon, MarkTile, WorkspaceTile, type IconName } from "../ui"
 
-const APP_BASE = "https://gravitre.app"
+// This build's own web origin: a QA build signs in on its QA origin, never on gravitre.app.
+const APP_BASE = "error" in BUILD_PROFILE ? null : BUILD_PROFILE.appBase
+const APP_HOST = APP_BASE ? new URL(APP_BASE).host : "gravitre.app"
 const linkFor = (code: string) => `${APP_BASE}/desktop/connect?code=${code}`
 
 function Frame({ children }: { children: ReactNode }) {
@@ -34,6 +37,19 @@ function Actions({ children }: { children: ReactNode }) {
 }
 
 export function SignIn({ notice }: { notice: string | null }) {
+  if ("error" in BUILD_PROFILE) {
+    return (
+      <Frame>
+        <Badge icon="alert" tone="fail" />
+        <H>This build can't sign in</H>
+        <P>{BUILD_PROFILE.error}</P>
+      </Frame>
+    )
+  }
+  return <SignInFlow notice={notice} />
+}
+
+function SignInFlow({ notice }: { notice: string | null }) {
   const [pending, setPending] = useState<PendingSignIn | null>(() => loadPendingSignIn())
   const [copied, setCopied] = useState(false)
 
@@ -50,7 +66,7 @@ export function SignIn({ notice }: { notice: string | null }) {
     savePendingSignIn(code)
     setPending(loadPendingSignIn())
     setCopied(false)
-    void openWeb(APP_BASE, linkFor(code))
+    if (APP_BASE) void openWeb(APP_BASE, linkFor(code))
   }
 
   const cancel = () => {
@@ -92,7 +108,7 @@ export function SignIn({ notice }: { notice: string | null }) {
       <Frame>
         <MarkTile size={40} />
         <H>Finish signing in in your browser</H>
-        <P>We opened gravitre.app. Check that it shows this code, then confirm there.</P>
+        <P>We opened {APP_HOST}. Check that it shows this code, then confirm there.</P>
         <span className="mono" style={{ fontSize: 26, fontWeight: 600, letterSpacing: ".12em", padding: "8px 14px", borderRadius: 10, border: "1px solid var(--bd)", background: "var(--s1)" }}>
           {formatCode(pending.code)}
         </span>
@@ -103,7 +119,7 @@ export function SignIn({ notice }: { notice: string | null }) {
           </p>
         ) : null}
         <Actions>
-          <button className="btn btn-p btn-lg" onClick={() => void openWeb(APP_BASE, linkFor(pending.code))}>
+          <button className="btn btn-p btn-lg" onClick={() => APP_BASE && void openWeb(APP_BASE, linkFor(pending.code))}>
             Open browser again
           </button>
           <button className="btn btn-q" onClick={cancel}>
@@ -118,7 +134,7 @@ export function SignIn({ notice }: { notice: string | null }) {
     <Frame>
       <MarkTile size={40} />
       <H>Sign in to Gravitre</H>
-      <P>Sign-in happens on gravitre.app, so your company's single sign-on works as usual.</P>
+      <P>Sign-in happens on {APP_HOST}, so your company's single sign-on works as usual.</P>
       {notice ? (
         <p role="status" style={{ margin: 0, fontSize: 13, color: "var(--t2)" }}>
           {notice}

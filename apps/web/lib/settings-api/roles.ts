@@ -8,7 +8,7 @@
  * and billing actions.
  */
 
-import { apiFetch } from "@/lib/fetcher"
+import { ApiError, apiFetch } from "@/lib/fetcher"
 import { extractApiErrorMessage } from "@/lib/api-error-message"
 
 export interface RoleCapability {
@@ -159,6 +159,6 @@ export async function saveRolePermissions(drafts: RoleDraft[]): Promise<RolePerm
     body: JSON.stringify({ roles }),
   })
   const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(extractApiErrorMessage(payload) || `Could not save roles (${response.status})`)
+  if (!response.ok) throw new ApiError(extractApiErrorMessage(payload) || `Could not save roles (${response.status})`, response.status)
   return payload as RolePermissionsResponse
 }

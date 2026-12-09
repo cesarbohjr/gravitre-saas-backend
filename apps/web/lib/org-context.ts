@@ -1,3 +1,5 @@
+import { WORKSPACE_SCOPE_CHANGED } from "@/lib/request-workspace-scope"
+
 export const DEFAULT_DEMO_ORG_ID = "00000000-0000-0000-0000-000000000001"
 export const SECONDARY_DEMO_ORG_ID = "11111111-1111-4111-8111-111111111111"
 
@@ -43,8 +45,10 @@ export function invalidateOrgCache() {
 /** Drop local org selection — used when the API rejects x-org-id as non-member. */
 export function clearSelectedOrgFromStorage(): void {
   if (typeof window === "undefined") return
+  const hadSelection = window.localStorage.getItem(ORG_STORAGE_KEY) !== null
   window.localStorage.removeItem(ORG_STORAGE_KEY)
   cachedOrgId = undefined
+  if (hadSelection) window.dispatchEvent(new Event(WORKSPACE_SCOPE_CHANGED))
 }
 
 /**
@@ -84,6 +88,7 @@ export function setSelectedOrgInStorage(org: SelectedOrg) {
   if (typeof window === "undefined") return
   window.localStorage.setItem(ORG_STORAGE_KEY, JSON.stringify(org))
   cachedOrgId = org.id
+  window.dispatchEvent(new Event(WORKSPACE_SCOPE_CHANGED))
 }
 
 export function getPlatformOrgViewState(): PlatformOrgViewState | null {

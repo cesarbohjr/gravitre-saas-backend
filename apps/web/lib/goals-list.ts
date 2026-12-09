@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/fetcher"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 
 export const GOALS_REFRESH_KEY = "goals-list"
 
@@ -23,8 +24,9 @@ export interface GoalRecord {
   updatedAt?: string
 }
 
-export async function fetchGoalList(): Promise<GoalRecord[]> {
-  const response = await apiFetch("/api/goals")
+/** `workspaceScope` pins the read to the workspace the caller keyed it by. */
+export async function fetchGoalList(workspaceScope?: RequestWorkspaceScope): Promise<GoalRecord[]> {
+  const response = await apiFetch("/api/goals", { workspaceScope })
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: string }
     throw new Error(body.error ?? `Failed to load goals (${response.status})`)

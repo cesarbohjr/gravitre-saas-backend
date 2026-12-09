@@ -72,7 +72,7 @@
 .gv-ws.dq .dq-raw pre { margin: 0; padding: 14px; background: #0b0c0c; color: #cbcbc3; font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 12px; line-height: 1.6; border-radius: 0 0 10px 10px; overflow-x: auto; max-height: 320px; }
 
 .gv-ws.dq .dq-policy { display: flex; gap: 12px; align-items: flex-start; background: var(--gv-paper-soft); border-radius: 12px; padding: 14px 16px; font-size: 14px; line-height: 1.5; }
-.gv-ws.dq .dq-policy > svg { color: var(--gv-brand); flex: 0 0 auto; margin-top: 1px; }
+.gv-ws.dq .dq-policy > svg { color: var(--gv-brand-text, var(--gv-brand)); flex: 0 0 auto; margin-top: 1px; }
 .gv-ws.dq .dq-policy strong { font-weight: 600; }
 .gv-ws.dq .dq-policy div div { color: var(--gv-muted); margin-top: 2px; }
 .gv-ws.dq .dq-policy a { font-weight: 500; text-decoration: none; display: inline-block; margin-top: 6px; color: var(--gv-brand-strong); }

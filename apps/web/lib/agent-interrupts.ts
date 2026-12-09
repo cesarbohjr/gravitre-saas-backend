@@ -2,6 +2,7 @@
  * STA-108 / STA-170: unified human-in-the-loop interrupt channel.
  * All UI pause/cancel actions should route through POST /api/agent-interrupts.
  */
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { apiFetch } from "@/lib/fetcher"
 import type { AgentInterrupt, AgentInterruptSignal, AgentInterruptTargetType } from "@/types/api"
 
@@ -18,11 +19,13 @@ export async function requestAgentInterrupt(
   targetType: AgentInterruptTargetType,
   targetId: string,
   signal: AgentInterruptSignal,
+  scope?: RequestWorkspaceScope,
 ): Promise<AgentInterrupt> {
   const response = await apiFetch("/api/agent-interrupts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ targetType, targetId, signal }),
+    ...(scope ? { workspaceScope: scope } : {}),
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))

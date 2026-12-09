@@ -16,7 +16,11 @@ vi.mock("swr", () => ({
   default: (key: string | null) => ({ ...(typeof key === "string" ? mocks.swr[key] ?? {} : {}), mutate: mocks.mutate }),
 }))
 vi.mock("sonner", () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }))
-vi.mock("@/lib/fetcher", () => ({ apiFetch: mocks.apiFetch, fetcher: vi.fn() }))
+vi.mock("@/lib/fetcher", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/fetcher")>()),
+  apiFetch: mocks.apiFetch,
+  fetcher: vi.fn(),
+}))
 vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => mocks.admin }))
 vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a> }))
 

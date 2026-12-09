@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react"
+import { safeLink } from "../lib/links"
 
 /** Bold, inline code and links inside one line. Built as elements, never as HTML. */
 function inline(text: string, key: string): ReactNode[] {
@@ -14,11 +15,14 @@ function inline(text: string, key: string): ReactNode[] {
     else if (tok.startsWith("`")) out.push(<code key={`${key}-${i++}`} className="mono" style={{ fontSize: "0.92em", background: "var(--s2)", padding: "1px 4px", borderRadius: 4 }}>{tok.slice(1, -1)}</code>)
     else {
       const label = tok.slice(1, tok.indexOf("]"))
-      out.push(
-        <a key={`${key}-${i++}`} href={m[2]} target="_blank" rel="noreferrer">
-          {label}
-        </a>,
-      )
+      // Answers are model text: a link that couldn't be opened safely is shown as its label only.
+      if (safeLink("", m[2]))
+        out.push(
+          <a key={`${key}-${i++}`} href={m[2]} target="_blank" rel="noreferrer">
+            {label}
+          </a>,
+        )
+      else out.push(label)
     }
     last = m.index + tok.length
   }

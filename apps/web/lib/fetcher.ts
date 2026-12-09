@@ -1,10 +1,15 @@
+import { mayRecoverWorkspaceRequest, sameRequestWorkspace, type RequestWorkspaceScope } from "@/lib/request-workspace-scope"
+import { getSelectedEnvironmentFromStorage } from "@/lib/environment-context"
 import { extractApiErrorMessage } from "@/lib/api-error-message"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { getEnvironmentHeader } from "@/lib/environment-context"
 import { getDepartmentHeader } from "@/lib/department-context"
 import { getAccessToken } from "@/lib/auth-context"
 import { clearAuthTransition } from "@/lib/auth-transition"
-import { emitPlanRequired, type PlanRequiredDetail } from "@/lib/billing-plan-required"
+import { emitPlanRequired, type PlanRequiredDetail, type PlanRequiredOrigin } from "@/lib/billing-plan-required"
+
+/** The workspace each response's request was sent for, so a late answer is never applied to another. */
+const responseOrigins = new WeakMap<Response, PlanRequiredOrigin>()
 import { supabaseClient } from "@/lib/supabaseClient"
 
 /** Default ceiling for browser API calls — prevents infinite spinners on hung backends. */
@@ -14,19 +19,17 @@ const ORG_MEMBERSHIP_DENIED_RE = /not a member of the requested organization/i
 
 type ApiFetchInit = RequestInit & {
   timeoutMs?: number
+  workspaceScope?: RequestWorkspaceScope
   /** Internal: already attempted stale-org recovery for this call. */
   __orgMembershipRecovered?: boolean
 }
 
-function withSelectedOrg(url: string): string {
+function withSelectedOrg(url: string, orgId: string | null, pinned = false): string {
   if (typeof window === "undefined" || !url.startsWith("/api/")) return url
-  const selected = getSelectedOrgFromStorage()
-  if (!selected?.id) {
-    return url
-  }
+  if (!orgId) return url
   const requestUrl = new URL(url, window.location.origin)
-  if (!requestUrl.searchParams.get("org_id")) {
-    requestUrl.searchParams.set("org_id", selected.id)
+  if (pinned || !requestUrl.searchParams.get("org_id")) {
+    requestUrl.searchParams.set("org_id", orgId)
   }
   return `${requestUrl.pathname}${requestUrl.search}`
 }
@@ -52,7 +55,7 @@ async function maybeRecoverStaleOrgAndRetry(
 ): Promise<Response | null> {
   if (typeof window === "undefined") return null
   if (response.status !== 403) return null
-  if (init?.__orgMembershipRecovered) return null
+  if (init?.__orgMembershipRecovered || !mayRecoverWorkspaceRequest(init?.method, Boolean(init?.workspaceScope))) return null
 
   let detail = ""
   try {
@@ -97,13 +100,25 @@ export async function apiFetch(
     headers.set("accept", "application/json")
   }
 
+  const scope = init?.workspaceScope
+  const requireCurrentScope = (sent: boolean) => {
+    if (scope && (scope.isCurrent?.() === false || !sameRequestWorkspace(
+      scope, getSelectedOrgFromStorage()?.id ?? null, getSelectedEnvironmentFromStorage(),
+    ))) throw new WorkspaceChangedError(sent)
+  }
   let token: string | null = null
   if (typeof window !== "undefined") {
+    requireCurrentScope(false)
     token = await getAccessToken()
+    requireCurrentScope(false)
     if (token && !headers.has("Authorization")) {
       headers.set("Authorization", `Bearer ${token}`)
     }
     const selectedOrg = getSelectedOrgFromStorage()
+    if (scope) {
+      headers.set("x-org-id", scope.orgId)
+      headers.set("x-environment", scope.environment)
+    }
     if (selectedOrg?.id && !headers.has("x-org-id")) {
       headers.set("x-org-id", selectedOrg.id)
     }
@@ -117,7 +132,7 @@ export async function apiFetch(
   }
 
   const timeoutMs = init?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS
-  const { timeoutMs: _timeoutMs, __orgMembershipRecovered: _recovered, ...fetchInit } = init ?? {}
+  const { timeoutMs: _timeoutMs, __orgMembershipRecovered: _recovered, workspaceScope: _scope, ...fetchInit } = init ?? {}
   const timeoutController = new AbortController()
   const timeoutId = setTimeout(() => {
     timeoutController.abort(new DOMException("Request timed out", "TimeoutError"))
@@ -125,7 +140,7 @@ export async function apiFetch(
 
   let response: Response
   try {
-    response = await fetch(withSelectedOrg(url), {
+    response = await fetch(withSelectedOrg(url, headers.get("x-org-id"), Boolean(scope)), {
       ...fetchInit,
       headers,
       cache: fetchInit.cache ?? "no-store",
@@ -143,6 +158,12 @@ export async function apiFetch(
     clearTimeout(timeoutId)
   }
 
+  // The request reached the server, so its effect is unknown here: never report it as not sent.
+  if (typeof window !== "undefined") requireCurrentScope(true)
+
+  const origin: PlanRequiredOrigin = { orgId: headers.get("x-org-id"), environment: headers.get("x-environment") }
+  responseOrigins.set(response, origin)
+
   if (response.ok && typeof window !== "undefined") {
     window.sessionStorage.removeItem("gravitre_auth_login_redirect")
   }
@@ -154,7 +175,7 @@ export async function apiFetch(
     try {
       const payload = (await response.clone().json()) as PlanRequiredDetail
       if (payload?.error === "plan_required") {
-        emitPlanRequired(payload)
+        emitPlanRequired(payload, { origin })
       }
     } catch {
       // ignore parse errors
@@ -195,7 +216,7 @@ export async function apiFetch(
         console.warn(
           "[apiFetch] Backend returned 401 but Supabase session is valid — not signing out.",
         )
-        throw new Error("API authentication failed")
+        throw new ApiError("API authentication failed", 401)
       }
 
       if (!alreadyRedirecting) {
@@ -207,10 +228,27 @@ export async function apiFetch(
         window.location.assign(loginUrl.toString())
       }
     }
-    throw new Error("Session expired")
+    throw new ApiError("Session expired", 401)
   }
 
   return response
+}
+
+/**
+ * The active workspace or environment no longer matches the one a scoped request was made for.
+ * `sent: false` means it was stopped before leaving the browser; `sent: true` means the server
+ * received it and its answer was withheld, so what it did is unknown here.
+ */
+export class WorkspaceChangedError extends Error {
+  readonly sent: boolean
+
+  constructor(sent: boolean) {
+    super(sent
+      ? "Your workspace or environment changed after this request was sent, so its result isn't shown here. Check it in the workspace it was sent to."
+      : "Your workspace or environment changed. Review the request again.")
+    this.name = "WorkspaceChangedError"
+    this.sent = sent
+  }
 }
 
 export class ApiError extends Error {
@@ -279,8 +317,8 @@ function formatErrorPayload(payload: unknown): string | null {
   return extractApiErrorMessage(payload)
 }
 
-export async function fetcher<T>(url: string): Promise<T> {
-  const response = await apiFetch(url)
+export async function fetcher<T>(url: string, init?: ApiFetchInit): Promise<T> {
+  const response = await apiFetch(url, init)
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`
@@ -294,7 +332,7 @@ export async function fetcher<T>(url: string): Promise<T> {
         (payload as PlanRequiredDetail).error === "plan_required"
       ) {
         const planDetail = payload as PlanRequiredDetail
-        emitPlanRequired(planDetail)
+        emitPlanRequired(planDetail, { origin: responseOrigins.get(response) })
         throw new PlanRequiredApiError(planDetail)
       }
     } catch (parseError) {

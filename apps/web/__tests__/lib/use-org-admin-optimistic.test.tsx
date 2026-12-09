@@ -12,7 +12,12 @@ vi.mock("swr", () => ({
 }))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "user-1" }, loading: false }) }))
 vi.mock("@/lib/fetcher", () => ({ fetcher: vi.fn() }))
-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => "org-1" }))
+vi.mock("@/lib/org-context", () => ({
+  getQuickOrgId: () => "org-1",
+  getSelectedOrgFromStorage: () => ({ id: "org-1", name: "Org 1" }),
+  invalidateOrgCache: () => {},
+  ORG_STORAGE_KEY: "gravitre:selectedOrg",
+}))
 
 import { useOrgAdmin, type OrgAdminState } from "@/lib/use-org-admin"
 import { readCachedOrgAdmin, writeCachedOrgAdmin } from "@/lib/org-gate-cache"

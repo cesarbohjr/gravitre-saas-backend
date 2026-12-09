@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const state = vi.hoisted(() => ({ isAdmin: true, models: [] as Array<Record<string, unknown>>, update: vi.fn(), mutate: vi.fn() }))
 vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: state.isAdmin }) }))
-vi.mock("@/lib/org-context", () => ({ getQuickOrgId: () => "org-a" }))
+vi.mock("@/lib/org-context", () => ({
+  getQuickOrgId: () => "org-a",
+  getSelectedOrgFromStorage: () => ({ id: "org-a", name: "Org A" }),
+  invalidateOrgCache: () => {},
+  ORG_STORAGE_KEY: "gravitre:selectedOrg",
+}))
 vi.mock("@/lib/api", () => ({ mlAdminApi: { trainingPermissions: vi.fn(), updateTrainingPermission: state.update } }))
 vi.mock("swr", () => ({ default: () => ({ data: { models: state.models }, mutate: state.mutate }) }))
 import { TrainingPermissionDialog } from "@/components/intelligence/training-permission-dialog"

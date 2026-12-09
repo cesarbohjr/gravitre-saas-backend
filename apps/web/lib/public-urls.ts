@@ -39,6 +39,20 @@ export function backendBaseUrl(): string {
   return raw
 }
 
+/** Local FastAPI for `next dev` only. */
+export const LOCAL_DEVELOPMENT_BACKEND_URL = "http://localhost:8000"
+
+/**
+ * The backend origin for every server-side caller (DEC-017). A configured origin, or any production
+ * build, goes through `backendBaseUrl()`, so a deployed function never reaches its own localhost
+ * because FASTAPI_BASE_URL is absent. Only local development without an origin keeps localhost.
+ */
+export function serverBackendOrigin(): string {
+  const configured = process.env.FASTAPI_BASE_URL?.trim()
+  if (configured || process.env.NODE_ENV === "production") return backendBaseUrl().replace(/\/+$/, "")
+  return LOCAL_DEVELOPMENT_BACKEND_URL
+}
+
 /** User-visible API base (webhooks, docs) — routed through the app domain until api.gravitre.app is live. */
 export function publicApiUrl(): string {
   const explicit = trimUrl(process.env.NEXT_PUBLIC_API_URL)

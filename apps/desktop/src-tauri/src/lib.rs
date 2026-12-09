@@ -1,3 +1,6 @@
+mod links;
+mod secrets;
+
 use std::sync::Mutex;
 
 use tauri::{
@@ -42,19 +45,46 @@ fn log(line: &str) {
 
 #[tauri::command]
 fn open_web_deep_link(app: AppHandle, path: String) -> Result<(), String> {
-    let base = std::env::var("GRAVITRE_APP_BASE").unwrap_or_else(|_| "https://gravitre.app".into());
-    let url = if path.starts_with("http://") || path.starts_with("https://") {
-        path
-    } else {
-        format!(
-            "{}/{}",
-            base.trim_end_matches('/'),
-            path.trim_start_matches('/')
-        )
+    let base = links::app_base(std::env::var("GRAVITRE_APP_BASE").ok().as_deref());
+    let Some(url) = links::resolve(&base, &path) else {
+        log("refused to open a link that isn't a Gravitre path or a plain https URL");
+        return Err("link refused".into());
     };
     tauri_plugin_shell::ShellExt::shell(&app)
         .open(url, None)
         .map_err(|e| e.to_string())
+}
+
+/// The OS credential store holds the session tokens (macOS Keychain, Windows Credential
+/// Manager, Secret Service on Linux), under this app's own identity (see secrets.rs). Only known
+/// names can be read or written from the page.
+fn secret_entry(app: &AppHandle, name: &str) -> Result<keyring::Entry, String> {
+    let identifier = app.config().identifier.clone();
+    let (service, account) = secrets::secret_key(&identifier, name)?;
+    keyring::Entry::new(service, account).map_err(|e| e.to_string())
+}
+
+/// `None` when nothing is stored. An error means the credential store itself is unavailable.
+#[tauri::command]
+fn secret_get(app: AppHandle, name: String) -> Result<Option<String>, String> {
+    match secret_entry(&app, &name)?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn secret_set(app: AppHandle, name: String, value: String) -> Result<(), String> {
+    secret_entry(&app, &name)?.set_password(&value).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn secret_delete(app: AppHandle, name: String) -> Result<(), String> {
+    match secret_entry(&app, &name)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -133,7 +163,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_web_deep_link,
             show_companion_window,
-            set_tray_status
+            set_tray_status,
+            secret_get,
+            secret_set,
+            secret_delete
         ])
         .manage(TrayState(Mutex::new(None)))
         .on_window_event(|window, event| {

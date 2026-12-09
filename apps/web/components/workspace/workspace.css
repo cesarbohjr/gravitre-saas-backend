@@ -19,7 +19,9 @@
   --gv-soft: #f7f7f4;
   --gv-head: #fbfbf9;
   --gv-ghost-hover: #e2e2dc;
-  --gv-brand: #0b8a5c;
+  --gv-brand: #087a51;
+  /* Green used as text. Light: the brand itself. Dark: the kit's brighter green (WCAG 1.4.3). */
+  --gv-brand-text: var(--gv-brand);
   --gv-brand-strong: #0a6b47;
   --gv-accent: #19c37d;
   --gv-ring: rgba(25, 195, 125, 0.14);
@@ -53,6 +55,9 @@
   min-height: 100%;
 }
 .dark .gv-ws {
+  /* Fills carry white text: #087a51 is 5.37:1 under white; #0b8a5c was 4.37:1. */
+  --gv-brand: #087a51;
+  --gv-brand-text: var(--gv-brand-strong);
   --gv-canvas: #0f100f;
   --gv-card: #171917;
   --gv-border: #2a2c29;
@@ -89,7 +94,7 @@
   --gv-paper-soft: #1b1a17;
 }
 .gv-ws *, .gv-ws *::before, .gv-ws *::after { box-sizing: border-box; }
-.gv-ws a { color: var(--gv-brand); }
+.gv-ws a { color: var(--gv-brand-text, var(--gv-brand)); }
 .gv-ws a:hover { color: var(--gv-brand-strong); }
 
 /* Page frame */

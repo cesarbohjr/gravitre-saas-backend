@@ -30,14 +30,14 @@ function orbClass(state: VoiceState, muted: boolean): string {
 }
 
 export function useAgentName(): string {
-  const { agents, prefs } = useStore()
-  return agents.find((a) => a.id === prefs.agentId)?.name || "Gravitre"
+  const { agents, agentId } = useStore()
+  return agents.find((a) => a.id === agentId)?.name || "Gravitre"
 }
 
 function AgentPill() {
-  const { agents, prefs } = useStore()
+  const { agents, agentId } = useStore()
   const name = useAgentName()
-  const id = identityOf(agents, name, prefs.agentId || null)
+  const id = identityOf(agents, name, agentId || null)
   return (
     <span className="chip" style={{ height: 30, padding: "0 10px 0 6px" }}>
       <AgentAvatar id={id} size={18} />
@@ -85,9 +85,9 @@ export function VoiceStage({
   onClose: () => void
   lastLine: string
 }) {
-  const { prefs } = useStore()
+  const { agentId } = useStore()
   const agent = useAgentName()
-  const v = useVoice({ conversationId, agentId: prefs.agentId || null, onConversation, onTurn })
+  const v = useVoice({ conversationId, agentId: agentId || null, onConversation, onTurn })
   const last = v.turns.length ? v.turns[v.turns.length - 1].text : lastLine
   const close = () => {
     v.end()
@@ -126,11 +126,11 @@ export function VoiceStage({
 }
 
 export function Voice() {
-  const { nav, prefs, go } = useStore()
+  const { nav, agentId, go } = useStore()
   const agent = useAgentName()
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [transcript, setTranscript] = useState(true)
-  const v = useVoice({ conversationId, agentId: prefs.agentId || null, onConversation: setConversationId })
+  const v = useVoice({ conversationId, agentId: agentId || null, onConversation: setConversationId })
 
   // Opened by the push-to-talk shortcut: start listening straight away.
   useEffect(() => {

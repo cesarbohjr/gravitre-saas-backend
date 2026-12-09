@@ -280,7 +280,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
                 variant="ghost"
                 size="sm"
                 className="h-11 gap-1.5 rounded-[4px] px-2.5 text-sm font-medium hover:bg-accent sm:h-8 sm:px-2 sm:text-[13px]"
-                aria-label={`Organization: ${org}. Switch organization`}
+                aria-label={`${org}, switch organization`}
                 data-testid="workspace-identity"
               >
                 <Icon name="company" size="md" className="text-muted-foreground sm:hidden" />
@@ -468,12 +468,16 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
           {/* User Avatar */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="group relative h-11 w-11 rounded-full p-0 hover:bg-accent sm:h-8 sm:w-8" aria-label="Account menu" data-testid="account-identity">
-                <UserAccountAvatar
-                  useCurrentUser
-                  size="md"
-                  className="relative ring-1 ring-[color:var(--g-frame-rule)] transition-colors group-hover:ring-foreground/40 sm:h-7 sm:w-7"
-                />
+              <Button variant="ghost" size="icon" className="group relative h-11 w-11 rounded-full p-0 hover:bg-accent sm:h-8 sm:w-8" data-testid="account-identity">
+                {/* Named by text, not aria-label: the initials are decorative (WCAG 2.5.3, 4.1.2). */}
+                <span className="sr-only">Account menu</span>
+                <span aria-hidden className="contents">
+                  <UserAccountAvatar
+                    useCurrentUser
+                    size="md"
+                    className="relative ring-1 ring-[color:var(--g-frame-rule)] transition-colors group-hover:ring-foreground/40 sm:h-7 sm:w-7"
+                  />
+                </span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[calc(100vw-2rem)] sm:w-72 max-w-72 overflow-hidden border-divide p-0 shadow-aceternity">
