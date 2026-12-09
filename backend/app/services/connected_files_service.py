@@ -1,12 +1,10 @@
 """Read-only connected vendor file search/content (no Gravitre-side storage).
 
-Fetched content is held in-memory only for the duration of a query/response cycle,
-with an optional short-lived process-local cache for repeated reads within one turn.
-Permission checks always hit the vendor API — never a cached permission snapshot.
+Fetched content is held in memory only for the current response. Every read uses
+the current provider response under the current connector authorization.
 """
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -20,8 +18,6 @@ logger = get_logger(__name__)
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_CONTENT_CHARS = 500_000
-_TRANSIENT_TTL_SECONDS = 60
-_TRANSIENT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 _GOOGLE_NATIVE_EXPORT = {
     "application/vnd.google-apps.document": "text/plain",
@@ -60,6 +56,7 @@ def is_permission_sensitive_file_action(invoke_action: str) -> bool:
     markers = (
         "search_files",
         "get_file_content",
+        "get_file_metadata",
         "files.content",
         "files.search",
     )
@@ -108,36 +105,6 @@ def normalize_search_hit(row: dict[str, Any], *, vendor: str) -> dict[str, Any]:
         size=int(row["size"]) if row.get("size") is not None else None,
         extra={k: v for k, v in row.items() if k.startswith("drive_") or k in {"page_id", "space_id"}},
     )
-
-
-def _cache_key(org_id: str, vendor: str, file_id: str) -> str:
-    return f"{org_id}:{vendor}:{file_id}"
-
-
-def get_transient_file_content(org_id: str, vendor: str, file_id: str) -> dict[str, Any] | None:
-    key = _cache_key(org_id, vendor, file_id)
-    row = _TRANSIENT_CACHE.get(key)
-    if not row:
-        return None
-    expires_at, payload = row
-    if time.time() > expires_at:
-        _TRANSIENT_CACHE.pop(key, None)
-        return None
-    return dict(payload)
-
-
-def set_transient_file_content(
-    org_id: str,
-    vendor: str,
-    file_id: str,
-    payload: dict[str, Any],
-) -> None:
-    key = _cache_key(org_id, vendor, file_id)
-    _TRANSIENT_CACHE[key] = (time.time() + _TRANSIENT_TTL_SECONDS, dict(payload))
-
-
-def clear_transient_file_content_cache() -> None:
-    _TRANSIENT_CACHE.clear()
 
 
 def extract_connected_file_text(

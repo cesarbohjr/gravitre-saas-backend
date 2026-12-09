@@ -87,8 +87,22 @@ def test_planner_composes_real_resources():
 
 
 def test_execution_requests_follow_play_runtime_modes():
-    steps = [{"playKey": "a", "name": "A", "capabilityVendors": {}}, {"playKey": "b", "name": "B", "capabilityVendors": {}},
-             {"playKey": "c", "name": "C", "capabilityVendors": {"x": "y"}}]
+    steps = [{"playKey": "a", "name": "A", "status": "ready", "capabilityVendors": {}}, {"playKey": "b", "name": "B", "status": "ready", "capabilityVendors": {}},
+             {"playKey": "c", "name": "C", "status": "ready", "capabilityVendors": {"x": "y"}}]
     installs = {"b": {"id": "i-b", "operating_mode": "OBSERVE"}, "c": {"id": "i-c", "operating_mode": "ACT WITH APPROVAL"}}
     states = {r["playKey"]: r["state"] for r in oc.execution_requests(steps, installs, "obj")}
     assert states == {"a": "needs_setup", "b": "needs_action_mode", "c": "runnable"}
+
+
+@pytest.mark.parametrize("text,vendors,metric,target,period", CASES)
+def test_recommendations_in_any_domain_do_not_become_runnable_with_installation(text, vendors, metric, target, period):
+    steps = _plan(text, vendors)["plan"]["steps"]
+    installs = {step["playKey"]: {"id": step["playKey"], "operating_mode": "ACT WITH APPROVAL"} for step in steps}
+    assert steps
+    # Even a complete installation cannot promote research fallback, missing
+    # legacy readiness, or a blocked step into a dispatched workflow.
+    for step in steps:
+        for status in ("degraded", "blocked", None):
+            request, = oc.execution_requests([{**step, "status": status}], installs, "objective")
+            assert request["state"] == "not_started"
+            assert "recommendation-only" in request["reason"]

@@ -1350,7 +1350,11 @@ def execution_requests(goal_plan_steps: list[dict[str, Any]], installations: dic
     for step in goal_plan_steps:
         install = installations.get(step["playKey"]) or {}
         mode = str(install.get("operating_mode") or "")
-        if not install:
+        reason = None
+        if step.get("status") != "ready":
+            state = "not_started"
+            reason = "This step is recommendation-only until its required capabilities are ready. Replan before executing."
+        elif not install or not install.get("id"):
             state = "needs_setup"
         elif mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
             state = "needs_action_mode"
@@ -1364,6 +1368,7 @@ def execution_requests(goal_plan_steps: list[dict[str, Any]], installations: dic
                 "installationId": install.get("id"),
                 "objectiveId": objective_id,
                 "capabilityVendors": step.get("capabilityVendors") or {},
+                **({"reason": reason} if reason else {}),
             }
         )
     return out
