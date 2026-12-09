@@ -5,7 +5,11 @@ import { fileURLToPath } from "node:url"
 
 const host = process.env.TAURI_DEV_HOST
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  // `vite build --mode qa` (pnpm build:qa, run by tauri.qa.conf.json) always builds the QA profile.
+  // Vite reads VITE_* from process.env after this config runs.
+  if (mode === "qa") process.env.VITE_GRAVITRE_PROFILE = "qa"
+  return {
   plugins: [react()],
   // Pure view-model modules shared with the web app (no web-only imports).
   resolve: {
@@ -36,4 +40,5 @@ export default defineConfig({
     minify: !process.env.TAURI_DEBUG ? "esbuild" : false,
     sourcemap: !!process.env.TAURI_DEBUG,
   },
+}
 })

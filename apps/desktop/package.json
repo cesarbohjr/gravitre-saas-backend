@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:qa": "tsc -b && vite build --mode qa",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",

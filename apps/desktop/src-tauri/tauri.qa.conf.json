@@ -3,6 +3,9 @@
   "productName": "Gravitre QA",
   "mainBinaryName": "gravitre-desktop-qa",
   "identifier": "app.gravitre.desktop.qa",
+  "build": {
+    "beforeBuildCommand": "pnpm build:qa"
+  },
   "app": {
     "windows": [
       {

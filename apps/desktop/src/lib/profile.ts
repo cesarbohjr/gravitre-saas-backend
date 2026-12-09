@@ -5,8 +5,10 @@
  * to production: without safe, non-production QA origins it refuses to start, and each build
  * refuses the other's sign-in links.
  *
- * Build a QA app with VITE_GRAVITRE_PROFILE=qa, VITE_GRAVITRE_QA_APP_BASE and
- * VITE_GRAVITRE_QA_API_BASE, and `tauri build --config src-tauri/tauri.qa.conf.json`.
+ * Build a QA app with VITE_GRAVITRE_QA_APP_BASE and VITE_GRAVITRE_QA_API_BASE set and
+ * `tauri build --config src-tauri/tauri.qa.conf.json`, which runs `pnpm build:qa` (vite's qa mode sets
+ * VITE_GRAVITRE_PROFILE=qa). At startup the app also checks that its profile matches the identifier it
+ * was packaged as, and refuses to start otherwise (StartupGate).
  */
 export type DesktopProfile = {
   name: "production" | "qa"
@@ -51,3 +53,21 @@ export function desktopProfile(env: Record<string, string | boolean | undefined>
 /** This build's profile, read once from the build's environment. */
 // `import.meta.env` exists only under Vite; plain Node (tests/*.test.mjs) reads it as production.
 export const BUILD_PROFILE = desktopProfile(((import.meta as { env?: Record<string, string | undefined> }).env) ?? {})
+
+/** The app identifier each profile is packaged as (tauri.conf.json and tauri.qa.conf.json). */
+export const APP_IDENTIFIERS = Object.freeze({ production: "app.gravitre.desktop", qa: "app.gravitre.desktop.qa" })
+
+/**
+ * Why this app must not start, or null when it may. The build profile has to match the app it was
+ * packaged as: a QA package built without the QA profile would otherwise run as production.
+ */
+export function startupBlock(profile: DesktopProfile | { error: string }, identifier: string | null): string | null {
+  if ("error" in profile) return profile.error
+  if (!identifier) return "Gravitre couldn't confirm which app this is, so it won't start."
+  const packagedAs = identifier === APP_IDENTIFIERS.qa ? "qa" : identifier === APP_IDENTIFIERS.production ? "production" : null
+  if (!packagedAs) return `This build isn't a Gravitre app it recognizes (${identifier}), so it won't start.`
+  if (packagedAs === profile.name) return null
+  return packagedAs === "qa"
+    ? "This is the Gravitre QA app, but it was built with the production settings, so it won't start. Rebuild it with the QA profile."
+    : "This is the production Gravitre app, but it was built with the QA settings, so it won't start. Rebuild it without the QA profile."
+}
