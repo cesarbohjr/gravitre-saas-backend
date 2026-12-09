@@ -44,6 +44,14 @@ logger = get_logger(__name__)
 
 CAPABILITY_NAMES = ("contextual", "sentiment", "causal", "temporal", "relational", "adaptive", "predictive")
 ENRICHMENT_TIMEOUT_SECONDS = 1.5
+# Preserve known domain-prediction uncertainty labels, never their payloads.
+_DOMAIN_PREDICTION_STATUS_ONLY = frozenset({
+    "correlational_insufficient_data", "deferred", "disabled", "disabled_or_unavailable",
+    "dormant", "expired", "insufficient_data", "insufficient_entity_match",
+    "insufficient_samples", "missing_entity", "not_available", "not_requested",
+    "not_supported", "not_verified", "pending_consent", "planned", "revoked",
+    "stale", "unavailable", "unsupported",
+})
 # Semantic consumers of the existing catalog, not additional intelligence engines.
 CATALOG_CAPABILITIES = {
     "intent_classifier": "contextual", "query_clusterer": "contextual",
@@ -489,7 +497,7 @@ class IntelligenceRouter:
         )
 
     async def _get_predictions(self, org_id: str, classification: dict[str, Any]) -> dict[str, Any]:
-        from app.services.predictive_operations_engine import get_predictive_operations_engine
+        from app.services.predictive_operations_engine import SCOPE_NOTE, get_predictive_operations_engine
 
         domain_meta = classification.get("domain")
         domain = str(classification.get("department") or
@@ -498,9 +506,35 @@ class IntelligenceRouter:
         if domain not in engine.DOMAIN_PREDICTION_PACKS:
             return {"status": "not_available", "reason": "unsupported_domain", "advisory_only": True}
         result = await engine.run_domain_predictions(org_id, domain)
-        return {**result, "status": "available" if any(
-            row.get("status") == "ok" for row in result.get("predictions", {}).values()
-        ) else "insufficient_data"}
+        rows = result.get("predictions") if isinstance(result, dict) else None
+        if not isinstance(rows, dict):
+            return {"status": "unavailable", "advisory_only": True}
+
+        predictions = {}
+        for model in engine.DOMAIN_PREDICTION_PACKS[domain]:
+            if model not in rows:
+                continue
+            row = rows[model]
+            status = row.get("status") if isinstance(row, dict) else None
+            if status == "ok":
+                # A service wrapper's success cannot promote a fallback or a
+                # model result that explicitly reports uncertainty/ineligibility.
+                inner = row.get("prediction")
+                fallback = row.get("used_fallback", False)
+                has_native_prediction = "prediction" not in row or (
+                    isinstance(inner, dict) and inner.get("status", "ok") == "ok"
+                    and inner.get("used_fallback", False) is False
+                )
+                if fallback is False and has_native_prediction:
+                    predictions[model] = row
+                    continue
+                status = "not_verified"
+            status = status if isinstance(status, str) and status in _DOMAIN_PREDICTION_STATUS_ONLY else "unavailable"
+            predictions[model] = {"status": status, "advisory_only": True}
+        return {"domain": domain, "predictions": predictions, "scope_note": SCOPE_NOTE,
+                "advisory_only": True, "status": "available" if any(
+                    row["status"] == "ok" for row in predictions.values()
+                ) else "insufficient_data"}
 
     async def _get_adaptive_context(self, org_id: str, classification: dict[str, Any]) -> dict[str, Any]:
         from app.services.adaptive_learning_service import get_adaptive_learning_service
