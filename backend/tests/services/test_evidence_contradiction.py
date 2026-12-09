@@ -7,8 +7,13 @@ pick at full confidence.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from app.services.evidence_contradiction_service import (
     Contradiction,
+    detect_contradictions,
     format_contradiction_section,
     resolve_contradiction,
 )
@@ -206,3 +211,60 @@ def test_single_claim_is_not_a_conflict() -> None:
 
 def test_no_conflicts_produces_no_prompt_section() -> None:
     assert format_contradiction_section([]) == ""
+
+
+def test_supersession_does_not_pick_the_first_of_two_live_conflicting_claims() -> None:
+    claims = [_claim(0, source="retired", superseded=True, authority_score=100),
+              _claim(1, source="live-one"), _claim(2, source="live-two")]
+    con = resolve_contradiction(Contradiction("status", claims))
+    assert con.resolution == "unresolved"
+    assert con.winner_index is None
+    section = format_contradiction_section([con])
+    assert all(label in section for label in ("UNRESOLVED", "live-one", "live-two"))
+    assert "retired" not in section
+
+    claims[2]["authority_score"] = 95
+    claims[1]["authority_score"] = 60
+    con = resolve_contradiction(con)
+    assert con.resolution == "resolved_authority"
+    assert con.winner_index == 2
+
+
+def test_offset_dates_compare_actual_instants_without_picking_latest_tie() -> None:
+    claims = [
+        _claim(0, as_of="2026-12-03T15:00:00+03:00"),
+        _claim(1, as_of="2026-12-03T13:00:00Z"),
+    ]
+    con = resolve_contradiction(Contradiction("status", claims))
+    assert con.winner_index == 1
+    claims.append(_claim(2, as_of="2026-12-03T08:00:00-05:00"))
+    assert resolve_contradiction(con).resolution == "unresolved"
+    assert con.winner_index is None
+
+
+def test_bad_freshness_and_authority_cannot_create_a_winner() -> None:
+    for bad_score in (float("inf"), float("nan"), 105, -2, True):
+        claims = [_claim(0, as_of="not a date", authority_score=bad_score),
+                  _claim(1, as_of="2026-12-03", authority_score=0.3)]
+        con = resolve_contradiction(Contradiction("status", claims))
+        assert con.resolution == "unresolved"
+        assert con.winner_index is None
+
+
+@pytest.mark.asyncio
+async def test_conflict_model_cannot_resolve_against_a_real_unshown_row(monkeypatch) -> None:
+    from app.services import model_router
+
+    async def complete(_task, prompt, **kwargs):
+        assert "not shown" not in prompt
+        return SimpleNamespace(content=(
+            '{"contradictions":[{"subject":"stock","claims":'
+            '[{"index":0,"claim":"in stock"},{"index":8,"claim":"back order"}]}]}'
+        ))
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    rows = [
+        {"source": f"row {n}", "content": "Stock data", "authority_score": 0.3}
+        for n in range(8)
+    ] + [{"source": "hidden", "content": "not shown", "authority_score": 0.95}]
+    assert await detect_contradictions(query="Is it in stock?", rows=rows) == []

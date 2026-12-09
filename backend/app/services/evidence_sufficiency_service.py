@@ -39,6 +39,7 @@ from app.services.confidence_honesty import (
 
 logger = get_logger(__name__)
 
+_MAX_SHOWN_SOURCES = 8
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 
 # Departments whose answers carry regulatory or contractual consequence, so an
@@ -258,6 +259,7 @@ def summarize_evidence_process(
     rounds = int(loop.get("additional_rounds_used") or 0)
     fell_short = loop.get("final_sufficient") is False
     conflict_count = int(conflicts.get("count") or 0)
+    unresolved = int(conflicts.get("unresolved") or 0)
     if rounds == 0 and not fell_short and conflict_count == 0:
         return None
 
@@ -266,7 +268,7 @@ def summarize_evidence_process(
         "retrieval_rounds": 1 + rounds,
         "additional_rounds_triggered": rounds,
         "evidence_standard": loop.get("bar"),
-        "evidence_met_standard": loop.get("final_sufficient"),
+        "evidence_met_standard": False if unresolved else loop.get("final_sufficient"),
     }
     if fell_short:
         summary["shortfall"] = list(loop.get("final_gaps") or [])[:4]
@@ -276,7 +278,7 @@ def summarize_evidence_process(
         summary["source_conflicts"] = {
             "detected": conflict_count,
             "resolved": int(conflicts.get("resolved") or 0),
-            "unresolved": int(conflicts.get("unresolved") or 0),
+            "unresolved": unresolved,
             "details": [
                 {
                     "subject": row.get("subject"),
@@ -289,7 +291,7 @@ def summarize_evidence_process(
         }
     # An answer whose evidence never met the bar, or that rests on an unresolved
     # source conflict, must not read as fully verified.
-    if fell_short or int(conflicts.get("unresolved") or 0) > 0:
+    if fell_short or unresolved:
         summary["confidence_note"] = (
             "Evidence did not fully meet the standard for this question; "
             "treat the answer as provisional."
@@ -368,16 +370,16 @@ def _parse_stance(parsed: dict[str, Any]) -> tuple[str, bool]:
             return STANCE_AMBIGUOUS, True
 
     # Legacy shape: older prompts and older cached responses return a bool.
-    if "sufficient" in parsed:
-        legacy = STANCE_CORRECT if bool(parsed.get("sufficient")) else STANCE_AMBIGUOUS
+    if type(parsed.get("sufficient")) is bool:
+        legacy = STANCE_CORRECT if parsed["sufficient"] else STANCE_AMBIGUOUS
         return legacy, True
 
     return STANCE_AMBIGUOUS, True
 
 
-def _evidence_digest(rows: list[dict[str, Any]], limit: int = 8) -> str:
+def _evidence_digest(rows: list[dict[str, Any]]) -> str:
     lines: list[str] = []
-    for index, row in enumerate(rows[:limit], start=1):
+    for index, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             continue
         label = str(
@@ -427,7 +429,7 @@ async def assess_evidence_sufficiency(
             stance=STANCE_CORRECT,
         )
 
-    substantive = substantive_rows(rows)
+    substantive = substantive_rows(rows)[:_MAX_SHOWN_SOURCES]
     if len(substantive) < max(1, bar.min_sources):
         return SufficiencyVerdict(
             sufficient=False,
@@ -461,7 +463,7 @@ async def assess_evidence_sufficiency(
             assessor=ASSESSOR_DETERMINISTIC,
             reason=(
                 f"{bar.name} bar requires an attributable source, and none of the "
-                f"{len(substantive)} retrieved excerpts carry a citation, URL, or "
+                f"{len(substantive)} reviewed excerpts carry a citation, URL, or "
                 "authority score"
             ),
             gaps=["no_citable_source"],
@@ -543,23 +545,29 @@ async def assess_evidence_sufficiency(
         parsed = json.loads(match.group(0))
         raw_conf = parsed.get("confidence")
         confidence = None
-        if isinstance(raw_conf, (int, float)):
-            confidence = max(0.0, min(1.0, float(raw_conf)))
+        if type(raw_conf) in (int, float) and 0.0 <= raw_conf <= 1.0:
+            confidence = float(raw_conf)
 
         stance, stance_inferred = _parse_stance(parsed)
-        sufficient = stance == STANCE_CORRECT
-        # 1-based in the prompt because the digest is numbered [1], [2], ...;
-        # stored 0-based so callers can index rows directly.
+        # References are valid only against the exact bounded evidence sent
+        # for review. Do not accept coercions (e.g. bools or fractional indexes)
+        # or quietly refine to a subset after an invalid citation.
         keep_indices: list[int] = []
-        if stance == STANCE_CORRECT:
-            for raw in parsed.get("keep") or []:
-                try:
-                    idx = int(raw) - 1
-                except (TypeError, ValueError):
-                    continue
-                if 0 <= idx < len(substantive) and idx not in keep_indices:
-                    keep_indices.append(idx)
-        gaps = [str(g) for g in (parsed.get("gaps") or []) if g]
+        raw_gaps = parsed.get("gaps")
+        gaps = [g for g in raw_gaps[:6] if isinstance(g, str) and g] if isinstance(raw_gaps, list) else []
+        reason = str(parsed.get("reason") or "").strip() or "model returned no reason"
+        keep = parsed.get("keep")
+        if stance == STANCE_CORRECT and keep is not None:
+            if not isinstance(keep, list) or any(
+                type(ref) is not int or not 1 <= ref <= len(substantive) for ref in keep
+            ):
+                stance, stance_inferred = STANCE_AMBIGUOUS, True
+                gaps = ["invalid_evidence_reference", *gaps]
+                confidence = None
+                reason = "assessor referenced evidence outside the reviewed excerpts"
+            else:
+                keep_indices = list(dict.fromkeys(ref - 1 for ref in keep))
+        sufficient = stance == STANCE_CORRECT
         # Keep the undated-evidence fact visible in the shortfall record when the
         # assessor concluded the evidence falls short, so the reported reason
         # includes it even if the model phrased the gap differently.
@@ -569,7 +577,7 @@ async def assess_evidence_sufficiency(
             sufficient=sufficient,
             bar=bar,
             assessor=ASSESSOR_LLM,
-            reason=str(parsed.get("reason") or "").strip() or "model returned no reason",
+            reason=reason,
             gaps=gaps,
             confidence=confidence,
             stance=stance,
@@ -590,12 +598,12 @@ async def assess_evidence_sufficiency(
         # every turn whenever the fast model hiccups would be its own regression.
         # The caller distinguishes this from a reasoned shortfall via the assessor
         # field, so the answer is labeled unverified rather than under-evidenced.
-        logger.warning("sufficiency_assessor_failed org_id=%s error=%s", org_id, exc)
+        logger.warning("sufficiency_assessor_failed org_id=%s error_type=%s", org_id, type(exc).__name__)
         return SufficiencyVerdict(
             sufficient=False,
             bar=bar,
             assessor=ASSESSOR_ERROR,
-            reason=f"sufficiency assessor unavailable: {str(exc)[:160]}",
+            reason="sufficiency assessor unavailable",
             gaps=["assessor_unavailable"],
             confidence=None,
             stance=STANCE_UNKNOWN,
