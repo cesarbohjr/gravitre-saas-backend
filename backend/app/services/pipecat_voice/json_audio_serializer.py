@@ -23,8 +23,10 @@ id, and the stamp processor drops it before it is queued at all.
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 from typing import Any
+from dataclasses import dataclass
 
 from pipecat.frames.frames import (
     Frame,
@@ -33,6 +35,8 @@ from pipecat.frames.frames import (
     InterruptionFrame,
     InterimTranscriptionFrame,
     LLMFullResponseStartFrame,
+    LLMFullResponseEndFrame,
+    DataFrame,
     OutputAudioRawFrame,
     OutputTransportMessageFrame,
     OutputTransportMessageUrgentFrame,
@@ -59,6 +63,12 @@ def reply_audio_mark(reply_id: int) -> OutputTransportMessageFrame:
     return OutputTransportMessageFrame(message={"type": REPLY_AUDIO_MARK, "reply_id": int(reply_id)})
 
 
+@dataclass
+class ReplyRecoveryRequestFrame(DataFrame):
+    reply_id: int
+    connection_token: str
+
+
 class ReplyAudioStampProcessor(FrameProcessor):
     """Bind outbound audio to the reply that generated it; drop cancelled replies' audio.
 
@@ -69,13 +79,17 @@ class ReplyAudioStampProcessor(FrameProcessor):
     generated; ``reply_id`` advancing later never re-labels it.
     """
 
-    def __init__(self, *, voice_session: Any, **kwargs: Any) -> None:
+    def __init__(self, *, voice_session: Any, strict_generation: bool = False, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._session = voice_session
+        self._strict_generation = strict_generation
         # Reply whose LLM response most recently opened at the TTS output.
         self._generation_reply_id: int | None = None
         # Reply id of the last mark queued to the transport (None: re-mark).
         self._marked_reply_id: int | None = None
+        # A queued generation cannot go backwards even if the older provider
+        # context was not explicitly cancelled (e.g. a late normal reply tail).
+        self._highest_output_reply_id = -1
         self.dropped_frames = 0
 
     def _current_generation(self) -> int:
@@ -84,8 +98,14 @@ class ReplyAudioStampProcessor(FrameProcessor):
         reply_id = getattr(self._session, "reply_id", 0)
         return reply_id if isinstance(reply_id, int) else 0
 
-    def _reply_for(self, frame: Frame) -> int:
+    def _reply_for(self, frame: Frame) -> int | None:
         context_id = getattr(frame, "context_id", None)
+        if self._strict_generation:
+            if not isinstance(context_id, str) or not context_id:
+                return None
+            if context_id in self._session.recovery_retired_contexts:
+                return None
+            return self._session.audio_context_replies.get(context_id)
         generation = self._current_generation()
         binder = getattr(self._session, "bind_audio_context", None)
         if context_id and callable(binder):
@@ -114,22 +134,34 @@ class ReplyAudioStampProcessor(FrameProcessor):
             self._generation_reply_id = int(reply_id) if isinstance(reply_id, int) else 0
             await self.push_frame(frame, direction)
             return
+        if isinstance(frame, LLMFullResponseEndFrame):
+            rid = getattr(frame, REPLY_ID_ATTR, None)
+            if self._strict_generation and type(rid) is int and rid == self._session.reply_id:
+                self._session.recovery_settled = True
         if isinstance(frame, (TTSStartedFrame, TTSTextFrame)):
             # Bind the context as early as the TTS names it.
-            self._reply_for(frame)
+            reply_id = self._reply_for(frame)
+            if self._strict_generation and (reply_id is None or self._suppressed(reply_id)):
+                return
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, OutputAudioRawFrame):
             reply_id = self._reply_for(frame)
-            if self._suppressed(reply_id):
+            if not frame.audio:
+                return
+            if (reply_id is None or reply_id < self._highest_output_reply_id
+                    or self._suppressed(reply_id)):
                 self.dropped_frames += 1
                 if self.dropped_frames == 1 or self.dropped_frames % 50 == 0:
                     logger.info(
-                        "pipecat_cancelled_reply_audio_dropped reply_id=%s dropped=%s",
+                        "pipecat_stale_reply_audio_dropped reply_id=%s dropped=%s",
                         reply_id,
                         self.dropped_frames,
                     )
                 return
+            self._highest_output_reply_id = reply_id
+            if self._strict_generation and reply_id == self._session.reply_id:
+                self._session.recovery_pcm_seen = True
             setattr(frame, REPLY_ID_ATTR, reply_id)
             if reply_id != self._marked_reply_id:
                 self._marked_reply_id = reply_id
@@ -155,21 +187,24 @@ class GravitreJsonAudioSerializer(FrameSerializer):
         # is seen (then stamping falls back to the session's current reply).
         self._audio_reply_id: int | None = None
         self._marks_seen = False
+        self._strict_generation = False
+        self._audio_mark_required = False
 
     async def setup(self, frame: StartFrame) -> None:
         pass
 
     def _audio_reply_stamp(self) -> int | None:
+        if self._strict_generation:
+            rid = self._audio_reply_id
+            session = self._voice_session
+            if type(rid) is not int or session is None or not 0 <= rid <= session.reply_id or session.reply_audio_suppressed(rid):
+                return None
+            return rid
         if self._audio_reply_id is not None:
             return self._audio_reply_id
         session = self._voice_session
-        if self._marks_seen:
-            # Marked stream, but the mark was cleared by an interruption and no
-            # new one arrived: only a stale frame can get here. Label it as the
-            # cut-off reply so the browser drops it, never as the new one.
-            through = getattr(session, "cancelled_through_reply_id", None)
-            if isinstance(through, int) and through >= 0:
-                return through
+        if self._audio_mark_required:
+            return None
         reply_id = getattr(session, "reply_id", None)
         return reply_id if isinstance(reply_id, int) else None
 
@@ -180,20 +215,30 @@ class GravitreJsonAudioSerializer(FrameSerializer):
             msg = frame.message if isinstance(frame.message, dict) else {}
             if msg.get("type") == REPLY_AUDIO_MARK:
                 reply_id = msg.get("reply_id")
-                self._audio_reply_id = int(reply_id) if isinstance(reply_id, int) else None
+                self._audio_reply_id = reply_id if type(reply_id) is int and reply_id >= 0 else None
+                self._audio_mark_required = True
                 self._marks_seen = True
                 return None
         if isinstance(frame, InterruptionFrame):
             self._audio_reply_id = None
+            if self._voice_session is not None:
+                self._audio_mark_required = True
             return None
         if isinstance(frame, (OutputAudioRawFrame, TTSAudioRawFrame)):
+            reply_id = self._audio_reply_stamp()
+            if reply_id is None and (self._strict_generation or self._audio_mark_required):
+                return None
+            # The frame may have passed the stamper before the user cut in.
+            # Recheck at the last serializing boundary before starting the send.
+            suppressed = getattr(self._voice_session, "reply_audio_suppressed", None)
+            if reply_id is not None and callable(suppressed) and suppressed(reply_id):
+                return None
             payload: dict[str, Any] = {
                 "type": "audio",
                 "pcm16_b64": base64.b64encode(frame.audio).decode("ascii"),
                 "sample_rate": int(getattr(frame, "sample_rate", None) or 16000),
                 "num_channels": int(getattr(frame, "num_channels", None) or 1),
             }
-            reply_id = self._audio_reply_stamp()
             if isinstance(reply_id, int):
                 payload["reply_id"] = reply_id
             return json.dumps(payload)
@@ -231,10 +276,26 @@ class GravitreJsonAudioSerializer(FrameSerializer):
             msg: dict[str, Any] = json.loads(data)
         except json.JSONDecodeError:
             return None
+        if not isinstance(msg, dict):
+            return None
         kind = str(msg.get("type") or "").strip().lower()
+        if kind == "reply.recover":
+            rid, token = msg.get("reply_id"), msg.get("connection_token")
+            if self._strict_generation and type(rid) is int and isinstance(token, str) and len(token) == 32:
+                return ReplyRecoveryRequestFrame(reply_id=rid, connection_token=token)
+            return None
         if kind == "audio":
-            raw = base64.b64decode(str(msg.get("pcm16_b64") or ""))
-            if not raw:
+            encoded = msg.get("pcm16_b64")
+            sample_rate = msg.get("sample_rate", 16000)
+            channels = msg.get("num_channels", 1)
+            if (not isinstance(encoded, str) or type(sample_rate) is not int or sample_rate <= 0
+                    or type(channels) is not int or channels <= 0):
+                return None
+            try:
+                raw = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError):
+                return None
+            if not raw or len(raw) % (2 * channels):
                 return None
             from app.services.pipecat_voice.voice_audio_origin import normalize_origin
 
@@ -250,8 +311,8 @@ class GravitreJsonAudioSerializer(FrameSerializer):
                 self._voice_session.set_origin(origin)
             frame = InputAudioRawFrame(
                 audio=raw,
-                sample_rate=int(msg.get("sample_rate") or 16000),
-                num_channels=int(msg.get("num_channels") or 1),
+                sample_rate=sample_rate,
+                num_channels=channels,
             )
             setattr(frame, "gravitre_audio_origin", origin)
             return frame

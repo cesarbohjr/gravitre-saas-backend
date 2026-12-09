@@ -10,11 +10,13 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import PlainTextResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.auth.dependencies import get_current_user, get_environment_context, get_org_context
 from app.config import Settings, get_settings
 from app.services.business_outcome.pipeline import PipelineContext, run_business_outcome_pipeline
+from app.services.core_durable_outcome import read_core_durable_outcome
 from app.workflows.repository import get_run_with_steps, get_supabase_client
 
 router = APIRouter(prefix="/api/business-outcomes", tags=["business-outcomes"])
@@ -70,10 +72,14 @@ def _project_from_run(
     org_id: str,
     run_id: str,
     environment_name: str,
+    *,
+    authorized_run: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    run_payload = get_run_with_steps(client, org_id, run_id, environment_name)
+    run_payload = (authorized_run if authorized_run is not None
+                   else get_run_with_steps(client, org_id, run_id, environment_name))
     if not run_payload:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outcome not found")
+    run_payload = dict(run_payload)
     steps = list(run_payload.pop("steps", []) or [])
     params = run_payload.get("parameters") if isinstance(run_payload.get("parameters"), dict) else {}
     invoke_action = str(params.get("invoke_action") or params.get("invokeAction") or "") or None
@@ -158,13 +164,23 @@ def get_business_outcome(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> dict[str, Any]:
-    """Single BusinessOutcome DTO. Identity today is Module A run_id."""
+) -> JSONResponse:
+    """Return the projection and optionally its independent sealed evidence."""
     if not org_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     client = get_supabase_client(settings)
-    dto = _project_from_run(client, org_id, str(outcome_id), environment_name)
-    return {"businessOutcome": dto}
+    run_id = str(outcome_id)
+    run = get_run_with_steps(client, org_id, run_id, environment_name)
+    if not run:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outcome not found")
+    dto = _project_from_run(client, org_id, run_id, environment_name, authorized_run=run)
+    evidence = read_core_durable_outcome(
+        client, org_id=org_id, environment_name=environment_name, run_id=run_id, run=run,
+    )
+    return JSONResponse(
+        content=jsonable_encoder({"businessOutcome": dto, "durableEvidence": evidence}),
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.post("/{outcome_id}/undo")

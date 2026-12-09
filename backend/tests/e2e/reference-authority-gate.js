@@ -1,0 +1,16 @@
+// Isolated worklet: the trusted control port establishes generation authority.
+// Untagged native RTP input is NEVER relabeled or admitted by this processor.
+class AuthorityGate extends AudioWorkletProcessor{
+ constructor(){super();this.session=null;this.g=0;this.retired=0;this.queue=[];this.seq=-1;this.offset=0;this.port.onmessage=({data:m})=>this.receive(m)}
+ event(type,m){this.port.postMessage({type,generation:m?.generation,seq:m?.seq,frame:currentFrame,depth:this.queue.length})}
+ receive(m){
+ if(m?.type==='init'&&this.session===null&&/^[a-f0-9]{32}$/.test(m.session)){this.session=m.session;return}
+ if(!this.session||m?.session!==this.session){this.event('reject',m);return}
+ if(m.type==='cut'&&m.generation===this.g&&this.g>this.retired){this.retired=this.g;this.queue=[];this.offset=0;this.event('cut',m);return}
+ if(m.type==='begin'&&m.generation===this.g+1&&this.g===this.retired){this.g=m.generation;this.seq=-1;this.event('begin',m);return}
+ if(m.type!=='pcm'||m.generation!==this.g||this.g<=this.retired||!Number.isInteger(m.seq)||m.seq!==this.seq+1||!(m.samples instanceof Float32Array)||m.samples.length!==960||!m.samples.every(x=>Number.isFinite(x)&&Math.abs(x)<=1)||this.queue.length>=8){this.event('reject',m);return}
+ this.seq=m.seq;this.queue.push(m.samples);this.event('admit',m)
+ }
+ process(_inputs,outputs){const out=outputs[0]?.[0];if(!out)return true;out.fill(0);for(let i=0;i<out.length&&this.queue.length;i++){out[i]=this.queue[0][this.offset++];if(this.offset===960){this.queue.shift();this.offset=0}}return true}
+}
+registerProcessor('authority-gate',AuthorityGate)

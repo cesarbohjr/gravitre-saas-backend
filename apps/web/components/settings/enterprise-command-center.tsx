@@ -6,13 +6,14 @@
  * /integration-suggestions, plus the existing score history, active risks and
  * workflow failure predictions. Nothing here is sample data.
  */
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
 import { Activity, AlertTriangle, Camera, Gauge, Lightbulb, RefreshCw, ShieldAlert, Sparkles, TrendingUp } from "lucide-react"
-import { enterpriseApi, workflowsApi } from "@/lib/api"
+import { ApiRequestError, enterpriseApi, workflowsApi } from "@/lib/api"
+import { revalidateOrgRole } from "@/lib/use-org-admin"
 import type { IntegrationHealthScore, IntegrationSuggestionApplyResponse } from "@/types/api"
 import {
   DIMENSION_LABELS,
@@ -58,7 +59,24 @@ function HealthRing({ health }: { health: IntegrationHealthScore }) {
   )
 }
 
-export function EnterpriseCommandCenter() {
+/** Core refused because the caller is not an admin here (any more): say so and re-read the role. */
+function reportAdminRefusal(error: unknown, fallback: string): boolean {
+  if (error instanceof ApiRequestError && error.status === 403) {
+    toast.error("Only workspace admins can do this. Your access may have changed.")
+    void revalidateOrgRole()
+    return true
+  }
+  toast.error(fallback)
+  return false
+}
+
+export function EnterpriseCommandCenter({ canMaintain = false }: {
+  /**
+   * Server-confirmed admin in the selected workspace (`useOrgAdmin().isWorkspaceAdmin`). Core
+   * requires it for scan, dismiss and health snapshots; reading stays open to everyone here.
+   */
+  canMaintain?: boolean
+}) {
   const router = useRouter()
   const [busy, setBusy] = useState<string | null>(null)
   const [applyingId, setApplyingId] = useState<string | null>(null)
@@ -66,6 +84,18 @@ export function EnterpriseCommandCenter() {
   const [applyResult, setApplyResult] = useState<IntegrationSuggestionApplyResponse | null>(null)
   const [applyOpen, setApplyOpen] = useState(false)
   const [dismissingFailure, setDismissingFailure] = useState<string | null>(null)
+  // After Core refuses (403) and the re-read role removes the control that had focus, keep
+  // keyboard and screen-reader users where they were instead of dropping focus to the page.
+  const refreshRef = useRef<HTMLButtonElement>(null)
+  const recommendationsHeadingRef = useRef<HTMLHeadingElement>(null)
+  const [refusedFrom, setRefusedFrom] = useState<"snapshot" | "recommendations" | null>(null)
+  useEffect(() => {
+    if (!refusedFrom || canMaintain) return
+    const target = refusedFrom === "snapshot" ? refreshRef.current : recommendationsHeadingRef.current
+    const active = document.activeElement
+    if (target && (!active || active === document.body || !active.isConnected)) target.focus()
+    setRefusedFrom(null)
+  }, [refusedFrom, canMaintain])
 
   const health = useSWR("enterprise-integration-health", () => enterpriseApi.getIntegrationHealth(LOOKBACK_DAYS), {
     revalidateOnFocus: false,
@@ -97,8 +127,8 @@ export function EnterpriseCommandCenter() {
       await enterpriseApi.recordIntegrationHealthSnapshot(LOOKBACK_DAYS)
       await Promise.all([health.mutate(), history.mutate()])
       toast.success("Health snapshot recorded")
-    } catch {
-      toast.error("Could not record a snapshot")
+    } catch (error) {
+      if (reportAdminRefusal(error, "Could not record a snapshot")) setRefusedFrom("snapshot")
     } finally {
       setBusy(null)
     }
@@ -110,8 +140,8 @@ export function EnterpriseCommandCenter() {
       await enterpriseApi.scanIntegrationSuggestions(LOOKBACK_DAYS)
       await suggestions.mutate()
       toast.success("Recommendations updated from audit data")
-    } catch {
-      toast.error("Could not scan audit data")
+    } catch (error) {
+      if (reportAdminRefusal(error, "Could not scan audit data")) setRefusedFrom("recommendations")
     } finally {
       setBusy(null)
     }
@@ -136,8 +166,8 @@ export function EnterpriseCommandCenter() {
     try {
       await enterpriseApi.dismissIntegrationSuggestion(id)
       await suggestions.mutate()
-    } catch {
-      toast.error("Could not dismiss the recommendation")
+    } catch (error) {
+      if (reportAdminRefusal(error, "Could not dismiss the recommendation")) setRefusedFrom("recommendations")
     } finally {
       setBusy(null)
     }
@@ -214,14 +244,16 @@ export function EnterpriseCommandCenter() {
       <div className="ent-intro">
         <p>Customer success view of integration health, recommendations and workflow risk.</p>
         <div className="ent-actions">
-          <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
+          <button ref={refreshRef} type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void refreshAll()}>
             <RefreshCw size={15} className={busy === "refresh" ? "animate-spin" : undefined} aria-hidden />
             Refresh
           </button>
+          {canMaintain ? (
           <button type="button" className="gs-btn line sm" disabled={!!busy} onClick={() => void recordSnapshot()}>
             <Camera size={15} aria-hidden />
             {busy === "snapshot" ? "Recording…" : "Record snapshot"}
           </button>
+          ) : null}
         </div>
       </div>
 
@@ -289,12 +321,14 @@ export function EnterpriseCommandCenter() {
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <div className="ent-title">
               <Lightbulb size={17} aria-hidden />
-              <h3>Recommendations</h3>
+              <h3 ref={recommendationsHeadingRef} tabIndex={-1}>Recommendations</h3>
             </div>
-            <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
-              <Sparkles size={14} aria-hidden />
-              {busy === "scan" ? "Scanning…" : "Scan audit data"}
-            </button>
+            {canMaintain ? (
+              <button type="button" className="gs-btn text sm" disabled={!!busy} onClick={() => void scanSuggestions()}>
+                <Sparkles size={14} aria-hidden />
+                {busy === "scan" ? "Scanning…" : "Scan audit data"}
+              </button>
+            ) : null}
           </div>
           <p className="ent-card-sub">Suggested fixes for reviews and QBRs</p>
           {suggestions.error && !suggestions.data ? (
@@ -304,7 +338,11 @@ export function EnterpriseCommandCenter() {
           ) : recs.length === 0 ? (
             <div className="gs-empty" style={{ padding: "18px 8px" }}>
               <b>None yet</b>
-              <p>Scan audit data after agents and people use connectors to get tailored next steps.</p>
+              <p>
+                {canMaintain
+                  ? "Scan audit data after agents and people use connectors to get tailored next steps."
+                  : "A workspace admin can scan audit data for tailored next steps."}
+              </p>
             </div>
           ) : (
             recs.map((rec) => {
@@ -339,14 +377,16 @@ export function EnterpriseCommandCenter() {
                           Open connectors
                         </Link>
                       ) : null}
-                      <button
-                        type="button"
-                        className="gs-btn text sm"
-                        disabled={busy === rec.id}
-                        onClick={() => void dismissSuggestion(rec.id)}
-                      >
-                        {busy === rec.id ? "Dismissing…" : "Dismiss"}
-                      </button>
+                      {canMaintain ? (
+                        <button
+                          type="button"
+                          className="gs-btn text sm"
+                          disabled={busy === rec.id}
+                          onClick={() => void dismissSuggestion(rec.id)}
+                        >
+                          {busy === rec.id ? "Dismissing…" : "Dismiss"}
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </div>

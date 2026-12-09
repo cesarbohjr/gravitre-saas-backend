@@ -184,6 +184,18 @@ async def test_plan_hold_turn_speaks_honest_plan_draft_before_kernel(monkeypatch
     assert order[first_tts] == f"tts:{EARLY_PLAN_HOLD_DRAFT}"
     assert first_tts < order.index("kernel")
     assert order.count(f"tts:{EARLY_PLAN_HOLD_DRAFT}") == 1
+    # A second eligible legacy turn uses the phrase cached by the first actual
+    # demand, not a startup provider call. Ordinary reply audio still works.
+    second = [
+        event
+        async for event in voice_session_service.stream_voice_turn_events(
+            settings=_settings_with_voice(mock_settings),
+            org_id="org-1", user_id="user-1", text=_PLAN_HOLD_PROBE_PROMPT,
+            agent={"id": "agent-1"}, conversation_id="conv-2",
+        )
+    ]
+    assert any(e.get("type") == "voice.audio.delta" for e in second)
+    assert order.count(f"tts:{EARLY_PLAN_HOLD_DRAFT}") == 1
     metric_a = [row for row in slo_rows if row.get("metric") == "time_to_first_honest_response"]
     assert metric_a and metric_a[0]["source"] == "loop_stage:PLAN"
     # Honest: never claims work ran, never the retired generic filler.
@@ -225,7 +237,7 @@ async def test_connector_status_plan_hold_turn_gets_no_early_plan_draft(monkeypa
 
 
 def test_standing_plan_hold_draft_audio_is_cached(monkeypatch, mock_settings):
-    """Warm-up synthesizes the plan-hold draft once so Metric A skips the TTS round trip."""
+    """Explicit diagnostic warm-up caches the plan-hold draft once."""
     from app.services.voice_slo import EARLY_PLAN_HOLD_DRAFT
 
     calls: list[str] = []
@@ -241,7 +253,7 @@ def test_standing_plan_hold_draft_audio_is_cached(monkeypatch, mock_settings):
     spoken = voice_session_service.normalize_spoken_text(EARLY_PLAN_HOLD_DRAFT)
     assert calls == [spoken]
     assert (
-        "sarah",
+        voice_session_service.resolve_effective_voice(mock_settings)["voice_id"],
         "eleven_flash_v2_5",
         "mp3_44100_128",
         spoken,
@@ -454,3 +466,29 @@ async def test_legacy_http_voice_turn_persist_failure_does_not_break_the_turn(
     ]
     ended = next(e for e in events if e.get("type") == "voice.session.ended")
     assert ended["cancelled"] is False and ended["conversation_id"] == "conv-1"
+
+
+def test_cache_isolated_by_effective_id_model_and_case(monkeypatch, mock_settings):
+    from app.services.voice_slo import EARLY_PLAN_HOLD_DRAFT
+
+    settings = _settings_with_voice(mock_settings)
+    settings.elevenlabs_default_voice = "sarah"
+    settings.elevenlabs_voice_sarah = "OverrideCase"
+    calls = []
+
+    def synth(*args, **kwargs):
+        calls.append(kwargs)
+        yield b"audio"
+
+    monkeypatch.setattr(voice_session_service, "_PERCEIVE_TTS_CACHE", {})
+    monkeypatch.setattr(voice_session_service, "synthesize_speech_stream", synth)
+    assert voice_session_service.warm_perceive_tts_cache(settings)
+    spoken = voice_session_service.normalize_spoken_text(EARLY_PLAN_HOLD_DRAFT)
+    cache = voice_session_service._PERCEIVE_TTS_CACHE
+    assert cache[("OverrideCase", "eleven_flash_v2_5", "mp3_44100_128", spoken)] == [b"audio"]
+    assert ("overridecase", "eleven_flash_v2_5", "mp3_44100_128", spoken) not in cache
+    assert ("OverrideCase", "eleven_v3", "mp3_44100_128", spoken) not in cache
+    assert all(c["exact_voice_id"] and c["voice_key"] == "OverrideCase" for c in calls)
+    settings.elevenlabs_voice_sarah = "NewOverride"
+    assert voice_session_service.warm_perceive_tts_cache(settings)
+    assert ("NewOverride", "eleven_flash_v2_5", "mp3_44100_128", spoken) in cache

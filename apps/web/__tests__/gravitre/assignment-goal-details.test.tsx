@@ -23,13 +23,18 @@ vi.mock("@/components/gravitre/nodus-product", () => ({
   GravitreEmpty: ({ title, action }: { title: string; action: ReactNode }) => <div>{title}{action}</div>,
 }))
 vi.mock("@/lib/demo-assignments", () => ({ fetchAssignmentJob: vi.fn(), approveAssignment: state.approve, rejectAssignment: vi.fn(), pushAssignmentDeliverable: state.push, updateAssignmentDeliverable: vi.fn() }))
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
+vi.mock("@/lib/use-approval-workspace", () => ({
+  useApprovalWorkspace: () => ({ identity: { userId: "u", workspace: '["org","production"]', key: "k" }, loading: false, signedIn: true }),
+  useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org", environment: "production" } }),
+}))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root
 let container: HTMLDivElement
 const params = Object.assign(Promise.resolve({ id: "assignment" }), { status: "fulfilled", value: { id: "assignment" } })
 const job: AgentJob = { jobId: "assignment", kind: "operator_task", status: "completed", result: { answer: "Returned report", agent_name: "Research agent", confidence: 0 }, error: null, sessionId: null, attempts: 1, createdAt: "2026-10-04T00:00:00Z", finishedAt: "2026-10-04T00:01:00Z" }
 beforeEach(() => {
+  window.localStorage.clear()
   vi.clearAllMocks(); state.data = undefined; state.error = undefined; state.query = ""
   state.mutate.mockImplementation(async updated => { if (updated) state.data = updated; return state.data })
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 834 })
@@ -58,12 +63,14 @@ it("does not mark approval locally while the persisted decision is pending", asy
   expect(container.textContent).not.toContain("Approved")
   expect([...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Approve"))?.disabled).toBe(true)
   await act(async () => { finish({ ...approvalJob, result: { ...approvalJob.result as object, approval_status: "approved" } }) })
-  expect(state.approve).toHaveBeenCalledExactlyOnceWith("assignment")
+  // Sent pinned to the workspace the decision was made in.
+  expect(state.approve).toHaveBeenCalledExactlyOnceWith("assignment", undefined, expect.objectContaining({ orgId: "org", environment: "production" }))
   expect(container.textContent).toContain("Approved")
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Done")
 })
 it("keeps approval unset when the decision API fails", async () => {
-  state.approve.mockRejectedValue(new Error("Permission denied")); state.data = approvalJob
+  // A refusal Core answered carries its status (a bare error would be "no answer").
+  state.approve.mockRejectedValue(Object.assign(new Error("Permission denied"), { name: "ApiRequestError", status: 403 })); state.data = approvalJob
   act(() => root.render(<AssignmentDetailPage params={params} />)); click(container, "Review and decide")
   const dialog = document.querySelector('[role="dialog"]')!
   await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Approve")!.click())
@@ -130,8 +137,11 @@ it("does not report a successful push when the destination returns ok:false", as
   state.push.mockResolvedValue({ ok: false })
   act(() => root.render(<AssignmentDetailPage params={params} />))
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Push")!.click())
-  expect(state.push).toHaveBeenCalledExactlyOnceWith("assignment")
-  expect(toast.error).toHaveBeenCalledWith("Push failed", { description: "The destination did not confirm delivery" })
+  expect(state.push).toHaveBeenCalledExactlyOnceWith("assignment", expect.objectContaining({ orgId: "org", environment: "production" }))
+  // Core answered that the destination didn't confirm: it may have been delivered, so it is held, not called failed.
+  expect(container.textContent).toContain("may or may not have been delivered")
+  expect([...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Push")!.disabled).toBe(true)
+  expect(toast.error).not.toHaveBeenCalled()
   expect(toast.success).not.toHaveBeenCalled()
 })
 

@@ -7,8 +7,15 @@ pick at full confidence.
 """
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
 from app.services.evidence_contradiction_service import (
     Contradiction,
+    detect_contradictions,
     format_contradiction_section,
     resolve_contradiction,
 )
@@ -206,3 +213,194 @@ def test_single_claim_is_not_a_conflict() -> None:
 
 def test_no_conflicts_produces_no_prompt_section() -> None:
     assert format_contradiction_section([]) == ""
+
+
+def test_supersession_does_not_pick_the_first_of_two_live_conflicting_claims() -> None:
+    claims = [_claim(0, source="retired", superseded=True, authority_score=100),
+              _claim(1, source="live-one"), _claim(2, source="live-two")]
+    con = resolve_contradiction(Contradiction("status", claims))
+    assert con.resolution == "unresolved"
+    assert con.winner_index is None
+    section = format_contradiction_section([con])
+    assert all(label in section for label in ("UNRESOLVED", "live-one", "live-two"))
+    assert "retired" not in section
+
+    claims[2]["authority_score"] = 95
+    claims[1]["authority_score"] = 60
+    con = resolve_contradiction(con)
+    assert con.resolution == "resolved_authority"
+    assert con.winner_index == 2
+
+
+def test_offset_dates_compare_actual_instants_without_picking_latest_tie() -> None:
+    claims = [
+        _claim(0, as_of="2026-12-03T15:00:00+03:00"),
+        _claim(1, as_of="2026-12-03T13:00:00Z"),
+    ]
+    con = resolve_contradiction(Contradiction("status", claims))
+    assert con.winner_index == 1
+    claims.append(_claim(2, as_of="2026-12-03T08:00:00-05:00"))
+    assert resolve_contradiction(con).resolution == "unresolved"
+    assert con.winner_index is None
+
+
+def test_bad_freshness_and_authority_cannot_create_a_winner() -> None:
+    for bad_score in (float("inf"), float("nan"), 105, -2, True):
+        claims = [_claim(0, as_of="not a date", authority_score=bad_score),
+                  _claim(1, as_of="2026-12-03", authority_score=0.3)]
+        con = resolve_contradiction(Contradiction("status", claims))
+        assert con.resolution == "unresolved"
+        assert con.winner_index is None
+
+
+@pytest.mark.asyncio
+async def test_conflict_model_cannot_resolve_against_a_real_unshown_row(monkeypatch) -> None:
+    from app.services import model_router
+
+    async def complete(_task, prompt, **kwargs):
+        assert "not shown" not in prompt
+        return SimpleNamespace(content=(
+            '{"contradictions":[{"subject":"stock","claims":'
+            '[{"index":0,"claim":"in stock"},{"index":8,"claim":"back order"}]}]}'
+        ))
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    rows = [
+        {"source": f"row {n}", "content": "Stock data", "authority_score": 0.3}
+        for n in range(8)
+    ] + [{"source": "hidden", "content": "not shown", "authority_score": 0.95}]
+    assert await detect_contradictions(query="Is it in stock?", rows=rows) == []
+
+
+def test_current_evidence_is_not_displaced_by_scheduled_or_expired_policy() -> None:
+    clock = datetime(2026, 12, 7, 16, tzinfo=UTC)
+    claims = [
+        _claim(0, source="current", effective_at="2026-01-01", authority_score=0.4,
+               superseded_by="next", superseded_at="2027-01-01"),
+        _claim(1, source="scheduled", valid_from="2027-01-01", authority_score=1),
+        _claim(2, source="expired", valid_until="2026-12-07T15:00:00Z", authority_score=0.99),
+    ]
+    con = resolve_contradiction(Contradiction("deadline", claims), evaluated_at=clock)
+    assert (con.resolution, con.winner_index) == ("resolved_freshness", 0)
+    assert con.to_dict()["claims"][0]["superseded"] is False
+    section = format_contradiction_section([con])
+    assert "current" in section
+    assert "2026-12-07T16:00:00+00:00" in section
+    assert "do not generalize" in section
+
+    future = resolve_contradiction(con, evaluated_at=datetime(2027, 1, 2, tzinfo=UTC))
+    assert future.winner_index == 1
+    assert future.to_dict()["claims"][0]["superseded"] is True
+
+
+@pytest.mark.parametrize("fields", [
+    {"valid_from": "2026-02-30"},
+    {"valid_until": "2026-12-08T00:00:00"},
+    {"superseded_at": False, "superseded_by": "new"},
+])
+def test_malformed_applicability_does_not_fall_back_to_authority(fields) -> None:
+    clock = datetime(2026, 12, 7, 16, tzinfo=UTC)
+    claims = [
+        _claim(0, effective_at="2026-01-01", authority_score=0.35),
+        _claim(1, authority_score=1, **fields),
+    ]
+    con = resolve_contradiction(Contradiction("deadline", claims), evaluated_at=clock)
+    assert (con.resolution, con.winner_index) == ("unresolved", None)
+    assert "applicability date" in con.rationale
+
+
+@pytest.mark.parametrize("expiry", ["2026-12-07", "2026-12-07T16:00:00Z"])
+def test_no_claim_applicable_at_evaluated_time_is_unresolved(expiry) -> None:
+    clock = datetime(2026, 12, 7, 16, tzinfo=UTC)
+    claims = [
+        _claim(0, valid_until=expiry),
+        _claim(1, valid_from="2026-12-08"),
+    ]
+    con = resolve_contradiction(Contradiction("deadline", claims), evaluated_at=clock)
+    assert (con.resolution, con.winner_index) == ("unresolved", None)
+    assert "do not use them as current evidence" in format_contradiction_section([con])
+
+
+@pytest.mark.asyncio
+async def test_live_assessor_uses_retrieval_dates_not_model_or_publication_dates(monkeypatch) -> None:
+    from app.services import model_router
+
+    async def complete(_task, prompt, **kwargs):
+        return SimpleNamespace(content=(
+            '{"contradictions":[{"subject":"deadline","claims":'
+            '[{"index":0,"claim":"Monday","valid_from":"2090-01-01"},'
+            '{"index":1,"claim":"Friday","superseded_at":"2020-01-01"}]}]}'
+        ))
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    clock = datetime(2026, 12, 7, 16, tzinfo=UTC)
+    rows = [
+        {"source": "the handbook", "content": "Monday", "effective_at": "2026-01-01",
+         "valid_until": "2026-12-08", "authority_score": 0.85},
+        {"source": "news bulletin", "content": "Friday", "published_at": "2026-12-06",
+         "authority_score": 0.85},
+    ]
+    [unresolved] = await detect_contradictions(query="What is the deadline?", rows=rows, evaluated_at=clock)
+    assert (unresolved.resolution, unresolved.winner_index) == ("unresolved", None)
+    assert unresolved.to_dict()["claims"][1]["as_of"] == "2026-12-06"
+    rows[1]["valid_from"] = "2026-12-08"
+    [current] = await detect_contradictions(query="What is the deadline?", rows=rows, evaluated_at=clock)
+    assert (current.resolution, current.winner_index) == ("resolved_freshness", 0)
+
+
+@pytest.mark.asyncio
+async def test_default_runtime_does_not_prefer_future_policy_from_question_prose(monkeypatch) -> None:
+    from app.services import model_router
+
+    async def complete(_task, prompt, **kwargs):
+        return SimpleNamespace(content=(
+            '{"contradictions":[{"subject":"deadline","claims":'
+            '[{"index":0,"claim":"Monday"},{"index":1,"claim":"Friday"}]}]}'
+        ))
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    rows = [
+        {"source": "current", "content": "Monday", "effective_at": "2020-01-01", "authority_score": 0.85},
+        {"source": "scheduled", "content": "Friday", "effective_at": "2090-01-01", "authority_score": 1},
+    ]
+    [con] = await detect_contradictions(query="What will change in 2090?", rows=rows)
+    assert con.winner_index == 0
+    assert "do not generalize" in format_contradiction_section([con])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("claims", "expected"),
+    [
+        (("Resolves on Monday", "Resolves on Friday"), True),
+        (("Resolves on Tuesday", "Resolves on Friday"), False),
+        (("outside shown excerpt", "Resolves on Friday"), False),
+        (("Resolves on Mon", "Resolves on Friday"), False),
+        (("Resolves on", "Resolves on"), False),
+        (("Resolves on Friday", "Resolves on Monday"), False),
+    ],
+)
+async def test_conflict_claims_must_match_their_displayed_source(monkeypatch, claims, expected):
+    from app.services import model_router
+
+    async def complete(_task, prompt, **kwargs):
+        assert "outside shown excerpt" not in prompt
+        return SimpleNamespace(content=json.dumps({
+            "contradictions": [{"subject": "resolution date", "claims": [
+                {"index": index, "claim": claim} for index, claim in enumerate(claims)
+            ]}],
+        }))
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    rows = [
+        {"source": "service record", "content": "Resolves on\n   Monday" + " " + "X" * 420
+         + " outside shown excerpt", "authority_score": 0.9},
+        {"source": "operations record", "content": "Resolves on Friday", "authority_score": 0.5},
+    ]
+    found = await detect_contradictions(query="When is resolution due?", rows=rows)
+    if expected:
+        assert len(found) == 1
+        assert found[0].winner_index == 0
+        assert found[0].claims[0]["claim"] == "Resolves on Monday"
+    else:
+        assert found == []

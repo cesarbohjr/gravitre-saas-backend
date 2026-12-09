@@ -145,7 +145,7 @@ def get_connector(
     for env in connector_environment_candidates(environment_name):
         r = (
             client.table("connectors")
-            .select("id, org_id, type, status, config, environment, created_at, updated_at")
+            .select("id, org_id, type, vendor, status, config, environment, created_at, updated_at")
             .eq("id", connector_id)
             .eq("org_id", org_id)
             .eq("environment", env)

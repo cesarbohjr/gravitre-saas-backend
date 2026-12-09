@@ -8,6 +8,7 @@ drop, not a context cancel.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from app.core.logging import get_logger
@@ -17,10 +18,27 @@ logger = get_logger(__name__)
 AUDIT_TTS_CONTEXT_CANCEL = "voice.tts.context_cancelled"
 
 
+@dataclass(frozen=True, slots=True)
+class TTSContextCancelTarget:
+    context_id: str | None
+    websocket: Any
+
+
+def capture_elevenlabs_tts_context(tts: Any) -> TTSContextCancelTarget:
+    """Snapshot the active synthesis identity before sending a stop frame."""
+    websocket = getattr(tts, "_websocket", None)
+    getter = getattr(tts, "get_active_audio_context_id", None)
+    active = getter() if callable(getter) else None
+    if not active:
+        active = getattr(tts, "_turn_context_id", None)
+    return TTSContextCancelTarget(str(active) if active else None, websocket)
+
+
 async def cancel_elevenlabs_tts_context(
     tts: Any,
     *,
     keep_session: bool = True,
+    target: TTSContextCancelTarget | None = None,
 ) -> dict[str, Any]:
     """Stop the current synthesis context; keep the ElevenLabs WS if it is open."""
     result: dict[str, Any] = {
@@ -34,20 +52,19 @@ async def cancel_elevenlabs_tts_context(
         result["error"] = "tts_missing"
         return result
 
-    ws_before = getattr(tts, "_websocket", None)
-    context_id = None
-    getter = getattr(tts, "get_active_audio_context_id", None)
-    if callable(getter):
+    if target is None:
         try:
-            context_id = getter()
+            target = capture_elevenlabs_tts_context(tts)
         except Exception as exc:  # noqa: BLE001
             result["error"] = f"context_id:{exc.__class__.__name__}"
             return result
-    if not context_id:
-        turn_id = getattr(tts, "_turn_context_id", None)
-        if turn_id:
-            context_id = turn_id
-    result["context_id"] = str(context_id) if context_id else None
+    ws_before = target.websocket
+    context_id = target.context_id
+    result["context_id"] = context_id
+    if getattr(tts, "_websocket", None) is not ws_before:
+        result["method"] = "noop_session_changed"
+        result["session_kept"] = False
+        return result
 
     closer = getattr(tts, "_close_context", None)
     interrupted = getattr(tts, "on_audio_context_interrupted", None)

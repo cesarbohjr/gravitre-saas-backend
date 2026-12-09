@@ -40,6 +40,13 @@ _FRESHNESS_HALF_LIFE_DAYS = 180.0
 _NEAR_DUPLICATE_MIN_CHARS = 40
 _SOURCE_RENDER_OVERHEAD_TOKENS = 16
 _TRUNCATION_MARKER = "\n[TRUNCATED TO CONTEXT BUDGET]"
+FABRIC_REFERENCE_SCOPE = "Platform reference only; not proof of customer state, permission, or a verified outcome."
+_FABRIC_EVIDENCE_KINDS = frozenset({"knowledge_pack", "knowledge_fabric"})
+
+
+def is_fabric_evidence(kind: Any) -> bool:
+    return isinstance(kind, str) and kind.strip().lower() in _FABRIC_EVIDENCE_KINDS
+
 
 
 @dataclass(frozen=True)
@@ -58,6 +65,7 @@ class ContextSource:
             + len(self.source_type)
             + (2 * len(self.label))
             + 100
+            + (len(FABRIC_REFERENCE_SCOPE) if self.source_type == "knowledge_fabric" else 0)
         )
         return max(_SOURCE_RENDER_OVERHEAD_TOKENS, wrapper_chars // 4)
 
@@ -442,6 +450,9 @@ def evidence_rows_to_context_sources(
             or ""
         ).strip()
         stable_material = f"{identity}\n{content}" if identity else content
+        chunk_id = row.get("chunk_id")
+        if source_type == "knowledge_fabric" and isinstance(chunk_id, str) and chunk_id:
+            stable_material = f"{chunk_id}\n{stable_material}"
         digest = hashlib.sha256(stable_material.encode("utf-8")).hexdigest()[:16]
         overlap = _term_overlap(query_terms, _terms(content))
         metadata = dict(row)
@@ -489,6 +500,7 @@ def render_context_sources(sources: list[ContextSource]) -> str:
     parts: list[str] = []
     for source in sources:
         heading = labels.get(source.source_type, "CONTEXT SOURCE")
+        scope_note = f"{FABRIC_REFERENCE_SCOPE}\n" if source.source_type == "knowledge_fabric" else ""
         safe_id = html.escape(source.source_id, quote=True)
         safe_type = html.escape(source.source_type, quote=True)
         safe_label = html.escape(source.label, quote=True)
@@ -504,6 +516,7 @@ def render_context_sources(sources: list[ContextSource]) -> str:
             f"{heading}:\n"
             f'<context_source id="{safe_id}" type="{safe_type}" label="{safe_label}"{as_of_attr}>\n'
             f"Source: {safe_label}\n"
+            f"{scope_note}"
             f"{safe_content.strip()}\n"
             "</context_source>"
         )
@@ -521,6 +534,44 @@ def _parse_when(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+_APPLICABILITY_FIELDS = ("effective_at", "valid_from", "valid_until", "superseded_at")
+_UTC_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
+
+
+def _applicability_stamp(value: Any) -> datetime | None:
+    """Use the corpus's UTC calendar-day convention, never guess a local instant."""
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+        if _UTC_DATE.fullmatch(value):
+            return stamp.replace(tzinfo=UTC)
+        return stamp.astimezone(UTC) if stamp.utcoffset() is not None else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def evidence_applicability(
+    metadata: dict[str, Any], now: datetime,
+) -> tuple[dict[str, datetime], str | None]:
+    window = {}
+    for field in _APPLICABILITY_FIELDS:
+        value = metadata.get(field)
+        if value is None:
+            continue
+        stamp = _applicability_stamp(value)
+        if stamp is None:
+            return {}, "unknown_applicability"
+        window[field] = stamp
+    if "superseded_at" in window and window["superseded_at"] <= now:
+        return window, "superseded"
+    if "valid_until" in window and window["valid_until"] <= now:
+        return window, "expired"
+    if any(window[key] > now for key in ("effective_at", "valid_from") if key in window):
+        return window, "not_yet_effective"
+    return window, None
+
+
 def apply_source_freshness(
     sources: list[ContextSource],
     *,
@@ -528,8 +579,9 @@ def apply_source_freshness(
 ) -> tuple[list[ContextSource], list[dict[str, Any]]]:
     """Prefer current evidence (CROSS_SOURCE_CONTEXT_FRESHNESS_V1).
 
-    A source superseded, or past its ``valid_until``, is left out. A source with
-    an updated or effective date gets a bounded score adjustment that decays
+    An explicit validity window gates eligibility before ranking. Unknown
+    applicability is not the same as absent metadata. An applicable source
+    with an update or start date then gets a bounded adjustment that decays
     with age (half-life 180 days) and carries ``as_of`` so the prompt shows the
     date next to the excerpt. Sources without dates are unchanged.
     """
@@ -538,19 +590,16 @@ def apply_source_freshness(
     excluded: list[dict[str, Any]] = []
     for source in sources:
         md = source.metadata
-        superseded = _parse_when(md.get("superseded_at"))
-        if superseded is not None and superseded <= now:
-            excluded.append({"id": source.source_id, "type": source.source_type, "reason": "superseded"})
-            continue
-        until = _parse_when(md.get("valid_until"))
-        if until is not None and until < now:
-            excluded.append({"id": source.source_id, "type": source.source_type, "reason": "expired"})
+        window, reason = evidence_applicability(md, now)
+        if reason is not None:
+            excluded.append({"id": source.source_id, "type": source.source_type, "reason": reason})
             continue
         dates = [
             d
             for d in (
                 _parse_when(md.get("last_updated")),
-                _parse_when(md.get("effective_at")),
+                window.get("effective_at"),
+                window.get("valid_from"),
                 _parse_when(md.get("observed_at")),
             )
             if d is not None and d <= now

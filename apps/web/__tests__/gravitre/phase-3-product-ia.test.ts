@@ -221,7 +221,7 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     expect(src).toMatch(/Waiting on you/)
     expect(src).toMatch(/Past SLA/)
     expect(src).toMatch(/Reject with a reason/)
-    expect(src).toMatch(/approvalsApi\.reject\(a\.id, \{ comment: reason \}\)/)
+    expect(src).toMatch(/approvalsApi\.reject\(a\.id, \{ comment: reason \}(, scope)?\)/)
     expect(src).not.toMatch(/AI-approved/)
     expect(src).not.toMatch(/hidden lg:block/)
     expect(src).toMatch(/data-testid="approval-mobile-actions"/)

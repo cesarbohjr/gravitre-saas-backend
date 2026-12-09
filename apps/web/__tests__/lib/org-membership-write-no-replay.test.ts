@@ -52,7 +52,8 @@ describe("apiFetch membership recovery", () => {
     expect(response.status).toBe(403)
     expect(calls).toHaveLength(1)
     expect(calls[0]).toMatchObject({ method: "POST", org: "org-a" })
-    // The stale selection is still repaired for the next deliberate action.
-    expect(JSON.parse(window.localStorage.getItem(ORG_STORAGE_KEY) ?? "{}").id).toBe("org-b")
+    // A denied write changes nothing: no replay and no workspace switch. The next read
+    // repairs the stale selection (see the test above).
+    expect(JSON.parse(window.localStorage.getItem(ORG_STORAGE_KEY) ?? "{}").id).toBe("org-a")
   })
 })

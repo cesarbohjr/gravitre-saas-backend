@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { serverBackendOrigin } from "@/lib/public-urls"
 
 const REDACTED_PREFIXES = ["/api/internal", "/api/admin"]
 
@@ -29,9 +30,8 @@ function redactOpenApi(spec: Record<string, unknown>): Record<string, unknown> {
 }
 
 export async function GET() {
-  const backendUrl = (process.env.FASTAPI_BASE_URL || "http://localhost:8000")
-    .trim()
-    .replace(/\/+$/, "")
+  // One resolver for every server-side caller (DEC-017).
+  const backendUrl = serverBackendOrigin()
 
   try {
     const response = await fetch(`${backendUrl}/openapi.json`, {

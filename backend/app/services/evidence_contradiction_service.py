@@ -9,7 +9,7 @@ confidence over evidence that did not agree with itself.
 Resolution uses only signals that already exist and are already populated:
 
   ``authority_score``  registry-backed source authority (knowledge_fabric)
-  ``effective_at`` / ``valid_from`` / ``last_updated``  effective dating
+  ``effective_at`` / ``valid_from`` / ``valid_until``  temporal applicability
   ``superseded_at`` / ``superseded_by``  explicit supersession
   ``kind``  org-private evidence outranks general knowledge for org-specific
             questions, since a customer's own record is the authority on itself
@@ -23,6 +23,8 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from math import isfinite
 from typing import Any
 
 from app.config import Settings
@@ -38,7 +40,11 @@ _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 _ORG_PRIVATE_KINDS = frozenset({"knowledge", "memory", "hybrid_memory", "graph"})
 _GENERAL_KINDS = frozenset({"knowledge_pack", "internet", "intelligence_pack"})
 
-_DATE_KEYS = ("effective_at", "valid_from", "last_updated", "published_at")
+_MAX_SHOWN_SOURCES = 8
+_DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+_START_KEYS = ("effective_at", "valid_from")
+_DATE_KEYS = (*_START_KEYS, "last_updated", "published_at")
+_WINDOW_KEYS = (*_START_KEYS, "valid_until", "superseded_at")
 
 
 @dataclass
@@ -48,6 +54,9 @@ class Contradiction:
     resolution: str = "unresolved"
     winner_index: int | None = None
     rationale: str = ""
+    # Internal prompt context only; public evidence keeps its existing shape.
+    _excluded: set[int] = field(default_factory=set, init=False, repr=False, compare=False)
+    _window_applied_at: datetime | None = field(default=None, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -63,7 +72,7 @@ class Contradiction:
                     "claim": str(c.get("claim") or "")[:240],
                     "authority_score": c.get("authority_score"),
                     "as_of": c.get("as_of"),
-                    "superseded": bool(c.get("superseded")),
+                    "superseded": _is_superseded(c, self._window_applied_at or datetime.now(UTC)),
                 }
                 for c in self.claims[:4]
             ],
@@ -76,6 +85,58 @@ def _as_of(row: dict[str, Any]) -> str | None:
         if value:
             return str(value)
     return None
+
+
+def _effective_date(value: Any) -> tuple[str, date | datetime] | None:
+    """Compare like precision only; never infer a timezone or order strings."""
+    if not isinstance(value, str):
+        return None
+    try:
+        if _DATE_ONLY.fullmatch(value):
+            return ("date", date.fromisoformat(value))
+        stamp = datetime.fromisoformat(value)
+        if stamp.utcoffset() is not None:
+            return ("instant", stamp.astimezone(UTC))
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
+def _cutoff(value: tuple[str, date | datetime], when: datetime) -> date | datetime:
+    return when.date() if value[0] == "date" else when
+
+
+def _is_superseded(claim: dict[str, Any], when: datetime) -> bool:
+    if claim.get("superseded_at") is not None:
+        stamped = _effective_date(claim["superseded_at"])
+        # A dated replacement is not in force early, even when a successor
+        # reference was populated during scheduling.
+        return bool(stamped and stamped[1] <= _cutoff(stamped, when))
+    return bool(claim.get("superseded") or claim.get("superseded_by"))
+
+
+def _not_current(claim: dict[str, Any], when: datetime) -> bool:
+    for key in _START_KEYS:
+        stamped = _effective_date(claim.get(key))
+        if stamped and stamped[1] > _cutoff(stamped, when):
+            return True
+    expiry = _effective_date(claim.get("valid_until"))
+    if expiry:
+        # Match Knowledge Fabric: valid_until is exclusive at either precision.
+        return expiry[1] <= _cutoff(expiry, when)
+    return False
+
+
+def _rank_date(claim: dict[str, Any]) -> tuple[str, date | datetime] | None:
+    # Older internal callers can still supply an already interpreted effective
+    # date as as_of. Runtime retrieval carries the real keys; an update or
+    # publication date may be shown but cannot bring a policy into force.
+    if not any(key in claim for key in _START_KEYS):
+        return _effective_date(claim.get("as_of"))
+    dates = [_effective_date(claim[key]) for key in _START_KEYS if claim.get(key) is not None]
+    if not dates or any(value is None for value in dates) or len({value[0] for value in dates if value}) != 1:
+        return None
+    return max((value for value in dates if value), key=lambda value: value[1])
 
 
 # Authority is decisive only when the gap is real rather than ranking noise.
@@ -95,11 +156,13 @@ def _authority(row: dict[str, Any]) -> float | None:
     looked alive under synthetic scores.
     """
     value = row.get("authority_score")
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         score = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not isfinite(score) or not 0 <= score <= 100:
         return None
     return score / 100.0 if score > 1.0 else score
 
@@ -116,9 +179,23 @@ def resolve_contradiction(
     contradiction: Contradiction,
     *,
     query: str = "",
+    evaluated_at: datetime | None = None,
 ) -> Contradiction:
-    """Apply existing authority / freshness / supersession signals, in that order."""
+    """Reconcile evidence at a trusted point in time, not a date parsed from prose."""
     claims = contradiction.claims
+    contradiction.winner_index = None
+    contradiction._excluded.clear()
+    contradiction._window_applied_at = None
+    if evaluated_at is not None and (
+        not isinstance(evaluated_at, datetime) or evaluated_at.utcoffset() is None
+    ):
+        contradiction.resolution = "unresolved"
+        contradiction.rationale = "the evidence evaluation time is not an unambiguous instant"
+        return contradiction
+    when = evaluated_at.astimezone(UTC) if evaluated_at is not None else datetime.now(UTC)
+    temporal = any(any(c.get(key) is not None for key in _WINDOW_KEYS) for c in claims)
+    if temporal or evaluated_at is not None:
+        contradiction._window_applied_at = when
     if len(claims) < 2:
         contradiction.resolution = "not_a_conflict"
         contradiction.rationale = "fewer than two claims"
@@ -126,31 +203,60 @@ def resolve_contradiction(
 
     # 1. Explicit supersession is the strongest signal available: the corpus
     #    itself says one document replaced the other.
-    live = [c for c in claims if not c.get("superseded")]
-    superseded = [c for c in claims if c.get("superseded")]
-    if live and superseded:
-        winner = live[0]
-        contradiction.resolution = "resolved_supersession"
-        contradiction.winner_index = winner.get("index")
+    superseded = [c for c in claims if _is_superseded(c, when)]
+    in_window = [c for c in claims if c not in superseded and not _not_current(c, when)]
+    contradiction._excluded = {
+        c["index"] for c in claims if c not in in_window and type(c.get("index")) is int
+    }
+    if not in_window:
+        contradiction.resolution = "unresolved"
         contradiction.rationale = (
-            f"{len(superseded)} conflicting claim(s) come from documents marked "
-            f"superseded; kept the live source "
-            f"{str(winner.get('source') or winner.get('kind'))!r}"
+            "all conflicting sources are marked superseded" if len(superseded) == len(claims)
+            else "no conflicting source is applicable at the evaluated time"
         )
         return contradiction
+    # Missing metadata still follows the legacy authority ladder. Malformed
+    # explicit applicability is different: don't silently treat it as current.
+    if any(
+        c.get(key) is not None and _effective_date(c[key]) is None
+        for c in in_window for key in _WINDOW_KEYS
+    ):
+        contradiction.resolution = "unresolved"
+        contradiction.rationale = "a conflicting source has an invalid or ambiguous applicability date"
+        return contradiction
+    if len(in_window) == 1 and len(in_window) < len(claims):
+        winner = in_window[0]
+        contradiction.winner_index = winner.get("index")
+        if len(superseded) == len(claims) - 1:
+            contradiction.resolution = "resolved_supersession"
+            contradiction.rationale = (
+                f"{len(superseded)} conflicting claim(s) come from documents marked "
+                f"superseded; kept the live source "
+                f"{str(winner.get('source') or winner.get('kind'))!r}"
+            )
+        else:
+            contradiction.resolution = "resolved_freshness"
+            contradiction.rationale = "the other sources are not applicable at the evaluated time"
+        return contradiction
+    # Multiple applicable claims remain contenders.
+    claims = in_window
 
-    # 2. Effective dating — a current statement beats a stale one on the same
-    #    subject. Only usable when every claim carries a date.
-    dated = [c for c in claims if c.get("as_of")]
-    if len(dated) == len(claims) and len({str(c["as_of"]) for c in dated}) > 1:
-        winner = max(dated, key=lambda c: str(c["as_of"]))
-        loser_dates = sorted(str(c["as_of"]) for c in dated if c is not winner)
-        contradiction.resolution = "resolved_freshness"
-        contradiction.winner_index = winner.get("index")
-        contradiction.rationale = (
-            f"most recent effective date {str(winner['as_of'])} beats {', '.join(loser_dates)}"
-        )
-        return contradiction
+    # 2. Effective dating can decide only with complete comparable dates and
+    #    a uniquely newest claim. A tie never chooses by input order.
+    dated = [(c, _rank_date(c)) for c in claims]
+    if all(value is not None for _, value in dated) and len({value[0] for _, value in dated}) == 1:
+        newest = max(value[1] for _, value in dated)
+        latest = [c for c, value in dated if value[1] == newest]
+        if len(latest) == 1:
+            winner = latest[0]
+            loser_dates = sorted(value[1].isoformat() for c, value in dated if c is not winner)
+            contradiction.resolution = "resolved_freshness"
+            contradiction.winner_index = winner.get("index")
+            contradiction.rationale = (
+                f"most recent effective date {newest.isoformat()} beats {', '.join(loser_dates)}"
+            )
+            return contradiction
+        claims = latest
 
     # 3. Source authority, when the gap is real rather than noise.
     scored = [(c, _authority(c)) for c in claims]
@@ -173,7 +279,7 @@ def resolve_contradiction(
     if _is_org_specific(query):
         org_claims = [c for c in claims if str(c.get("kind") or "") in _ORG_PRIVATE_KINDS]
         general = [c for c in claims if str(c.get("kind") or "") in _GENERAL_KINDS]
-        if len(org_claims) == 1 and general:
+        if len(org_claims) == 1 and len(general) == len(claims) - 1:
             winner = org_claims[0]
             contradiction.resolution = "resolved_org_precedence"
             contradiction.winner_index = winner.get("index")
@@ -185,9 +291,8 @@ def resolve_contradiction(
 
     contradiction.resolution = "unresolved"
     contradiction.rationale = (
-        "no supersession marker, no complete effective dating, no decisive "
-        "authority gap, and not an org-specific question — conflict surfaced "
-        "rather than guessed"
+        "no unique winner among the remaining claims from supersession, "
+        "comparable dates, authority, or organizational precedence"
     )
     return contradiction
 
@@ -199,20 +304,23 @@ async def detect_contradictions(
     settings: Settings | None = None,
     org_id: str | None = None,
     routing_tier: str = "multi_step",
+    evaluated_at: datetime | None = None,
 ) -> list[Contradiction]:
     """Ask for genuine factual conflicts only — not tone or phrasing differences."""
     usable = [
         r
         for r in (rows or [])
         if isinstance(r, dict) and str(r.get("content") or "").strip()
-    ]
+    ][:_MAX_SHOWN_SOURCES]
     if len(usable) < 2:
         return []
 
+    excerpts: list[str] = []
     lines: list[str] = []
-    for index, row in enumerate(usable[:8]):
+    for index, row in enumerate(usable):
         label = str(row.get("citation") or row.get("source") or row.get("kind") or "source")
-        body = str(row.get("content") or "").strip().replace("\n", " ")[:420]
+        body = " ".join(str(row.get("content") or "").split())[:420]
+        excerpts.append(body)
         lines.append(f"[{index}] ({row.get('kind') or 'source'} — {label[:70]})\n{body}")
 
     prompt = (
@@ -226,7 +334,9 @@ async def detect_contradictions(
         'Return JSON only: {"contradictions": [{"subject": str, '
         '"claims": [{"index": int, "claim": str}]}]}. '
         "Empty list if the sources genuinely agree. Each contradiction must cite "
-        "at least two source indexes."
+        "at least two source indexes. Each claim must be an exact, contiguous quote "
+        "from that indexed excerpt, at most 300 characters. Include enough words "
+        "to preserve qualifiers, dates, units and negation. Do not paraphrase."
     )
 
     try:
@@ -247,42 +357,60 @@ async def detect_contradictions(
             return []
         parsed = json.loads(match.group(0))
     except Exception as exc:  # noqa: BLE001
-        logger.warning("contradiction_detect_failed org_id=%s error=%s", org_id, exc)
+        logger.warning("contradiction_detect_failed org_id=%s error_type=%s", org_id, type(exc).__name__)
         return []
 
+    when = evaluated_at if evaluated_at is not None else datetime.now(UTC)
     found: list[Contradiction] = []
-    for item in (parsed.get("contradictions") or [])[:4]:
+    items = parsed.get("contradictions") if isinstance(parsed, dict) else None
+    for item in items[:4] if isinstance(items, list) else ():
         if not isinstance(item, dict):
             continue
-        raw_claims = [c for c in (item.get("claims") or []) if isinstance(c, dict)]
+        raw_claims = item.get("claims")
+        if not isinstance(raw_claims, list) or not 2 <= len(raw_claims) <= len(usable):
+            continue
         claims: list[dict[str, Any]] = []
+        seen: set[int] = set()
         for claim in raw_claims:
-            try:
-                index = int(claim.get("index"))
-            except (TypeError, ValueError):
-                continue
-            if not 0 <= index < len(usable):
-                continue
+            index = claim.get("index") if isinstance(claim, dict) else None
+            if type(index) is not int or not 0 <= index < len(usable) or index in seen:
+                break
+            quoted = claim.get("claim")
+            quote = " ".join(quoted.split()) if isinstance(quoted, str) else ""
+            if not quote or len(quote) > 300:
+                break
+            # An index is a pointer, not proof that the assessor read this fact.
+            # Bind quotes to the same bounded text sent to the assessor; word
+            # boundaries prevent treating part of a token/number as the quote.
+            pattern = (r"(?<!\w)" if re.match(r"\w", quote[0]) else "") + re.escape(quote)
+            if re.match(r"\w", quote[-1]):
+                pattern += r"(?!\w)"
+            if not re.search(pattern, excerpts[index]):
+                break
+            seen.add(index)
             row = usable[index]
             claims.append(
                 {
                     "index": index,
-                    "claim": str(claim.get("claim") or "")[:300],
+                    "claim": quote,
                     "kind": row.get("kind"),
                     "source": row.get("source") or row.get("citation"),
                     "citation": row.get("citation"),
                     "authority_score": _authority(row),
                     "as_of": _as_of(row),
-                    "superseded": bool(row.get("superseded_at") or row.get("superseded_by")),
+                    **{key: row.get(key) for key in (*_WINDOW_KEYS, "superseded_by")},
                 }
             )
-        # Two claims from the same source is a paraphrase, not a conflict.
-        if len({c["index"] for c in claims}) < 2:
+        # Do not resolve an altered subset if a reference is invalid.
+        if len(claims) != len(raw_claims) or len({claim["claim"].casefold() for claim in claims}) < 2:
             continue
         found.append(
             resolve_contradiction(
                 Contradiction(subject=str(item.get("subject") or "")[:200], claims=claims),
                 query=query,
+                evaluated_at=when if evaluated_at is not None or any(
+                    c.get(key) is not None for c in claims for key in _WINDOW_KEYS
+                ) else None,
             )
         )
     return found
@@ -305,16 +433,29 @@ def format_contradiction_section(contradictions: list[Contradiction]) -> str:
                 f"- CONFLICT on {con.subject or 'a retrieved fact'} — RESOLVED: use "
                 f"{winner_label!r}. Reason: {con.rationale}. Do not repeat the "
                 f"superseded or lower-authority version."
+                + (
+                    f" This preference is scoped to {con._window_applied_at.isoformat()}; "
+                    "do not generalize it to a different historical or future period."
+                    if con._window_applied_at is not None else ""
+                )
             )
         else:
+            live = [c for c in con.claims if c.get("index") not in con._excluded]
             claim_bits = "; ".join(
                 f"{str(c.get('source') or c.get('kind'))!r} says {str(c.get('claim') or '')[:140]}"
-                for c in con.claims[:3]
+                for c in (live or con.claims)[:3]
             )
             lines.append(
                 f"- CONFLICT on {con.subject or 'a retrieved fact'} — UNRESOLVED: "
                 f"{claim_bits}. Tell the user these sources disagree and what each "
                 f"says. Do not silently pick one."
+                + (
+                    " None is applicable at the evaluated time; do not use them as current evidence."
+                    if not live else (
+                        " Some sources fall outside the evaluated time; do not use those as current evidence."
+                        if con._excluded and con._window_applied_at is not None else ""
+                    )
+                )
             )
     return (
         "EVIDENCE CONFLICTS DETECTED ACROSS SOURCES (handle explicitly):\n"

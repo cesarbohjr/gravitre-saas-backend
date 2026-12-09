@@ -259,7 +259,9 @@ def stub_sources(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     import app.services.adaptive_research_cascade as cascade
 
     monkeypatch.setattr(cascade, "assess_internal_retrieval_thinness", lambda **_: False)
-    monkeypatch.setattr(cascade, "should_run_internet_research", lambda *a, **k: False)
+    from app.services import web_research
+
+    monkeypatch.setattr(web_research, "is_web_research_provider_configured", lambda _: True)
     return calls
 
 
@@ -637,3 +639,234 @@ def test_unresolved_conflict_forces_a_confidence_note() -> None:
     assert summary is not None
     assert summary["source_conflicts"]["unresolved"] == 1
     assert "disagree" in summary["confidence_note"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response,expected_gap", [
+    ('{"stance":"correct","keep":[1,9]}', "invalid_evidence_reference"),
+    ('{"stance":"correct","keep":[true]}', "invalid_evidence_reference"),
+    ('{"sufficient":"false"}', None),
+])
+async def test_sufficiency_does_not_certify_unreviewed_evidence(monkeypatch, response, expected_gap):
+    from app.services import model_router
+
+    async def complete(*args, **kwargs):
+        assert "Unshown excerpt" not in args[1]
+        return SimpleNamespace(content=response)
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    result = await assess_evidence_sufficiency(
+        query="What is our delivery status?",
+        rows=[{"content": f"Status excerpt {i}"} for i in range(8)] + [{"content": "Unshown excerpt"}],
+        bar=sufficiency_bar_for(query="What is our delivery status?"),
+    )
+    assert result.sufficient is False
+    assert result.should_escalate
+    assert not result.keep_indices
+    if expected_gap:
+        assert result.gaps == [expected_gap]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unshown", [False, True])
+async def test_real_turn_reports_live_conflict_but_never_resolves_unshown_claim(
+    monkeypatch, stub_sources, unshown,
+):
+    from app.services import model_router
+
+    async def packs(**kwargs):
+        return ("PACKS", {"fabric_hit_count": 2}, [
+            {"kind": "knowledge_pack", "source": "retired rule", "content": "old", "superseded_by": "rule v2"},
+            {"kind": "knowledge_pack", "source": "current policy", "content": "ready"},
+        ])
+
+    async def rag(**kwargs):
+        return ("RAG", {"org_rag_chunk_count": 1}, [
+            {"kind": "knowledge", "source": "current record", "content": "pending"},
+        ])
+
+    async def model(_task, prompt, **kwargs):
+        if "GENUINE factual contradictions" in prompt:
+            index = 8 if unshown else 2
+            return SimpleNamespace(content=(
+                '{"contradictions":[{"subject":"delivery","claims":['
+                '{"index":0,"claim":"old"},{"index":1,"claim":"ready"},'
+                f'{{"index":{index},"claim":"pending"}}]}}]}}'
+            ))
+        return SimpleNamespace(content='{"stance":"correct","keep":[]}')
+
+    monkeypatch.setattr(ctx_mod, "_retrieve_knowledge_packs", packs)
+    monkeypatch.setattr(ctx_mod, "_retrieve_org_rag", rag)
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=model))
+
+    block, meta = await ctx_mod.build_unified_turn_knowledge_context(
+        org_id="org-1",
+        query="What was the shipment's delivery status last quarter?",
+        client=object(),
+        settings=_settings(evidence_contradiction_check_enabled=True),
+        classification={"department": "sales"},
+        knowledge_assignments=[{"source_type": "knowledge_pack", "source_id": "pack.logistics", "enabled": True}],
+    )
+    assert meta["evidenceSufficiency"]["final_sufficient"] is True
+    if unshown:
+        assert meta["evidenceConflicts"]["count"] == 0
+        assert "CONFLICT on" not in block
+    else:
+        assert meta["evidenceConflicts"]["unresolved"] == 1
+        assert meta["evidenceConflicts"]["details"][0]["winner_index"] is None
+        assert "UNRESOLVED" in block
+        assert "Do not silently pick one" in block
+        assert summarize_evidence_process(meta)["evidence_met_standard"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("signals", "expected"), [
+    ({"effective_at": "not a date", "freshness_score": True}, None),
+    ({"effective_at": "2026-02-30", "freshness_score": float("inf")}, None),
+    ({"valid_from": "2026-04-05T09:00:00", "freshness_score": "0.9"}, None),
+    ({"effective_at": "invalid", "published_at": "2026-04-05"}, "published_at=2026-04-05"),
+    ({"freshness_score": 0}, "freshness_estimate=0"),
+    ({"valid_from": "2026-04-05T09:00:00+00:00"}, "valid_from=2026-04-05T09:00:00+00:00"),
+])
+async def test_assessor_sees_the_same_freshness_signals_used_by_the_gate(monkeypatch, signals, expected):
+    import app.services.model_router as mr
+
+    prompts = []
+
+    class Router:
+        async def complete(self, _task, prompt, **_options):
+            prompts.append(prompt)
+            return SimpleNamespace(content='{"stance":"ambiguous","reason":"reviewed","gaps":[]}')
+
+    monkeypatch.setattr(mr, "get_model_router", lambda: Router())
+    question = "What is the current statutory filing deadline?"
+    rows = [
+        {"citation": "Registry A", "content": "Filing dates vary by activity.", **signals},
+        {"citation": "Registry B", "content": "Additional notices are available."},
+    ]
+    verdict = await assess_evidence_sufficiency(query=question, rows=rows, bar=sufficiency_bar_for(query=question))
+    assert verdict.assessor == "llm"
+    assert len(prompts) == 1
+    if expected is None:
+        assert "effective date or last-updated signal" in prompts[0]
+        assert "no_freshness_signal" in verdict.gaps
+    else:
+        assert expected in prompts[0]
+        assert "no_freshness_signal" not in verdict.gaps
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep,sufficient,retained,gap", [
+    ("[1]", False, [], "no_citable_source"),
+    ("[2]", True, [1], None),
+    ("[]", True, list(range(8)), None),
+])
+async def test_regulatory_verdict_applies_to_the_evidence_actually_retained(
+    monkeypatch, keep, sufficient, retained, gap,
+):
+    from app.services import model_router
+
+    async def complete(_task, prompt, **kwargs):
+        assert "Unreviewed overflow" not in prompt
+        return SimpleNamespace(content='{"stance":"correct","keep":' + keep + '}')
+
+    monkeypatch.setattr(model_router, "get_model_router", lambda: SimpleNamespace(complete=complete))
+    rows = [{"content": f"Excerpt {i}"} for i in range(8)]
+    rows[1]["url"] = "https://example.test/regulation"
+    rows.append({"content": "Unreviewed overflow", "citation": "Unreviewed"})
+    query = "What is the required regulatory definition?"
+    verdict = await assess_evidence_sufficiency(
+        query=query, rows=rows, bar=sufficiency_bar_for(query=query), settings=_settings(),
+    )
+    assert verdict.sufficient is sufficient
+    assert verdict.keep_indices == retained
+    assert verdict.gaps == ([gap, "no_freshness_signal"] if gap else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active_ranking", [False, True])
+@pytest.mark.parametrize("internet_enabled", [False, True])
+async def test_terminal_wrong_evidence_is_not_rendered_or_ranked(
+    monkeypatch, stub_sources, active_ranking, internet_enabled,
+):
+    from app.services import evidence_sufficiency_service as suff
+
+    async def incorrect(*, bar, **_):
+        return SufficiencyVerdict(
+            sufficient=False, bar=bar, assessor=suff.ASSESSOR_LLM,
+            reason="Unrelated evidence", stance=suff.STANCE_INCORRECT,
+        )
+
+    monkeypatch.setattr(suff, "assess_evidence_sufficiency", incorrect)
+    block, meta = await ctx_mod.build_unified_turn_knowledge_context(
+        org_id="fixture", query="Which competitors did we lose deals to last quarter and why?",
+        client=object(), settings=_settings(
+            evidence_sufficiency_max_rounds=1,
+            internet_research_enabled=internet_enabled,
+            cross_source_context_engine_enabled=active_ranking,
+        ),
+        classification={"department": "sales"},
+        knowledge_assignments=[
+            {"source_type": "knowledge_pack", "source_id": "pack.sales", "enabled": True}
+        ],
+    )
+    loop = meta["evidenceSufficiency"]
+    assert loop["additional_rounds_used"] == 1
+    assert loop["final_stance"] == "incorrect"
+    assert "NO USABLE EVIDENCE" in block
+    assert not any(term in block for term in ("pack text", "rag text", "web text", "graph text", "WEB", "GRAPH"))
+    assert meta["contextRanking"]["selectedCount"] == 0
+    assert stub_sources["order"][-1] == ("internet" if internet_enabled else "business_graph")
+
+
+@pytest.mark.asyncio
+async def test_deep_investigation_does_not_spend_disabled_public_web_budget(monkeypatch, stub_sources):
+    from app.services import evidence_sufficiency_service as suff
+
+    monkeypatch.setattr(suff, "assess_evidence_sufficiency", _always(False))
+    _, meta = await ctx_mod.build_unified_turn_knowledge_context(
+        org_id="fixture", query="Which competitors did we lose deals to last quarter and why?",
+        client=object(), settings=_settings(internet_research_enabled=False),
+        classification={"department": "sales"},
+    )
+    assert "internet" not in stub_sources["order"]
+    assert "business_graph" in stub_sources["order"]
+    assert meta["evidenceSufficiency"]["additional_rounds_used"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ranked", [False, True])
+async def test_out_of_window_batches_never_reach_judge_or_prompt(monkeypatch, stub_sources, ranked):
+    from app.services import evidence_sufficiency_service as suff
+
+    async def rag(**_):
+        return "OLD RAG BLOCK", {}, [
+            {"kind": "knowledge", "content": "CURRENT EXCERPT", "source": "current"},
+            {"kind": "knowledge", "content": "FUTURE EXCERPT", "valid_from": "9999-01-01"},
+        ]
+
+    async def graph(**_):
+        return "OLD GRAPH BLOCK", {}, [
+            {"kind": "graph", "content": "EXPIRED EXCERPT", "valid_until": "2001-01-01"},
+        ]
+
+    seen = []
+
+    async def judge(**kwargs):
+        seen.append([row["content"] for row in kwargs["rows"]])
+        return SufficiencyVerdict(sufficient=len(seen) == 2, bar=kwargs["bar"],
+                                  assessor="deterministic", reason="fixture", gaps=[], confidence=None)
+
+    monkeypatch.setattr(ctx_mod, "_retrieve_org_rag", rag)
+    monkeypatch.setattr(ctx_mod, "_retrieve_business_graph", graph)
+    monkeypatch.setattr(suff, "assess_evidence_sufficiency", judge)
+    block, meta = await ctx_mod.build_unified_turn_knowledge_context(
+        org_id="org-1", query="What is our applicable account pricing?",
+        client=None, settings=_settings(cross_source_context_freshness_v1=True,
+                                       cross_source_context_engine_enabled=ranked),
+        classification={"department": "sales"},
+    )
+    assert seen == [["CURRENT EXCERPT"], ["CURRENT EXCERPT"]]
+    assert "CURRENT EXCERPT" in block
+    assert all(item not in block for item in ("OLD RAG BLOCK", "OLD GRAPH BLOCK",
+                                              "FUTURE EXCERPT", "EXPIRED EXCERPT"))
+    assert meta["temporalEvidenceExcluded"] == {"not_yet_effective": 1, "expired": 1}

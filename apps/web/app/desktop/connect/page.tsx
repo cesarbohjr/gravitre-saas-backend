@@ -7,6 +7,7 @@ import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { PRODUCTION_BACKEND_URL, publicAppUrl } from "@/lib/public-urls"
 import { Button } from "@/components/ui/button"
 import { createCompanionSession } from "@/lib/companion-session"
+import { desktopCallbackScheme } from "@/lib/desktop-callback"
 
 // The desktop app shows the same code while it waits, and only accepts a
 // deep link that carries it back.
@@ -60,7 +61,9 @@ function DesktopConnectInner() {
         app_base: publicAppUrl(),
       })
       setStatus("Opening the desktop app…")
-      window.location.href = `gravitre://auth?${link.toString()}`
+      // An absolute custom-scheme URL for the desktop app, not a page of this site.
+      const callback = new URL(`${desktopCallbackScheme(process.env.NEXT_PUBLIC_DESKTOP_CALLBACK_SCHEME)}://auth?${link.toString()}`)
+      window.location.assign(callback.href)
       setTimeout(() => {
         setBusy(false)
         setStatus(

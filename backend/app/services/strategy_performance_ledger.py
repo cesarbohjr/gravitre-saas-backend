@@ -29,6 +29,17 @@ MIN_SAMPLES_FOR_UCB = 5
 PROVIDER_STRATEGY_KEYS = ("provider:openai", "provider:anthropic", "provider:google")
 
 
+def _validated_strategy_weight(value: Any) -> float | None:
+    """Accept only weights in the same range as versioned learning storage."""
+    if isinstance(value, bool):
+        return None
+    try:
+        weight = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return weight if math.isfinite(weight) and 0.5 <= weight <= 2.0 else None
+
+
 def _ucb_score(wins: int, losses: int, total_trials: int) -> float:
     decided = wins + losses
     if decided <= 0:
@@ -117,8 +128,12 @@ class StrategyPerformanceLedger:
         *,
         segment_key: str | None = None,
         since_days: int = 30,
+        strategy_family: str | None = None,
     ) -> dict[str, Any]:
-        since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
+        # Take one UTC boundary for this read; a future-dated row cannot
+        # be evidence for a strategy selected now.
+        as_of = datetime.now(timezone.utc)
+        since = (as_of - timedelta(days=since_days)).isoformat()
 
         def _read() -> list[dict[str, Any]]:
             query = (
@@ -128,10 +143,15 @@ class StrategyPerformanceLedger:
                 .eq("org_id", org_id)
                 .eq("strategy_key", strategy_key)
                 .gte("created_at", since)
+                .lte("created_at", as_of.isoformat())
             )
             if segment_key:
                 query = query.eq("segment_key", segment_key)
-            return query.limit(5000).execute().data or []
+            if strategy_family is not None:
+                query = query.eq("strategy_family", strategy_family)
+            # Limit the newest evidence, not whichever rows PostgreSQL
+            # happens to read first. IDs stabilize tied evidence times.
+            return query.order("created_at", desc=True).order("id", desc=True).limit(5000).execute().data or []
 
         try:
             # Sync Supabase read: off the event loop (it was the most frequent
@@ -143,7 +163,10 @@ class StrategyPerformanceLedger:
         losses = sum(1 for r in rows if r.get("outcome_polarity") == "loss")
         decided = wins + losses
         latencies = [int(r["latency_ms"]) for r in rows if r.get("latency_ms") is not None]
-        ucb = _ucb_score(wins, losses, max(len(rows), 1))
+        # Neutral rows are retained for audit (including rollbacks), not
+        # evidence for exploring a strategy. Counting them would let a
+        # rolled-back win keep raising the strategy's exploration score.
+        ucb = _ucb_score(wins, losses, max(decided, 1))
         return {
             "strategy_key": strategy_key,
             "sample_size": len(rows),
@@ -172,7 +195,7 @@ class StrategyPerformanceLedger:
             key=lambda item: (
                 item.get("win_rate") is not None,
                 item.get("win_rate") or 0.0,
-                item.get("sample_size") or 0,
+                item.get("decided_samples") or 0,
             ),
             reverse=True,
         )
@@ -241,14 +264,56 @@ class StrategyPerformanceLedger:
             self.rank_strategies(org_id, keys, segment_key=segment_key),
             get_org_learning_profile_service(self.settings).load_profile(org_id),
         )
-        segment_weights = (
-            (profile.get("segments") or {}).get(segment_key, {}).get("strategy_weights") or {}
-        )
         default_stats = next((item for item in ranked if item["strategy_key"] == default_key), None)
-        default_rate = (default_stats or {}).get("win_rate") or 0.0
+        invalid_evidence = {
+            "selected_key": default_key,
+            "reason": "default_invalid_strategy_profile",
+            "bandit_version": bandit_version,
+            "stats": default_stats,
+            "segment_key": segment_key,
+        }
+        segments = profile.get("segments", {})
+        if not isinstance(segments, dict):
+            return invalid_evidence
+        segment = segments.get(segment_key, {})
+        if not isinstance(segment, dict):
+            return invalid_evidence
+        segment_weights = segment.get("strategy_weights", {})
+        if not isinstance(segment_weights, dict):
+            return invalid_evidence
+        # Versioned weights take precedence over legacy mutable profile weights.
+        try:
+            versioned = await run_io(lambda: self._client().table("nexus_strategy_learning_state")
+                .select("strategy_key,weight").eq("org_id", org_id).eq("segment_key", segment_key).execute().data or [])
+            segment_weights = {**segment_weights, **{r["strategy_key"]: r["weight"] for r in versioned}}
+        except Exception:
+            pass
+        weights = {key: _validated_strategy_weight(segment_weights.get(key, 1.0)) for key in keys}
+        if weights[default_key] is None:
+            return invalid_evidence
+        # Invalid persisted weights may neither promote a strategy nor crash
+        # the shared model route; only a missing weight takes the neutral prior.
+        ranked = [item for item in ranked if weights.get(item["strategy_key"]) is not None]
+        # An unmeasured default is not a 0% competitor. Keep the default here
+        # (or let the caller fall back from a sparse cluster to its base segment)
+        # unless both arms have the existing minimum decided UCB support.
+        if (
+            default_stats is None
+            or int(default_stats.get("decided_samples") or 0) < MIN_SAMPLES_FOR_UCB
+            or default_stats.get("win_rate") is None
+            or default_stats.get("ucb_score") is None
+        ):
+            return {
+                "selected_key": default_key,
+                "reason": "default_insufficient_evidence",
+                "bandit_version": bandit_version,
+                "stats": default_stats,
+                "segment_key": segment_key,
+            }
+        default_rate = default_stats["win_rate"]
         for item in ranked:
-            weight = float(segment_weights.get(item["strategy_key"]) or 1.0)
-            if item.get("ucb_score") is not None:
+            weight = weights[item["strategy_key"]]
+            if weight is not None and item.get("ucb_score") is not None:
                 item["weighted_ucb_score"] = round(float(item["ucb_score"]) * weight, 4)
         for item in ranked:
             if item["strategy_key"] == default_key:

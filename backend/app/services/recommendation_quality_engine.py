@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from math import isfinite
 import uuid
 from typing import Any
 from uuid import uuid4
@@ -9,6 +10,7 @@ from uuid import uuid4
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.services.outcome_learning_service import get_outcome_learning_service
+from app.services.nexus_outcome_provenance import verified_play_result, recommendation_learning_id
 
 logger = get_logger(__name__)
 
@@ -32,6 +34,23 @@ def _row_play_key(row: dict[str, Any]) -> str:
     return str(row.get("play_key") or row.get("playKey") or play.get("key") or "").strip()
 
 
+def _unit_score(value: Any) -> float | None:
+    """Preserve legitimate zero; malformed evidence must never boost ranking."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        score = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return score if isfinite(score) and 0.0 <= score <= 1.0 else None
+
+
+def _observed_score(row: Any) -> float | None:
+    if isinstance(row, dict) and row.get("status") == "ok":
+        return _unit_score(row.get("score"))
+    return None
+
+
 class RecommendationQualityEngine:
     """Closes the loop between recommendation generation and historical outcomes."""
 
@@ -51,21 +70,24 @@ class RecommendationQualityEngine:
             if department
             else {"status": "insufficient_data"}
         )
-        dept_score = float(dept_summary.get("score") or 0.0) if dept_summary.get("status") == "ok" else 0.5
+        observed_department = _observed_score(dept_summary)
+        dept_score = 0.5 if observed_department is None else observed_department
 
         ranked: list[tuple[float, dict[str, Any]]] = []
         for row in recommendations:
             raw_conf = row.get("confidence")
             if raw_conf is None:
                 raw_conf = row.get("score")
-            base = float(raw_conf) if raw_conf is not None else 0.5
+            base = 0.5 if raw_conf is None else _unit_score(raw_conf)
+            if base is None:
+                continue
             rec_id = str(row.get("id") or row.get("recommendation_id") or "")
             historical = await self._historical_success_rate(org_id, rec_id, row)
             quality = round(min(1.0, 0.55 * base + 0.25 * historical + 0.2 * dept_score), 4)
             enriched = dict(row)
             enriched["quality_score"] = quality
             enriched["historical_success_rate"] = historical
-            enriched["department_outcome_score"] = dept_score if dept_summary.get("status") == "ok" else None
+            enriched["department_outcome_score"] = observed_department
             if quality >= MIN_QUALITY_THRESHOLD:
                 ranked.append((quality, enriched))
         ranked.sort(key=lambda item: item[0], reverse=True)
@@ -165,7 +187,7 @@ class RecommendationQualityEngine:
 
         rows = (
             client.table("intelligence_outcome_events")
-            .select("id, metadata")
+            .select("*")
             .eq("org_id", org_id)
             .eq("workflow_run_id", run_id)
             .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
@@ -178,11 +200,12 @@ class RecommendationQualityEngine:
         for row in rows:
             meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             event = _PLAY_RESULT_LEARNING_EVENTS.get(str(meta.get("verification_state") or ""))
-            key = str(play_key or meta.get("play_key") or "").strip()
-            if event is None or meta.get("verified") is not True or not key or not row.get("id"):
+            key = str(meta.get("play_key") or "").strip()
+            if (event is None or not key or (play_key and play_key != key)
+                    or row.get("workflow_run_id") != run_id or not verified_play_result(row, org_id, event)):
                 counts["not_verified"] += 1
                 continue
-            learning_id = str(uuid.uuid5(_LEARNING_ID_NAMESPACE, f"play_result:{row['id']}"))
+            learning_id = recommendation_learning_id(str(row["id"]))
             existing = (
                 client.table("intelligence_outcome_events")
                 .select("id")
@@ -202,6 +225,9 @@ class RecommendationQualityEngine:
                 event,
                 department=department,
                 task_type="play_business_result",
+                before_value=row.get("before_value"),
+                after_value=row.get("after_value"),
+                measured_at=row.get("measured_at"),
                 metadata={"source_play_result_id": str(row["id"]), "workflow_run_id": run_id},
                 outcome_id=learning_id,
                 client=client,
@@ -233,7 +259,7 @@ class RecommendationQualityEngine:
                 org_id=org_id,
                 recommendation_id=rec_id,
                 department=department,
-                confidence_score=float(raw_conf) if raw_conf is not None else None,
+                confidence_score=_unit_score(raw_conf),
             )
         return await self.rank_recommendations(enriched, org_id=org_id, department=department)
 
@@ -280,7 +306,8 @@ class RecommendationQualityEngine:
             if department
             else {"status": "insufficient_data"}
         )
-        dept_score = float(dept_summary.get("score") or 0.0) if dept_summary.get("status") == "ok" else 0.5
+        observed_department = _observed_score(dept_summary)
+        dept_score = 0.5 if observed_department is None else observed_department
         for row in candidates:
             persona_key = str(row.get("persona_key") or row.get("department") or "")
             historical = 0.5
@@ -291,12 +318,15 @@ class RecommendationQualityEngine:
                     persona_key,
                     since_days=90,
                 )
-                if result.get("status") == "ok":
-                    historical = float(result.get("score") or 0.5)
+                observed = _observed_score(result)
+                if observed is not None:
+                    historical = observed
             raw_base = row.get("score")
             if raw_base is None:
                 raw_base = row.get("confidence")
-            base = float(raw_base) if raw_base is not None else 0.55
+            base = 0.55 if raw_base is None else _unit_score(raw_base)
+            if base is None:
+                continue
             quality = round(min(1.0, 0.5 * base + 0.3 * historical + 0.2 * dept_score), 4)
             enriched = dict(row)
             enriched["quality_score"] = quality
@@ -332,20 +362,23 @@ class RecommendationQualityEngine:
                 recommendation_id,
                 since_days=90,
             )
-            if result.get("status") == "ok":
-                return float(result.get("score") or 0.5)
+            observed = _observed_score(result)
+            if observed is not None:
+                return observed
         play_key = _row_play_key(row)
         if play_key and outcome_learning_enabled(self.settings):
             result = await self._outcomes.calculate_outcome_score(
                 org_id, "recommendation", f"{PLAY_RECOMMENDATION_PREFIX}{play_key}", since_days=90
             )
-            if result.get("status") == "ok":
-                return float(result.get("score") or 0.5)
+            observed = _observed_score(result)
+            if observed is not None:
+                return observed
         source = str(row.get("source") or row.get("suggestion_type") or row.get("suggestionType") or "")
         if source:
             result = await self._outcomes.calculate_outcome_score(org_id, "recommendation_type", source, since_days=90)
-            if result.get("status") == "ok":
-                return float(result.get("score") or 0.5)
+            observed = _observed_score(result)
+            if observed is not None:
+                return observed
         return 0.5
 
 

@@ -20,12 +20,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from app.core.logging import get_logger
 from app.marketplace.schemas import PredicateConfig, RecipeContributionConfig, VerificationRecipeConfig
 from app.outcome_packs.predicates import evaluate_predicate, evaluate_value, parse_time, read_field
 from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT, AttributionType, SourceRecordRef
+
+if TYPE_CHECKING:
+    from app.services.core_offline_measurement_source import FixtureTransport
 
 logger = get_logger(__name__)
 
@@ -224,6 +227,15 @@ def evaluate_contribution(
     metric = contribution.metric_key
     if record.get("current") is None:
         return ContributionDecision(metric, "undecided", reason="source record could not be read")
+    if metric in {"tickets_rescued", "tickets_resolved_within_sla"} and "_core_sealed_sla" in record:
+        from app.services.core_offline_measurement_source import SealedSlaObservation
+
+        observation = record["_core_sealed_sla"]
+        if not isinstance(observation, SealedSlaObservation):
+            return ContributionDecision(metric, "undecided", reason="sealed SLA verification unavailable")
+        if not observation.on_time:
+            return ContributionDecision(metric, "failure", 0.0, 0.0, reason="sealed SLA deadline exceeded")
+        return ContributionDecision(metric, "success", 1.0, 0.0)
     if contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record):
         value = evaluate_value(contribution.value, record)
         baseline = evaluate_value(contribution.baseline, record)
@@ -284,6 +296,10 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     signals = learning_signals().get(metric) or {}
     event = signals.get("improved_event" if success else "declined_event")
     if not event:
+        return
+    from app.services.nexus_outcome_provenance import verified_play_result
+
+    if not verified_play_result(verified, org_id, event):
         return
     now = _now().isoformat()
     try:
@@ -547,6 +563,25 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
     return list(q.order("created_at", desc=False).limit(max(1, min(int(limit), 1000))).execute().data or [])
 
 
+def _requires_scoped_reader(row: dict[str, Any]) -> bool:
+    metadata = row.get("metadata")
+    return isinstance(metadata, dict) and any(key in metadata for key in (
+        "nexus_core_receipt_id", "nexus_environment_id", "core_run_environment_id",
+    ))
+
+
+def _defer_unbound_scope(total: MeasurementSummary, row: dict[str, Any]) -> None:
+    # The generic reader is explicitly production-scoped. A persisted receipt
+    # or environment pin cannot be downgraded to that legacy context during
+    # retries, including when a received scope claim is malformed.
+    total.pending += 1
+    total.exceptions.append({
+        "outcomeId": str(row.get("id") or ""),
+        "kind": "scoped_reader_required",
+        "message": "No independently scoped source reader is available.",
+    })
+
+
 def measure_record_now(
     client: Any,
     org_id: str,
@@ -564,12 +599,19 @@ def measure_record_now(
 
         now = now or _now()
         types = [record_type] if record_type else sorted({r.record_type for _, r in verification_recipes() if r.source_system == system})
-        reader = reader or tool_reader(client, org_id, settings)
+        legacy_reader = None
         total = MeasurementSummary()
         for rtype in types:
             key = record_key(system, rtype, record_id)
             for row in _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=50, record=key):
-                total.merge(measure_actioned_row(client, org_id, row, reader=reader, now=now, only_record=key))
+                if _requires_scoped_reader(row):
+                    _defer_unbound_scope(total, row)
+                    continue
+                if reader is None and legacy_reader is None:
+                    legacy_reader = tool_reader(client, org_id, settings)
+                row_reader = reader if reader is not None else legacy_reader
+                assert row_reader is not None
+                total.merge(measure_actioned_row(client, org_id, row, reader=row_reader, now=now, only_record=key))
         return total.verified
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measure_record_now_failed org_id=%s system=%s err=%s", org_id, system, exc)
@@ -583,6 +625,7 @@ def measure_pending_play_results(
     settings: Any = None,
     limit: int = 200,
     reader: RecordReader | None = None,
+    scoped_fixture_transport: FixtureTransport | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Scheduled job: measure every open ACTIONED result (all packs, all departments)."""
@@ -598,10 +641,25 @@ def measure_pending_play_results(
         row_org = str(row.get("org_id") or "")
         if not row_org:
             continue
-        if reader is not None:
+        if _requires_scoped_reader(row):
+            from app.services.core_offline_measurement_source import eligible, scoped_fixture_reader
+
+            metadata = row["metadata"]
+            if (scoped_fixture_transport is None or not eligible(settings)
+                    or "nexus_core_receipt_id" not in metadata or "nexus_environment_id" not in metadata
+                    or "core_run_environment_id" in metadata):
+                _defer_unbound_scope(total, row)
+                continue
+            row_reader = scoped_fixture_reader(
+                client, settings=settings, org_id=row_org, actioned_id=str(row.get("id") or ""),
+                transport=scoped_fixture_transport,
+            )
+        elif reader is not None:
             row_reader = reader
         else:
-            row_reader = readers.setdefault(row_org, tool_reader(client, row_org, settings))
+            if row_org not in readers:
+                readers[row_org] = tool_reader(client, row_org, settings)
+            row_reader = readers[row_org]
         try:
             total.merge(measure_actioned_row(client, row_org, row, reader=row_reader, now=now))
         except Exception as exc:  # noqa: BLE001

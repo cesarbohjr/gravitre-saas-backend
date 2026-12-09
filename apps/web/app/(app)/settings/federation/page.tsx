@@ -33,6 +33,7 @@ import { useAuth } from "@/lib/auth-context"
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { useSettingsSectionNav } from "@/lib/settings-nav"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
+import { useActiveWorkspaceScope, useApprovalWorkspace, type ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
 import type { FederationConnectorGrant, FederationDelegatedTask, FederationHandoff } from "@/types/api"
 import {
   FEDERATION_TABS,
@@ -56,13 +57,27 @@ export default function FederationPage() {
   return (
     <AppShell title="Settings">
       <Suspense fallback={null}>
-        <FederationContent />
+        <ScopedFederation />
       </Suspense>
     </AppShell>
   )
 }
 
-function FederationContent() {
+const WORKSPACE_CHANGED = "Nothing was sent, because your workspace or environment changed."
+
+/**
+ * Federation crosses organizations, so its lists and actions belong to one signed-in user and
+ * workspace: the cache is keyed by that identity and the page remounts when it changes, so another
+ * workspace's partners, grants or handoffs are never shown or acted on here.
+ */
+function ScopedFederation() {
+  const { identity, loading } = useApprovalWorkspace()
+  if (!identity) return <p className="p-5 text-sm text-muted-foreground">{loading ? "Loading your workspace…" : "Select a workspace and sign in to view federation."}</p>
+  return <FederationContent key={identity.key} identity={identity} />
+}
+
+function FederationContent({ identity }: { identity: ApprovalWorkspaceIdentity }) {
+  const { isCurrent } = useActiveWorkspaceScope(identity)
   const { loading: authLoading } = useAuth()
   const { isAdmin, showAdmin } = useOrgAdmin()
   const onSectionChange = useSettingsSectionNav("federation")
@@ -78,25 +93,25 @@ function FederationContent() {
     error: partnershipsError,
     isLoading: loadingPartners,
     mutate: mutatePartners,
-  } = useSWR("federation/partnerships", () => federationApi.listPartnerships())
+  } = useSWR(["federation/partnerships", identity.key], () => federationApi.listPartnerships())
   const {
     data: handoffsData,
     error: handoffsError,
     isLoading: loadingHandoffs,
     mutate: mutateHandoffs,
-  } = useSWR("federation/handoffs", () => federationApi.listHandoffs({ direction: "all" }))
+  } = useSWR(["federation/handoffs", identity.key], () => federationApi.listHandoffs({ direction: "all" }))
   const {
     data: grantsData,
     error: grantsError,
     isLoading: loadingGrants,
     mutate: mutateGrants,
-  } = useSWR("federation/grants", () => federationApi.listConnectorGrants())
+  } = useSWR(["federation/grants", identity.key], () => federationApi.listConnectorGrants())
   const {
     data: tasksData,
     error: tasksError,
     isLoading: loadingTasks,
     mutate: mutateTasks,
-  } = useSWR("federation/delegated-tasks", () => federationApi.listDelegatedTasks({ direction: "all" }))
+  } = useSWR(["federation/delegated-tasks", identity.key], () => federationApi.listDelegatedTasks({ direction: "all" }))
 
   const partnerships = useMemo(
     () => (partnershipsData?.partnerships ?? []) as FederationPartnershipRow[],
@@ -119,49 +134,73 @@ function FederationContent() {
   }
 
   async function handlePartnerAction(action: "accept" | "reject" | "revoke", partnership: FederationPartnershipRow) {
+    if (!isCurrent()) {
+      toast.error(WORKSPACE_CHANGED)
+      return
+    }
     try {
       if (action === "accept") await federationApi.acceptPartnership(partnership.id)
       if (action === "reject") await federationApi.rejectPartnership(partnership.id)
       if (action === "revoke") await federationApi.revokePartnership(partnership.id)
+      if (!isCurrent()) return
       toast.success(
         action === "accept" ? "Partnership activated" : action === "reject" ? "Invitation declined" : "Partnership revoked",
       )
       await refreshAll()
     } catch (err) {
+      if (!isCurrent()) return
       toast.error("Action failed", { description: err instanceof Error ? err.message : "Please try again." })
     }
   }
 
   async function handleHandoffAction(action: "accept" | "reject", handoff: FederationHandoff) {
+    if (!isCurrent()) {
+      toast.error(WORKSPACE_CHANGED)
+      return
+    }
     try {
       if (action === "accept") await federationApi.acceptHandoff(handoff.id)
       if (action === "reject") await federationApi.rejectHandoff(handoff.id)
+      if (!isCurrent()) return
       toast.success(action === "accept" ? "Handoff accepted" : "Handoff declined")
       await mutateHandoffs()
     } catch (err) {
+      if (!isCurrent()) return
       toast.error("Action failed", { description: err instanceof Error ? err.message : "Please try again." })
     }
   }
 
   async function handleGrantAction(action: "accept" | "reject" | "revoke", grant: FederationConnectorGrant) {
+    if (!isCurrent()) {
+      toast.error(WORKSPACE_CHANGED)
+      return
+    }
     try {
       if (action === "accept") await federationApi.acceptConnectorGrant(grant.id)
       if (action === "reject") await federationApi.rejectConnectorGrant(grant.id)
       if (action === "revoke") await federationApi.revokeConnectorGrant(grant.id)
+      if (!isCurrent()) return
       toast.success(action === "accept" ? "Grant accepted" : action === "reject" ? "Grant declined" : "Grant revoked")
       await mutateGrants()
     } catch (err) {
+      if (!isCurrent()) return
       toast.error("Grant action failed", { description: err instanceof Error ? err.message : "Please try again." })
     }
   }
 
   async function handleDelegatedTaskAction(action: "accept" | "reject", task: FederationDelegatedTask) {
+    if (!isCurrent()) {
+      toast.error(WORKSPACE_CHANGED)
+      return
+    }
     try {
       if (action === "accept") await federationApi.acceptDelegatedTask(task.id)
       if (action === "reject") await federationApi.rejectDelegatedTask(task.id)
+      if (!isCurrent()) return
       toast.success(action === "accept" ? "Task accepted" : "Task declined")
       await mutateTasks()
     } catch (err) {
+      if (!isCurrent()) return
       toast.error("Task action failed", { description: err instanceof Error ? err.message : "Please try again." })
     }
   }

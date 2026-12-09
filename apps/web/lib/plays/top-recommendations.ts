@@ -1,23 +1,27 @@
 /**
  * Plays → Top recommendations. Joins what Core already says, and nothing else:
- *   - the plan of each active measurable Goal (Core objective progress: `plan[]` with `why`),
- *   - Nexus evidence recommendations (`recommended_play_key`, advisory only),
+ *   - the plan of each active Core-measured Goal (objective progress: `plan[]` with `why`),
+ *   - Intelligence evidence recommendations (`recommended_play_key`, advisory only),
  *   - `/api/plays` readiness and installation for the three states people need apart:
  *     connected, installed, and allowed to act.
  * No score is invented: order is "moves a goal's main number", then "supports a goal", then
- * "Nexus evidence only", and within each, closer to running first.
+ * "evidence only", and within each, closer to running first.
+ *
+ * Every read is made for one workspace by the caller; nothing here fetches.
  */
 import type { ObjectiveProgress, PlayListItem } from "@/lib/api"
 import type { EvidenceRecommendation } from "@/lib/intelligence-evidence-api"
 import { tierOf } from "@/components/plays/plays-board-model"
 import { humanizeMetricKey } from "@/lib/dashboard/business-kpis"
+import { CANONICAL_GOAL_CATEGORY } from "@/lib/goals/goals-overview"
+import { PROMOTION_PERIODS } from "@/lib/goals/goal-promotion"
 
 /** How a goal's result is counted, as Core reports it. Unknown stays null. */
 export type GoalMeasure = { metricKey: string; target: number | null; period: string | null; current: number | null }
 
 export type GoalPlan = { goalId: string; statement: string; plan: ObjectiveProgress["plan"]; measure?: GoalMeasure | null }
 
-/** How firmly Nexus matched the records behind a recommendation. */
+/** How firmly Intelligence matched the records behind a recommendation. */
 export type EvidenceStrength = "confirmed" | "candidate" | "unknown"
 
 export type RecommendationReason =
@@ -35,7 +39,7 @@ export type RecommendationReason =
        * names, so only the count is shown (vendor labels are a Core ask).
        */
       systemCount?: number
-      /** Nexus's own estimate; null means none was made, never zero. */
+      /** Intelligence's own estimate; null means none was made, never zero. */
       impact?: number | null
       causalClaim?: boolean
       approvalRequired?: boolean
@@ -43,7 +47,7 @@ export type RecommendationReason =
 
 /**
  * What a recommendation rests on, strongest first. "library" is a catalog suggestion that
- * nothing in this workspace's data points to; it must never read as Nexus intelligence.
+ * nothing in this workspace's data points to; it must never read as evidence-based advice.
  */
 export type RecommendationBasis = "goal_and_evidence" | "goal" | "evidence" | "library"
 
@@ -238,27 +242,27 @@ export function reasonLine(r: TopRecommendation): string {
     const more = goals.length > 1 ? ` and ${goals.length - 1} more ${goals.length === 2 ? "goal" : "goals"}` : ""
     return main ? `Moves the main number of “${statement}”${more}.` : `Supports “${statement}”${more}.`
   }
-  if (evidence.length) return `Nexus: ${evidence[0].title}. Review before acting.`
+  if (evidence.length) return `Evidence: ${evidence[0].title}. Review before acting.`
   return "Recommended."
 }
 
 export const CONNECTED_LABEL = (c: Connected): string =>
   c.state === "yes" ? "Connected" : c.state === "no" ? (c.needs.length === 1 ? `Needs ${c.needs[0]}` : "Not connected") : "Connection unknown"
 export const INSTALLED_LABEL: Record<Installed, string> = { yes: "Installed", paused: "Set-up paused", no: "Not installed" }
-export const CAN_ACT_LABEL: Record<CanAct, string> = { yes: "Can act", observe: "Observe only", recommend: "Recommend only", no: "Can't act yet" }
+export const CAN_ACT_LABEL: Record<CanAct, string> = { yes: "Act granted", observe: "Observe only", recommend: "Recommend only", no: "Not on" }
 
 export type RecommendationSources = {
   goals: GoalPlan[]
   evidence: EvidenceRecommendation[]
   /** Goals whose plan could not be read: said, never silently dropped. */
   goalsUnread: number
-  /** Nexus evidence could not be read (not served, forbidden or failed). */
+  /** Evidence could not be read (not served, forbidden or failed). */
   evidenceUnavailable: boolean
 }
 
 const MAX_GOALS = 6
 
-/** Reads the sources for one workspace. Each failure is reported, and none is filled in. */
+/** Reads the sources for one workspace (the caller binds the scope). Each failure is reported, and none is filled in. */
 export async function loadRecommendationSources(deps: {
   listGoals: () => Promise<Array<{ id: string; objective: string; category?: string | null; status: string }>>
   progress: (goalId: string) => Promise<ObjectiveProgress>
@@ -266,7 +270,7 @@ export async function loadRecommendationSources(deps: {
 }): Promise<RecommendationSources> {
   const [goalsResult, evidenceResult] = await Promise.allSettled([deps.listGoals(), deps.evidence()])
   const measurable = goalsResult.status === "fulfilled"
-    ? goalsResult.value.filter((g) => g.category === "objective" && g.status === "active").slice(0, MAX_GOALS)
+    ? goalsResult.value.filter((g) => g.category === CANONICAL_GOAL_CATEGORY && g.status === "active").slice(0, MAX_GOALS)
     : []
   const plans = await Promise.allSettled(measurable.map((g) => deps.progress(g.id)))
   const goals: GoalPlan[] = []
@@ -295,13 +299,13 @@ export async function loadRecommendationSources(deps: {
 
 /** What the recommendation rests on, in plain words. Library picks say they are not personal. */
 export const BASIS_LABEL: Record<RecommendationBasis, string> = {
-  goal_and_evidence: "Your goal and Nexus evidence",
-  goal: "Your goal's plan",
-  evidence: "Nexus evidence",
+  goal_and_evidence: "Goal plan and evidence",
+  goal: "Goal plan",
+  evidence: "Evidence in your systems",
   library: "Library suggestion",
 }
 
-/** How firmly Nexus matched the records, without upgrading a candidate to a finding. */
+/** How firmly the records matched, without upgrading a candidate to a finding. */
 export function evidenceLine(reason: Extract<RecommendationReason, { kind: "evidence" }>): string {
   const count = reason.recordCount ?? null
   const n = reason.systemCount ?? 0
@@ -312,18 +316,19 @@ export function evidenceLine(reason: Extract<RecommendationReason, { kind: "evid
   return `Based on ${records}${systems}. Match strength not reported.`
 }
 
-/** Nexus's impact estimate, or plainly none. */
+/** The impact estimate Core sent, or plainly none. */
 export function impactLine(reason: Extract<RecommendationReason, { kind: "evidence" }>): string {
-  const estimate = reason.impact != null ? `Nexus estimates an impact of ${reason.impact.toLocaleString()}.` : "No impact estimate."
-  return reason.causalClaim ? estimate : `${estimate} Nexus doesn’t claim this Play will cause a change.`
+  const estimate = reason.impact != null ? `Estimated impact: ${reason.impact.toLocaleString()}.` : "No impact estimate."
+  return reason.causalClaim ? estimate : `${estimate} It doesn’t claim this play will cause a change.`
 }
 
 /** How a goal's result is counted. A finished run is not the goal met. */
 export function measureLine(goal: GoalPlan): string {
   const m = goal.measure
   if (!m) return "Measurement not set yet. Runs are recorded, but nothing counts toward this goal until it is."
-  const target = m.target != null ? `, target ${m.target.toLocaleString()}${m.period ? ` per ${m.period}` : ""}` : ""
-  const now = m.current != null ? `. Verified now: ${m.current.toLocaleString()}` : ". No verified value yet"
+  const window = PROMOTION_PERIODS.find((p) => p.id === m.period)?.label.toLowerCase()
+  const target = m.target != null ? `, target ${m.target.toLocaleString()}${window ? `, ${window}` : ""}` : ""
+  const now = m.current != null ? `. Verified so far: ${m.current.toLocaleString()}` : ". No verified value yet"
   return `Counted on ${humanizeMetricKey(m.metricKey)}${target}${now}.`
 }
 
@@ -425,7 +430,7 @@ export function relevanceOf(r: TopRecommendation): { goalId: string; statement: 
   return { goalId: home.goalId, statement: home.statement.trim().replace(/[.!?。]+$/u, ""), label: home.movesPrimary ? "Moves the main number" : "Supports" }
 }
 
-/** The strongest evidence behind a Nexus recommendation, as the row shows it. */
+/** The strongest evidence behind an evidence recommendation, as the row shows it. */
 export function strengthLabel(r: TopRecommendation): { strength: EvidenceStrength; label: string } | null {
   const ev = r.reasons.filter((x): x is Extract<RecommendationReason, { kind: "evidence" }> => x.kind === "evidence")
   if (!ev.length) return null

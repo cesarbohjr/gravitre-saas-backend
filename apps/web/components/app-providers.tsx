@@ -9,6 +9,7 @@ import { NotificationProvider } from "@/components/gravitre/notification-center"
 import { OnboardingProvider } from "@/components/gravitre/onboarding-checklist"
 import { AuthProvider } from "@/lib/auth-context"
 import { OrgSyncBootstrap } from "@/components/gravitre/org-sync-bootstrap"
+import { WorkspaceBoundary } from "@/components/gravitre/workspace-boundary"
 import { EnterpriseBrandingProvider } from "@/lib/enterprise-branding-context"
 import { EntitlementsProvider } from "@/lib/entitlements-context"
 import { UserProfileProvider } from "@/lib/user-profile-context"
@@ -36,6 +37,8 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <MotionProvider>
         <AuthProvider>
           <OrgSyncBootstrap />
+          {/* Everything below holds workspace data, so it is dropped and remounted on a switch. */}
+          <WorkspaceBoundary>
           <EnterpriseBrandingProvider>
             <EntitlementsProvider>
               <UserProfileProvider>
@@ -73,6 +76,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
               </UserProfileProvider>
             </EntitlementsProvider>
           </EnterpriseBrandingProvider>
+          </WorkspaceBoundary>
           <Toaster position="bottom-right" />
         </AuthProvider>
       </MotionProvider>

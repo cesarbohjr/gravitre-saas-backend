@@ -112,6 +112,10 @@ class Settings(BaseSettings):
             "DOMAIN_RETRIEVAL_POLICY_ENABLED", "domain_retrieval_policy_enabled"
         ),
     )
+    # Development-only durable planner receipt lineage. Independent of
+    # adaptive learning; no ingress creates a durable decision by default.
+    nexus_durable_core_handoff_enabled: bool = False
+    core_trusted_play_delivery_enabled: bool = False
     domain_adaptive_learning_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices(
@@ -672,6 +676,8 @@ class Settings(BaseSettings):
     domain_event_relay_enabled: bool = False
     # Stale run recovery: marks runs left "running"/"verifying" by a dead worker as
     # failed / flagged_for_review / verification_inconclusive. Never re-runs work.
+    write_recovery_scheduler_enabled: bool = False
+    write_recovery_scheduler_interval_seconds: int = 120
     stale_run_recovery_enabled: bool = False
     stale_run_recovery_interval_seconds: int = 600
     stale_run_recovery_threshold_minutes: int = 60
@@ -754,6 +760,8 @@ class Settings(BaseSettings):
     # run on its linked work object, labels workflow-run predictions and feeds verified Play
     # results to recommendation learning. Needs DOMAIN_EVENT_RELAY_ENABLED as well.
     outcome_learning_handler_enabled: bool = False
+    # Core partial Play ACTIONED projection; separate from Nexus learning/handoff.
+    core_partial_play_step_outcomes_enabled: bool = False
     # Phase 7: per-dimension account health (/api/entities/health), no composite score.
     account_health_enabled: bool = False
     # Phase 7: daily rule-based behaviour signals (compute_entity_behavior_signals) for orgs
@@ -861,6 +869,26 @@ class Settings(BaseSettings):
     workflow_queue_enabled: bool = True
     workflow_queue_poll_seconds: int = 5
     workflow_queue_lease_seconds: int = 60
+    # P27-06: automatic orphan graph reconciliation is rollout-gated until
+    # provider-specific sandbox acceptance and lease fencing are approved.
+    workflow_orphan_recovery_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "WORKFLOW_ORPHAN_RECOVERY_ENABLED", "workflow_orphan_recovery_enabled",
+        ),
+    )
+    # P27-08: keep the API alive when a workflow-worker *process* dies.
+    # Disabled by default until a reviewed, controlled existing-Railway rollout.
+    workflow_worker_process_isolation_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "WORKFLOW_WORKER_PROCESS_ISOLATION_ENABLED",
+            "workflow_worker_process_isolation_enabled",
+        ),
+    )
+    workflow_orphan_recovery_interval_seconds: int = 60
+    workflow_orphan_stale_seconds: int = 3600
+    workflow_orphan_lease_seconds: int = 600
     workflow_queue_max_delivery_attempts: int = Field(
         default=5,
         validation_alias=AliasChoices(
@@ -900,6 +928,12 @@ class Settings(BaseSettings):
     elevenlabs_tts_model: str = Field(
         default="eleven_flash_v2_5",
         validation_alias=AliasChoices("ELEVENLABS_TTS_MODEL", "elevenlabs_tts_model"),
+    )
+    # Explicit operator-approved catalog for new Voice 3.0 selections.
+    # Empty preserves existing discovery until replacement voices are validated.
+    voice_3_approved_voice_ids: str = Field(
+        default="",
+        validation_alias=AliasChoices("VOICE_3_APPROVED_VOICE_IDS", "voice_3_approved_voice_ids"),
     )
     elevenlabs_default_voice: str = Field(
         default="sarah",
@@ -1174,6 +1208,24 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices(
             "VOICE_REQUEST_REVISIONS_V1", "voice_request_revisions_v1"
+        ),
+    )
+    # Voice V2: hard provider-final stabilization remains off until paired
+    # latency, short-approval and live-acoustic acceptance is certified.
+    voice_final_stability_v2: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("VOICE_FINAL_STABILITY_V2", "voice_final_stability_v2"),
+    )
+    voice_final_stability_normal_ms: int = Field(
+        default=400, ge=0, le=1500,
+        validation_alias=AliasChoices(
+            "VOICE_FINAL_STABILITY_NORMAL_MS", "voice_final_stability_normal_ms",
+        ),
+    )
+    voice_final_stability_approval_ms: int = Field(
+        default=1200, ge=0, le=1500,
+        validation_alias=AliasChoices(
+            "VOICE_FINAL_STABILITY_APPROVAL_MS", "voice_final_stability_approval_ms",
         ),
     )
     voice_tts_chunk_v2: bool = Field(
@@ -1585,7 +1637,9 @@ class Settings(BaseSettings):
 
             if os.getenv("DOMAIN_RETRIEVAL_POLICY_ENABLED") is None:
                 self.domain_retrieval_policy_enabled = True
-            if os.getenv("DOMAIN_ADAPTIVE_LEARNING_ENABLED") is None:
+            # An explicit opt-out from an initializer, env or dotenv is not
+            # an absent setting. Keep synthetic/replay baselines non-learning.
+            if "domain_adaptive_learning_enabled" not in self.model_fields_set:
                 self.domain_adaptive_learning_enabled = True
             if os.getenv("INTELLIGENCE_VISIBILITY_ENABLED") is None:
                 self.intelligence_visibility_enabled = True

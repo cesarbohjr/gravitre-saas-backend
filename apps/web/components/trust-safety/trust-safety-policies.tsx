@@ -1,5 +1,6 @@
 "use client"
 
+import { saveFailureMessage } from "@/lib/write-outcome"
 import { useMemo, useState } from "react"
 import useSWR from "swr"
 import { toast } from "./overlays/toast"
@@ -96,11 +97,14 @@ export function useApprovalRuleSaver(state: PolicyState, canEdit: boolean, onVie
         cancel: undo ? { label: "Undo", onClick: () => void save(before, key, false) } : undefined,
       })
     } catch (err) {
-      await rules.mutate(previous, { revalidate: false })
+      const failure = saveFailureMessage(err, "The approval rule wasn't saved")
+      // Only restore the old value when Core refused; otherwise read back what Core now holds.
+      if (failure.uncertain) await rules.mutate()
+      else await rules.mutate(previous, { revalidate: false })
       toast.error("Couldn’t save the approval rule", {
         eyebrow: "Policies",
-        description: err instanceof Error ? err.message : "Nothing was changed.",
-        action: { label: "Try again", onClick: () => void save(patch, key, undo) },
+        description: failure.message,
+        action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void save(patch, key, undo) },
       })
     } finally {
       setBusy(null)

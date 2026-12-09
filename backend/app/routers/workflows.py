@@ -110,6 +110,7 @@ from app.rag.ingest import get_source
 from app.services.goal_service import GoalService, get_goal_service
 from app.plays.workflow_bindings import play_binding_for_workflow
 from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
+from app.services import offline_play_submission as offline_submit
 from app.workflows.builder_sync import (
     definition_to_builder_nodes,
     prepare_builder_edge,
@@ -170,7 +171,8 @@ class ApprovalBatchItemDecision(BaseModel):
 
 
 class ApprovalBatchDecideRequest(BaseModel):
-    decisions: list[ApprovalBatchItemDecision] = Field(default_factory=list)
+    batch_id: UUID = Field(..., alias="batchId")
+    decisions: list[ApprovalBatchItemDecision] = Field(default_factory=list, max_length=100)
     resume: bool = Field(default=True, description="Resume run after all items decided")
 
 
@@ -1699,6 +1701,27 @@ async def execute_workflow(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
     """Create execute run. Approval required if policy requires it; else run immediately."""
+    return await _execute_workflow(body, current_user, org_id, environment_name, settings)
+
+
+def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: dict[str, Any]) -> None:
+    from app.workflows.binding_validation import missing_external_tool_inputs
+
+    missing = missing_external_tool_inputs(definition, parameters)
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "objective_inputs_required", "missingInputs": missing},
+        )
+
+
+async def _execute_workflow(
+    body: ExecuteRequest, current_user: dict, org_id: str | None, environment_name: str,
+    settings: Settings, *, offline_creation_permit: offline_submit.WorkflowCreationPermit | None = None,
+    objective_environment_id: str | None = None,
+    prepared_objective_scope: Any = None, prepared_objective_digest: str | None = None,
+) -> dict:
+    offline_submission = offline_creation_permit.consume() if offline_creation_permit is not None else None
     if org_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1707,6 +1730,11 @@ async def execute_workflow(
     start = time.perf_counter()
     workflow_id = str(body.workflow_id)
     client = get_supabase_client(settings)
+    if offline_submission is not None:
+        offline_submission.check_scope(
+            client, settings=settings, environment_name=environment_name, org_id=org_id,
+            actor_id=current_user.get("user_id"), workflow_id=workflow_id,
+        )
     plan = get_plan_for_org(client, org_id)
     wf = get_workflow_def(client, org_id, workflow_id)
     if not wf:
@@ -1754,6 +1782,7 @@ async def execute_workflow(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     parameters = validate_parameters(body.parameters)
+    parameters.pop("_core_objective_environment", None)
     parameters = enrich_vertical_workflow_parameters(
         org_id,
         workflow_id,
@@ -1762,6 +1791,28 @@ async def execute_workflow(
         client=client,
         environment_name=environment_name,
     )
+    if prepared_objective_scope is not None:
+        from app.services.objective_capability_binding import (
+            CapabilityBindingRequired, compile_current_fixture_objective,
+        )
+
+        if (offline_submission is not None or play_binding is None or not prepared_objective_digest
+                or objective_environment_id != prepared_objective_scope.environment_id
+                or prepared_objective_scope.org_id != org_id or prepared_objective_scope.environment_name != environment_name
+                or prepared_objective_scope.actor_id != current_user.get("user_id")
+                or prepared_objective_scope.play_key != body.play_key):
+            raise HTTPException(status_code=409, detail="Prepared Objective scope changed")
+        try:
+            compiled = compile_current_fixture_objective(
+                client, settings, scope=prepared_objective_scope, definition=definition,
+            )
+        except CapabilityBindingRequired as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if compiled["approval_scope"]["definition_digest"] != prepared_objective_digest:
+            raise HTTPException(status_code=409, detail="Prepared Objective workflow changed")
+        definition = compiled["definition"]
+    if objective_environment_id is not None:
+        _require_objective_workflow_inputs(definition, parameters)
     if play_binding is not None:
         requested_play = parameters.get("play") if isinstance(parameters.get("play"), dict) else {}
         parameters = {
@@ -1773,6 +1824,20 @@ async def execute_workflow(
                 "execution_authority": "canonical_workflow_runtime",
             },
         }
+    from app.services import core_trusted_play_delivery
+
+    parameters.pop(core_trusted_play_delivery.MODE_KEY, None)
+    parameters.pop(offline_submit.FENCE_KEY, None)
+    parameters.pop(offline_submit.READY_KEY, None)
+    if offline_submission is not None:
+        if play_binding is None or parameters["play"].get("run_id") != str(offline_submission.play_run_id):
+            raise offline_submit.blocked()
+        parameters[offline_submit.FENCE_KEY] = offline_submission.marker()
+        if core_trusted_play_delivery.eligible(settings):
+            parameters[core_trusted_play_delivery.MODE_KEY] = core_trusted_play_delivery.MODE
+        from app.services.workflow_approval_scope import seal_approval_scope
+
+        parameters["approval_scope"] = seal_approval_scope(definition)
     schema_version = active.get("schema_version") or definition.get("schema_version") or SCHEMA_VERSION
     run_hash = compute_run_hash(definition, parameters, schema_version)
 
@@ -1837,7 +1902,15 @@ async def execute_workflow(
     required_approvals = required_approvals_for_definition(client, org_id, definition, required_approvals)
 
     approval_required = required_approvals > 0
+    if offline_submission is not None and not approval_required:
+        raise offline_submit.blocked()
+    if objective_environment_id is not None:
+        if offline_submission is not None or play_binding is None or not approval_required:
+            raise HTTPException(status_code=409, detail="Objective Play requires current approval policy")
+        parameters["_core_objective_environment"] = objective_environment_id
     if approval_required:
+        from app.services.workflow_approval_scope import pending_approval_parameters
+
         try:
             run = create_execute_run(
                 client=client,
@@ -1845,7 +1918,7 @@ async def execute_workflow(
                 workflow_id=workflow_id,
                 triggered_by=current_user["user_id"],
                 definition_snapshot=definition,
-                parameters=parameters,
+                parameters=pending_approval_parameters(definition, parameters),
                 run_hash=run_hash,
                 status=RUN_STATUS_PENDING_APPROVAL,
                 approval_status="pending_approval",
@@ -1853,6 +1926,10 @@ async def execute_workflow(
                 approver_roles=approver_roles,
                 environment_name=environment_name,
                 workflow_version_id=workflow_version_id,
+                **({"offline_environment_id": str(offline_submission.environment_id)}
+                   if offline_submission is not None else {}),
+                **({"objective_environment_id": objective_environment_id}
+                   if objective_environment_id is not None else {}),
             )
         except Exception:
             active_run_id = check_concurrency(client, org_id, workflow_id, environment_name=environment_name)
@@ -1863,9 +1940,6 @@ async def execute_workflow(
                 )
             raise
         run_id = str(run["id"])
-        from app.services.workflow_approval_scope import persist_run_approval_scope
-
-        persist_run_approval_scope(client, run_id, definition)
         _record_workflow_run_usage(client, org_id, environment_name, plan)
         if approval_floor_applied:
             write_audit_event(
@@ -1888,6 +1962,10 @@ async def execute_workflow(
                 step_name=sdef["name"],
                 step_type=sdef["type"],
             )
+        if offline_submission is not None:
+            from app.workflows.repository import merge_run_parameters
+
+            merge_run_parameters(client, run_id, {offline_submit.READY_KEY: True})
         emit_execute_created(client, org_id, current_user["user_id"], run_id, workflow_id)
         emit_execute_pending_approval(client, org_id, current_user["user_id"], run_id, workflow_id)
         from app.services.approval_record_service import sync_workflow_pending_approval
@@ -2153,6 +2231,8 @@ def _open_pending_approval_run(
     approval record, audit events and the canvas write gate behave the same
     whichever surface started the run.
     """
+    from app.services.workflow_approval_scope import pending_approval_parameters
+
     start = start if start is not None else time.perf_counter()
     try:
         run = create_execute_run(
@@ -2161,7 +2241,7 @@ def _open_pending_approval_run(
             workflow_id=workflow_id,
             triggered_by=actor_id,
             definition_snapshot=definition,
-            parameters=parameters,
+            parameters=pending_approval_parameters(definition, parameters),
             run_hash=run_hash,
             status=RUN_STATUS_PENDING_APPROVAL,
             approval_status="pending_approval",
@@ -2182,9 +2262,6 @@ def _open_pending_approval_run(
             )
         raise
     run_id = str(run["id"])
-    from app.services.workflow_approval_scope import persist_run_approval_scope
-
-    persist_run_approval_scope(client, run_id, definition)
     _record_workflow_run_usage(client, org_id, environment_name, plan)
     if approval_floor_applied:
         write_audit_event(
@@ -2887,6 +2964,7 @@ async def approve_run(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=capability_denied_detail("approve_writes"),
         )
+    offline_submit.approval_ready(run, settings, client, environment_name)
     insert_run_approval(
         client=client,
         run_id=run_id_str,
@@ -3003,10 +3081,14 @@ async def approve_run(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Retrieval temporarily unavailable",
             )
+        # Approval can be revoked after claiming the run and before dispatch.
+        latest = await asyncio.to_thread(
+            get_run_with_steps, client, org_id, run_id_str, run_environment,
+        )
         return {
             "run_id": run_id_str,
             "status": final_status,
-            "approval_status": "approved",
+            "approval_status": latest.get("approval_status") if latest else None,
             "required_approvals": required,
             "approvals_received": approved_count,
             "steps": [_step_to_out(s) for s in step_rows],
@@ -3267,9 +3349,15 @@ def get_run_approval_batch(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not awaiting in-graph approval",
         )
-    from app.workflows.approval_batch_service import get_active_batch_for_run, normalize_batch_for_api
+    from app.workflows.approval_batch_service import ApprovalBatchError, access_scoped_batch, normalize_batch_for_api
 
-    batch = get_active_batch_for_run(client, org_id, run_id_str)
+    try:
+        batch = access_scoped_batch(
+            client, run=run, org_id=org_id, run_id=run_id_str, environment_name=environment_name,
+            actor_id=current_user["user_id"],
+        )
+    except ApprovalBatchError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not batch:
         return {"batch": None}
     return {"batch": normalize_batch_for_api(batch)}
@@ -3306,29 +3394,25 @@ def decide_run_approval_batch(
 
     from app.workflows.approval_batch_service import (
         ApprovalBatchError,
-        apply_batch_decisions,
-        get_active_batch_for_run,
+        access_scoped_batch,
         normalize_batch_for_api,
         summarize_batch_items,
     )
     from app.workflows.execution_engine import GraphValidationError, resolve_approval_batch_and_resume
 
-    batch = get_active_batch_for_run(client, org_id, run_id_str)
-    if not batch:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active approval batch for run")
-    if not body.decisions:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one item decision is required")
-
+    if not body.decisions and not body.resume:
+        raise HTTPException(status_code=400, detail="At least one item decision is required")
     try:
-        updated = apply_batch_decisions(
-            client,
-            batch_id=str(batch["id"]),
-            org_id=org_id,
-            actor_id=current_user["user_id"],
-            decisions=[decision.model_dump(by_alias=False) for decision in body.decisions],
+        updated = access_scoped_batch(
+            client, run=run, org_id=org_id, run_id=run_id_str, environment_name=environment_name,
+            actor_id=current_user["user_id"], mode="save" if body.decisions else "read",
+            decisions=[decision.model_dump(by_alias=False) for decision in body.decisions] if body.decisions else None,
+            expected_batch_id=str(body.batch_id),
         )
     except ApprovalBatchError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="No scoped approval batch for run")
 
     summary = summarize_batch_items(updated.get("items") or [])
     response: dict[str, Any] = {
@@ -3340,6 +3424,8 @@ def decide_run_approval_batch(
             "pendingCount": len(summary["pending"]),
         },
     }
+    if not body.decisions and summary["pending"]:
+        raise HTTPException(status_code=409, detail="All batch items must be decided before resume")
     if not body.resume or summary["pending"]:
         return response
 
@@ -3349,9 +3435,10 @@ def decide_run_approval_batch(
             org_id=org_id,
             user_id=current_user["user_id"],
             run_id=run_id_str,
-            batch_id=str(batch["id"]),
+            batch_id=str(updated["id"]),
             client=client,
             environment_name=environment_name,
+            expected_environment_id=str(run["environment_id"]),
         )
     except GraphValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -4072,11 +4159,27 @@ async def approve_run_alias(
                 detail="This approval no longer matches the requested action. Ask for approval again.",
             )
 
-        # Claim once: concurrent approvals of the same row run the write at most once.
+        # The single winning approval claim is also the durable dispatch record.
+        # Committing it BEFORE the provider call ensures a dead worker can never
+        # turn an approved/in-flight write back into a pending, resendable action.
         reviewer = str(current_user.get("user_id") or "")
+        claim_time = datetime.now(timezone.utc).isoformat()
+        dispatch = {
+            "state": "claimed",
+            "claimed_at": claim_time,
+            "approval_id": str(run_id),
+            "args_digest": actual["args_digest"],
+            "invoke_action": actual["invoke_action"],
+            "integration": actual["integration"],
+        }
         claimed = (
             client.table("approvals")
-            .update({"reviewed_by": reviewer, "reviewed_at": datetime.now(timezone.utc).isoformat()})
+            .update({
+                "status": "approved",
+                "reviewed_by": reviewer,
+                "reviewed_at": claim_time,
+                "context": {**ctx, "dispatch": dispatch},
+            })
             .eq("id", str(run_id))
             .eq("org_id", org_id)
             .eq("status", "pending")
@@ -4088,21 +4191,78 @@ async def approve_run_alias(
         if not claimed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already being decided")
 
+        # Only a persisted consent+claim authorizes dispatch. The downstream
+        # connector also has its own pending-write/ledger fences; this record
+        # captures the HTTP approval route's irreversible crash boundary.
         from app.services.write_authority import declare_write_authority
 
-        declare_write_authority("human", f"approval:{run_id}")  # an admin approved this queued write
-        execution = await service.execute_plan(
-            org_id=org_id,
-            user_id=str(chat_rows[0].get("requested_by") or reviewer),
-            conversation_id=conversation_id,
-            plan=plan,
-            client=client,
-            classification={},
-            environment_name=environment_name,
+        declare_write_authority("human", f"approval:{run_id}")
+        execution = None
+        execution_error = None
+        try:
+            execution = await service.execute_plan(
+                org_id=org_id,
+                user_id=str(chat_rows[0].get("requested_by") or reviewer),
+                conversation_id=conversation_id,
+                plan=plan,
+                client=client,
+                classification={},
+                environment_name=environment_name,
+                # The route's approval check is not enough: the downstream
+                # executor must reassert the immutable action and argument
+                # identity before any connector-side compilation or dispatch.
+                approved_params={
+                    **params,
+                    "approval_action_id": str(run_id),
+                    "_approval_queue_id": str(run_id),
+                    "bound_tool_name": str(binding["tool_name"]),
+                    "bound_invoke_action": str(binding["invoke_action"]),
+                    "bound_integration": str(binding["integration"]),
+                    "bound_args_digest": str(binding["args_digest"]),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            execution_error = exc
+        # An exception or worker death can follow provider acceptance. Neither
+        # is evidence the write failed. No automatic redispatch is authorized.
+        verified = bool(execution is not None and getattr(execution, "outcome_verified", False))
+        reported_success = bool(execution is not None and execution.success)
+        error_code = str(getattr(execution, "error_code", "") or "").strip().lower()
+        uncertain = execution_error is not None or error_code in {
+            "outcome_uncertain", "connector_timeout", "native_outcome_uncertain",
+            "write_commit_interrupted",
+        }
+        outcome_state = (
+            "verified" if verified and reported_success
+            else "reported_success_unverified" if reported_success
+            else "uncertain" if uncertain
+            else "reported_failure_unverified"
         )
-        client.table("approvals").update(
-            {"status": "approved" if execution.success else "rejected"}
-        ).eq("id", str(run_id)).eq("org_id", org_id).execute()
+        final_dispatch = {
+            **dispatch,
+            "state": outcome_state,
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+            "provider_reported_success": reported_success,
+            "independently_verified": verified and reported_success,
+            "entity_type": str(getattr(execution, "entity_type", "") or "")[:128],
+            "entity_id": str(getattr(execution, "entity_id", "") or "")[:256],
+        }
+        # Fail closed on a lost outcome write: the durable claim remains
+        # approved/claimed and cannot be dispatched again.
+        persisted = (
+            client.table("approvals")
+            .update({"context": {**ctx, "dispatch": final_dispatch}})
+            .eq("id", str(run_id))
+            .eq("org_id", org_id)
+            .eq("status", "approved")
+            .eq("reviewed_by", reviewer)
+            .eq("reviewed_at", claim_time)
+            .execute()
+            .data
+            or []
+        )
+        if not persisted:
+            raise HTTPException(status_code=503, detail="Approval outcome persistence unconfirmed; do not retry this write")
         write_audit_event(
             client,
             org_id=org_id,
@@ -4112,8 +4272,10 @@ async def approve_run_alias(
             resource_id=str(run_id),
             metadata={
                 "decision": "approved",
-                "executed": True,
-                "success": bool(execution.success),
+                "dispatch_state": outcome_state,
+                "executed": execution is not None,
+                "success": reported_success,
+                "independently_verified": verified and reported_success,
                 "tool_name": actual["tool_name"],
                 "invoke_action": actual["invoke_action"],
                 "integration": actual["integration"],
@@ -4121,6 +4283,11 @@ async def approve_run_alias(
                 "requested_by": chat_rows[0].get("requested_by"),
             },
         )
+        if execution_error is not None:
+            raise HTTPException(
+                status_code=502,
+                detail="Provider outcome is uncertain; inspect the approval record before taking further action",
+            ) from execution_error
         from app.services.conversation_state_service import get_conversation_state_service
 
         await get_conversation_state_service(settings).update_task_state(
@@ -4130,10 +4297,16 @@ async def approve_run_alias(
             client=client,
         )
         return {
-            "success": execution.success,
+            "success": reported_success,
+            "verified": verified and reported_success,
+            "dispatch_state": outcome_state,
             "approval_id": str(run_id),
             "execution_result": execution.__dict__,
-            "message": execution.body if not execution.success else f"Approved and ran {execution.title}.",
+            "message": (
+                execution.body if not reported_success
+                else f"Approved and ran {execution.title}." if verified
+                else "Approval recorded. The provider reported success, but independent verification is pending."
+            ),
         }
     extension = _decide_extension_approval_or_none(
         client,
@@ -4204,7 +4377,22 @@ async def reject_run_alias(
         }
         if body.comment:
             update["context"] = {**ctx, "rejection_reason": body.comment}
-        client.table("approvals").update(update).eq("id", str(run_id)).eq("org_id", org_id).execute()
+        # Rejection must compete with the same single-winner decision claim used
+        # by approval. A stale reject must never overwrite an approved/in-flight
+        # write or clear another decision's pending conversation state.
+        rejected = (
+            client.table("approvals")
+            .update(update)
+            .eq("id", str(run_id))
+            .eq("org_id", org_id)
+            .eq("status", "pending")
+            .is_("reviewed_at", "null")
+            .execute()
+            .data
+            or []
+        )
+        if not rejected:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already being decided")
         conversation_id = str(ctx.get("conversation_id") or "")
         if conversation_id:
             from app.services.conversation_state_service import get_conversation_state_service
@@ -4357,6 +4545,7 @@ async def get_run(
         "status": run.get("status"),
         "approvalStatus": run.get("approval_status") or "not_required",
         "environment": run.get("environment") or environment_name,
+        "environmentId": run.get("environment_id"),
         "startedAt": run.get("started_at") or run.get("created_at"),
         "completedAt": run.get("completed_at"),
         "durationMs": run.get("duration_ms"),
@@ -4520,6 +4709,10 @@ def retry_run_alias(
     if not run_rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     run = run_rows[0]
+    from app.workflows.batch_graph_effect_scope import batch_retry_requires_reconciliation
+
+    if batch_retry_requires_reconciliation(run):
+        raise HTTPException(status_code=409, detail="Resolve the original batch action before retrying")
     workflow_id = run.get("workflow_id")
     if not workflow_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Run missing workflow reference")
@@ -4875,6 +5068,84 @@ async def create_workflow_from_goal(
     goal_service: GoalService = Depends(get_goal_service),
 ) -> dict:
     _user, org_id = _admin
+    # Every business goal first passes through shared model-based semantic
+    # analysis, including vague questions spanning multiple departments.
+    # Never infer connector credentials, execution authority or outcomes.
+    from app.workflows.sales_growth_recipe import (
+        GoalCompilationBlocked, compile_sales_growth_for_org,
+    )
+    business_goal = await goal_service.analyze_for_org(
+        goal=request.goal, org_id=org_id, settings=settings,
+        department_hint=request.department, success_metric=request.success_metric,
+        org_context=request.org_context,
+    )
+    # The sales diagnostic is the first certified compiler slice, not a
+    # hard-coded intent recognizer. Other domains remain understood and
+    # explicitly marked as unverified draft plans until execution contracts
+    # are implemented and proven.
+    is_sales_growth = (
+        business_goal.department == "sales"
+        and business_goal.objective_family == "grow_revenue"
+    )
+    if is_sales_growth:
+        try:
+            sales_plan = await compile_sales_growth_for_org(
+                org_id=org_id, goal=request.goal, settings=settings,
+                environment_name=environment_name,
+                recognized_objective="increase_sales",
+            )
+        except GoalCompilationBlocked as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=str(exc),
+            ) from exc
+        client = get_supabase_client(settings)
+        row = {
+            "org_id": org_id, "name": "Sales growth diagnostic",
+            "goal": request.goal,
+            "description": "Tenant-scoped read-only sales evidence; no campaigns or CRM writes authorized.",
+            "definition": sales_plan.workflow_definition,
+            "schema_version": SCHEMA_VERSION,
+            "status": "draft", "stage": "build", "version": "v1.0.0",
+            "created_by": _user.get("user_id"),
+        }
+        created = client.table("workflow_defs").insert(row).execute()
+        if not created.data:
+            raise HTTPException(status_code=500, detail="Sales diagnostic workflow create failed")
+        workflow_id = str(created.data[0]["id"])
+        mirror_legacy_workflow_row_to_contract(
+            client, dict(created.data[0]), environment_name=environment_name,
+        )
+        stored_nodes, stored_edges, saved_definition = sync_builder_graph(
+            client, org_id=org_id, workflow_id=workflow_id,
+            environment_name=environment_name,
+            nodes=sales_plan.graph["nodes"], edges=sales_plan.graph["edges"],
+            created_by=_user.get("user_id"),
+        )
+        if (len(stored_nodes) != len(sales_plan.graph["nodes"])
+                or len(stored_edges) != len(sales_plan.graph["edges"])):
+            raise HTTPException(status_code=500, detail="Sales workflow canvas persistence incomplete")
+        write_audit_event(
+            client, org_id=org_id, actor_id=_user["user_id"],
+            action="workflow.created.from_goal",
+            resource_type="workflow", resource_id=workflow_id,
+            metadata={"environment": environment_name, "department": "sales",
+                      "goalId": request.goal_id, "compiler": "sales_growth_v1",
+                      "execution_state": "NOT_RUN"},
+        )
+        return {
+            "id": workflow_id,
+            "status": "draft", "execution_status": "NOT_RUN",
+            "workflow": {"name": row["name"], "goal": request.goal,
+                         "department": "sales", "definition": saved_definition},
+            "canvas": {"nodes": [_node_out(n) for n in stored_nodes],
+                       "edges": [_edge_out(e) for e in stored_edges]},
+            "agent_persona": sales_plan.agent_persona,
+            "selected_play": sales_plan.selected_play,
+            "capabilities": list(sales_plan.capabilities),
+            "missing_connections": list(sales_plan.missing_connections),
+            "business_outcome": "NOT_MEASURED",
+            "business_goal": business_goal.model_dump(),
+        }
     generated = await goal_service.generate_workflow(
         goal=request.goal,
         department=request.department,
@@ -4883,6 +5154,7 @@ async def create_workflow_from_goal(
         approval_required=request.approval_required,
         org_context=request.org_context,
         org_id=org_id,
+        analysis=business_goal,
     )
     client = get_supabase_client(settings)
     definition = {
@@ -4936,7 +5208,13 @@ async def create_workflow_from_goal(
             "goalId": request.goal_id,
         },
     )
-    return {"id": workflow_id, "workflow": generated.model_dump()}
+    return {
+        "id": workflow_id, "workflow": generated.model_dump(),
+        "business_goal": business_goal.model_dump(),
+        "execution_status": "NOT_CERTIFIED",
+        "business_outcome": "NOT_MEASURED",
+        "note": "Model-suggested workflow draft; capabilities, canvas compilation and governed execution not certified.",
+    }
 
 
 @router.get("/{workflow_id}")

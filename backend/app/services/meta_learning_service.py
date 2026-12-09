@@ -507,27 +507,27 @@ class MetaLearningService:
         candidate_keys: list[str],
     ) -> list[dict[str, Any]]:
         ranked: list[dict[str, Any]] = []
-        state = await self._load_segment_state(org_id, segment_key)
-        meta_state = (state.get("meta_learning_state") or {}).get(strategy_family) or {}
+        # The legacy segment aggregate mirrors ledger writes but has no
+        # observation IDs or per-observation ages. Keep it for diagnostics,
+        # never combine it with recent decision evidence or use it as fallback.
         for key in candidate_keys:
             ledger_stats = await self._ledger.get_strategy_stats(
                 org_id,
                 key,
                 segment_key=segment_key,
+                strategy_family=strategy_family,
             )
-            local = meta_state.get(key) or {}
-            decided = int(ledger_stats.get("decided_samples") or 0)
-            wins = int(local.get("wins") or 0) + int(ledger_stats.get("wins") or 0)
-            losses = int(local.get("losses") or 0) + int(ledger_stats.get("losses") or 0)
-            combined_decided = wins + losses
+            wins = int(ledger_stats.get("wins") or 0)
+            losses = int(ledger_stats.get("losses") or 0)
+            decided = wins + losses
             ranked.append(
                 {
                     "strategy_key": key,
-                    "sample_size": int(ledger_stats.get("sample_size") or 0) + int(local.get("samples") or 0),
-                    "decided_samples": max(decided, combined_decided),
+                    "sample_size": int(ledger_stats.get("sample_size") or 0),
+                    "decided_samples": decided,
                     "wins": wins,
                     "losses": losses,
-                    "win_rate": round(wins / combined_decided, 4) if combined_decided else ledger_stats.get("win_rate"),
+                    "win_rate": round(wins / decided, 4) if decided else None,
                     "ucb_score": ledger_stats.get("ucb_score"),
                 }
             )

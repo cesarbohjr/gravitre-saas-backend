@@ -118,7 +118,7 @@ class NoopHandler(StepHandler):
         return _truncate_output_snapshot({"executed": True, "message": "No-op"})
 
 
-def _enforce_canvas_write_authority(context: StepContext) -> None:
+def _enforce_canvas_write_authority(context: StepContext) -> dict[str, Any] | None:
     """Block catalog write steps unless the run required human approval (P1 canvas gate)."""
     from app.services.canvas_write_gate import (
         CANVAS_WRITE_AUTHORITY_BLOCKED,
@@ -136,6 +136,7 @@ def _enforce_canvas_write_authority(context: StepContext) -> None:
         raise PermissionError(
             f"{CANVAS_WRITE_AUTHORITY_BLOCKED}: {blocked.get('error')}"
         )
+    return run_row
 
 
 def _invoke_canvas_registered_tool(
@@ -271,7 +272,7 @@ class InvokeToolHandler(StepHandler):
                 )
         except Exception:  # noqa: BLE001
             pass
-        _enforce_canvas_write_authority(context)
+        reviewed_run = _enforce_canvas_write_authority(context)
         invoke_params = params_for_step(
             "invoke_tool",
             cfg,
@@ -280,8 +281,12 @@ class InvokeToolHandler(StepHandler):
         )
         # Part 5 — shared call-time resolve + schema gate (with chat write staging).
         from app.services.action_selection_gate import gate_workflow_invoke
+        from app.services.canvas_write_gate import canvas_invoke_params
 
         resolved_action = gate_workflow_invoke(action=str(action), args=invoke_params)
+        invoke_params = canvas_invoke_params(
+            action=resolved_action, invoke_params=invoke_params, run_parameters=params,
+        )
         result = _invoke_canvas_registered_tool(
             context,
             resolved_action,
@@ -305,6 +310,21 @@ class InvokeToolHandler(StepHandler):
                 )
             detail = str(result.error_message or result.error_code or "tool invoke failed")
             raise RuntimeError(f"{resolved_action} failed: {detail}")
+
+        from app.services.workflow_approval_scope import has_objective_approval_binding
+
+        if has_objective_approval_binding((reviewed_run or {}).get("definition_snapshot")):
+            # The tool spine only returns this shape after scoped readback and
+            # durable settlement. Do not fall back to the generic verifier.
+            data = result.data if isinstance(result.data, dict) else {}
+            proof = data.get("verification")
+            verified = isinstance(proof, dict) and proof.get("verified") is True
+            return _truncate_output_snapshot({
+                "success": True, "invoke_action": resolved_action,
+                "data": {"id": data.get("id")} if verified else {},
+                "verification": proof if verified else {"verified": False},
+                "outcome_verified": verified,
+            })
 
         from app.services.connector_output_refs import enrich_invoke_tool_snapshot
 

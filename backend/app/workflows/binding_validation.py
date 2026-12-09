@@ -375,6 +375,37 @@ def _iter_binding_specs(config: dict[str, Any]) -> list[tuple[str, Any]]:
     return out
 
 
+def missing_external_tool_inputs(
+    definition: dict[str, Any], parameters: dict[str, Any]
+) -> list[str]:
+    """Find unresolved direct runtime inputs in effective tool bindings.
+
+    Step-derived aliases and record fallbacks must be resolved by the executor,
+    not mistaken for absent customer inputs before their producers can run.
+    """
+    from app.services.tool_service import _DOLLAR_STEP_FALLBACKS, _resolve_dollar_alias
+
+    missing: set[str] = set()
+    graph = definition.get("graph") if isinstance(definition.get("graph"), dict) else {}
+    steps = definition.get("steps") if isinstance(definition.get("steps"), list) else []
+    nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
+    for step in [*steps, *nodes]:
+        if not isinstance(step, dict) or step.get("type") != "invoke_tool":
+            continue
+        config = step.get("config") if isinstance(step.get("config"), dict) else {}
+        static = config.get("params") if isinstance(config.get("params"), dict) else {}
+        dynamic = config.get("param_sources") if isinstance(config.get("param_sources"), dict) else {}
+        for spec in (static | dynamic).values():
+            if not isinstance(spec, str) or not spec.startswith("$") or len(spec) < 2:
+                continue
+            name = spec[1:]
+            if name in _DOLLAR_STEP_FALLBACKS or name.endswith("records"):
+                continue
+            if _resolve_dollar_alias(name, parameters, None) is None:
+                missing.add(name)
+    return sorted(missing)
+
+
 def validate_bindings(
     definition: dict[str, Any],
     *,

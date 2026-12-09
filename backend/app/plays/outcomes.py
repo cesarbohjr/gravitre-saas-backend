@@ -162,11 +162,14 @@ def list_play_business_results(
     org_id: str,
     *,
     play_key: str | None = None,
+    workflow_run_ids: set[str] | None = None,
     limit: int = 50,
     since: str | None = None,
     max_limit: int = 200,
 ) -> list[dict[str, Any]]:
-    """Read Play results only; all queries are explicitly org-scoped."""
+    """Apply authoritative Play and run filters before the row budget."""
+    if workflow_run_ids is not None and not workflow_run_ids:
+        return []
     q = (
         client.table("intelligence_outcome_events")
         .select(
@@ -179,13 +182,9 @@ def list_play_business_results(
     )
     if since:
         q = q.gte("created_at", since)
-    q = q.order("created_at", desc=True).limit(max(1, min(int(limit), int(max_limit))))
-    rows = list(q.execute().data or [])
     if play_key:
-        wanted = play_key.strip().lower()
-        rows = [
-            row
-            for row in rows
-            if str((row.get("metadata") or {}).get("play_key") or "").strip().lower() == wanted
-        ]
-    return rows
+        q = q.eq("metadata->>play_key", play_key.strip().lower())
+    if workflow_run_ids is not None:
+        q = q.in_("workflow_run_id", sorted(workflow_run_ids))
+    q = q.order("created_at", desc=True).order("id", desc=True).limit(max(1, min(int(limit), int(max_limit))))
+    return list(q.execute().data or [])

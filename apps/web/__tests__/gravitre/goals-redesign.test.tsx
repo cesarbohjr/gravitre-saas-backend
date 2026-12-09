@@ -6,6 +6,7 @@ import type { DemoAssignment } from "@/lib/demo-assignments"
 import type { GoalRecord } from "@/lib/goals-list"
 import {
   findRelatedAssignment,
+  goalMetrics,
   goalMeasure,
   goalMetrics,
   goalSetupChecklist,
@@ -17,13 +18,28 @@ const state = vi.hoisted(() => ({
   fetch: vi.fn(),
   mutate: vi.fn(),
   entries: {} as Record<string, { data?: unknown; error?: Error; isLoading?: boolean }>,
+  admin: false,
 }))
+// Scoped keys are [name, user, workspace, ...]: look entries up by name (and goal ids for progress).
+const entryKey = (key: unknown) =>
+  typeof key === "string"
+    ? key
+    : Array.isArray(key) && typeof key[0] === "string"
+      ? key[0] === "goals-progress"
+        ? `goals-progress:${key[3]}`
+        : key[0]
+      : JSON.stringify(key)
 vi.mock("swr", () => ({
   default: (key: unknown) => ({
-    ...(key ? state.entries[typeof key === "string" ? key : JSON.stringify(key)] : {}),
+    ...(key ? state.entries[entryKey(key)] : {}),
     mutate: state.mutate,
   }),
 }))
+vi.mock("@/lib/use-approval-workspace", () => ({
+  useApprovalWorkspace: () => ({ identity: { userId: "u1", workspace: '["org-1","production"]', key: "k" }, loading: false, signedIn: true }),
+  useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org-1", environment: "production" } }),
+}))
+vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: state.admin, showAdmin: state.admin, confirmed: true }) }))
 vi.mock("@/lib/fetcher", () => ({ apiFetch: state.fetch, fetcher: vi.fn(), ApiError: Error }))
 vi.mock("@/lib/api", () => ({
   connectorsApi: { list: vi.fn() },
@@ -153,6 +169,7 @@ let root: Root
 let host: HTMLDivElement
 beforeEach(() => {
   vi.clearAllMocks()
+  state.admin = false
   state.entries = {}
   host = document.createElement("div")
   document.body.append(host)
@@ -184,6 +201,17 @@ function type(selector: string, value: string) {
 }
 const response = (body: unknown, ok = true) => ({ ok, json: async () => body })
 
+describe("objective contract target", () => {
+  it("reads an objective contract's absolute target, never its relative request", () => {
+    const objective = (target: unknown) =>
+      goalMetrics({ ...active, successMetrics: { contract: { metricKey: "won_revenue", target } } })
+    expect(objective({ value: 115000, requested: 15, relative: true, period: "month" }).target).toBe(115000)
+    // "+15%" with no verified baseline: value is null, so the target stays unset rather than 15.
+    expect(objective({ value: null, requested: 15, relative: true, period: "month" }).target).toBeNull()
+    expect(objective(42).target).toBe(42)
+  })
+})
+
 describe("Goals page", () => {
   it("shows live status counts, filters by tab and shows related work with a link", async () => {
     state.entries["goals-list"] = { data: [draft, active] }
@@ -191,55 +219,20 @@ describe("Goals page", () => {
     render(<GoalsPage />)
     const tabs = host.querySelectorAll('nav[aria-label="Goal status"] button')
     expect([...tabs].map((t) => t.textContent)).toEqual(["1Active", "1Draft", "0Paused", "0Completed", "0Cancelled"])
-    // Active is the default tab when something is active.
+    // Active is the default tab when something is active. Active means approved, not proven.
+    expect(host.textContent).not.toContain("In motion")
+    expect(host.textContent).not.toContain("Every run moves the number")
     expect(host.textContent).toContain("Reduce overdue invoices")
     expect(host.textContent).not.toContain("Get 100 MSP leads into HubSpot")
     expect(host.textContent).toContain("Due Dec 31, 2026")
-    // Active means approved, not proven: no claim that runs move the number.
-    expect(host.textContent).not.toContain("In motion")
-    expect(host.textContent).not.toContain("Every run moves the number")
     await act(async () => (tabs[1] as HTMLButtonElement).click())
     expect(host.textContent).toContain("Get 100 MSP leads into HubSpot")
     expect(host.textContent).toContain("Owned by Ada · Runs once")
     expect(host.textContent).toContain("2 of 4")
     expect(host.textContent).toContain("Gravitre found related work")
     expect(host.querySelector('a[href="/assignments/job-1"]')).not.toBeNull()
-    expect(host.querySelector('a[href="/goals/new"]')?.textContent).toBe("Plan around a number")
     expect(host.textContent).not.toContain("Link it to this goal")
     expect(host.querySelector('a[href="/marketplace/assets"]')?.textContent).toContain("See all in Explore")
-  })
-  it("opens measurable goals in Goals, never in a separate Objectives destination", () => {
-    const objectiveGoal = { ...active, successMetrics: { ...active.successMetrics, contract: { target: { value: 10 } } } } as GoalRecord
-    state.entries["goals-list"] = { data: [objectiveGoal] }
-    state.entries["goals-progress:default:g2"] = {
-      data: { g2: { state: "loaded", progress: { metricKey: "qualified_leads", current: 4, target: 10, remaining: 6, metrics: [], attributedToObjective: {}, actionsAwaitingVerification: 2, plan: [] } } },
-    }
-    render(<GoalsPage />)
-    expect(host.querySelector('a[href^="/objectives"]')).toBeNull()
-    expect([...host.querySelectorAll('a[href="/goals/g2"]')].some((a) => a.textContent?.includes("Open goal"))).toBe(true)
-    const row = host.querySelector(".go-row")!
-    expect(row.textContent).toContain("4of 10")
-    expect(row.textContent).toContain("2 awaiting confirmation, not counted")
-    expect(row.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("40")
-  })
-
-  it("counts like with like, asks unmeasured goals for a number, and lists decisions waiting", () => {
-    const measured = { ...active, id: "g3", category: "objective", successMetrics: { contract: { metricKey: "meetings_booked", target: { value: 34 } } } } as GoalRecord
-    state.entries["goals-list"] = { data: [measured, active] }
-    state.entries["goals-progress:default:g3"] = {
-      data: { g3: { state: "loaded", progress: { metricKey: "meetings_booked", current: 19, target: 34, remaining: 15, metrics: [], attributedToObjective: { meetings_booked: 3 }, actionsAwaitingVerification: 4, plan: [] } } },
-    }
-    state.entries["/api/approvals"] = { data: { approvals: [{ id: "a1", title: "Send 6 follow-ups", requestedBy: "Follow up on warm replies", status: "pending" }] } }
-    render(<GoalsPage />)
-    const stats = [...host.querySelectorAll(".go-stats > div")].map((d) => d.querySelector("dt")?.textContent + "=" + d.querySelector("dd")?.firstChild?.textContent)
-    expect(stats).toEqual(["Measured goals=1", "Moved by verified results=1", "Awaiting confirmation=4", "Need a number=1"])
-    const unmeasured = [...host.querySelectorAll(".go-row")].find((r) => r.querySelector(`a[href="/goals/${active.id}"]`))!
-    expect(unmeasured.textContent).toContain("Needs a number")
-    expect(unmeasured.querySelector(".go-next-a")?.textContent).toBe("Add a measure")
-    const wait = host.querySelector(".go-wait")!
-    expect(wait.textContent).toContain("1 decision")
-    expect(wait.textContent).toContain("Send 6 follow-ups")
-    expect(wait.querySelector('a[href="/approvals"]')).not.toBeNull()
   })
   it("hides the related work callout when nothing real matches", () => {
     state.entries["goals-list"] = { data: [draft] }
@@ -265,8 +258,71 @@ describe("Goals page", () => {
     await click("Pause goal")
     expect(state.fetch).toHaveBeenCalledWith(
       "/api/goals/g2",
-      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ status: "paused" }) }),
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ status: "paused" }),
+        workspaceScope: expect.objectContaining({ orgId: "org-1", environment: "production" }),
+      }),
     )
+  })
+
+  const measuredGoal = (id: string, over: Partial<GoalRecord> = {}) =>
+    ({ ...active, id, category: "objective", successMetrics: { contract: { metricKey: "meetings_booked", target: { value: 34 } } }, ...over }) as GoalRecord
+  const progressOf = (over: Record<string, unknown> = {}) => ({
+    metricKey: "meetings_booked", current: 19, target: 34, remaining: 15, metrics: [],
+    attributedToObjective: { meetings_booked: 3 }, attributionStatus: "available", actionsAwaitingVerification: 4, plan: [],
+    linkedRecords: { status: "available", runs: [], truncated: false }, ...over,
+  })
+
+  it("opens measured goals in Goals, never in a separate Objectives destination, with no lifecycle actions", () => {
+    state.entries["goals-list"] = { data: [measuredGoal("g3")] }
+    state.entries["goals-progress:g3"] = { data: { g3: { state: "loaded", progress: progressOf() } } }
+    render(<GoalsPage />)
+    expect(host.querySelector('a[href^="/objectives"]')).toBeNull()
+    expect(host.querySelector('a[href="/goals/new"]')).toBeNull()
+    const row = host.querySelector(".go-row")!
+    expect(row.textContent).toContain("19of 34")
+    expect(row.textContent).toContain("4 awaiting confirmation, not counted")
+    expect(row.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("56")
+    // Core has no lifecycle route for these goals: no pause, complete, cancel or edit.
+    const items = [...row.querySelectorAll("[data-menu-item]")].map((b) => b.textContent)
+    expect(items).toEqual(["Open goal"])
+    expect(row.textContent).not.toContain("Pause goal")
+    expect(row.textContent).not.toContain("Edit goal")
+  })
+
+  it("counts like with like and never counts an unknown total as zero", () => {
+    state.entries["goals-list"] = { data: [measuredGoal("g3"), measuredGoal("g4"), measuredGoal("g5"), active] }
+    state.entries["goals-progress:g3,g4,g5"] = {
+      data: {
+        g3: { state: "loaded", progress: progressOf() },
+        g4: { state: "loaded", progress: progressOf({ attributionStatus: "unavailable", attributedToObjective: { meetings_booked: 0 }, actionsAwaitingVerification: 0 }) },
+        g5: { state: "loaded", progress: progressOf({ attributedToObjective: { meetings_booked: 0 }, actionsAwaitingVerification: 1 }) },
+      },
+    }
+    state.entries["/api/approvals"] = { data: { approvals: [{ id: "a1", title: "Send 6 follow-ups", requestedBy: "Follow up on warm replies", status: "pending" }] } }
+    render(<GoalsPage />)
+    const stats = [...host.querySelectorAll(".go-stats > div")].map((d) => d.querySelector("dt")?.textContent + "=" + d.querySelector("dd")?.firstChild?.textContent)
+    expect(stats).toEqual(["Measured goals=3", "Moved by verified results=1", "Awaiting confirmation=5", "Need a number=1"])
+    expect(host.querySelector(".go-stats")?.textContent).toContain("1 incomplete or unknown, not counted")
+    const unmeasured = [...host.querySelectorAll(".go-row")].find((r) => r.querySelector(`a[href="/goals/${active.id}"]`))!
+    expect(unmeasured.textContent).toContain("Needs a number")
+    // Core can't make an active legacy goal measurable: no promise of it.
+    expect(unmeasured.querySelector(".go-next-a")?.textContent).toBe("Open goal")
+    const wait = host.querySelector(".go-wait")!
+    expect(wait.textContent).toContain("1 decision")
+    expect(wait.querySelector('a[href="/approvals?id=a1"]')?.textContent).toBe("Send 6 follow-ups")
+  })
+
+  it("offers to make a draft measurable to owners and admins only", () => {
+    state.entries["goals-list"] = { data: [{ ...draft, updatedAt: "2026-12-01T10:00:00Z" }] }
+    render(<GoalsPage />)
+    expect(host.textContent).not.toContain("Make it measurable")
+
+    state.admin = true
+    render(<GoalsPage />)
+    const row = host.querySelector(".go-row")!
+    expect(row.querySelector(".go-next-a")?.textContent).toBe("Make it measurable")
   })
 })
 

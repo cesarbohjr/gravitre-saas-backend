@@ -16,7 +16,7 @@ Companion shell for macOS / Windows / Linux. Phase 0 scope: `docs/desktop/PHASE0
   - macOS: Xcode CLT
   - Linux: `webkit2gtk` etc. (see Tauri docs)
 
-This agent environment had **no Rust toolchain** — local `tauri build` was not run here. Use GitHub Actions (`.github/workflows/desktop-tauri.yml`) or install Rust locally.
+For installer build verification, use **QA 07-browser-product** with source `desktop-tauri` only on a revision carrying the evidence-only fix. It publishes a JSON build receipt per target, never installer bytes. Signing, installation and distribution are separate steps on an approved private host.
 
 ## Develop
 

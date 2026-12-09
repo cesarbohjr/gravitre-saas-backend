@@ -15,8 +15,12 @@ import { Badge } from "@/components/ui/badge"
 import { ArrowLeft, Target } from "lucide-react"
 import { GoalProgressSummary, MilestoneTrack } from "@/components/goals/goal-progress"
 import { GoalLinkedProgress } from "@/components/goals/goal-linked-progress"
-import { fetcher } from "@/lib/fetcher"
 import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
+import { fetcher } from "@/lib/fetcher"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+
+/** Core `GOAL_CATEGORY`: a goal with a canonical, source-verified measure. */
+const CANONICAL_CATEGORY = "objective"
 
 interface GoalProgressPayload {
   goal: { id: string; objective: string; status?: string; category?: string | null; department?: string | null }
@@ -26,14 +30,21 @@ interface GoalProgressPayload {
 
 export default function GoalDetailPage() {
   const { id: goalId } = useParams<{ id: string }>()
-  const { data, error, isLoading, mutate } = useSWR<GoalProgressPayload>(goalId ? `/api/goals/${goalId}/progress` : null, fetcher)
+  // Keyed by user, workspace and environment: switching never shows one workspace's goal in another.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const { data, error, isLoading, mutate } = useSWR<GoalProgressPayload>(
+    goalId && identity && scope ? ([`/api/goals/${goalId}/progress`, identity.userId, identity.workspace] as const) : null,
+    ([url]: readonly [string, string, string]) => fetcher<GoalProgressPayload>(url, { workspaceScope: scope }),
+    { keepPreviousData: false },
+  )
   usePublishGravitreAISelection(data?.goal ? { kind: "goal", id: data.goal.id, label: data.goal.objective } : null)
   const reported = data?.completionPercentage
   const progress = typeof reported === "number" && Number.isFinite(reported) ? Math.min(100, Math.max(0, reported)) : null
   const milestones = data?.milestoneStatus
 
-  // Core keeps a measurable goal as its canonical objective (same id). Show its verified progress.
-  if (data?.goal?.category === "objective") return <ObjectiveGoalPage objectiveId={data.goal.id} />
+  // A canonical goal is measured by Core: show the verified ledger on the same Goal route.
+  if (goalId && data?.goal?.category === CANONICAL_CATEGORY) return <ObjectiveGoalPage goalId={goalId} />
 
   return (
     <AppShell title={data?.goal?.objective ?? "Goal"}>

@@ -14,6 +14,11 @@ from app.services.learning_strategy_keys import (
     parse_segment_key,
 )
 from app.services.model_router import ModelRouter
+from app.services.nexus_scoped_llm_reader import (
+    CapturedScopedLLMControl, LLMReadScope, choose_scoped_llm, read_scoped_llm_choice,
+)
+from app.services.planner_decision_handoff import PlannerDecision, issue_planner_decision
+from app.workflows.repository import get_supabase_client
 from app.services.strategy_performance_ledger import get_strategy_performance_ledger, PROVIDER_STRATEGY_KEYS
 from app.services.domain_routing_policy import apply_model_selection_policy
 
@@ -110,6 +115,127 @@ class ModelSelector:
             fallback_segment_key=fallback_segment_key,
         )
         return apply_model_selection_policy(selection, classification)
+
+    async def select_scoped_llm(
+        self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
+    ) -> dict[str, Any]:
+        """Dark LLM-tier candidate. No deployed router constructs this scope."""
+        selection, _ = await self.select_scoped_llm_with_decision(org_id, classification, scope)
+        return selection
+
+    async def select_scoped_llm_with_decision(
+        self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
+    ) -> tuple[dict[str, Any], PlannerDecision | None]:
+        """Return the actual selection and its internal lineage, when eligible."""
+        task = str(classification.get("intent") or "question_answering")
+        segment = parse_segment_key(classification)
+        selection = self._llm_selection(task, classification)
+        if task != "objective_review" or classification.get("risk_level") != "low":
+            return apply_model_selection_policy(selection, classification), None
+        selection["segment_key"] = segment
+        baseline = apply_model_selection_policy(selection, classification)
+        # Compare with the policy-authorized choice, not the raw tier. In the
+        # scoped lane, resolve a policy tier change to its concrete model as
+        # well, so a policy-only escalation cannot masquerade as learning.
+        if baseline["llm_tier"] != selection["llm_tier"]:
+            baseline_model = self._router.resolve_scoped_llm_tier(baseline["llm_tier"])
+            if not baseline_model:
+                return baseline, None
+            baseline = {**baseline, "llm_model": baseline_model}
+        try:
+            client = get_supabase_client(self.settings)
+        except Exception:
+            return baseline, None
+        default = f"llm:{baseline['llm_tier']}"
+        choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
+                                              segment_key=segment, default_key=default)
+        candidate, _ = self._apply_scoped_choice(baseline, selection, classification, choice)
+        if candidate is baseline:
+            return baseline, None
+        return candidate, issue_planner_decision(org_id, scope, segment, choice, candidate["llm_model"])
+
+    def _apply_scoped_choice(
+        self, baseline: dict[str, Any], selection: dict[str, Any], classification: dict[str, Any], choice: str,
+    ) -> tuple[dict[str, Any], str]:
+        if choice == f"llm:{baseline['llm_tier']}":
+            return baseline, "unchanged_tier"
+        tier = choice.split(":", 1)[1]
+        candidate = apply_model_selection_policy({**selection, "llm_tier": tier}, classification)
+        if candidate["llm_tier"] != tier:
+            return baseline, "policy_veto"  # A veto must not mint a learned decision.
+        concrete = self._router.resolve_scoped_llm_tier(tier)
+        if not concrete:
+            return baseline, "model_unavailable"
+        if concrete == baseline.get("llm_model"):
+            # Changing only the tier label cannot justify attribution or learning.
+            return baseline, "no_concrete_model_change"
+        candidate["llm_model"] = concrete
+        candidate["reason"] = "Exact-scope preference changed the concrete model for objective review"
+        return candidate, "changed_model"
+
+    async def review_scoped_llm_receipts(
+        self, org_id: str, classification: dict[str, Any], scope: LLMReadScope, cohort: Any,
+    ) -> dict[str, Any]:
+        """Run the receipt-calibrated shadow beside the existing scoped selection.
+
+        The returned alternative is observation only. It neither issues a
+        PlannerDecision nor calls a model, dispatches a tool, or persists state.
+        """
+        from app.services.nexus_receipt_calibration import ShadowReceiptCohort, read_receipt_calibrated_choice
+
+        task = str(classification.get("intent") or "question_answering")
+        original = self._llm_selection(task, classification)
+        model_only = apply_model_selection_policy(original, classification)
+        if not isinstance(scope, LLMReadScope) or not isinstance(cohort, ShadowReceiptCohort) or (
+            scope.environment != "synthetic" or task != "objective_review" or classification.get("risk_level") != "low"
+        ):
+            return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
+                    "reason": "ineligible_shadow_request", "observations": 0, "evidence_sha256": None}
+        # Both controls must share a concrete, policy-authorized starting
+        # model before the current-Nexus strategy or receipt arm is applied.
+        if model_only["llm_tier"] != original["llm_tier"]:
+            concrete = self._router.resolve_scoped_llm_tier(model_only["llm_tier"])
+            if not concrete:
+                return {"model_only": original, "baseline": original, "candidate": original,
+                        "reason": "control_model_unavailable", "observations": 0, "evidence_sha256": None}
+            model_only = {**model_only, "llm_model": concrete}
+        segment = parse_segment_key(classification)
+        control = cohort.control
+        # Shadow evaluation never falls through to the active decision path.
+        # Both control and candidate must be evaluated against frozen inputs.
+        if not isinstance(control, CapturedScopedLLMControl) or not control.eligible(
+            org_id, scope, segment, cohort.cutoff,
+        ):
+            return {"model_only": model_only, "baseline": model_only, "candidate": model_only,
+                    "reason": "ineligible_control_snapshot", "observations": 0, "evidence_sha256": None}
+        original = {**original, "segment_key": segment}
+        baseline = {**model_only, "segment_key": segment}
+        choice = choose_scoped_llm(control.as_rows(), f"llm:{baseline['llm_tier']}")
+        baseline, control_disposition = self._apply_scoped_choice(baseline, original, classification, choice)
+        if control_disposition == "model_unavailable":
+            # A substituted or missing control is not the approved comparison.
+            return {"model_only": model_only, "baseline": baseline, "candidate": baseline,
+                    "reason": "control_model_unavailable", "observations": 0, "evidence_sha256": None}
+        default = f"llm:{baseline['llm_tier']}"
+        try:
+            client = get_supabase_client(self.settings)
+        except Exception:
+            return {"model_only": model_only, "baseline": baseline, "candidate": baseline,
+                    "reason": "evidence_unavailable", "observations": 0, "evidence_sha256": None}
+        choice = await read_receipt_calibrated_choice(
+            client, scope, cohort, org_id=org_id, segment_key=segment, default=default,
+        )
+        candidate, reason = baseline, choice.reason
+        if choice.strategy_key != default:
+            candidate, disposition = self._apply_scoped_choice(baseline, baseline, classification, choice.strategy_key)
+            if disposition == "changed_model":
+                candidate = {**candidate, "reason": "Receipt-calibrated shadow preference"}
+            else:
+                # The holdout admits intentional retention, not a missing
+                # challenger silently relabeled as the already-present model.
+                reason = "candidate_model_unavailable" if disposition == "model_unavailable" else disposition
+        return {"model_only": model_only, "baseline": baseline, "candidate": candidate,
+                "reason": reason, "observations": choice.observations, "evidence_sha256": choice.evidence_sha256}
 
     async def _list_deployed_ml_models(self, org_id: str) -> list[str]:
         # One read of the org's deployed/ready models for the whole catalog; it

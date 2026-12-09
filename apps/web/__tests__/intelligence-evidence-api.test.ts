@@ -27,9 +27,11 @@ describe("Intelligence evidence recommendation API wiring", () => {
         playRun: { status: "awaiting_approval" }, verifiedBusinessOutcome: false }),
       { status: 200, headers: { "content-type": "application/json" } },
     ))
-    const result = await intelligenceEvidenceApi.runEvidenceRecommendation("rec/1", "installed-a")
+    const scope = { orgId: "org-1", environment: "production", isCurrent: () => true }
+    const result = await intelligenceEvidenceApi.runEvidenceRecommendation("rec/1", "installed-a", scope)
     expect(result.verifiedBusinessOutcome).toBe(false)
     const [url, request] = vi.mocked(apiFetch).mock.calls[0]
+    expect(request?.workspaceScope).toBe(scope)
     expect(url).toContain("/evidence-recommendations/rec%2F1/play-runs")
     expect(request?.method).toBe("POST")
     expect(JSON.parse(String(request?.body))).toEqual({ installation_id: "installed-a" })

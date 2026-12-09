@@ -2,7 +2,7 @@
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { decideOpenLink, missingApproval, openLinkUrl, parseOpenLink, takeNativeTarget, NATIVE_TARGET_MS } from "../lib/links"
+import { decideOpenLink, missingApproval, openLinkUrl, parseOpenLink, takeNativeTarget, NATIVE_TARGET_MS } from "../lib/open-links"
 import type { DesktopSession } from "../lib/session"
 
 const deepLink = vi.hoisted(() => ({ started: [] as string[], listener: null as null | ((urls: string[]) => void) }))
@@ -29,6 +29,14 @@ describe("gravitre://open links", () => {
     expect(parseOpenLink("gravitre://auth?access_token=t")).toBeNull()
     expect(parseOpenLink("https://open?view=appr")).toBeNull()
     expect(parseOpenLink("not a url")).toBeNull()
+  })
+
+  it("each build answers only its own scheme", () => {
+    const qa = { scheme: "gravitre-qa" }
+    expect(parseOpenLink("gravitre-qa://open?view=appr", qa)).toEqual({ view: "appr", select: null, orgId: null })
+    expect(parseOpenLink("gravitre://open?view=appr", qa)).toBeNull()
+    expect(parseOpenLink("gravitre-qa://open?view=appr")).toBeNull()
+    expect(parseOpenLink(openLinkUrl({ view: "act", select: null }, "org_a", qa), qa)).toEqual({ view: "act", select: null, orgId: "org_a" })
   })
 
   it("round-trips a notification target", () => {

@@ -1,0 +1,6 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {summarizePackets,selectRTCStats} from './reference-codec-diagnostics.mjs'
+test('generation scoped timing and missing observations',()=>{const s=[{g:1,seq:0,ok:true,sentAt:10,encodeMs:2,waitMs:1},{g:2,seq:0,ok:true,sentAt:30,encodeMs:3,waitMs:4},{g:2,seq:1,ok:true,sentAt:50,encodeMs:1,waitMs:0}];const r=[{g:1,seq:0,arrived:20,decodeMs:4},{g:2,seq:0,arrived:45,decodeMs:5},{g:2,seq:0,arrived:46}];const x=summarizePackets(s,r);assert.equal(x.deliveryMs.p95,15);assert.equal(x.decodeMs.p95,5);assert.equal(x.arrivalGapMs.n,0);assert.equal(x.unobserved,1)})
+test('arrival gaps use arrival order within each generation',()=>{const x=summarizePackets([],[{g:1,seq:1,arrived:10},{g:1,seq:0,arrived:30},{g:2,seq:0,arrived:900}]);assert.equal(x.arrivalGapMs.max,20)})
+test('transport stats omit addresses and do not invent missing retransmission counters',()=>{const x=selectRTCStats(new Map([['a',{id:'a',type:'candidate-pair',currentRoundTripTime:.1,address:'private'}],['b',{id:'b',type:'local-candidate',address:'private'}]]));assert.deepEqual(x,[{id:'a',type:'candidate-pair',currentRoundTripTime:.1}]);assert.equal(x[0].packetsRetransmitted,undefined)})

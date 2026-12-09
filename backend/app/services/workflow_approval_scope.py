@@ -19,6 +19,12 @@ from app.services.write_approval_fingerprints import (
 )
 
 APPROVAL_SCOPE_KEY = "approval_scope"
+OBJECTIVE_BINDING_KEY = "_core_objective_binding"
+
+
+def has_objective_approval_binding(definition: dict[str, Any] | None) -> bool:
+    return isinstance(definition, dict) and OBJECTIVE_BINDING_KEY in definition
+
 
 
 def definition_write_surface(definition: dict[str, Any] | None) -> dict[str, Any]:
@@ -49,6 +55,11 @@ def definition_write_surface(definition: dict[str, Any] | None) -> dict[str, Any
 
 def seal_approval_scope(definition: dict[str, Any] | None) -> dict[str, Any]:
     return definition_write_surface(definition)
+
+
+def pending_approval_parameters(definition: dict[str, Any], parameters: dict[str, Any]) -> dict[str, Any]:
+    """Supply the server seal in the same insert as the pending run."""
+    return {**parameters, APPROVAL_SCOPE_KEY: seal_approval_scope(definition)}
 
 
 def persist_run_approval_scope(client: Any, run_id: str, definition: dict[str, Any] | None) -> None:
@@ -99,6 +110,18 @@ def block_invoke_by_approval_scope(
     """Return a block payload when a catalog write is outside the sealed approval scope."""
     from app.services.catalog_write_authority import invoke_action_requires_write_approval
 
+    if has_objective_approval_binding(definition):
+        from app.services.canvas_write_gate import run_allows_catalog_write_execution
+
+        marker = definition[OBJECTIVE_BINDING_KEY]
+        if (not isinstance(marker, dict) or marker.get("version") != 1
+                or marker.get("action") != invoke_action
+                or not run_allows_catalog_write_execution(run_row)
+                or (run_row or {}).get("status") != "running"):
+            return {
+                "success": False, "error_code": "objective_binding_approval_invalid",
+                "reason": "objective_binding_approval_invalid", "action": invoke_action,
+            }
     if not invoke_action_requires_write_approval(invoke_action):
         return None
     if not approval_scope_required(run_row):
@@ -157,6 +180,30 @@ def block_invoke_by_approval_scope(
             "fingerprint": fp,
         }
     return None
+
+
+def require_unchanged_objective_write_scope(
+    *, original_definition: dict[str, Any] | None, fresh_run: dict[str, Any],
+    invoke_action: str, invoke_params: dict[str, Any],
+) -> None:
+    """Refuse changed stamped intent at the existing dispatch commitment seam."""
+    from app.services.tool_types import ToolValidationError
+
+    fresh_definition = fresh_run.get("definition_snapshot") or fresh_run.get("definition")
+    old_bound = has_objective_approval_binding(original_definition)
+    new_bound = has_objective_approval_binding(fresh_definition)
+    if not (old_bound or new_bound):
+        return
+    if (not old_bound or not new_bound
+            or definition_write_surface(original_definition)["definition_digest"]
+            != definition_write_surface(fresh_definition)["definition_digest"]):
+        raise ToolValidationError("Objective approval snapshot changed", code="objective_binding_snapshot_changed")
+    block = block_invoke_by_approval_scope(
+        invoke_action=invoke_action, run_row=fresh_run, run_parameters=None,
+        definition=fresh_definition, invoke_params=invoke_params,
+    )
+    if block:
+        raise ToolValidationError("Exact Objective write is no longer approved", code=block["error_code"])
 
 
 def step_allowed_by_scope(

@@ -432,6 +432,7 @@ export interface Run {
   created_at?: string
   created_by?: string
   environment?: string
+  environmentId?: string | null
   steps?: RunStep[]
   approvalStatus?: string
   approvalRequired?: boolean
@@ -2639,6 +2640,7 @@ export interface ApprovalBatchView {
 }
 
 export interface ApprovalBatchDecideRequest {
+  batchId: string
   decisions: Array<{
     itemKey: string
     decision: "approved" | "rejected"

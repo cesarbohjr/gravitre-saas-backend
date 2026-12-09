@@ -116,23 +116,6 @@ export default function ShotsLayout({ children }: { children: React.ReactNode })
       path = new URL(url, window.location.origin).pathname;
     } catch (e) {}
 
-    // Variants answer the same path differently by method and JSON body (first match wins),
-    // so one journey can clarify, re-plan and save. {when: {key: null}} means "key absent".
-    var variants = (F.__variants || {})[path];
-    if (variants) {
-      var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
-      var sent = {};
-      try { sent = init && typeof init.body === "string" ? JSON.parse(init.body) : {}; } catch (e) {}
-      for (var i = 0; i < variants.length; i++) {
-        var v = variants[i];
-        if (v.method && v.method !== method) continue;
-        var when = v.when || {};
-        var ok = Object.keys(when).every(function (k) {
-          return when[k] === null ? sent[k] === undefined : sent[k] === when[k];
-        });
-        if (ok) return Promise.resolve(json(v.body, v.status));
-      }
-    }
     if (Object.prototype.hasOwnProperty.call(F, path)) {
       return Promise.resolve(json(F[path]));
     }

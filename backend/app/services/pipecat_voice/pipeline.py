@@ -24,7 +24,6 @@ from pipecat.turns.user_stop.external_user_turn_stop_strategy import (
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.core.logging import get_logger
-from app.services.pipecat_voice.acoustic_tap import AcousticTapProcessor
 from app.services.pipecat_voice.backchannel_turn_strategy import (
     BackchannelAwareUserTurnStartStrategy,
 )
@@ -45,6 +44,11 @@ from app.services.pipecat_voice.spoken_text_tap import (
 from app.services.pipecat_voice.stt_factory import STT_FLUX, build_pipecat_stt
 from app.services.pipecat_voice.text_turn_kick import TextTurnKickProcessor
 from app.services.pipecat_voice.transcript_relay import TranscriptRelayProcessor
+from app.services.pipecat_voice.committed_turn_barrier import CommittedTurnBarrierProcessor
+from app.services.pipecat_voice.final_turn_stability import FinalTurnStabilityProcessor
+from app.services.pipecat_voice.turn_audio_evidence import (
+    OutboundAudioEvidenceProcessor, VoiceTurnAudioEvidence,
+)
 from app.services.pipecat_voice.tts_warmup import warm_elevenlabs_tts_connection
 from app.services.pipecat_voice.utterance_gate import UtteranceGateProcessor
 from app.services.pipecat_voice.voice_conversational_polish import (
@@ -57,7 +61,6 @@ from app.services.pipecat_voice.voice_latency_tuning import (
     effective_voice_settings,
     resolve_voice_tts_ab_eval,
 )
-from app.services.tier1_voice_service import resolve_voice_id
 
 logger = get_logger(__name__)
 
@@ -94,14 +97,10 @@ def resolve_voice_and_tts_model(
     safeguard against that regression class recurring silently (Phase 4 of
     the 2026-09-06 investigation).
     """
-    from app.services.voice_agent_profile import resolve_session_voice
+    from app.services.voice_agent_profile import resolve_effective_voice
 
-    # Agent voice_profile (voice_id, then voice_key) wins over the requested voice;
-    # agents without a profile use the requested or default voice.
-    _key, voice_id = resolve_voice_id(settings, resolve_session_voice(agent, voice_key))
+    voice_id = resolve_effective_voice(settings, agent, voice_key)["voice_id"]
     profile = (agent or {}).get("voice_profile") if isinstance(agent, dict) else None
-    if isinstance(profile, dict) and profile.get("voice_id"):
-        voice_id = str(profile.get("voice_id")).strip() or voice_id
     model = (
         (profile.get("tts_model") if isinstance(profile, dict) else None)
         or settings.elevenlabs_tts_model
@@ -143,6 +142,8 @@ def build_pipecat_voice_task(
     stt_service: Any | None = None,
     stt_service_info: dict[str, Any] | None = None,
     tts_service: Any | None = None,
+    strict_injected_tts_generation: bool = False,
+    dispatch_diagnostic_sink: Any | None = None,
 ) -> tuple[PipelineTask, dict[str, Any]]:
     """Construct a PipelineTask for one authenticated browser WebSocket session.
 
@@ -243,6 +244,7 @@ def build_pipecat_voice_task(
         if stt_info.get("stt_provider_key") != STT_FLUX and not dg_key and stt_info.get("stt_provider_key") != "openai":
             raise RuntimeError("DEEPGRAM_API_KEY required for Pipecat voice")
     use_flux = stt_info.get("stt_provider_key") == STT_FLUX
+    boundary_evidence = VoiceTurnAudioEvidence() if use_flux else None
     if use_flux and hasattr(stt, "partial_control_enabled"):
         stt.partial_control_enabled = lambda: bool(
             voice_session.work_active or voice_session.turn_state in {SPEAKING, WARMING}
@@ -256,7 +258,7 @@ def build_pipecat_voice_task(
     # non-Flux STT, so this is a genuine no-op there, not a silently-broken
     # feature.
     context = LLMContext()
-    speculative_coordinator = SpeculativeGenerationCoordinator() if use_flux else None
+    speculative_coordinator = SpeculativeGenerationCoordinator(require_committed_provider_turn=True) if use_flux else None
     llm = GravitreCognitiveLLMService(
         app_settings=settings,
         org_id=org_id,
@@ -265,6 +267,7 @@ def build_pipecat_voice_task(
         conversation_id=conversation_id,
         speculative_coordinator=speculative_coordinator,
     )
+    llm._dispatch_diagnostic_sink = dispatch_diagnostic_sink
     speculative = SpeculativePrefetchProcessor(
         app_settings=settings,
         org_id=org_id,
@@ -275,7 +278,8 @@ def build_pipecat_voice_task(
         speculative_coordinator=speculative_coordinator,
         durable_context_provider=llm.speculative_durable_context,
         turn_inputs_provider=llm.shared_turn_inputs,
-    )
+        interim_cache_warming=False,
+    ) if use_flux else None
     from app.services.pipecat_voice.tts_factory import build_live_tts_service
 
     # Opt-in per-agent expressiveness; defaults retain the established
@@ -295,6 +299,12 @@ def build_pipecat_voice_task(
             else None
         ),
     )
+    # Injected synthetic adapters retain their explicit test contract.
+    strict_generation = tts_service is None or strict_injected_tts_generation
+    if strict_generation:
+        from app.services.pipecat_voice.tts_generation_binding import install_generation_binding
+        install_generation_binding(tts, voice_session)
+        serializer._strict_generation = True
     # Runtime updates must use the selected protocol's own settings type.
     llm._voice_tts_settings_type = getattr(tts, "Settings", ElevenLabsTTSService.Settings)
     polish_flags = resolve_conversational_polish_flags(settings)
@@ -341,7 +351,8 @@ def build_pipecat_voice_task(
     voice_session.aside_handler = llm.start_explain_aside
     voice_session.resume_handler = llm.resume_paused_reply
     llm._turn_trace = turn_trace
-    speculative.before_run = interrupt_reporter.settle_barge_in
+    if speculative is not None:
+        speculative.before_run = interrupt_reporter.settle_barge_in
 
     # Flux: native EOT — do not stack Silero VAD turn machine alongside it.
     vad = None if use_flux else _optional_silero_vad()
@@ -395,14 +406,6 @@ def build_pipecat_voice_task(
         [
             transport.input(),
             stt,
-            # STT forwards PCM; observe without adding work to synthesis or
-            # changing transcript/approval handling. Raw audio is turn-bounded.
-            AcousticTapProcessor(
-                settings=settings, org_id=org_id, user_id=user_id,
-                conversation_id_getter=lambda: getattr(llm, "_conversation_id", None) or conversation_id,
-                audio_origin_getter=lambda: voice_session.origin,
-                agent_id=str(agent.get("id")) if isinstance(agent, dict) and agent.get("id") else None,
-            ),
             # Before anything reads a final transcript: a cough, breath or "uh"
             # Flux finalizes as a turn must never reach the brain.
             UtteranceGateProcessor(app_settings=settings, org_id=org_id, voice_session=voice_session),
@@ -413,18 +416,36 @@ def build_pipecat_voice_task(
             # echo, held while thinking) are marked so the client keeps the reply.
             TranscriptRelayProcessor(voice_session=voice_session if use_flux else None),
             TextTurnKickProcessor(),
-            speculative,
+            *([speculative] if speculative is not None else []),
+            # Speculative eager STT is visible to prefetch, not to the
+            # authoritative user-turn aggregator until a final transcript.
+            *([CommittedTurnBarrierProcessor(
+                evidence=boundary_evidence, voice_session=voice_session,
+                dispatch_diagnostic_sink=dispatch_diagnostic_sink,
+                speculative_coordinator=speculative_coordinator,
+            )] if use_flux else []),
+            # Disabled by default: only opt-in Flux hard-final stabilizes
+            # the canonical words + stop together; raw interruption proceeds.
+            *([FinalTurnStabilityProcessor(
+                voice_session=voice_session,
+                normal_window_ms=settings.voice_final_stability_normal_ms,
+                approval_window_ms=settings.voice_final_stability_approval_ms,
+            )] if use_flux and settings.voice_final_stability_v2 else []),
             user_agg,
             llm,
             interrupt_reporter,
             tts,
             # Binds each TTS context to the reply that generated it and drops
             # audio of a cut-off reply, so late frames never carry a new id.
-            ReplyAudioStampProcessor(voice_session=voice_session),
+            ReplyAudioStampProcessor(voice_session=voice_session, strict_generation=strict_generation),
             # Where each word starts in its reply's audio, in TTS output order
             # (maps the browser's played ms to heard text).
             GeneratedSpeechTapProcessor(playback_tracker, voice_session=voice_session),
             *playout_processors,
+            # Observe PCM at the last server-side hop, not as client-heard audio.
+            *([OutboundAudioEvidenceProcessor(
+                evidence=boundary_evidence, turn_trace=turn_trace,
+            )] if boundary_evidence is not None else []),
             transport.output(),
             # After the output transport: word-level TTSTextFrames ride the
             # transport clock queue, so this position tracks real playback rather
@@ -509,14 +530,16 @@ def build_pipecat_voice_task(
         "barge_in": "elevenlabs_interrupt_report",
         "tts_context_cancel": "elevenlabs_close_context_keep_session",
         "media_transport": "websocket_pcm16_json",
+        "strict_audio_generation": strict_generation,
         "webrtc_eval_production": False,
         "speak_v2": False,
         "speak_v2_note": "N/A — live TTS uses the selected ElevenLabs model, not Deepgram Speak v2",
         "acoustic_observation": {
-            "enabled": True, "origin": "user_mic", "max_seconds": 8,
-            "calibration_status": "unvalidated", "learning_eligible": False,
+            "enabled": False, "origin": None, "max_seconds": 0,
+            "calibration_status": "not_run", "learning_eligible": False,
+            "reason": "retired_from_live_pipeline",
         },
-        "speculative_prefetch": "read_only_embed_knowledge_tool_docs",
+        "speculative_prefetch": "disabled_interim_cache_warming" if use_flux else "disabled_non_flux_stt",
         "speculative_generation": "probable_eot_cancelable_adopt_on_match" if use_flux else "disabled_non_flux_stt",
         **stt_info,
         **krisp_meta,

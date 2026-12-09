@@ -89,3 +89,39 @@ describe("purgeStoredConversationState", () => {
     expect(() => purgeStoredConversationState()).not.toThrow()
   })
 })
+
+describe("conversation storage bound to the workspace", () => {
+  const selectOrg = (id: string) => localStorage.setItem("gravitre:selectedOrg", JSON.stringify({ id, name: id }))
+
+  it("never opens one workspace's thread or cached messages in another", () => {
+    selectOrg("org-a")
+    writeStoredConversationId("conv-a")
+    writeCachedConversationMessages("conv-a", [
+      { id: "m1", role: "user", parts: [{ type: "text", text: "org a only" }] },
+    ] as never)
+    writeCachedInlineTurns("conv-a", [{ id: "t1" }])
+
+    selectOrg("org-b")
+    expect(readStoredConversationId()).toBeNull()
+    expect(readCachedConversationMessages("conv-a")).toBeNull()
+    expect(readCachedInlineTurns("conv-a")).toBeNull()
+
+    selectOrg("org-a")
+    expect(readStoredConversationId()).toBe("conv-a")
+    expect(readCachedConversationMessages("conv-a")).not.toBeNull()
+  })
+
+  it("keeps production and staging threads apart", () => {
+    selectOrg("org-a")
+    writeStoredConversationId("conv-prod")
+    localStorage.setItem("gravitre:selectedEnvironment", "staging")
+    expect(readStoredConversationId()).toBeNull()
+  })
+
+  it("drops an unscoped thread id from before, since its workspace is unknown", () => {
+    selectOrg("org-a")
+    localStorage.setItem(AI_CONVERSATION_ID_KEY, "conv-unknown")
+    expect(readStoredConversationId()).toBeNull()
+    expect(localStorage.getItem(AI_CONVERSATION_ID_KEY)).toBeNull()
+  })
+})

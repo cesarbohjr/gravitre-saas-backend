@@ -141,3 +141,112 @@ async def test_duplicate_recommendation_preclaim_blocks_canonical_runtime(monkey
                 "org-a", ({"user_id": "admin-a"}, "org-a", "admin"), "production", object())
     assert exc.value.status_code == 409
     runner.assert_not_awaited()
+
+
+def test_runtime_feed_ranks_exact_keys_before_provisional_matches(monkeypatch):
+    rows, matches = fixtures()
+    # Legacy opaque-ID ordering puts the domain candidate ahead of the exact
+    # match. Candidate copy must not imply customer identity has been verified.
+    candidate = {**matches[0], "identity_kind": "domain", "identity_hash": "c" * 64,
+                 "match_status": "candidate"}
+    exact = matches[0]
+    client = MagicMock()
+    storage = {
+        "intelligence_history_records": rows,
+        "intelligence_entity_matches": [candidate, exact],
+    }
+    def table(name):
+        query = MagicMock()
+        query.select.return_value.eq.return_value.limit.return_value.execute.side_effect = (
+            lambda: SimpleNamespace(data=storage[name])
+        )
+        return query
+
+    client.table.side_effect = table
+    monkeypatch.setattr(overview, "_db", lambda _: client)
+    rendered = overview.evidence_recommendations("org-a", ({}, "org-a", "member"), object())
+    exact_row, candidate_row = rendered["recommendations"]
+    assert exact_row["finding"]["evidence_strength"] == "exact_key"
+    assert candidate_row["finding"]["evidence_strength"] == "candidate"
+    assert "possible match" in candidate_row["description"]
+    assert "exact identity" not in candidate_row["description"]
+    assert all(row["business_impact"] is None and row["advisory_only"]
+               and row["approval_required"] and not row["outcome_verified"]
+               for row in rendered["recommendations"])
+    storage["intelligence_entity_matches"].reverse()
+    assert overview.evidence_recommendations("org-a", ({}, "org-a", "member"), object()) == rendered
+
+
+def test_duplicate_evidence_does_not_multiply_or_override_recommendations():
+    rows, matches = fixtures()
+    exact = matches[0]
+    reversed_copy = {**exact, "record_references": exact["record_references"][::-1]}
+    conflict = {**exact, "match_status": "conflict"}
+    assert len(build_evidence_recommendations(rows, [exact, reversed_copy], org_id="org-a")) == 1
+    assert build_evidence_recommendations(rows, [exact, conflict], org_id="org-a") == []
+    assert build_evidence_recommendations(rows, [conflict, exact], org_id="org-a") == []
+
+
+def test_partial_reference_and_invalid_identity_do_not_become_strong_evidence():
+    rows, matches = fixtures()
+    exact = matches[0]
+    partial = {**exact, "record_references": [*exact["record_references"], None]}
+    domain_as_exact = {**exact, "identity_kind": "domain"}
+    malformed_digest = {**exact, "identity_hash": "g" * 64}
+    for invalid in (partial, domain_as_exact, malformed_digest):
+        assert build_evidence_recommendations(rows, [invalid], org_id="org-a") == []
+
+
+def test_connector_breadth_breaks_ties_only_within_evidence_tier():
+    rows, matches = fixtures()
+    third = {"org_id": "org-a", "connector_id": "billing", "object_type": "customer", "external_id": "b1"}
+    other = [{**row, "external_id": f'{row["external_id"]}-2'} for row in rows]
+    full = {**matches[0], "identity_hash": "b" * 64, "record_references": [*other, third]}
+    few = matches[0]
+    ranked = build_evidence_recommendations([*rows, *other, third], [few, full], org_id="org-a")
+    assert [row["finding"]["record_count"] for row in ranked] == [3, 2]
+
+def test_disagreeing_exact_keys_cannot_recommend_the_same_record():
+    rows, matches = fixtures()
+    original = matches[0]
+    other = [{**row, "external_id": f'{row["external_id"]}-2'} for row in rows]
+    disputed = {**original, "identity_hash": "b" * 64,
+                "record_references": [rows[0], other[1]]}
+    independent = {**original, "identity_hash": "c" * 64,
+                   "record_references": [{**row, "external_id": f'{row["external_id"]}-3'} for row in other]}
+    observed = [*rows, *other, *independent["record_references"]]
+    expected = build_evidence_recommendations(observed, [independent], org_id="org-a")
+    assert len(expected) == 1
+    assert build_evidence_recommendations(observed, [original, disputed, independent], org_id="org-a") == expected
+    assert build_evidence_recommendations(observed, [independent, disputed, original], org_id="org-a") == expected
+    assert len(build_evidence_recommendations(
+        observed, [original, {**disputed, "org_id": "org-b"}], org_id="org-a",
+    )) == 1
+
+
+@pytest.mark.parametrize("candidate_kind", ["domain", "email"])
+def test_tentative_evidence_cannot_resurface_conflicted_records(candidate_kind):
+    rows, matches = fixtures()
+
+    def record(connector, key):
+        return {"connector_id": connector, "object_type": "contact", "external_id": key}
+
+    conflict = record("billing", "c2")
+    clean_a = record("crm", "c3")
+    clean_b = record("support", "u3")
+    rows.extend({"org_id": "org-a", **r} for r in (conflict, clean_a, clean_b))
+    exact = matches[0]
+    matches += [
+        {**exact, "identity_hash": "b" * 64,
+         "record_references": [exact["record_references"][0], conflict]},
+        {**exact, "identity_hash": "c" * 64, "identity_kind": candidate_kind,
+         "match_status": "candidate", "record_references": [exact["record_references"][0], clean_b]},
+        {**exact, "identity_hash": "d" * 64, "identity_kind": candidate_kind,
+         "match_status": "candidate", "record_references": [clean_a, clean_b]},
+    ]
+    feed = build_evidence_recommendations(rows, matches, org_id="org-a")
+    assert len(feed) == 1
+    assert feed[0]["sources"] == [clean_a, clean_b]
+    assert feed[0]["finding"]["evidence_strength"] == "candidate"
+    assert feed[0]["outcome_verified"] is False
+    assert feed[0]["business_impact"] is None

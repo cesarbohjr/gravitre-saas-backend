@@ -1,0 +1,13 @@
+{
+  "version": "sales-routing-synthetic-v1",
+  "scope": "sales:objective_review",
+  "metric": "successful synthetic recommendation associated with the selected model tier",
+  "labels": "Frozen evaluator-only synthetic rewards, not customer or model performance",
+  "baseline": "Frozen current Nexus ledger and the model-router default; no model inference",
+  "cases": [
+    {"case_id": "sales-holdout-01", "minutes_after_admission": 1, "reward": {"standard": 0, "fast": 1, "reasoning": 0}},
+    {"case_id": "sales-holdout-02", "minutes_after_admission": 2, "reward": {"standard": 1, "fast": 1, "reasoning": 1}},
+    {"case_id": "sales-holdout-03", "minutes_after_admission": 3, "reward": {"standard": 0, "fast": 1, "reasoning": 0}},
+    {"case_id": "sales-holdout-04", "minutes_after_admission": 4, "reward": {"standard": 1, "fast": 0, "reasoning": 1}}
+  ]
+}

@@ -46,6 +46,11 @@ def _clean_fields(snake: dict[str, Any]) -> dict[str, Any]:
         if key in snake:
             value = snake[key]
             out[key] = None if value is None else str(value)
+    if "category" in out:
+        from app.services.objective_capability_composer import GOAL_CATEGORY
+
+        if (out["category"] or "").strip().casefold() == GOAL_CATEGORY:
+            raise GoalValidationError("Canonical objectives must use the objective lifecycle")
     if "objective" in out:
         out["objective"] = (out["objective"] or "").strip()
         if not out["objective"]:
@@ -98,8 +103,18 @@ def update_goal(client: Any, org_id: str, goal_id: str, body: dict[str, Any]) ->
     fields = _clean_fields(to_snake(body))
     if not fields:
         raise GoalValidationError("No updatable fields were provided")
+    from app.services.objective_capability_composer import GOAL_CATEGORY
+
+    current = get_goal(client, org_id, goal_id)
+    if current is None or current.get("category") == GOAL_CATEGORY:
+        return None
+    category = current.get("category")
     fields["updated_at"] = datetime.now(UTC).isoformat()
-    res = client.table("goals").update(fields).eq("org_id", org_id).eq("id", goal_id).execute()
+    query = client.table("goals").update(fields).eq("org_id", org_id).eq("id", goal_id)
+    # Compare-and-set prevents an old legacy editor from overwriting a
+    # concurrently promoted objective's canonical statement or metrics.
+    query = query.filter("category", "is", "null") if category is None else query.eq("category", category)
+    res = query.execute()
     rows = [r for r in res.data or [] if isinstance(r, dict)]
     return to_camel(rows[0]) if rows else None
 

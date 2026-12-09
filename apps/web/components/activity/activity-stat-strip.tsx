@@ -15,7 +15,7 @@ const DOT: Record<ActivityStat["tone"], string> = {
 
 const ACTIVE: Record<ActivityStat["tone"], string> = {
   info: "bg-info/10 text-info",
-  attention: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval)]",
+  attention: "bg-[color:var(--g-approval)]/12 text-[color:var(--g-approval-bright)]",
   neutral: "bg-[color:var(--g-surface-2)] text-foreground",
   brand: "bg-[color:var(--g-emerald-pale)] text-[color:var(--g-brand-active)] dark:bg-[color:var(--g-emerald-soft)] dark:text-[color:var(--g-brand)]",
 }

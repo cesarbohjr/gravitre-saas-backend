@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { motion } from "framer-motion"
 import { useMotionPrefs } from "@/lib/animations"
 import { Button } from "@/components/ui/button"
@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Icon, type IconName } from "@/lib/icons"
 import { cn } from "@/lib/utils"
 import { toast } from "@/components/agents/overlays/toast"
+import { UNCONFIRMED_DECISION_NOTICE } from "@/lib/approvals/unconfirmed-decisions"
 
 export function reportedAssignmentConfidence(raw: unknown): number | null {
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > 100) return null
@@ -263,6 +264,7 @@ export function AssignmentApprovalDialog({
   onApprove,
   onReject,
   isSubmitting,
+  unconfirmed = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -276,7 +278,13 @@ export function AssignmentApprovalDialog({
   onApprove: () => Promise<void>
   onReject: (reason: string) => Promise<void>
   isSubmitting: boolean
+  /** A decision got no answer from Core: say so, offer no second decision until a reload. */
+  unconfirmed?: boolean
 }) {
+  const unconfirmedRef = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => {
+    if (unconfirmed && open) unconfirmedRef.current?.focus()
+  }, [unconfirmed, open])
   const [decisionError, setDecisionError] = useState<string | null>(null)
   const [rejectMode, setRejectMode] = useState(false)
   const [rejectReason, setRejectReason] = useState("")
@@ -392,7 +400,11 @@ export function AssignmentApprovalDialog({
           </p>
         </div>
 
-        {decisionError ? <p role="alert" className="px-6 pb-4 text-sm text-destructive">{decisionError}</p> : null}
+        {unconfirmed ? (
+          <p ref={unconfirmedRef} tabIndex={-1} role="status" className="px-6 pb-4 text-sm font-medium text-foreground">
+            {UNCONFIRMED_DECISION_NOTICE}
+          </p>
+        ) : decisionError ? <p role="alert" className="px-6 pb-4 text-sm text-destructive">{decisionError}</p> : null}
         {isSubmitting ? <p role="status" className="px-6 pb-4 text-sm text-muted-foreground">Saving your decision…</p> : null}
         <div className="flex flex-col gap-3 border-t border-divide px-6 py-4 sm:flex-row sm:items-end sm:justify-end">
           {rejectMode ? (
@@ -425,7 +437,7 @@ export function AssignmentApprovalDialog({
                   variant="destructive"
                   className="min-h-11"
                   onClick={() => void handleRejectSubmit()}
-                  disabled={isSubmitting || !rejectReason.trim()}
+                  disabled={isSubmitting || unconfirmed || !rejectReason.trim()}
                 >
                   {isSubmitting ? (
                     <Icon name="spinner" size="sm" className="animate-spin motion-reduce:animate-none" />
@@ -440,14 +452,14 @@ export function AssignmentApprovalDialog({
                 variant="outline"
                 className="min-h-11 border-destructive/30 text-destructive hover:bg-destructive/10"
                 onClick={() => setRejectMode(true)}
-                disabled={isSubmitting}
+                disabled={isSubmitting || unconfirmed}
               >
                 Reject with note
               </Button>
               <Button
                 className="min-h-11 gap-2"
                 onClick={() => void handleApproveClick()}
-                disabled={isSubmitting}
+                disabled={isSubmitting || unconfirmed}
               >
                 {isSubmitting ? (
                   <Icon name="spinner" size="sm" className="animate-spin motion-reduce:animate-none" />

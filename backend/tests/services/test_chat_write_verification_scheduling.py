@@ -48,7 +48,10 @@ def _ok_result(integration: str) -> ExecutionResult:
     )
 
 
-def _finalize(plan: ConnectorActionPlan, result: ExecutionResult):
+def _finalize(
+    plan: ConnectorActionPlan, result: ExecutionResult, *,
+    environment="production", with_context=True, ingress_environment=None,
+):
     """Run the real chat finalize path and expose lifecycle write spies."""
     service = ChatConnectorExecutionService()
     scheduler = MagicMock()
@@ -57,11 +60,13 @@ def _finalize(plan: ConnectorActionPlan, result: ExecutionResult):
     merge_params = MagicMock()
     tool_ctx = MagicMock()
     tool_ctx.connector_id = "conn-1"
-    tool_ctx.environment_name = "production"
+    tool_ctx.environment_name = environment
+    if not with_context:
+        tool_ctx = None
 
     with patch(
         "app.workflows.repository.create_run", return_value={"id": "run-1"}
-    ), patch("app.workflows.repository.create_step", MagicMock()), patch(
+    ) as create_run, patch("app.workflows.repository.create_step", MagicMock()), patch(
         "app.workflows.repository.update_step", MagicMock()
     ), patch(
         "app.workflows.repository.update_run", update_run
@@ -82,8 +87,10 @@ def _finalize(plan: ConnectorActionPlan, result: ExecutionResult):
             result=result,
             tool_ctx=tool_ctx,
             connector_id="conn-1",
+            environment_name=ingress_environment,
         )
     return {
+        "create_run": create_run,
         "scheduler": scheduler,
         "terminalizer": terminalizer,
         "update_run": update_run,
@@ -208,11 +215,14 @@ def test_positive_source_proof_persists_completed_and_emits_once():
     client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
         run_row
     ]
-    update_run = MagicMock()
-    emit = MagicMock()
+    from app.workflows import repository
+    from tests.services.outcome_rpc_fake import outcome_rpc
+    client.rpc.side_effect = lambda name, args: outcome_rpc(run_row, name, args)
+    update_run = MagicMock(wraps=repository.persist_run_outcome)
+    emit = MagicMock(return_value="notification-test")
     with (
         patch("app.workflows.repository.merge_run_parameters"),
-        patch("app.workflows.repository.update_run", update_run),
+        patch("app.workflows.repository.persist_run_outcome", update_run),
         patch("app.services.notification_emitter.emit_notification", emit),
         patch(
             "app.services.execution_outcome._write_audit",
@@ -247,6 +257,8 @@ def test_positive_source_proof_persists_completed_and_emits_once():
         )
 
     update_run.assert_called_once()
+    assert run_row["status"] == "completed"
+    assert run_row["parameters"]["verification"]["verified"] is True
     assert update_run.call_args.kwargs["status"] == "completed"
     emit.assert_called_once()
     assert emit.call_args.kwargs["event_type"] == "run_completed"
@@ -313,3 +325,59 @@ def test_accepted_async_actions_do_not_claim_a_followup_read():
 
     assert action_requires_followup_read("slack.post_message") is False
     assert action_requires_followup_read("") is False
+
+
+@pytest.mark.parametrize("success", [True, False])
+@pytest.mark.parametrize("context_environment,with_context,ingress_environment,expected", [
+    ("synthetic", True, "production", "synthetic"),
+    ("staging", True, None, "staging"),
+    (None, False, "synthetic", "synthetic"),
+    (None, False, None, "production"),
+])
+def test_connector_outcome_persists_the_execution_environment(
+    success, context_environment, with_context, ingress_environment, expected
+):
+    from dataclasses import replace
+    plan = _plan("hubspot.contacts.create", "hubspot", {"properties": {"firstname": "QA"}})
+    result = replace(_ok_result("hubspot"), success=success)
+    spies = _finalize(plan, result, environment=context_environment,
+                      with_context=with_context, ingress_environment=ingress_environment)
+    spies["create_run"].assert_called_once()
+    assert spies["create_run"].call_args.kwargs["environment_name"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("proof", "expected"), [
+    ({"verified": "false", "method": "follow_up_entity_get"}, False),
+    ({"verified": 1, "method": "follow_up_entity_get"}, False),
+    ({"verified": True}, False),
+    (["unexpected", "shape"], False),
+    ({"verified": True, "method": "follow_up_entity_get", "entity_id": "record-1"}, True),
+])
+async def test_inline_conversation_readback_shares_core_verification_verdict(proof, expected):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock, Mock
+
+    original_proof = proof.copy()
+    plan = _plan("hubspot.contacts.create", "hubspot", {"properties": {"firstname": "Fixture"}})
+    # Conflicting provider-side metadata cannot determine the returned or
+    # persisted public verification verdict.
+    result = replace(_ok_result("hubspot"), structured={"verification_status": "verified"})
+    service = ChatConnectorExecutionService()
+    patches = []
+
+    async def store_patch(_conversation, _org, build_patch, **_kwargs):
+        patches.append(build_patch({}))
+
+    service._state = Mock(update_task_state_from=AsyncMock(side_effect=store_patch))
+    with patch("app.services.entity_get_verify.verify_entity_get",
+               return_value=Mock(as_dict=Mock(return_value=proof))):
+        await service._persist_canonical_write_outcome(
+            conversation_id="conversation-1", org_id="org-1", plan=plan, result=result,
+            structured={"id": "record-1"}, connector_id="conn-1", provider_id="record-1",
+            file_ledger_patch={}, session_updates={}, client=Mock(), ctx=Mock(),
+        )
+    assert result.structured["verification_status"] == ("verified" if expected else "unverified")
+    assert result.structured["verification"]["verified"] is expected
+    assert patches[0]["pending_task"]["lifecycle"] == ("COMPLETED" if expected else "VERIFYING")
+    assert proof == original_proof

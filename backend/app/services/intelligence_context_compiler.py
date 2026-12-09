@@ -6,6 +6,12 @@ import re
 from app.schemas.intelligence_projection import AssistantVisualization, IntelligenceSnapshot
 
 
+# Organization-level dashboard signals and promotion status do not establish
+# that a prediction or learned statement is eligible for this turn.
+_PREDICTION_SCOPE_UNKNOWN = "Prediction details are not verified for this environment."
+_LEARNING_SCOPE_UNKNOWN = "Business learning details are not verified for this environment."
+
+
 def _mentions_agents(question: str) -> bool:
     q = question.lower()
     return bool(re.search(r"\bagent(s)?\b", q)) or "currently active" in q
@@ -64,28 +70,11 @@ def compile_intelligence_context_for_query(
         )
 
     elif _mentions_predictions(question):
-        preds = snapshot.predictions[:8]
-        sections.append("ACTIVE PREDICTIONS (deduplicated):")
-        if not preds:
-            sections.append("- No scoped predictions in canonical state.")
-        else:
-            for p in preds:
-                conf = f"{round(p.confidence * 100)}%" if p.confidence is not None else "unknown"
-                sections.append(f"- {p.businessStatement} (confidence={conf}, dept={p.department or '—'})")
-        visualization = AssistantVisualization(
-            lens="predicts",
-            highlightNodeIds=[f"prediction:{p.id}" for p in preds],
-            focusNodeIds=[f"prediction:{p.id}" for p in preds[:4]],
-            timeWindowHours=snapshot.timeWindowHours,
-        )
+        sections.append(_PREDICTION_SCOPE_UNKNOWN)
+        visualization = AssistantVisualization(lens="predicts", timeWindowHours=snapshot.timeWindowHours)
 
     elif _mentions_learning(question):
-        sections.append("RECENT BUSINESS LEARNING (not platform telemetry):")
-        if not snapshot.learnings:
-            sections.append("- No validated business learning insights yet in canonical state.")
-        else:
-            for insight in snapshot.learnings[:5]:
-                sections.append(f"- {insight.businessStatement}")
+        sections.append(_LEARNING_SCOPE_UNKNOWN)
         visualization = AssistantVisualization(lens="learns", timeWindowHours=snapshot.timeWindowHours)
 
     else:
@@ -93,7 +82,6 @@ def compile_intelligence_context_for_query(
         m = snapshot.metrics
         sections.append(
             f"Entities={m.knowledge.get('knownEntities')}, "
-            f"ActivePredictions={m.predictions.get('activePredictions')}, "
             f"ConfiguredActiveAgents={m.execution.get('configuredActiveAgents')}, "
             f"CurrentlyRunningAgents={m.execution.get('currentlyRunningAgents')}"
         )
@@ -202,39 +190,13 @@ def _is_current_activity_question(question: str) -> bool:
 
 
 def prediction_trust_answer(snapshot: IntelligenceSnapshot) -> str:
-    """Deterministic answer for prediction attention queries."""
-    preds = snapshot.predictions
-    if not preds:
-        return "No active predictions in canonical intelligence state right now."
-    needing_evidence = [
-        p for p in preds if "UNSCOPED_PREDICTION" in p.qualityFlags or not p.evidence
-    ]
-    high_priority = [p for p in preds if (p.confidence or 0) >= 0.65]
-    focus = needing_evidence or high_priority or preds
-    statements = [p.businessStatement for p in focus[:6]]
-    joined = "; ".join(statements)
-    extra = len(focus) - len(statements)
-    suffix = f" (+{extra} more)" if extra > 0 else ""
-    metric_count = snapshot.metrics.predictions.get("activePredictions", len(preds))
-    return (
-        f"{metric_count} deduped prediction{'s' if metric_count != 1 else ''} in canonical state. "
-        f"Top items needing attention: {joined}{suffix}."
-    )
+    """Do not turn org-level dashboard cards into scoped prediction evidence."""
+    return _PREDICTION_SCOPE_UNKNOWN
 
 
 def learning_trust_answer(snapshot: IntelligenceSnapshot) -> str:
-    """Deterministic answer for recent business learning queries."""
-    if not snapshot.learnings:
-        return (
-            "No validated business learning insights in canonical intelligence state yet. "
-            "Platform telemetry and model readiness are not business learning."
-        )
-    statements = [insight.businessStatement for insight in snapshot.learnings[:5]]
-    joined = "; ".join(statements)
-    count = snapshot.metrics.learning.get("recentLearnings", len(snapshot.learnings))
-    return (
-        f"{count} recent business learning insight{'s' if count != 1 else ''}: {joined}."
-    )
+    """A promoted card does not establish validated learning in this scope."""
+    return _LEARNING_SCOPE_UNKNOWN
 
 
 def current_activity_trust_answer(snapshot: IntelligenceSnapshot) -> str:

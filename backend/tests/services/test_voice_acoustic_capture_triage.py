@@ -1,5 +1,10 @@
 """Pure offline analysis contracts for explicit browser acoustic captures."""
+import hashlib
 import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -60,6 +65,96 @@ class AcousticTriageContracts(unittest.TestCase):
             ("pcm_enqueue", 1000, None),
         ]))
         self.assertNotIn("long_client_pcm_arrival_gap__cause_unverified", result["candidate_signatures"])
+
+    def test_manifest_digest_binds_the_recording_to_its_timeline(self):
+        sample = b"post-duck synthetic recording"
+        capture = manifest([("pcm_enqueue", 0, None)])
+        capture["audio_sha256"] = hashlib.sha256(sample).hexdigest()
+        paired = module.analyze(capture, audio=sample)
+        self.assertEqual(paired["audio_link_status"], "SHA256_MATCHED")
+        self.assertEqual(paired["physical_speaker_quality"], "NOT_VERIFIED")
+        self.assertEqual(module.analyze(capture)["audio_link_status"], "NOT_PROVIDED")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            module.analyze(capture, audio=b"wrong recording")
+
+    def test_invalid_commitment_and_legacy_diagnostic_are_distinct(self):
+        capture = manifest([("pcm_enqueue", 0, None)])
+        self.assertEqual(module.analyze(capture, audio=b"legacy")["audio_link_status"],
+                         "UNVERIFIED_LEGACY")
+        for bad in (None, [], "abc", "G" * 64):
+            capture["audio_sha256"] = bad
+            with self.assertRaisesRegex(ValueError, "invalid capture audio digest"):
+                module.analyze(capture)
+
+    def test_cli_reports_truncated_prefix_without_full_session_maxima(self):
+        capture = manifest([
+            ("pcm_enqueue", 10, None), ("duck", 50, None),
+            ("pcm_enqueue", 210, None), ("unduck", 360, None),
+            ("duck", 370, None), ("context_state", 450, "running"),
+        ])
+        audio = b"local synthetic recording"
+        capture.update(started_monotonic_ms=0, duration_ms=900,
+                       audio_sha256=hashlib.sha256(audio).hexdigest())
+        capture["limits"]["observations_truncated"] = True
+        with tempfile.TemporaryDirectory() as tmp:
+            timeline, recording, output = [
+                Path(tmp) / name for name in ("capture.json", "capture.webm", "triage.json")
+            ]
+            timeline.write_text(json.dumps(capture))
+            recording.write_bytes(audio)
+            subprocess.run([sys.executable, str(SCRIPT), str(timeline),
+                            "--audio", str(recording), "--output", str(output)],
+                           check=True, capture_output=True, timeout=10)
+            result = json.loads(output.read_text())
+        self.assertEqual(result["audio_link_status"], "SHA256_MATCHED")
+        self.assertEqual(result["observation_coverage"], "TRUNCATED_PREFIX")
+        self.assertIsNone(result["maximum_pcm_arrival_gap_ms"])
+        self.assertIsNone(result["maximum_duck_interval_ms"])
+        self.assertEqual(result["observed_prefix_maximum_pcm_arrival_gap_ms"], 200)
+        self.assertEqual(result["observed_prefix_maximum_closed_duck_interval_ms"], 310)
+        self.assertEqual(result["open_duck_minimum_observed_ms"], 80)
+        self.assertEqual(result["physical_speaker_quality"], "NOT_VERIFIED")
+
+    def test_open_duck_uses_capture_stop_only_with_complete_timeline(self):
+        capture = manifest([("duck", 120, None)])
+        capture.update(started_monotonic_ms=100, duration_ms=400)
+        result = module.analyze(capture)
+        self.assertEqual(result["observation_coverage"], "COMPLETE_OBSERVATION_LOG")
+        self.assertIsNone(result["maximum_duck_interval_ms"])
+        self.assertEqual(result["open_duck_minimum_observed_ms"], 380)
+        self.assertIn("sustained_duck__check_overlap_classification", result["candidate_signatures"])
+        self.assertEqual(module.analyze(manifest([]))["observation_coverage"], "NO_OBSERVATIONS")
+
+    def test_capture_window_and_audio_clock_are_validated(self):
+        capture = manifest([("pcm_enqueue", 20, None), ("pcm_enqueue", 30, None)])
+        capture.update(started_monotonic_ms=10, duration_ms=20)
+        capture["observations"][0]["audio_context_s"] = 1
+        capture["observations"][1]["audio_context_s"] = 1
+        self.assertEqual(module.analyze(capture)["maximum_pcm_arrival_gap_ms"], 10)
+        capture["observations"][1]["audio_context_s"] = 0.9
+        with self.assertRaisesRegex(ValueError, "regressing AudioContext"):
+            module.analyze(capture)
+        capture["observations"][1]["audio_context_s"] = 1
+        capture["duration_ms"] = 19
+        with self.assertRaisesRegex(ValueError, "outside capture window"):
+            module.analyze(capture)
+        for bad in (None, True, -1, float("nan"), float("inf")):
+            capture["duration_ms"] = bad
+            with self.assertRaisesRegex(ValueError, "invalid capture window"):
+                module.analyze(capture)
+
+    def test_bad_limits_and_nonfinite_rebuffer_measurements_are_rejected(self):
+        capture = manifest([("rebuffer", 10, None)])
+        capture["observations"][0].update(rebuffer_events=1, rebuffer_ms=20)
+        for bad in (None, [], {"observations_truncated": "false"}):
+            capture["limits"] = bad
+            with self.assertRaisesRegex(ValueError, "invalid observation limits"):
+                module.analyze(capture)
+        capture["limits"] = {"observations_truncated": False}
+        for bad in (True, float("nan"), float("inf")):
+            capture["observations"][0]["rebuffer_ms"] = bad
+            with self.assertRaisesRegex(ValueError, "invalid rebuffer"):
+                module.analyze(capture)
 
     def test_does_not_allow_bad_or_unbounded_manifest(self):
         with self.assertRaises(ValueError):

@@ -84,7 +84,7 @@ describe("Outcome plays dashboard integration", () => {
     const api = readFileSync(resolve(__dirname, "../lib/api.ts"), "utf8")
     const hook = readFileSync(resolve(__dirname, "../components/home/v3/play-outcomes.tsx"), "utf8")
     expect(api).toMatch(/apiUrl\("\/api\/plays"\)/)
-    expect(hook).toMatch(/playsApi\.list\(\)/)
+    expect(hook).toMatch(/playsApi\.list\(scope\)/)
   })
 
   it("renders Play readiness inside the existing Dashboard Measure surface", () => {

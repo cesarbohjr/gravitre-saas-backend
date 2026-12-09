@@ -240,7 +240,7 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Sum CRM amount on deals whose stage resolves to closed won.",
-        "synonyms": ["revenue", "won revenue", "closed revenue", "bookings", "new revenue"],
+        "synonyms": ["revenue", "won revenue", "closed revenue", "bookings", "new revenue", "sales"],
     },
     {
         "key": "opportunity_to_won_conversion",

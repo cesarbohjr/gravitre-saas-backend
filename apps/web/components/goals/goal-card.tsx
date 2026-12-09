@@ -3,7 +3,7 @@
 import Link from "next/link"
 import type { GoalRecord } from "@/lib/goals-list"
 import { capitalize, departmentLabel, goalMeasure } from "@/lib/goal-insights"
-import { verifiedShare } from "@/lib/goals/outcome-ledger"
+import { currentShare } from "@/lib/goals/outcome-ledger"
 import type { ProgressRead } from "@/lib/goals/goals-overview"
 
 /**
@@ -13,7 +13,7 @@ import type { ProgressRead } from "@/lib/goals/goals-overview"
 export function GoalBoardCard({ goal, read }: { goal: GoalRecord; read?: ProgressRead }) {
   const verified = read?.state === "loaded" && typeof read.progress.current === "number" ? read.progress.current : null
   const measure = goalMeasure(goal, verified)
-  const share = read?.state === "loaded" ? verifiedShare(read.progress) : null
+  const share = read?.state === "loaded" ? currentShare(read.progress) : null
   const dept = departmentLabel(goal.department)
   return (
     <Link href={`/goals/${goal.id}`} className="gv-card gv-board-card">

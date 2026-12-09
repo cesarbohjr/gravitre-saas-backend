@@ -5,6 +5,8 @@ import { useId, useState } from "react"
 import useSWR from "swr"
 import type { PlayListItem } from "@/lib/api"
 import { objectivesApi } from "@/lib/api"
+import type { ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { fetchGoalList } from "@/lib/goals-list"
 import { intelligenceEvidenceApi } from "@/lib/intelligence-evidence-api"
 import {
@@ -34,9 +36,10 @@ import {
 const GROUP_COUNT = 3
 
 type Props = {
-  /** `/api/plays` as the page already loaded it. */
+  /** `/api/plays` as the page already loaded it, for this workspace. */
   plays: PlayListItem[] | undefined
-  orgId: string | null
+  identity: ApprovalWorkspaceIdentity
+  scope: RequestWorkspaceScope | undefined
 }
 
 type GoalReason = Extract<RecommendationReason, { kind: "goal" }>
@@ -128,20 +131,20 @@ function Details({
         })}
         {evidence.map((e) => (
           <div key={e.id} className="tr-fact">
-            <dt>Nexus: {e.title}</dt>
+            <dt>Evidence: {e.title}</dt>
             <dd>{e.description}</dd>
             {shown ? null : <dd className="tr-muted">{evidenceLine(e)}</dd>}
             <dd className="tr-muted">{impactLine(e)}</dd>
             {e.approvalRequired ? <dd className="tr-muted">Any change it proposes waits for your approval.</dd> : null}
             <dd>
-              <Link href="/intelligence">See the evidence in Nexus</Link>
+              <Link href="/intelligence">See the evidence in Intelligence</Link>
             </dd>
           </div>
         ))}
         {r.basis === "library" ? (
           <div className="tr-fact">
             <dt>Why it&rsquo;s here</dt>
-            <dd>You could set it up today with what&rsquo;s connected. No goal or Nexus finding points to it, so it isn&rsquo;t a personal recommendation.</dd>
+            <dd>You could set it up today with what&rsquo;s connected. No goal or evidence points to it, so it isn&rsquo;t a personal recommendation.</dd>
           </div>
         ) : null}
         {shown ? null : (
@@ -201,7 +204,7 @@ function Row({ r, goals, goalId, sharedState }: { r: TopRecommendation; goals: G
           </Link>
           {strength ? (
             <span className="tr-basis" data-basis="evidence" data-strength={strength.strength}>
-              {goalId ? `Nexus: ${strength.label.toLowerCase()}` : strength.label}
+              {goalId ? `Evidence: ${strength.label.toLowerCase()}` : strength.label}
             </span>
           ) : null}
         </div>
@@ -238,7 +241,7 @@ function Group({ group, goals }: { group: RecommendationGroup; goals: GoalPlan[]
           </>
         ) : group.kind === "evidence" ? (
           <>
-            <span className="tr-eyebrow">Found by Nexus</span>
+            <span className="tr-eyebrow">Found in your data</span>
             <h3 id={headingId}>From records in your connected systems</h3>
             <p className="tr-detail">Not tied to a goal yet. Review the evidence before acting; results aren&rsquo;t counted toward a goal.</p>
           </>
@@ -268,16 +271,20 @@ function Group({ group, goals }: { group: RecommendationGroup; goals: GoalPlan[]
 }
 
 /**
- * Plays recommended for this workspace's measurable Goals and by Nexus evidence, with general
+ * Plays recommended for this workspace's measured Goals and by evidence in its systems, with general
  * library picks kept apart. Advice only: nothing here installs, grants or runs anything.
  */
-export function TopRecommendations({ plays, orgId }: Props) {
-  const { data, error, mutate, isLoading } = useSWR(`play-recommendations:${orgId ?? "default"}`, () =>
-    loadRecommendationSources({
-      listGoals: fetchGoalList,
-      progress: (goalId) => objectivesApi.progress(goalId, orgId),
-      evidence: intelligenceEvidenceApi.evidenceRecommendations,
-    }),
+export function TopRecommendations({ plays, identity, scope }: Props) {
+  // Goals, their plans and the evidence are all read for the active workspace and keyed by it.
+  const { data, error, mutate, isLoading } = useSWR(
+    scope ? (["play-recommendations", identity.key] as const) : null,
+    () =>
+      loadRecommendationSources({
+        listGoals: () => fetchGoalList(scope),
+        progress: (goalId) => objectivesApi.progress(goalId, scope),
+        evidence: () => intelligenceEvidenceApi.evidenceRecommendations(scope),
+      }),
+    { keepPreviousData: false },
   )
   const items = data && plays ? buildTopRecommendations({ goals: data.goals, evidence: data.evidence, plays }) : null
   const featured = items?.find((r) => r.inCatalog) ?? items?.[0] ?? null
@@ -290,12 +297,12 @@ export function TopRecommendations({ plays, orgId }: Props) {
       <div className="pl-head">
         <div>
           <h2 id="top-recs">Top recommendations</h2>
-          <span className="sub">For your measurable goals and what Nexus found. Advice only: nothing runs until you set it up and approve.</span>
+          <span className="sub">For your measured goals and what your connected systems show. Advice only: nothing runs until you set it up and approve.</span>
         </div>
       </div>
       {error ? (
         <p role="alert" className="tr-note">
-          Could not load recommendations.{" "}
+          Couldn&rsquo;t load recommendations.{" "}
           <button type="button" className="tr-link" onClick={() => void mutate()}>
             Try again
           </button>
@@ -307,10 +314,10 @@ export function TopRecommendations({ plays, orgId }: Props) {
       ) : !featured ? (
         <div className="tr-empty">
           <p>
-            <b>No recommendations yet.</b> They come from goals with a measurable number and from Nexus evidence in your connected systems.
+            <b>No recommendations yet.</b> They come from goals Gravitre measures and from evidence in your connected systems.
           </p>
-          <Link href="/goals/new" className="ov-btn sm">
-            Plan a goal around a number
+          <Link href="/goals" className="ov-btn sm">
+            Open goals
           </Link>
         </div>
       ) : (
@@ -324,7 +331,7 @@ export function TopRecommendations({ plays, orgId }: Props) {
       {data && (data.goalsUnread > 0 || data.evidenceUnavailable) ? (
         <p className="tr-note">
           {data.goalsUnread > 0 ? `Couldn’t read the plan for ${data.goalsUnread} ${data.goalsUnread === 1 ? "goal" : "goals"}. ` : ""}
-          {data.evidenceUnavailable ? "Nexus evidence isn’t available right now, so only goal plans are shown." : ""}
+          {data.evidenceUnavailable ? "Evidence from your connected systems isn’t available right now, so only goal plans are shown." : ""}
         </p>
       ) : null}
     </section>

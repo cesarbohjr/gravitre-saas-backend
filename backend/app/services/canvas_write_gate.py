@@ -85,9 +85,14 @@ def run_allows_catalog_write_execution(run_row: dict[str, Any] | None) -> bool:
     except (TypeError, ValueError):
         required = 0
     status = str(run_row.get("approval_status") or "").strip().lower()
+    run_status = str(run_row.get("status") or "").strip().lower()
+    # Approval alone is not execution authority after cancellation, rejection,
+    # failure or completion. Fail closed for any known terminal run state.
+    if run_status in {"cancelled", "canceled", "rejected", "failed", "completed"}:
+        return False
     if required < 1:
         return False
-    return status in {"approved"}
+    return status == "approved"
 
 
 def block_canvas_write_step(
@@ -235,6 +240,24 @@ def require_approved_authority_run(
     if not run_allows_catalog_write_execution(run):
         raise ToolValidationError("Workflow approval is unavailable or no longer approved", code="workflow_approval_invalid")
     return run
+
+
+def canvas_invoke_params(
+    *,
+    action: str,
+    invoke_params: dict[str, Any],
+    run_parameters: dict[str, Any],
+) -> dict[str, Any]:
+    """Keep inherited Play routing metadata out of catalog write arguments."""
+    play_context = run_parameters.get("play")
+    if (
+        isinstance(play_context, dict)
+        and play_context.get("execution_authority") == "canonical_workflow_runtime"
+        and invoke_params.get("play") is play_context
+        and invoke_action_requires_write_approval(action)
+    ):
+        return {key: value for key, value in invoke_params.items() if key != "play"}
+    return invoke_params
 
 
 def bind_f1_write_hmac_context(

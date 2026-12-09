@@ -399,8 +399,13 @@ class ModelRouter:
             with trace_span(
                 "model_router.complete", task_type=task_type.value, org_id=org_id
             ):
-                result = await run_failover(
-                    self._adapters, priority, messages, options, self._breaker
+                # Reuse the single ECO-002 opt-in observer; do not import the
+                # competing stage timer from the older stacked PR.
+                from app.services.routing_stage_metrics import measure as measure_route_stage
+
+                result = await measure_route_stage(
+                    "model_provider",
+                    run_failover(self._adapters, priority, messages, options, self._breaker),
                 )
         except ProviderInvalidResponseError as exc:
             self._log_call_failure(task_type, model, "varied", start, exc)
@@ -489,6 +494,10 @@ class ModelRouter:
             f"final={resp.provider_used}/{resp.model_used}",
             latency_ms=latency_ms,
         )
+        # Cost logging happens before moderation. Only the successfully
+        # moderated completion may attest a Nexus recommendation observation.
+        if task_type == TaskType.DECISION_REASONING:
+            await self._attest_moderated_nexus_call(org_id, final)
         return final
 
     def _start_input_moderation(self, text: str) -> "asyncio.Future[None] | None":
@@ -996,6 +1005,28 @@ class ModelRouter:
             6,
         )
 
+    async def _attest_moderated_nexus_call(self, org_id: str | None, response: ModelResponse) -> None:
+        """Tag the stored provider call only after the approved completion returns."""
+        from app.services.planner_decision_handoff import stored_model_observation_fields
+
+        scope = stored_model_observation_fields(org_id, TaskType.DECISION_REASONING.value) if org_id else {}
+        if (not scope or not response.model_call_id or response.cache_hit
+                or response.model != scope["nexus_requested_model"]):
+            return
+
+        def attest():
+            client = get_supabase_client(self.settings)
+            return client.rpc("attest_nexus_moderated_model_call", {
+                "p_model_call_id": response.model_call_id, "p_org_id": org_id,
+                "p_environment_id": scope["nexus_environment_id"], "p_decision_id": scope["nexus_decision_id"],
+                "p_model": response.model, "p_provider": response.provider,
+            }).execute().data
+
+        try:
+            await asyncio.to_thread(attest)
+        except Exception:  # noqa: BLE001 — existing answer remains advisory; DB denies attribution.
+            logger.warning("nexus_model_call_observation_not_persisted")
+
     async def _log_model_call(
         self,
         org_id: str | None,
@@ -1153,6 +1184,15 @@ class ModelRouter:
         if rule == "fast_tier":
             return self._get_model_for_complexity("low")
         return self._get_model_for_complexity(task_complexity)
+
+    def resolve_scoped_llm_tier(self, tier: str) -> str | None:
+        """Resolve an already policy-eligible Nexus tier using the shared catalog.
+
+        This does not select a provider, authorize a model, or dispatch inference.
+        The scoped selector is restricted to low-risk objective review.
+        """
+        complexity = {"fast": "low", "standard": "medium", "reasoning": "high"}.get(tier)
+        return self._get_model_for_complexity(complexity) if complexity else None
 
     async def route_with_cost_awareness(
         self,

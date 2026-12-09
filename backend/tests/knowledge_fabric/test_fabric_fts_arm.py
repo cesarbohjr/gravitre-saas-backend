@@ -278,3 +278,90 @@ def test_retrieval_health_is_reported_on_every_return_path():
         assert "retrieval_health" in rendered or "_UNREACHED_HEALTH" in rendered, (
             "every return from retrieve_knowledge_fabric must carry retrieval_health"
         )
+
+
+def test_real_retrieval_withholds_unusable_document_validity():
+    """FTS hits still pass through document applicability before use as evidence."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.knowledge_fabric.router import KnowledgeRoute
+
+    source = {
+        "id": "source-one",
+        "source_id": "source-fixture",
+        "department": "legal",
+        "namespace": "platform_shared",
+        "status": "active",
+    }
+    documents = [
+        {"id": "current", "effective_at": "2020-01-01", "valid_until": "2099-01-01"},
+        {"id": "future", "effective_at": "2099-01-01", "valid_until": "2099-02-01"},
+        {"id": "expired", "effective_at": "2020-01-01", "superseded_at": "2020-01-02"},
+        {"id": "bad", "effective_at": "2020-01-01", "valid_from": "invalid"},
+        {"id": "legacy"},
+    ]
+    hits = [
+        {"id": f"chunk-{doc['id']}", "document_id": doc["id"], "source_id": source["id"],
+         "content": "Retention policy reference", "authority_score": 0.9}
+        for doc in documents
+    ]
+    source_query, documents_query, fts_query = Mock(), Mock(), Mock()
+    source_query.select.return_value.eq.return_value.eq.return_value.execute.return_value = SimpleNamespace(data=[source])
+    documents_query.select.return_value.in_.return_value.execute.return_value = SimpleNamespace(data=documents)
+    fts_query.execute.return_value = SimpleNamespace(data=hits)
+    client = Mock()
+    client.table.side_effect = {"knowledge_sources": source_query, "knowledge_documents": documents_query}.__getitem__
+    client.rpc.return_value = fts_query
+
+    result = retrieval_mod.retrieve_knowledge_fabric(
+        client, "data retention policy", route=KnowledgeRoute(departments=["legal"]),
+        embed_query=False, top_k=len(hits),
+    )
+
+    assert [row["id"] for row in result["results"]] == ["chunk-current", "chunk-legacy"]
+    assert result["results"][0]["valid_from"] == "2020-01-01"
+    assert len(result["provenance"]) == 2
+    assert client.rpc.call_args.args[0] == "search_knowledge_chunks_fts"
+    assert client.rpc.call_args.args[1]["source_ids"] == ["source-one"]
+
+@pytest.mark.parametrize("metadata_mode", ["complete", "partial", "failed"])
+@pytest.mark.parametrize("embed_query", [False, True])
+def test_retrieval_backfills_verified_documents_but_withholds_unknown_metadata(metadata_mode, embed_query, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.knowledge_fabric.router import KnowledgeRoute
+
+    source = {"id": "source-one", "source_id": "fixture", "department": "legal"}
+    hits = [
+        {"id": str(index), "document_id": doc, "source_id": source["id"],
+         "content": "Retention policy reference", "authority_score": 0.95 - index * .025}
+        for index, doc in enumerate(["expired", "ambiguous", "current", None])
+    ]
+    docs = [
+        {"id": "expired", "valid_until": "2020-01-01"},
+        {"id": "current"},
+    ]
+    if metadata_mode == "complete":
+        docs.insert(1, {"id": "ambiguous", "valid_from": "invalid"})
+    client, source_q, doc_q = Mock(), Mock(), Mock()
+    client.table.side_effect = {"knowledge_sources": source_q, "knowledge_documents": doc_q}.__getitem__
+    source_q.select.return_value.eq.return_value.eq.return_value.execute.return_value = SimpleNamespace(data=[source])
+    fetch = doc_q.select.return_value.in_.return_value.execute
+    if metadata_mode == "failed":
+        fetch.side_effect = RuntimeError("document catalog unavailable")
+    else:
+        fetch.return_value = SimpleNamespace(data=docs)
+    client.rpc.return_value.execute.return_value = SimpleNamespace(data=hits)
+    monkeypatch.setattr(retrieval_mod, "get_embedding", lambda *_: [0.1])
+    result = retrieval_mod.retrieve_knowledge_fabric(
+        client, "data retention policy", route=KnowledgeRoute(departments=["legal"]),
+        embed_query=embed_query, top_k=1,
+    )
+    expected = [] if metadata_mode == "failed" else ["2"]
+    assert [row["id"] for row in result["results"]] == expected
+    assert len(result["provenance"]) == len(expected)
+    doc_q.select.return_value.in_.assert_called_once_with("id", ["expired", "ambiguous", "current"])
+    assert client.rpc.call_count == (2 if embed_query else 1)
+    assert result["retrieval_health"]["degraded"] is (not embed_query or metadata_mode != "complete")

@@ -7,7 +7,7 @@ import pytest
 
 from app.workflows.approval_batch_service import (
     ApprovalBatchError,
-    apply_batch_decisions,
+    access_scoped_batch,
     create_approval_batch,
     extract_batch_items,
     normalize_batch_for_api,
@@ -56,28 +56,17 @@ def test_apply_batch_decisions_updates_status():
     assert batch_status == "resolved"
 
 
-def test_apply_batch_decisions_unknown_item_raises():
+def test_replaced_batch_is_rejected_before_sql():
     client = MagicMock()
-    batches = MagicMock()
-    batches.select.return_value = batches
-    batches.eq.return_value = batches
-    batches.limit.return_value = batches
-    batches.execute.return_value = MagicMock(data=[{"id": "b1", "status": "pending"}])
-    items = MagicMock()
-    items.select.return_value = items
-    items.eq.return_value = items
-    items.order.return_value = items
-    items.execute.return_value = MagicMock(data=[{"id": "i1", "item_key": "writer", "status": "pending"}])
-    client.table.side_effect = lambda name: batches if name == "approval_batches" else items
-
-    with pytest.raises(ApprovalBatchError):
-        apply_batch_decisions(
-            client,
-            batch_id="b1",
-            org_id="org-1",
-            actor_id="user-1",
-            decisions=[{"item_key": "missing", "decision": "approved"}],
+    with pytest.raises(ApprovalBatchError, match="batch changed"):
+        access_scoped_batch(
+            client, run={"environment_id": "env-1", "parameters": {
+                "_graph_execution": {"approval_context": {"batch_id": "new-batch"}}}},
+            org_id="org-1", run_id="run-1", environment_name="default",
+            actor_id="user-1", expected_batch_id="old-batch", mode="save",
+            decisions=[{"item_key": "shared", "decision": "approved"}],
         )
+    client.rpc.assert_not_called()
 
 
 def test_normalize_batch_for_api_shape():

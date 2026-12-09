@@ -7,10 +7,11 @@ import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
 import { ArrowLeft, ArrowRight, Loader2, Lock, RefreshCw, Sparkles, X } from "lucide-react"
 import { apiFetch } from "@/lib/fetcher"
-import { objectiveHandoffHref } from "@/lib/objectives/objective-brief"
 import { agentsApi, connectorsApi, workflowsApi } from "@/lib/api"
 import { CONNECTOR_CATALOG } from "@/lib/connectors"
 import { useAuth } from "@/lib/auth-context"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import type { GoalRecord } from "@/lib/goals-list"
 import {
   GOAL_CADENCES,
@@ -124,6 +125,20 @@ export function GoalWorkflowWizard({
 }) {
   const router = useRouter()
   const { user } = useAuth()
+  // Every write goes to the workspace the wizard was opened in. If the workspace changes while it
+  // is open (another tab, or an environment switch), the write is refused before it is sent.
+  const { identity: scopeIdentity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(scopeIdentity)
+  const openedScope = useRef<RequestWorkspaceScope | undefined>(undefined)
+  useEffect(() => {
+    if (!open) openedScope.current = undefined
+    else if (!openedScope.current) openedScope.current = scope
+  }, [open, scope])
+  const writeScope = () => {
+    const bound = openedScope.current
+    if (!bound) throw new Error("Select a workspace before saving this goal.")
+    return bound
+  }
   const [step, setStep] = useState(1)
   const [objective, setObjective] = useState("")
   const [department, setDepartment] = useState<GoalDepartmentId | "">("")
@@ -248,6 +263,7 @@ export function GoalWorkflowWizard({
     const response = await apiFetch(id ? `/api/goals/${id}` : "/api/goals", {
       method: id ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
+      workspaceScope: writeScope(),
       body: JSON.stringify({
         objective: objective.trim(),
         category: department || null,
@@ -290,6 +306,7 @@ export function GoalWorkflowWizard({
       const response = await apiFetch(`/api/goals/${id}/generate-plan`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        workspaceScope: writeScope(),
         body: JSON.stringify({
           objective: objective.trim(),
           context: [
@@ -388,6 +405,7 @@ export function GoalWorkflowWizard({
       const response = await apiFetch(`/api/goals/${goalId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
+        workspaceScope: writeScope(),
         body: JSON.stringify({ status: "active" }),
       })
       if (!response.ok)
@@ -1000,24 +1018,6 @@ export function GoalWorkflowWizard({
                   Step {step} of 3 · {goalId ? "Saved as a draft" : "Save a draft any time"}
                 </span>
                 <span className="grow" />
-                {step === 1 && !initialGoal ? (
-                  // New goals go through the canonical objective flow: it checks your data,
-                  // says what is feasible and tracks progress from verified results. Nothing is saved here.
-                  <button
-                    type="button"
-                    className="gv-btn ghost"
-                    disabled={busy !== null || !objective.trim()}
-                    title="Check it against your data, see what's feasible, then save it as an objective"
-                    onClick={() => {
-                      const value = parseNumber(target)
-                      const href = objectiveHandoffHref({ statement: objective, target: typeof value === "number" ? value : null })
-                      close(false)
-                      router.push(href)
-                    }}
-                  >
-                    Plan as an objective
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   className="gv-btn ghost"

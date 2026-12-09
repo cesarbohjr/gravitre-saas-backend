@@ -1,13 +1,13 @@
 "use client"
 
+import { saveFailureMessage } from "@/lib/write-outcome"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "./overlays/toast"
-import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalReceipt } from "@/lib/approvals/approval-receipt"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
-import { useAuth } from "@/lib/auth-context"
+import { useApprovalWorkspace, useApprovalWorkspaceQueue, type ApprovalWorkspaceIdentity } from "@/lib/use-approval-workspace"
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { useMyCapability } from "@/lib/use-my-capability"
 import {
@@ -17,6 +17,8 @@ import {
   type RolePermissionsResponse,
 } from "@/lib/settings-api/roles"
 import { approvalsApi } from "@/lib/api"
+import { ALREADY_DECIDED, ALREADY_DECIDED_NOTICE, approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
+import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { resolveProvider } from "@/lib/provider-registry"
 import {
   formatDuration,
@@ -41,13 +43,17 @@ const RISK: Record<RiskLevel, { label: string; tone: (typeof TONE)[keyof typeof 
 
 /** Live counts from the approvals API; the page uses them for the tab badge and the Live chip. */
 export function useApprovalCounts() {
-  const { user } = useAuth()
-  const pendingSwr = useSWR(user ? "/api/approvals" : null, apiFetcher, { revalidateOnFocus: true, refreshInterval: 30_000 })
-  const historySwr = useSWR(user ? "/api/approvals?status=history" : null, apiFetcher, { revalidateOnFocus: false, refreshInterval: 120_000 })
-  const [updatedAt, setUpdatedAt] = useState<number | null>(null)
+  const { identity, loading } = useApprovalWorkspace()
+  return useApprovalCountsFor(identity, loading)
+}
+
+function useApprovalCountsFor(identity: ApprovalWorkspaceIdentity | null, authLoading = false) {
+  const { pending: pendingSwr, history: historySwr, scope, isCurrent } = useApprovalWorkspaceQueue(identity)
+  const [receipt, setReceipt] = useState<{ key: string; time: number } | null>(null)
   useEffect(() => {
-    if (pendingSwr.data) setUpdatedAt(Date.now())
-  }, [pendingSwr.data])
+    if (identity && pendingSwr.data && isCurrent()) setReceipt({ key: identity.key, time: Date.now() })
+  }, [identity, pendingSwr.data, isCurrent])
+  const updatedAt = receipt?.key === identity?.key ? receipt?.time ?? null : null
 
   const pending = useMemo(() => normalizeApprovals(pendingSwr.data).filter((a) => a.status === "pending"), [pendingSwr.data])
   const history = useMemo(
@@ -58,7 +64,9 @@ export function useApprovalCounts() {
     pending,
     history,
     waiting: pendingSwr.data ? pending.length : null,
-    loading: !pendingSwr.data && !pendingSwr.error,
+    loading: authLoading || (identity !== null && !pendingSwr.data && !pendingSwr.error),
+    scope,
+    isCurrent,
     error: pendingSwr.error as unknown,
     updatedAt,
     mutatePending: pendingSwr.mutate,
@@ -125,9 +133,11 @@ function RoutingCard({ policy, onViewPolicies }: { policy: PolicyState; onViewPo
         description: next === "members" ? "Admins and members can approve or reject requests." : "Only admins and owners can approve or reject requests.",
       })
     } catch (err) {
+      const failure = saveFailureMessage(err, "Who can approve wasn't changed")
+      if (failure.uncertain) void roles.mutate()
       toast.error("Couldn’t change who can approve", {
-        description: err instanceof Error ? err.message : "Nothing was changed.",
-        action: { label: "Try again", onClick: () => void setApprovers(next) },
+        description: failure.message,
+        action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void setApprovers(next) },
       })
     } finally {
       setSavingRoles(false)
@@ -170,23 +180,38 @@ function RoutingCard({ policy, onViewPolicies }: { policy: PolicyState; onViewPo
   )
 }
 
-export function TrustSafetyApprovals({
-  policy,
-  onViewPast,
-  onViewPolicies,
-}: {
-  policy: PolicyState
-  onViewPast: () => void
-  onViewPolicies: () => void
-}) {
-  const { user } = useAuth()
+type ApprovalsProps = { policy: PolicyState; onViewPast: () => void; onViewPolicies: () => void }
+
+export function TrustSafetyApprovals(props: ApprovalsProps) {
+  const { identity, loading, signedIn } = useApprovalWorkspace()
+  if (!identity) {
+    return <p role="status">{loading ? "Restoring your approval queue…" : signedIn ? "Select a workspace to view approvals." : "Sign in to view approvals."}</p>
+  }
+  return <ScopedTrustSafetyApprovals key={identity.key} {...props} identity={identity} />
+}
+
+function ScopedTrustSafetyApprovals({
+  policy, onViewPast, onViewPolicies, identity,
+}: ApprovalsProps & { identity: ApprovalWorkspaceIdentity }) {
   const { isAdmin, loading: adminLoading } = useOrgAdmin()
   const canApproveWrites = useMyCapability("approve_writes")
   const { mutate: mutateCache } = useSWRConfig()
-  const { pending, history, waiting, loading, error, mutatePending, mutateHistory } = useApprovalCounts()
+  const { pending, history, waiting, loading, error, mutatePending, mutateHistory, scope, isCurrent } = useApprovalCountsFor(identity)
 
   const [risk, setRisk] = useState<"all" | RiskLevel>("all")
   const [busyId, setBusyId] = useState<string | null>(null)
+  // A decision with no answer from Core may have gone through: never retried, never offered again.
+  const unconfirmed = useUnconfirmedDecisions()
+  const [announceId, setAnnounceId] = useState<string | null>(null)
+  const announceRef = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => {
+    if (announceId) announceRef.current?.focus()
+  }, [announceId])
+  const holdUnconfirmed = (a: Approval, err: unknown): boolean => {
+    if (!unconfirmed.hold(a.id, err)) return false
+    setAnnounceId(a.id)
+    return true
+  }
   const [rejectTarget, setRejectTarget] = useState<Approval | null>(null)
   const [rejectReason, setRejectReason] = useState("")
   const [now, setNow] = useState(() => Date.now())
@@ -217,25 +242,28 @@ export function TrustSafetyApprovals({
       return r !== 0 ? r : (parseTime(x.requestedAt) ?? 0) - (parseTime(y.requestedAt) ?? 0)
     })
 
-  const canDecide = (a: Approval) => adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && Boolean(user?.id) && a.requestedById === user?.id)
+  const canDecide = (a: Approval) => adminLoading || isAdmin || canApproveWrites || (isExtensionGate(a) && a.requestedById === identity.userId)
 
   const approve = async (a: Approval) => {
-    if (busyId) return
+    if (busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
     setBusyId(a.id)
     try {
-      const receipt = approvalReceipt(await approvalsApi.approve(a.id))
-      await refresh()
-      if (!receipt.ok) {
-        toast.error(receipt.message)
-        return
-      }
+      const result = await approvalsApi.approve(a.id, undefined, scope)
+      if (!isCurrent()) return
+      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
+      await refresh().catch(() => undefined)
+      if (!isCurrent()) return
+      const receipt = approvalDecisionReceipt(result)
       toast.dismiss(`approval-${a.id}`)
-      toast.success(receipt.title, { description: receipt.description })
+      toast[receipt.tone](receipt.title, { description: receipt.description })
     } catch (err) {
+      if (!isCurrent()) return
+      if (holdUnconfirmed(a, err)) return
       const message = err instanceof Error ? err.message : "Could not approve"
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
-        toast.message(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
+        if (!isCurrent()) return
+        toast.info(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
       } else toast.error(message)
     } finally {
       setBusyId(null)
@@ -245,23 +273,32 @@ export function TrustSafetyApprovals({
   const reject = async () => {
     const a = rejectTarget
     const reason = rejectReason.trim()
-    if (!a) return
+    if (!a || busyId || unconfirmed.has(a.id) || !scope || !isCurrent()) return
     if (!reason) {
       toast.error("Add a reason so the requester knows what to change")
       return
     }
     setBusyId(a.id)
     try {
-      await approvalsApi.reject(a.id, { comment: reason })
-      await refresh()
+      await approvalsApi.reject(a.id, { comment: reason }, scope)
+      if (!isCurrent()) return
+      // Core answered; a failed refresh doesn't change that, and the queue refreshes again by itself.
+      await refresh().catch(() => undefined)
+      if (!isCurrent()) return
       setRejectTarget(null)
       toast.success("Rejected", { description: "Nothing was run. Your reason is on the record." })
     } catch (err) {
+      if (!isCurrent()) return
+      if (holdUnconfirmed(a, err)) {
+        setRejectTarget(null)
+        return
+      }
       const message = err instanceof Error ? err.message : "Could not reject"
       if (ALREADY_DECIDED.test(message)) {
         await refresh()
+        if (!isCurrent()) return
         setRejectTarget(null)
-        toast.message(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
+        toast.info(ALREADY_DECIDED_NOTICE.title, { description: ALREADY_DECIDED_NOTICE.description })
       } else toast.error(message)
     } finally {
       setBusyId(null)
@@ -271,8 +308,16 @@ export function TrustSafetyApprovals({
   // A request that arrives while the page is open gets an approval toast; the first load doesn't.
   const router = useRouter()
   const seen = useRef<Set<string> | null>(null)
+  const approvalNotices = useRef(new Set<string | number>())
   useEffect(() => {
-    if (waiting == null) return
+    const notices = approvalNotices.current
+    return () => {
+      for (const id of notices) toast.dismiss(id)
+      notices.clear()
+    }
+  }, [])
+  useEffect(() => {
+    if (waiting == null || !isCurrent()) return
     const ids = new Set(pending.map((a) => a.id))
     const previous = seen.current
     seen.current = ids
@@ -281,17 +326,17 @@ export function TrustSafetyApprovals({
     if (fresh.length === 1) {
       const a = fresh[0]
       const level = a.context.riskLevel
-      toast.approval(`${a.title} needs your approval`, {
+      approvalNotices.current.add(toast.approval(`${a.title} needs your approval`, {
         id: `approval-${a.id}`,
         description: [appName(a.context.integration), level ? RISK[level].label : null, `Requested by ${a.requestedBy}`].filter(Boolean).join(" · "),
         action: { label: "Approve", onClick: () => void approve(a) },
-        cancel: { label: "Review", onClick: () => router.push(`/approvals?id=${encodeURIComponent(a.id)}`) },
-      })
+        cancel: { label: "Review", onClick: () => { if (isCurrent()) router.push(`/approvals?id=${encodeURIComponent(a.id)}`) } },
+      }))
     } else if (fresh.length > 1) {
-      toast.approval(`${fresh.length} new requests need your approval`, {
+      approvalNotices.current.add(toast.approval(`${fresh.length} new requests need your approval`, {
         description: "They are in the decision queue, high risk first.",
-        cancel: { label: "Review", onClick: () => setRisk("all") },
-      })
+        cancel: { label: "Review", onClick: () => { if (isCurrent()) setRisk("all") } },
+      }))
     }
     // canDecide and approve read the latest render; only a change in the queue should raise a toast.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -349,10 +394,10 @@ export function TrustSafetyApprovals({
                 <span className="ts-ico" style={{ width: 52, height: 52, borderRadius: "50%", marginBottom: 8 }}>
                   <Icon name="tick" size={22} width={2} />
                 </span>
-                <div style={{ fontWeight: 600, fontSize: 16 }}>{error && waiting == null ? "Queue unavailable" : "All clear"}</div>
+                <div style={{ fontWeight: 600, fontSize: 16 }}>{waiting == null ? (error ? "Queue unavailable" : "Checking the decision queue…") : "All clear"}</div>
                 <div style={{ fontSize: 14, color: "#55564F", maxWidth: 420, lineHeight: 1.5 }}>
-                  {error && waiting == null
-                    ? "The decision queue could not be loaded. It refreshes on its own."
+                  {waiting == null
+                    ? (error ? "The decision queue could not be loaded. It refreshes on its own." : "Loading requests for this workspace.")
                     : pending.length > 0
                       ? "Nothing at this risk level is waiting."
                       : "No decisions are waiting. New requests appear the moment an agent pauses for a human."}
@@ -368,6 +413,7 @@ export function TrustSafetyApprovals({
                   requested != null ? `waiting ${formatDuration(now - requested)}` : null,
                 ].filter(Boolean)
                 const allowed = canDecide(a)
+                const held = unconfirmed.has(a.id)
                 return (
                   <div key={a.id} className="ts-sec">
                     <span className={tone.ico}><Icon name="agent" /></span>
@@ -380,13 +426,23 @@ export function TrustSafetyApprovals({
                         <span className="ts-mono" style={{ fontSize: 12 }}>{a.requestedBy}</span>
                         {meta.length ? ` · ${meta.join(" · ")}` : ""}
                       </div>
+                      {held ? (
+                        <p
+                          ref={announceId === a.id ? announceRef : undefined}
+                          tabIndex={-1}
+                          role="status"
+                          style={{ fontSize: 13, color: "#8A5A00", marginTop: 6, lineHeight: 1.45 }}
+                        >
+                          {UNCONFIRMED_DECISION_NOTICE}
+                        </p>
+                      ) : null}
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <Link href={`/approvals?id=${encodeURIComponent(a.id)}`} className="ts-btn text sm">Details</Link>
                       {allowed ? (
                         <>
-                          <button type="button" className="ts-btn danger sm" disabled={busyId === a.id} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
-                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id} onClick={() => void approve(a)}>
+                          <button type="button" className="ts-btn danger sm" disabled={busyId === a.id || held} onClick={() => { setRejectReason(""); setRejectTarget(a) }}>Reject</button>
+                          <button type="button" className="ts-btn green sm" disabled={busyId === a.id || held} onClick={() => void approve(a)}>
                             <Icon name="tick" size={15} width={2} />
                             Approve
                           </button>

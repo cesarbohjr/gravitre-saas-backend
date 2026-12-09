@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.core.logging import get_logger
 from app.ml.clustering import QueryClusterer
 from app.ml.glossary_extraction import extract_glossary_candidates, map_terms_to_departments
@@ -59,6 +59,7 @@ async def suggest_gap_content(
     router: ModelRouter | None = None,
 ) -> str:
     """Generate actionable documentation suggestion for a knowledge gap."""
+    """Historical suggestion formatter; serving requires eligible source evidence."""
     prompt = (
         f"Users repeatedly ask about '{cluster_label}' but searches fail. "
         "Suggest ONE specific document or runbook to add (1-2 sentences).\n\n"
@@ -108,7 +109,7 @@ async def resolve_query_cluster_for_bandit(
     client: Any | None = None,
     max_clusters: int = 50,
 ) -> dict[str, Any] | None:
-    """Map a live query to the nearest org_query_clusters row for bandit v3 segments."""
+    """Legacy matcher for historical replay; not an eligibility check for live routing."""
     import numpy as np
 
     normalized = normalize_query(query_text)
@@ -184,13 +185,14 @@ async def enrich_classification_with_query_cluster(
     *,
     client: Any | None = None,
 ) -> dict[str, Any]:
-    if classification.get("query_cluster_id"):
+    """Keep governed routing on the base segment until scoped cluster evidence exists."""
+    # Legacy rows only attest to organization membership. Neither they nor an
+    # incoming classification prove which environment, consent, or source
+    # lifetime authorized the match. Do not read or embed their text here.
+    fields = {"query_cluster_id", "query_cluster_label", "cluster_match_method", "cluster_match_distance"}
+    if fields.isdisjoint(classification):
         return classification
-    active = settings or get_settings()
-    match = await resolve_query_cluster_for_bandit(active, org_id, query_text, client=client)
-    if not match:
-        return classification
-    return {**classification, **match}
+    return {key: value for key, value in classification.items() if key not in fields}
 
 
 def _embed_queries(settings: Settings, org_id: str, texts: list[str]) -> list[list[float]]:
@@ -316,36 +318,10 @@ async def identify_knowledge_gaps(
     router: ModelRouter | None = None,
     min_failed: int = 3,
 ) -> list[dict[str, Any]]:
-    """Surface clusters where failed searches dominate."""
-    if not cluster_rows:
-        return []
-    db = client or get_supabase_client(settings)
-    db.table("org_knowledge_gaps").delete().eq("org_id", org_id).eq("status", "open").execute()
-    gaps: list[dict[str, Any]] = []
-    for cluster in cluster_rows:
-        failed = int(cluster.get("failed_search_count") or 0)
-        if failed < min_failed:
-            continue
-        label = str(cluster.get("cluster_label") or "Unknown topic")
-        reps = cluster.get("representative_queries") or []
-        if isinstance(reps, str):
-            reps = [reps]
-        description = (
-            f"{failed} queries about '{label}' failed to find a good answer — "
-            "consider adding documentation on this topic."
-        )
-        suggestion = await suggest_gap_content(label, list(reps), org_id=org_id, router=router)
-        payload = {
-            "org_id": org_id,
-            "cluster_id": cluster.get("id"),
-            "description": description,
-            "suggested_content": suggestion,
-            "failed_query_count": failed,
-            "status": "open",
-        }
-        inserted = db.table("org_knowledge_gaps").insert(payload).execute()
-        gaps.append(inserted.data[0] if inserted.data else payload)
-    return gaps
+    """Pause gap advice until cluster sources have verified serving provenance."""
+    # Existing producers only attest the organization. A recent cluster label
+    # or query count cannot authorize replay, a provider send or gap updates.
+    return []
 
 
 async def load_admin_intelligence_snapshot(

@@ -1,6 +1,8 @@
 import { normalizeApprovals, type Approval } from "@web/components/approvals/decision-queue/model"
+import { safeLink, type LinkScope } from "./links"
 import { parseContextSources, type ContextSourcesSummary } from "@web/lib/context-sources"
 import type { DesktopSession } from "./session"
+import { BUILD_PROFILE } from "./profile"
 
 export class ApiError extends Error {
   status: number
@@ -12,6 +14,10 @@ export class ApiError extends Error {
 
 /** Thrown when the session can't be renewed; the app returns to sign-in. */
 export class SignedOutError extends ApiError {}
+
+export class DesktopSessionChangedError extends Error {
+  constructor() { super("Your desktop session changed. Review the action again.") }
+}
 
 type SessionStore = {
   get: () => DesktopSession | null
@@ -194,14 +200,19 @@ async function readChatStream(res: Response, events: ChatEvents): Promise<ChatRe
 }
 
 export function createApi(store: SessionStore) {
-  let refreshing: Promise<DesktopSession> | null = null
+  let refreshing: { source: DesktopSession; pending: Promise<DesktopSession> } | null = null
+  const assertSession = (source: DesktopSession) => {
+    if (store.get() !== source) throw new DesktopSessionChangedError()
+  }
 
   const refresh = (session: DesktopSession): Promise<DesktopSession> => {
+    if (store.get() !== session) return Promise.reject(new DesktopSessionChangedError())
     if (!session.refreshToken) {
       store.set(null)
       return Promise.reject(new SignedOutError("Your desktop session ended. Sign in again.", 401))
     }
-    refreshing ??= (async () => {
+    if (refreshing?.source === session) return refreshing.pending
+    const pending = (async () => {
       try {
         const res = await fetch(`${session.apiBase}/api/auth/companion-refresh`, {
           method: "POST",
@@ -209,28 +220,35 @@ export function createApi(store: SessionStore) {
           body: JSON.stringify({ refresh_token: session.refreshToken }),
         })
         if (res.status === 401) {
+          // A rejected refresh token only signs out the session it belonged to.
+          assertSession(session)
           store.set(null)
           throw new SignedOutError("Your desktop session ended. Sign in again.", 401)
         }
         if (!res.ok) throw new ApiError(await detailOf(res, "Couldn't reach Gravitre"), res.status)
         const body = (await res.json()) as { access_token: string; refresh_token: string; expires_at?: number }
-        // Only the tokens change. Start from the session as it is now, so a workspace
-        // switch made while this refresh was in flight is not undone.
-        const latest = store.get()
-        if (!latest) throw new SignedOutError("Signed out", 401)
-        const next: DesktopSession = {
-          ...latest,
+        const tokens = {
           accessToken: body.access_token,
           refreshToken: body.refresh_token,
           expiresAt: typeof body.expires_at === "number" ? body.expires_at : null,
         }
+        const latest = store.get()
+        if (latest !== session) {
+          // Refresh tokens are single-use: the old one is spent now. If the same sign-in only
+          // switched workspace meanwhile, keep the new tokens on the current session, or the
+          // next refresh would fail and sign the person out. The stale caller is still refused.
+          if (latest && latest.refreshToken === session.refreshToken) store.set({ ...latest, ...tokens })
+          throw new DesktopSessionChangedError()
+        }
+        const next: DesktopSession = { ...session, ...tokens }
         store.set(next)
         return next
       } finally {
-        refreshing = null
+        if (refreshing?.source === session) refreshing = null
       }
     })()
-    return refreshing
+    refreshing = { source: session, pending }
+    return pending
   }
 
   const current = async (): Promise<DesktopSession> => {
@@ -243,8 +261,7 @@ export function createApi(store: SessionStore) {
   const send = (session: DesktopSession, path: string, init: RequestInit) => {
     const headers = new Headers(init.headers)
     headers.set("Authorization", `Bearer ${session.accessToken}`)
-    // A caller may pin the workspace a decision was made in; otherwise the current one.
-    if (!headers.has("x-org-id")) headers.set("x-org-id", session.orgId)
+    headers.set("x-org-id", session.orgId)
     headers.set("x-environment", session.environment || "production")
     if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) {
       headers.set("content-type", "application/json")
@@ -252,13 +269,22 @@ export function createApi(store: SessionStore) {
     return fetch(`${session.apiBase}${path}`, { ...init, headers })
   }
 
-  const request = async (path: string, init: RequestInit = {}): Promise<Response> => {
+  const request = async (path: string, init: RequestInit = {}, stillCurrent?: () => boolean): Promise<Response> => {
+    const assertAllowed = () => {
+      if (stillCurrent && !stillCurrent()) throw new DesktopSessionChangedError()
+    }
+    assertAllowed()
     let session = await current()
+    assertAllowed()
     let res = await send(session, path, init)
+    assertAllowed()
     if (res.status === 401) {
       session = await refresh(session)
+      assertAllowed()
       res = await send(session, path, init)
+      assertAllowed()
       if (res.status === 401) {
+        assertSession(session)
         store.set(null)
         throw new SignedOutError("Your desktop session ended. Sign in again.", 401)
       }
@@ -266,8 +292,8 @@ export function createApi(store: SessionStore) {
     return res
   }
 
-  const json = async <T>(path: string, init: RequestInit = {}, fallback = "Request failed"): Promise<T> => {
-    const res = await request(path, init)
+  const json = async <T>(path: string, init: RequestInit = {}, fallback = "Request failed", stillCurrent?: () => boolean): Promise<T> => {
+    const res = await request(path, init, stillCurrent)
     if (!res.ok) throw new ApiError(await detailOf(res, `${fallback} (${res.status})`), res.status)
     return (await res.json()) as T
   }
@@ -390,13 +416,8 @@ export function createApi(store: SessionStore) {
       return normalizeApprovals(await json<unknown>("/api/approvals?status=history", {}, "Couldn't load past decisions"))
     },
 
-    /** `orgId` pins the workspace the person approved in, even if they switched since. */
-    async approve(id: string, orgId?: string): Promise<Record<string, unknown>> {
-      return json<Record<string, unknown>>(
-        `/api/approvals/${encodeURIComponent(id)}/approve`,
-        { method: "POST", body: "{}", headers: orgId ? { "x-org-id": orgId } : undefined },
-        "Couldn't approve",
-      )
+    async approve(id: string, stillCurrent: () => boolean): Promise<Record<string, unknown>> {
+      return json(`/api/approvals/${encodeURIComponent(id)}/approve`, { method: "POST", body: "{}" }, "Couldn't approve", stillCurrent)
     },
 
     async reject(id: string, comment: string): Promise<void> {
@@ -464,15 +485,21 @@ export function createApi(store: SessionStore) {
 
 export type Api = ReturnType<typeof createApi>
 
-/** Opens a gravitre.app page (or any https URL) in the default browser. */
-export async function openWeb(appBase: string, path = "/") {
-  const url = /^https?:\/\//.test(path) ? path : `${appBase.replace(/\/$/, "")}/${path.replace(/^\//, "")}`
+/**
+ * Opens a Gravitre page or an https link in the default browser, only after `safeLink` accepts it.
+ * Returns false, opening nothing, for a link it refuses. Pass the signed-in workspace so Gravitre's
+ * own pages know which workspace the link is for.
+ */
+export async function openWeb(appBase: string, path = "/", scope?: LinkScope | null): Promise<boolean> {
+  const link = safeLink(appBase, path, scope)
+  if (!link) return false
   try {
     const { invoke } = await import("@tauri-apps/api/core")
-    await invoke("open_web_deep_link", { path: url })
+    await invoke("open_web_deep_link", { path: link.url })
   } catch {
-    window.open(url, "_blank", "noopener,noreferrer")
+    window.open(link.url, "_blank", "noopener,noreferrer")
   }
+  return true
 }
 
 export type DesktopRelease = {
@@ -483,12 +510,10 @@ export type DesktopRelease = {
   minimum: string | null
 }
 
-const RELEASE_FEED = "https://gravitre.app/desktop/latest.json"
-
-/** The published desktop release, from the same file the /download page reads. */
-export async function desktopRelease(): Promise<DesktopRelease | null> {
+/** The published desktop release, from the same file the /download page reads (this build's own feed). */
+export async function desktopRelease(feed: string = releaseFeed()): Promise<DesktopRelease | null> {
   try {
-    const res = await fetch(RELEASE_FEED, { cache: "no-store" })
+    const res = await fetch(feed, { cache: "no-store" })
     if (!res.ok) return null
     const body = (await res.json()) as { version?: unknown; releaseUrl?: unknown; minimumSupported?: unknown }
     const version = str(body.version)
@@ -506,4 +531,8 @@ export function isNewer(latest: string, current: string): boolean {
     if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
   }
   return false
+}
+
+function releaseFeed(): string {
+  return "error" in BUILD_PROFILE ? "about:blank" : BUILD_PROFILE.releaseFeed
 }

@@ -28,6 +28,26 @@ def _empty_memory() -> dict[str, Any]:
     }
 
 
+def _safe_outcome_rows(value: Any, *, success: bool) -> list[dict[str, Any]]:
+    """Filter the legacy terminal projection without mutating stored history."""
+    if not isinstance(value, list):
+        return []
+    expected = "completed" if success else "failed"
+    rows = []
+    for row in value:
+        if not isinstance(row, dict):
+            continue
+        action = row.get("action")
+        if isinstance(action, str) and action.startswith("workflow_run status="):
+            clean = action.partition(" error=")[0]
+            status = clean.partition(" ")[2].partition(" ")[0].removeprefix("status=")
+            if status != expected:
+                continue
+            row = {**row, "action": clean}
+        rows.append(row)
+    return rows
+
+
 class ConversationMemoryEngine:
     """Memory-aware conversation layer built on conversation task_state."""
 
@@ -61,12 +81,16 @@ class ConversationMemoryEngine:
         *,
         client: Any | None = None,
     ) -> dict[str, Any]:
-        state = await self._state.get_task_state(conversation_id, org_id, client=client)
+        state = await self._state.get_task_state(
+            conversation_id, org_id, client=client, memory_owner_id=user_id or "",
+        )
         raw = state.get(_MEMORY_KEY)
         if not isinstance(raw, dict):
             return _empty_memory()
         merged = _empty_memory()
         merged.update(raw)
+        merged["successful_actions"] = _safe_outcome_rows(merged.get("successful_actions"), success=True)
+        merged["failed_actions"] = _safe_outcome_rows(merged.get("failed_actions"), success=False)
         return merged
 
     async def record_preference(
@@ -118,7 +142,8 @@ class ConversationMemoryEngine:
         success: bool,
         connector: str | None = None,
         client: Any | None = None,
-    ) -> None:
+        memory_owner_id: str | None = None,
+    ) -> bool:
         def change(memory: dict[str, Any]) -> None:
             bucket_key = "successful_actions" if success else "failed_actions"
             bucket = list(memory.get(bucket_key) or [])
@@ -130,7 +155,9 @@ class ConversationMemoryEngine:
                     preferred.append(connector)
                 memory["preferred_connectors"] = preferred[-_MAX_ITEMS:]
 
-        await self._change_memory(conversation_id, org_id, change, client=client)
+        return await self._change_memory(
+            conversation_id, org_id, change, client=client, memory_owner_id=memory_owner_id,
+        )
 
     def build_prompt_section(self, relevant: dict[str, Any]) -> str:
         lines: list[str] = []
@@ -143,13 +170,13 @@ class ConversationMemoryEngine:
                 "Previously rejected (do not repeat): "
                 + "; ".join(str(row.get("text") or "")[:80] for row in rejected[:5])
             )
-        successes = relevant.get("successful_actions") or []
+        successes = _safe_outcome_rows(relevant.get("successful_actions"), success=True)
         if successes:
             lines.append(
                 "Recent successful actions: "
                 + "; ".join(str(row.get("action") or "")[:80] for row in successes[-3:])
             )
-        failures = relevant.get("failed_actions") or []
+        failures = _safe_outcome_rows(relevant.get("failed_actions"), success=False)
         if failures:
             lines.append(
                 "Recent failed actions (avoid repeating without new data): "
@@ -172,7 +199,8 @@ class ConversationMemoryEngine:
         change: Callable[[dict[str, Any]], None],
         *,
         client: Any | None = None,
-    ) -> None:
+        memory_owner_id: str | None = None,
+    ) -> bool:
         """Edit the stored memory in one locked read-change-write.
 
         The change runs on the memory read under the conversation lock, so a
@@ -180,7 +208,7 @@ class ConversationMemoryEngine:
         the same moment both keep their entries.
         """
         if not conversation_id or not org_id:
-            return
+            return False
 
         def build_patch(state: dict[str, Any]) -> dict[str, Any]:
             raw = state.get(_MEMORY_KEY)
@@ -190,7 +218,9 @@ class ConversationMemoryEngine:
             change(memory)
             return {_MEMORY_KEY: memory}
 
-        await self._state.update_task_state_from(conversation_id, org_id, build_patch, client=client)
+        return await self._state.update_task_state_from(
+            conversation_id, org_id, build_patch, client=client, memory_owner_id=memory_owner_id,
+        ) is True
 
     @staticmethod
     def _fingerprint(text: str) -> str:

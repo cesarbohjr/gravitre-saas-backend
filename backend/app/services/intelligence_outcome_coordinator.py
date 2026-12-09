@@ -152,6 +152,7 @@ class IntelligenceOutcomeCoordinator:
                     segment_key=str(segment_key),
                     classification=classification,
                     response=response,
+                    polarity="neutral",
                     metadata={
                         "retrieval_effectiveness": response.get("retrieval_effectiveness")
                         or classification.get("retrieval_effectiveness"),
@@ -163,12 +164,10 @@ class IntelligenceOutcomeCoordinator:
 
             meta = get_meta_learning_service(self.settings)
             if meta.is_enabled():
-                polarity = "positive" if float((response.get("confidence") or 0)) >= 0.65 else "neutral"
+                # Response confidence and retrieval scores are diagnostic observations,
+                # not independently observed strategy outcomes.
+                polarity = "neutral"
                 retrieval = response.get("retrieval_effectiveness") or classification.get("retrieval_effectiveness") or {}
-                if isinstance(retrieval, dict):
-                    score = retrieval.get("retrieval_score")
-                    if score is not None:
-                        polarity = "positive" if float(score) >= 0.75 else "negative" if float(score) <= 0.35 else polarity
                 model_selection = response.get("model_selection") or {}
                 if model_selection.get("primary_model") == "ml_internal" and model_selection.get("ml_model_name"):
                     model_key = f"model:{model_selection['ml_model_name']}"

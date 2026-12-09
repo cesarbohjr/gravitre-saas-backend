@@ -210,6 +210,7 @@ def test_strip_non_answer_speech_removes_only_spoken_filler_sentences():
 async def test_tracker_waits_for_the_interrupted_client_report():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 4)
     tracker.note_assistant_text("Revenue was up.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(900))
     tracker.mark_interrupted(4)
 
     async def _report_later() -> None:
@@ -231,6 +232,7 @@ async def test_tracker_waits_for_the_interrupted_client_report():
 async def test_tracker_returns_none_when_no_report_arrives():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 2)
     tracker.note_assistant_text("Hello.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(200))
     # A periodic (not interrupted) report is not the cut position.
     tracker.note_client_report({"reply_id": 2, "played_ms": 100, "interrupted": False})
     assert await tracker.wait_for_client_report(2, timeout_s=0.01) is None
@@ -240,6 +242,7 @@ async def test_tracker_returns_none_when_no_report_arrives():
 def test_tracker_ignores_malformed_reports_and_keeps_played_monotonic():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 1)
     tracker.note_assistant_text("Hi.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(500))
     assert tracker.note_client_report({"reply_id": "1", "played_ms": 10}) is False
     assert tracker.note_client_report({"reply_id": True, "played_ms": 10}) is False
     assert tracker.note_client_report({"reply_id": 1, "played_ms": -5}) is False
@@ -290,6 +293,7 @@ def test_tracker_keeps_a_bounded_number_of_replies():
 def test_playback_report_handler_routes_reports_and_passes_everything_else():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 3)
     tracker.note_assistant_text("Hi.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(200))
     report = json.dumps({"type": "playback.progress", "reply_id": 3, "played_ms": 120})
     assert handle_playback_report(report, tracker) is True
     assert tracker.reply(3, create=False).client_played_ms == 120
@@ -303,6 +307,7 @@ def test_playback_report_handler_routes_reports_and_passes_everything_else():
 async def test_reporting_serializer_consumes_reports_and_keeps_other_messages():
     tracker = VoicePlaybackTracker(reply_id_getter=lambda: 1)
     tracker.note_assistant_text("Hi.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(100))
     ser = PlaybackReportingSerializer(playback_tracker=tracker)
     frame = await ser.deserialize(
         json.dumps({"type": "playback.progress", "reply_id": 1, "played_ms": 50, "interrupted": True})
@@ -356,3 +361,80 @@ def test_client_reports_are_clamped_to_what_was_sent_and_received():
     # Late, out-of-order reports never move played backwards.
     reply2.apply_client_report({"reply_id": 2, "played_ms": 100, "received_ms": 900})
     assert reply2.client_played_ms == pytest.approx(340)
+
+
+def test_premature_positive_playback_report_does_not_claim_first_audio() -> None:
+    reply = ReplyPlayback(reply_id=1)
+    assert not reply.apply_client_report({"played_ms": 5000, "received_ms": 5000, "interrupted": True})
+    assert reply.client_reports == 0
+    assert not reply.client_interrupted
+    assert reply.client_played_ms is None
+    # A real interruption before receiving anything is still reportable.
+    assert reply.apply_client_report({"played_ms": 0, "received_ms": 0, "interrupted": True})
+    assert reply.client_played_ms == 0
+    assert reply.client_interrupted
+
+
+def test_non_boolean_interrupt_marker_cannot_settle_cut_history():
+    reply = ReplyPlayback(reply_id=1)
+    reply.note_audio(24000, 24000)
+    assert reply.apply_client_report({"played_ms": 10, "interrupted": "false"})
+    assert reply.client_played_ms == 10
+    assert not reply.client_interrupted
+    assert not reply.apply_client_report({"played_ms": True})
+    assert reply.apply_client_report({"played_ms": 20, "interrupted": True})
+    assert reply.client_interrupted
+
+
+@pytest.mark.asyncio
+async def test_interruption_cut_stays_fixed_even_if_later_progress_arrives():
+    from app.services.pipecat_voice.voice_reply_playback import disconnect_heard_offset
+
+    generation = 1
+    tracker = VoicePlaybackTracker(reply_id_getter=lambda: generation)
+    tracker.note_assistant_text("One two three four five six.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(1000))
+    tracker.mark_interrupted(1)
+    ser = PlaybackReportingSerializer(playback_tracker=tracker)
+
+    async def deliver(**message):
+        return await ser.deserialize(json.dumps({"type": "playback.progress", "reply_id": 1, **message}))
+
+    # A receive-only message cannot settle what the person heard.
+    assert await deliver(received_ms=500, interrupted=True) is None
+    assert await tracker.wait_for_client_report(1, timeout_s=0) is None
+    assert await deliver(received_ms=900, played_ms=350, interrupted=True) is None
+    cut = await tracker.wait_for_client_report(1, timeout_s=0)
+    assert cut is not None
+    assert cut.client_played_ms == 350
+    before = disconnect_heard_offset(cut)
+
+    assert await deliver(received_ms=1000, played_ms=950) is None
+    assert await deliver(received_ms=1000, played_ms=990, interrupted=True) is None
+    assert (cut.client_received_ms, cut.client_played_ms, cut.client_reports) == (900, 350, 1)
+    assert disconnect_heard_offset(cut) == before
+
+    generation = 2
+    tracker.note_assistant_text("Here is the next answer.", ANSWER)
+    tracker.note_audio_frame(_audio_ms(300))
+    assert tracker.note_client_report({"reply_id": 2, "played_ms": 100})
+
+
+@pytest.mark.parametrize("cut_ms, expected", [(0, ""), (200, "one")])
+def test_final_cut_is_authoritative_over_earlier_periodic_progress(cut_ms, expected):
+    reply = ReplyPlayback(reply_id=1)
+    reply.add_text("one two three", ANSWER)
+    for word in ("one", "two", "three"):
+        reply.note_spoken_word(word, 0.0)
+        reply.note_audio(int(RATE * 0.2) * 2, RATE)
+
+    assert reply.apply_client_report({"played_ms": 420, "received_ms": 600})
+    assert reply.apply_client_report({"played_ms": 400})
+    assert reply.client_played_ms == 420
+    assert reply.apply_client_report({"played_ms": cut_ms, "received_ms": 600, "interrupted": True})
+    assert reply.client_played_ms == cut_ms
+    assert not reply.apply_client_report({"played_ms": 580})
+    assert not reply.apply_client_report({"played_ms": 580, "interrupted": True})
+    offset, method = reply.char_offset_for_played_ms(reply.client_played_ms)
+    assert method == "word_timings"
+    assert reply.answer_text_upto(offset) == expected

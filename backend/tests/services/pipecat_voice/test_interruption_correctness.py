@@ -253,7 +253,9 @@ async def _transport(serializer: GravitreJsonAudioSerializer, frames: list[Frame
     for frame in frames:
         if isinstance(frame, OutputAudioRawFrame):
             rebuilt = OutputAudioRawFrame(audio=frame.audio, sample_rate=16000, num_channels=1)
-            ids.append(json.loads(await serializer.serialize(rebuilt)).get("reply_id"))
+            payload = await serializer.serialize(rebuilt)
+            if payload is not None:
+                ids.append(json.loads(payload).get("reply_id"))
         elif isinstance(frame, (OutputTransportMessageFrame, InterruptionFrame)):
             payload = await serializer.serialize(frame)
             if isinstance(frame, OutputTransportMessageFrame) and frame.message.get("type") == REPLY_AUDIO_MARK:
@@ -329,14 +331,11 @@ async def test_no_audio_after_cancellation_carries_a_newer_id_than_its_own() -> 
     session = VoicePipelineSession()
     stamper, out = await _stamper(session)
     serializer = GravitreJsonAudioSerializer(session=session)
-    expected: list[int] = []
-
     for reply in (1, 2, 3):
         session.begin_reply()
         await stamper.process_frame(_start(reply), FrameDirection.DOWNSTREAM)
         await stamper.process_frame(TTSStartedFrame(context_id=f"c{reply}"), FrameDirection.DOWNSTREAM)
         await stamper.process_frame(_audio(f"c{reply}"), FrameDirection.DOWNSTREAM)
-        expected.append(reply)
         if reply == 2:
             # Barge-in cuts reply 2 off; its trailing audio arrives later.
             session.cancel_reply_audio(2)
@@ -346,16 +345,13 @@ async def test_no_audio_after_cancellation_carries_a_newer_id_than_its_own() -> 
     await stamper.process_frame(_audio("c1"), FrameDirection.DOWNSTREAM)
     await stamper.process_frame(_audio("c2"), FrameDirection.DOWNSTREAM)
     await stamper.process_frame(_audio("c3"), FrameDirection.DOWNSTREAM)
-    expected.append(3)
-
+    # Nothing in this test's output queue was serialized before cancellation.
     ids = await _transport(serializer, out)
-    assert ids == expected
-    assert 2 not in ids[ids.index(3):], "no cut-off audio after its cancellation"
-    assert all(i is not None for i in ids)
+    assert ids == [3, 3], "the transport drops every still-queued cut-off frame"
 
 
 @pytest.mark.asyncio
-async def test_unmarked_frame_after_interruption_is_labelled_as_the_cut_off_reply() -> None:
+async def test_unmarked_frame_after_interruption_is_not_written() -> None:
     session = VoicePipelineSession()
     serializer = GravitreJsonAudioSerializer(session=session)
     from app.services.pipecat_voice.json_audio_serializer import reply_audio_mark
@@ -366,7 +362,7 @@ async def test_unmarked_frame_after_interruption_is_labelled_as_the_cut_off_repl
     await serializer.serialize(InterruptionFrame())
     session.begin_reply()  # reply 2 is now current
     stale = OutputAudioRawFrame(audio=b"\x00\x01" * 160, sample_rate=16000, num_channels=1)
-    assert json.loads(await serializer.serialize(stale))["reply_id"] == 1
+    assert await serializer.serialize(stale) is None
 
 
 # --- The tool layer: last stop check and the write effect record ---------------
@@ -395,7 +391,18 @@ def _invoke(monkeypatch: pytest.MonkeyPatch, impl) -> Any:
     ), patch("app.services.tool_service._TOOL_REGISTRY", {WRITE_ACTION: impl}), patch(
         "app.services.tool_service.write_audit_event"
     ), patch("app.services.tool_service.time.sleep"):
-        return invoke_tool(ctx, WRITE_ACTION, {})
+        from app.services.write_invoke_idempotency import WriteClaimResult, WriteFinalizeResult
+        # These voice interruption fixtures require an accepted durable claim
+        # to reach the provider boundary under mandatory ledger enforcement.
+        with patch("app.services.write_invoke_idempotency.claim_write_invoke",
+                   return_value=WriteClaimResult(outcome="claimed", claim_token="voice-test-fence", claim_generation=1)), patch(
+            "app.services.write_invoke_idempotency.bind_write_recovery_context",
+            return_value=True,
+        ), patch(
+            "app.services.write_invoke_idempotency.finalize_write_invoke",
+            return_value=WriteFinalizeResult(outcome="finalized")
+        ):
+            return invoke_tool(ctx, WRITE_ACTION, {})
 
 
 def test_completed_write_is_recorded_as_completed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -446,3 +453,61 @@ def test_stop_armed_during_the_provider_call_cannot_undo_it(monkeypatch: pytest.
 
     assert _invoke(monkeypatch, _provider).success is True
     assert [e["status"] for e in write_effects_since(ORG, CONV, 0.0)] == ["completed"]
+
+
+@pytest.mark.asyncio
+async def test_queued_audio_is_rechecked_at_transport_after_cancel() -> None:
+    from app.services.pipecat_voice.json_audio_serializer import reply_audio_mark
+
+    session = VoicePipelineSession()
+    serializer = GravitreJsonAudioSerializer(session=session)
+    old_reply = session.begin_reply()
+    await serializer.serialize(reply_audio_mark(old_reply))
+    queued = OutputAudioRawFrame(audio=b"\x00\x01" * 160, sample_rate=16000, num_channels=1)
+    assert json.loads(await serializer.serialize(queued))["reply_id"] == old_reply
+    # Cancellation is eager at the reporter, before the transport receives its
+    # interruption frame. The queue can already have old audio ready to write.
+    session.cancel_reply_audio(old_reply)
+    new_reply = session.begin_reply()
+    assert await serializer.serialize(queued) is None
+    await serializer.serialize(InterruptionFrame())
+    assert await serializer.serialize(queued) is None
+    await serializer.serialize(reply_audio_mark(new_reply))
+    assert json.loads(await serializer.serialize(queued))["reply_id"] == new_reply
+
+
+@pytest.mark.asyncio
+async def test_new_generation_without_a_queued_mark_cannot_adopt_stale_audio() -> None:
+    session = VoicePipelineSession()
+    serializer = GravitreJsonAudioSerializer(session=session)
+    session.cancel_reply_audio(session.begin_reply())
+    await serializer.serialize(InterruptionFrame())
+    session.begin_reply()
+    queued = OutputAudioRawFrame(audio=b"\x00\x01" * 160, sample_rate=16000, num_channels=1)
+    assert await serializer.serialize(queued) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strict", [False, True])
+async def test_provider_late_audio_cannot_reopen_an_older_output_generation(strict) -> None:
+    session = VoicePipelineSession()
+    stamper, out = await _stamper(session)
+    stamper._strict_generation = strict
+    serializer = GravitreJsonAudioSerializer(session=session)
+    serializer._strict_generation = strict
+    old = session.begin_reply()
+    session.bind_audio_context("old", old)
+    await stamper.process_frame(_start(old), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("old"), FrameDirection.DOWNSTREAM)
+    new = session.begin_reply()
+    session.bind_audio_context("new", new)
+    await stamper.process_frame(_start(new), FrameDirection.DOWNSTREAM)
+    # Opening a future reply or seeing its empty PCM must not truncate
+    # the previous tail before the new reply's first real audio.
+    await stamper.process_frame(TTSAudioRawFrame(b"", 16000, 1, context_id="new"), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("old"), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("new"), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("old"), FrameDirection.DOWNSTREAM)
+    await stamper.process_frame(_audio("new"), FrameDirection.DOWNSTREAM)
+    assert await _transport(serializer, out) == [old, old, new, new]
+    assert stamper.dropped_frames == 1

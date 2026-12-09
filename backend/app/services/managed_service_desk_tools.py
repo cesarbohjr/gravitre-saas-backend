@@ -59,7 +59,7 @@ def _managed_connector(
     connection_id = str(config.get("managed_connection_id") or "").strip()
     integration_id = str(config.get("managed_integration_id") or "").strip()
     from app.connectors.nango_registry import get_nango_connector_spec
-    spec = get_nango_connector_spec(vendor)
+    spec = get_nango_connector_spec(vendor, integration_id=integration_id)
     if spec is None or integration_id != spec.integration_id:
         raise ToolValidationError("Managed integration mismatch")
     if not connection_id or not integration_id:
@@ -167,7 +167,14 @@ def _freshservice_tickets_get(ctx: ToolContext, params: dict[str, Any]) -> Norma
         query=query or None,
     )
     ticket = data.get("ticket") if isinstance(data.get("ticket"), dict) else data
-    normalized_id = str(ticket.get("id") or ticket_id) if isinstance(ticket, dict) else str(ticket_id)
+    # A request selector is not source-of-record evidence. A successful
+    # transport response for a different or missing ID cannot verify this ticket.
+    try:
+        normalized_id = _ticket_id(ticket.get("id"))
+    except (ToolValidationError, ValueError):
+        raise ToolError("Freshservice returned no usable ticket identity", code="provider_identity_unverified") from None
+    if normalized_id.lstrip("0") != ticket_id.lstrip("0"):
+        raise ToolError("Freshservice returned a different ticket identity", code="provider_identity_unverified")
     return NormalizedResult(
         success=True,
         action="freshservice.tickets.get",

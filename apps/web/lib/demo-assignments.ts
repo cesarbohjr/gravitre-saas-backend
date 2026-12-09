@@ -7,7 +7,8 @@ import {
   Headphones,
   Brain,
 } from "lucide-react"
-import { apiFetch } from "@/lib/fetcher"
+import { ApiError, apiFetch } from "@/lib/fetcher"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import type { AgentJob, JobStatus } from "@/hooks/use-async-job"
 
 export interface DemoAssignment {
@@ -103,8 +104,14 @@ async function parseApiError(response: Response): Promise<string> {
   return `Request failed (${response.status})`
 }
 
-export async function approveAssignment(id: string, notes?: string): Promise<AgentJob> {
+/**
+ * Decisions keep Core's HTTP status on failure (`ApiError`), so a refusal Core answered is told
+ * apart from no answer at all (a 5xx, a timeout, a lost connection), which may have gone through.
+ * Pass the workspace scope the decision was made in so it is never sent to another workspace.
+ */
+export async function approveAssignment(id: string, notes?: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
   const response = await apiFetch(`/api/assignments/${id}/approve`, {
+    workspaceScope,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ notes: notes ?? "" }),
@@ -112,15 +119,16 @@ export async function approveAssignment(id: string, notes?: string): Promise<Age
   if (response.ok) {
     return response.json() as Promise<AgentJob>
   }
-  throw new Error(await parseApiError(response))
+  throw new ApiError(await parseApiError(response), response.status)
 }
 
-export async function rejectAssignment(id: string, reason: string): Promise<AgentJob> {
+export async function rejectAssignment(id: string, reason: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
   const trimmed = reason.trim()
   if (!trimmed) {
     throw new Error("A rejection reason is required")
   }
   const response = await apiFetch(`/api/assignments/${id}/reject`, {
+    workspaceScope,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason: trimmed }),
@@ -128,11 +136,12 @@ export async function rejectAssignment(id: string, reason: string): Promise<Agen
   if (response.ok) {
     return response.json() as Promise<AgentJob>
   }
-  throw new Error(await parseApiError(response))
+  throw new ApiError(await parseApiError(response), response.status)
 }
 
-export async function updateAssignmentDeliverable(id: string, content: string): Promise<AgentJob> {
+export async function updateAssignmentDeliverable(id: string, content: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
   const response = await apiFetch(`/api/assignments/${id}/deliverable`, {
+    workspaceScope,
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content }),
@@ -140,15 +149,16 @@ export async function updateAssignmentDeliverable(id: string, content: string): 
   if (response.ok) {
     return response.json() as Promise<AgentJob>
   }
-  throw new Error(await parseApiError(response))
+  throw new ApiError(await parseApiError(response), response.status)
 }
 
-export async function pushAssignmentDeliverable(id: string): Promise<{ ok: boolean; destination?: string }> {
-  const response = await apiFetch(`/api/assignments/${id}/push`, { method: "POST" })
+/** Sends the deliverable to its destination: a write outside Gravitre. Never retried automatically. */
+export async function pushAssignmentDeliverable(id: string, workspaceScope?: RequestWorkspaceScope): Promise<{ ok: boolean; destination?: string }> {
+  const response = await apiFetch(`/api/assignments/${id}/push`, { workspaceScope, method: "POST" })
   if (response.ok) {
     return response.json() as Promise<{ ok: boolean; destination?: string }>
   }
-  throw new Error(await parseApiError(response))
+  throw new ApiError(await parseApiError(response), response.status)
 }
 
 function mapDemoStatus(status: DemoAssignment["status"]): JobStatus {
@@ -234,20 +244,15 @@ export function demoAssignmentToAgentJob(demo: DemoAssignment): AgentJob {
   }
 }
 
-export async function fetchAssignmentJob(id: string): Promise<AgentJob> {
-  try {
-    const response = await apiFetch(`/api/agent-jobs/${id}`)
-    if (response.ok) {
-      return response.json() as Promise<AgentJob>
-    }
-  } catch {
-    // fall through to optimistic local assignment if present
+/**
+ * Reads one assignment in the workspace it was opened in. Core's answer is kept: a 403 stays a
+ * refusal and a 404 stays "not found", and a lost connection is neither. Nothing local stands in
+ * for Core's record.
+ */
+export async function fetchAssignmentJob(id: string, workspaceScope?: RequestWorkspaceScope): Promise<AgentJob> {
+  const response = await apiFetch(`/api/agent-jobs/${encodeURIComponent(id)}`, { workspaceScope })
+  if (response.ok) {
+    return response.json() as Promise<AgentJob>
   }
-
-  const local = getLocalAssignment(id)
-  if (local) {
-    return demoAssignmentToAgentJob(local)
-  }
-
-  throw new Error("Assignment not found")
+  throw new ApiError(await parseApiError(response), response.status)
 }

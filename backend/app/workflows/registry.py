@@ -25,6 +25,9 @@ class StepContext:
     plan_id: str | None = None
     conversation_id: str | None = None
     durable_checkpoint: str | None = None
+    batch_environment_id: str | None = None
+    recovery_token: str | None = None
+    graph_step_uuid: str | None = None
 
 
 class StepHandler:

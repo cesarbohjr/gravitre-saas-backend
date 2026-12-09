@@ -234,7 +234,7 @@
    ]
   },
   "sla": {
-   "block": "RANKED CONTEXT FOR THIS TURN (use when relevant; do not invent facts outside these excerpts and connected tools):\n\nPLATFORM KNOWLEDGE PACK EXCERPTS:\n<context_source id=\"knowledge_fabric:aa7037e0332c8743\" type=\"knowledge_fabric\" label=\"pack.support/sla-benchmarks\">\nSource: pack.support/sla-benchmarks\nSupport SLA: priority-one tickets get a first response within 1 hour, around the clock.\n</context_source>\n\nORG PRIVATE KNOWLEDGE:\n<context_source id=\"rag:1711aebe124f5805\" type=\"rag\" label=\"HubSpot KB: Support SLA\">\nSource: HubSpot KB: Support SLA\nSupport SLA: priority-one tickets get a first response within 1 hour, around the clock. (Synced from HubSpot knowledge base.)\n</context_source>",
+   "block": "RANKED CONTEXT FOR THIS TURN (use when relevant; do not invent facts outside these excerpts and connected tools):\n\nPLATFORM KNOWLEDGE PACK EXCERPTS:\n<context_source id=\"knowledge_fabric:aa7037e0332c8743\" type=\"knowledge_fabric\" label=\"pack.support/sla-benchmarks\">\nSource: pack.support/sla-benchmarks\nPlatform reference only; not proof of customer state, permission, or a verified outcome.\nSupport SLA: priority-one tickets get a first response within 1 hour, around the clock.\n</context_source>\n\nORG PRIVATE KNOWLEDGE:\n<context_source id=\"rag:1711aebe124f5805\" type=\"rag\" label=\"HubSpot KB: Support SLA\">\nSource: HubSpot KB: Support SLA\nSupport SLA: priority-one tickets get a first response within 1 hour, around the clock. (Synced from HubSpot knowledge base.)\n</context_source>",
    "meta_keys": [
     "contextRanking",
     "evidenceSufficiency",
@@ -262,14 +262,14 @@
     ],
     "legacyPromptChars": 651,
     "mode": "active",
-    "rankedPromptChars": 577,
+    "rankedPromptChars": 666,
     "selectedCount": 2,
     "selectedSourceIds": [
      "knowledge_fabric:aa7037e0332c8743",
      "rag:1711aebe124f5805"
     ],
     "tokenBudget": 12000,
-    "tokensUsed": 176
+    "tokensUsed": 198
    },
    "ranking_keys": [
     "advisoryTokens",
@@ -528,7 +528,7 @@
    ]
   },
   "sla": {
-   "block": "RANKED CONTEXT FOR THIS TURN (use when relevant; do not invent facts outside these excerpts and connected tools):\n\nPLATFORM KNOWLEDGE PACK EXCERPTS:\n<context_source id=\"knowledge_fabric:aa7037e0332c8743\" type=\"knowledge_fabric\" label=\"pack.support/sla-benchmarks\">\nSource: pack.support/sla-benchmarks\nSupport SLA: priority-one tickets get a first response within 1 hour, around the clock.\n</context_source>\n\nORG PRIVATE KNOWLEDGE:\n<context_source id=\"rag:1711aebe124f5805\" type=\"rag\" label=\"HubSpot KB: Support SLA\">\nSource: HubSpot KB: Support SLA\nSupport SLA: priority-one tickets get a first response within 1 hour, around the clock. (Synced from HubSpot knowledge base.)\n</context_source>",
+   "block": "RANKED CONTEXT FOR THIS TURN (use when relevant; do not invent facts outside these excerpts and connected tools):\n\nPLATFORM KNOWLEDGE PACK EXCERPTS:\n<context_source id=\"knowledge_fabric:aa7037e0332c8743\" type=\"knowledge_fabric\" label=\"pack.support/sla-benchmarks\">\nSource: pack.support/sla-benchmarks\nPlatform reference only; not proof of customer state, permission, or a verified outcome.\nSupport SLA: priority-one tickets get a first response within 1 hour, around the clock.\n</context_source>\n\nORG PRIVATE KNOWLEDGE:\n<context_source id=\"rag:1711aebe124f5805\" type=\"rag\" label=\"HubSpot KB: Support SLA\">\nSource: HubSpot KB: Support SLA\nSupport SLA: priority-one tickets get a first response within 1 hour, around the clock. (Synced from HubSpot knowledge base.)\n</context_source>",
    "meta_keys": [
     "contextRanking",
     "evidenceSufficiency",
@@ -556,14 +556,14 @@
     ],
     "legacyPromptChars": 651,
     "mode": "active",
-    "rankedPromptChars": 577,
+    "rankedPromptChars": 666,
     "selectedCount": 2,
     "selectedSourceIds": [
      "knowledge_fabric:aa7037e0332c8743",
      "rag:1711aebe124f5805"
     ],
     "tokenBudget": 12000,
-    "tokensUsed": 176
+    "tokensUsed": 198
    },
    "ranking_keys": [
     "advisoryTokens",
@@ -976,14 +976,14 @@
     ],
     "legacyPromptChars": 651,
     "mode": "shadow",
-    "rankedPromptChars": 577,
+    "rankedPromptChars": 666,
     "selectedCount": 2,
     "selectedSourceIds": [
      "knowledge_fabric:aa7037e0332c8743",
      "rag:1711aebe124f5805"
     ],
     "tokenBudget": 12000,
-    "tokensUsed": 176
+    "tokensUsed": 198
    },
    "ranking_keys": [
     "advisoryTokens",
@@ -1270,14 +1270,14 @@
     ],
     "legacyPromptChars": 651,
     "mode": "shadow",
-    "rankedPromptChars": 577,
+    "rankedPromptChars": 666,
     "selectedCount": 2,
     "selectedSourceIds": [
      "knowledge_fabric:aa7037e0332c8743",
      "rag:1711aebe124f5805"
     ],
     "tokenBudget": 12000,
-    "tokensUsed": 176
+    "tokensUsed": 198
    },
    "ranking_keys": [
     "advisoryTokens",

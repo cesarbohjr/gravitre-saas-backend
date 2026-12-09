@@ -30,6 +30,7 @@ def tool_ctx() -> ToolContext:
         client=MagicMock(),
         org_id="org-1",
         actor_id="user-1",
+        connector_id="qa-slack-connector",
         run_id="run-1",
         step_id="step-1",
         step_type="slack_post_message",
@@ -40,10 +41,27 @@ def _invoke_with(tool_ctx: ToolContext, action: str, impl):
     with patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda _c, _a, p: p), patch(
         "app.services.read_preflight.enforce_invoke_preflight", side_effect=lambda _c, _a, p: p
     ):
-        with patch("app.services.tool_service._TOOL_REGISTRY", {action: impl}):
-            with patch("app.services.tool_service.write_audit_event"):
-                with patch("app.services.tool_service.time.sleep"):
-                    return invoke_tool(tool_ctx, action, {})
+        # Exercise the provider/outcome branch with an explicitly fenced test
+        # reservation; never disable the production durable-write guard.
+        from app.services.write_invoke_idempotency import WriteClaimResult, WriteFinalizeResult
+        with patch("app.services.write_invoke_idempotency.claim_write_invoke",
+                   return_value=WriteClaimResult(outcome="claimed", claim_token="test-fence", claim_generation=1)), patch(
+            "app.services.write_invoke_idempotency.bind_write_recovery_context",
+            return_value=True
+        ) as bind_context, patch(
+            "app.services.write_invoke_idempotency.finalize_write_invoke",
+            return_value=WriteFinalizeResult(outcome="finalized")
+        ):
+            with patch("app.services.tool_service._TOOL_REGISTRY", {action: impl}):
+                with patch("app.services.tool_service.write_audit_event"):
+                    with patch("app.services.tool_service.time.sleep"):
+                        result = invoke_tool(tool_ctx, action, {})
+                        if is_write_action(action):
+                            bind_context.assert_called_once()
+                            assert bind_context.call_args.kwargs["connector_id"] == "qa-slack-connector"
+                        else:
+                            bind_context.assert_not_called()
+                        return result
 
 
 def test_write_timeout_is_not_retried_and_reports_uncertain(tool_ctx: ToolContext) -> None:
@@ -60,18 +78,16 @@ def test_write_timeout_is_not_retried_and_reports_uncertain(tool_ctx: ToolContex
     assert result.error_code == "outcome_uncertain"
 
 
-def test_write_connect_error_is_safe_to_retry(tool_ctx: ToolContext) -> None:
+def test_write_connect_error_is_not_retried_under_durable_claim(tool_ctx: ToolContext) -> None:
     calls = {"n": 0}
 
     def flaky(*_a, **_k):
         calls["n"] += 1
-        if calls["n"] == 1:
-            raise httpx.ConnectError("connection refused")
-        return NormalizedResult(success=True, action="slack.post_message", data={"ok": True, "ts": "1"})
+        raise httpx.ConnectError("connection refused")
 
     result = _invoke_with(tool_ctx, "slack.post_message", flaky)
-    assert result.success is True
-    assert calls["n"] == 2
+    assert calls["n"] == 1, "one fenced claim must never resend a provider write"
+    assert result.success is False
 
 
 def test_read_timeout_still_retries(tool_ctx: ToolContext) -> None:
@@ -162,9 +178,11 @@ def test_reconcile_finds_created_record_by_natural_key(monkeypatch) -> None:
     assert out.state == "applied"
     assert out.resource_id == "42"
     assert out.evidence["method"] == "reconcile_lookup"
+    assert "expected" not in out.as_dict()["evidence"]
+    assert "observed" not in out.as_dict()["evidence"]
 
 
-def test_reconcile_empty_filtered_search_proves_absence(monkeypatch) -> None:
+def test_reconcile_empty_filtered_search_is_inconclusive(monkeypatch) -> None:
     monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".search") else None)
     monkeypatch.setattr(
         "app.services.sealed_read_execution.invoke_compiled_read",
@@ -173,7 +191,9 @@ def test_reconcile_empty_filtered_search_proves_absence(monkeypatch) -> None:
     out = recon.reconcile_uncertain_write(
         ctx=_lookup_ctx(), invoke_action="hubspot.contacts.create", args={"email": "new@b.co"}
     )
-    assert out.state == "not_applied"
+    assert out.state == "unknown"
+    assert out.detail == "empty_lookup_not_authoritative"
+    assert out.evidence.get("authoritative_absence") is not True
 
 
 def test_reconcile_unfiltered_page_without_record_is_not_proof(monkeypatch) -> None:
@@ -230,19 +250,18 @@ def test_write_unknown_transient_error_is_not_retried(tool_ctx: ToolContext) -> 
     assert calls["n"] == 1
 
 
-def test_write_rate_limit_is_still_retried(tool_ctx: ToolContext) -> None:
+def test_write_rate_limit_is_not_retried_under_durable_claim(tool_ctx: ToolContext) -> None:
     from app.services.tool_types import ToolRateLimitedError
 
     calls = {"n": 0}
 
-    def limited_then_ok(*_a, **_k):
+    def limited(*_a, **_k):
         calls["n"] += 1
-        if calls["n"] == 1:
-            raise ToolRateLimitedError("429")
-        return NormalizedResult(success=True, action="slack.post_message", data={"ok": True, "ts": "1"})
+        raise ToolRateLimitedError("429")
 
-    result = _invoke_with(tool_ctx, "slack.post_message", limited_then_ok)
-    assert result.success is True and calls["n"] == 2
+    result = _invoke_with(tool_ctx, "slack.post_message", limited)
+    assert calls["n"] == 1
+    assert result.success is False
 
 
 def test_read_5xx_still_retries(tool_ctx: ToolContext) -> None:
@@ -257,3 +276,104 @@ def test_read_5xx_still_retries(tool_ctx: ToolContext) -> None:
 
     result = _invoke_with(tool_ctx, action, flaky)
     assert result.success is True and calls["n"] == 2
+
+
+@pytest.mark.parametrize(("payload", "detail"), [
+    ({"results": [{"id": "42", "email": "team@example.test"},
+                  {"id": "43", "email": "team@example.test"}]}, "matching_records_ambiguous"),
+    ({"results": [{"email": "team@example.test", "owner": {"id": "owner-1"}}]}, "matching_records_ambiguous"),
+    ({"results": [{"id": "42", "properties": {"email": "team@example.test", "hs_object_id": "43"}}]},
+     "matching_records_ambiguous"),
+    ({"results": [{"id": "42", "email": "team@example.test"}], "paging": {"next": {"after": "2"}}},
+     "matching_page_is_partial"),
+    ({"results": [{"id": "42", "email": "team@example.test"}], "total": 2}, "matching_page_is_partial"),
+    ({"results": [], "query": {"id": "query-1", "email": "team@example.test"}}, "empty_lookup_not_authoritative"),
+])
+def test_recovery_lookup_requires_one_concrete_record(monkeypatch, payload, detail):
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".search") else None)
+    monkeypatch.setattr(
+        "app.services.sealed_read_execution.invoke_compiled_read",
+        lambda *a: SimpleNamespace(success=True, data=payload),
+    )
+    result = recon.reconcile_uncertain_write(
+        ctx=_lookup_ctx(), invoke_action="hubspot.contacts.create", args={"email": "team@example.test"},
+    )
+    assert (result.state, result.detail, result.resource_id) == ("unknown", detail, None)
+    assert not result.evidence.get("verified")
+    assert not result.evidence.get("authoritative_absence")
+
+
+@pytest.mark.parametrize("extra", [{}, {"firstname": "Older value"}, {"firstname": "Reviewed name"}])
+def test_natural_key_only_identifies_candidate_for_postcondition_readback(monkeypatch, extra):
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".search") else None)
+    monkeypatch.setattr(
+        "app.services.sealed_read_execution.invoke_compiled_read",
+        lambda *a: SimpleNamespace(
+            success=True, data={"results": [{"id": "42", "email": "team@example.test", **extra}]}
+        ),
+    )
+    out = recon.reconcile_uncertain_write(
+        ctx=_lookup_ctx(), invoke_action="hubspot.contacts.create",
+        args={"email": "team@example.test", "firstname": "Reviewed name"},
+    )
+    if extra.get("firstname") == "Reviewed name":
+        assert out.state == "applied"
+        assert out.resource_id == "42"
+    else:
+        assert out.state == "unknown"
+        assert out.detail == "matching_record_postconditions_unproven"
+        assert not out.evidence.get("verified")
+
+
+@pytest.mark.parametrize(
+    ("sealed_id", "returned_id", "connector_id", "expected_state"),
+    [
+        ("42", "42", "original", "applied"),
+        ("42", "other", "original", "unknown"),
+        (None, "42", "original", "unknown"),
+        ("42", "42", None, "unknown"),
+    ],
+)
+def test_scoped_batch_recovery_never_uses_natural_key_search(
+    monkeypatch, sealed_id, returned_id, connector_id, expected_state,
+):
+    ctx = SimpleNamespace(connector_id=connector_id, batch_environment_id="original-env")
+    calls = []
+
+    def get_exact(context, action, params):
+        calls.append(action)
+        assert context.batch_environment_id == "original-env"
+        assert action == "hubspot.contacts.get"
+        assert params["connector_id"] == "original"
+        assert "42" in params.values()
+        return SimpleNamespace(
+            success=True, data={"id": returned_id, "properties": {"email": "private@example.test"}},
+        )
+
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith((".get", ".search")) else None)
+    monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", get_exact)
+    result = recon.reconcile_uncertain_write(
+        ctx=ctx, invoke_action="hubspot.contacts.create",
+        args={"email": "private@example.test"}, sealed_record_id=sealed_id,
+    )
+    assert result.state == expected_state
+    assert bool(calls) is bool(sealed_id and connector_id)
+    assert "private@example.test" not in repr(result.as_dict())
+
+
+def test_scoped_batch_readback_does_not_keep_mismatched_values(monkeypatch):
+    ctx = SimpleNamespace(connector_id="original", batch_environment_id="original-env")
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".get") else None)
+    monkeypatch.setattr(
+        "app.services.sealed_read_execution.invoke_compiled_read",
+        lambda *args: SimpleNamespace(
+            success=True, data={"id": "42", "properties": {"email": "observed@example.test"}},
+        ),
+    )
+    result = recon.reconcile_uncertain_write(
+        ctx=ctx, invoke_action="hubspot.contacts.create",
+        args={"email": "expected@example.test"}, sealed_record_id="42",
+    )
+    assert result.state == "unknown"
+    assert result.detail == "record_field_mismatch_not_authoritative"
+    assert not ({"expected", "observed"} & result.evidence.keys())

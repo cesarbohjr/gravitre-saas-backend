@@ -28,10 +28,12 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any
 
 from app.config import Settings
 from app.core.logging import get_logger
+from app.services.context_prioritization_engine import FABRIC_REFERENCE_SCOPE, is_fabric_evidence
 from app.services.confidence_honesty import (
     CONFIDENCE_SOURCE_HEURISTIC,
     label_confidence,
@@ -39,6 +41,7 @@ from app.services.confidence_honesty import (
 
 logger = get_logger(__name__)
 
+_MAX_SHOWN_SOURCES = 8
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 
 # Departments whose answers carry regulatory or contractual consequence, so an
@@ -258,6 +261,7 @@ def summarize_evidence_process(
     rounds = int(loop.get("additional_rounds_used") or 0)
     fell_short = loop.get("final_sufficient") is False
     conflict_count = int(conflicts.get("count") or 0)
+    unresolved = int(conflicts.get("unresolved") or 0)
     if rounds == 0 and not fell_short and conflict_count == 0:
         return None
 
@@ -266,7 +270,7 @@ def summarize_evidence_process(
         "retrieval_rounds": 1 + rounds,
         "additional_rounds_triggered": rounds,
         "evidence_standard": loop.get("bar"),
-        "evidence_met_standard": loop.get("final_sufficient"),
+        "evidence_met_standard": False if unresolved else loop.get("final_sufficient"),
     }
     if fell_short:
         summary["shortfall"] = list(loop.get("final_gaps") or [])[:4]
@@ -276,7 +280,7 @@ def summarize_evidence_process(
         summary["source_conflicts"] = {
             "detected": conflict_count,
             "resolved": int(conflicts.get("resolved") or 0),
-            "unresolved": int(conflicts.get("unresolved") or 0),
+            "unresolved": unresolved,
             "details": [
                 {
                     "subject": row.get("subject"),
@@ -289,7 +293,7 @@ def summarize_evidence_process(
         }
     # An answer whose evidence never met the bar, or that rests on an unresolved
     # source conflict, must not read as fully verified.
-    if fell_short or int(conflicts.get("unresolved") or 0) > 0:
+    if fell_short or unresolved:
         summary["confidence_note"] = (
             "Evidence did not fully meet the standard for this question; "
             "treat the answer as provisional."
@@ -311,18 +315,28 @@ def _has_citable_source(rows: list[dict[str, Any]]) -> bool:
     return False
 
 
-def _has_freshness_signal(rows: list[dict[str, Any]]) -> bool:
-    keys = (
-        "freshness_score",
-        "effective_at",
-        "valid_from",
-        "last_updated",
-        "published_at",
-    )
-    for row in rows:
-        if isinstance(row, dict) and any(row.get(k) is not None for k in keys):
-            return True
-    return False
+def _freshness_signals(row: dict[str, Any]) -> list[str]:
+    """Use the same validated signals for the prompt and its missing-date note."""
+    signals: list[str] = []
+    for key in ("effective_at", "valid_from", "last_updated", "published_at"):
+        raw = row.get(key)
+        if not isinstance(raw, str) or not raw or len(raw) > 40:
+            continue
+        try:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+                value = date.fromisoformat(raw).isoformat()
+            else:
+                stamp = datetime.fromisoformat(raw)
+                if stamp.utcoffset() is None:
+                    continue
+                value = stamp.isoformat()
+        except (ValueError, OverflowError):
+            continue
+        signals.append(f"{key}={value}")
+    score = row.get("freshness_score")
+    if type(score) in (int, float) and 0 <= score <= 1:
+        signals.append(f"freshness_estimate={score:g}")
+    return signals
 
 
 def substantive_rows(rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -368,16 +382,16 @@ def _parse_stance(parsed: dict[str, Any]) -> tuple[str, bool]:
             return STANCE_AMBIGUOUS, True
 
     # Legacy shape: older prompts and older cached responses return a bool.
-    if "sufficient" in parsed:
-        legacy = STANCE_CORRECT if bool(parsed.get("sufficient")) else STANCE_AMBIGUOUS
+    if type(parsed.get("sufficient")) is bool:
+        legacy = STANCE_CORRECT if parsed["sufficient"] else STANCE_AMBIGUOUS
         return legacy, True
 
     return STANCE_AMBIGUOUS, True
 
 
-def _evidence_digest(rows: list[dict[str, Any]], limit: int = 8) -> str:
+def _evidence_digest(rows: list[dict[str, Any]]) -> str:
     lines: list[str] = []
-    for index, row in enumerate(rows[:limit], start=1):
+    for index, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             continue
         label = str(
@@ -389,10 +403,9 @@ def _evidence_digest(rows: list[dict[str, Any]], limit: int = 8) -> str:
         meta_bits = []
         if row.get("authority_score") is not None:
             meta_bits.append(f"authority={row.get('authority_score')}")
-        for date_key in ("effective_at", "valid_from", "last_updated"):
-            if row.get(date_key):
-                meta_bits.append(f"{date_key}={row.get(date_key)}")
-                break
+        meta_bits.extend(_freshness_signals(row))
+        if is_fabric_evidence(row.get("kind")):
+            meta_bits.append(FABRIC_REFERENCE_SCOPE)
         suffix = f" ({'; '.join(meta_bits)})" if meta_bits else ""
         lines.append(f"[{index}] {label}{suffix}\n{body}")
     return "\n\n".join(lines)
@@ -427,7 +440,8 @@ async def assess_evidence_sufficiency(
             stance=STANCE_CORRECT,
         )
 
-    substantive = substantive_rows(rows)
+    candidate_rows = substantive_rows(rows)
+    substantive = candidate_rows[:_MAX_SHOWN_SOURCES]
     if len(substantive) < max(1, bar.min_sources):
         return SufficiencyVerdict(
             sufficient=False,
@@ -461,7 +475,7 @@ async def assess_evidence_sufficiency(
             assessor=ASSESSOR_DETERMINISTIC,
             reason=(
                 f"{bar.name} bar requires an attributable source, and none of the "
-                f"{len(substantive)} retrieved excerpts carry a citation, URL, or "
+                f"{len(substantive)} reviewed excerpts carry a citation, URL, or "
                 "authority score"
             ),
             gaps=["no_citable_source"],
@@ -472,9 +486,7 @@ async def assess_evidence_sufficiency(
             stance=STANCE_AMBIGUOUS,
         )
 
-    freshness_missing = bar.require_freshness_signal and not _has_freshness_signal(
-        substantive
-    )
+    freshness_missing = bar.require_freshness_signal and not any(map(_freshness_signals, substantive))
     digest = _evidence_digest(substantive)
     tried = ", ".join(sources_tried or []) or "unknown"
     prompt = (
@@ -486,7 +498,8 @@ async def assess_evidence_sufficiency(
         f"({bar.reason or 'general'}).\n"
         + (
             "A regulatory/legal standard means: the evidence must directly state the "
-            "answer, be attributable to a citable authority, and be current.\n"
+            "answer, be attributable to a citable authority, and be current. "
+            "The load-bearing subset must retain the source that supplies attribution.\n"
             if bar.name == BAR_REGULATORY
             else "A business standard means: the evidence must directly address the "
             "question well enough to answer without guessing.\n"
@@ -543,23 +556,43 @@ async def assess_evidence_sufficiency(
         parsed = json.loads(match.group(0))
         raw_conf = parsed.get("confidence")
         confidence = None
-        if isinstance(raw_conf, (int, float)):
-            confidence = max(0.0, min(1.0, float(raw_conf)))
+        if type(raw_conf) in (int, float) and 0.0 <= raw_conf <= 1.0:
+            confidence = float(raw_conf)
 
         stance, stance_inferred = _parse_stance(parsed)
-        sufficient = stance == STANCE_CORRECT
-        # 1-based in the prompt because the digest is numbered [1], [2], ...;
-        # stored 0-based so callers can index rows directly.
+        # References are valid only against the exact bounded evidence sent
+        # for review. Do not accept coercions (e.g. bools or fractional indexes)
+        # or quietly refine to a subset after an invalid citation.
         keep_indices: list[int] = []
+        raw_gaps = parsed.get("gaps")
+        gaps = [g for g in raw_gaps[:6] if isinstance(g, str) and g] if isinstance(raw_gaps, list) else []
+        reason = str(parsed.get("reason") or "").strip() or "model returned no reason"
+        keep = parsed.get("keep")
+        if stance == STANCE_CORRECT and keep is not None:
+            if not isinstance(keep, list) or any(
+                type(ref) is not int or not 1 <= ref <= len(substantive) for ref in keep
+            ):
+                stance, stance_inferred = STANCE_AMBIGUOUS, True
+                gaps = ["invalid_evidence_reference", *gaps]
+                confidence = None
+                reason = "assessor referenced evidence outside the reviewed excerpts"
+            else:
+                keep_indices = list(dict.fromkeys(ref - 1 for ref in keep))
         if stance == STANCE_CORRECT:
-            for raw in parsed.get("keep") or []:
-                try:
-                    idx = int(raw) - 1
-                except (TypeError, ValueError):
-                    continue
-                if 0 <= idx < len(substantive) and idx not in keep_indices:
-                    keep_indices.append(idx)
-        gaps = [str(g) for g in (parsed.get("gaps") or []) if g]
+            retained = [substantive[index] for index in keep_indices] if keep_indices else substantive
+            if bar.require_citable_source and not _has_citable_source(retained):
+                # Refinement cannot borrow attribution from a source it drops.
+                stance = STANCE_AMBIGUOUS
+                keep_indices = []
+                gaps = ["no_citable_source", *(gap for gap in gaps if gap != "no_citable_source")]
+                confidence = None
+                reason = "the excerpts supporting the answer do not retain an attributable source"
+                freshness_missing = bar.require_freshness_signal and not any(map(_freshness_signals, retained))
+            elif not keep_indices and len(candidate_rows) > len(substantive):
+                # No explicit subset endorsed: use the reviewed prefix, not the
+                # unseen tail. Indices still refer to the same substantive list.
+                keep_indices = list(range(len(substantive)))
+        sufficient = stance == STANCE_CORRECT
         # Keep the undated-evidence fact visible in the shortfall record when the
         # assessor concluded the evidence falls short, so the reported reason
         # includes it even if the model phrased the gap differently.
@@ -569,7 +602,7 @@ async def assess_evidence_sufficiency(
             sufficient=sufficient,
             bar=bar,
             assessor=ASSESSOR_LLM,
-            reason=str(parsed.get("reason") or "").strip() or "model returned no reason",
+            reason=reason,
             gaps=gaps,
             confidence=confidence,
             stance=stance,
@@ -590,12 +623,12 @@ async def assess_evidence_sufficiency(
         # every turn whenever the fast model hiccups would be its own regression.
         # The caller distinguishes this from a reasoned shortfall via the assessor
         # field, so the answer is labeled unverified rather than under-evidenced.
-        logger.warning("sufficiency_assessor_failed org_id=%s error=%s", org_id, exc)
+        logger.warning("sufficiency_assessor_failed org_id=%s error_type=%s", org_id, type(exc).__name__)
         return SufficiencyVerdict(
             sufficient=False,
             bar=bar,
             assessor=ASSESSOR_ERROR,
-            reason=f"sufficiency assessor unavailable: {str(exc)[:160]}",
+            reason="sufficiency assessor unavailable",
             gaps=["assessor_unavailable"],
             confidence=None,
             stance=STANCE_UNKNOWN,

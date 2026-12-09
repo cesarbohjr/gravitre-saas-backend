@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { ApiError, createApi, SignedOutError } from "../lib/api"
+import { ApiError, createApi, DesktopSessionChangedError, SignedOutError } from "../lib/api"
 import { APPROVAL_UNCONFIRMED, approvalFailure, approvalReceipt, CANT_REACH, errorText } from "../lib/receipt"
 import { parseAuthDeepLink, type DesktopSession } from "../lib/session"
 
@@ -29,26 +29,48 @@ function memoryStore(initial: DesktopSession | null) {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 
 describe("desktop session refresh", () => {
-  it("keeps a workspace switch made while a refresh was in flight", async () => {
+  it("keeps the new tokens when the same sign-in switched workspace during a refresh, and refuses the stale caller", async () => {
     const store = memoryStore({ ...base })
     let finishRefresh!: () => void
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/api/auth/companion-refresh")) {
-        await new Promise<void>((r) => (finishRefresh = r))
-        return json({ access_token: "new-access", refresh_token: "new-refresh", expires_at: 9999999999 })
-      }
-      const auth = new Headers(init?.headers).get("authorization")
-      return auth === "Bearer new-access" ? json({ approvals: [] }) : json({ detail: "expired" }, 401)
-    })
-    vi.stubGlobal("fetch", fetchMock)
-    const api = createApi(store)
-    const pending = api.approvals()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/api/auth/companion-refresh")) {
+          await new Promise<void>((r) => (finishRefresh = r))
+          return json({ access_token: "new-access", refresh_token: "new-refresh", expires_at: 9999999999 })
+        }
+        return json({ detail: "expired" }, 401)
+      }),
+    )
+    const pending = createApi(store).approvals()
     await vi.waitFor(() => expect(finishRefresh).toBeTypeOf("function"))
-    // The person switches workspace while the token is being renewed.
     store.set({ ...store.get()!, orgId: "org_b" })
     finishRefresh()
-    await pending
+    await expect(pending).rejects.toBeInstanceOf(DesktopSessionChangedError)
+    // The old refresh token is spent; losing the new one would sign the person out at the next refresh.
     expect(store.get()).toMatchObject({ orgId: "org_b", accessToken: "new-access", refreshToken: "new-refresh" })
+    vi.unstubAllGlobals()
+  })
+
+  it("discards tokens from a refresh when a different sign-in replaced the session", async () => {
+    const store = memoryStore({ ...base })
+    let finishRefresh!: () => void
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/api/auth/companion-refresh")) {
+          await new Promise<void>((r) => (finishRefresh = r))
+          return json({ access_token: "new-access", refresh_token: "new-refresh" })
+        }
+        return json({}, 401)
+      }),
+    )
+    const pending = createApi(store).approvals()
+    await vi.waitFor(() => expect(finishRefresh).toBeTypeOf("function"))
+    store.set({ ...base, accessToken: "other", refreshToken: "other-refresh", orgId: "org_c" })
+    finishRefresh()
+    await expect(pending).rejects.toBeInstanceOf(DesktopSessionChangedError)
+    expect(store.get()).toMatchObject({ accessToken: "other", refreshToken: "other-refresh" })
     vi.unstubAllGlobals()
   })
 
@@ -98,7 +120,7 @@ describe("intentional 403 from Core", () => {
     const denied = "Your role doesn't allow this (approve actions). Ask an admin to change it in Trust & Safety > Role permissions."
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json({ detail: denied }, 403))
     vi.stubGlobal("fetch", fetchMock)
-    const err = await createApi(store).approve("apr_1").catch((e) => e)
+    const err = await createApi(store).approve("apr_1", () => true).catch((e) => e)
     expect(err).toBeInstanceOf(ApiError)
     expect(err).not.toBeInstanceOf(SignedOutError)
     expect(err.status).toBe(403)
@@ -110,15 +132,13 @@ describe("intentional 403 from Core", () => {
   })
 })
 
-describe("approval pinned to its workspace", () => {
-  it("sends the workspace the decision was made in, not the current one", async () => {
-    const store = memoryStore({ ...base, orgId: "org_b" })
+describe("approval bound to the scope it was made in", () => {
+  it("is not sent once the person has left that scope", async () => {
+    const store = memoryStore({ ...base })
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json({ success: true }))
     vi.stubGlobal("fetch", fetchMock)
-    await createApi(store).approve("apr_1", "org_a")
-    const init = fetchMock.mock.calls[0][1] as RequestInit
-    expect(new Headers(init.headers).get("x-org-id")).toBe("org_a")
-    expect(init.method).toBe("POST")
+    await expect(createApi(store).approve("apr_1", () => false)).rejects.toBeInstanceOf(DesktopSessionChangedError)
+    expect(fetchMock).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
   })
 })

@@ -1,95 +1,51 @@
 /**
- * gravitre://open links and notification targets. A link can only move between views: it never
- * types into Ask, starts the microphone, approves anything or switches workspace by itself.
+ * Every link the desktop app opens goes through here before it reaches the OS. Links come from
+ * Core data (approval context, activity, answers), so they are treated as untrusted:
+ *
+ * - A path ("/runs/123") opens on the Gravitre web app the session belongs to.
+ * - An absolute link must be https (http only for a local development server) and carry no
+ *   username or password, which is how a link can disguise where it really goes.
+ * - Every other scheme (javascript:, file:, data:, custom app schemes, gravitre:) is refused.
+ *
+ * Gravitre's own pages carry the workspace the desktop is signed in to as `ws`, so a browser
+ * signed in to another workspace can tell the link wasn't meant for it.
  */
-import type { Nav, View } from "../store"
+const GRAVITRE_HOST = /(^|\.)gravitre\.app$/
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1)$/
 
-const VIEWS: readonly View[] = ["home", "ask", "voice", "assign", "appr", "act", "settings"]
-const ID = /^[A-Za-z0-9_.:-]{1,128}$/
+export type LinkScope = { orgId: string; environment: string }
 
-export type OpenLink = { view: View; select: string | null; orgId: string | null }
+export type SafeLink = { url: string; gravitre: boolean }
 
-/** gravitre://open?view=appr&select=<id>&org=<orgId>. Anything else, or any bad value, is refused. */
-export function parseOpenLink(url: string): OpenLink | null {
-  let u: URL
+export function safeLink(appBase: string, target: string, scope?: LinkScope | null): SafeLink | null {
+  const raw = String(target ?? "").trim()
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return null
+  let url: URL
   try {
-    u = new URL(url)
+    // Only a path that starts with a single "/" is a path on the web app; "//host" is a host.
+    if (raw.startsWith("/") && !raw.startsWith("//")) url = new URL(raw, base(appBase))
+    else url = new URL(raw)
   } catch {
     return null
   }
-  if (u.protocol !== "gravitre:") return null
-  // gravitre://open?… parses with host "open" (or pathname "//open" on some engines).
-  const target = (u.host || u.pathname.replace(/^\/+/, "")).toLowerCase()
-  if (target !== "open") return null
-  const view = u.searchParams.get("view") as View | null
-  if (!view || !VIEWS.includes(view)) return null
-  const select = u.searchParams.get("select")
-  const orgId = u.searchParams.get("org")
-  if (select != null && !ID.test(select)) return null
-  if (orgId != null && !ID.test(orgId)) return null
-  return { view, select: select || null, orgId: orgId || null }
+  const local = LOCAL_HOST.test(url.hostname)
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null
+  if (url.username || url.password) return null
+  const app = new URL(base(appBase))
+  const gravitre = url.origin === app.origin || GRAVITRE_HOST.test(url.hostname)
+  if (gravitre && scope?.orgId) {
+    url.searchParams.set("ws", scope.orgId)
+    url.searchParams.set("env", scope.environment || "production")
+  }
+  return { url: url.toString(), gravitre }
 }
 
-export function openLinkUrl(nav: Pick<Nav, "view" | "select">, orgId: string): string {
-  const q = new URLSearchParams({ view: nav.view })
-  if (nav.select) q.set("select", nav.select)
-  q.set("org", orgId)
-  return `gravitre://open?${q.toString()}`
-}
-
-export type LinkDecision =
-  | { kind: "go"; nav: Nav }
-  /** Another workspace this person is in: ask first, never switch silently. */
-  | { kind: "confirm-switch"; orgId: string; name: string; nav: Nav }
-  /** Workspaces not loaded yet: decide again once they are. */
-  | { kind: "wait" }
-  | { kind: "refuse"; reason: string }
-
-export function decideOpenLink(
-  link: OpenLink,
-  currentOrgId: string,
-  organizations: Array<{ id: string; name: string }> | null,
-): LinkDecision {
-  const nav: Nav = { view: link.view, select: link.select }
-  if (!link.orgId || link.orgId === currentOrgId) return { kind: "go", nav }
-  if (!organizations) return { kind: "wait" }
-  const org = organizations.find((o) => o.id === link.orgId)
-  if (!org) return { kind: "refuse", reason: "That link is for a workspace you aren't in on this computer, so nothing was opened." }
-  return { kind: "confirm-switch", orgId: org.id, name: org.name || "another workspace", nav }
-}
-
-/**
- * The OS notification can't carry a target, so the last one sent is remembered: if Gravitre is
- * brought forward soon after (usually by clicking it), it opens there, in the same workspace only.
- */
-export type NativeTarget = { nav: Nav; orgId: string; at: number }
-export const NATIVE_TARGET_MS = 2 * 60_000
-
-export function takeNativeTarget(target: NativeTarget | null, currentOrgId: string, now: number): Nav | null {
-  if (!target) return null
-  if (target.orgId !== currentOrgId) return null
-  if (now - target.at > NATIVE_TARGET_MS || now < target.at) return null
-  return target.nav
-}
-
-export type MissingApproval =
-  | { kind: "holding" }
-  | { kind: "decided"; status: string }
-  | { kind: "gone" }
-
-/**
- * Why an approval a link or notification pointed at isn't in the queue. The screen says so and
- * shows no other approval in its place.
- */
-export function missingApproval(
-  id: string,
-  queue: Array<{ id: string }>,
-  holding: Set<string>,
-  history: Array<{ id: string; status?: string | null }>,
-): MissingApproval | null {
-  if (queue.some((a) => a.id === id)) return null
-  if (holding.has(id)) return { kind: "holding" }
-  const past = history.find((a) => a.id === id)
-  if (past) return { kind: "decided", status: (past.status || "decided").toLowerCase() }
-  return { kind: "gone" }
+function base(appBase: string): string {
+  try {
+    const url = new URL(appBase)
+    if (url.protocol === "https:" || (url.protocol === "http:" && LOCAL_HOST.test(url.hostname))) return url.origin
+  } catch {
+    /* fall through */
+  }
+  return "https://gravitre.app"
 }

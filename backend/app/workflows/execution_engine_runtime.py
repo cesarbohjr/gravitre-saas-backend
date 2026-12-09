@@ -5,9 +5,10 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from app.config import Settings
 from app.connectors.rate_limit import RateLimitError
@@ -44,6 +45,7 @@ from app.workflows.step_outcome import step_outcome_rollup as _step_outcome_roll
 
 _APPROVAL_NODE_TYPES = frozenset({"approval", "human_approval"})
 _CHECKPOINT_KEY = "_graph_execution"
+_BATCH_READBACK_PENDING = "batch_readback_pending"
 _PASSTHROUGH_NODE_TYPES = frozenset({"source", "trigger"})
 
 
@@ -86,7 +88,26 @@ class _GraphRunContext:
     node_outputs: dict[str, Any]
     skipped_nodes: list[str]
     step_index: int = 0
+    recovery_token: str | None = None
+    batch_environment_id: str | None = None
+    batch_id: str | None = None
+    batch_checkpoint_predecessor: dict[str, Any] | None = None
+    terminal_tail_node: str | None = None
+    terminal_tail_snapshot: dict[str, Any] | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+def _require_batch_effect_scope(ctx: _GraphRunContext) -> None:
+    if getattr(ctx, "batch_environment_id", None) is None:
+        return
+    from app.workflows.batch_graph_effect_scope import batch_effect_allowed
+
+    try:
+        valid = batch_effect_allowed(ctx)
+    except Exception:
+        valid = False
+    if not valid:
+        raise GraphValidationError("Original batch environment or recovery ownership changed")
 
 
 def _node_policy(node: dict[str, Any]) -> dict[str, Any]:
@@ -204,7 +225,17 @@ def _reconcile_step(
             client=ctx.client,
             is_dry_run=False,
         )
-        return reconcile_uncertain_write(ctx=tool_context_from_step(step_ctx), invoke_action=action, args=args)
+        tool_ctx = tool_context_from_step(step_ctx)
+        if getattr(ctx, "batch_environment_id", None):
+            from app.workflows.batch_graph_effect_scope import batch_effect_allowed
+
+            if not batch_effect_allowed(ctx) or not tool_ctx.connector_id:
+                return ReconciliationResult("unknown", "original_recovery_scope_unavailable")
+            tool_ctx = replace(tool_ctx, batch_environment_id=ctx.batch_environment_id)
+        return reconcile_uncertain_write(
+            ctx=tool_ctx, invoke_action=action, args=args,
+            **({"sealed_record_id": config.get("_recovery_record_id")} if tool_ctx.batch_environment_id else {}),
+        )
     except Exception as rec_exc:  # noqa: BLE001
         logger.info("workflow step reconcile failed run_id=%s err=%s", ctx.run_id, rec_exc)
         return ReconciliationResult("unknown", f"reconcile_error:{type(rec_exc).__name__}")
@@ -242,21 +273,16 @@ _EMAIL_STATUSES = frozenset(
 )
 
 
-def _outcome_memory_insight(run_id: Any, final_status: str, errors: list[str] | None, settings: Any) -> str:
-    """Text of the workflow-outcome agent memory.
+def _outcome_memory_insight(run_id: Any, final_status: str, errors: list[str] | None) -> str:
+    """Keep only run metadata, not possibly proprietary provider error text.
 
-    Step errors can quote a provider's response, and a run can touch several
-    connectors, so this memory cannot name one source to be purged by. With
-    MEMORY_SOURCE_LINEAGE_ENABLED it keeps the error count, not the text; off, it
-    is unchanged.
+    This derived memory cannot identify a single connector for revocation:
+    multiple providers can contribute to one run. The non-retention default is
+    independent of the optional per-source lineage feature flag.
     """
-    from app.services.memory_contamination_guard import lineage_required
-
     insight = f"Run {run_id} finished with status {final_status}."
-    if errors and lineage_required(settings):
+    if errors:
         insight += f" {len(errors)} step error(s); details are on the run."
-    elif errors:
-        insight += f" Errors: {'; '.join(errors[:3])}"
     return insight
 
 
@@ -267,15 +293,27 @@ def _finalize_run(
     errors: list[str],
     run_error_message: str | None,
     rate_limited: bool,
+    batch_snapshot: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
     run_with_steps = get_run_with_steps(ctx.client, ctx.org_id, ctx.run_id, ctx.environment_name)
     step_rows = run_with_steps["steps"] if run_with_steps else []
+    if final_status == _BATCH_READBACK_PENDING:
+        return str((run_with_steps or {}).get("status") or "unknown"), step_rows, errors, rate_limited
+    batch_scope = None
+    if batch_snapshot is not None or getattr(ctx, "terminal_tail_snapshot", None) is not None:
+        if not getattr(ctx, "batch_environment_id", None) or final_status != RUN_STATUS_COMPLETED:
+            raise GraphValidationError("Sealed batch terminal recovery context is missing")
+        batch_snapshot = batch_snapshot or ctx.terminal_tail_snapshot
+        step_rows = batch_snapshot["steps"]
+        batch_scope = {"environment_name": ctx.environment_name,
+                       "environment_id": ctx.batch_environment_id, "intent_id": batch_snapshot["id"]}
     workflow_id = str((run_with_steps or {}).get("workflow_id") or "") or None
 
     from app.services.execution_outcome import (
         VerifiedOutputRef,
         finalize_execution_outcome,
         is_terminal_run_status,
+        require_workflow_terminal_outcome,
     )
 
     if is_terminal_run_status(final_status):
@@ -391,9 +429,12 @@ def _finalize_run(
             channel_hints=channel_hints,
             email_context=email_context,
             metadata=finalize_meta,
+            **({"batch_terminal_scope": batch_scope} if batch_scope else {}),
         )
         # The finalizer's gates have the last word on what was fanned out.
-        coerced_status = str(getattr(finalized, "status", None) or coerced_status)
+        coerced_status = require_workflow_terminal_outcome(
+            ctx.client, finalized, run_id=ctx.run_id,
+        )
         final_status = coerced_status
         if final_status == RUN_STATUS_COMPLETED:
             try:
@@ -427,7 +468,7 @@ def _finalize_run(
                     # procedure merely because its graph reached a terminal node.
                     may_learn = final_status == RUN_STATUS_FAILED or workflow_verified
                     if may_learn:
-                        insight = _outcome_memory_insight(ctx.run_id, final_status, errors, ctx.settings)
+                        insight = _outcome_memory_insight(ctx.run_id, final_status, errors)
                         create_agent_memory(
                             ctx.settings,
                             ctx.client,
@@ -464,6 +505,7 @@ def _save_graph_checkpoint(
     batch_index: int,
     approval_context: dict[str, Any] | None = None,
     pause_reason: str | None = None,
+    terminal_tail: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     checkpoint = {
         "paused_at_node": paused_at_node,
@@ -477,6 +519,20 @@ def _save_graph_checkpoint(
     }
     if pause_reason:
         checkpoint["pause_reason"] = pause_reason
+    if terminal_tail is not None:
+        checkpoint["terminal_tail"] = terminal_tail
+        # Neither the provider handler nor subsequent traversal can mutate
+        # the checkpoint used as the SQL compare-and-set value.
+        checkpoint = deepcopy(checkpoint)
+    if getattr(ctx, "batch_environment_id", None) and pause_reason == "executor_in_flight":
+        from app.workflows.batch_graph_effect_scope import persist_batch_executor_checkpoint
+
+        checkpoint = deepcopy(checkpoint)
+        if not persist_batch_executor_checkpoint(ctx, checkpoint):
+            raise GraphValidationError("Batch executor checkpoint ownership changed")
+        ctx.batch_checkpoint_predecessor = deepcopy(checkpoint)
+        return checkpoint
+
     params: dict[str, Any] = {
         _CHECKPOINT_KEY: checkpoint,
         "paused_at_node": paused_at_node,
@@ -541,6 +597,17 @@ def _skip_untaken_branch_node(
 
 
 def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) -> _NodeRunResult:
+    if ctx.recovery_token:
+        alive = ctx.client.rpc("assert_graph_recovery_lease", {
+            "p_run_id": ctx.run_id, "p_token": ctx.recovery_token,
+        }).execute().data
+        if alive is not True:
+            return _NodeRunResult(node_id, step_index, halt="failed",
+                                  error="Recovery lease lost; new provider action refused")
+    try:
+        _require_batch_effect_scope(ctx)
+    except GraphValidationError as exc:
+        return _NodeRunResult(node_id, step_index, halt="failed", error=str(exc))
     try:
         enforce_interrupt(ctx.client, ctx.org_id, "workflow_run", ctx.run_id, actor_id=ctx.user_id)
     except AgentExecutionInterrupted as exc:
@@ -631,6 +698,59 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
     step_started = datetime.now(timezone.utc).isoformat()
     set_step_running(ctx.client, step_uuid, step_started)
 
+    # A direct external write or nested workflow must not dispatch before a
+    # durable pre-dispatch graph checkpoint exists. Delegated agent execution
+    # remains under its own queue safeguards, not this recovery sweep.
+    # A crash between provider commit
+    # and the step receipt leaves a 'running' SQL step and this checkpoint,
+    # which the orphan reconciler can identify and read back safely.
+    terminal_checkpoint = None
+    recovery_kind = _recovery_kind(step_type, config)
+    if recovery_kind in {"write", "workflow"}:
+        # Preserve narrow, deterministic lookup selectors before any outbound
+        # call. Without them a process-loss readback could be inconclusive
+        # even though the source resource is uniquely addressable.
+        from app.services.tool_service import params_for_step
+
+        prepared = (
+            params_for_step(
+                step_type, config, merged_parameters,
+                step_outputs=dict(ctx.node_outputs),
+            )
+            if step_type == "invoke_tool" else {}
+        )
+        selectors = {
+            k: v for k, v in (prepared or {}).items()
+            if k in {"id", "record_id", "object_id", "contact_id", "company_id",
+                     "deal_id", "ticket_id", "entity_id", "email", "domain",
+                     "external_id", "externalId", "sku", "phone"}
+            and isinstance(v, (str, int))
+        }
+        recovery_config = {**config, "params": selectors}
+        update_step(
+            client=ctx.client,
+            step_uuid=step_uuid,
+            status="running",
+            input_snapshot={"config": recovery_config},
+        )
+        with ctx.lock:
+            # Written only by the scoped serial executor after reaching the
+            # actual last traversal slot. Settlement alone cannot mint it.
+            terminal_tail = (
+                {"version": 1, "node_id": node_id, "step_id": step_uuid, "step_index": step_index}
+                if getattr(ctx, "terminal_tail_node", None) == node_id
+                and step_type == "invoke_tool" and recovery_kind == "write" else None
+            )
+            saved = _save_graph_checkpoint(
+                ctx,
+                paused_at_node=node_id,
+                batch_index=_batch_index_for_node(_graph.topological_batches(ctx.graph), node_id),
+                pause_reason="executor_in_flight",
+                terminal_tail=terminal_tail,
+            )
+            if terminal_tail is not None:
+                terminal_checkpoint = saved
+
     active_branch = resolve_active_branch(ctx.node_outputs)
     if should_skip_for_branch(config, active_branch):
         skipped_output = {
@@ -666,6 +786,7 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
     last_exc: Exception | None = None
     while attempts < max_attempts:
         attempts += 1
+        batch_effect_returned = False
         try:
             handler = get_handler(step_type)
             if not handler.supports_execute:
@@ -690,8 +811,14 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                 or (merged_parameters or {}).get("parent_plan_id"),
                 conversation_id=(merged_parameters or {}).get("conversation_id"),
                 durable_checkpoint=(merged_parameters or {}).get("durable_checkpoint"),
+                batch_environment_id=ctx.batch_environment_id,
+                recovery_token=ctx.recovery_token,
+                graph_step_uuid=step_uuid,
             )
+            _require_batch_effect_scope(ctx)
             output = call_with_resource_retry(handler.execute, context)
+            batch_effect_returned = bool(ctx.batch_environment_id and
+                                         _recovery_kind(step_type, config) in {"write", "workflow", "agent_delegation"})
             if isinstance(output, dict):
                 output = {**output, "upstream_outputs": upstream}
             else:
@@ -702,23 +829,37 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             duration_ms = int(
                 (datetime.fromisoformat(completed_at) - datetime.fromisoformat(step_started)).total_seconds() * 1000
             )
-            update_step(
-                client=ctx.client,
-                step_uuid=step_uuid,
-                status=STEP_STATUS_COMPLETED,
-                input_snapshot={"upstream_outputs": upstream, "config": config},
-                output_snapshot=output,
-                logs=_build_execution_log(
-                    node_id=node_id,
-                    step_type=step_type,
-                    upstream=upstream,
-                    config=config,
-                    output=output,
-                    duration_ms=duration_ms,
-                    attempts=attempts,
-                ),
-                completed_at=completed_at,
+            settled_input = {"upstream_outputs": upstream, "config": config}
+            logs = _build_execution_log(
+                node_id=node_id, step_type=step_type, upstream=upstream, config=config,
+                output=output, duration_ms=duration_ms, attempts=attempts,
             )
+            if terminal_checkpoint is not None:
+                from app.workflows.batch_graph_effect_scope import effect_scope_params
+
+                # JSON checkpoint + the exact pre-dispatch input are CAS
+                # fences. A refusal must never fall back to an ordinary write.
+                try:
+                    snapshot = ctx.client.rpc("persist_scoped_batch_graph_tail_receipt", {
+                        **effect_scope_params(ctx), "p_checkpoint": terminal_checkpoint,
+                        "p_step_id": step_uuid, "p_step_input": {"config": recovery_config},
+                        "p_input": settled_input, "p_output": output, "p_logs": logs, "p_completed_at": completed_at,
+                    }).execute().data
+                except Exception:  # The commit may already have happened.
+                    snapshot = None
+                if (not isinstance(snapshot, dict) or not snapshot.get("id")
+                        or not isinstance(snapshot.get("steps"), list) or not snapshot["steps"]):
+                    return _NodeRunResult(
+                        node_id, step_index + 1, halt=_BATCH_READBACK_PENDING,
+                        error="Original terminal receipt could not be confirmed; no action was retried",
+                    )
+                ctx.terminal_tail_snapshot = snapshot
+            else:
+                update_step(
+                    client=ctx.client, step_uuid=step_uuid, status=STEP_STATUS_COMPLETED,
+                    input_snapshot=settled_input, output_snapshot=output, logs=logs, completed_at=completed_at,
+                )
+            batch_effect_returned = False
             emit_execute_step_completed(ctx.client, ctx.org_id, ctx.user_id, ctx.run_id, step_index, step_id)
             try:
                 from app.services.workflow_execution_strategy import workflow_observation
@@ -774,6 +915,8 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             )
             return _NodeRunResult(node_id, step_index + 1)
         except RateLimitError as exc:
+            if terminal_checkpoint is not None and getattr(ctx, "terminal_tail_snapshot", None) is not None:
+                return _NodeRunResult(node_id, step_index + 1)
             last_exc = exc
             if policy["on_failure"] == "skip":
                 break
@@ -793,6 +936,8 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                 ERROR_CODE_RATE_LIMITED, "Rate limit exceeded", exc, rate_limited=True, policy=policy,
             )
         except ValueError as exc:
+            if terminal_checkpoint is not None and getattr(ctx, "terminal_tail_snapshot", None) is not None:
+                return _NodeRunResult(node_id, step_index + 1)
             last_exc = exc
             if policy["on_failure"] == "skip":
                 break
@@ -812,7 +957,13 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                 ERROR_CODE_VALIDATION, str(exc)[:500], exc, policy=policy,
             )
         except Exception as exc:
+            if terminal_checkpoint is not None and getattr(ctx, "terminal_tail_snapshot", None) is not None:
+                return _NodeRunResult(node_id, step_index + 1)
             last_exc = exc
+            if (ctx.batch_environment_id and (batch_effect_returned or _is_ambiguous_failure(exc))
+                    and _recovery_kind(step_type, config) in {"write", "workflow", "agent_delegation"}):
+                return _NodeRunResult(node_id, step_index + 1, halt=_BATCH_READBACK_PENDING,
+                                      error="External effect needs independent verification; no action was retried")
             if policy["on_failure"] == "skip":
                 break
             recovery = _recovery_decision_for_failure(
@@ -1024,7 +1175,21 @@ def _handle_node_failure(
 def _batch_requires_serial(ctx: _GraphRunContext, batch: list[str]) -> bool:
     if len(batch) <= 1:
         return True
-    return any(_is_approval_node(ctx.graph.nodes_by_id[nid]) for nid in batch)
+    # Shared run parameters contain a single graph checkpoint. Serialize
+    # direct connector writes and nested workflows so their durable journals
+    # cannot overwrite one another. Parallel agent delegation stays unchanged;
+    # it is NOT yet eligible for automatic stale graph restart.
+    for nid in batch:
+        node = ctx.graph.nodes_by_id[nid]
+        if _is_approval_node(node):
+            return True
+        step = _node_to_step(node, ctx.graph.nodes_by_id, ctx.edge_dicts)
+        if step and _recovery_kind(
+            str(step.get("type") or ""),
+            safe_normalize_stored_dict(step, key="config"),
+        ) in {"write", "workflow"}:
+            return True
+    return False
 
 
 def _batch_index_for_node(batches: list[list[str]], node_id: str) -> int:
@@ -1140,11 +1305,21 @@ def _run_graph_batches(
             continue
 
         base_index = ctx.step_index
-        if _batch_requires_serial(ctx, node_ids):
-            outcomes = [
-                call_with_resource_retry(_execute_graph_node, ctx, node_id, base_index + offset)
-                for offset, node_id in enumerate(node_ids)
-            ]
+        if ctx.batch_environment_id or _batch_requires_serial(ctx, node_ids):
+            outcomes = []
+            for offset, node_id in enumerate(node_ids):
+                if (ctx.batch_environment_id and batch_idx == len(batches) - 1
+                        and offset == len(node_ids) - 1
+                        and all(other == node_id or other in ctx.node_outputs for other in ctx.graph.nodes_by_id)):
+                    ctx.terminal_tail_node = node_id
+                try:
+                    result = call_with_resource_retry(_execute_graph_node, ctx, node_id, base_index + offset)
+                finally:
+                    if ctx.batch_environment_id:
+                        ctx.terminal_tail_node = None
+                outcomes.append(result)
+                if ctx.batch_environment_id and result.halt:
+                    break  # never dispatch a sibling after a scoped halt
         else:
             outcomes = []
             with ThreadPoolExecutor(max_workers=min(len(node_ids), 8)) as pool:
@@ -1168,6 +1343,9 @@ def _run_graph_batches(
         for outcome in outcomes:
             if outcome.rate_limited:
                 rate_limited = True
+            if outcome.halt == _BATCH_READBACK_PENDING:
+                errors.append(outcome.error or "External effect needs independent verification")
+                return _BATCH_READBACK_PENDING, errors, rate_limited
             if outcome.halt == "awaiting_approval":
                 approval_context = json.loads(outcome.error or "{}")
                 _save_checkpoint(ctx, paused_at_node=outcome.node_id, batch_index=batch_idx, approval_context=approval_context)
@@ -1252,6 +1430,7 @@ def _resume_graph_from_node(
     batch_index: int,
     node_output_patch: dict[str, Any] | None = None,
     parameter_patch: dict[str, Any] | None = None,
+    already_claimed: bool = False,
 ) -> tuple[str, list[dict], list[str], bool]:
     downstream = _downstream_node_ids(ctx.graph, start_node_id)
     for downstream_id in downstream:
@@ -1261,12 +1440,13 @@ def _resume_graph_from_node(
         ctx.node_outputs.update(node_output_patch)
     if parameter_patch:
         ctx.parameters.update(parameter_patch)
-    merge_run_parameters(
-        ctx.client,
-        ctx.run_id,
-        {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None, **(parameter_patch or {})},
-    )
-    update_run(ctx.client, ctx.run_id, status="running")
+    if not already_claimed:
+        merge_run_parameters(
+            ctx.client,
+            ctx.run_id,
+            {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None, **(parameter_patch or {})},
+        )
+        update_run(ctx.client, ctx.run_id, status="running")
     final_status, errors, rate_limited = _run_graph_batches(
         ctx,
         batches,
@@ -1291,6 +1471,7 @@ def _route_upstream_on_reject(
     paused_at: str,
     approval_context: dict[str, Any],
     comment: str | None,
+    already_claimed: bool = False,
 ) -> tuple[str, list[dict], list[str], bool]:
     route_node = approval_context.get("reject_route_node_id")
     if not route_node:
@@ -1315,6 +1496,7 @@ def _route_upstream_on_reject(
         batches,
         start_node_id=route_node,
         batch_index=start_batch,
+        already_claimed=already_claimed,
     )
 
 
@@ -1327,19 +1509,44 @@ def resolve_approval_batch_and_resume(
     batch_id: str,
     client: Any,
     environment_name: str = "default",
+    expected_environment_id: str | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
     """Resolve a batch approval gate after per-item decisions (STA-290)."""
-    from app.workflows.approval_batch_service import (
-        get_active_batch_for_run,
-        summarize_batch_items,
-    )
+    from app.workflows.approval_batch_service import ApprovalBatchError, access_scoped_batch, summarize_batch_items
 
-    batch = get_active_batch_for_run(client, org_id, run_id)
+    run = get_run_with_steps(client, org_id, run_id, environment_name)
+    if not run:
+        raise GraphValidationError("Run not found")
+    if expected_environment_id is not None and str(run.get("environment_id")) != expected_environment_id:
+        raise GraphValidationError("Original environment changed before continuation")
+    try:
+        batch = access_scoped_batch(
+            client, run=run, org_id=org_id, run_id=run_id, environment_name=environment_name, actor_id=user_id, expected_batch_id=batch_id,
+        )
+    except ApprovalBatchError as exc:
+        raise GraphValidationError(str(exc)) from exc
     if not batch or str(batch["id"]) != str(batch_id):
         raise GraphValidationError("Approval batch not found for run")
-    summary = summarize_batch_items(batch.get("items") or [])
-    if summary["pending"]:
+    items = batch["items"]
+    summary = summarize_batch_items(items)
+    if summary["pending"] or not items:
         raise GraphValidationError("All batch items must be decided before resume")
+
+    def claim() -> tuple[str, dict[str, Any]]:
+        for mode in ("claim", "begin"):
+            try:
+                claimed = access_scoped_batch(
+                    client, run=run, org_id=org_id, run_id=run_id, environment_name=environment_name,
+                    actor_id=user_id, mode=mode, expected_items=items, expected_batch_id=batch_id,
+                )
+            except ApprovalBatchError as exc:
+                raise GraphValidationError(str(exc)) from exc
+            if claimed is None:
+                raise GraphValidationError("Approval batch changed before continuation")
+
+        from app.workflows.batch_graph_effect_scope import batch_begin_checkpoint
+
+        return batch_id, batch_begin_checkpoint(batch_id, run["parameters"][_CHECKPOINT_KEY])
 
     if summary["all_approved"]:
         return resume_workflow_graph(
@@ -1350,6 +1557,7 @@ def resolve_approval_batch_and_resume(
             decision="approved",
             client=client,
             environment_name=environment_name,
+            claim_batch=claim,
         )
     if summary["all_rejected"]:
         return resume_workflow_graph(
@@ -1360,11 +1568,9 @@ def resolve_approval_batch_and_resume(
             decision="rejected",
             client=client,
             environment_name=environment_name,
+            claim_batch=claim,
         )
 
-    run = get_run_with_steps(client, org_id, run_id, environment_name)
-    if not run:
-        raise GraphValidationError("Run not found")
     params = safe_normalize_stored_dict(run, key='parameters')
     checkpoint = params.get(_CHECKPOINT_KEY) or {}
     paused_at = checkpoint.get("paused_at_node") or params.get("paused_at_node")
@@ -1377,6 +1583,8 @@ def resolve_approval_batch_and_resume(
     batches = _graph.topological_batches(graph)
     batch_index = int(checkpoint.get("batch_index") or 0)
     approval_context = safe_normalize_stored_dict(checkpoint, key='approval_context') or safe_normalize_stored_dict(params, key='approval_context')
+    if approval_context.get("batch_id") and claim_batch is None:
+        raise GraphValidationError("Batch approval must use its scoped decision route")
     on_reject = str(approval_context.get("on_reject") or "fail_workflow")
 
     rejected = summary["rejected"]
@@ -1415,6 +1623,7 @@ def resolve_approval_batch_and_resume(
         node_outputs=safe_normalize_stored_dict(checkpoint, key='node_outputs'),
         skipped_nodes=list(checkpoint.get("skipped_nodes") or []),
         step_index=int(checkpoint.get("step_index") or 0),
+        batch_environment_id=str(run["environment_id"]),
     )
     ctx.node_outputs[str(paused_at)] = {
         "approved": False,
@@ -1432,16 +1641,15 @@ def resolve_approval_batch_and_resume(
             for item in rejected
         ],
     }
-    client.table("approval_batches").update({"status": "resolved", "updated_at": datetime.now(timezone.utc).isoformat()}).eq(
-        "id", batch_id
-    ).execute()
     start_batch = _batch_index_for_node(batches, str(route_node))
+    ctx.batch_id, ctx.batch_checkpoint_predecessor = claim()
     return _resume_graph_from_node(
         ctx,
         batches,
         start_node_id=str(route_node),
         batch_index=start_batch,
         parameter_patch={"batch_approved_items": approved_items},
+        already_claimed=True,
     )
 
 
@@ -1455,6 +1663,7 @@ def resume_workflow_graph(
     client: Any,
     environment_name: str = "default",
     comment: str | None = None,
+    claim_batch: Callable[[], tuple[str, dict[str, Any]]] | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
     """Resume a graph run paused at an approval node (STA-139)."""
     run = get_run_with_steps(client, org_id, run_id, environment_name)
@@ -1476,6 +1685,8 @@ def resume_workflow_graph(
     batch_index = int(checkpoint.get("batch_index") or 0)
 
     approval_context = safe_normalize_stored_dict(checkpoint, key='approval_context') or safe_normalize_stored_dict(params, key='approval_context')
+    if approval_context.get("batch_id") and claim_batch is None:
+        raise GraphValidationError("Batch approval must use its scoped decision route")
     on_reject = str(approval_context.get("on_reject") or "fail_workflow")
     normalized = str(decision or "").lower()
 
@@ -1492,7 +1703,14 @@ def resume_workflow_graph(
         node_outputs=safe_normalize_stored_dict(checkpoint, key='node_outputs'),
         skipped_nodes=list(checkpoint.get("skipped_nodes") or []),
         step_index=int(checkpoint.get("step_index") or 0),
+        batch_environment_id=str(run["environment_id"]) if claim_batch is not None else None,
     )
+
+    if normalized not in {"approved", "rejected"}:
+        raise GraphValidationError("decision must be approved or rejected")
+    claimed = claim_batch is not None
+    if claim_batch is not None:
+        ctx.batch_id, ctx.batch_checkpoint_predecessor = claim_batch()
 
     if normalized == "rejected":
         ctx.node_outputs[str(paused_at)] = {
@@ -1503,8 +1721,9 @@ def resume_workflow_graph(
         }
         if on_reject == "skip":
             ctx.skipped_nodes.append(str(paused_at))
-            merge_run_parameters(client, run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None})
-            update_run(client, run_id, status="running")
+            if not claimed:
+                merge_run_parameters(client, run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None})
+                update_run(client, run_id, status="running")
             final_status, errors, rate_limited = _run_graph_batches(ctx, batches, start_batch=batch_index + 1)
             return _finalize_run(ctx, final_status=final_status, errors=errors, run_error_message=errors[0] if errors else None, rate_limited=rate_limited)
         if on_reject == "route_upstream":
@@ -1515,6 +1734,7 @@ def resume_workflow_graph(
                 paused_at=str(paused_at),
                 approval_context=approval_context,
                 comment=comment,
+                already_claimed=claimed,
             )
         return _finalize_run(
             ctx,
@@ -1524,11 +1744,8 @@ def resume_workflow_graph(
             rate_limited=False,
         )
 
-    if normalized != "approved":
-        raise GraphValidationError("decision must be approved or rejected")
-
     batch_id = approval_context.get("batch_id")
-    if batch_id:
+    if batch_id and not claimed:
         client.table("approval_batches").update(
             {"status": "resolved", "updated_at": datetime.now(timezone.utc).isoformat()}
         ).eq("id", str(batch_id)).execute()
@@ -1539,8 +1756,9 @@ def resume_workflow_graph(
         "comment": comment,
         "approval_context": approval_context,
     }
-    merge_run_parameters(client, run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None})
-    update_run(client, run_id, status="running")
+    if not claimed:
+        merge_run_parameters(client, run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None})
+        update_run(client, run_id, status="running")
 
     final_status, errors, rate_limited = _run_graph_batches(
         ctx,
@@ -1551,6 +1769,149 @@ def resume_workflow_graph(
     return _finalize_run(ctx, final_status=final_status, errors=errors, run_error_message=run_error_message, rate_limited=rate_limited)
 
 
+
+def _reconcile_interrupted_graph_steps(
+    ctx: _GraphRunContext,
+    *,
+    steps: list[dict[str, Any]],
+    terminal_checkpoint: dict[str, Any] | None = None,
+) -> None:
+    """Fail closed on an in-flight write before clearing a durable pause checkpoint.
+
+    A worker can die after the external provider commits but before updating
+    workflow_steps or the graph node_outputs checkpoint. A persisted 'running'
+    step without an output is NOT evidence that the operation was absent.
+    Provider reconciliation must settle the write before normal graph resume.
+    """
+    from app.workflows.repository import update_step as _persist_step_update
+
+    def persist(step: dict[str, Any], state: str, output: dict[str, Any] | None = None) -> None:
+        if getattr(ctx, "batch_environment_id", None):
+            from app.workflows.batch_graph_effect_scope import effect_scope_params
+
+            if terminal_checkpoint is not None:
+                # Here the reached-tail checkpoint and independent readback
+                # must be settled together with the existing terminal intent.
+                # An unconfirmed reply never falls back to a normal receipt.
+                sealed = ctx.client.rpc("persist_scoped_batch_graph_tail_readback", {
+                    **effect_scope_params(ctx), "p_checkpoint": terminal_checkpoint,
+                    "p_step_id": str(step["id"]), "p_step_input": step.get("input_snapshot"),
+                    "p_proof": output,
+                }).execute().data
+                if (not isinstance(sealed, dict) or not sealed.get("id")
+                        or not isinstance(sealed.get("steps"), list) or not sealed["steps"]):
+                    raise GraphValidationError("Original scoped terminal readback could not be sealed")
+                ctx.terminal_tail_snapshot = sealed
+                return
+            ok = ctx.client.rpc("persist_scoped_batch_graph_readback", {
+                **effect_scope_params(ctx), "p_step_id": str(step["id"]),
+                "p_step_input": step.get("input_snapshot"), "p_reconciled_status": state, "p_proof": output,
+            }).execute().data
+            if ok is not True:
+                raise GraphValidationError("Original batch scope changed before readback was recorded")
+            return
+        if state == "applied":
+            _persist_step_update(
+                client=ctx.client, step_uuid=str(step["id"]), status=STEP_STATUS_COMPLETED,
+                output_snapshot=output, completed_at=datetime.now(timezone.utc).isoformat(),
+            )
+        else:
+            _persist_step_update(
+                client=ctx.client, step_uuid=str(step["id"]), status=STEP_STATUS_FAILED,
+                error_code="reconciled_not_applied", error_message="Provider readback proved the action absent before resume",
+                completed_at=datetime.now(timezone.utc).isoformat(),
+            )
+
+    for step in steps:
+        if str(step.get("status") or "") not in {"running", "pending"}:
+            continue
+        node_id = str(step.get("step_id") or "")
+        if not node_id or node_id in ctx.node_outputs:
+            continue
+        node = ctx.graph.nodes_by_id.get(node_id)
+        if not node:
+            # If a row cannot be mapped back to a graph node, it cannot be
+            # safely classified as non-mutating.
+            raise GraphValidationError("Interrupted step is missing from the saved graph")
+        step_def = _node_to_step(node, ctx.graph.nodes_by_id, ctx.edge_dicts)
+        if step_def is None:
+            raise GraphValidationError("Interrupted step cannot be reconstructed")
+        step_type = str(step.get("step_type") or step_def.get("type") or "")
+        saved_input = safe_normalize_stored_dict(step, key="input_snapshot")
+        config = safe_normalize_stored_dict(saved_input, key="config")
+        if not config:
+            config = safe_normalize_stored_dict(step_def, key="config")
+        if _recovery_kind(step_type, config) not in {"write", "agent_delegation", "workflow"}:
+            continue
+        # 'pending' is not a send receipt. Only running (or a step with
+        # evidence of dispatch) could have sent the action.
+        if str(step.get("status")) == "pending":
+            continue
+        evidence = safe_normalize_stored_dict(step, key="output_snapshot")
+        if evidence.get("outcome_verified") is True and not getattr(ctx, "batch_environment_id", None):
+            ctx.node_outputs[node_id] = evidence
+            continue
+        from app.services.outcome_reconciliation import ReconciliationResult
+
+        if getattr(ctx, "batch_environment_id", None):
+            from app.workflows.batch_graph_effect_scope import effect_scope_params
+
+            linked = ctx.client.rpc("read_scoped_batch_graph_write", {
+                **effect_scope_params(ctx), "p_step_id": str(step["id"]),
+            }).execute().data
+            if (not isinstance(linked, dict) or not linked.get("action") or not linked.get("connector_id")
+                    or not isinstance(linked.get("args"), dict)):
+                raise GraphValidationError("Original write ledger reference is missing; no action was retried")
+            config = {"action": linked["action"], "connector_id": linked["connector_id"], "params": linked["args"],
+                      "_recovery_record_id": linked.get("record_id")}
+        recon = _reconcile_step(
+            ctx,
+            step_type=step_type,
+            config=config,
+            exc=TimeoutError("executor terminated before provider receipt"),
+        )
+        if not isinstance(recon, ReconciliationResult) or recon.state not in {"applied", "not_applied"}:
+            raise GraphValidationError(
+                "Interrupted external action could not be reconciled with the provider; "
+                "resume is blocked to prevent duplicate writes"
+            )
+        # A state label alone is insufficient: provider-specific adapters
+        # must supply evidence. Paginated or unfiltered search absence is
+        # not authoritative and must never authorize a replay.
+        proof = dict(recon.evidence or {})
+        if recon.state == "applied" and proof.get("verified") is not True:
+            raise GraphValidationError(
+                "Provider reported applied without verified readback evidence"
+            )
+        if recon.state == "not_applied" and not (
+            proof.get("complete_result_set") is True
+            or (proof.get("method") in {"entity_get", "provider_authoritative_get"}
+                and proof.get("verified") is False
+                and recon.detail == "requested_values_absent")
+        ):
+            raise GraphValidationError(
+                "Provider absence is not authoritative; interrupted write cannot be retried"
+            )
+        if getattr(ctx, "batch_environment_id", None) and (
+            recon.state != "applied" or proof.get("method") not in {"entity_get+field_assert", "provider_authoritative_get"}
+            or not recon.resource_id
+        ):
+            raise GraphValidationError("Batch recovery requires a verified exact-record effect; no write was retried")
+        if recon.state == "not_applied":
+            # Provider-verified absence permits *one* fresh, governed attempt
+            # using the original approval and the existing graph runtime.
+            persist(step, "not_applied")
+            continue
+        output = {
+            "reconciled": True,
+            "resource_id": recon.resource_id,
+            "verification": dict(recon.evidence or {}),
+            "outcome_verified": True,
+            "recovery": "provider_readback",
+        }
+        persist(step, "applied", output)
+        ctx.node_outputs[node_id] = output
+
 def resume_paused_workflow_graph(
     settings: Settings,
     org_id: str,
@@ -1559,6 +1920,9 @@ def resume_paused_workflow_graph(
     *,
     client: Any,
     environment_name: str = "default",
+    recovery_token: str | None = None,
+    require_original_environment: bool = False,
+    expected_environment_id: str | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
     """Resume a graph run paused by operator interrupt (STA-170)."""
     run = get_run_with_steps(client, org_id, run_id, environment_name)
@@ -1567,10 +1931,51 @@ def resume_paused_workflow_graph(
     if run.get("status") != RUN_STATUS_PAUSED:
         raise GraphValidationError(f"Run is not paused (status={run.get('status')})")
 
+    # Recovery ownership is process-independent. A concurrent manual resume
+    # cannot bypass an active SQL claim while the recovering worker is about
+    # to reconcile an ambiguous provider effect.
+    if recovery_token:
+        valid = client.rpc("assert_graph_recovery_lease", {
+            "p_run_id": run_id, "p_token": recovery_token,
+        }).execute().data
+        if valid is not True:
+            raise GraphValidationError("Recovery claim missing or expired")
+    else:
+        active = client.rpc("graph_recovery_lease_active", {
+            "p_run_id": run_id,
+        }).execute().data
+        if active is True:
+            raise GraphValidationError("A recovery worker already owns this workflow")
+
     params = safe_normalize_stored_dict(run, key='parameters')
     checkpoint = params.get(_CHECKPOINT_KEY) or {}
     if not checkpoint:
         raise GraphValidationError("Missing pause checkpoint — cannot resume this run")
+    batch_marker = params.get("_workflow_batch_continuation")
+    batch_recovery = batch_marker is not None
+    if batch_recovery and (
+        not isinstance(batch_marker, dict) or type(batch_marker.get("version")) is not int
+        or batch_marker["version"] != 1 or batch_marker.get("phase") != "dispatch_started"
+        or checkpoint.get("pause_reason") != "executor_in_flight"
+        or not recovery_token or "terminal_tail" not in checkpoint
+    ):
+        raise GraphValidationError("An interrupted batch action requires a scoped reached-tail recovery checkpoint")
+
+    def scoped_resume(*, commit: bool) -> None:
+        if client.rpc("claim_scoped_workflow_resume", {
+            "p_org_id": org_id, "p_run_id": run_id, "p_environment_name": environment_name,
+            "p_environment_id": original_environment_id, "p_checkpoint": checkpoint,
+            "p_commit": commit, "p_recovery_token": recovery_token,
+        }).execute().data is not True:
+            raise GraphValidationError("Run, checkpoint, or original environment changed")
+
+    original_environment_id = str(run.get("environment_id") or "")
+    if expected_environment_id is not None and expected_environment_id != original_environment_id:
+        raise GraphValidationError("Original environment changed before graph recovery")
+    if require_original_environment:
+        if not original_environment_id:
+            raise GraphValidationError("Run has no original environment identity")
+        scoped_resume(commit=False)
 
     graph, batches = _graph_from_run(run)
     batch_index = int(checkpoint.get("batch_index") or 0)
@@ -1587,13 +1992,61 @@ def resume_paused_workflow_graph(
         node_outputs=safe_normalize_stored_dict(checkpoint, key='node_outputs'),
         skipped_nodes=list(checkpoint.get("skipped_nodes") or []),
         step_index=int(checkpoint.get("step_index") or 0),
+        recovery_token=recovery_token,
+        batch_environment_id=original_environment_id if batch_recovery else None,
     )
-    merge_run_parameters(
-        client,
-        run_id,
-        {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None},
+    # A completed SQL step can have committed just before the worker died,
+    # even when the checkpoint node_outputs snapshot predates its receipt.
+    # Restore those outputs before deciding which nodes remain executable.
+    step_rows = list(run.get("steps") or [])
+    for node_id, output in _node_outputs_from_completed_steps(step_rows).items():
+        ctx.node_outputs.setdefault(node_id, output)
+
+    # Never consume the checkpoint before reconciling an in-flight external
+    # write. Unknown readback must preserve the paused run and approval state.
+    terminal_checkpoint = None
+    if batch_recovery and "terminal_tail" in checkpoint:
+        # This is a deliberately bounded exit, not a generic orphan traversal.
+        # A completed row, most recent step, or mutable node output cannot mint
+        # terminal authority. The original executor supplied the frozen marker.
+        tail = checkpoint.get("terminal_tail")
+        expected_node = checkpoint.get("paused_at_node")
+        carried_outputs = safe_normalize_stored_dict(checkpoint, key="node_outputs")
+        if (not require_original_environment or not recovery_token or not isinstance(tail, dict)
+                or type(tail.get("version")) is not int or tail["version"] != 1
+                or not isinstance(expected_node, str) or tail.get("node_id") != expected_node
+                or not batches or batch_index != len(batches) - 1 or expected_node not in batches[-1]
+                or set(carried_outputs) != set(graph.nodes_by_id) - {expected_node}
+                or checkpoint.get("nodes") != list(graph.nodes_by_id.values())
+                or checkpoint.get("edges") != _graph.graph_edge_dicts(graph)
+                or expected_node in ctx.node_outputs):
+            raise GraphValidationError("Original reached-tail checkpoint no longer matches graph traversal")
+        candidates = [s for s in step_rows if str(s.get("status") or "") in {"pending", "running"}]
+        if (len(candidates) != 1 or tail.get("step_id") != str(candidates[0].get("id"))
+                or candidates[0].get("step_type") != "invoke_tool"
+                or candidates[0].get("status") != "running"
+                or candidates[0].get("step_id") != expected_node
+                or type(tail.get("step_index")) is not int or tail["step_index"] != candidates[0].get("step_index")):
+            raise GraphValidationError("Original reached-tail receipt is not the only unresolved step")
+        terminal_checkpoint = checkpoint
+
+    _reconcile_interrupted_graph_steps(
+        ctx, steps=step_rows, **({"terminal_checkpoint": terminal_checkpoint} if terminal_checkpoint else {}),
     )
-    update_run(client, run_id, status="running", error_message=None)
+    if terminal_checkpoint is not None:
+        if ctx.terminal_tail_snapshot is None:
+            raise GraphValidationError("Original scoped terminal readback did not seal; graph was not replayed")
+        return _finalize_run(ctx, final_status=RUN_STATUS_COMPLETED, errors=[], run_error_message=None,
+                             rate_limited=False, batch_snapshot=ctx.terminal_tail_snapshot)
+    if require_original_environment:
+        scoped_resume(commit=True)
+    else:
+        merge_run_parameters(
+            client,
+            run_id,
+            {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None},
+        )
+        update_run(client, run_id, status="running", error_message=None)
     final_status, errors, rate_limited = _run_graph_batches(
         ctx,
         batches,
@@ -1673,6 +2126,10 @@ def retry_workflow_step(
     run = get_run_with_steps(client, org_id, run_id, environment_name)
     if not run:
         raise GraphValidationError("Run not found")
+    from app.workflows.batch_graph_effect_scope import batch_retry_requires_reconciliation
+
+    if batch_retry_requires_reconciliation(run):
+        raise GraphValidationError("Resolve the original batch action before retrying")
     if str(run.get("status") or "") not in _RETRYABLE_RUN_STATUSES:
         raise GraphValidationError(f"Run cannot retry step in status={run.get('status')}")
 

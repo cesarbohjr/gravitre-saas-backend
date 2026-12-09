@@ -27,6 +27,7 @@ from app.workflows.constants import (
     AUDIT_ACTION_EXECUTE_STEP_COMPLETED,
     AUDIT_ACTION_EXECUTE_STEP_FAILED,
     RESOURCE_TYPE_WORKFLOW_RUN,
+    RUN_TYPE_EXECUTE,
 )
 from app.workflows.schema import compute_run_hash, validate_definition, validate_parameters
 from app.core.safe_dict import safe_normalize_stored_dict
@@ -38,6 +39,37 @@ def get_supabase_client(settings: Settings) -> Client:
     from app.core.db import shared_service_client
 
     return shared_service_client(settings, create_client)
+
+
+def read_observed_completed_steps(
+    client: Any, org_id: str, *, since: str, limit: int,
+) -> list[dict[str, Any]]:
+    """Bound completed steps to same-tenant canonical executions before sampling."""
+    if not org_id:
+        return []
+    result = (
+        client.table("workflow_steps")
+        .select("org_id, run_id, step_id, step_name, step_type, status, started_at, completed_at, "
+                "run:workflow_runs!inner(id,org_id,run_type)")
+        .eq("org_id", org_id)
+        .eq("run.org_id", org_id)
+        .eq("run.run_type", RUN_TYPE_EXECUTE)
+        .gte("created_at", since)
+        .eq("status", "completed")
+        .limit(limit)
+        .execute()
+    )
+    rows = []
+    for row in result.data or []:
+        parent = row.get("run") if isinstance(row, dict) else None
+        if (
+            isinstance(parent, dict) and row.get("run_id")
+            and parent.get("id") == row["run_id"]
+            and row.get("org_id") == parent.get("org_id") == org_id
+            and parent.get("run_type") == RUN_TYPE_EXECUTE
+        ):
+            rows.append(row)
+    return rows
 
 
 def get_workflow_def(client: Client, org_id: str, workflow_id: str) -> dict | None:
@@ -319,12 +351,90 @@ def patch_workflow_run(client: Client, run_id: str, payload: dict[str, Any]) -> 
 
 
 def merge_run_parameters(client: Client, run_id: str, patch: dict[str, Any]) -> dict[str, Any]:
-    """Merge keys into workflow_runs.parameters (read-modify-write)."""
-    row = client.table("workflow_runs").select("parameters").eq("id", run_id).limit(1).execute()
-    current = safe_normalize_stored_dict((row.data or [{}])[0], key='parameters')
-    current.update(patch)
-    patch_workflow_run(client, run_id, {"parameters": current})
-    return current
+    """Atomically merge top-level keys without overwriting concurrent patches.
+
+    Requires the atomic_workflow_run_parameters migration. A missing RPC or
+    malformed acknowledgement fails closed; never fall back to read/replace.
+    Nested objects retain the existing shallow, last-writer-wins semantics.
+    """
+    if not isinstance(patch, dict):
+        raise TypeError("run parameter patch must be an object")
+    result = client.rpc("merge_workflow_run_parameters", {
+        "p_run_id": run_id, "p_patch": patch,
+    }).execute()
+    if not isinstance(result.data, dict) or any(
+        key not in result.data or result.data[key] != value
+        for key, value in patch.items()
+    ):
+        raise RuntimeError("atomic run parameter merge was not acknowledged")
+    mirror_legacy_run_to_contract(client, run_id)
+    return result.data
+
+
+def persist_run_outcome(
+    client: Client, run_id: str, *, org_id: str, status: str,
+    parameters: dict[str, Any], completed_at: str, error_message: str | None,
+    approval_status: str | None, completion_proven: bool, actor_id: str | None,
+    batch_terminal_scope: dict[str, str] | None = None,
+    require_verification_owner: bool = False,
+) -> dict[str, Any]:
+    """Arbitrate proof and terminal state under a tenant-scoped database lock."""
+    params = {
+        "p_run_id": run_id, "p_org_id": org_id, "p_status": status,
+        "p_patch": parameters, "p_completed_at": completed_at,
+        "p_error_message": error_message, "p_approval_status": approval_status,
+        "p_completion_proven": completion_proven, "p_actor_id": actor_id,
+    }
+    rpc = "persist_owned_write_verification" if require_verification_owner else "persist_workflow_run_outcome"
+    if batch_terminal_scope is not None:
+        if require_verification_owner:
+            raise ValueError("Batch terminal and independent verification require distinct owner RPCs")
+        rpc = "persist_scoped_batch_graph_terminal"
+        params.update({
+            "p_environment_name": batch_terminal_scope["environment_name"],
+            "p_environment_id": batch_terminal_scope["environment_id"],
+            "p_intent_id": batch_terminal_scope["intent_id"],
+        })
+    data = client.rpc(rpc, params).execute().data
+    if (not isinstance(data, dict) or type(data.get("accepted")) is not bool
+            or not isinstance(data.get("status"), str)):
+        raise RuntimeError("atomic outcome mutation was not acknowledged")
+    if data["accepted"]:
+        if data["status"] != status or not isinstance(data.get("parameters"), dict):
+            raise RuntimeError("atomic outcome proof was not acknowledged")
+        # The SQL mutation refreshes run/step projections in the same transaction.
+    return data
+
+
+def checkpoint_outcome_fanout(
+    client: Client, run_id: str, *, org_id: str, status: str,
+    receipt: dict[str, bool], finalize: bool, actor_required: bool,
+    batch_terminal_scope: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """OR durable acknowledgements against the current outcome, never replace."""
+    args = {
+        "p_run_id": run_id, "p_org_id": org_id, "p_status": status,
+        "p_receipt": receipt, "p_finalize": finalize,
+        "p_actor_required": actor_required,
+    }
+    rpc = "checkpoint_workflow_run_outcome"
+    if batch_terminal_scope:
+        rpc = "checkpoint_scoped_batch_graph_fanout"
+        args.update({f"p_{key}": batch_terminal_scope[key] for key in (
+            "environment_name", "environment_id", "intent_id", "actor_id", "fanout_digest",
+        )})
+    data = client.rpc(rpc, args).execute().data
+    if (not isinstance(data, dict) or type(data.get("accepted")) is not bool
+            or not isinstance(data.get("status"), str)):
+        raise RuntimeError("outcome receipt was not acknowledged")
+    if data["accepted"]:
+        stored = data.get("receipt")
+        if (data["status"] != status or not isinstance(stored, dict)
+                or stored.get("status") != status
+                or any(type(stored.get(key)) is not bool for key in (
+                    "run_persisted", "audit_written", "notification_emitted", "learning_recorded", "complete"))):
+            raise RuntimeError("outcome receipt acknowledgement is incomplete")
+    return data
 
 
 def try_mark_run_running(client: Client, run_id: str, org_id: str) -> bool:
@@ -361,6 +471,8 @@ def create_execute_run(
     trigger_type: str = "manual",
     schedule_id: str | None = None,
     rollback_of_run_id: str | None = None,
+    offline_environment_id: str | None = None,
+    objective_environment_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required."""
     row: dict[str, Any] = {
@@ -377,6 +489,34 @@ def create_execute_run(
         "environment": environment_name,
         "trigger_type": trigger_type,
     }
+    # New opt-in Play runs pin the environment via the existing run FK.
+    # A deleted environment clears this binding; recovery must not recreate it.
+    if objective_environment_id is not None:
+        if (offline_environment_id is not None or status != "pending_approval"
+                or approval_status != "pending_approval" or required_approvals < 1
+                or (parameters or {}).get("_core_objective_environment") != objective_environment_id):
+            raise RuntimeError("Objective Play requires scoped pending approval")
+        row["environment_id"] = objective_environment_id
+    elif offline_environment_id is not None:
+        from app.services.core_partial_play_outcome import _exact_environment_id
+        from app.services.offline_play_submission import FENCE_KEY
+
+        marker = (parameters or {}).get(FENCE_KEY)
+        if (status != "pending_approval" or approval_status != "pending_approval"
+                or required_approvals < 1 or environment_name != "synthetic"
+                or not isinstance(marker, dict) or marker.get("environment_id") != offline_environment_id
+                or not _exact_environment_id(client, org_id=org_id, name=environment_name,
+                                             pinned_id=offline_environment_id)):
+            raise RuntimeError("offline Play workflow environment is not bound")
+        row["environment_id"] = offline_environment_id
+    elif (parameters or {}).get("play"):
+        from app.services.core_partial_play_outcome import bind_partial_play_run_environment
+
+        environment_id = bind_partial_play_run_environment(
+            client, org_id=org_id, name=environment_name, parameters=parameters,
+        )
+        if environment_id is not None:
+            row["environment_id"] = environment_id
     if schedule_id:
         row["schedule_id"] = schedule_id
     if rollback_of_run_id:
@@ -524,17 +664,17 @@ def get_run_with_steps(
     client: Client,
     org_id: str,
     run_id: str,
-    environment_name: str = "default",
+    environment_name: str | None = "default",
 ) -> dict | None:
-    r = (
+    query = (
         client.table("workflow_runs")
         .select("*")
         .eq("id", run_id)
         .eq("org_id", org_id)
-        .eq("environment", environment_name)
-        .limit(1)
-        .execute()
     )
+    if environment_name is not None:
+        query = query.eq("environment", environment_name)
+    r = query.limit(1).execute()
     if not r.data or len(r.data) == 0:
         return None
     run = dict(r.data[0])
@@ -542,11 +682,22 @@ def get_run_with_steps(
         client.table("workflow_steps")
         .select("*")
         .eq("run_id", run_id)
+        .eq("org_id", org_id)
         .order("step_index")
         .execute()
     )
     run["steps"] = list(s.data) if s.data else []
     return run
+
+
+def get_worker_run_with_steps(client: Client, org_id: str, run_id: str) -> dict | None:
+    """Read a queued identity in its tenant, then use its persisted environment.
+
+    Queue messages carry org/run identity, not an environment selector. Applying
+    the interactive reader's default would silently miss production/QA runs.
+    Interactive callers retain their existing explicit/default environment scope.
+    """
+    return get_run_with_steps(client, org_id, run_id, environment_name=None)
 
 
 def list_workflow_nodes(
@@ -1201,8 +1352,9 @@ def emit_execute_completed(
     actor_id: str,
     run_id: str,
     status: str,
-) -> None:
-    write_audit_event(
+    *, delivery_id: str | None = None,
+) -> bool:
+    return write_audit_event(
         client,
         org_id=org_id,
         actor_id=actor_id,
@@ -1210,6 +1362,7 @@ def emit_execute_completed(
         resource_type=RESOURCE_TYPE_WORKFLOW_RUN,
         resource_id=run_id,
         metadata={"status": status},
+        **({"delivery_id": delivery_id} if delivery_id else {}),
     )
 
 
@@ -1219,8 +1372,9 @@ def emit_execute_failed(
     actor_id: str,
     run_id: str,
     error_message: str | None = None,
-) -> None:
-    write_audit_event(
+    *, delivery_id: str | None = None,
+) -> bool:
+    return write_audit_event(
         client,
         org_id=org_id,
         actor_id=actor_id,
@@ -1228,6 +1382,7 @@ def emit_execute_failed(
         resource_type=RESOURCE_TYPE_WORKFLOW_RUN,
         resource_id=run_id,
         metadata={"error_message": (error_message or "")[:200]},
+        **({"delivery_id": delivery_id} if delivery_id else {}),
     )
 
 
@@ -1236,8 +1391,9 @@ def emit_execute_cancelled(
     org_id: str,
     actor_id: str,
     run_id: str,
-) -> None:
-    write_audit_event(
+    *, delivery_id: str | None = None,
+) -> bool:
+    return write_audit_event(
         client,
         org_id=org_id,
         actor_id=actor_id,
@@ -1245,4 +1401,5 @@ def emit_execute_cancelled(
         resource_type=RESOURCE_TYPE_WORKFLOW_RUN,
         resource_id=run_id,
         metadata=None,
+        **({"delivery_id": delivery_id} if delivery_id else {}),
     )

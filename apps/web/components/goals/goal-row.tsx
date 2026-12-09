@@ -7,8 +7,8 @@ import type { DemoAssignment } from "@/lib/demo-assignments"
 import type { GoalRecord, GoalStatus } from "@/lib/goals-list"
 import { GOAL_STATUS_TABS, cadenceLabel, capitalize, departmentLabel, goalMeasure, goalMetrics, goalStatusOf, relatedWorkSummary } from "@/lib/goal-insights"
 import { formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
-import { verifiedShare } from "@/lib/goals/outcome-ledger"
-import { isMeasured, rowNext, type ProgressRead } from "@/lib/goals/goals-overview"
+import { currentShare } from "@/lib/goals/outcome-ledger"
+import { canPromote, isMeasured, lifecycleAllowed, rowNext, type ProgressRead } from "@/lib/goals/goals-overview"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,7 +24,7 @@ function statusLabel(status: GoalStatus | "unreported"): string {
 
 const formatNumber = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 2 })
 
-/** Verified progress for a measured Goal, or what's missing for any other. Never estimated. */
+/** Core's verified progress for a measured Goal, or what's missing for any other. Never estimated. */
 function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undefined }) {
   if (!isMeasured(goal)) {
     const measure = goalMeasure(goal, null)
@@ -63,7 +63,7 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
   }
   const p = read.progress
   const primary = p.metrics.find((m) => m.metricKey === p.metricKey) ?? null
-  const share = verifiedShare(p)
+  const share = currentShare(p)
   const value = (v: number) => formatBusinessValue(v, primary?.unit, primary?.currency)
   return (
     <div className="go-prog">
@@ -99,21 +99,27 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
 }
 
 /**
- * One Goal as a compact ledger row: what it is, its verified progress, its status and one next
- * step. Status changes go through the goal API (the page's onSetStatus); nothing is assumed.
+ * One Goal as a compact row: what it is, Core's verified progress, its status and one next step.
+ * A Core-measured Goal has no lifecycle actions here: Core doesn't offer them for these goals yet,
+ * and a direct write would be refused. Status changes for other Goals go through `onSetStatus`.
  */
 export function GoalRow({
   goal,
   read,
   related,
+  canAdmin,
   onContinue,
   onSetStatus,
+  onPromote,
 }: {
   goal: GoalRecord
   read: ProgressRead | undefined
   related: DemoAssignment | null
+  /** Server-confirmed owner or admin in this workspace. Core enforces the role regardless. */
+  canAdmin: boolean
   onContinue: (goal: GoalRecord) => void
   onSetStatus: (goal: GoalRecord, status: GoalStatus) => Promise<void>
+  onPromote: (goal: GoalRecord) => void
 }) {
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [pending, setPending] = useState(false)
@@ -122,15 +128,18 @@ export function GoalRow({
   const metrics = goalMetrics(goal)
   const owner = metrics.ownerName
   const metricName = read?.state === "loaded" ? humanizeMetricKey(read.progress.metricKey) : metrics.metric ? capitalize(metrics.metric) : null
-  const next = rowNext(goal, read)
+  const promotable = canAdmin && canPromote(goal)
+  const lifecycle = lifecycleAllowed(goal)
+  const next = rowNext(goal, read, { canPromote: promotable })
   const titleId = `goal-${goal.id}-title`
+  const detail = `/goals/${encodeURIComponent(goal.id)}`
   const due = metrics.dueDate ? goalMeasure(goal, null).dueLabel : null
   const sub = [metricName, departmentLabel(goal.department), owner ? `Owned by ${owner.split(/\s+/)[0]}` : null, goal.frequency ? cadenceLabel(goal.frequency) : null, due]
     .filter(Boolean)
     .join(" · ")
 
   async function setStatus(nextStatus: GoalStatus) {
-    if (pending) return
+    if (pending || !lifecycle) return
     setPending(true)
     setActionError(null)
     try {
@@ -147,13 +156,12 @@ export function GoalRow({
     <li className="go-row" aria-labelledby={titleId} data-status={status}>
       <div className="go-what">
         <h3 id={titleId}>
-          <Link href={`/goals/${goal.id}`}>{goal.objective || "Goal not described"}</Link>
+          <Link href={detail}>{goal.objective || "Goal not described"}</Link>
         </h3>
         {sub ? <p className="go-sub">{sub}</p> : null}
         {related ? (
           <p className="go-related">
-            Gravitre found related work: {relatedWorkSummary(related)}{" "}
-            <Link href={`/assignments/${related.id}`}>Open the assignment</Link>
+            Gravitre found related work: {relatedWorkSummary(related)} <Link href={`/assignments/${related.id}`}>Open the assignment</Link>
           </p>
         ) : null}
       </div>
@@ -171,7 +179,7 @@ export function GoalRow({
             {next.label}
           </Link>
         ) : (
-          <button type="button" className="go-next-a" onClick={() => onContinue(goal)}>
+          <button type="button" className="go-next-a" onClick={() => (next.kind === "promote" ? onPromote(goal) : onContinue(goal))}>
             {next.label}
           </button>
         )}
@@ -185,17 +193,22 @@ export function GoalRow({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem asChild>
-              <Link href={`/goals/${goal.id}`}>Open goal</Link>
+              <Link href={detail}>Open goal</Link>
             </DropdownMenuItem>
-            {status !== "cancelled" ? <DropdownMenuItem onSelect={() => onContinue(goal)}>{status === "draft" ? "Continue setup" : "Edit goal"}</DropdownMenuItem> : null}
-            {status === "active" ? <DropdownMenuItem onSelect={() => void setStatus("paused")}>Pause goal</DropdownMenuItem> : null}
-            {status === "paused" ? <DropdownMenuItem onSelect={() => void setStatus("active")}>Resume goal</DropdownMenuItem> : null}
-            {status === "active" || status === "paused" ? <DropdownMenuItem onSelect={() => void setStatus("completed")}>Mark completed</DropdownMenuItem> : null}
-            {status === "cancelled" || status === "completed" ? <DropdownMenuItem onSelect={() => void setStatus("draft")}>Reopen as draft</DropdownMenuItem> : null}
-            {status === "draft" || status === "active" || status === "paused" ? (
+            {promotable ? <DropdownMenuItem onSelect={() => onPromote(goal)}>Make it measurable</DropdownMenuItem> : null}
+            {lifecycle ? (
               <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setConfirmCancel(true)}>Cancel goal</DropdownMenuItem>
+                {status !== "cancelled" ? <DropdownMenuItem onSelect={() => onContinue(goal)}>{status === "draft" ? "Continue setup" : "Edit goal"}</DropdownMenuItem> : null}
+                {status === "active" ? <DropdownMenuItem onSelect={() => void setStatus("paused")}>Pause goal</DropdownMenuItem> : null}
+                {status === "paused" ? <DropdownMenuItem onSelect={() => void setStatus("active")}>Resume goal</DropdownMenuItem> : null}
+                {status === "active" || status === "paused" ? <DropdownMenuItem onSelect={() => void setStatus("completed")}>Mark completed</DropdownMenuItem> : null}
+                {status === "cancelled" || status === "completed" ? <DropdownMenuItem onSelect={() => void setStatus("draft")}>Reopen as draft</DropdownMenuItem> : null}
+                {status === "draft" || status === "active" || status === "paused" ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setConfirmCancel(true)}>Cancel goal</DropdownMenuItem>
+                  </>
+                ) : null}
               </>
             ) : null}
           </DropdownMenuContent>

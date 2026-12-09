@@ -28,6 +28,11 @@ from app.plays.workflow_bindings import (
     unbind_play_from_workflow,
 )
 from app.workflows.audit import write_audit_event
+from app.services import offline_play_submission as offline_submit
+from app.services.objective_execution_scope import (
+    ObjectiveClaimConflict, ObjectivePlayClaim, active_environment_id, existing_objective_claim,
+    reserve_objective_play,
+)
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -43,6 +48,10 @@ class RunPlayRequest(BaseModel):
     # objective, and capability steps try the plan's chosen provider first.
     objective_id: str | None = Field(default=None, alias="objectiveId", max_length=64)
     capability_vendors: dict[str, str] = Field(default_factory=dict, alias="capabilityVendors")
+    # Advisory evidence lineage, never execution authority. The acceptance
+    # verifier re-reads both source runs independently before certification.
+    opportunity_id: str | None = Field(default=None, alias="opportunityId", max_length=100)
+    source_run_ids: dict[str, str] = Field(default_factory=dict, alias="sourceRunIds")
     # Set when the run serves a work object (e.g. an accepted proposal) and/or one
     # business entity. Both are checked against the org; needs work_loop_links_enabled.
     work_object_id: str | None = Field(default=None, alias="workObjectId", max_length=64)
@@ -492,16 +501,45 @@ async def run_play(
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
+    return await _run_play(play_key, body, member, environment_name, settings)
+
+
+async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
+                    environment_name: str, settings: Settings, *,
+                    agent_job_id: str | None = None,
+                    expected_workflow_id: str | None = None,
+                    offline_submission: offline_submit.OfflinePlaySubmission | None = None,
+                    objective_claim: ObjectivePlayClaim | None = None,
+                    prepared_objective: bool = False) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
     approval under canonical workflow policy before any workflow is started.
     """
     user, org_id, _role = member
+    if offline_submission is not None:
+        offline_submit.require_offline(settings, environment_name)
+        if _role != offline_submission.role or not body.opportunity_id:
+            raise offline_submit.blocked()
     play = get_platform_play(play_key)
     if play is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Play not found")
     client = get_supabase_client(settings)
+
+    def replay(row: dict) -> dict:
+        return {"playRunId": row["id"], "status": row.get("status"),
+                "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
+
+    if objective_claim is not None:
+        if (offline_submission is not None or agent_job_id is not None
+                or objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
+                or objective_claim.objective_id != body.objective_id
+                or active_environment_id(client, org_id, environment_name) != objective_claim.environment_id):
+            raise ObjectiveClaimConflict("Objective execution scope changed")
+        prior = existing_objective_claim(client, objective_claim, play_key=play.key)
+        if prior is not None:
+            return replay(prior)
+
     installation = _load_installation(
         client,
         org_id=org_id,
@@ -555,6 +593,16 @@ async def run_play(
     if not bindings:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
 
+    prepared_scope = prepared_digest = None
+    if prepared_objective:
+        from app.services.objective_capability_binding import BindingScope
+
+        if objective_claim is None or len(bindings) != 1:
+            raise ObjectiveClaimConflict("A prepared Objective must have exactly one workflow")
+        prepared_scope = BindingScope(org_id, environment_name, objective_claim.environment_id,
+                                      objective_claim.actor_id, objective_claim.objective_id,
+                                      objective_claim.revision, play.key)
+
     # Preflight every workflow before starting any of them. This prevents a
     # partially-started Play when one workflow lacks the required approval gate.
     for binding in bindings:
@@ -572,10 +620,66 @@ async def run_play(
                 detail=f"Linked workflow {workflow_id} must require approval before this Play can run in Act with approval mode",
             )
 
-    from app.routers.workflows import ExecuteRequest, execute_workflow
+        if objective_claim is not None:
+            from app.routers.workflows import _require_objective_workflow_inputs
+            from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
+            from app.workflows.definition_resolver import resolve_executable_definition
+            from app.workflows.repository import get_active_workflow_version
 
-    play_run_id = str(uuid4())
-    client.table("play_runs").insert({
+            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+            if not active or not active.get("definition"):
+                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+            definition = resolve_executable_definition(
+                client, org_id, workflow_id, active["definition"], environment_name
+            )
+            parameters = enrich_vertical_workflow_parameters(
+                org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
+            )
+            if prepared_scope is not None:
+                from app.services.objective_capability_binding import (
+                    CapabilityBindingRequired, compile_current_fixture_objective,
+                )
+                from app.workflows.schema import validate_definition
+
+                try:
+                    compiled = compile_current_fixture_objective(
+                        client, settings, scope=prepared_scope, definition=validate_definition(definition),
+                    )
+                except CapabilityBindingRequired as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                definition = compiled["definition"]
+                prepared_digest = compiled["approval_scope"]["definition_digest"]
+            _require_objective_workflow_inputs(definition, parameters)
+
+    lineage = None
+    if agent_job_id is not None:
+        from app.operators.agent_run_binding import resolve_completed_agent_play_lineage
+        if (not body.opportunity_id or set(body.source_run_ids) != {"crm", "analytics"}
+                or not expected_workflow_id or len(bindings) != 1
+                or str(bindings[0].get("workflowId")) != str(expected_workflow_id)):
+            raise HTTPException(status_code=409, detail="Agent handoff binding changed")
+        try:
+            lineage = resolve_completed_agent_play_lineage(
+                client, org_id=org_id, actor_id=user.get("user_id"),
+                environment=environment_name, job_id=agent_job_id,
+                opportunity_id=body.opportunity_id, source_run_ids=body.source_run_ids,
+                play_key=play.key, installation_id=body.installation_id,
+                workflow_id=str(expected_workflow_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail="Agent handoff unavailable") from exc
+
+    from app.routers.workflows import ExecuteRequest, _execute_workflow, execute_workflow
+
+    if offline_submission is not None:
+        if len(bindings) != 1:
+            raise offline_submit.blocked()
+        offline_submission.check_scope(
+            client, settings=settings, environment_name=environment_name, org_id=org_id,
+            actor_id=user.get("user_id"), workflow_id=str(bindings[0].get("workflowId") or ""),
+        )
+    play_run_id = (objective_claim.run_id if objective_claim is not None else
+                   str(offline_submission.play_run_id) if offline_submission is not None else str(uuid4()))
+    play_row = {
         "id": play_run_id,
         "org_id": org_id,
         "installation_id": body.installation_id,
@@ -589,17 +693,53 @@ async def run_play(
         "started_at": datetime.now(timezone.utc).isoformat(),
         "metadata": {
             "execution_authority": "canonical_workflow_runtime",
+            **({"agent_lineage": lineage} if lineage else {}),
+            **({"opportunity_id": body.opportunity_id,
+                "source_run_ids": dict(body.source_run_ids)}
+               if body.opportunity_id and body.source_run_ids else {}),
             **({"work_object_id": work_object_id} if work_object_id else {}),
             **({"business_entity_id": business_entity_id} if business_entity_id else {}),
         },
-    }).execute()
+    }
+    creation_permit = None
+    if objective_claim is not None:
+        play_row["metadata"]["objective_id"] = objective_claim.objective_id
+        play_row["metadata"]["objective_execution"] = objective_claim.marker()
+        prior = reserve_objective_play(client, play_row, objective_claim)
+        if prior is not None:
+            return replay(prior)
+    elif offline_submission is None:
+        client.table("play_runs").insert(play_row).execute()
+    else:
+        play_row["status"] = "pending"
+        play_row["metadata"]["offline_submission"] = offline_submission.marker()
+        play_row["metadata"]["objective_id"] = body.objective_id
+        play_row["metadata"]["capability_vendors"] = dict(body.capability_vendors or {})
+        creation_permit = offline_submit.reserve(client, play_row, offline_submission)
+        if creation_permit is None:
+            run_id = offline_submit.recover_pending(
+                client, offline_submission, play_key=play.key, environment_name=environment_name,
+            )
+            return {
+                "playRunId": play_run_id, "status": "awaiting_approval", "operatingMode": mode,
+                "workflowRuns": [{"workflowId": str(offline_submission.workflow_id), "runId": run_id,
+                                  "status": "pending_approval", "approvalRequired": True}],
+                "executionAuthority": "canonical_workflow_runtime",
+            }
 
     workflow_runs: list[dict[str, Any]] = []
     run_ids: list[str] = []
     try:
         for binding in bindings:
             workflow_id = str(binding.get("workflowId") or "")
-            result = await execute_workflow(
+            execute = _execute_workflow if offline_submission is not None or objective_claim is not None else execute_workflow
+            extra = {"offline_creation_permit": creation_permit} if creation_permit is not None else {}
+            if objective_claim is not None:
+                extra["objective_environment_id"] = objective_claim.environment_id
+            if prepared_scope is not None:
+                extra["prepared_objective_scope"] = prepared_scope
+                extra["prepared_objective_digest"] = prepared_digest
+            result = await execute(
                 ExecuteRequest(
                     workflow_id=workflow_id,
                     playKey=play.key,
@@ -611,6 +751,10 @@ async def run_play(
                             "run_id": play_run_id,
                             "operating_mode": mode,
                             "execution_authority": "canonical_workflow_runtime",
+                            **({"agent_lineage": lineage} if lineage else {}),
+                            **({"opportunity_id": body.opportunity_id,
+                                "source_run_ids": dict(body.source_run_ids)}
+                               if body.opportunity_id and body.source_run_ids else {}),
                             "objective_id": body.objective_id,
                             "capability_vendors": dict(body.capability_vendors or {}),
                             **({"work_object_id": work_object_id} if work_object_id else {}),
@@ -622,6 +766,7 @@ async def run_play(
                 org_id=org_id,
                 environment_name=environment_name,
                 settings=settings,
+                **extra,
             )
             workflow_run_id = str(result.get("run_id") or "")
             if workflow_run_id:
@@ -637,7 +782,14 @@ async def run_play(
             "workflow_run_ids": run_ids,
             "status": aggregate_status,
         }).eq("id", play_run_id).eq("org_id", org_id).execute()
-    except Exception:
+    except Exception as exc:
+        if objective_claim is not None:
+            # Ownership remains durable. A later request must not dispatch again.
+            raise
+        if offline_submission is not None:
+            # A transport failure does not establish whether Core committed.
+            # Keep the reservation intact and let a repeat reconcile by ID.
+            raise offline_submit.blocked() from exc
         client.table("play_runs").update({
             "workflow_run_ids": run_ids,
             "status": "partial_success" if run_ids else "failed",

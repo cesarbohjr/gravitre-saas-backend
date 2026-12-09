@@ -2,6 +2,7 @@
 
 import useSWR from "swr"
 import { fetcher } from "@/lib/fetcher"
+import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 
 type Prospect = {
   id: string
@@ -14,9 +15,11 @@ type Prospect = {
 }
 type Response = { items: Prospect[]; crmWriteEnabled: boolean; outreachEnabled: boolean }
 
-export function ProspectingReviewQueue() {
+export function ProspectingReviewQueue({ scope, workspaceKey }: { scope?: RequestWorkspaceScope; workspaceKey: string }) {
   const { data, error, isLoading } = useSWR<Response>(
-    "/api/plays/qualified-prospecting/reviews", fetcher
+    scope ? ["/api/plays/qualified-prospecting/reviews", workspaceKey] as const : null,
+    ([url]: readonly [string, string]) => fetcher(url, { workspaceScope: scope }),
+    { keepPreviousData: false },
   )
   return (
     <section className="rounded-[12px] border border-divide bg-[color:var(--g-surface-1)] p-4" aria-label="Prospect review queue">
@@ -26,8 +29,8 @@ export function ProspectingReviewQueue() {
       </p>
       {isLoading && <p className="mt-4 text-sm">Loading saved prospects…</p>}
       {error && <p role="alert" className="mt-4 text-sm text-destructive">Could not load review records.</p>}
-      {data && data.items.length === 0 && <p className="mt-4 text-sm text-muted-foreground">No saved prospects yet. Connect sources and run approved discovery.</p>}
-      {data && data.items.length > 0 && (
+      {!error && data && data.items.length === 0 && <p className="mt-4 text-sm text-muted-foreground">No saved prospects yet. Connect sources and run approved discovery.</p>}
+      {!error && data && data.items.length > 0 && (
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead><tr className="border-b border-divide"><th className="p-2">Contact</th><th className="p-2">Email</th><th className="p-2">Validation</th><th className="p-2">Review</th></tr></thead>

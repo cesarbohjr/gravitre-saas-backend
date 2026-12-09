@@ -139,6 +139,7 @@ class WorkspaceChanges:
         lines.append(
             "Answer from this list: lead with the concrete changes (what, when, status), grouped by area, "
             "most important first. Say which areas had nothing recorded and which could not be read. "
+            "Simulation and dry run statuses are not live executions or verified business outcomes. "
             "These sources have already been checked, so do not offer to check them, do not ask whether "
             "to look, and do not say you lack evidence for what is listed. Gravitre only sees what it "
             "records; changes made directly inside connected apps may not appear here, and you may say so once."
@@ -194,6 +195,19 @@ def _read_activity(client: Any, org_id: str, w: ChangeWindow, user_id: str = "")
     return len(rows), items
 
 
+_RUN_TYPE_LABELS = {
+    "execute": "Execution",
+    "live": "Execution",
+    "digital_twin": "Digital twin simulation",
+    "dry_run": "Dry run",
+}
+_UNKNOWN_RUN_TYPE = "Unknown run type"
+
+
+def _workflow_run_label(row: dict[str, Any]) -> str:
+    return _RUN_TYPE_LABELS.get(str(row.get("run_type") or ""), _UNKNOWN_RUN_TYPE)
+
+
 def _read_workflow_runs(client: Any, org_id: str, w: ChangeWindow) -> tuple[int, list[str]]:
     rows = _rows(
         _since(
@@ -217,19 +231,29 @@ def _read_workflow_runs(client: Any, org_id: str, w: ChangeWindow) -> tuple[int,
             }
         except Exception:  # noqa: BLE001
             names = {}
-    counts: dict[str, int] = {}
+    counts: dict[str, dict[str, int]] = {}
     for r in rows:
-        counts[str(r.get("status") or "unknown")] = counts.get(str(r.get("status") or "unknown"), 0) + 1
+        by_status = counts.setdefault(_workflow_run_label(r), {})
+        status = str(r.get("status") or "unknown")
+        by_status[status] = by_status.get(status, 0) + 1
     items = []
     if counts:
-        items.append("By status: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))))
+        sections = []
+        for label in (*dict.fromkeys(_RUN_TYPE_LABELS.values()), _UNKNOWN_RUN_TYPE):
+            if by_status := counts.get(label):
+                summary = ", ".join(
+                    f"{n} {status}" for status, n in sorted(by_status.items(), key=lambda kv: (-kv[1], kv[0]))
+                )
+                sections.append(f"{label} status: {summary}")
+        items.append("; ".join(sections))
     # Failures first: they are what the user most needs to hear about.
     ordered = sorted(rows, key=lambda r: 0 if r.get("status") == "failed" else 1)
     for r in ordered[: MAX_ITEMS_PER_SOURCE - 1]:
         name = names.get(str(r.get("workflow_id") or "")) or "Unnamed workflow"
         err = f" — {str(r['error_message'])[:120]}" if r.get("status") == "failed" and r.get("error_message") else ""
-        dry = " (dry run)" if r.get("run_type") == "dry_run" else ""
-        items.append(f"{_fmt(r.get('created_at'), w.tz_name)} — {name}{dry}: {r.get('status')}{err}")
+        label = _workflow_run_label(r)
+        marker = "" if label == "Execution" else f" ({label.lower()})"
+        items.append(f"{_fmt(r.get('created_at'), w.tz_name)} — {name}{marker}: {r.get('status')}{err}")
     return len(rows), items
 
 

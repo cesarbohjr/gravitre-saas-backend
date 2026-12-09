@@ -905,15 +905,27 @@ def background_verification_patch(
 
     patch: dict[str, Any] = {"pending_task": new_pending, "action_lifecycle": lifecycle_out}
     rows = state.get("execution_observations")
-    if isinstance(rows, list) and rows and isinstance(rows[-1], dict):
-        last = dict(rows[-1])
-        structured = dict(safe_normalize_stored_dict(last, key="structured"))
-        status_word = "verified" if verified else ("failed" if terminal == "failed" else "inconclusive")
-        structured["verification"] = {**verification, "verified": verified, "async": True}
-        structured["verification_status"] = status_word
-        last["structured"] = structured
-        last["verification_status"] = status_word
-        if terminal == "failed":
-            last["success"] = False
-        patch["execution_observations"] = [*rows[:-1], last]
+    record = str(provider_record or stored_record).strip()
+    if isinstance(rows, list) and record:
+        # A read-only observation can be appended while this write verifies.
+        # Stamp only the observation attributable to the acknowledged write.
+        for index in range(len(rows) - 1, -1, -1):
+            observation = rows[index]
+            if not isinstance(observation, dict):
+                continue
+            structured = dict(safe_normalize_stored_dict(observation, key="structured"))
+            observed_action = str(structured.get("invoke_action") or observation.get("capability_id") or "").strip()
+            observed_record = str(
+                structured.get("entity_id") or structured.get("id") or structured.get("list_id") or ""
+            ).strip()
+            if observed_action != stored_invoke or observed_record != record:
+                continue
+            status_word = "verified" if verified else ("failed" if terminal == "failed" else "inconclusive")
+            structured["verification"] = {**verification, "verified": verified, "async": True}
+            structured["verification_status"] = status_word
+            stamped = {**observation, "structured": structured, "verification_status": status_word}
+            if terminal == "failed":
+                stamped["success"] = False
+            patch["execution_observations"] = [*rows[:index], stamped, *rows[index + 1:]]
+            break
     return patch

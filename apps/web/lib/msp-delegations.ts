@@ -4,7 +4,7 @@
  * Used by the partner program's "health only" access option: the client owner
  * gives named people on the MSP's team time-boxed health access.
  */
-import { apiFetch } from "@/lib/fetcher"
+import { apiFetch, ApiError } from "@/lib/fetcher"
 
 export type MspAccessTier = 1 | 2 | 3
 export type MspAction =
@@ -94,7 +94,8 @@ async function mspRequest<T>(path: string, options?: RequestInit): Promise<T> {
       payload && typeof payload === "object" && "detail" in payload
         ? String((payload as { detail: unknown }).detail)
         : `MSP request failed (${response.status})`
-    throw new Error(detail)
+    // Keep Core's status: a refusal and an unanswered write mean different things to the person.
+    throw new ApiError(detail, response.status)
   }
   return response.json() as Promise<T>
 }

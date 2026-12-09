@@ -17,7 +17,7 @@ from app.services.confidence_honesty import (
     KG_BLEND_NOTE,
     label_confidence,
 )
-from app.services.entity_relationship_service import get_related_entities
+from app.services.entity_relationship_service import ENTITY_QUERY_CLUSTER, get_related_entities
 from app.services.model_router import TaskType, get_model_router
 from app.workflows.repository import get_supabase_client
 
@@ -85,6 +85,15 @@ class KnowledgeGraphService:
         settings: Settings | None = None,
         client: Any | None = None,
     ) -> dict[str, Any]:
+        if entity_type.strip().lower() == ENTITY_QUERY_CLUSTER:
+            return {
+                "status": "insufficient_entity_match",
+                "relatedEntities": [],
+                "businessSignals": [],
+                "scopeNote": ONE_HOP_SCOPE_NOTE,
+                "hopLimit": 1,
+                "advisory_only": True,
+            }
         active = settings or get_settings()
         db = client or get_supabase_client(active)
         related = await get_related_entities(
@@ -92,6 +101,7 @@ class KnowledgeGraphService:
             entity_type,
             entity_id,
             max_results=8,
+            exclude_unscoped_query_clusters=True,
             settings=active,
             client=db,
         )
@@ -186,7 +196,7 @@ class KnowledgeGraphService:
             "Identify the primary business entity referenced in the question. "
             "Return JSON only: {\"entity_type\": string, \"entity_id\": string}. "
             "Use entity_type from: deal, contact, company, customer, campaign, workflow, agent, "
-            "glossary_term, query_cluster, kpi, project. "
+            "glossary_term, kpi, project. "
             "If unknown, use entity_type=unknown and entity_id=unknown.\n\n"
             f"Question: {question}"
         )
@@ -243,7 +253,7 @@ class KnowledgeGraphService:
         entity_type = str(identified.get("entity_type") or "unknown")
         entity_id = str(identified.get("entity_id") or "unknown")
 
-        if entity_type == "unknown" or entity_id == "unknown":
+        if entity_type.strip().lower() in {"unknown", ENTITY_QUERY_CLUSTER} or entity_id == "unknown":
             return {
                 "status": "insufficient_entity_match",
                 "question": question,
@@ -391,11 +401,15 @@ class KnowledgeGraphService:
         relationship_types: list[str] | None = None,
         max_hops: int = 2,
         *,
+        include_historical_query_clusters: bool = False,
         settings: Settings | None = None,
         client: Any | None = None,
     ) -> dict[str, Any]:
         max_hops = min(max(1, int(max_hops)), self.MAX_HOPS)
-        db = self._client(settings, client)
+        # Only the admin history endpoint opts in. A cluster cannot be a
+        # serving root or a bridge to otherwise eligible downstream evidence.
+        cluster_root = start_entity_type.strip().lower() == ENTITY_QUERY_CLUSTER
+        db = None if cluster_root and not include_historical_query_clusters else self._client(settings, client)
         allowed_types = set(relationship_types or [])
         queue: deque[tuple[str, str, str, int, float, list[str]]] = deque(
             [(start_entity_type, start_entity_id, "", 0, 1.0, [])]
@@ -403,7 +417,7 @@ class KnowledgeGraphService:
         visited: set[tuple[str, str]] = {(start_entity_type, start_entity_id)}
         paths: list[dict[str, Any]] = []
 
-        while queue:
+        while queue and db is not None:
             entity_type, entity_id, rel_type, depth, confidence, chain = queue.popleft()
             if depth >= max_hops:
                 continue
@@ -412,6 +426,7 @@ class KnowledgeGraphService:
                 entity_type,
                 entity_id,
                 max_results=12,
+                exclude_unscoped_query_clusters=not include_historical_query_clusters,
                 settings=settings or get_settings(),
                 client=db,
             )

@@ -42,21 +42,95 @@ export function decisionReceipt(decision: Decision, reportedStatus?: string | nu
   }
 }
 
-export type ApprovalReceipt =
-  | { ok: true; title: "Approved" | "Approval recorded"; description: string }
-  | { ok: false; message: string }
+type DecisionReceipt = {
+  tone: "success" | "info" | "warning" | "error"
+  title: string
+  description: string
+  keepSelected?: boolean
+}
 
-/** Core returns `{success, message}` for chat and MCP gates, a run (`status`) for workflow gates, or `{run}`. */
-export function approvalReceipt(result: unknown): ApprovalReceipt {
-  const body = result && typeof result === "object" ? (result as Record<string, unknown>) : {}
-  if (body.success === false) {
-    return { ok: false, message: typeof body.message === "string" && body.message ? body.message : "The approved action did not run." }
-  }
+/**
+ * Approval consent and execution are separate. Core's approve route returns
+ * different receipt shapes for workflows, connector actions, MCP and browser
+ * extension requests. In particular, a resolved HTTP request (or even a
+ * completed run) is not by itself independent provider verification.
+ */
+export function approvalDecisionReceipt(value: unknown): DecisionReceipt {
+  const body = value && typeof value === "object" ? (value as Record<string, unknown>) : {}
   const nested = body.run && typeof body.run === "object" ? (body.run as Record<string, unknown>) : {}
-  const status = String(body.status ?? nested.status ?? "").trim().toLowerCase()
-  if (STILL_NEEDS_APPROVAL.has(status)) {
-    return { ok: true, title: "Approval recorded", description: decisionReceipt("approved", status) }
+  const normalize = (status: unknown) => typeof status === "string" ? status.trim().toLowerCase() : ""
+  const status = normalize(body.status ?? nested.status)
+  const approval_status = normalize(body.approval_status)
+  const { dispatch_state, success, verified } = body
+
+  if (approval_status === "revoked" || status === "revoked") {
+    return { tone: "warning", title: "Approval revoked", description: "Check the run record before taking further action." }
   }
-  if (!status && typeof body.message === "string" && body.message) return { ok: true, title: "Approved", description: body.message }
-  return { ok: true, title: "Approved", description: decisionReceipt("approved", status) }
+  if (approval_status === "rejected" || status === "rejected") {
+    return { tone: "warning", title: "Request rejected", description: "The current decision is rejection, not approval." }
+  }
+  if (status === "cancelled") {
+    return { tone: "warning", title: "Run cancelled", description: "Check the run record for its final state." }
+  }
+  if (dispatch_state === "uncertain" || status === "verification_inconclusive") {
+    return { tone: "warning", title: "Outcome unconfirmed", description: "Review the current record before trying again.", keepSelected: true }
+  }
+  if (dispatch_state === "reported_failure_unverified") {
+    return { tone: "warning", title: "Provider reported a failure", description: "The final outcome has not been independently verified.", keepSelected: true }
+  }
+  if (status === "failed") {
+    return { tone: "error", title: "Run failed", description: "Review the run record for details.", keepSelected: true }
+  }
+  if (success === false) {
+    return { tone: "warning", title: "Outcome not confirmed", description: "Review the current approval or run record.", keepSelected: true }
+  }
+  if (STILL_NEEDS_APPROVAL.has(status) || STILL_NEEDS_APPROVAL.has(approval_status)) {
+    return { tone: "info", title: "Decision recorded", description: decisionReceipt("approved", "pending_approval"), keepSelected: true }
+  }
+  if (status === "partial_success" || status === "flagged_for_review") {
+    return { tone: "warning", title: "Run needs review", description: "Review the run record before treating the outcome as complete.", keepSelected: true }
+  }
+  if (dispatch_state === "verified" && verified === true && success === true) {
+    return { tone: "success", title: "Outcome verified", description: "Core confirmed the result independently." }
+  }
+  if (dispatch_state === "reported_success_unverified") {
+    return { tone: "info", title: "Approval recorded", description: "The provider reported success. Independent verification is pending." }
+  }
+  if (status === "running") {
+    return { tone: "info", title: "Run in progress", description: "Check the run for its outcome." }
+  }
+  if (status === "verifying") {
+    return { tone: "info", title: "Verification in progress", description: "Check the run for its outcome." }
+  }
+  if (status === "completed") {
+    return { tone: "info", title: "Run finished", description: "Check the recorded outcome for verification." }
+  }
+  if (approval_status === "approved" || status === "approved") {
+    return { tone: "info", title: "Approval recorded", description: "The decision does not confirm an execution outcome." }
+  }
+  return { tone: "warning", title: "Decision not confirmed", description: "Check the current approval record.", keepSelected: true }
+}
+
+/**
+ * What approving an agent assignment did, from the job Core returned. Core's job status says
+ * whether the work continues; it never says the result is verified.
+ */
+export function assignmentDecisionReceipt(job: unknown): DecisionReceipt {
+  const raw = job && typeof job === "object" ? (job as Record<string, unknown>).status : undefined
+  const status = typeof raw === "string" ? raw.trim().toLowerCase() : ""
+  switch (status) {
+    case "queued":
+    case "running":
+      return { tone: "info", title: "Approval recorded", description: "The assignment is continuing. Check it for its result." }
+    case "completed":
+      return { tone: "info", title: "Assignment finished", description: "Check the assignment for its result." }
+    case "paused":
+      return { tone: "info", title: "Decision recorded", description: "The assignment is paused. Check it for what it needs next.", keepSelected: true }
+    case "cancelled":
+      return { tone: "warning", title: "Assignment cancelled", description: "Check the assignment for its final state." }
+    case "failed":
+      return { tone: "error", title: "Assignment failed", description: "Check the assignment for details.", keepSelected: true }
+    default:
+      return { tone: "warning", title: "Decision not confirmed", description: "Check the assignment's current state.", keepSelected: true }
+  }
 }

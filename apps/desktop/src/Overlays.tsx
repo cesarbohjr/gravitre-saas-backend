@@ -303,8 +303,8 @@ export function CommandBar() {
 }
 
 export function QuickAsk() {
-  const { api, setOverlay, go, prefs, agents, toast } = useStore()
-  const agent = identityOf(agents, null, prefs.agentId || null)
+  const { api, setOverlay, go, agentId, agents, toast, scopeCheck } = useStore()
+  const agent = identityOf(agents, null, agentId || null)
   const [draft, setDraft] = useState("")
   const [turns, setTurns] = useState<{ q: string; a: string; sources: ContextSourcesSummary | null }[]>([])
   const [status, setStatus] = useState("")
@@ -335,10 +335,16 @@ export function QuickAsk() {
     const patch = (p: { a?: string; sources?: ContextSourcesSummary | null }) =>
       setTurns((prev) => prev.map((x, i) => (i === prev.length - 1 ? { ...x, ...p } : x)))
     abort.current = new AbortController()
+    // After a switch or sign-out, a message whose conversation was still being started stays unsent.
+    const inScope = scopeCheck()
     try {
-      if (!conv.current) conv.current = (await api.createConversation(t)).id
+      if (!conv.current) {
+        const id = (await api.createConversation(t)).id
+        if (!inScope()) return
+        conv.current = id
+      }
       const res = await api.chat(
-        { history, message, conversationId: conv.current, agentId: prefs.agentId || null },
+        { history, message, conversationId: conv.current, agentId: agentId || null },
         { onText: (a) => patch({ a }), onStatus: setStatus },
         abort.current.signal,
       )
@@ -394,8 +400,8 @@ export function QuickAsk() {
                     <b>{agent.name}</b> <span className="sub">{agent.dept.id !== "general" ? agent.dept.label : ""}</span>
                   </span>
                   {busy && i === turns.length - 1 && !x.a ? (
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--sig)" }}>
-                      <span className="typing">
+                    <span role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--sig)" }}>
+                      <span className="typing" aria-hidden="true">
                         <span />
                         <span />
                         <span />
@@ -424,7 +430,11 @@ export function QuickAsk() {
               </div>
             </div>
           ))}
-          {error ? <span style={{ fontSize: 13, color: "var(--dgk)" }}>{error}</span> : null}
+          {error ? (
+            <span role="alert" style={{ fontSize: 13, color: "var(--dgk)" }}>
+              {error}
+            </span>
+          ) : null}
         </div>
         <div style={{ padding: "8px 10px 10px" }}>
           <Composer

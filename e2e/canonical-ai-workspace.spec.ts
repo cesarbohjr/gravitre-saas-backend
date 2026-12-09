@@ -298,7 +298,28 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     expect((await readAiDebug(page))?.liveInstanceCount).toBe(1)
   })
 
-  for (const shot of ["agents", "activity", "workflows", "connectors", "approvals", "home"] as const) {
+  test("Home prompt submits once to one compact workspace instance", async ({ page }) => {
+    const prompt = "Summarize the open approvals for today."
+    const reply = "There are two open approvals to review."
+    const posts = await mockCanonicalChat(page, { body: reply })
+    await page.goto("/e2e/shots/home")
+
+    const field = page.getByRole("textbox", { name: "Ask Gravitre", exact: true })
+    await expect(field).toBeVisible({ timeout: 60_000 })
+    await field.fill(prompt)
+    await field.press("Enter")
+
+    await waitForRuntime(page)
+    await expect(page.getByText(reply, { exact: true })).toBeVisible()
+    expect(posts).toHaveLength(1)
+    expect(await readAiDebug(page)).toMatchObject({
+      canonicalPresentation: "compact",
+      liveInstanceCount: 1,
+      chatSubmitCount: 1,
+    })
+  })
+
+  for (const shot of ["agents", "activity", "workflows", "connectors", "approvals"] as const) {
     test(`header Ask Gravitre on ${shot} summons the same compact runtime`, async ({ page }) => {
       await page.goto(`/e2e/shots/${shot}`)
       await expect(page.locator("[data-ask-gravitre-summon]")).toBeVisible({ timeout: 60_000 })
@@ -316,7 +337,17 @@ test.describe("UX Reset 1.0 Phase 1B — canonical AI workspace", () => {
     await expect(page.getByRole("navigation", { name: "Agents hub" }).getByRole("link", { name: "Roster" })).toBeVisible()
 
     await page.goto("/e2e/shots/connectors")
-    await expect(page.locator("[data-gravitre-connector-row]").first()).toBeVisible({ timeout: 60_000 })
+    const list = page.getByTestId("connectors-list-view")
+    await expect(list).toBeVisible({ timeout: 60_000 })
+    const systems = list.getByRole("table", { name: "Connected systems", exact: true })
+    await expect(systems).toBeVisible()
+    for (const vendor of ["HubSpot", "Salesforce", "Slack"]) {
+      const row = systems.getByRole("row").filter({
+        has: page.getByRole("cell").filter({ has: page.getByText(vendor, { exact: true }) }),
+      })
+      await expect(row).toHaveCount(1)
+      await expect(row).toBeVisible()
+    }
   })
 
   test("marketing home does not mount the authenticated canonical runtime", async ({ page }) => {

@@ -44,19 +44,8 @@ ACTION_EVENTS = frozenset(
         "approval_granted",
     }
 )
-OUTCOME_RESULT_EVENTS = frozenset(
-    {
-        "business_metric_improved",
-        "business_metric_declined",
-        "prediction_validated",
-        "prediction_missed",
-        "crm_won",
-        "crm_lost",
-        "crm_booked",
-        "user_feedback_positive",
-        "user_feedback_negative",
-    }
-)
+# The projection emits these only after the redacted Core evidence read matches the record.
+OUTCOME_RESULT_EVENTS = frozenset({"business_metric_improved", "business_metric_declined"})
 
 _MAX_PATHS = 6
 _MAX_EVIDENCE = 4
@@ -238,9 +227,6 @@ def _build_path_for_scope(
     )
 
     outcome_event = _first_matching_event(scoped_events, OUTCOME_RESULT_EVENTS)
-    if not outcome_event:
-        # Fall back to any scoped outcome event so the chain can still cite work.
-        outcome_event = scoped_events[0] if scoped_events else None
     outcome = (
         _present_step(
             "outcome",
@@ -256,7 +242,7 @@ def _build_path_for_scope(
         impact = _present_step(
             "business_impact",
             label=f"{measured_count} measured outcome{'s' if measured_count != 1 else ''} in this scope",
-            evidence=["Canonical IMPROVES projection — counted outcomes only, not estimated dollars"],
+            evidence=["Core-verified measurements in recent scoped runs; not estimated dollars"],
             source_record_id=scope_id,
         )
     else:

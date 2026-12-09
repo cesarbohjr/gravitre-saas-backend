@@ -1,22 +1,44 @@
 /**
- * Goals overview (Gen 2): one row per Goal with its verified progress and one next step, plus a
- * strip of counts that only adds like with like. Measured Goals are Core objectives; their numbers
- * come from the objective progress read. Nothing here estimates pace or progress.
+ * Goals overview (Gen 2): one row per Goal with Core's verified progress and one next step, plus a
+ * strip of counts that only adds like with like. Measured Goals are the ones Core itself treats as
+ * canonical (`category === "objective"`); their numbers come from the scoped objective progress
+ * read. Nothing here estimates pace or progress, and an unknown is never counted as zero.
  */
 import type { ObjectiveProgress } from "@/lib/api"
 import type { GoalRecord } from "@/lib/goals-list"
-import { goalMetrics, goalSetupChecklist, goalStatusOf } from "@/lib/goal-insights"
-import { activityFromProgress } from "@/lib/objectives/objective-activity"
-import { nextAction } from "@/lib/goals/outcome-ledger"
+import { goalSetupChecklist, goalStatusOf } from "@/lib/goal-insights"
+import { attributedValue, buildLedger, nextAction } from "@/lib/goals/outcome-ledger"
+import { normalizeApprovals, type Approval } from "@/components/approvals/decision-queue/model"
+
+/** Core `GOAL_CATEGORY`. Core resolves, measures and runs only these as canonical goals. */
+export const CANONICAL_GOAL_CATEGORY = "objective"
 
 export type ProgressRead =
   | { state: "loading" }
   | { state: "failed" }
   | { state: "loaded"; progress: ObjectiveProgress }
 
-/** Measured: Core counts verified results for it. Unmeasured: a Goal without a measure yet. */
-export function isMeasured(goal: GoalRecord): boolean {
-  return goal.category === "objective" || goalMetrics(goal).isObjective
+/** Measured: Core counts verified results for it. Anything else is a Goal without a measure yet. */
+export function isMeasured(goal: Pick<GoalRecord, "category">): boolean {
+  return goal.category === CANONICAL_GOAL_CATEGORY
+}
+
+/**
+ * Core's CR-1 can make a legacy Goal measurable in place only while it is a draft with a usable
+ * statement (3–800 characters). Owners and admins only: callers gate on the role too.
+ */
+export function canPromote(goal: GoalRecord): boolean {
+  if (isMeasured(goal) || goalStatusOf(goal) !== "draft") return false
+  const statement = goal.objective?.trim() ?? ""
+  return statement.length >= 3 && statement.length <= 800 && Boolean(goal.updatedAt)
+}
+
+/**
+ * Core has no lifecycle route for canonical goals, and the goal tables refuse direct writes to
+ * them. So pause, resume, complete, cancel, reopen and edit are offered only for other Goals.
+ */
+export function lifecycleAllowed(goal: GoalRecord): boolean {
+  return !isMeasured(goal)
 }
 
 const OPEN = new Set(["draft", "active", "paused"])
@@ -24,14 +46,14 @@ const OPEN = new Set(["draft", "active", "paused"])
 export type OverviewStats = {
   /** Open Goals Core measures. */
   measured: number
-  /** Measured Goals whose own Plays produced a verified change on the main number. */
+  /** Measured Goals with a complete, non-zero verified total from their own Plays. Null until known. */
   movedByVerified: number | null
-  /** Actions done for measured Goals that the source system hasn't confirmed. Not progress. */
+  /** Done for measured Goals, not yet confirmed by the source system. Not progress. */
   awaiting: number | null
   /** Open Goals with no measure yet: Gravitre can't count results for them. */
   needANumber: number
-  /** How many measured Goals' progress couldn't be read; their numbers are left out, not zeroed. */
-  unread: number
+  /** Measured Goals whose verified total is incomplete or unknown; left out, never zeroed. */
+  unknown: number
 }
 
 export function overviewStats(goals: GoalRecord[], reads: Record<string, ProgressRead>): OverviewStats {
@@ -40,18 +62,20 @@ export function overviewStats(goals: GoalRecord[], reads: Record<string, Progres
   let moved = 0
   let awaiting = 0
   let loaded = 0
-  let unread = 0
+  let unknown = 0
   for (const g of measured) {
     const r = reads[g.id]
     if (!r || r.state === "loading") continue
     if (r.state === "failed") {
-      unread += 1
+      unknown += 1
       continue
     }
     loaded += 1
     const p = r.progress
-    const own = p.attributedToObjective?.[p.metricKey]
-    if (typeof own === "number" && Number.isFinite(own) && own !== 0) moved += 1
+    const total = attributedValue(p, p.metricKey)
+    // An incomplete signed total can still change sign or return to zero: not counted either way.
+    if (total.state !== "measured") unknown += 1
+    else if (total.value !== 0) moved += 1
     awaiting += Number.isFinite(p.actionsAwaitingVerification) ? p.actionsAwaitingVerification : 0
   }
   const anyLoaded = loaded > 0
@@ -60,58 +84,50 @@ export function overviewStats(goals: GoalRecord[], reads: Record<string, Progres
     movedByVerified: anyLoaded ? moved : measured.length === 0 ? 0 : null,
     awaiting: anyLoaded ? awaiting : measured.length === 0 ? 0 : null,
     needANumber: open.filter((g) => !isMeasured(g)).length,
-    unread,
+    unknown,
   }
 }
 
 export type RowNext =
   | { kind: "continue"; label: string }
-  | { kind: "measure"; label: string }
+  | { kind: "promote"; label: string }
   | { kind: "link"; label: string; href: string }
 
 /** One next step per Goal row, from the Goal's own state and, for measured Goals, Core's progress. */
-export function rowNext(goal: GoalRecord, read: ProgressRead | undefined): RowNext {
+export function rowNext(goal: GoalRecord, read: ProgressRead | undefined, opts: { canPromote?: boolean } = {}): RowNext {
   const status = goalStatusOf(goal)
   const detail = `/goals/${encodeURIComponent(goal.id)}`
-  if (status === "draft") {
-    const checklist = goalSetupChecklist(goal)
-    return { kind: "continue", label: `Finish setup · ${checklist.filter((c) => c.done).length} of ${checklist.length}` }
+  if (!isMeasured(goal)) {
+    if (status === "draft" && opts.canPromote && canPromote(goal)) return { kind: "promote", label: "Make it measurable" }
+    if (status === "draft") {
+      const checklist = goalSetupChecklist(goal)
+      return { kind: "continue", label: `Finish setup · ${checklist.filter((c) => c.done).length} of ${checklist.length}` }
+    }
+    return { kind: "link", label: "Open goal", href: detail }
   }
-  if (status === "completed" || status === "cancelled") return { kind: "link", label: "See what was verified", href: detail }
-  if (!isMeasured(goal)) return { kind: "measure", label: "Add a measure" }
+  if (status === "completed" || status === "cancelled") return { kind: "link", label: "See what was verified", href: `${detail}#ledger` }
   if (!read || read.state !== "loaded") return { kind: "link", label: "Open goal", href: detail }
-  const action = nextAction({ progress: read.progress, entries: [], activity: activityFromProgress(read.progress.activity) })
+  const action = nextAction({ progress: read.progress, runs: buildLedger(read.progress.linkedRecords) })
   if ("href" in action) return { kind: "link", label: action.cta, href: action.href }
   switch (action.kind) {
     case "start":
       return { kind: "link", label: action.title === "Start the plan" ? "Start the plan" : "See the plan", href: `${detail}#plan` }
     case "wait":
-      return { kind: "link", label: "Waiting on verification", href: `${detail}#ledger` }
+      return { kind: "link", label: "Waiting on confirmation", href: `${detail}#ledger` }
     case "reached":
       return { kind: "link", label: "Target reached · see results", href: `${detail}#ledger` }
     default:
-      return { kind: "link", label: "Set a target", href: detail }
+      return { kind: "link", label: "Open goal", href: detail }
   }
 }
 
-export type PendingApproval = { id: string; title: string; requestedBy: string | null; requestedAt: string | null }
-
-/** Pending approvals from GET /api/approvals (object or bare list), newest first. */
-export function pendingApprovals(data: unknown): PendingApproval[] | null {
-  const list = Array.isArray(data) ? data : data && typeof data === "object" && Array.isArray((data as { approvals?: unknown }).approvals) ? (data as { approvals: unknown[] }).approvals : null
-  if (!list) return null
-  return list
-    .filter((a): a is Record<string, unknown> => Boolean(a) && typeof a === "object")
-    .filter((a) => !a.status || a.status === "pending")
-    .flatMap((a) => {
-      const id = typeof a.id === "string" ? a.id : null
-      if (!id) return []
-      return [{
-        id,
-        title: typeof a.title === "string" && a.title.trim() ? a.title.trim() : "A decision is waiting",
-        requestedBy: typeof a.requestedBy === "string" ? a.requestedBy : null,
-        requestedAt: typeof a.requestedAt === "string" ? a.requestedAt : null,
-      }]
-    })
+/**
+ * Pending decisions from the approvals queue's own scoped read, parsed by the approvals model so
+ * both views agree. Null while the queue hasn't loaded: then the rail shows nothing, not "none".
+ */
+export function pendingApprovals(data: unknown): Approval[] | null {
+  if (data === undefined || data === null) return null
+  return normalizeApprovals(data)
+    .filter((a) => a.status === "pending")
     .sort((a, b) => (b.requestedAt ?? "").localeCompare(a.requestedAt ?? ""))
 }

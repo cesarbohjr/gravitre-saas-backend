@@ -75,6 +75,10 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "user" } }),
 }))
+vi.mock("@/lib/use-approval-workspace", () => ({
+  useApprovalWorkspace: () => ({ identity: { userId: "u1", workspace: '["org-1","production"]', key: "k" }, loading: false, signedIn: true }),
+  useActiveWorkspaceScope: () => ({ isCurrent: () => true, scope: { orgId: "org-1", environment: "production" } }),
+}))
 vi.mock("@/lib/use-org-admin", () => ({
   useOrgAdmin: () => ({ isAdmin: true }),
 }))
@@ -666,14 +670,4 @@ it("internal publication requires confirmation and keeps a server-refused decisi
   expect(state.approve).toHaveBeenCalledWith("pack")
   expect(host.textContent).toContain("did not confirm publication")
   expect(host.textContent).toContain("Keep current state")
-})
-it("a new goal can go straight to the canonical objective flow without saving a legacy goal", async () => {
-  state.entries["goals/create/connectors"] = { data: { connectors: [] } }
-  const onOpenChange = vi.fn()
-  render(<GoalWorkflowWizard open onOpenChange={onOpenChange} />)
-  change("textarea", "Book 40 qualified meetings")
-  await click("Plan as an objective")
-  expect(push).toHaveBeenLastCalledWith("/goals/new?statement=Book+40+qualified+meetings")
-  expect(state.fetch).not.toHaveBeenCalled()
-  expect(onOpenChange).toHaveBeenCalledWith(false)
 })

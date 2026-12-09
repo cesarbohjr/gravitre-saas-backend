@@ -51,10 +51,11 @@ def test_rows_of_deleted_inactive_or_foreign_documents_are_dropped():
 
 def test_document_dates_from_metadata_win_and_validity_is_carried():
     client = _docs({"id": "d1", "org_id": ORG_A, "is_active": True, "updated_at": _iso(1),
-                    "metadata": {"source_updated_at": _iso(40), "valid_until": _iso(-10)}})
+                    "metadata": {"source_updated_at": _iso(40), "valid_until": _iso(-10), "valid_from": _iso(10)}})
     kept, _ = keep_live_document_rows(client, ORG_A, [{"document_id": "d1", "content": "x"}])
     assert kept[0]["last_updated"] == client.tables["rag_documents"][0]["metadata"]["source_updated_at"]
     assert kept[0]["valid_until"]
+    assert kept[0]["valid_from"] == _iso(10)
 
 
 def test_liveness_fails_closed():
@@ -145,3 +146,55 @@ def test_render_without_freshness_metadata_is_unchanged():
     assert render_context_sources([s]) == (
         'ORG PRIVATE KNOWLEDGE:\n<context_source id="rag:1" type="rag" label="Doc">\nSource: Doc\ntext\n</context_source>'
     )
+
+
+def test_ranked_prompt_excludes_inapplicable_records_before_ranking():
+    when = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
+    fresh, excluded = apply_source_freshness(
+        [
+            _src("scheduled", "A future renewal policy", effective_at="2026-12-08", retrieval_score=1),
+            _src("delayed", "A future price", valid_from="2026-12-07T10:00:00-05:00"),
+            _src("ambiguous", "An unverified cutover", valid_from="2026-12-07T13:00:00"),
+            _src("invalid", "Unknown expiry", valid_until="next Monday"),
+            _src("expiry", "The expired SLA", valid_until=when.isoformat()),
+            _src("prior", "The current SLA", valid_from="2026-12-07", superseded_at="2026-12-08"),
+            _src("undated", "An undated source"),
+        ],
+        now=when,
+    )
+    assert [(row["id"], row["reason"]) for row in excluded] == [
+        ("scheduled", "not_yet_effective"),
+        ("delayed", "not_yet_effective"),
+        ("ambiguous", "unknown_applicability"),
+        ("invalid", "unknown_applicability"),
+        ("expiry", "expired"),
+    ]
+    profile = get_context_prioritization_engine().build_context_profile(
+        raw_sources=fresh, classification={}, token_budget=4000,
+    )
+    rendered = render_context_sources(profile.ranked_sources)
+    assert "The current SLA" in rendered and "An undated source" in rendered
+    assert all(marker not in rendered for marker in (
+        "future renewal", "future price", "unverified cutover", "Unknown expiry", "expired SLA",
+    ))
+    assert next(source for source in fresh if source.source_id == "prior").metadata[
+        "freshness_at"
+    ] == "2026-12-07T00:00:00+00:00"
+
+
+@pytest.mark.asyncio
+async def test_authoritative_rag_valid_from_survives_to_normalized_retrieval_row(monkeypatch):
+    from tests.context_engine.harness import TABLES
+    import copy
+
+    tables = copy.deepcopy(TABLES)
+    for document in tables["rag_documents"]:
+        if document["org_id"] == ORG_A:
+            document.setdefault("metadata", {})["valid_from"] = _iso(-2)
+    monkeypatch.setattr("app.services.rag_service.get_rag_service", lambda: FakeRagService())
+    _, _, rows = await _retrieve_org_rag(
+        org_id=ORG_A, query="How much discount can reps give without approval?", agent=None,
+        settings=SimpleNamespace(cross_source_context_liveness_v1=True),
+        client=FakeClient(tables),
+    )
+    assert rows and all(row["valid_from"] == _iso(-2) for row in rows)

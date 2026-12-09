@@ -1,72 +1,125 @@
-"""Enterprise > Command center write routes are admin only.
-
-Scan, dismiss and snapshot write org-wide state through the service-role
-client, so they must go through ``require_admin`` like ``confirm`` does.
-"""
-from __future__ import annotations
-
-from unittest.mock import MagicMock, patch
+"""STA-123/124 route policy: use the real admin dependency, not an admin stub."""
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
-from app.auth.dependencies import require_admin
-from app.main import app
+from app.auth import dependencies as auth
+from app.routers import enterprise
 
-ORG_ID = "org-cc-1111"
-
+ORG = "org-one"
+FOREIGN = "org-two"
+ACTOR = "actor-one"
 ROUTES = [
-    pytest.param(
-        "/api/enterprise/integration-suggestions/scan",
-        "app.routers.enterprise.scan_integration_suggestions",
-        {"lookback_days": 30, "usage": {}, "suggestion_count": 0, "suggestions": [], "scanned_at": "2026-12-06T00:00:00+00:00"},
-        id="scan",
-    ),
-    pytest.param(
-        "/api/enterprise/integration-suggestions/sug-1/dismiss",
-        "app.routers.enterprise.dismiss_integration_suggestion",
-        {"id": "sug-1", "status": "dismissed"},
-        id="dismiss",
-    ),
-    pytest.param(
-        "/api/enterprise/integration-health/snapshot",
-        "app.routers.enterprise.record_integration_health_snapshot",
-        {"id": "snap-1", "score": 80},
-        id="snapshot",
-    ),
+    ("/integration-suggestions/scan", "scan_integration_suggestions",
+     {"lookbackDays": 30, "usage": {}, "suggestionCount": 0, "suggestions": [],
+      "scannedAt": "2026-12-06T00:00:00+00:00"}),
+    ("/integration-suggestions/target/dismiss", "dismiss_integration_suggestion",
+     {"id": "target", "status": "dismissed"}),
+    ("/integration-health/snapshot", "record_integration_health_snapshot",
+     {"snapshot": None, "health": {"score": 80}}),
 ]
 
 
-def _deny_non_admin():
-    raise HTTPException(status_code=403, detail="Admin role required")
+@pytest.fixture
+def role_client(monkeypatch):
+    selected = {"role": None, "platform": False}
+    seen = []
+
+    def table(name):
+        filters = {}
+
+        class Query:
+            def select(self, columns):
+                return self
+
+            def eq(self, key, value):
+                filters[key] = value
+                return self
+
+            def limit(self, n):
+                return self
+
+            def execute(self):
+                seen.append((name, filters.copy()))
+                assert filters["user_id"] == ACTOR
+                if name == "platform_admins":
+                    return SimpleNamespace(data=[{"user_id": ACTOR}] if selected["platform"] else [])
+                assert name == "organization_members"
+                role = selected["role"] if filters["org_id"] == ORG else None
+                return SimpleNamespace(data=[{"role": role}] if role else [])
+
+        return Query()
+
+    monkeypatch.setattr(auth, "_get_cached_service_client", lambda *_: SimpleNamespace(table=table))
+    return selected, seen
 
 
 @pytest.fixture
-async def http_client():
-    transport = ASGITransport(app=app)
-    with patch("app.routers.enterprise.shared_service_client", return_value=MagicMock()):
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
-    app.dependency_overrides.clear()
+def web():
+    app = FastAPI()
+    app.include_router(enterprise.router)
+
+    def selected_org(request: Request):
+        value = request.headers.get("x-org-id", ORG)
+        return None if value == "none" else value
+
+    app.dependency_overrides[auth.get_org_context] = selected_org
+    app.dependency_overrides[auth.get_current_user] = lambda: {"user_id": ACTOR}
+    app.dependency_overrides[enterprise.get_settings] = lambda: SimpleNamespace()
+    return app
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path,service,_result", ROUTES)
-async def test_non_admin_is_refused_before_any_write(http_client, path, service, _result):
-    app.dependency_overrides[require_admin] = _deny_non_admin
-    with patch(service) as write:
-        response = await http_client.post(path)
-    assert response.status_code == 403
-    write.assert_not_called()
+@pytest.mark.parametrize("path,operation,response", ROUTES)
+@pytest.mark.parametrize(
+    "role,org,platform,allowed",
+    [
+        ("admin", ORG, False, True), ("owner", ORG, False, True),
+        (None, ORG, True, True), ("member", ORG, False, False),
+        ("viewer", ORG, False, False), ("support_lead", ORG, False, False),
+        ("admin", FOREIGN, False, False), ("admin", "none", False, False),
+    ],
+)
+async def test_suggestion_writes_use_real_admin_policy(
+    web, role_client, monkeypatch, path, operation, response, role, org, platform, allowed,
+):
+    selected, seen = role_client
+    selected.update(role=role, platform=platform)
+    write = MagicMock(return_value=response)
+    client = MagicMock()
+    factory = MagicMock(return_value=client)
+    monkeypatch.setattr(enterprise, operation, write)
+    monkeypatch.setattr(enterprise, "shared_service_client", factory)
+    async with AsyncClient(transport=ASGITransport(app=web), base_url="http://test") as http:
+        reply = await http.post("/api/enterprise" + path, headers={"x-org-id": org})
+    assert reply.status_code == (200 if allowed else 403), reply.text
+    if allowed:
+        write.assert_called_once()
+        assert write.call_args.args[:2] == (client, ORG)
+        expected = {"suggestion": response} if operation == "dismiss_integration_suggestion" else response
+        assert reply.json() == expected
+    else:
+        factory.assert_not_called()
+        write.assert_not_called()
+    if org == FOREIGN:
+        assert ("organization_members", {"org_id": FOREIGN, "user_id": ACTOR}) in seen
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path,service,result", ROUTES)
-async def test_admin_write_is_scoped_to_admin_org(http_client, path, service, result):
-    app.dependency_overrides[require_admin] = lambda: ({"user_id": "admin-1"}, ORG_ID)
-    with patch(service, return_value=result) as write:
-        response = await http_client.post(path)
-    assert response.status_code == 200
-    write.assert_called_once()
-    assert write.call_args.args[1] == ORG_ID
+async def test_dismiss_cannot_mutate_foreign_suggestion(web, role_client, monkeypatch):
+    selected, _ = role_client
+    selected["role"] = "admin"
+    query = MagicMock()
+    query.select.return_value = query
+    query.eq.return_value = query
+    query.limit.return_value = query
+    query.execute.return_value = SimpleNamespace(data=[])
+    monkeypatch.setattr(enterprise, "shared_service_client", lambda *_: SimpleNamespace(table=lambda _: query))
+    async with AsyncClient(transport=ASGITransport(app=web), base_url="http://test") as http:
+        reply = await http.post("/api/enterprise/integration-suggestions/foreign-id/dismiss")
+    assert reply.status_code == 404, reply.text
+    assert [call.args for call in query.eq.call_args_list] == [("org_id", ORG), ("id", "foreign-id")]
+    query.update.assert_not_called()

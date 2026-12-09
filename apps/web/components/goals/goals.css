@@ -162,6 +162,8 @@
 .dark .gv-ws .go-wait .k { color: var(--gv-muted); }
 .gv-ws .go-wait ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 .gv-ws .go-wait li { font-size: 14px; line-height: 1.35; }
+.gv-ws .go-wait li a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.gv-ws .go-wait li a:hover { text-decoration-thickness: 2px; }
 .gv-ws .go-wait li span { display: block; font-size: 12.5px; color: #c9cac4; }
 .dark .gv-ws .go-wait li span { color: var(--gv-muted); }
 .gv-ws .go-wait .gv-btn { margin-top: 14px; width: 100%; background: var(--gv-accent); color: #0b1f15; }

@@ -66,13 +66,16 @@ export default async function RootLayout({
   children: React.ReactNode
 }>) {
   const htmlClassName = `${geist.variable} ${geistMono.variable}`
+  // The offline Playwright harness has no third-party network or telemetry.
+  // Do not change the telemetry configuration of production builds.
+  const offlinePlaywright = process.env.NODE_ENV !== "production" &&
+    process.env.NEXT_PUBLIC_PLAYWRIGHT_E2E === "1"
 
   return (
     <html lang="en" suppressHydrationWarning className={htmlClassName}>
       <body className="font-sans antialiased">
         <RootProviders>{children}</RootProviders>
-        <Analytics />
-        <SpeedInsights />
+        {!offlinePlaywright && <><Analytics /><SpeedInsights /></>}
       </body>
     </html>
   )

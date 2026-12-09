@@ -1,0 +1,26 @@
+{
+  "id": "1-amber-pending-pill",
+  "page": "/e2e/shots/play-detail/pipeline_recovery",
+  "persona": "smbOwner",
+  "selector": "[class*=\"g-approval-bright\"]",
+  "project": "mobile-chromium",
+  "viewport": {
+    "width": 412,
+    "height": 839
+  },
+  "before": {
+    "value": "var(--g-approval)",
+    "label": "text: --g-approval on its 12% tint",
+    "ratio": 2.01,
+    "fg": "#e2a33a",
+    "bg": "#fcf4e7",
+    "verdict": "fails AA"
+  },
+  "after": {
+    "label": "text: --g-approval-bright on the same tint",
+    "ratio": 5.42,
+    "fg": "#8a5a06",
+    "bg": "#fcf4e7",
+    "verdict": "passes AA"
+  }
+}

@@ -181,9 +181,9 @@ def _mirror_to_intelligence_outcome_events(
         "measured_at": occurred_at,
         "measurement_status": "recorded",
         "metadata": {
+            **dict(metadata or {}),
             "crm_outcome_id": crm_row_id,
             "connector_type": connector_type,
-            **dict(metadata or {}),
         },
         "created_at": datetime.now(timezone.utc).isoformat(),
     }

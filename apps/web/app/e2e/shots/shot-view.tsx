@@ -24,6 +24,9 @@ import ModelStudioPage from "@/app/(app)/intelligence/model-studio/page"
 import GoalsPage from "@/app/(app)/goals/page"
 import PlaysPage from "@/app/(app)/plays/page"
 import SettingsPage from "@/app/(app)/settings/page"
+import EnterpriseSettingsPage from "@/app/(app)/settings/enterprise/page"
+import ClientsSettingsPage from "@/app/(app)/settings/clients/page"
+import FederationSettingsPage from "@/app/(app)/settings/federation/page"
 import TrustSafetyPage from "@/app/(app)/trust-safety/page"
 import SecuritySettingsPage from "@/app/(app)/settings/security/page"
 import RolesSettingsPage from "@/app/(app)/settings/roles/page"
@@ -72,6 +75,9 @@ export const SHOT_SURFACES = {
   goals: GoalsPage,
   plays: PlaysPage,
   settings: SettingsPage,
+  "settings-enterprise": EnterpriseSettingsPage,
+  "settings-clients": ClientsSettingsPage,
+  "settings-federation": FederationSettingsPage,
   audit: TrustSafetyPage,
   "settings-security": SecuritySettingsPage,
   "settings-roles": RolesSettingsPage,

@@ -1,0 +1,13 @@
+
+Running 8 tests using 1 worker
+
+  ✓  1 [desktop-chromium] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › home (2.2s)
+  ✓  2 [desktop-chromium] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › goal-detail (1.6s)
+  ✓  3 [desktop-chromium] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › approvals (1.9s)
+  ✓  4 [desktop-chromium] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › play-detail (1.6s)
+  ✓  5 [desktop-chromium] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › run-detail (1.6s)
+  ✓  6 [desktop-chromium] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › assignment-detail (1.6s)
+  ✓  7 [desktop-chromium] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › settings-enterprise (2.1s)
+  ✓  8 [desktop-chromium] › e2e/front-journey/visual-baselines.spec.ts:34:9 › Reviewed screenshot baselines (fixtures) › billing-states (1.8s)
+
+  8 passed (15.0s)

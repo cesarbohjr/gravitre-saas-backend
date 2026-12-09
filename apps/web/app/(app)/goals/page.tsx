@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
@@ -12,10 +12,12 @@ import { useWorkforce } from "@/hooks/use-workforce"
 import { GoalWorkflowWizard } from "@/components/gravitre/goal-workflow-wizard"
 import { GoalBoardCard } from "@/components/goals/goal-card"
 import { GoalRow } from "@/components/goals/goal-row"
+import { GoalPromotionDialog } from "@/components/goals/goal-promotion-dialog"
 import { apiFetch, fetcher as apiFetcher } from "@/lib/fetcher"
 import { objectivesApi } from "@/lib/api"
-import { getSelectedOrgFromStorage } from "@/lib/org-context"
-import { isMeasured, overviewStats, pendingApprovals, type ProgressRead } from "@/lib/goals/goals-overview"
+import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
+import { useOrgAdmin } from "@/lib/use-org-admin"
+import { isMeasured, lifecycleAllowed, overviewStats, pendingApprovals, type ProgressRead } from "@/lib/goals/goals-overview"
 import {
   fetchGoalList,
   GOALS_REFRESH_KEY,
@@ -108,10 +110,16 @@ export default function GoalsPage() {
   }
   const [editing, setEditing] = useState<GoalRecord | null>(null)
   const [template, setTemplate] = useState<GoalTemplate | null>(null)
+  // Every read on this page is keyed by user, workspace and environment and pinned to that scope,
+  // so a switch never shows one workspace's goals, numbers or decisions in another.
+  const { identity } = useApprovalWorkspace()
+  const { scope } = useActiveWorkspaceScope(identity)
+  const { isAdmin } = useOrgAdmin()
+  const [promoting, setPromoting] = useState<GoalRecord | null>(null)
   const { data, error, isLoading, isValidating, mutate } = useSWR(
-    GOALS_REFRESH_KEY,
-    fetchGoalList,
-    { refreshInterval: 30_000 },
+    identity && scope ? ([GOALS_REFRESH_KEY, identity.userId, identity.workspace] as const) : null,
+    () => fetchGoalList(scope),
+    { refreshInterval: 30_000, keepPreviousData: false },
   )
   const allGoals = useMemo(() => data ?? [], [data])
   const { data: assignments } = useSWR(
@@ -122,24 +130,26 @@ export default function GoalsPage() {
 
   // Verified progress for measured goals, read once for the page and keyed by workspace so a
   // switch never shows one workspace's numbers in another.
-  const [orgId, setOrgId] = useState<string | null | undefined>(undefined)
-  useEffect(() => setOrgId(getSelectedOrgFromStorage()?.id ?? null), [])
   const measuredIds = useMemo(() => allGoals.filter(isMeasured).map((g) => g.id).sort().slice(0, 40), [allGoals])
   const { data: progressData } = useSWR(
-    orgId !== undefined && measuredIds.length ? `goals-progress:${orgId ?? "default"}:${measuredIds.join(",")}` : null,
+    identity && scope && measuredIds.length ? (["goals-progress", identity.userId, identity.workspace, measuredIds.join(",")] as const) : null,
     async () => {
-      const settled = await Promise.allSettled(measuredIds.map((id) => objectivesApi.progress(id, orgId)))
+      const settled = await Promise.allSettled(measuredIds.map((id) => objectivesApi.progress(id, scope)))
       return Object.fromEntries(
         settled.map((r, i): [string, ProgressRead] => [measuredIds[i], r.status === "fulfilled" ? { state: "loaded", progress: r.value } : { state: "failed" }]),
       )
     },
-    { refreshInterval: 60_000 },
+    { refreshInterval: 60_000, keepPreviousData: false },
   )
   const reads: Record<string, ProgressRead> = progressData ?? {}
   const readOf = (goal: GoalRecord): ProgressRead | undefined => (isMeasured(goal) ? (reads[goal.id] ?? { state: "loading" }) : undefined)
   const stats = overviewStats(allGoals, reads)
-  // Same key and fetcher as the top bar, so this shares its cached read.
-  const { data: approvalsData } = useSWR("/api/approvals", apiFetcher, { revalidateOnFocus: false, refreshInterval: 60_000 })
+  // The approvals queue's own key and scoped read (see useApprovalWorkspaceQueue): one cache entry.
+  const { data: approvalsData } = useSWR(
+    identity && scope ? (["/api/approvals", identity.userId, identity.workspace] as const) : null,
+    ([url]: readonly [string, string, string]) => apiFetcher<unknown>(url, { workspaceScope: scope }),
+    { revalidateOnFocus: false, refreshInterval: 60_000, keepPreviousData: false },
+  )
   const waiting = pendingApprovals(approvalsData)
 
   const countOf = useCallback(
@@ -204,10 +214,13 @@ export default function GoalsPage() {
     setWizardOpen(true)
   }
   async function setGoalStatus(goal: GoalRecord, status: GoalStatus) {
-    const response = await apiFetch(`/api/goals/${goal.id}`, {
+    if (!lifecycleAllowed(goal)) throw new Error("Gravitre can't change the status of a measured goal yet.")
+    if (!scope) throw new Error("Your workspace isn't ready yet. Try again in a moment.")
+    const response = await apiFetch(`/api/goals/${encodeURIComponent(goal.id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
+      workspaceScope: scope,
     })
     if (!response.ok) throw new Error("Could not update this goal. Try again.")
     toast.success(
@@ -237,9 +250,6 @@ export default function GoalsPage() {
               <Plus className="size-[18px]" aria-hidden />
               New goal
             </button>
-            <Link className="gv-btn outline" href="/goals/new">
-              Plan around a number
-            </Link>
             <a className="gv-btn outline go-hide-sm" href="#templates">
               Browse goal templates
             </a>
@@ -268,7 +278,7 @@ export default function GoalsPage() {
               <dt>Moved by verified results</dt>
               <dd>
                 {stats.movedByVerified ?? "–"}
-                <small>{stats.unread > 0 ? `${stats.unread} couldn’t be read right now` : "Goals whose own Plays verified a change"}</small>
+                <small>{stats.unknown > 0 ? `${stats.unknown} incomplete or unknown, not counted` : "Goals whose own Plays verified a change"}</small>
               </dd>
             </div>
             <div>
@@ -466,8 +476,10 @@ export default function GoalsPage() {
                             ? findRelatedAssignment(goal, assignments)
                             : null
                         }
+                        canAdmin={isAdmin}
                         onContinue={openContinue}
                         onSetStatus={setGoalStatus}
+                        onPromote={setPromoting}
                       />
                     ))}
                   </ol>
@@ -529,7 +541,7 @@ export default function GoalsPage() {
                 <ul>
                   {waiting.slice(0, 3).map((a) => (
                     <li key={a.id}>
-                      {a.title}
+                      <Link href={`/approvals?id=${encodeURIComponent(a.id)}`}>{a.title || "A decision is waiting"}</Link>
                       {a.requestedBy ? <span>From {a.requestedBy}</span> : null}
                     </li>
                   ))}
@@ -573,6 +585,18 @@ export default function GoalsPage() {
           </aside>
         </div>
       </WsPage>
+
+      {promoting ? (
+        <GoalPromotionDialog
+          goal={promoting}
+          scope={scope}
+          open
+          onOpenChange={(next) => {
+            if (!next) setPromoting(null)
+          }}
+          onChanged={refreshGoals}
+        />
+      ) : null}
 
       <GoalWorkflowWizard
         open={wizardOpen}

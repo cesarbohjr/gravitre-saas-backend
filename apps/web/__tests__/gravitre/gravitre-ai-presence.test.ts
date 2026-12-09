@@ -118,6 +118,29 @@ describe("deriveGravitreHelperPresence", () => {
     ).toBe("complete")
   })
 
+  it("never says 'complete' for a result Core has not confirmed", () => {
+    const presenceFor = (executionResult: unknown) =>
+      deriveGravitreHelperPresence({
+        conversation: baseConversation,
+        approval: { ...baseApproval, executionResult: executionResult as never },
+        voice: baseVoice,
+      })
+    expect(presenceFor({ success: false })).toBe("not_completed")
+    expect(
+      presenceFor({ success: true, lifecycle_envelope: { customer_stage: "uncertain", semantic_stage: "OUTCOME_UNCERTAIN" } }),
+    ).toBe("unconfirmed")
+    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "verifying", semantic_stage: "VERIFYING" } })).toBe(
+      "unconfirmed",
+    )
+    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "accepted", semantic_stage: "ACCEPTED" } })).toBe(
+      "unconfirmed",
+    )
+    expect(presenceFor({ success: true, lifecycle_envelope: { customer_stage: "cancelled", semantic_stage: "CANCELLED" } })).toBe(
+      "cancelled",
+    )
+    expect(presenceFor({ success: true, structured: { verification: { required: true, verified: false } } })).toBe("unconfirmed")
+  })
+
   it("prioritizes 'error' over a stale executionResult", () => {
     expect(
       deriveGravitreHelperPresence({

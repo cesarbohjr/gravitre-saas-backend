@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services.chat_intelligence_facade import ChatIntelligenceFacade
+from app.services.chat_intelligence_facade import ChatIntelligenceFacade, bind_initial_dispatch
 from app.services.learning_strategy_keys import parse_segment_key
 
 
@@ -49,3 +49,20 @@ async def test_resolve_chat_model_uses_model_selector():
     assert meta["source"] == "turn_complexity"
     assert meta["task_type"]
     assert model
+
+
+@pytest.mark.parametrize(("explicit", "routing_model", "expected", "source"), [
+    (False, "tier-model", "tier-model", "assistant_routing_tier"),
+    (True, "tier-model", "selected-model", "override"),
+    (False, None, "selected-model", "model_selector"),
+])
+def test_initial_dispatch_metadata_never_credits_replaced_concrete_model(explicit, routing_model, expected, source):
+    original = {"llm_model": "selected-model", "llm_tier": "reasoning",
+                "source": "override" if explicit else "model_selector"}
+    requested, actual = bind_initial_dispatch(
+        "selected-model", original, explicit_override=explicit, routing_model=routing_model, routing_tier="simple",
+    )
+    assert requested == actual["llm_model"] == actual["initial_request_model"] == expected
+    assert actual["source"] == source
+    assert actual.get("superseded_model") == ("selected-model" if expected == "tier-model" else None)
+    assert original["llm_model"] == "selected-model"

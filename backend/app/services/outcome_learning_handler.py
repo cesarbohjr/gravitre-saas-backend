@@ -301,7 +301,7 @@ async def _label_predictions(
             made = _parse(pred.get("created_at"))
             horizon = int(pred.get("horizon_days") or 0)
             if completed_at is None or made is None or not (
-                made <= completed_at <= made + timedelta(days=horizon)
+                made < completed_at <= made + timedelta(days=horizon)
             ):
                 counts["out_of_window"] += 1
                 continue
@@ -354,8 +354,10 @@ async def _record_run_outcome(
     run = _load_run(client, org_id, run_id)
     if run is None:
         return {"skipped": "run_not_found"}
+    if run.get("org_id") != org_id or run.get("status") != status:
+        return {"skipped": "run_status_mismatch"}
     params = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
-    completed_at = _parse(payload.get("completed_at") or run.get("completed_at"))
+    completed_at = _parse(run.get("completed_at"))
     result: dict[str, Any] = {"run_id": run_id, "status": status}
 
     result["work_object"] = _record_work_object(client, org_id=org_id, run=run, status=status, params=params)

@@ -15,6 +15,15 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 const KEY = "gravitre.desktop.session"
 const meta = { orgId: "org_a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app", expiresAt: null }
 
+/** Read the stored fields: a substring check also matched the random storage generation id. */
+function expectNoTokensOnDisk() {
+  const kept = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>
+  expect(kept).not.toHaveProperty("accessToken")
+  expect(kept).not.toHaveProperty("refreshToken")
+  expect(Object.values(kept)).not.toContain("acc")
+  expect(Object.values(kept)).not.toContain("ref")
+}
+
 async function fresh() {
   vi.resetModules()
   return import("../lib/session")
@@ -36,8 +45,8 @@ describe("desktop tokens live in the OS credential store", () => {
     const s = await fresh()
     const session = await s.restoreSession()
     expect(session).toMatchObject({ accessToken: "acc", refreshToken: "ref", orgId: "org_a" })
-    expect(localStorage.getItem(KEY)).not.toMatch(/acc|ref"/)
-    expect(JSON.parse(keychain.get("session")!)).toEqual({ accessToken: "acc", refreshToken: "ref" })
+    expectNoTokensOnDisk()
+    expect(JSON.parse(keychain.get("session")!)).toMatchObject({ accessToken: "acc", refreshToken: "ref", storageGeneration: expect.any(String) })
     expect(s.sessionPersistence()).toBe("keychain")
   })
 
@@ -61,8 +70,20 @@ describe("desktop tokens live in the OS credential store", () => {
     localStorage.setItem(KEY, JSON.stringify({ ...meta, accessToken: "acc", refreshToken: "ref" }))
     const s = await fresh()
     expect((await s.restoreSession())?.accessToken).toBe("acc")
-    expect(localStorage.getItem(KEY)).not.toContain("acc")
+    expectNoTokensOnDisk()
     expect(s.sessionPersistence()).toBe("memory")
+  })
+
+  it("never pairs an older keychain credential with the newer workspace after a failed save", async () => {
+    const s = await fresh()
+    s.saveSession({ ...meta, accessToken: "older", refreshToken: "previous" })
+    await vi.waitFor(() => expect(keychain.get("session")).toContain("older"))
+    keychainDown = true
+    s.saveSession({ ...meta, orgId: "org_b", accessToken: "newer", refreshToken: "next" })
+    await vi.waitFor(() => expect(s.sessionPersistence()).toBe("memory"))
+    keychainDown = false
+    expect(await (await fresh()).restoreSession()).toBeNull()
+    expect(localStorage.getItem(KEY)).toBeNull()
   })
 
   it("sign-out deletes the keychain entry", async () => {

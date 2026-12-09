@@ -284,8 +284,18 @@ def parse_objective(text: str) -> dict[str, Any]:
     period = next((p for pattern, p in _PERIOD_PATTERNS if re.search(pattern, lowered)), None)
     direction_hint = "decrease" if any(w in lowered for w in _DECREASE_WORDS) else None
 
+    ranked = match_metrics(raw, limit=4)
+    if match and relative:
+        # Rank what the user wants to change by the stated percentage before
+        # considering metrics mentioned as follow-up analysis or actions.
+        target_clause = re.split(r"[.!?;]\s+", target_text[:match.start()])[-1]
+        target_metrics = match_metrics(target_clause, limit=4)
+        if target_metrics:
+            target_keys = {key for key, _ in target_metrics}
+            ranked = (target_metrics + [item for item in ranked if item[0] not in target_keys])[:4]
+
     candidates = []
-    for key, score in match_metrics(raw, limit=4):
+    for key, score in ranked:
         definition = metric_definition(key) or {}
         candidates.append({"metricKey": key, "label": definition.get("label") or key, "score": round(score, 3)})
     return {
@@ -1164,25 +1174,31 @@ def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: s
     return {"objectiveId": goal_id, **public_brief(brief)}
 
 
-def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *, revision: int, reason: str) -> None:
+def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) -> dict[str, Any]:
     plan = brief.get("plan") or {}
     connectors = sorted({v for s in plan.get("steps") or [] for v in s["capabilityVendors"].values() if v and v != "gravitre"})
-    client.table("goal_plans").insert(
-        {
-            "org_id": org_id,
-            "goal_id": goal_id,
-            "proposed_steps": plan.get("steps") or [],
-            "required_connectors": connectors,
-            "approval_gates": [a for s in plan.get("steps") or [] for a in s["approvals"]],
-            "estimated_impact": {
-                "feasibility": brief.get("feasibility"),
-                "unlocks": plan.get("unlocks") or [],
-                "revision": revision,
-                "reason": reason,
-                "planned_at": _now().isoformat(),
-            },
-        }
-    ).execute()
+    return {
+        "proposed_steps": plan.get("steps") or [],
+        "required_connectors": connectors,
+        "approval_gates": [a for s in plan.get("steps") or [] for a in s["approvals"]],
+        "estimated_impact": {
+            "feasibility": brief.get("feasibility"),
+            "unlocks": plan.get("unlocks") or [],
+            "revision": revision,
+            **({"environmentId": brief["contract"]["environmentId"]}
+               if (brief.get("contract") or {}).get("environmentId") else {}),
+            "reason": reason,
+            "planned_at": _now().isoformat(),
+        },
+    }
+
+
+def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
+               revision: int, reason: str, promotion_root_id: str | None = None) -> None:
+    fields = objective_plan_fields(brief, revision=revision, reason=reason)
+    if promotion_root_id:
+        fields["estimated_impact"]["promotionRootId"] = promotion_root_id
+    client.table("goal_plans").insert({"org_id": org_id, "goal_id": goal_id, **fields}).execute()
 
 
 def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
@@ -1193,10 +1209,16 @@ def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any
     if not rows:
         return None
     goal = dict(rows[0])
-    plans = (
-        client.table("goal_plans").select("*").eq("org_id", org_id).eq("goal_id", objective_id).order("created_at", desc=True).limit(20).execute().data
-        or []
-    )
+    query = client.table("goal_plans").select("*").eq("org_id", org_id).eq("goal_id", objective_id)
+    metrics = goal.get("success_metrics") or {}
+    if isinstance(metrics.get("promotion"), dict):
+        # Preserve legacy plans without admitting them to the canonical lineage.
+        root = metrics["promotion"].get("revisionId")
+        environment = (metrics.get("contract") or {}).get("environmentId")
+        if not root or not environment:
+            return None
+        query = query.eq("estimated_impact->>promotionRootId", root).eq("estimated_impact->>environmentId", environment)
+    plans = query.order("created_at", desc=True).limit(20).execute().data or []
     plans.sort(key=lambda p: int(((p.get("estimated_impact") or {}).get("revision") or 0)), reverse=True)
     goal["plan"] = plans[0] if plans else None
     goal["planHistory"] = [
@@ -1206,31 +1228,19 @@ def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any
     return goal
 
 
-def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
+def objective_progress(
+    client: Any, org_id: str, objective_id: str, *, goal: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """Verified progress on the objective's canonical metrics, plus what this objective's Plays verified."""
-    from app.plays.impact import counts_in_total
-    from app.plays.outcomes import list_play_business_results
     from app.services.business_metrics_service import compute_business_metrics
 
-    goal = load_objective(client, org_id, objective_id)
+    goal = goal if goal is not None else load_objective(client, org_id, objective_id)
     if goal is None:
         return None
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
     period = (contract.get("target") or {}).get("period") or "month"
     keys = list(contract.get("successMetrics") or [contract.get("metricKey")])
     metrics = compute_business_metrics(client, org_id, range_key=PERIOD_RANGE.get(period, "30d"), metric_keys=keys)["metrics"]
-    attributed: dict[str, float] = {}
-    pending = 0
-    for row in list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000):
-        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-        if str(meta.get("objective_id") or "") != objective_id:
-            continue
-        state = str(meta.get("verification_state") or "")
-        if state == "ACTIONED":
-            pending += 1
-        elif state == "VERIFIED SUCCESS" and counts_in_total(meta) and isinstance(meta.get("delta_value"), (int, float)):
-            key = str(meta.get("metric_key") or "")
-            attributed[key] = attributed.get(key, 0.0) + float(meta["delta_value"])
     primary = next((m for m in metrics if m["metricKey"] == contract.get("metricKey")), None) or {}
     target = (contract.get("target") or {}).get("value")
     value = primary.get("value")
@@ -1247,8 +1257,6 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         if isinstance(target, (int, float)) and isinstance(value, (int, float))
         else None,
         "metrics": metrics,
-        "attributedToObjective": attributed,
-        "actionsAwaitingVerification": pending,
         "plan": (goal.get("plan") or {}).get("proposed_steps") or [],
         "planHistory": goal.get("planHistory") or [],
         "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero.",
@@ -1264,12 +1272,24 @@ def replan_objective(
     settings: Any = None,
     reason: str = "scheduled",
     force: bool = False,
+    require_workspace_binding: bool = False,
 ) -> dict[str, Any] | None:
     """Re-resolve resources against current availability; save a new plan revision when it changed."""
     goal = load_objective(client, org_id, objective_id)
     if goal is None:
         return None
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
+    bound_environment = contract.get("environmentId")
+    if require_workspace_binding:
+        from app.services.objective_execution_scope import objective_environment_id
+
+        if not objective_environment_id(client, org_id, environment_name, goal):
+            return None
+    if bound_environment:
+        from app.services.objective_execution_scope import active_environment_id
+
+        if active_environment_id(client, org_id, environment_name) != bound_environment:
+            return None
     previous = (goal.get("plan") or {}).get("proposed_steps") or []
     revision = int((((goal.get("plan") or {}).get("estimated_impact") or {}).get("revision")) or 1)
     target = (contract.get("target") or {})
@@ -1284,6 +1304,12 @@ def replan_objective(
         settings=settings,
         constraints=contract.get("constraints"),
     )
+    if bound_environment:
+        # Recheck after resolving dynamic connectors; never label a replaced
+        # environment as the workspace of an earlier plan.
+        if active_environment_id(client, org_id, environment_name) != bound_environment:
+            return None
+        brief["contract"]["environmentId"] = bound_environment
     new_steps = (brief.get("plan") or {}).get("steps") or []
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
     after = {s["playKey"]: s.get("capabilityVendors") for s in new_steps}
@@ -1296,7 +1322,9 @@ def replan_objective(
         elif before[key] != after[key]:
             changes.append({"playKey": key, "change": "providers", "before": before[key], "after": after[key]})
     if changes or force:
-        _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason)
+        promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
+        _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
+                   promotion_root_id=promotion.get("revisionId"))
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes, "revision": revision + (1 if changes or force else 0), **public_brief(brief)}
 
 

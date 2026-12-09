@@ -68,7 +68,7 @@ function EnterprisePageContent() {
   const { user, loading } = useAuth()
   const { data: me } = useSWR(user ? "/api/auth/me" : null, fetcher)
   const isPlatformAdmin = Boolean((me as { platformAdmin?: boolean } | undefined)?.platformAdmin)
-  const { isAdmin, showAdmin, pending } = useOrgAdmin()
+  const { isAdmin, isWorkspaceAdmin, showAdmin, pending } = useOrgAdmin()
   const canAct = isAdmin || isPlatformAdmin
   const canSee = showAdmin || isPlatformAdmin
   // File storage shows only for entitled orgs with the feature switched on.
@@ -126,7 +126,7 @@ function EnterprisePageContent() {
               })}
             </nav>
             <div className="ent-body">
-              {active === "command-center" && <EnterpriseCommandCenter />}
+              {active === "command-center" && <EnterpriseCommandCenter canMaintain={isWorkspaceAdmin} />}
               {active === "workforce" && <EnterpriseWorkforce />}
               {active === "cost" && <EnterpriseCost />}
               {active === "agent-roi" && <EnterpriseRoi isAdmin={canAct} />}

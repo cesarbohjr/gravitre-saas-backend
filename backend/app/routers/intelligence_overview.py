@@ -346,7 +346,7 @@ def evidence_recommendation_handoffs(
         outcomes = []
         if workflow_ids:
             candidates = list_play_business_results(
-                client, org_id, play_key=str(link["play_key"]), limit=200,
+                client, org_id, play_key=str(link["play_key"]), workflow_run_ids=workflow_ids, limit=200,
             )
             for outcome in candidates:
                 if str(outcome.get("workflow_run_id") or "") not in workflow_ids:

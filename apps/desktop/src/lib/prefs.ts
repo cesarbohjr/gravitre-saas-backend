@@ -9,7 +9,6 @@ export type Prefs = {
   notifyFailed: boolean
   quietHours: boolean
   micId: string
-  agentId: string
   /** Show the tray / menu bar icon. */
   tray: boolean
   /** Quiet hours, as hours of the day (0-23); weekends are always quiet. */
@@ -29,7 +28,6 @@ export const DEFAULT_PREFS: Prefs = {
   notifyFailed: true,
   quietHours: false,
   micId: "",
-  agentId: "",
   tray: true,
   quietFrom: 18,
   quietTo: 8,
@@ -39,7 +37,12 @@ export const DEFAULT_PREFS: Prefs = {
 export function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(KEY)
-    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) } : DEFAULT_PREFS
+    if (!raw) return DEFAULT_PREFS
+    // agentId used to be one value for every workspace on this computer. It is now kept per
+    // workspace (lib/agent-choice); the old value can't be assigned to a workspace, so it is dropped.
+    const { agentId: _legacyAgentId, ...stored } = JSON.parse(raw) as Partial<Prefs> & { agentId?: unknown }
+    void _legacyAgentId
+    return { ...DEFAULT_PREFS, ...stored }
   } catch {
     return DEFAULT_PREFS
   }

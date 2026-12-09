@@ -29,7 +29,7 @@
 .gv-ws .pl-ptab:focus-visible { outline: 2px solid var(--ov-green-ink); outline-offset: 2px; }
 .gv-ws .tr > .tr-note, .gv-ws .tr > .tr-empty { margin: 0; padding: 12px 20px 18px; }
 
-/* Layout: one featured recommendation, then one group per goal, Nexus and library. */
+/* Layout: one featured recommendation, then one group per goal, evidence and library. */
 .gv-ws .tr-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 20px 20px; }
 .gv-ws .tr-eyebrow { font-size: 12px; font-weight: 600; color: var(--ov-muted); }
 .gv-ws .tr-basis { font-size: 12px; font-weight: 600; line-height: 1; padding: 5px 8px; border-radius: 999px; background: var(--ov-chip); color: var(--ov-chip-ink); white-space: nowrap; }
@@ -85,11 +85,5 @@
   .gv-ws .tr-side { justify-content: space-between; }
 }
 
-.tr-shared {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--ov-muted, #55564f);
-}
-.tr-basis[data-strength="candidate"] {
-  border-style: dashed;
-}
+.gv-ws .tr-shared { margin: 6px 0 0; font-size: 12px; color: var(--ov-muted); }
+.gv-ws .tr-basis[data-strength="candidate"] { border: 1px dashed currentColor; }

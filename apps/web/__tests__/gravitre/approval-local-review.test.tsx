@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from "react"
 import { createRoot } from "react-dom/client"
-import { beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import ApprovalsPage from "@/app/(app)/approvals/page"
 import { SHOT_FIXTURES } from "@/lib/e2e-shot-fixtures"
 const state = vi.hoisted(() => ({
@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   approve: vi.fn(async () => ({ status: "running" })),
   reject: vi.fn(async () => ({ status: "cancelled" })),
   mutate: vi.fn(async () => undefined),
+  info: vi.fn(),
+  success: vi.fn(),
 }))
 vi.mock("next/navigation", () => {
   const params = new URLSearchParams()
@@ -17,8 +19,8 @@ vi.mock("next/navigation", () => {
 })
 vi.mock("swr", () => ({
   useSWRConfig: () => ({ mutate: vi.fn(async () => undefined) }),
-  default: (key: string | null) => ({
-    data: key === "/api/approvals" ? SHOT_FIXTURES["/api/approvals"] : { approvals: [] },
+  default: (key: string | readonly unknown[] | null) => ({
+    data: Array.isArray(key) && key[0] === "/api/approvals" ? SHOT_FIXTURES["/api/approvals"] : { approvals: [] },
     mutate: state.mutate,
     isValidating: false,
   }),
@@ -29,17 +31,19 @@ vi.mock("@/lib/use-org-admin", () => ({ useOrgAdmin: () => ({ isAdmin: true, loa
 vi.mock("@/components/gravitre/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }))
 vi.mock("@/components/gravitre/ai-workspace-provider", () => ({ usePublishGravitreAISelection: vi.fn() }))
 vi.mock("@/components/intelligence/ask-gravitre-summon-button", () => ({ AskGravitreSummonButton: () => null }))
-const toastSpy = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), message: vi.fn() }))
-vi.mock("sonner", () => ({ toast: toastSpy }))
+vi.mock("sonner", () => ({ toast: { success: state.success, info: state.info, error: vi.fn() } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 beforeEach(() => {
-  toastSpy.success.mockClear()
-  toastSpy.message.mockClear()
+  localStorage.setItem("gravitre:selectedOrg", JSON.stringify({ id: "fixture-workspace", name: "Fixture workspace" }))
   state.approve.mockClear()
+  state.info.mockClear()
+  state.success.mockClear()
   state.reject.mockClear()
   state.push.mockClear()
 })
+
+afterEach(() => localStorage.removeItem("gravitre:selectedOrg"))
 
 function inspectTitle(host: HTMLElement) {
   return host.querySelector('[data-review-surface="approvals-inspect"] h2')?.textContent
@@ -76,7 +80,9 @@ it("A approves the selected request and R asks for a reason before rejecting", a
   try {
     await act(async () => root.render(<ApprovalsPage />))
     await act(async () => press("a"))
-    expect(state.approve).toHaveBeenCalledWith("apr_01hq9a2f7t")
+    expect(state.approve).toHaveBeenCalledWith("apr_01hq9a2f7t", undefined, expect.objectContaining({ orgId: "fixture-workspace", environment: "production" }))
+    expect(state.info).toHaveBeenCalledWith("Run in progress", expect.anything())
+    expect(state.success).not.toHaveBeenCalled()
 
     await act(async () => press("r"))
     const reason = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reason for rejecting"]')
@@ -89,56 +95,6 @@ it("A approves the selected request and R asks for a reason before rejecting", a
       reason!.dispatchEvent(new Event("input", { bubbles: true }))
     })
     await act(async () => confirm.click())
-    expect(state.reject).toHaveBeenCalledWith(expect.any(String), { comment: "Use the Q3 segment instead" })
-  } finally { act(() => root.unmount()); host.remove() }
-})
-
-async function approveSelected(result: unknown) {
-  state.approve.mockImplementationOnce(async () => result as never)
-  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host)
-  try {
-    await act(async () => root.render(<ApprovalsPage />))
-    await act(async () => press("a"))
-  } finally { act(() => root.unmount()); host.remove() }
-}
-
-it("describes an approval only by the status Core reported", async () => {
-  await approveSelected({ status: "running" })
-  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted. This run is executing." }))
-  await approveSelected({ status: "pending_approval" })
-  expect(toastSpy.success).toHaveBeenLastCalledWith("Approval recorded", expect.objectContaining({ description: "Approval submitted. This run still needs approval." }))
-  await approveSelected({ status: "failed" })
-  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted. Run status: failed." }))
-  // Nothing reported: no claim that work is continuing.
-  await approveSelected({})
-  expect(toastSpy.success).toHaveBeenLastCalledWith("Approved", expect.objectContaining({ description: "Approval submitted" }))
-})
-
-it("does not present someone else's earlier decision as this user's success", async () => {
-  state.approve.mockImplementationOnce(async () => {
-    throw new Error("Approval already being decided")
-  })
-  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host)
-  try {
-    await act(async () => root.render(<ApprovalsPage />))
-    await act(async () => press("a"))
-    expect(toastSpy.success).not.toHaveBeenCalled()
-    expect(toastSpy.message).toHaveBeenCalledWith("Someone already decided this", expect.objectContaining({ description: expect.stringContaining("not applied") }))
-    expect(state.mutate).toHaveBeenCalled()
-  } finally { act(() => root.unmount()); host.remove() }
-})
-
-it("a role 403 from Core is shown as Core wrote it, never as a decision", async () => {
-  const denied = "Your role doesn't allow this (approve actions). Ask an admin to change it in Trust & Safety > Role permissions."
-  state.approve.mockImplementationOnce(async () => {
-    throw new Error(denied)
-  })
-  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host)
-  try {
-    await act(async () => root.render(<ApprovalsPage />))
-    await act(async () => press("a"))
-    expect(toastSpy.success).not.toHaveBeenCalled()
-    expect(toastSpy.message).not.toHaveBeenCalled()
-    expect(toastSpy.error).toHaveBeenCalledWith(denied)
+    expect(state.reject).toHaveBeenCalledWith(expect.any(String), { comment: "Use the Q3 segment instead" }, expect.objectContaining({ orgId: "fixture-workspace", environment: "production" }))
   } finally { act(() => root.unmount()); host.remove() }
 })

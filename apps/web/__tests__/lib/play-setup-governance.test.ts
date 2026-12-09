@@ -34,7 +34,7 @@ describe("Play setup and governance UX", () => {
 
   it("links a Play to an existing Goal without duplicating Goal storage", () => {
     const setup = read("components/plays/play-setup.tsx")
-    expect(setup).toMatch(/useSWR<\{ goals: Goal\[\] \}>\("\/api\/goals"/)
+    expect(setup).toMatch(/\["\/api\/goals", workspaceKey\]/)
     expect(setup).toMatch(/goalId/)
     expect(setup).toMatch(/No linked goal/)
   })

@@ -1,5 +1,6 @@
 "use client"
 
+import { saveFailureMessage } from "@/lib/write-outcome"
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -123,11 +124,12 @@ export function TrustSafetyRoles() {
       setDrafts(null)
       toast.success("Role permissions saved", { description: "The server enforces the new permissions from the next request." })
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Could not save role permissions."
-      setSaveError(message)
+      const failure = saveFailureMessage(err, "Could not save role permissions")
+      setSaveError(failure.message)
+      if (failure.uncertain) void mutate()
       toast.error("Couldn’t apply the role change", {
-        description: `${message.replace(/\.?$/, ".")} Nothing was changed.`,
-        action: { label: "Try again", onClick: () => void save() },
+        description: failure.message,
+        action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void save() },
       })
     } finally {
       setSaving(false)

@@ -5,8 +5,8 @@ import { useStore } from "../store"
 import { AgentAvatar, Empty, ErrorLine, Logo } from "../ui"
 import { age } from "../lib/model"
 import { identityOf } from "../lib/identity"
-import { approvalFailure } from "../lib/receipt"
-import { missingApproval } from "../lib/links"
+import { approvalFailure, approvalOutcomeUnknown } from "../lib/receipt"
+import { missingApproval } from "../lib/open-links"
 
 type Priority = "all" | "high" | "medium" | "low"
 
@@ -24,7 +24,7 @@ function oldestFirst(a: Approval, b: Approval) {
 }
 
 export function Approvals() {
-  const { approvals, history, holding, nav, api, toast, refresh, go, web, agents, approveWithUndo, canApprove } = useStore()
+  const { approvals, history, holding, nav, api, toast, refresh, go, web, agents, approveWithUndo, canApprove, decisionUnconfirmed } = useStore()
   const [priority, setPriority] = useState<Priority>("all")
   const [selected, setSelected] = useState<string | null>(nav.select ?? null)
   const [rejecting, setRejecting] = useState(false)
@@ -81,6 +81,10 @@ export function Approvals() {
   const reject = useCallback(
     async (a: Approval) => {
       if (busy) return
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        toast(`You're offline, so the rejection for ${a.title} wasn't sent. It's still waiting for you.`, "error")
+        return
+      }
       setBusy(true)
       try {
         await api.reject(a.id, reason.trim())
@@ -90,6 +94,7 @@ export function Approvals() {
         move(1)
         await refresh("approvals")
       } catch (err) {
+        if (approvalOutcomeUnknown(err)) decisionUnconfirmed(a)
         const receipt = approvalFailure(err, "That rejection didn't go through")
         toast(receipt.text, receipt.tone)
         await refresh("approvals")
@@ -97,7 +102,7 @@ export function Approvals() {
         setBusy(false)
       }
     },
-    [api, busy, move, reason, refresh, toast],
+    [api, busy, decisionUnconfirmed, move, reason, refresh, toast],
   )
 
   // J and K move, A approves, R rejects, E expands the change table: like the web queue.

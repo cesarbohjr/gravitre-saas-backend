@@ -1,11 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
-import { approvalFailure, approvalReceipt, errorText } from "./lib/receipt"
+import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
+import { agentChoiceKey, clearAllAgentChoices, effectiveAgentChoice, readAgentChoice, saveAgentChoice } from "./lib/agent-choice"
+import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
 import { clearSession, saveSession, type DesktopSession } from "./lib/session"
-import { decideOpenLink, parseOpenLink, takeNativeTarget, type NativeTarget } from "./lib/links"
+import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
+import { decideOpenLink, parseOpenLink, takeNativeTarget, type NativeTarget } from "./lib/open-links"
+import { BUILD_PROFILE } from "./lib/profile"
 
 export type View = "home" | "ask" | "voice" | "assign" | "appr" | "act" | "settings"
 export type Overlay = null | "ws" | "user" | "cmd" | "quick"
@@ -55,6 +59,9 @@ type Store = {
   activity: Feed<ActivityEvent[]>
   totals: Feed<{ hoursSaved: number | null; completed: number | null }>
   agents: Agent[]
+  /** The agent chosen for Ask and Voice in this workspace and environment; "" is the default agent. */
+  agentId: string
+  setAgentId: (agentId: string) => void
   refresh: (which?: "approvals" | "assignments" | "activity" | "all") => Promise<void>
   toast: (text: string, tone?: "ok" | "error") => void
   toasts: Toast[]
@@ -70,11 +77,19 @@ type Store = {
   /** Last successful sync, or null while offline / never loaded. */
   synced: { at: number | null; offline: boolean }
   web: (path?: string) => void
+  /** Keep an approval or rejection Core didn't confirm, so the next load can say what Core recorded. */
+  decisionUnconfirmed: (a: Approval) => void
+  /** Same, for a decision on an assignment waiting for a person. */
+  jobDecisionUnconfirmed: (a: { id: string; title: string }) => void
+  /** True while a decision on this assignment is unconfirmed and Core hasn't settled it. */
+  jobUnconfirmed: (id: string) => boolean
   switchWorkspace: (orgId: string, then?: Nav) => void
   /** Set when a link asks to open something in another workspace. */
   linkPrompt: LinkPrompt | null
   answerLinkPrompt: (switchTo: boolean) => void
   signOut: () => void
+  /** Call when a multi-step action starts; the returned check turns false after a workspace switch or sign-out. */
+  scopeCheck: () => () => boolean
 }
 
 const Ctx = createContext<Store | null>(null)
@@ -87,12 +102,13 @@ export function useStore(): Store {
 
 const message = errorText
 
-async function nativeNotify(title: string, body: string) {
+async function nativeNotify(title: string, body: string, stillCurrent: () => boolean) {
   try {
     const n = await import("@tauri-apps/plugin-notification")
     let granted = await n.isPermissionGranted()
     if (!granted) granted = (await n.requestPermission()) === "granted"
-    if (granted) n.sendNotification({ title, body })
+    // The permission prompt can outlast a workspace switch or sign-out: never post the old one's news.
+    if (granted && stillCurrent()) n.sendNotification({ title, body })
   } catch {
     /* browser preview */
   }
@@ -108,20 +124,38 @@ export function StoreProvider({
   children: ReactNode
 }) {
   const sessionRef = useRef(session)
-  sessionRef.current = session
+  const lastSessionProp = useRef(session)
+  const scopeGeneration = useRef(0)
+  const signedOut = useRef(false)
+  const mounted = useRef(true)
+  const [approvalWindow] = useState(createApprovalWindow)
+  if (lastSessionProp.current !== session) {
+    lastSessionProp.current = session
+    if (sessionRef.current !== session) {
+      // A replacement sign-in was not a refresh initiated by this store.
+      scopeGeneration.current++
+      sessionRef.current = session
+    }
+    signedOut.current = false
+  }
   const api = useMemo(
     () =>
       createApi({
-        get: () => sessionRef.current,
+        get: () => signedOut.current || !mounted.current ? null : sessionRef.current,
         set: (next) => {
           if (next) {
             saveSession(next)
             sessionRef.current = next
-          } else clearSession()
+          } else {
+            signedOut.current = true
+            scopeGeneration.current++
+            approvalWindow.cancelAll()
+            clearSession()
+          }
           onSession(next)
         },
       }),
-    [onSession],
+    [approvalWindow, onSession],
   )
 
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs)
@@ -156,12 +190,22 @@ export function StoreProvider({
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200)
   }, [])
   const [holding, setHolding] = useState<Set<string>>(() => new Set())
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      scopeGeneration.current++
+      approvalWindow.cancelAll()
+    }
+  }, [approvalWindow])
   const [notices, setNotices] = useState<Notice[]>([])
   const dismissNotice = useCallback((id: number) => setNotices((n) => n.filter((x) => x.id !== id)), [])
   /** Native notification when Gravitre is in the background; an in-app card (with its buttons) when it is in front. */
+  const meRef = useRef<Me | null>(null)
   /** Where the last OS notification pointed: opened if Gravitre is brought forward soon after. */
   const nativeTarget = useRef<NativeTarget | null>(null)
-  const notify = useCallback((n: Omit<Notice, "id" | "time" | "orgId">) => {
+  const notify = useCallback((n: Omit<Notice, "id" | "time" | "orgId">, stillCurrent: () => boolean) => {
+    if (!stillCurrent()) return
     const orgId = sessionRef.current.orgId
     if (document.visibilityState === "visible" && document.hasFocus()) {
       const id = Date.now() + Math.random()
@@ -169,8 +213,11 @@ export function StoreProvider({
       setNotices((prev) => [...prev.slice(-2), { ...n, id, time, orgId }])
       window.setTimeout(() => setNotices((prev) => prev.filter((x) => x.id !== id)), 12_000)
     } else {
+      // Outside the app, name the workspace when there is more than one, so news is never read as another's.
+      const orgs = meRef.current?.organizations ?? []
+      const here = orgs.length > 1 ? orgs.find((o) => o.id === sessionRef.current.orgId)?.name : null
       nativeTarget.current = { nav: n.open, orgId, at: Date.now() }
-      void nativeNotify(n.title, n.body)
+      void nativeNotify(here ? `${n.title} · ${here}` : n.title, n.body, stillCurrent)
     }
   }, [])
   const [caps, setCaps] = useState<string[] | null>(null)
@@ -184,7 +231,18 @@ export function StoreProvider({
   const [totals, setTotals] = useState<Feed<{ hoursSaved: number | null; completed: number | null }>>(
     empty({ hoursSaved: null, completed: null }),
   )
-  const [agents, setAgents] = useState<Agent[]>([])
+  // Agents as Core listed them for one scope generation; another generation's list is never shown.
+  const [agentsFeed, setAgentsFeed] = useState<{ generation: number; rows: Agent[] } | null>(null)
+
+  const generation = scopeGeneration.current
+  useLayoutEffect(() => {
+    setHolding(new Set())
+    setToasts([])
+    setNotices([])
+    setApprovals(empty([]))
+    setHistory(empty([]))
+    return () => approvalWindow.cancelAll()
+  }, [approvalWindow, generation])
 
   // Notifications compare each poll with the previous one; the first load only sets the baseline.
   const seenApprovals = useRef<Set<string> | null>(null)
@@ -200,46 +258,56 @@ export function StoreProvider({
     [],
   )
 
-  /**
-   * True while the workspace a request was sent for is still the current one. A response
-   * that arrives after a switch belongs to the old workspace and is dropped, so it can
-   * neither show in the new workspace nor seed its notification baseline.
-   */
-  const stillIn = useCallback((orgId: string) => sessionRef.current.orgId === orgId, [])
+  /** A check bound to the current scope: false once the workspace, sign-in or mount it started in is gone. */
+  const scopeCheck = useCallback(() => {
+    const generation = scopeGeneration.current
+    return () => mounted.current && !signedOut.current && generation === scopeGeneration.current
+  }, [])
 
   const loadApprovals = useCallback(async () => {
-    const org = sessionRef.current.orgId
+    const generation = scopeGeneration.current
+    const activeScope = () => mounted.current && !signedOut.current && generation === scopeGeneration.current
+    let pending: Approval[] | null = null
     try {
       const rows = await api.approvals()
-      if (!stillIn(org)) return
+      if (!activeScope()) return
+      pending = rows
       setApprovals({ data: rows, at: Date.now(), error: null })
       const ids = new Set(rows.map((a) => a.id))
       const seen = seenApprovals.current
       if (seen && prefsRef.current.notifyApprovals && !notificationsHeld(prefsRef.current)) {
         const fresh = rows.filter((a) => !seen.has(a.id))
         if (fresh.length === 1) {
-          notify({ title: "Approval needed", body: `${fresh[0].title} · requested by ${fresh[0].requestedBy}`, open: { view: "appr", select: fresh[0].id }, approval: fresh[0] })
+          notify({ title: "Approval needed", body: `${fresh[0].title} · requested by ${fresh[0].requestedBy}`, open: { view: "appr", select: fresh[0].id }, approval: fresh[0] }, activeScope)
         } else if (fresh.length > 1) {
-          notify({ title: "Approvals needed", body: `${fresh.length} new requests are waiting on you`, open: { view: "appr" } })
+          notify({ title: "Approvals needed", body: `${fresh.length} new requests are waiting on you`, open: { view: "appr" } }, activeScope)
         }
       }
       seenApprovals.current = ids
     } catch (err) {
-      if (stillIn(org) && !handleError(err)) setApprovals((f) => ({ ...f, error: message(err, "Couldn't load approvals") }))
+      if (activeScope() && !handleError(err)) setApprovals((f) => ({ ...f, error: message(err, "Couldn't load approvals") }))
     }
-    if (!stillIn(org)) return
+    if (!activeScope()) return
+    const recoveryKey = scopeKey(sessionRef.current.orgId, sessionRef.current.environment)
     api
       .approvalHistory()
-      .then((rows) => stillIn(org) && setHistory({ data: rows, at: Date.now(), error: null }))
-      .catch((err) => stillIn(org) && !handleError(err) && setHistory((f) => ({ ...f, error: message(err, "Couldn't load past decisions") })))
-  }, [api, handleError, notify, stillIn])
+      .then((rows) => {
+        if (!activeScope()) return
+        setHistory({ data: rows, at: Date.now(), error: null })
+        // Decisions this computer couldn't confirm are settled only by Core's own two lists.
+        if (pending) for (const line of reconciledText(reconcile(recoveryKey, pending, rows))) toast(line)
+      })
+      .catch((err) => activeScope() && !handleError(err) && setHistory((f) => ({ ...f, error: message(err, "Couldn't load past decisions") })))
+  }, [api, handleError, notify, toast])
 
   const loadAssignments = useCallback(async () => {
-    const org = sessionRef.current.orgId
+    const activeScope = scopeCheck()
     try {
       const rows = (await api.jobs()).map(toAssignment)
-      if (!stillIn(org)) return
+      if (!activeScope()) return
       setAssignments({ data: rows, at: Date.now(), error: null })
+      // Assignment decisions this computer couldn't confirm are settled only by Core's list.
+      for (const line of reconcileJobs(jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), rows)) toast(line)
       const seen = seenJobs.current
       if (seen) {
         const p = prefsRef.current
@@ -247,42 +315,42 @@ export function StoreProvider({
           const before = seen.get(a.id)
           if (!before || before === a.status) continue
           if (a.status === "done" && p.notifyDone && !notificationsHeld(p)) {
-            notify({ title: "Assignment finished", body: a.outcome && a.outcome !== "Finished." ? `${a.title} · ${a.outcome.slice(0, 120)}` : a.title, open: { view: "assign", select: a.id } })
+            notify({ title: "Assignment finished", body: a.outcome && a.outcome !== "Finished." ? `${a.title} · ${a.outcome.slice(0, 120)}` : a.title, open: { view: "assign", select: a.id } }, activeScope)
           }
           // Failures still show during quiet hours.
           if (a.status === "failed" && p.notifyFailed) {
-            notify({ title: `Run failed: ${a.title}`, body: a.outcome || "Open Gravitre to see why.", open: { view: "assign", select: a.id } })
+            notify({ title: `Run failed: ${a.title}`, body: a.outcome || "Open Gravitre to see why.", open: { view: "assign", select: a.id } }, activeScope)
           }
           if (a.status === "waiting" && p.notifyApprovals && !notificationsHeld(p)) {
-            notify({ title: "Approval needed", body: `${a.title} · ${a.agent}`, open: { view: "assign", select: a.id } })
+            notify({ title: "Approval needed", body: `${a.title} · ${a.agent}`, open: { view: "assign", select: a.id } }, activeScope)
           }
         }
       }
       seenJobs.current = new Map(rows.map((a) => [a.id, a.status]))
     } catch (err) {
-      if (stillIn(org) && !handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
+      if (activeScope() && !handleError(err)) setAssignments((f) => ({ ...f, error: message(err, "Couldn't load assignments") }))
     }
-  }, [api, handleError, notify, stillIn])
+  }, [api, handleError, notify, scopeCheck, toast])
 
   const loadActivity = useCallback(async () => {
-    const org = sessionRef.current.orgId
+    const activeScope = scopeCheck()
     try {
       const rows = await api.activity(50)
-      if (stillIn(org)) setActivity({ data: rows, at: Date.now(), error: null })
+      if (activeScope()) setActivity({ data: rows, at: Date.now(), error: null })
     } catch (err) {
-      if (stillIn(org) && !handleError(err)) setActivity((f) => ({ ...f, error: message(err, "Couldn't load activity") }))
+      if (activeScope() && !handleError(err)) setActivity((f) => ({ ...f, error: message(err, "Couldn't load activity") }))
     }
-  }, [api, handleError, stillIn])
+  }, [api, handleError, scopeCheck])
 
   const loadTotals = useCallback(async () => {
-    const org = sessionRef.current.orgId
+    const activeScope = scopeCheck()
     try {
       const data = await api.weekTotals()
-      if (stillIn(org)) setTotals({ data, at: Date.now(), error: null })
+      if (activeScope()) setTotals({ data, at: Date.now(), error: null })
     } catch (err) {
-      if (stillIn(org) && !handleError(err)) setTotals((f) => ({ ...f, error: message(err, "Couldn't load results") }))
+      if (activeScope() && !handleError(err)) setTotals((f) => ({ ...f, error: message(err, "Couldn't load results") }))
     }
-  }, [api, handleError, stillIn])
+  }, [api, handleError, scopeCheck])
 
   const refresh = useCallback(
     async (which: "approvals" | "assignments" | "activity" | "all" = "all") => {
@@ -305,19 +373,26 @@ export function StoreProvider({
     setAssignments(empty([]))
     setActivity(empty([]))
     setTotals(empty({ hoursSaved: null, completed: null }))
+    // Answers that arrive after a switch or sign-out belong to the previous scope: drop them.
+    const activeScope = scopeCheck()
+    const loadedFor = scopeGeneration.current
     api
       .me()
-      .then(setMe)
-      .catch((err) => !handleError(err) && toast(message(err, "Couldn't load your account"), "error"))
+      .then((m) => {
+        if (!activeScope()) return
+        meRef.current = m
+        setMe(m)
+      })
+      .catch((err) => activeScope() && !handleError(err) && toast(message(err, "Couldn't load your account"), "error"))
     api
       .agents()
-      .then(setAgents)
-      .catch(() => setAgents([]))
+      .then((rows) => activeScope() && setAgentsFeed({ generation: loadedFor, rows }))
+      .catch(() => activeScope() && setAgentsFeed({ generation: loadedFor, rows: [] }))
     setCaps(null)
     api
       .capabilities()
-      .then((c) => setCaps(c ? c.capabilities : null))
-      .catch(() => setCaps(null))
+      .then((c) => activeScope() && setCaps(c ? c.capabilities : null))
+      .catch(() => activeScope() && setCaps(null))
     void refresh("all")
     const fast = window.setInterval(() => {
       if (document.visibilityState === "visible" || prefsRef.current.notifyApprovals) {
@@ -343,9 +418,23 @@ export function StoreProvider({
       window.removeEventListener("focus", onFocus)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, session.orgId])
+  }, [api, generation])
 
-  const web = useCallback((path = "/") => void openWeb(sessionRef.current.appBase, path), [])
+  const web = useCallback((path = "/") => {
+    const { appBase, orgId, environment } = sessionRef.current
+    void openWeb(appBase, path, { orgId, environment }).then((opened) => {
+      if (!opened) toast("That link can't be opened safely, so Gravitre didn't open it.", "error")
+    })
+  }, [toast])
+
+  const recoveryKeyNow = useCallback(() => scopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
+  const decisionUnconfirmed = useCallback((a: Approval) => markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title }), [recoveryKeyNow])
+  const jobKeyNow = useCallback(() => jobScopeKey(sessionRef.current.orgId, sessionRef.current.environment), [])
+  const jobDecisionUnconfirmed = useCallback(
+    (a: { id: string; title: string }) => markUnconfirmed(jobKeyNow(), { id: a.id, title: a.title }),
+    [jobKeyNow],
+  )
+  const jobUnconfirmed = useCallback((id: string) => isUnconfirmed(jobKeyNow(), id), [jobKeyNow])
 
   useEffect(() => {
     const on = () => {
@@ -364,42 +453,52 @@ export function StoreProvider({
   const approveWithUndo = useCallback(
     (a: Approval) => {
       const id = Date.now() + Math.random()
-      let cancelled = false
-      setHolding((h) => new Set(h).add(a.id))
-      const release = () =>
-        setHolding((h) => {
-          const next = new Set(h)
-          next.delete(a.id)
-          return next
-        })
-      const cancel = () => {
-        cancelled = true
-        window.clearTimeout(timer)
-        release()
-        setToasts((t) => t.filter((x) => x.id !== id))
-      }
-      // Pinned now: the decision belongs to the workspace it was made in, even if the person switches during the undo window.
-      const org = sessionRef.current.orgId
-      // Nothing has been sent yet, so this must not say "Approved". The result toast reports what Core did.
-      setToasts((t) => [...t.slice(-2), { id, text: `Approving: ${a.title}`, tone: "ok", undo: { until: Date.now() + 4000, cancel } }])
-      const timer = window.setTimeout(async () => {
-        setToasts((t) => t.filter((x) => x.id !== id))
-        if (cancelled) return
+      const generation = scopeGeneration.current
+      const activeScope = () => mounted.current && !signedOut.current && generation === scopeGeneration.current
+      if (!activeScope()) return
+      const release = () => setHolding((h) => {
+        const next = new Set(h)
+        next.delete(a.id)
+        return next
+      })
+      const hideToast = () => setToasts((t) => t.filter((x) => x.id !== id))
+      const cancelTimer = approvalWindow.schedule(a.id, async () => {
+        if (!activeScope()) return
+        hideToast()
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          // Not sent at all, so it is safe to say so; it stays in the queue.
+          toast(`You're offline, so the approval for ${a.title} wasn't sent. It's still waiting for you.`, "error")
+          return
+        }
         try {
-          const receipt = approvalReceipt(a.title, await api.approve(a.id, org))
+          const result = await api.approve(a.id, activeScope)
+          if (!activeScope()) return
+          // Only Core's answer decides what this says (the same rules as the web queue).
+          const receipt = approvalReceipt(a.title, result)
           toast(receipt.text, receipt.tone)
         } catch (err) {
-          if (!(err instanceof SignedOutError)) {
+          if (activeScope() && !(err instanceof SignedOutError)) {
+            if (approvalOutcomeUnknown(err)) markUnconfirmed(recoveryKeyNow(), { id: a.id, title: a.title })
             const receipt = approvalFailure(err)
             toast(receipt.text, receipt.tone)
           }
         } finally {
-          await loadApprovals()
-          release()
+          if (activeScope()) {
+            await loadApprovals()
+            if (activeScope()) release()
+          }
         }
-      }, 4000)
+      })
+      if (!cancelTimer) return
+      setHolding((h) => new Set(h).add(a.id))
+      const cancel = () => {
+        if (!cancelTimer() || !activeScope()) return
+        release()
+        hideToast()
+      }
+      setToasts((t) => [...t.slice(-2), { id, text: `Approval scheduled: ${a.title}`, tone: "ok", undo: { until: Date.now() + APPROVAL_UNDO_MS, cancel } }])
     },
-    [api, loadApprovals, toast],
+    [api, approvalWindow, loadApprovals, recoveryKeyNow, toast],
   )
 
   // Keep the tray menu's live rows in step with the app.
@@ -418,32 +517,33 @@ export function StoreProvider({
       .catch(() => {})
   }, [waitingN, runningJob?.title, runningJob?.progress, prefs.tray, runningJob])
 
+  // gravitre://open links: views only, and another workspace only after the person agrees.
+  const [linkPrompt, setLinkPrompt] = useState<LinkPrompt | null>(null)
+  const pendingLinks = useRef<string[]>([])
+
   const switchWorkspace = useCallback(
     (orgId: string, then?: Nav) => {
+      if (signedOut.current || sessionRef.current.orgId === orgId) return
       const next = { ...sessionRef.current, orgId }
-      // Update the ref before React re-renders, so responses already in flight are recognised as stale.
+      scopeGeneration.current++
+      approvalWindow.cancelAll()
       sessionRef.current = next
       saveSession(next)
       onSession(next)
-      // Nothing from the old workspace may act in the new one: its cards, holds and targets go.
-      setNotices([])
+      // Nothing from the old workspace may act in the new one: its targets and prompts go too.
       nativeTarget.current = null
       setLinkPrompt(null)
       setNav(then ?? { view: "home" })
       setOverlay(null)
     },
-    [onSession],
+    [approvalWindow, onSession],
   )
 
-  // gravitre://open links: views only, and another workspace only after the person agrees.
-  const [linkPrompt, setLinkPrompt] = useState<LinkPrompt | null>(null)
-  const pendingLinks = useRef<string[]>([])
-  const meRef = useRef(me)
-  meRef.current = me
   const handleLinks = useCallback(
     (urls: string[]) => {
+      if ("error" in BUILD_PROFILE) return
       for (const url of urls) {
-        const link = parseOpenLink(url)
+        const link = parseOpenLink(url, BUILD_PROFILE)
         if (!link) continue
         const decision = decideOpenLink(link, sessionRef.current.orgId, meRef.current?.organizations ?? null)
         if (decision.kind === "wait") pendingLinks.current.push(url)
@@ -487,9 +587,30 @@ export function StoreProvider({
   )
 
   const signOut = useCallback(() => {
+    signedOut.current = true
+    scopeGeneration.current++
+    approvalWindow.cancelAll()
+    clearAllAgentChoices()
+    // Nothing from this account stays on the computer for the next person who signs in:
+    // the tray stops showing this workspace's counts, and unconfirmed decisions are forgotten.
+    clearAllUnconfirmed()
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke("set_tray_status", { approvals: 0, running: null, progress: null, visible: prefsRef.current.tray }))
+      .catch(() => {})
     clearSession()
     onSession(null)
-  }, [onSession])
+  }, [approvalWindow, onSession])
+
+  // Read for the scope as it is now, so a switch never shows or sends the previous workspace's choice.
+  const agentsNow = agentsFeed && agentsFeed.generation === generation ? agentsFeed.rows : null
+  const agentKey = agentChoiceKey(sessionRef.current.orgId, sessionRef.current.environment)
+  const [, setAgentChoiceVersion] = useState(0)
+  const agentId = effectiveAgentChoice(readAgentChoice(agentKey), agentsNow)
+  const setAgentId = useCallback((id: string) => {
+    if (signedOut.current) return
+    saveAgentChoice(agentChoiceKey(sessionRef.current.orgId, sessionRef.current.environment), id)
+    setAgentChoiceVersion((v) => v + 1)
+  }, [])
 
   const value: Store = {
     api,
@@ -508,7 +629,9 @@ export function StoreProvider({
     assignments,
     activity,
     totals,
-    agents,
+    agents: agentsNow ?? [],
+    agentId,
+    setAgentId,
     refresh,
     toast,
     toasts,
@@ -520,10 +643,14 @@ export function StoreProvider({
     canApprove: caps == null || caps.includes("approve_writes"),
     synced: { at: approvals.at, offline },
     web,
+    decisionUnconfirmed,
+    jobDecisionUnconfirmed,
+    jobUnconfirmed,
     switchWorkspace,
     linkPrompt,
     answerLinkPrompt,
     signOut,
+    scopeCheck,
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

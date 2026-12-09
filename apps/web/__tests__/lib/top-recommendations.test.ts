@@ -86,7 +86,7 @@ describe("top recommendations", () => {
     { id: "rec-2", title: "Unknown play", description: "d", kind: "x", sources: [], recommended_play_key: "not-in-catalog", advisory_only: true, approval_required: true, business_impact: null, outcome_verified: false },
   ]
 
-  it("ranks goal movers first, closest to running first, then supporting, then Nexus evidence", () => {
+  it("ranks goal movers first, closest to running first, then supporting, then evidence", () => {
     const items = buildTopRecommendations({ goals, evidence, plays })
     expect(items.map((i) => i.playKey)).toEqual(["ticket-intake", "sla-rescue", "containment", "customer-rescue", "not-in-catalog"])
   })
@@ -95,7 +95,7 @@ describe("top recommendations", () => {
     const items = buildTopRecommendations({ goals, evidence, plays })
     expect(reasonLine(items[1])).toBe("Moves the main number of “Reduce SLA breaches”.")
     expect(reasonLine(items[2])).toBe("Supports “Reduce SLA breaches”.")
-    expect(reasonLine(items[3])).toBe("Nexus: Review cross-system customer records. Review before acting.")
+    expect(reasonLine(items[3])).toBe("Evidence: Review cross-system customer records. Review before acting.")
     const unknown = items.at(-1)!
     expect(unknown.inCatalog).toBe(false)
     expect(unknown.connected).toEqual({ state: "unknown" })
@@ -136,12 +136,12 @@ describe("what a recommendation rests on", () => {
     const [a, b] = items.map((i) => i.reasons[0]) as Array<Extract<(typeof items)[0]["reasons"][0], { kind: "evidence" }>>
     expect(evidenceLine(a)).toBe("Confirmed match across 14 records in 2 connected systems.")
     expect(evidenceLine(b)).toBe("Possible match across 3 records in 2 connected systems. Not confirmed yet.")
-    expect(impactLine(a)).toBe("No impact estimate. Nexus doesn’t claim this Play will cause a change.")
-    expect(impactLine(b)).toContain("Nexus estimates an impact of 1,200.")
+    expect(impactLine(a)).toBe("No impact estimate. It doesn’t claim this play will cause a change.")
+    expect(impactLine(b)).toContain("Estimated impact: 1,200.")
   })
 
   it("says how the goal is counted, and that unknown is unknown", () => {
-    expect(measureLine(goals[0])).toBe("Counted on SLA breach rate, target 5 per month. No verified value yet.")
+    expect(measureLine(goals[0])).toBe("Counted on SLA breach rate, target 5, last 30 days. No verified value yet.")
     expect(measureLine(goals[1])).toContain("Measurement not set yet")
   })
 
@@ -235,5 +235,17 @@ describe("group headers, relevance and evidence strength", () => {
     expect(relevanceOf(rec())).toBeNull()
     expect(strengthLabel(rec())).toBeNull()
     expect(strengthLabel(rec({ reasons: [{ kind: "evidence", id: "e", title: "t", description: "d", verified: false }] }))?.label).toBe("Strength not reported")
+  })
+})
+
+describe("label audit", () => {
+  it("uses the product's words: no internal names, no overstated authority", async () => {
+    const mod = await import("@/lib/plays/top-recommendations")
+    const labels = [...Object.values(mod.BASIS_LABEL), ...Object.values(mod.CAN_ACT_LABEL), ...Object.values(mod.INSTALLED_LABEL)]
+    for (const label of labels) {
+      expect(label).not.toMatch(/nexus/i)
+      expect(label.charAt(0)).toBe(label.charAt(0).toUpperCase())
+    }
+    expect(mod.CAN_ACT_LABEL.yes).toBe("Act granted")
   })
 })
