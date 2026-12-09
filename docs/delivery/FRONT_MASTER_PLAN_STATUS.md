@@ -1,0 +1,70 @@
+# Front Master Plan status (repository mirror)
+
+Updated 2026-12-09. Owner of this file: Front engineering.
+
+This is a mirror kept in the repository so that every status points at a commit and a log. The authoritative checklist is the Master Plan Command Centre, which can't be reached from the engineering container. Algo reconciles the two.
+
+Certification still goes through the 12 QA gates, and E01–E24 traceability is unchanged. This file adds no new criteria and no certification of its own. Local results here are not M1, M2, M3 or release certification. `main` has not been changed and nothing has been deployed.
+
+Statuses: **Complete**, **In Progress**, **Blocked** or **Not Started**. An item is Complete only when its acceptance evidence exists, not because code was pushed.
+
+## Summary
+
+| Item | Status | What's done (evidence) | What's left, and who owns it |
+|---|---|---|---|
+| FRONT-001 Creative direction and design quality | **Blocked** | Audit of 96 route × persona × viewport combinations; contrast comparisons in `FRONT_001_CONTRAST_COMPARISONS.md`. Reviewed Chromium screenshot baselines are in the journey suite. | An explicit design review against the approved baseline → **product/design owner** |
+| FRONT-002 Capability traceability | **In Progress** | Map in `FRONT_002_CAPABILITY_MAP.md`. Mobile rows are added below. | The "hosted" and "installed" columns need hosted and installed runs → **release owner** |
+| FRONT-003 Persona journeys | **Blocked** | SMB, MSP and enterprise journeys pass locally against fixtures (see FRONT-005). | Hosted sign-in for each role (`front-port/front-q-1432900/ROLE-MATRIX.md`) → **release owner** |
+| FRONT-004 Integrated acceptance | **In Progress** | Build, smoke and suite on the exact candidate `9ff219665` (below). | Joined captures on the integrated tree → **Algo**; hosted evidence → **release owner** |
+| FRONT-005 Web browser app | **In Progress** | Chromium: suite passes on the exact candidate. Firefox: every functional journey passes; see the engine table. | WebKit result (running); Firefox/WebKit screenshot baselines need a reviewer (not replaced by Front); screen readers and hosted Web Vitals → **QA** |
+| FRONT-006 Desktop | **Blocked** | QA profile, audio entitlement, hardened runtime; local unsigned build; tests in `FRONT_006_DESKTOP_RUNBOOK.md`. | Signing certificate, notarization, updater key, QA origins, devices → **release owner** (`front-port/front-q-1432900/DESKTOP-DISTRIBUTION-MATRIX.md`) |
+| FRONT-007 Mobile | **In Progress** | Slices 1–4 on `development` (below). | Core to accept `client: "mobile"` (**Core owner**, via Algo); Android Keystore; device, simulator, signing (**release owner**); Activity, Nexus and Voice slices (Front) |
+
+## Evidence
+
+### Exact web candidate (FRONT-004, FRONT-005)
+
+Commit `9ff219665` (Next 16.4.5), tree `33f7d021…`, on `development`.
+
+- `next build`: exit 0, `BUILD_ID` `Rjr_Wx0RcCFiZjAbjL_Mp`, 430/430 pages. Peak memory about 2.1 GB RSS during TypeScript; a runner needs at least 4 GB.
+- `next start` smoke: `/mobile/connect` 200; `/plays` logged out 307 to login.
+- `/mobile/connect` vitest: 5/5.
+- Front journey suite, Chromium 1228 (the pinned build): 179 passed, 51 skipped, 0 failed.
+- The web tree matches `0505d1604`, where typecheck passed, lint had 0 errors, vitest had 2,588 passed and 5 skipped, and the guard scripts passed.
+
+### Browser engines (FRONT-005)
+
+Run on `e68ba3345` against `next build` + `next start`, with the pinned Playwright browsers.
+
+| Engine | Functional journeys | Screenshot comparisons | Status |
+|---|---|---|---|
+| Chromium 1228 | Pass | Pass against the reviewed baselines | PASS (local, fixtures) |
+| Firefox 1532 | Pass | 8 of 8 fail: no Firefox baselines exist, so there was nothing to compare against | Functional PASS; visual **OPEN** — needs reviewed Firefox baselines |
+| WebKit 2311 | Running | Running | **Pending** |
+
+Front did not create or replace any baseline. The reviewed Chromium baselines are unchanged.
+
+### FRONT-007 mobile slices on `development`
+
+| Slice | Commit | Checks |
+|---|---|---|
+| 1–2: phone sign-in, secure session, approvals | `da928a0db` | vitest 30; mutations caught; `cargo test` 2 |
+| 3: Assignments with the same decision rules | `420e671e8` | vitest 47; 10 mutations caught; `tsc -b`, `vite build` |
+| 4: workspace switching from Core's list | `f39576085` | vitest 55; 5 mutations caught; `tsc -b`, `vite build` |
+
+The phone uses the same backend endpoints, `x-org-id`/`x-environment` scoping and decision rules as desktop, by importing the desktop modules. It adds no business logic or access rules of its own. Details: `apps/mobile/APPROACH.md`.
+
+FRONT-002 mobile rows:
+
+| Capability | Phone | Status |
+|---|---|---|
+| Sign in from the web, secure session | `/mobile/connect` → `gravitre://` | Local PASS; blocked on Core accepting `client: "mobile"` |
+| Approvals: list, decide, hold an unknown outcome | Approvals tab | Local PASS |
+| Assignments: list, approve, reject, pause | Assignments tab | Local PASS |
+| Workspace switch | Header picker | Local PASS |
+| Activity, Nexus, Voice | — | Not Started |
+
+## Interface requests (routed through Algo; Front does not change Core)
+
+1. Core: `POST /api/auth/companion-session` must accept `client: "mobile"` (`backend/app/routers/companion_auth.py`). It blocks real phone sign-in.
+2. Core: CR-3 `linkedRecords` and `attributionStatus`, needed for verified Goal results.
