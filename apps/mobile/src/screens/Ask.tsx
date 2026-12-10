@@ -137,7 +137,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline }: Props
           <ul className="list" aria-label="Conversations">
             {convs.map((c) => (
               <li key={c.id}>
-                <button className="row" onClick={() => void openConv(c.id)}>
+                <button className="conv" onClick={() => void openConv(c.id)}>
                   <span className="title">{c.title || "Conversation"}</span>
                   {c.preview ? <span className="muted">{c.preview}</span> : null}
                 </button>

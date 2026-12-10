@@ -1,0 +1,35 @@
+/**
+ * Rendered-test harness for the phone app: the real App, signed in with a seeded in-memory
+ * session, talking to the production API origin, which the Playwright spec answers itself.
+ * Served only by the Vite dev server for e2e; `vite build` bundles index.html alone, so this
+ * page is never part of the app.
+ */
+import { StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+import { App } from "../src/App"
+import { createSessionKeeper } from "../src/lib/session-keeper"
+import { PRODUCTION_PROFILE } from "../src/lib/profile"
+import { memorySecureStore } from "../src/lib/secure-store"
+import { createVerifierVault } from "../src/lib/handoff"
+import "../src/styles.css"
+
+const secure = memorySecureStore()
+await secure.set(
+  "session",
+  JSON.stringify({
+    accessToken: "fixture-token",
+    refreshToken: "fixture-refresh",
+    expiresAt: null,
+    orgId: "org-a",
+    environment: "production",
+    apiBase: PRODUCTION_PROFILE.apiBase,
+    appBase: PRODUCTION_PROFILE.appBase,
+  }),
+)
+const keeper = createSessionKeeper(secure, PRODUCTION_PROFILE)
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App keeper={keeper} profile={PRODUCTION_PROFILE} openWeb={async () => true} listenForLinks={() => () => {}} vault={createVerifierVault(secure)} />
+  </StrictMode>,
+)

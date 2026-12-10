@@ -96,6 +96,19 @@ Slice 7 checks: phone `vitest` 112 (13 new); `tsc -b`, `vite build`, `cargo test
 - **Done:** `client: "mobile"` and the S256 handoff (`e295cdf65`), and server-side sign-out (`/api/auth/companion-logout`), are published and used by the phone.
 - **Open, non-blocking:** a `"mobile"` conversation origin. Today both the API (422) and the database constraint (`conversations_surface_check`, SQLSTATE 23514) refuse it. Core's private candidate `c45a285` adds it to both. Front opts in only after the migration is applied and the API is released, changing just the `createConversation(text, null)` call. Until then the phone sends no surface.
 
+## Rendered in real browser engines (FRONT-007)
+
+`apps/mobile/e2e/phone.spec.ts` with `apps/mobile/playwright.config.ts` renders the real `App` in WebKit (iPhone 13, standing in for WKWebView) and Chromium (Pixel 7, standing in for the Android WebView). It uses `e2e/harness.html`, a dev-server-only page that seeds an in-memory session; `vite build` bundles `index.html` alone, so the harness is never shipped. The spec answers Core itself. For Approvals, Assignments, Activity, Ask and Talk it checks:
+- axe-core WCAG 2.2 A/AA: no serious or critical violations (the axe-core already pinned through the web app's lockfile, no new dependency);
+- no sideways scrolling;
+- every visible button, link and select at least 44 × 44 px;
+- no script or console errors;
+- no request to any origin but the signed-in Gravitre API.
+
+It found three defects, now fixed: Ask conversation rows were unstyled native buttons, so they had the browser's grey background (muted text failed contrast in WebKit) and were under the target size (Chromium). The Type/Talk switch buttons were 36 px tall. Each of the four checks was shown to fail on a planted fault (a too-small button, a low-contrast row, a thrown error, a request to another host).
+
+Run: `cd apps/mobile && PLAYWRIGHT_BROWSERS_PATH=<pinned browsers> npx playwright test -c playwright.config.ts`. This is not a device or Tauri test: the native shell, Keychain, deep links and the microphone still need a simulator or phone.
+
 ## Not run here, and why
 
 | Check | Status | Blocker |
