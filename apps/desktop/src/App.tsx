@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { StoreProvider, useStore, type Toast, type View } from "./store"
-import { clearPendingSignIn, loadPendingSignIn, parseAuthDeepLink, restoreSession, saveSession, type DesktopSession } from "./lib/session"
+import { clearPendingSignIn, loadPendingSignIn, restoreSession, saveSession, type DesktopSession } from "./lib/session"
+import { HANDOFF_LOST, parseHandoffLink, redeemHandoff, redemptionMessage, takeVerifier } from "./lib/handoff"
 import { desktopRelease, type DesktopRelease } from "./lib/api"
 import { BUILD_PROFILE } from "./lib/profile"
 import { updatePlan } from "./lib/update"
@@ -299,6 +300,15 @@ function Themed({ children }: { children: React.ReactNode }) {
   return <div className={`g ${dark ? "dark" : ""}`}>{children}</div>
 }
 
+function isAuthLink(url: string, scheme: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === `${scheme}:` && (u.hostname || u.pathname.replace(/^\/*/, "").split("/")[0]) === "auth"
+  } catch {
+    return false
+  }
+}
+
 export default function App() {
   const [session, setSession] = useState<DesktopSession | null>(null)
   // Tokens come from the OS credential store, which answers asynchronously.
@@ -328,24 +338,41 @@ export default function App() {
     })
   }, [])
 
-  // gravitre://auth links come from /desktop/connect; only the sign-in started here is accepted.
+  // gravitre://auth links come from /desktop/connect and carry only Core's single-use handoff id;
+  // only the sign-in started here is redeemed, with the verifier this app kept in memory.
   useEffect(() => {
-    const handle = (urls: string[]) => {
-      for (const url of urls) {
-        const link = "error" in BUILD_PROFILE ? null : parseAuthDeepLink(url, BUILD_PROFILE)
-        if (!link) continue
-        const expected = loadPendingSignIn()
-        if (!expected || expected.expired || link.code !== expected.code) {
-          setNotice("That sign-in link doesn't match this computer's code. Start again from here.")
-          continue
-        }
-        clearPendingSignIn()
-        linked.current = true
-        saveSession(link.session)
-        setNotice(null)
-        setWelcome(true)
-        setSession(link.session)
+    const finish = async (url: string) => {
+      if ("error" in BUILD_PROFILE) return
+      const link = parseHandoffLink(url, BUILD_PROFILE)
+      if (!link) {
+        if (isAuthLink(url, BUILD_PROFILE.scheme)) setNotice("That sign-in link wasn't complete or came from an older Gravitre page. Start again from here.")
+        return
       }
+      const expected = loadPendingSignIn()
+      if (!expected || expected.expired || link.code !== expected.code) {
+        setNotice("That sign-in link doesn't match this computer's code. Start again from here.")
+        return
+      }
+      // Claimed before anything is awaited, so a second copy of the link finds no sign-in to finish.
+      clearPendingSignIn()
+      const verifier = takeVerifier(link.code)
+      if (!verifier) {
+        setNotice(HANDOFF_LOST)
+        return
+      }
+      const result = await redeemHandoff(link, verifier, "desktop")
+      if (result.kind !== "ok") {
+        setNotice(redemptionMessage(result))
+        return
+      }
+      linked.current = true
+      saveSession(result.session)
+      setNotice(null)
+      setWelcome(true)
+      setSession(result.session)
+    }
+    const handle = (urls: string[]) => {
+      for (const url of urls) void finish(url)
     }
     let off: (() => void) | null = null
     let alive = true

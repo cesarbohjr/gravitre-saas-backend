@@ -18,7 +18,7 @@ Statuses: **Complete**, **In Progress**, **Blocked** or **Not Started**. An item
 | FRONT-004 Integrated acceptance | **In Progress** | Build, smoke and suite on the exact candidate `9ff219665` (below). | Joined captures on the integrated tree → **Algo**; hosted evidence → **release owner** |
 | FRONT-005 Web browser app | **In Progress** | Chromium: suite passes on the exact candidate. Firefox and WebKit: every functional, accessibility (axe) and safeguard journey passes; see the engine table. | Firefox/WebKit screenshot baselines need a reviewer (not replaced by Front); screen readers and hosted Web Vitals → **QA** |
 | FRONT-006 Desktop | **Blocked** | QA profile, audio entitlement, hardened runtime; local unsigned build; tests in `FRONT_006_DESKTOP_RUNBOOK.md`. | Signing certificate, notarization, updater key, QA origins, devices → **release owner** (`front-port/front-q-1432900/DESKTOP-DISTRIBUTION-MATRIX.md`) |
-| FRONT-007 Mobile | **Blocked** | Slices 1–5, the Front-owned session handling, and the phone's cutover to Core's published S256 handoff (`e295cdf65`) on `development` (below; `FRONT_007_SESSION_CONTRACT.md`). | Integrated regression on the reconciled commit (**Algo**). iOS and Android lifecycle acceptance on a device or simulator (**release owner**). Android Keystore storage, then the desktop callback cutover, Nexus and Voice (Front). Activity empty-on-storage-failure (**Core**) |
+| FRONT-007 Mobile | **Blocked** | Slices 1–5, the Front-owned session handling, and the phone's cutover to Core's published S256 handoff (`e295cdf65`) on `development` (below; `FRONT_007_SESSION_CONTRACT.md`). | Integrated regression on the reconciled commit (**Algo**). iOS and Android lifecycle acceptance on a device or simulator (**release owner**). Android Keystore storage, phone server-side sign-out, then Nexus and Voice (Front). Activity now returns 503 when unavailable (Core `8ac6b7034`); Front to confirm both apps show it |
 
 ## Evidence
 
@@ -58,7 +58,8 @@ Front did not create or replace any baseline. The reviewed Chromium baselines ar
 | 5: Activity (read-only, safe links) | `d873a94d5` | vitest 76; 5 mutations caught; `tsc -b`, `vite build` |
 | Desktop Activity: mapping, filters, safe link, A→B isolation | `78f7e88ba` | desktop vitest 114; 2 mutations caught |
 | Regression: resume after expiry (one refresh), sign-out during an in-flight refresh | `fd2bd74d9` (local `6dc1d3ffe` was never pushed and was rebased onto Core's `b4e05bfc1`; `e295cdf65` is Core's change, not Front's) | phone vitest 78; 2 mutations caught |
-| Callback cutover to Core's S256 handoff (web `/mobile/connect` + phone); no token in the link | this commit | phone vitest 88, cargo 3, web vitest 2591 passed / 5 skipped; 9 mutations caught |
+| Callback cutover to Core's S256 handoff (web `/mobile/connect` + phone); no token in the link | `8223da7a0` | phone vitest 88, cargo 3, web vitest 2591 passed / 5 skipped; 9 mutations caught |
+| Desktop callback cutover to the same handoff (web `/desktop/connect` + desktop app; verifier in memory only); token links refused by both apps; shared protocol in `apps/desktop/src/lib/handoff.ts` | this commit | desktop vitest 119, node 11; web vitest 2595 passed / 5 skipped; phone 88; 11 mutations caught |
 
 The phone uses the same backend endpoints, `x-org-id`/`x-environment` scoping and decision rules as desktop, by importing the desktop modules. It adds no business logic or access rules of its own. Details: `apps/mobile/APPROACH.md`.
 

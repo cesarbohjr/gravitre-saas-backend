@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
 import { ApiError, createApi, DesktopSessionChangedError, SignedOutError } from "../lib/api"
 import { APPROVAL_UNCONFIRMED, approvalFailure, approvalReceipt, CANT_REACH, errorText } from "../lib/receipt"
-import { parseAuthDeepLink, type DesktopSession } from "../lib/session"
+import { type DesktopSession } from "../lib/session"
+import { parseHandoffLink } from "../lib/handoff"
+import { PRODUCTION_PROFILE } from "../lib/profile"
 
 const base: DesktopSession = {
   accessToken: "old-access",
@@ -185,17 +187,21 @@ describe("load errors", () => {
 
 describe("gravitre://auth deep links", () => {
   it("rejects hosts outside Gravitre's and falls back to production", () => {
-    const link = parseAuthDeepLink(
-      "gravitre://auth?access_token=t&org_id=o&code=abc%20def&api_base=https://evil.example.com&app_base=http://gravitre.app",
+    const link = parseHandoffLink(
+      "gravitre://auth?handoff_id=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH&org_id=o&code=abc%20def&api_base=https://evil.example.com&app_base=http://gravitre.app",
+      PRODUCTION_PROFILE,
     )
     expect(link?.code).toBe("ABCDEF")
-    expect(link?.session.apiBase).toBe("https://gravitre-saas-backend-production.up.railway.app")
-    expect(link?.session.appBase).toBe("https://gravitre.app")
+    expect(link?.apiBase).toBe("https://gravitre-saas-backend-production.up.railway.app")
+    expect(link?.appBase).toBe("https://gravitre.app")
   })
 
-  it("ignores links that are not sign-in links or lack a token", () => {
-    expect(parseAuthDeepLink("gravitre://open?view=appr")).toBeNull()
-    expect(parseAuthDeepLink("gravitre://auth?org_id=o")).toBeNull()
-    expect(parseAuthDeepLink("https://gravitre.app/auth?access_token=t&org_id=o")).toBeNull()
+  it("ignores links that are not sign-in links, lack a handoff, or carry a token", () => {
+    expect(parseHandoffLink("gravitre://open?view=appr", PRODUCTION_PROFILE)).toBeNull()
+    expect(parseHandoffLink("gravitre://auth?org_id=o", PRODUCTION_PROFILE)).toBeNull()
+    expect(parseHandoffLink("https://gravitre.app/auth?handoff_id=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH&org_id=o", PRODUCTION_PROFILE)).toBeNull()
+    // The token-bearing link of older web pages is never accepted, even next to a valid handoff.
+    expect(parseHandoffLink("gravitre://auth?access_token=t&org_id=o", PRODUCTION_PROFILE)).toBeNull()
+    expect(parseHandoffLink("gravitre://auth?handoff_id=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH&refresh_token=r&org_id=o", PRODUCTION_PROFILE)).toBeNull()
   })
 })

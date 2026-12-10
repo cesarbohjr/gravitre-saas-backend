@@ -2,13 +2,25 @@ import { useEffect, useState, type ReactNode } from "react"
 import { openWeb, type DesktopRelease } from "../lib/api"
 import { clearPendingSignIn, formatCode, loadPendingSignIn, newSignInCode, PENDING_TTL_MS, savePendingSignIn, type PendingSignIn } from "../lib/session"
 import { BUILD_PROFILE } from "../lib/profile"
+import { connectQuery, dropVerifier, heldChallenge, holdVerifier } from "../lib/handoff"
 import { useStore } from "../store"
 import { Icon, MarkTile, WorkspaceTile, type IconName } from "../ui"
 
 // This build's own web origin: a QA build signs in on its QA origin, never on gravitre.app.
 const APP_BASE = "error" in BUILD_PROFILE ? null : BUILD_PROFILE.appBase
 const APP_HOST = APP_BASE ? new URL(APP_BASE).host : "gravitre.app"
-const linkFor = (code: string) => `${APP_BASE}/desktop/connect?code=${code}`
+// Only the challenge goes to the browser; the verifier stays in this app's memory.
+const linkFor = (code: string, challenge: string) => `${APP_BASE}/desktop/connect?${connectQuery(code, challenge)}`
+
+/** A sign-in waiting in storage is only resumable while this app still holds its verifier. */
+function resumablePending(): PendingSignIn | null {
+  const p = loadPendingSignIn()
+  if (p && !p.expired && !heldChallenge(p.code)) {
+    clearPendingSignIn()
+    return null
+  }
+  return p
+}
 
 function Frame({ children }: { children: ReactNode }) {
   return (
@@ -50,8 +62,13 @@ export function SignIn({ notice }: { notice: string | null }) {
 }
 
 function SignInFlow({ notice }: { notice: string | null }) {
-  const [pending, setPending] = useState<PendingSignIn | null>(() => loadPendingSignIn())
+  const [pending, setPending] = useState<PendingSignIn | null>(resumablePending)
   const [copied, setCopied] = useState(false)
+
+  // A link was answered (refused, expired or failed): show whether a sign-in is still waiting.
+  useEffect(() => {
+    if (notice) setPending(resumablePending())
+  }, [notice])
 
   // The browser has five minutes to answer; after that the screen says so.
   useEffect(() => {
@@ -61,16 +78,23 @@ function SignInFlow({ notice }: { notice: string | null }) {
     return () => window.clearTimeout(t)
   }, [pending])
 
-  const start = () => {
+  const begin = async (): Promise<string> => {
     const code = newSignInCode()
+    const challenge = await holdVerifier(code)
     savePendingSignIn(code)
     setPending(loadPendingSignIn())
+    return linkFor(code, challenge)
+  }
+
+  const start = async () => {
     setCopied(false)
-    if (APP_BASE) void openWeb(APP_BASE, linkFor(code))
+    const url = await begin()
+    if (APP_BASE) void openWeb(APP_BASE, url)
   }
 
   const cancel = () => {
     clearPendingSignIn()
+    dropVerifier()
     setPending(null)
   }
 
@@ -81,17 +105,14 @@ function SignInFlow({ notice }: { notice: string | null }) {
         <H>Sign-in timed out</H>
         <P>We didn't hear back from your browser within 5 minutes.</P>
         <Actions>
-          <button className="btn btn-p btn-lg" onClick={start}>
+          <button className="btn btn-p btn-lg" onClick={() => void start()}>
             Try again
           </button>
           <button
             className="btn btn-q"
             onClick={() => {
-              const code = newSignInCode()
-              savePendingSignIn(code)
-              setPending(loadPendingSignIn())
-              void navigator.clipboard
-                .writeText(linkFor(code))
+              void begin()
+                .then((url) => navigator.clipboard.writeText(url))
                 .then(() => setCopied(true))
                 .catch(() => setCopied(false))
             }}
@@ -119,7 +140,13 @@ function SignInFlow({ notice }: { notice: string | null }) {
           </p>
         ) : null}
         <Actions>
-          <button className="btn btn-p btn-lg" onClick={() => APP_BASE && void openWeb(APP_BASE, linkFor(pending.code))}>
+          <button
+            className="btn btn-p btn-lg"
+            onClick={() => {
+              const challenge = heldChallenge(pending.code)
+              if (APP_BASE && challenge) void openWeb(APP_BASE, linkFor(pending.code, challenge))
+            }}
+          >
             Open browser again
           </button>
           <button className="btn btn-q" onClick={cancel}>
@@ -141,7 +168,7 @@ function SignInFlow({ notice }: { notice: string | null }) {
         </p>
       ) : null}
       <Actions>
-        <button className="btn btn-p btn-lg" onClick={start}>
+        <button className="btn btn-p btn-lg" onClick={() => void start()}>
           Sign in with your browser
         </button>
       </Actions>

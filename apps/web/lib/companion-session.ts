@@ -12,8 +12,11 @@ export type CompanionSession = {
   expiresAt: number | null
 }
 
-/** Clients that still receive tokens directly. The phone never does: it uses createCompanionHandoff. */
-export type CompanionClient = "desktop" | "extension"
+/**
+ * The only client that still receives tokens directly is the browser extension, which gets them
+ * through chrome.runtime messaging, never a URL. The desktop and phone apps use createCompanionHandoff.
+ */
+export type CompanionClient = "extension"
 
 export async function createCompanionSession(
   webAccessToken: string,

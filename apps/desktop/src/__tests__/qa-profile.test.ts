@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { PRODUCTION_PROFILE, desktopProfile } from "../lib/profile"
-import { parseAuthDeepLink } from "../lib/session"
+import { parseHandoffLink } from "../lib/handoff"
 
 /**
  * A QA build is a separate app: its own identity, callback scheme, storage and origins. It never
@@ -13,7 +13,7 @@ const qa = () => {
   if ("error" in p) throw new Error(p.error)
   return p
 }
-const link = (scheme: string) => `${scheme}://auth?access_token=t&org_id=o&code=ABC&api_base=https://gravitre-saas-backend-production.up.railway.app&app_base=https://gravitre.app`
+const link = (scheme: string) => `${scheme}://auth?handoff_id=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH&org_id=o&code=ABC&api_base=https://gravitre-saas-backend-production.up.railway.app&app_base=https://gravitre.app`
 
 describe("desktop build profiles", () => {
   it("production is the default, with its own scheme and origins", () => {
@@ -34,13 +34,12 @@ describe("desktop build profiles", () => {
 
 describe("cross-rejection of sign-in links", () => {
   it("production accepts gravitre:// and refuses gravitre-qa://", () => {
-    expect(parseAuthDeepLink(link("gravitre"))?.session.orgId).toBe("o")
-    expect(parseAuthDeepLink(link("gravitre-qa"))).toBeNull()
-    expect(parseAuthDeepLink(link("gravitre-qa"), PRODUCTION_PROFILE)).toBeNull()
+    expect(parseHandoffLink(link("gravitre"), PRODUCTION_PROFILE)?.orgId).toBe("o")
+        expect(parseHandoffLink(link("gravitre-qa"), PRODUCTION_PROFILE)).toBeNull()
   })
   it("QA accepts gravitre-qa:// only, and keeps its own origins whatever the link says", () => {
-    expect(parseAuthDeepLink(link("gravitre"), qa())).toBeNull()
-    const signedIn = parseAuthDeepLink(link("gravitre-qa"), qa())
-    expect(signedIn?.session).toMatchObject({ apiBase: "https://gravitre-saas-backend-qa.up.railway.app", appBase: "https://qa.gravitre.app" })
+    expect(parseHandoffLink(link("gravitre"), qa())).toBeNull()
+    const signedIn = parseHandoffLink(link("gravitre-qa"), qa())
+    expect(signedIn).toMatchObject({ apiBase: "https://gravitre-saas-backend-qa.up.railway.app", appBase: "https://qa.gravitre.app" })
   })
 })

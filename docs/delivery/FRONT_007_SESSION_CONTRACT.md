@@ -158,7 +158,14 @@ Core published the handoff in `e295cdf65` (`backend/app/routers/companion_auth.p
 - Mutations caught (9):
   - phone: token-link refusal, client name, 410 mapping, verifier deletion, claim-before-await, screen reset;
   - web: challenge sent, no token in link, S256 required.
-- **Not yet cut over:** the desktop app (Core still accepts its challenge-less request, so it keeps working) and the browser extension, which uses `chrome.runtime.sendMessage`, not a URL. Desktop's cutover is the next Front slice. Server-side sign-out (`/api/auth/companion-logout`, now published) isn't called by the phone yet.
+- **Desktop cut over too.** The protocol is now shared between the apps, in `apps/desktop/src/lib/handoff.ts`.
+  - The desktop app keeps the verifier in memory only, never on disk. If the app is restarted mid-sign-in, the waiting sign-in is dropped and a late link isn't redeemed ("lost track", start again).
+  - `/desktop/connect` sends `{client: "desktop", code_challenge, code_challenge_method: "S256"}`. If the request has no S256 challenge, it sends nothing and asks the person to update the app. The link carries only `handoff_id`.
+  - Both apps refuse a link that carries a token. Desktop tells the person the link came from an older page.
+  - `createCompanionSession` (tokens straight in the answer) is now typed for the browser extension only. The extension gets them through `chrome.runtime.sendMessage`, never a URL.
+  - Tests: desktop `sign-in-handoff.test.tsx` (5, app-level), web `desktop-connect.test.tsx` (4), and the parser tests moved to the handoff link.
+  - Mutations caught (11): token-link refusal, client name, claim-before-await, screen reset, verifier taken once, dropping a waiting sign-in after a restart, 403 mapping, no token in the web link, S256 required.
+- **Not yet done:** server-side sign-out (`/api/auth/companion-logout`, published) isn't called by either app yet.
 
 ## Device verification (2026-12-09)
 

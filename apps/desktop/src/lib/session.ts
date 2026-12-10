@@ -206,39 +206,4 @@ export function isAllowedBase(value: string): boolean {
   return allowedBase(value, "") === value
 }
 
-export type AuthDeepLink = { session: DesktopSession; code: string }
-
-/**
- * gravitre://auth (gravitre-qa://auth in a QA build)?access_token&refresh_token&expires_at&org_id&code&api_base&app_base
- * The caller must check `code` against the sign-in it started.
- */
-export function parseAuthDeepLink(url: string, profile: DesktopProfile = PRODUCTION_PROFILE): AuthDeepLink | null {
-  try {
-    const parsed = new URL(url)
-    // Each build answers only its own callback scheme: a QA link never signs in production, and
-    // a production link never signs in QA.
-    if (parsed.protocol !== `${profile.scheme}:`) return null
-    const host = parsed.hostname || parsed.pathname.replace(/^\/*/, "").split("/")[0]
-    if (host !== "auth") return null
-    const q = parsed.searchParams
-    const accessToken = q.get("access_token") || ""
-    const orgId = q.get("org_id") || ""
-    if (!accessToken || !orgId) return null
-    const expiresAt = Number(q.get("expires_at"))
-    return {
-      code: (q.get("code") || "").toUpperCase().replace(/\s+/g, ""),
-      session: {
-        accessToken,
-        refreshToken: q.get("refresh_token") || "",
-        expiresAt: Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
-        orgId,
-        environment: q.get("environment") || "production",
-        // A QA build keeps its own origins whatever the link says.
-        apiBase: profile.name === "qa" ? profile.apiBase : allowedBase(q.get("api_base") || "", profile.apiBase),
-        appBase: profile.name === "qa" ? profile.appBase : allowedBase(q.get("app_base") || "", profile.appBase),
-      },
-    }
-  } catch {
-    return null
-  }
-}
+// Sign-in links carry Core's single-use handoff id, never a token: see ./handoff.ts.

@@ -118,10 +118,10 @@ describe("phone sign-in page", () => {
 describe("companion session errors", () => {
   it("keeps Core's sentence but never a validation list", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "This account has no email address" }), { status: 400 })))
-    await expect(createCompanionSession("t", "desktop")).rejects.toThrow("This account has no email address")
+    await expect(createCompanionSession("t", "extension")).rejects.toThrow("This account has no email address")
     await expect(createCompanionHandoff("t", "mobile", CHALLENGE)).rejects.toThrow("This account has no email address")
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: [{ msg: "x" }] }), { status: 422 })))
-    await expect(createCompanionSession("t", "desktop")).rejects.toThrow("Could not create a session for this device. Try again.")
+    await expect(createCompanionSession("t", "extension")).rejects.toThrow("Could not create a session for this device. Try again.")
     await expect(createCompanionHandoff("t", "mobile", CHALLENGE)).rejects.toThrow("Could not create a session for this device. Try again.")
   })
 })

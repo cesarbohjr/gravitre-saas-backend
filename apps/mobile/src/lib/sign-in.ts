@@ -1,6 +1,7 @@
 import { clearPendingSignIn, loadPendingSignIn, type DesktopSession } from "@companion/session"
 import { PRODUCTION_PROFILE, type PhoneProfile } from "./profile"
 import { parseHandoffLink, redeemHandoff, type VerifierVault } from "./handoff"
+import { connectQuery } from "@companion/handoff"
 
 export type DeepLinkOutcome =
   | { kind: "signed_in"; session: DesktopSession }
@@ -15,6 +16,7 @@ export const HANDOFF_EXPIRED = "That sign-in expired or was already used. Start 
 export const HANDOFF_REFUSED = "Gravitre couldn't confirm that sign-in came from this phone, so it was refused. Start again from this phone."
 export const HANDOFF_FAILED = "Gravitre didn't finish signing you in. Start again from this phone."
 export const HANDOFF_LOST = "This phone lost track of that sign-in, so it was ignored. Start again from this phone."
+// (Phone wording; desktop's says "this device". The protocol is shared in @companion/handoff.)
 
 /**
  * A gravitre://auth link arrived. It is acted on only for the sign-in this phone started, within
@@ -48,6 +50,5 @@ export async function completeSignIn(url: string, vault: VerifierVault, profile:
 
 /** The web page that authorizes this phone; the person checks the code matches. Only the challenge leaves the phone. */
 export function connectPath(code: string, challenge: string): string {
-  const q = new URLSearchParams({ code, code_challenge: challenge, code_challenge_method: "S256" })
-  return `/mobile/connect?${q.toString()}`
+  return `/mobile/connect?${connectQuery(code, challenge)}`
 }
