@@ -52,6 +52,17 @@ Slice 3 checks: `vitest` 47 tests (17 new). Ten mutations were each caught by a 
 
 Slice 4 checks: `vitest` 55 tests (8 new). Five mutations were each caught by a failing test: accepting an unlisted workspace, resetting the environment, offering duplicates, not remounting the lists on a switch, and not re-reading Core's profile after a switch.
 
+## Slice 5: Activity (FRONT-007)
+
+| Area | Behaviour | Where |
+|---|---|---|
+| Feed | Core's own `GET /api/activity/recent`, newest first, grouped by day. It uses desktop's wording (title, who, status, what it reported, approval) through helpers moved into the shared model, so both apps say the same thing. Read-only: nothing on this screen acts on anything. | `src/lib/activity.ts`, `src/screens/Activity.tsx` |
+| Links | A link opens only if desktop's `safeLink` allows it: https (or a local dev server), no username or password, and no `javascript:`, `file:` or custom schemes. Gravitre links carry the workspace and environment. | `src/lib/activity.ts` |
+| Workspace | The tab is keyed by workspace, so a switch drops the old feed at once. A feed that arrives after the switch is dropped. | `src/App.tsx`, `src/screens/Activity.tsx` |
+| States | Loading, empty, Core's refusal shown as written with Try again, an offline notice, and a re-read on resume. | `src/screens/Activity.tsx` |
+
+Slice 5 checks: `vitest` 76 tests (6 new); `tsc -b`, `vite build`. Desktop is unchanged after the helper move: vitest 111/111, node 11/11, `tsc`. Five mutations were each caught by a failing test: a stale feed shown, a raw link opened, no remount on a switch, not newest first, and Try again not wired.
+
 ## Blocked on Core (routed to Algo)
 
 - **`client: "mobile"`.** `POST /api/auth/companion-session` accepts only `"desktop" | "extension"`, in `backend/app/routers/companion_auth.py`. The web page asks for `"mobile"`. Until Core accepts it, the page says "Your phone wasn't connected" and sends nothing to the phone. Front did not label phone sessions as desktop to work around this.

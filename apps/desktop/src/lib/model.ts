@@ -241,6 +241,35 @@ export function activityStatus(e: ActivityEvent): { cls: string; label: string }
   return { cls: "st-q", label: label.charAt(0).toUpperCase() + label.slice(1) }
 }
 
+const prettyLabel = (s: string) => s.replace(/[_-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+
+/** The event's title, or its type in sentence case. Shared by desktop and phone. */
+export function activityTitle(e: ActivityEvent): string {
+  return e.title?.trim() || prettyLabel(e.event_type || "Activity").replace(/\b\w/g, (c, i) => (i ? c.toLowerCase() : c))
+}
+
+export function activitySystems(e: ActivityEvent): string[] {
+  const m = e.metadata || {}
+  const list = Array.isArray(m.integrations) ? (m.integrations as unknown[]).map(String) : []
+  return [...new Set([e.integration, ...list].filter(Boolean) as string[])]
+}
+
+/** Result lines the event reported: a list when it sent one, otherwise its body. */
+export function activityResults(e: ActivityEvent): string[] {
+  const m = e.metadata || {}
+  const list = Array.isArray(m.results) ? m.results : Array.isArray(m.changes) ? m.changes : null
+  if (list) return list.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).filter(Boolean)
+  return e.body ? e.body.split(/\n+/).map((l) => l.replace(/^[-•]\s*/, "").trim()).filter(Boolean) : []
+}
+
+export function activityApproval(e: ActivityEvent): string | null {
+  const m = e.metadata || {}
+  const v = m.approval_status ?? m.approval ?? null
+  if (typeof v === "string" && v) return prettyLabel(v)
+  if (m.requires_approval === false) return "Not needed"
+  return null
+}
+
 export function activityActor(e: ActivityEvent): string {
   const m = e.metadata || {}
   return (

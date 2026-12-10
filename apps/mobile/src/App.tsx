@@ -4,6 +4,7 @@ import { scopeKey, jobScopeKey, clearAllUnconfirmed } from "@companion/recovery"
 import { clearPendingSignIn } from "@companion/session"
 import { Approvals } from "./screens/Approvals"
 import { Assignments } from "./screens/Assignments"
+import { Activity } from "./screens/Activity"
 import { WorkspacePicker } from "./screens/WorkspacePicker"
 import { switchWorkspace, workspaceChoices } from "./lib/workspaces"
 import { SignIn } from "./screens/SignIn"
@@ -23,7 +24,7 @@ export function App(props: {
   const session = useSyncExternalStore(keeper.subscribe, keeper.get)
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [tab, setTab] = useState<"approvals" | "assignments">("approvals")
+  const [tab, setTab] = useState<"approvals" | "assignments" | "activity">("approvals")
   const [me, setMe] = useState<Me | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
 
@@ -76,12 +77,23 @@ export function App(props: {
       {notice ? <p role="status" className="note banner">{notice}</p> : null}
       {tab === "approvals" ? (
         <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} />
-      ) : (
+      ) : tab === "assignments" ? (
         <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} />
+      ) : (
+        <Activity
+          key={scope}
+          api={api}
+          appBase={pinned.appBase}
+          orgId={pinned.orgId}
+          environment={pinned.environment}
+          stillCurrent={stillCurrent}
+          openUrl={(url) => void props.openWeb(url)}
+        />
       )}
       <nav className="tabs" aria-label="Sections">
         <button className={tab === "approvals" ? "on" : ""} aria-current={tab === "approvals" ? "page" : undefined} onClick={() => setTab("approvals")}>Approvals</button>
         <button className={tab === "assignments" ? "on" : ""} aria-current={tab === "assignments" ? "page" : undefined} onClick={() => setTab("assignments")}>Assignments</button>
+        <button className={tab === "activity" ? "on" : ""} aria-current={tab === "activity" ? "page" : undefined} onClick={() => setTab("activity")}>Activity</button>
       </nav>
       <footer className="bar">
         <button className="btn secondary" onClick={() => { clearAllUnconfirmed(); clearPendingSignIn(); setNotice(null); void keeper.clear() }}>Sign out</button>

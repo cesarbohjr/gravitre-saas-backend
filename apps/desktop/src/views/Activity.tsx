@@ -2,37 +2,19 @@ import { useEffect, useMemo, useState } from "react"
 import { ART } from "../art"
 import { useStore } from "../store"
 import { AgentAvatar, Empty, ErrorLine, Icon, Logo } from "../ui"
-import { activityActor, activityStatus, clock, dayLabel } from "../lib/model"
+import {
+  activityActor,
+  activityApproval as approvalLine,
+  activityResults as resultLines,
+  activityStatus,
+  activitySystems as systemsOf,
+  activityTitle as titleOf,
+  clock,
+  dayLabel,
+} from "../lib/model"
 import { identityOf } from "../lib/identity"
-import type { ActivityEvent } from "../lib/api"
 
 const pretty = (s: string) => s.replace(/[_-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
-
-function titleOf(e: ActivityEvent): string {
-  return e.title?.trim() || pretty(e.event_type || "Activity").replace(/\b\w/g, (c, i) => (i ? c.toLowerCase() : c))
-}
-
-function systemsOf(e: ActivityEvent): string[] {
-  const m = e.metadata || {}
-  const list = Array.isArray(m.integrations) ? (m.integrations as unknown[]).map(String) : []
-  return [...new Set([e.integration, ...list].filter(Boolean) as string[])]
-}
-
-/** Result lines the event reported: a list when it sent one, otherwise its body. */
-function resultLines(e: ActivityEvent): string[] {
-  const m = e.metadata || {}
-  const list = Array.isArray(m.results) ? m.results : Array.isArray(m.changes) ? m.changes : null
-  if (list) return list.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).filter(Boolean)
-  return e.body ? e.body.split(/\n+/).map((l) => l.replace(/^[-•]\s*/, "").trim()).filter(Boolean) : []
-}
-
-function approvalLine(e: ActivityEvent): string | null {
-  const m = e.metadata || {}
-  const v = m.approval_status ?? m.approval ?? null
-  if (typeof v === "string" && v) return pretty(v)
-  if (m.requires_approval === false) return "Not needed"
-  return null
-}
 
 export function Activity() {
   const { activity, nav, refresh, web, agents } = useStore()
