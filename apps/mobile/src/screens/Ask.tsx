@@ -16,6 +16,8 @@ type Props = {
   /** Opens the Approvals tab, for an answer that is waiting on someone's approval. */
   openApprovals: () => void
   initiallyOnline?: boolean
+  /** Continues this conversation in Talk. */
+  onTalk?: (conversation: { id: string; title: string }) => void
 }
 
 let seq = 0
@@ -27,7 +29,7 @@ const mid = () => `m${Date.now()}-${seq++}`
  * have arrived instead of offering to send it again. Answers for a workspace the phone has left
  * are dropped.
  */
-export function Ask({ api, stillCurrent, openApprovals, initiallyOnline }: Props) {
+export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk }: Props) {
   const [convs, setConvs] = useState<Conversation[] | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const [convId, setConvId] = useState<string | null>(null)
@@ -154,6 +156,11 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline }: Props
     <main className="screen">
       <button className="btn secondary" onClick={() => { abort.current?.abort(); setOpen(false); void loadConvs() }}>Back</button>
       <h1>{title}</h1>
+      {convId && onTalk ? (
+        <button className="btn secondary" disabled={busy} onClick={() => { abort.current?.abort(); onTalk({ id: convId, title }) }}>
+          Continue by talking
+        </button>
+      ) : null}
       {offline}
       {notice ? <p role="status" className="note">{notice}</p> : null}
       <ul className="list" aria-label="Messages" aria-live="polite">

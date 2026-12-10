@@ -33,6 +33,9 @@ export function App(props: {
   const [tab, setTab] = useState<"approvals" | "assignments" | "activity" | "ask">("approvals")
   const [me, setMe] = useState<Me | null>(null)
   const [talk, setTalk] = useState(false)
+  // The Ask conversation Talk continues, when opened from one, and the workspace it belongs to.
+  // Choosing Type or Talk starts over, and it is never carried into another workspace.
+  const [talkFrom, setTalkFrom] = useState<{ id: string; title: string; scope: string } | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
   const fallbackVault = useMemo(() => createVerifierVault(memorySecureStore()), [])
   const vault = props.vault ?? fallbackVault
@@ -75,6 +78,9 @@ export function App(props: {
 
   const pinned = session
   const scope = scopeKey(pinned.orgId, pinned.environment)
+  // A switch drops it for good, so coming back to the first workspace doesn't pick it up again.
+  if (talkFrom && talkFrom.scope !== scope) setTalkFrom(null)
+  const talkConv = talkFrom && talkFrom.scope === scope ? { id: talkFrom.id, title: talkFrom.title } : null
   const jobScope = jobScopeKey(pinned.orgId, pinned.environment)
   const openWeb = (path: string) => void props.openWeb(`${pinned.appBase}${path}`)
   return (
@@ -98,13 +104,25 @@ export function App(props: {
       ) : tab === "ask" ? (
         <>
           <div className="mode" role="group" aria-label="Ask by">
-            <button className={talk ? "" : "on"} aria-pressed={!talk} onClick={() => setTalk(false)}>Type</button>
-            <button className={talk ? "on" : ""} aria-pressed={talk} onClick={() => setTalk(true)}>Talk</button>
+            <button className={talk ? "" : "on"} aria-pressed={!talk} onClick={() => (setTalk(false), setTalkFrom(null))}>Type</button>
+            <button className={talk ? "on" : ""} aria-pressed={talk} onClick={() => (setTalk(true), setTalkFrom(null))}>Talk</button>
           </div>
           {talk ? (
-            <Voice key={scope} api={api} stillCurrent={stillCurrent} openApprovals={() => setTab("approvals")} />
+            <Voice
+              key={`${scope}:${talkConv?.id ?? "new"}`}
+              api={api}
+              stillCurrent={stillCurrent}
+              openApprovals={() => setTab("approvals")}
+              continuing={talkConv ?? undefined}
+            />
           ) : (
-            <Ask key={scope} api={api} stillCurrent={stillCurrent} openApprovals={() => setTab("approvals")} />
+            <Ask
+              key={scope}
+              api={api}
+              stillCurrent={stillCurrent}
+              openApprovals={() => setTab("approvals")}
+              onTalk={(c) => (setTalkFrom({ ...c, scope }), setTalk(true))}
+            />
           )}
         </>
       ) : (

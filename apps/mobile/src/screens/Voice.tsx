@@ -13,14 +13,18 @@ export const VOICE_TOO_SHORT = "That was too short. Tap Talk, speak, then tap Se
 export const VOICE_NOT_HEARD = "Didn't catch that. Tap Talk and try again."
 export const VOICE_NOT_PLAYED = "Couldn't play the answer. It's written above."
 export const VOICE_MIC_BLOCKED = "Gravitre can't use the microphone. Allow it in your phone's settings."
+/** Continuing an Ask conversation by voice, but its messages couldn't be read: Talk won't add to it blind. */
+export const voiceNotContinued = (title: string) => `Couldn't load "${title}", so Talk will start a new conversation.`
 
 type Line = { who: "you" | "agent"; text: string; pending?: PendingTask | null }
 
 type Props = {
-  api: Pick<Api, "voiceStatus" | "transcribe" | "createConversation" | "chat" | "speak">
+  api: Pick<Api, "voiceStatus" | "transcribe" | "createConversation" | "chat" | "speak" | "messages">
   stillCurrent: () => boolean
   openApprovals: () => void
   initiallyOnline?: boolean
+  /** An Ask conversation to continue by voice. Without it, the first turn starts a new conversation. */
+  continuing?: { id: string; title: string }
 }
 
 /**
@@ -30,7 +34,7 @@ type Props = {
  * comes back for an older turn stops there (no next request, no line, no sound). Going to the
  * background drops a recording unsent and stops playback.
  */
-export function Voice({ api, stillCurrent, openApprovals, initiallyOnline }: Props) {
+export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, continuing }: Props) {
   const [state, setState] = useState<VoiceState>("checking")
   const [reason, setReason] = useState<string | null>(null)
   const [lines, setLines] = useState<Line[]>([])
@@ -49,20 +53,38 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline }: Pro
 
   useEffect(() => onConnectivity(setOnline), [])
 
+  // Talk stays on "Checking…" until Voice answers and, when continuing, the conversation is read,
+  // so the first turn goes to Core with that conversation's id and recent history.
+  const continuingId = continuing?.id ?? null
+  const continuingTitle = continuing?.title ?? ""
   useEffect(() => {
     let alive = true
+    const earlier: Promise<string | null> = continuingId
+      ? api.messages(continuingId).then(
+          (rows) => {
+            history.current = rows
+              .filter((m) => m.content)
+              .map((m) => ({ role: m.role, text: m.content }))
+              .slice(-20)
+            convRef.current = continuingId
+            return null
+          },
+          () => voiceNotContinued(continuingTitle),
+        )
+      : Promise.resolve(null)
     api
       .voiceStatus()
-      .then((s) => {
+      .then(async (s) => {
+        const why = await earlier
         if (!alive || !stillCurrent()) return
-        setReason(s.reason)
+        setReason(s.enabled ? (why ?? s.reason) : s.reason)
         setState(s.enabled ? "idle" : "unavailable")
       })
       .catch(() => alive && (setReason("Voice isn't reachable right now."), setState("unavailable")))
     return () => {
       alive = false
     }
-  }, [api, stillCurrent])
+  }, [api, stillCurrent, continuingId, continuingTitle])
 
   const releaseMic = () => {
     stream.current?.getTracks().forEach((t) => t.stop())
@@ -220,6 +242,7 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline }: Pro
 
   return (
     <section className="screen" aria-label="Talk">
+      {continuing && state !== "unavailable" ? <p className="muted">Continuing "{continuing.title}"</p> : null}
       <ol className="list" aria-live="polite">
         {lines.map((line, i) => (
           <li key={i} className={`msg ${line.who === "you" ? "user" : "assistant"}`}>

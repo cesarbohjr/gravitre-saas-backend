@@ -154,6 +154,10 @@ test("detail views and forms are accessible and fit the screen", async ({ page }
   await page.getByText("Invoices this week").click()
   await expect(page.getByText("Twelve, totalling $8,400.")).toBeVisible()
   await check(page, "Conversation")
+  await page.getByRole("button", { name: "Continue by talking" }).click()
+  await expect(page.getByText('Continuing "Invoices this week"')).toBeVisible()
+  await expect(page.locator(".mode").getByRole("button", { name: "Talk" })).toHaveAttribute("aria-pressed", "true")
+  await check(page, "Talk, continuing a conversation")
 
   expect(errors, "no script errors").toEqual([])
   expect(foreign, "no request outside Gravitre's API").toEqual([])

@@ -6,7 +6,7 @@ import { ApiError } from "@companion/api"
 import { App } from "../App"
 import { createSessionKeeper } from "../lib/session-keeper"
 import type { SecureStore } from "../lib/secure-store"
-import { Voice, VOICE_MIC_BLOCKED, VOICE_NOT_PLAYED, VOICE_OFFLINE, VOICE_TOO_SHORT, VOICE_UNCONFIRMED } from "../screens/Voice"
+import { Voice, voiceNotContinued, VOICE_MIC_BLOCKED, VOICE_NOT_PLAYED, VOICE_OFFLINE, VOICE_TOO_SHORT, VOICE_UNCONFIRMED } from "../screens/Voice"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -48,6 +48,7 @@ function fakeApi(over: Partial<Record<string, unknown>> = {}) {
     createConversation: vi.fn(async (title: string) => ({ id: "v1", title, preview: null, updatedAt: null, createdAt: null, messageCount: 0, surface: null })),
     chat: vi.fn(async () => ({ text: "On it.", sources: null, pendingTask: null })),
     speak: vi.fn(async () => new Blob(["mp3"], { type: "audio/mpeg" })),
+    messages: vi.fn(async (): Promise<unknown[]> => []),
     ...over,
   }
 }
@@ -81,8 +82,8 @@ describe("Voice on the phone", () => {
   })
   const flush = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)) })
   const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined
-  const render = async (api: ReturnType<typeof fakeApi>, opts: { online?: boolean; openApprovals?: () => void } = {}) => {
-    await act(async () => root.render(<Voice api={api as never} stillCurrent={() => current} openApprovals={opts.openApprovals ?? (() => {})} initiallyOnline={opts.online ?? true} />))
+  const render = async (api: ReturnType<typeof fakeApi>, opts: { online?: boolean; openApprovals?: () => void; continuing?: { id: string; title: string } } = {}) => {
+    await act(async () => root.render(<Voice api={api as never} stillCurrent={() => current} openApprovals={opts.openApprovals ?? (() => {})} initiallyOnline={opts.online ?? true} continuing={opts.continuing} />))
     await flush()
   }
   const talk = async () => { await act(async () => button("Talk")!.click()); await flush() }
@@ -117,6 +118,44 @@ describe("Voice on the phone", () => {
     expect(api.createConversation).toHaveBeenCalledTimes(1)
     expect(api.transcribe).toHaveBeenLastCalledWith(expect.any(Blob), "v1")
     expect((api.chat.mock.calls[1] as unknown[])[0]).toMatchObject({ conversationId: "v1", history: [{ role: "user", text: "Chase the overdue invoices" }, { role: "assistant", text: "On it." }] })
+  })
+
+  it("continues an Ask conversation: no new conversation, its id and recent history go with the first turn", async () => {
+    const rows = Array.from({ length: 24 }, (_, i) => ({ id: `m${i}`, role: i % 2 ? "assistant" : "user", content: `line ${i}` }))
+    const api = fakeApi({ messages: vi.fn(async () => rows) })
+    await render(api, { continuing: { id: "c9", title: "Invoices" } })
+    expect(api.messages).toHaveBeenCalledWith("c9")
+    expect(host.textContent).toContain('Continuing "Invoices"')
+    await talk()
+    await send()
+    expect(api.transcribe).toHaveBeenCalledWith(expect.any(Blob), "c9")
+    expect(api.createConversation).not.toHaveBeenCalled()
+    const sent = (api.chat.mock.calls[0] as unknown[])[0] as { conversationId: string; history: { text: string }[] }
+    expect(sent.conversationId).toBe("c9")
+    expect(sent.history).toHaveLength(20)
+    expect(sent.history[0].text).toBe("line 4")
+    expect(sent.history[19].text).toBe("line 23")
+  })
+
+  it("can't talk until the conversation is read", async () => {
+    let finish: (rows: unknown[]) => void = () => {}
+    const api = fakeApi({ messages: vi.fn(() => new Promise((r) => (finish = r))) })
+    await render(api, { continuing: { id: "c9", title: "Invoices" } })
+    expect(button("Checking…")?.disabled).toBe(true)
+    await act(async () => finish([]))
+    await flush()
+    expect(button("Talk")?.disabled).toBe(false)
+  })
+
+  it("if the conversation can't be read, says so and starts a new one instead of adding to it blind", async () => {
+    const api = fakeApi({ messages: vi.fn(async () => { throw new ApiError("Not found", 404) }) })
+    await render(api, { continuing: { id: "c9", title: "Invoices" } })
+    expect(host.textContent).toContain(voiceNotContinued("Invoices"))
+    await talk()
+    await send()
+    expect(api.transcribe).toHaveBeenCalledWith(expect.any(Blob), null)
+    expect(api.createConversation).toHaveBeenCalledTimes(1)
+    expect((api.chat.mock.calls[0] as unknown[])[0]).toMatchObject({ conversationId: "v1", history: [] })
   })
 
   it("a recording that is too short is not sent", async () => {
@@ -262,6 +301,47 @@ describe("Talk in the app", () => {
     expect(host.textContent).not.toContain("Voice is turned off")
     expect(seen.filter((s) => s.path === "/api/voice/status").map((s) => s.org)).toEqual(["org-a", "org-b"])
     expect(find(".mode button", "Talk").getAttribute("aria-pressed")).toBe("true")
+    act(() => root.unmount()); host.remove(); vi.unstubAllGlobals()
+  })
+  it("continues an Ask conversation by talking in its own workspace, and never carries it into another", async () => {
+    const host = document.createElement("div"); document.body.append(host); const root = createRoot(host)
+    const seen: Array<{ path: string; org: string | null }> = []
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname
+      const org = new Headers(init.headers).get("x-org-id")
+      seen.push({ path, org })
+      if (path === "/api/auth/me") return Response.json({ organizations: [{ id: "org-a", name: "Acme" }, { id: "org-b", name: "Beta" }] })
+      if (path === "/api/voice/status") return Response.json({ tts_enabled: true, stt_enabled: true })
+      if (path === "/api/conversations") return Response.json({ conversations: org === "org-a" ? [{ id: "c9", title: "Invoices" }] : [] })
+      if (path === "/api/conversations/c9/messages") return Response.json({ messages: [{ id: "m1", role: "user", content: "Who is overdue?" }, { id: "m2", role: "assistant", content: "Three customers." }] })
+      return Response.json({ approvals: [] })
+    }))
+    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" })]])
+    const store: SecureStore = { kind: "native", async get(n) { return values.get(n) ?? null }, async set(n, v) { values.set(n, v) }, async delete(n) { values.delete(n) } }
+    const flush = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)) })
+    await act(async () => root.render(<App keeper={createSessionKeeper(store)} openWeb={async () => true} listenForLinks={() => () => {}} />))
+    await flush(); await flush()
+    const find = (sel: string, text: string) => [...host.querySelectorAll(sel)].find((b) => b.textContent?.includes(text)) as HTMLButtonElement
+    await act(async () => find("nav button", "Ask").click())
+    await flush()
+    await act(async () => find("button.conv", "Invoices").click())
+    await flush()
+    await act(async () => find("button", "Continue by talking").click())
+    await flush()
+    expect(find(".mode button", "Talk").getAttribute("aria-pressed")).toBe("true")
+    expect(host.textContent).toContain('Continuing "Invoices"')
+    expect(seen.filter((s) => s.path === "/api/conversations/c9/messages").map((s) => s.org)).toEqual(["org-a", "org-a"])
+
+    const select = host.querySelector("#workspace-select") as HTMLSelectElement
+    await act(async () => { select.value = "org-b"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await flush(); await flush()
+    expect(host.textContent).not.toContain("Continuing")
+    expect(seen.filter((s) => s.path === "/api/conversations/c9/messages" && s.org === "org-b")).toEqual([])
+
+    // Back in the first workspace, Talk starts a new conversation: the hand-off isn't kept across a switch.
+    await act(async () => { select.value = "org-a"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await flush(); await flush()
+    expect(host.textContent).not.toContain("Continuing")
     act(() => root.unmount()); host.remove(); vi.unstubAllGlobals()
   })
 })
