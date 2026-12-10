@@ -27,8 +27,8 @@ const approval = {
   context: { action: "send_email", label: "Send email", integration: "gmail", args: { to: "buyer@example.com", subject: "Renewal" }, risk_level: "medium", run_id: "run-9" },
   policy: { source: "hitl_default", required_approvals: 1 },
 }
-const job = { jobId: "j-1", kind: "agent_run", status: "completed", result: { action_title: "Draft the Q1 renewal plan", agent_name: "Ava", requires_approval: true, human_input_prompt: "Draft ready. 1 approval waiting.", tool_calls: [{ action: "hubspot.search_contacts", result: { success: true } }, { action: "gmail.create_draft", result: { success: true } }] }, error: null, createdAt: "2026-12-10T08:00:00Z", finishedAt: null }
-const running = { jobId: "j-2", kind: "agent_run", status: "running", result: { action_title: "Q4 renewal notes", agent_name: "Rhea", progress_percent: 43 }, error: null, createdAt: "2026-12-10T07:30:00Z", finishedAt: null }
+const job = { jobId: "j-1", kind: "agent_run", status: "completed", result: { action_title: "Draft the Q1 renewal plan", agent_name: "Ava", agent_id: "ag-ava", requires_approval: true, human_input_prompt: "Draft ready. 1 approval waiting.", tool_calls: [{ action: "hubspot.search_contacts", result: { success: true } }, { action: "gmail.create_draft", result: { success: true } }] }, error: null, createdAt: "2026-12-10T08:00:00Z", finishedAt: null }
+const running = { jobId: "j-2", kind: "agent_run", status: "running", result: { action_title: "Q4 renewal notes", agent_name: "Rhea", agent_id: "ag-rhea", progress_percent: 43 }, error: null, createdAt: "2026-12-10T07:30:00Z", finishedAt: null }
 const event = { id: "e-1", source: "agent", event_type: "run_completed", title: "Invoices reconciled", body: "12 invoices matched", status: "completed", entity_type: null, entity_id: null, url: "https://gravitre.app/runs/r-1", integration: null, metadata: null, created_at: "2026-12-10T07:00:00Z" }
 const conversation = { id: "c-1", title: "Invoices this week", preview: "Twelve.", updated_at: "2026-12-10T06:00:00Z", created_at: "2026-12-10T06:00:00Z", message_count: 2, surface: "desktop" }
 
@@ -48,6 +48,7 @@ async function fakeCore(page: Page, foreign: string[]) {
     if (path === "/api/conversations/c-1/messages") return json({ messages: [{ id: "m1", role: "user", content: "How many invoices are open?", created_at: "" }, { id: "m2", role: "assistant", content: "Twelve, totalling $8,400.", created_at: "" }] })
     if (path === "/api/voice/status") return json({ tts_enabled: true, stt_enabled: true })
     if (path === "/api/org/role-permissions") return json({ my_role: "owner", my_capabilities: ["approve_writes"] })
+    if (path === "/api/agents") return json({ agents: [{ id: "ag-ava", name: "Ava", role: "Outreach", department: "Sales", status: "active" }, { id: "ag-rhea", name: "Rhea", role: "Account notes", status: "error" }] })
     return json({})
   })
 }
@@ -185,6 +186,42 @@ test("detail views and forms are accessible and fit the screen", async ({ page }
   await check(page, "Account sheet")
   await page.getByRole("button", { name: "Done" }).click()
   await expect(page.getByRole("button", { name: "Account" })).toBeFocused()
+
+  expect(errors, "no script errors").toEqual([])
+  expect(foreign, "no request outside Gravitre's API").toEqual([])
+})
+
+test("Agents and Settings, opened from the account sheet, are accessible and fit the screen", async ({ page }) => {
+  const { errors, foreign } = watch(page)
+  await fakeCore(page, foreign)
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByText("Send renewal email")).toBeVisible()
+
+  await page.getByRole("button", { name: "Account" }).click()
+  await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: "Agents" }).click()
+  await expect(page.getByRole("heading", { name: "Agents" })).toBeFocused()
+  await expect(page.getByText("1 needs you")).toBeVisible()
+  // The title and tab bar don't claim you're still on Approvals.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Account")
+  await expect(page.locator('nav.tabs [aria-current="page"]')).toHaveCount(0)
+  await expect(page.getByText("Needs attention")).toBeVisible()
+  await check(page, "Agents")
+  await page.getByRole("button", { name: /Ava/ }).click()
+  await expect(page.getByRole("heading", { name: "Ava" })).toBeFocused()
+  await expect(page.getByText("Draft the Q1 renewal plan")).toBeVisible()
+  await check(page, "Agent detail")
+  await page.getByRole("button", { name: "Back to agents" }).click()
+  await page.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(page.getByText("Send renewal email")).toBeVisible()
+
+  await page.getByRole("button", { name: "Account" }).click()
+  await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: "Settings" }).click()
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeFocused()
+  await expect(page.getByText("Not available yet. It needs hands-free voice that never approves anything.")).toBeVisible()
+  await check(page, "Settings")
+  // A tab always leaves the page.
+  await page.locator("nav.tabs").getByRole("button", { name: "Assignments", exact: true }).click()
+  await expect(page.getByText("Draft the Q1 renewal plan")).toBeVisible()
 
   expect(errors, "no script errors").toEqual([])
   expect(foreign, "no request outside Gravitre's API").toEqual([])

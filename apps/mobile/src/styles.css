@@ -555,3 +555,18 @@ body:has(.detail-page) .screen { padding-bottom: 24px; }
 [data-platform="android"] .drive-end-quiet { background: var(--s3); box-shadow: none; }
 .drive-page[data-state="paused"] .drive-orb-wrap { margin: 24px 0 12px; padding: 30px; }
 .drive-page[data-state="paused"] .drive-orb { width: 140px; height: 140px; }
+
+/* Settings and account rows: a title and Core's or the phone's answer, in the grouped list. */
+.srow { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 13px 18px; min-height: 52px; justify-content: center; }
+.grp > li + li > .srow::before, .grp > li + li.srow::before { content: ""; position: absolute; top: 0; left: 18px; right: 0; height: 0.5px; background: var(--bd); }
+.srow-t { font-size: 17px; color: var(--t1); }
+.srow-s { font-size: 15px; color: var(--t2); }
+button.srow.linkrow { width: 100%; flex-direction: row; align-items: center; gap: 12px; border: 0; background: none; text-align: left; font: inherit; color: var(--t1); }
+.linkrow .srow-t { flex: 1; }
+.linkrow .ic:last-child { color: var(--t3); }
+.acct-links { margin: 16px 0 12px; }
+[data-platform="android"] .srow-s { color: var(--t3); }
+.ag-job { position: relative; display: flex; padding: 12px 18px; }
+.grp > li.ag-job + li.ag-job::before { content: ""; position: absolute; top: 0; left: 18px; right: 0; height: 0.5px; background: var(--bd); }
+.detail .sec-h { margin-top: 24px; }
+.screen > .detail + .foot, .detail .foot { margin-top: 10px; }

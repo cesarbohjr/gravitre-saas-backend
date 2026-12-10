@@ -16,7 +16,10 @@ import { memorySecureStore } from "./lib/secure-store"
 import { NOT_REMEMBERED, SESSION_ENDED, type SessionKeeper } from "./lib/session-keeper"
 import { PRODUCTION_PROFILE, type PhoneProfile } from "./lib/profile"
 import { Icon, Mark, type IconName } from "./ui/icons"
-import { AccountSheet } from "./ui/AccountSheet"
+import { AccountSheet, type AccountPage } from "./ui/AccountSheet"
+import { Agents } from "./screens/Agents"
+import { Settings } from "./screens/Settings"
+import pkg from "../package.json"
 import { initials } from "@companion/model"
 
 type Tab = "approvals" | "assignments" | "activity" | "ask"
@@ -51,6 +54,8 @@ export function App(props: {
   const [talkFrom, setTalkFrom] = useState<{ id: string; title: string; scope: string } | null>(null)
   // The conversation Ask opens on when coming back from Talk, and the workspace it belongs to.
   const [account, setAccount] = useState(false)
+  // Agents or Settings, opened from the account sheet over the current tab, for this workspace only.
+  const [page, setPage] = useState<{ id: AccountPage; scope: string } | null>(null)
   const [askAt, setAskAt] = useState<{ id: string | null; title: string; scope: string } | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
   const fallbackVault = useMemo(() => createVerifierVault(memorySecureStore()), [])
@@ -106,6 +111,8 @@ export function App(props: {
   const talkConv = talkFrom && talkFrom.scope === scope ? { id: talkFrom.id, title: talkFrom.title } : null
   if (askAt && askAt.scope !== scope) setAskAt(null)
   const askOpen = askAt && askAt.scope === scope ? { id: askAt.id, title: askAt.title } : null
+  if (page && page.scope !== scope) setPage(null)
+  const shown = page && page.scope === scope ? page.id : null
   const jobScope = jobScopeKey(pinned.orgId, pinned.environment)
   const openWeb = (path: string) => void props.openWeb(`${pinned.appBase}${path}`)
   return (
@@ -115,7 +122,7 @@ export function App(props: {
           <span aria-hidden="true">{me ? initials(me.name) : <Icon name="person" size={22} />}</span>
           <span className="sr-only">Account</span>
         </button>
-        <h1 className="lt">{TABS.find((t) => t.id === tab)?.label}</h1>
+        <h1 className="lt">{shown ? "Account" : TABS.find((t) => t.id === tab)?.label}</h1>
         <WorkspacePicker
           choices={workspaceChoices(me)}
           current={pinned.orgId}
@@ -127,7 +134,17 @@ export function App(props: {
         />
       </header>
       {notice ? <p role="status" className="note banner">{notice}</p> : null}
-      {tab === "approvals" ? (
+      {shown === "agents" ? (
+        <Agents key={scope} api={api} stillCurrent={stillCurrent} openWeb={openWeb} onBack={() => setPage(null)} />
+      ) : shown === "settings" ? (
+        <Settings
+          version={pkg.version}
+          profile={profile.name}
+          persistence={keeper.persistence()}
+          openWeb={openWeb}
+          onBack={() => setPage(null)}
+        />
+      ) : tab === "approvals" ? (
         <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} onCount={(count) => setWaiting({ scope, count })} />
       ) : tab === "assignments" ? (
         <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} />
@@ -168,7 +185,7 @@ export function App(props: {
         {TABS.map((t) => {
           const badge = t.id === "approvals" && waiting?.scope === scope && waiting.count > 0 ? waiting.count : 0
           return (
-            <button key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => (setTab(t.id), setAskAt(null))}>
+            <button key={t.id} className={!shown && tab === t.id ? "on" : ""} aria-current={!shown && tab === t.id ? "page" : undefined} onClick={() => (setTab(t.id), setAskAt(null), setPage(null))}>
               <span className="ind">
                 <Icon name={t.icon} size={24} />
                 {badge ? <span className="badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span> : null}
@@ -185,6 +202,7 @@ export function App(props: {
           workspace={workspaceChoices(me).find((o) => o.id === pinned.orgId)?.name ?? null}
           role={workspaceChoices(me).find((o) => o.id === pinned.orgId)?.role ?? null}
           onClose={() => { setAccount(false); (document.querySelector(".avatar-btn") as HTMLButtonElement | null)?.focus() }}
+          onOpen={(id) => { setAccount(false); setPage({ id, scope }) }}
           onSignOut={() => {
             // The session this phone held at the moment of sign-out: Core is asked to revoke it once
             // the phone has already forgotten it. Signing out never waits for Core.
