@@ -2,7 +2,10 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { savePendingSignIn } from "@companion/session"
+import { loadPendingSignIn, savePendingSignIn } from "@companion/session"
+import { challengeFor } from "../lib/handoff"
+import { HANDOFF_EXPIRED, HANDOFF_REFUSED } from "../lib/sign-in"
+import { createVerifierVault } from "../lib/handoff"
 import { App } from "../App"
 import { createSessionKeeper, SESSION_ENDED } from "../lib/session-keeper"
 import type { SecureStore } from "../lib/secure-store"
@@ -33,9 +36,10 @@ function webStorageText(): string {
   return all
 }
 
+const HANDOFF = "H".repeat(43)
 function authLink(code: string, scheme = "gravitre") {
   return `${scheme}://auth?${new URLSearchParams({
-    access_token: "link-access", refresh_token: "link-refresh", expires_at: "", org_id: "org-a", code,
+    handoff_id: HANDOFF, org_id: "org-a", code,
     environment: "production", api_base: API, app_base: "https://gravitre.app",
   })}`
 }
@@ -79,10 +83,22 @@ describe("phone session lifecycle in the app", () => {
   let root: Root
   let calls: Array<{ path: string; auth: string | null; body?: string }>
   let refreshAnswer: () => Response | Promise<Response>
+  // Core's handoff, as published: one redemption, the verifier's S256 must match the challenge the browser carried.
+  let handoffChallenge: string | null
+  let handoffSpent: boolean
+  let handoffAnswer: (body: Record<string, string>) => Promise<Response>
 
   beforeEach(() => {
     localStorage.clear(); sessionStorage.clear()
     calls = []
+    handoffChallenge = null
+    handoffSpent = false
+    handoffAnswer = async (body) => {
+      if (handoffSpent || body.handoff_id !== HANDOFF) return Response.json({ detail: "expired" }, { status: 410 })
+      handoffSpent = true
+      if (body.client !== "mobile" || !handoffChallenge || (await challengeFor(body.code_verifier)) !== handoffChallenge) return Response.json({ detail: "mismatch" }, { status: 403 })
+      return Response.json({ access_token: "link-access", refresh_token: "link-refresh", expires_at: Math.floor(Date.now() / 1000) + 3600 })
+    }
     refreshAnswer = () => Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_at: Math.floor(Date.now() / 1000) + 3600 })
     host = document.createElement("div")
     document.body.append(host)
@@ -91,6 +107,7 @@ describe("phone session lifecycle in the app", () => {
       const path = new URL(url).pathname
       calls.push({ path, auth: new Headers(init.headers).get("authorization"), body: typeof init.body === "string" ? init.body : undefined })
       if (path === "/api/auth/companion-refresh") return refreshAnswer()
+      if (path === "/api/auth/companion-handoff") return handoffAnswer(JSON.parse(String(init.body)))
       if (path === "/api/auth/me") return Response.json(me)
       if (path.startsWith("/api/approvals")) return Response.json({ approvals: [] })
       return Response.json({})
@@ -186,29 +203,73 @@ describe("phone session lifecycle in the app", () => {
     expect(calls.slice(before).some((c) => c.auth === "Bearer access-2")).toBe(false)
   })
 
-  it("accepts the sign-in link once, for the code this phone started; a replay or another build's link is refused", async () => {
+  it("signs in end to end through Core's handoff: only the challenge leaves the phone, the link carries no token, a replay is refused", async () => {
     const secure = nativeStore()
     let deliver: (u: string) => void = () => {}
-    savePendingSignIn("ABC123")
-    await render(secure, (h) => { deliver = h; return () => {} })
+    const opened: string[] = []
+    const keeper = createSessionKeeper(secure)
+    await act(async () => root.render(<App keeper={keeper} vault={createVerifierVault(secure)} openWeb={async (u) => { opened.push(u); return true }} listenForLinks={(h) => { deliver = h; return () => {} }} />))
+    await flush(); await flush()
     expect(host.textContent).toContain("Sign in to Gravitre")
+    const start = [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign in with your browser")!
+    await act(async () => start.click())
+    await vi.waitFor(() => expect(opened).toHaveLength(1))
+    await flush()
 
-    await act(async () => deliver(authLink("ABC123", "gravitre-qa")))
+    // What the browser is given: the code and the S256 challenge. The verifier waits in secure storage.
+    const connect = new URL(opened[0])
+    expect(connect.pathname).toBe("/mobile/connect")
+    expect(connect.searchParams.get("code_challenge_method")).toBe("S256")
+    handoffChallenge = connect.searchParams.get("code_challenge")
+    const verifier = secure.values.get("signin_verifier")!
+    expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(await challengeFor(verifier)).toBe(handoffChallenge)
+    expect(opened[0]).not.toContain(verifier)
+    expect(webStorageText()).not.toContain(verifier)
+    const code = connect.searchParams.get("code")!
+
+    await act(async () => deliver(authLink(code, "gravitre-qa")))
     await flush()
     expect(secure.values.has("session")).toBe(false)
 
-    await act(async () => deliver(authLink("ABC123")))
-    await flush(); await flush()
+    await act(async () => deliver(authLink(code)))
+    await flush(); await flush(); await flush()
+    const redeem = calls.filter((c) => c.path === "/api/auth/companion-handoff")
+    expect(redeem).toHaveLength(1)
+    expect(JSON.parse(redeem[0].body!)).toEqual({ client: "mobile", handoff_id: HANDOFF, code_verifier: verifier })
     expect(stored(secure)).toMatchObject({ accessToken: "link-access", refreshToken: "link-refresh", orgId: "org-a" })
-    // Tokens from the link go to secure storage only.
+    // The verifier is gone once used, and tokens go to secure storage only.
+    expect(secure.values.has("signin_verifier")).toBe(false)
     expect(webStorageText()).not.toMatch(/link-access|link-refresh/)
 
     await act(async () => root.unmount())
     root = createRoot(host)
     const empty = nativeStore()
-    await render(empty, (h) => { h(authLink("ABC123")); return () => {} })
+    await render(empty, (h) => { h(authLink(code)); return () => {} })
     expect(empty.values.has("session")).toBe(false)
     expect(host.textContent).toContain("didn't start that sign-in")
+    expect(calls.filter((c) => c.path === "/api/auth/companion-handoff")).toHaveLength(1)
+  })
+
+  it("when Core answers 410 or 403, the phone stays signed out and says to start again", async () => {
+    for (const [status, text] of [[410, HANDOFF_EXPIRED], [403, HANDOFF_REFUSED]] as const) {
+      localStorage.clear()
+      const secure = nativeStore()
+      let deliver: (u: string) => void = () => {}
+      handoffAnswer = async () => Response.json({ detail: "x" }, { status })
+      const keeper = createSessionKeeper(secure)
+      await act(async () => root.render(<App key={status} keeper={keeper} vault={createVerifierVault(secure)} openWeb={async () => true} listenForLinks={(h) => { deliver = h; return () => {} }} />))
+      await flush(); await flush()
+      await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign in with your browser")!.click())
+      await vi.waitFor(() => expect(loadPendingSignIn()).not.toBeNull())
+      const code = loadPendingSignIn()!.code
+      await act(async () => deliver(authLink(code)))
+      await flush(); await flush()
+      expect(host.textContent).toContain(text)
+      expect(host.textContent).toContain("Sign in with your browser")
+      expect(secure.values.has("session")).toBe(false)
+      expect(secure.values.has("signin_verifier")).toBe(false)
+    }
   })
 
   it("never writes a token to the console during sign-in, refresh or sign-out", async () => {

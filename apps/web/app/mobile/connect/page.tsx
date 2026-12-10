@@ -6,21 +6,25 @@ import { useAuth } from "@/lib/auth-context"
 import { getSelectedOrgFromStorage } from "@/lib/org-context"
 import { PRODUCTION_BACKEND_URL, publicAppUrl } from "@/lib/public-urls"
 import { Button } from "@/components/ui/button"
-import { createCompanionSession } from "@/lib/companion-session"
+import { CODE_CHALLENGE_PATTERN, createCompanionHandoff } from "@/lib/companion-session"
 import { mobileCallbackScheme } from "@/lib/desktop-callback"
 
 // The phone shows the same code while it waits, and only accepts a deep link that carries it back.
 const CODE_PATTERN = /^[A-Z0-9]{3} ?[A-Z0-9]{3}$/
 
 /**
- * Sign-in bridge for the Gravitre phone app. Reuses the web login, asks Core for a separate
- * session for the phone, and hands it over through the gravitre://auth link. Nothing is sent
- * until the person checks the code and taps Authorize.
+ * Sign-in bridge for the Gravitre phone app. Reuses the web login and asks Core to authorize a
+ * separate session for the phone, bound to the challenge the phone sent. This page never holds a
+ * phone token: the gravitre://auth link carries only Core's single-use handoff id, which only the
+ * phone can redeem, with the verifier that never left it. Nothing is sent until the person checks
+ * the code and taps Authorize.
  */
 export function MobileConnect() {
   const params = useSearchParams()
   const rawCode = (params.get("code") || "").toUpperCase()
   const code = CODE_PATTERN.test(rawCode) ? rawCode.replace(" ", "") : ""
+  const rawChallenge = params.get("code_challenge") || ""
+  const challenge = CODE_CHALLENGE_PATTERN.test(rawChallenge) && params.get("code_challenge_method") === "S256" ? rawChallenge : ""
   const { session, loading } = useAuth()
   const [orgId, setOrgId] = useState("")
   const [problem, setProblem] = useState<string | null>(null)
@@ -31,7 +35,7 @@ export function MobileConnect() {
     setOrgId(getSelectedOrgFromStorage()?.id || "")
   }, [session])
 
-  const ready = useMemo(() => Boolean(session?.access_token && orgId && code), [session?.access_token, orgId, code])
+  const ready = useMemo(() => Boolean(session?.access_token && orgId && code && challenge), [session?.access_token, orgId, code, challenge])
 
   const guidance = loading
     ? "Checking your Gravitre session…"
@@ -41,7 +45,9 @@ export function MobileConnect() {
         ? "Choose a workspace in Gravitre, then connect your phone."
         : !code
           ? "Open this page from the sign-in button in the Gravitre phone app."
-          : "Check that the code below matches the one on your phone, then authorize."
+          : !challenge
+            ? "This sign-in came from an older version of the Gravitre phone app. Update the app, then start again from it."
+            : "Check that the code below matches the one on your phone, then authorize."
 
   useEffect(() => {
     if (problem) status.current?.focus()
@@ -52,11 +58,10 @@ export function MobileConnect() {
     setBusy(true)
     setProblem(null)
     try {
-      const companion = await createCompanionSession(session.access_token, "mobile")
+      const handoff = await createCompanionHandoff(session.access_token, "mobile", challenge)
+      // No token in the link: only the handoff id, which is useless without the phone's verifier.
       const link = new URLSearchParams({
-        access_token: companion.accessToken,
-        refresh_token: companion.refreshToken,
-        expires_at: String(companion.expiresAt ?? ""),
+        handoff_id: handoff.handoffId,
         org_id: orgId,
         code,
         environment: "production",
@@ -101,12 +106,23 @@ export function MobileConnect() {
         </Button>
         {!session && !loading ? (
           <Button variant="outline" className="min-h-11" asChild>
-            <a href={`/login?next=${encodeURIComponent(`/mobile/connect${code ? `?code=${code}` : ""}`)}`}>Sign in</a>
+            <a href={`/login?next=${encodeURIComponent(`/mobile/connect${returnQuery(code, challenge)}`)}`}>Sign in</a>
           </Button>
         ) : null}
       </div>
     </div>
   )
+}
+
+/** The query that brings the person back to this same sign-in after logging in. */
+function returnQuery(code: string, challenge: string): string {
+  if (!code) return ""
+  const q = new URLSearchParams({ code })
+  if (challenge) {
+    q.set("code_challenge", challenge)
+    q.set("code_challenge_method", "S256")
+  }
+  return `?${q.toString()}`
 }
 
 export default function MobileConnectPage() {

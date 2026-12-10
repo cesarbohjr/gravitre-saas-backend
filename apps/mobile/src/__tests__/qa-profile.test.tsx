@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { savePendingSignIn } from "@companion/session"
 import { App } from "../App"
-import { acceptAuthLink } from "../lib/sign-in"
+import { completeSignIn } from "../lib/sign-in"
+import { createVerifierVault } from "../lib/handoff"
+import { memorySecureStore } from "../lib/secure-store"
 import { createSessionKeeper } from "../lib/session-keeper"
 import { phoneProfile, phoneStartupBlock, PHONE_IDENTIFIERS, PRODUCTION_PROFILE, type PhoneProfile } from "../lib/profile"
 import type { SecureStore } from "../lib/secure-store"
@@ -26,7 +28,7 @@ const sessionFor = (p: PhoneProfile) => ({
 
 function link(scheme: string, code: string) {
   return `${scheme}://auth?${new URLSearchParams({
-    access_token: "a", refresh_token: "r", org_id: "org-a", code,
+    handoff_id: "H".repeat(43), org_id: "org-a", code,
     api_base: PRODUCTION_PROFILE.apiBase, app_base: PRODUCTION_PROFILE.appBase,
   })}`
 }
@@ -54,17 +56,28 @@ describe("phone build profile (same rule as desktop)", () => {
 })
 
 describe("QA sign-in and storage isolation", () => {
-  it("a QA build answers only gravitre-qa:// links and keeps its own origins whatever the link says", () => {
+  it("a QA build answers only gravitre-qa:// links, redeems only with QA Core and keeps its own origins", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ access_token: "a", refresh_token: "r", expires_at: 2_000_000_000 }))
+    vi.stubGlobal("fetch", fetchMock)
+    const vault = createVerifierVault(memorySecureStore())
+    await vault.put("v".repeat(43))
     savePendingSignIn("ABC123")
-    expect(acceptAuthLink(link("gravitre", "ABC123"), QA).kind).toBe("invalid")
-    const ok = acceptAuthLink(link("gravitre-qa", "ABC123"), QA)
+    expect((await completeSignIn(link("gravitre", "ABC123"), vault, QA)).kind).toBe("invalid")
+    expect(fetchMock).not.toHaveBeenCalled()
+    const ok = await completeSignIn(link("gravitre-qa", "ABC123"), vault, QA)
     expect(ok.kind).toBe("signed_in")
     if (ok.kind === "signed_in") expect(ok.session).toMatchObject({ apiBase: QA.apiBase, appBase: QA.appBase })
+    expect(fetchMock.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual([`${QA.apiBase}/api/auth/companion-handoff`])
+    vi.unstubAllGlobals()
   })
 
-  it("the production build refuses a QA link", () => {
+  it("the production build refuses a QA link", async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
     savePendingSignIn("ABC123")
-    expect(acceptAuthLink(link("gravitre-qa", "ABC123")).kind).toBe("invalid")
+    expect((await completeSignIn(link("gravitre-qa", "ABC123"), createVerifierVault(memorySecureStore()))).kind).toBe("invalid")
+    expect(fetchMock).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 
   it("each build restores only its own sessions and deletes the other's", async () => {
@@ -113,7 +126,7 @@ describe("QA app screens", () => {
     await flush()
     const start = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in with your browser"))!
     await act(async () => start.click())
-    expect(opened).toHaveLength(1)
+    await vi.waitFor(() => expect(opened).toHaveLength(1))
     expect(opened[0].startsWith(`${QA.appBase}/mobile/connect?code=`)).toBe(true)
 
     act(() => root.unmount())

@@ -5,7 +5,7 @@
 /// (app.gravitre.mobile) and the QA app (app.gravitre.mobile.qa) never read or write each other's
 /// session. An unknown identity gets none, so it can't fall back to production. Same rule as desktop.
 const KNOWN_IDENTIFIERS: [&str; 2] = ["app.gravitre.mobile", "app.gravitre.mobile.qa"];
-const SECRET_NAMES: [&str; 1] = ["session"];
+const SECRET_NAMES: [&str; 2] = ["session", "signin_verifier"];
 
 /// The Keychain service and account for a secret, or an error for an unknown identity or name.
 fn secret_key<'a>(identifier: &'a str, name: &'a str) -> Result<(&'a str, &'a str), String> {
@@ -111,8 +111,9 @@ mod tests {
     const QA: &str = "app.gravitre.mobile.qa";
 
     #[test]
-    fn only_the_session_secret_is_reachable() {
+    fn only_the_session_and_sign_in_verifier_are_reachable() {
         assert!(get_for(PROD, "session").is_ok());
+        assert!(get_for(PROD, "signin_verifier").is_ok());
         assert!(get_for(PROD, "other").is_err());
         assert!(set_for(PROD, "other", "x").is_err());
         assert!(delete_for(PROD, "../session").is_err());

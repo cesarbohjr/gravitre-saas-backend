@@ -8,7 +8,9 @@ import { Activity } from "./screens/Activity"
 import { WorkspacePicker } from "./screens/WorkspacePicker"
 import { switchWorkspace, workspaceChoices } from "./lib/workspaces"
 import { SignIn } from "./screens/SignIn"
-import { acceptAuthLink } from "./lib/sign-in"
+import { completeSignIn } from "./lib/sign-in"
+import { createVerifierVault, type VerifierVault } from "./lib/handoff"
+import { memorySecureStore } from "./lib/secure-store"
 import { NOT_REMEMBERED, SESSION_ENDED, type SessionKeeper } from "./lib/session-keeper"
 import { PRODUCTION_PROFILE, type PhoneProfile } from "./lib/profile"
 
@@ -18,6 +20,8 @@ export function App(props: {
   listenForLinks: (handle: (url: string) => void) => () => void
   /** This build's profile: which Gravitre it signs in to. Production unless this is the QA app. */
   profile?: PhoneProfile
+  /** Where the sign-in verifier waits while the browser is open. Memory for this launch if not given. */
+  vault?: VerifierVault
 }) {
   const { keeper } = props
   const profile = props.profile ?? PRODUCTION_PROFILE
@@ -27,18 +31,21 @@ export function App(props: {
   const [tab, setTab] = useState<"approvals" | "assignments" | "activity">("approvals")
   const [me, setMe] = useState<Me | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
+  const fallbackVault = useMemo(() => createVerifierVault(memorySecureStore()), [])
+  const vault = props.vault ?? fallbackVault
 
   useEffect(() => { void keeper.restore().finally(() => setReady(true)) }, [keeper])
 
   const { listenForLinks } = props
   useEffect(() => listenForLinks((url) => {
-    const outcome = acceptAuthLink(url, profile)
-    if (outcome.kind !== "signed_in") {
-      setNotice(outcome.message)
-      return
-    }
-    void keeper.save(outcome.session).then((p) => setNotice(p === "secure" ? null : NOT_REMEMBERED))
-  }), [keeper, listenForLinks, profile])
+    void completeSignIn(url, vault, profile).then((outcome) => {
+      if (outcome.kind !== "signed_in") {
+        setNotice(outcome.message)
+        return
+      }
+      void keeper.save(outcome.session).then((p) => setNotice(p === "secure" ? null : NOT_REMEMBERED))
+    })
+  }), [keeper, listenForLinks, profile, vault])
 
   // Core's account answer decides which workspaces can be offered. It is read again after every
   // sign-in and workspace switch; a different account always passes through sign-out (null) first.
@@ -53,7 +60,7 @@ export function App(props: {
 
   if (!ready) return <main className="screen"><p>Opening Gravitre…</p></main>
   // When Core ends the session the person is told why, instead of silently landing on sign-in.
-  if (!session) return <SignIn appBase={profile.appBase} notice={notice ?? (keeper.ended() ? SESSION_ENDED : null)} openWeb={props.openWeb} />
+  if (!session) return <SignIn appBase={profile.appBase} notice={notice ?? (keeper.ended() ? SESSION_ENDED : null)} openWeb={props.openWeb} vault={vault} />
 
   const pinned = session
   const scope = scopeKey(pinned.orgId, pinned.environment)
@@ -96,7 +103,7 @@ export function App(props: {
         <button className={tab === "activity" ? "on" : ""} aria-current={tab === "activity" ? "page" : undefined} onClick={() => setTab("activity")}>Activity</button>
       </nav>
       <footer className="bar">
-        <button className="btn secondary" onClick={() => { clearAllUnconfirmed(); clearPendingSignIn(); setNotice(null); void keeper.clear() }}>Sign out</button>
+        <button className="btn secondary" onClick={() => { clearAllUnconfirmed(); clearPendingSignIn(); void vault.clear(); setNotice(null); void keeper.clear() }}>Sign out</button>
       </footer>
     </>
   )

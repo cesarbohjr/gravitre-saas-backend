@@ -5,6 +5,7 @@ import { createSessionKeeper } from "./lib/session-keeper"
 import { BUILD_PROFILE, PHONE_IDENTIFIERS, type PhoneProfile } from "./lib/profile"
 import { StartupGate } from "./screens/StartupGate"
 import { inTauri, memorySecureStore, nativeSecureStore } from "./lib/secure-store"
+import { createVerifierVault } from "./lib/handoff"
 import "./styles.css"
 
 
@@ -41,8 +42,10 @@ function listenForLinks(handle: (url: string) => void): () => void {
 
 /** One session keeper per launch, made only after the gate has accepted this build's profile. */
 function Phone({ profile }: { profile: PhoneProfile }) {
-  const keeper = useMemo(() => createSessionKeeper(inTauri() ? nativeSecureStore() : memorySecureStore(), profile), [profile])
-  return <App keeper={keeper} profile={profile} openWeb={openWeb} listenForLinks={listenForLinks} />
+  const secure = useMemo(() => (inTauri() ? nativeSecureStore() : memorySecureStore()), [])
+  const keeper = useMemo(() => createSessionKeeper(secure, profile), [secure, profile])
+  const vault = useMemo(() => createVerifierVault(secure), [secure])
+  return <App keeper={keeper} profile={profile} openWeb={openWeb} listenForLinks={listenForLinks} vault={vault} />
 }
 
 /** The identifier the app was packaged with. The browser preview has none, so it is the build's own. */

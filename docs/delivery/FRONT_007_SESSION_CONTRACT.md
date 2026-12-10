@@ -137,6 +137,29 @@ Recorded as Algo relayed it. Front has not re-run any of it.
 - No native acceptance: the current Front still uses the callback that carries tokens. Front changes it only once Core publishes the contract (see above). The client will treat 410 as "this sign-in link expired or was used, so start again" and 403 as a refusal, with no retry in either case.
 - Activity: Algo reported a separate issue to Core. A backend storage failure reaches the client as an empty feed rather than "unavailable". Desktop and phone show what Core returns, so the error state can't appear until Core returns one. Core owns this.
 
+## Phone callback cutover to Core's published handoff (2026-12-10)
+
+Core published the handoff in `e295cdf65` (`backend/app/routers/companion_auth.py`). Front's side, as built:
+- **Phone, sign-in start:** it makes a 43-character verifier (32 random bytes, base64url). The verifier goes to the Keychain as `signin_verifier`, the only other secret name the native store accepts. If the Keychain refuses it, the verifier is kept in memory for this launch. The phone then opens `/mobile/connect?code=…&code_challenge=…&code_challenge_method=S256`. Only the challenge leaves the phone.
+- **Web `/mobile/connect`:** it sends `{client: "mobile", code_challenge, code_challenge_method: "S256"}` to `POST /api/auth/companion-session`. If the request has no S256 challenge, or the challenge is malformed, it sends nothing and asks the person to update the phone app. It redirects only on a well-formed `handoff_id` answer. The link is `gravitre://auth?handoff_id&code&org_id&environment&api_base&app_base`, with no token, verifier or challenge. The extension and desktop pages are unchanged.
+- **Phone, link received:** the existing rules still apply: same scheme, pending sign-in, 5 minutes, same code. The pending sign-in is claimed before any await. The verifier is taken out of storage, deleted, and sent once to `POST {api}/api/auth/companion-handoff` with `{client: "mobile", handoff_id, code_verifier}`.
+  - **410:** "expired or already used", start again.
+  - **403:** "couldn't confirm that sign-in came from this phone", start again.
+  - **Anything else, or no answer:** "didn't finish signing you in", start again.
+
+  Nothing is retried, because a retry could only hit a spent handoff. A link that carries `access_token` or `refresh_token` is refused outright.
+- Bug fixed on the way: after a refused or expired link, the sign-in screen kept showing "waiting for code". It now offers a fresh start.
+- Tests:
+  - phone `sign-in.test.ts` (14), run against a fake Core with the published rules;
+  - an App-level end-to-end test from the "Sign in" tap to the stored session, plus the 410 and 403 screens (`session-lifecycle.test.tsx`);
+  - QA redemption goes only to QA Core (`qa-profile.test.tsx`);
+  - web `mobile-connect.test.tsx` (7);
+  - cargo: the verifier name is reachable, and no others are.
+- Mutations caught (9):
+  - phone: token-link refusal, client name, 410 mapping, verifier deletion, claim-before-await, screen reset;
+  - web: challenge sent, no token in link, S256 required.
+- **Not yet cut over:** the desktop app (Core still accepts its challenge-less request, so it keeps working) and the browser extension, which uses `chrome.runtime.sendMessage`, not a URL. Desktop's cutover is the next Front slice. Server-side sign-out (`/api/auth/companion-logout`, now published) isn't called by the phone yet.
+
 ## Device verification (2026-12-09)
 
 No iOS or Android run is possible from the engineering container: there is no Xcode, Android SDK, simulator or device, and no machine of Cesar's is connected to this session. The flows need an iOS build (production and QA profiles) on a simulator or device, and an Android build on an emulator or device. On each:
@@ -148,8 +171,8 @@ No iOS or Android run is possible from the engineering container: there is no Xc
 
 ## What moves FRONT-007 out of Blocked
 
-- Core: requests 1 and 2 published. Request 3 is wanted but isn't needed for the move.
-- Front: the client side of 2 on web, desktop and phone, with regression tests.
+- Core: requests 1 and 2 published (`e295cdf65`, done). Request 3 is also published (`/api/auth/companion-logout`); Front still has to call it.
+- Front: the client side of 2 on the phone and `/mobile/connect` (done, with regression tests), then on desktop.
 - Algo: the integrated tree.
 - Release owner: a phone build run on an iOS simulator or device, with the deep link and Keychain read-back observed.
 - Android: secure storage still needs a Keystore-backed store, so Android sign-in lasts one launch until then.
