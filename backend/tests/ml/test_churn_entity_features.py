@@ -307,9 +307,11 @@ def test_harness_reports_both_models_on_the_same_split_and_passes_when_better():
 
 def test_harness_refuses_when_not_better_by_margin():
     rows, labels, times = _synthetic(200, entity_signal=False)
-    report, _challenger, metrics = evaluate_entity_challenger(rows, labels, times, entity_keys=ENTITY_FEATURE_KEYS)
+    # Give both fits the same CRM feature matrix on the original chronological split.
+    report, _challenger, metrics = evaluate_entity_challenger(rows, labels, times, entity_keys=())
+    assert report["challenger"] == report["baseline"]
     assert report["passes_baseline_gate"] is False
-    assert report["reason"] in {REFUSE_MARGIN, REFUSE_PRECISION}
+    assert report["reason"] == REFUSE_MARGIN
     deploy, reason, ev = it.champion_challenger_decision(metrics, None, has_champion=False)
     assert deploy is False and reason == report["reason"]
     assert "bg_baseline_auc_roc" in ev["baseline_gate"]
