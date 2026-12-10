@@ -402,6 +402,16 @@ export function createApi(store: SessionStore) {
         .filter((a) => a.id)
     },
 
+    /**
+     * The connectors an agent may use, as Core grants them (GET /api/agents/{id}/tool-permissions).
+     * Core shows these to admins only: anyone else gets a refusal, which callers treat as "not shown".
+     */
+    async agentTools(agentId: string): Promise<string[]> {
+      const rows = await json<Record<string, unknown>[]>(`/api/agents/${encodeURIComponent(agentId)}/tool-permissions`, {}, "Couldn't load this agent's connectors")
+      const names = (Array.isArray(rows) ? rows : []).map((r) => str(r.connectorType) || str(r.connector_type)).filter(Boolean)
+      return [...new Set(names)]
+    },
+
     /** What the signed-in role may do in this workspace (approve_writes and so on). */
     async capabilities(): Promise<{ role: string | null; capabilities: string[] } | null> {
       try {

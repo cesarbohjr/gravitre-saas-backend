@@ -3,9 +3,11 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AgentJob, Agent } from "@companion/api"
-import { Agents, agentStatus } from "../screens/Agents"
+import { Agents, agentCounts, agentStatus, connectorName } from "../screens/Agents"
 import { Settings } from "../screens/Settings"
-import { AccountSheet } from "../ui/AccountSheet"
+import { AccountSheet, countLabel } from "../ui/AccountSheet"
+import { applyPlatform } from "../lib/platform"
+import { toAssignment } from "@companion/model"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -60,11 +62,20 @@ describe("Agents", () => {
     await act(async () => (rows[0] as HTMLButtonElement).click())
     expect(host.querySelector("#agent-heading")?.textContent).toBe("Ava Chen")
     expect(document.activeElement?.id).toBe("agent-heading")
-    const items = [...host.querySelectorAll(".ag-job")].map((li) => li.textContent)
-    expect(items).toHaveLength(3)
-    expect(items[0]).toContain("Send intro email")
-    expect(items[0]).toContain("Needs approval")
-    expect(host.textContent).toContain("Decide on these in Assignments.")
+    // The three counts, from this agent's assignments only.
+    const stats = [...host.querySelectorAll(".ag-stats li")].map((li) => li.textContent)
+    expect(stats).toEqual(["1Needs you", "1Running", "1Done this week"])
+    // What needs you is listed once, under Needs you, with Review; the rest under Assignments.
+    const need = [...host.querySelectorAll(".ag-need")]
+    expect(need).toHaveLength(1)
+    expect(need[0].textContent).toContain("Send intro email")
+    expect(need[0].textContent).toContain("Needs approval")
+    const items = [...host.querySelectorAll(".ag-job:not(.ag-need)")].map((li) => li.textContent)
+    expect(items).toHaveLength(2)
+    expect(items.join()).not.toContain("Send intro email")
+    expect(host.textContent).toContain("Decide on waiting work in Assignments.")
+    // Without a way to open Assignments, there is no Review button to press.
+    expect(button("Review")).toBeUndefined()
     await act(async () => button("Open on gravitre.app")!.click())
     expect(openWeb).toHaveBeenCalledWith("/agents/ag-1")
     await act(async () => button("Back to agents")!.click())
@@ -104,6 +115,63 @@ describe("Agents", () => {
   })
 })
 
+describe("agent page", () => {
+  it("counts done work from the last seven days only", () => {
+    const now = Date.parse("2026-12-10T12:00:00Z")
+    const rows = [
+      job("j1", "a", "completed", "new", {}),
+      { ...job("j2", "a", "completed", "old"), createdAt: "2026-11-20T10:00:00Z" },
+      job("j3", "a", "running", "r"),
+      job("j4", "a", "completed", "w", { requires_approval: true }),
+    ].map(toAssignment)
+    expect(agentCounts(rows, now)).toEqual({ waiting: 1, running: 1, doneThisWeek: 1 })
+  })
+
+  it("names connectors as people know them and tidies unknown ones", () => {
+    expect(connectorName("hubspot")).toBe("HubSpot")
+    expect(connectorName("google_drive")).toBe("Google Drive")
+    expect(connectorName("acme_crm")).toBe("Acme crm")
+  })
+
+  it("shows the workspace and count, Review opens Assignments, and connectors show only when Core allows", async () => {
+    const onReview = vi.fn()
+    const openWeb = vi.fn()
+    const agentTools = vi.fn(async (id: string) => (id === "ag-1" ? ["hubspot", "gmail"] : Promise.reject(new Error("403"))))
+    const api = { agents: vi.fn(async () => AGENTS), jobs: vi.fn(async () => JOBS), agentTools }
+    await act(async () => root.render(<Agents api={api} workspace="Acme Inc." stillCurrent={() => true} openWeb={openWeb} onReview={onReview} onBack={() => {}} />))
+    await flush()
+    expect(host.textContent).toContain("Acme Inc. · 3 agents")
+    expect(host.textContent).toContain("Create and train agents on gravitre.app.")
+    await act(async () => button("Agents on gravitre.app")!.click())
+    expect(openWeb).toHaveBeenCalledWith("/agents")
+    await act(async () => (host.querySelector(".ag-row") as HTMLButtonElement).click())
+    await flush()
+    expect(agentTools).toHaveBeenCalledWith("ag-1")
+    expect([...host.querySelectorAll(".ag-tools li")].map((li) => li.textContent)).toEqual(["HubSpot", "Gmail"])
+    await act(async () => button("Review")!.click())
+    expect(onReview).toHaveBeenCalledTimes(1)
+    // Another agent, where Core refuses its connectors: the section isn't shown at all.
+    await act(async () => button("Back to agents")!.click())
+    await act(async () => ([...host.querySelectorAll(".ag-row")][1] as HTMLButtonElement).click())
+    await flush()
+    expect(host.textContent).not.toContain("Can use")
+  })
+
+  it("drops a connector answer that arrives after the workspace changed", async () => {
+    let current = true
+    let release: (v: string[]) => void = () => {}
+    const agentTools = vi.fn(() => new Promise<string[]>((r) => { release = r }))
+    const api = { agents: vi.fn(async () => AGENTS), jobs: vi.fn(async () => JOBS), agentTools }
+    await act(async () => root.render(<Agents api={api} stillCurrent={() => current} openWeb={() => {}} onBack={() => {}} />))
+    await flush()
+    await act(async () => (host.querySelector(".ag-row") as HTMLButtonElement).click())
+    current = false
+    await act(async () => release(["hubspot"]))
+    await flush()
+    expect(host.textContent).not.toContain("HubSpot")
+  })
+})
+
 describe("Settings", () => {
   const base = { version: "0.1.0", profile: "production" as const, persistence: "secure" as const, openWeb: () => {}, onBack: () => {} }
 
@@ -112,13 +180,17 @@ describe("Settings", () => {
     await flush()
     expect(host.querySelector("#settings-heading")?.textContent).toBe("Settings")
     const text = host.textContent ?? ""
-    expect(text).toContain("Remembered securely on this phone")
-    expect(text).toContain("Version 0.1.0")
+    expect(text).toContain("Kept in the iPhone Keychain")
+    expect(host.querySelector(".set-ver")?.textContent).toBe("Gravitre 0.1.0")
     expect(text).not.toContain("QA")
-    expect(text).toContain("Follows your phone")
+    expect(text).toContain("Follows your iPhone")
     expect(text).toContain("Allowed")
-    expect(text).toMatch(/Notifications.*Not on the phone yet/)
-    expect(text).toMatch(/Driving mode.*Not available yet/)
+    // What isn't on the phone yet is dimmed and marked Soon, never offered.
+    const soon = [...host.querySelectorAll(".set-row.soon")].map((r) => r.querySelector(".srow-t")?.textContent)
+    expect(soon).toEqual(["Notifications", "Driving mode"])
+    expect(text).toContain("Driving mode will be hands-free and never approves anything.")
+    // The phone has no biometric approval yet, so there's no Face ID row to turn on.
+    expect(text).not.toMatch(/Face ID|Screen lock/)
     // No switch pretends to turn on something the phone can't do.
     expect(host.querySelector('[role="switch"], input[type="checkbox"]')).toBeNull()
   })
@@ -129,7 +201,8 @@ describe("Settings", () => {
     const text = host.textContent ?? ""
     expect(text).toContain("Gravitre QA")
     expect(text).toContain("Only until you close the app")
-    expect(text).toContain("Off. Turn it on in your phone's Settings to use Talk.")
+    expect(text).toContain("Turn it on in your phone's Settings to use Talk.")
+    expect(host.querySelector(".set-ver")?.textContent).toBe("Gravitre QA 0.1.0")
   })
 
   it("opens the web pages for what the phone can't change, and goes back", async () => {
@@ -145,6 +218,21 @@ describe("Settings", () => {
   })
 })
 
+describe("Settings on Android", () => {
+  it("names Android Keystore and the theme", async () => {
+    applyPlatform("android")
+    try {
+      await act(async () => root.render(<Settings version="0.1.0" profile="production" persistence="secure" openWeb={() => {}} onBack={() => {}} microphone={async () => "granted"} />))
+      await flush()
+      expect(host.textContent).toContain("Kept in Android Keystore")
+      expect(host.textContent).toContain("Theme")
+      expect(host.textContent).toContain("Follows your phone")
+    } finally {
+      applyPlatform("ios")
+    }
+  })
+})
+
 describe("account sheet links", () => {
   it("opens Agents and Settings from the account sheet", async () => {
     const onOpen = vi.fn()
@@ -153,5 +241,18 @@ describe("account sheet links", () => {
     expect(onOpen).toHaveBeenCalledWith("agents")
     await act(async () => button("Settings")!.click())
     expect(onOpen).toHaveBeenCalledWith("settings")
+  })
+
+  it("shows Core's counts beside Today and Agents, and nothing it didn't send", async () => {
+    expect(countLabel("today", { waiting: 3, agents: 4 }, false)).toBe("3 waiting")
+    expect(countLabel("today", { waiting: 0, agents: 4 }, false)).toBeNull()
+    expect(countLabel("agents", { waiting: 3, agents: 4 }, false)).toBe("4")
+    expect(countLabel("agents", { waiting: 3, agents: 1 }, true)).toBe("1 agent")
+    expect(countLabel("agents", { waiting: null, agents: null }, true)).toBeNull()
+    expect(countLabel("settings", { waiting: 3, agents: 4 }, false)).toBeNull()
+    await act(async () => root.render(<AccountSheet me={null} workspace="Acme" role="admin" counts={{ waiting: 3, agents: null }} onSignOut={() => {}} onClose={() => {}} onOpen={() => {}} />))
+    const values = [...document.querySelectorAll(".acct-links .srow-v")].map((v) => v.textContent)
+    expect(values).toEqual(["3 waiting"])
+    expect(document.body.textContent).toContain("asks gravitre.app to end its session")
   })
 })

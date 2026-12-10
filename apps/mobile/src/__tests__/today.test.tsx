@@ -41,9 +41,11 @@ const api = (over: Partial<Record<"approvals" | "jobs" | "weekTotals", () => Pro
 
 describe("Today helpers", () => {
   it("says only the week's totals Core sent", () => {
-    expect(weekLine({ hoursSaved: 6.5, completed: 14 })).toBe("14 tasks done · 6.5 hours saved this week")
+    expect(weekLine({ hoursSaved: 6.4, completed: 14 })).toBe("14 tasks done · about 6 hours saved this week")
     expect(weekLine({ hoursSaved: null, completed: 1 })).toBe("1 task done this week")
-    expect(weekLine({ hoursSaved: 1, completed: null })).toBe("1 hour saved this week")
+    expect(weekLine({ hoursSaved: 1, completed: null })).toBe("about 1 hour saved this week")
+    expect(weekLine({ hoursSaved: 0.2, completed: null })).toBe("under an hour saved this week")
+    expect(weekLine({ hoursSaved: 0, completed: 0 })).toBe("0 tasks done · about 0 hours saved this week")
     expect(weekLine({ hoursSaved: null, completed: null })).toBeNull()
   })
   it("recent results are finished work only, newest first, three at most", () => {
@@ -61,7 +63,13 @@ describe("Today", () => {
     expect(tile("Approvals waiting")?.textContent).toContain("2")
     expect(tile("Running now")?.textContent).toContain("2")
     expect(tile("Needs attention")?.textContent).toContain("1")
-    expect(host.textContent).toContain("14 tasks done · 6.5 hours saved this week")
+    expect(host.textContent).toContain("14 tasks done · about 7 hours saved this week")
+    // Each result says who did it and that it's done.
+    const first = host.querySelector(".td-results li")!
+    expect(first.querySelector(".av")?.textContent).toBe("A")
+    expect(first.querySelector(".pill")?.textContent).toBe("Done")
+    await act(async () => button("Review 2 approvals")!.click())
+    expect(onTab).toHaveBeenLastCalledWith("approvals")
     expect(host.textContent).toContain("Enriched 18 leads")
     expect(host.textContent).not.toContain("Oldest result")
     // A result still waiting on a person isn't a result.

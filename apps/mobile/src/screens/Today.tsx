@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Api } from "@companion/api"
-import { age, greeting, toAssignment, type Assignment } from "@companion/model"
+import { age, greeting, initials, toAssignment, type Assignment } from "@companion/model"
 import { onResume } from "../lib/lifecycle"
 import { Icon } from "../ui/icons"
 
@@ -19,11 +19,19 @@ type Props = {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
+/** Core's estimate of hours saved, in whole hours. Zero is said as zero; a sliver as under an hour. */
+function hours(h: number): string {
+  const n = Math.round(h)
+  if (n === 0 && h > 0) return "under an hour saved"
+  return `about ${plural(n, "hour saved", "hours saved")}`
+}
+
 /** The week's totals, only those Core sent; null when it sent neither. */
 export function weekLine(t: Totals): string | null {
   const parts = [
     t.completed !== null ? plural(t.completed, "task done", "tasks done") : "",
-    t.hoursSaved !== null ? plural(t.hoursSaved, "hour saved", "hours saved") : "",
+    // Hours saved are Core's estimate, so they're said as one.
+    t.hoursSaved !== null ? hours(t.hoursSaved) : "",
   ].filter(Boolean)
   return parts.length ? `${parts.join(" · ")} this week` : null
 }
@@ -72,7 +80,7 @@ export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
   const problems = [failed.approvals ? "Approvals couldn't be loaded." : "", failed.jobs ? "Assignments couldn't be loaded." : ""].filter(Boolean)
   const week = totals ? weekLine(totals) : null
   const results = showJobs ? recentResults(jobs!) : null
-  const today = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })
+  const today = new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })
   const quiet = shownWaiting === 0 && count("running") === 0 && count("failed") === 0
 
   return (
@@ -95,11 +103,20 @@ export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
       </ul>
       {quiet ? <p className="muted">Nothing needs you right now.</p> : null}
       {week ? <p className="td-week">{week}</p> : null}
-      <button className="srow linkrow td-ask" onClick={() => onTab("ask")}>
-        <Icon name="bubble" size={20} />
-        <span className="srow-t">Ask Gravitre</span>
-        <Icon name="chev" size={18} />
-      </button>
+      <div className="td-actions">
+        <button className="srow linkrow td-ask" onClick={() => onTab("ask")}>
+          <span className="td-ic td-ic-ask"><Icon name="bubble" size={19} /></span>
+          <span className="srow-t">Ask Gravitre</span>
+          <Icon name="chev" size={18} />
+        </button>
+        {shownWaiting ? (
+          <button className="srow linkrow td-review" onClick={() => onTab("approvals")}>
+            <span className="td-ic td-ic-wait"><Icon name="shield" size={19} /></span>
+            <span className="srow-t"><span className="td-verb">Review </span>{plural(shownWaiting, "approval", "approvals")}</span>
+            <Icon name="chev" size={18} />
+          </button>
+        ) : null}
+      </div>
       {results ? (
         <section aria-labelledby="td-results-h">
           <h3 id="td-results-h" className="sec-h">Recent results</h3>
@@ -108,9 +125,13 @@ export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
           ) : (
             <ul className="grp td-results">
               {results.map((r) => (
-                <li key={r.id} className="ag-job">
-                  <span className="ap-title">{r.title}</span>
-                  <span className="ap-sub">{[r.agent, age(r.finishedAt || r.createdAt)].filter(Boolean).join(" · ")}</span>
+                <li key={r.id} className="td-result">
+                  <span className="av" aria-hidden="true">{initials(r.agent)}</span>
+                  <span className="ap-main">
+                    <span className="ap-title">{r.title}</span>
+                    <span className="ap-sub">{[r.agent, age(r.finishedAt || r.createdAt)].filter(Boolean).join(" · ")}</span>
+                  </span>
+                  <span className="pill risk-low">Done</span>
                 </li>
               ))}
             </ul>

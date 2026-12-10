@@ -55,6 +55,8 @@ export function App(props: {
   const [talkFrom, setTalkFrom] = useState<{ id: string; title: string; scope: string } | null>(null)
   // The conversation Ask opens on when coming back from Talk, and the workspace it belongs to.
   const [account, setAccount] = useState(false)
+  // How many agents this workspace has, read when the account sheet opens; dropped on a switch.
+  const [agentCount, setAgentCount] = useState<{ scope: string; count: number } | null>(null)
   // Agents or Settings, opened from the account sheet over the current tab, for this workspace only.
   const [page, setPage] = useState<{ id: AccountPage; scope: string } | null>(null)
   const [askAt, setAskAt] = useState<{ id: string | null; title: string; scope: string } | null>(null)
@@ -94,9 +96,17 @@ export function App(props: {
     return () => { live = false }
   }, [api, userKey])
 
+  const sheetScope = session ? scopeKey(session.orgId, session.environment) : null
+  useEffect(() => {
+    if (!account || !sheetScope) return
+    let live = true
+    void api.agents().then((a) => { if (live && stillCurrent()) setAgentCount({ scope: sheetScope, count: a.length }) }).catch(() => {})
+    return () => { live = false }
+  }, [account, api, sheetScope, stillCurrent])
+
   if (!ready) {
     return (
-      <main className="splash">
+      <main className="opening">
         <span className="app-tile" aria-hidden="true"><Mark size={52} /></span>
         <p className="sr-only" role="status">Opening Gravitre…</p>
       </main>
@@ -138,7 +148,15 @@ export function App(props: {
       {shown === "today" ? (
         <Today key={scope} api={api} name={me?.name ?? null} stillCurrent={stillCurrent} onTab={(t) => (setPage(null), setAskAt(null), setTab(t))} onBack={() => setPage(null)} />
       ) : shown === "agents" ? (
-        <Agents key={scope} api={api} stillCurrent={stillCurrent} openWeb={openWeb} onBack={() => setPage(null)} />
+        <Agents
+          key={scope}
+          api={api}
+          workspace={workspaceChoices(me).find((o) => o.id === pinned.orgId)?.name ?? null}
+          stillCurrent={stillCurrent}
+          openWeb={openWeb}
+          onReview={() => (setPage(null), setAskAt(null), setTab("assignments"))}
+          onBack={() => setPage(null)}
+        />
       ) : shown === "settings" ? (
         <Settings
           version={pkg.version}
@@ -204,6 +222,10 @@ export function App(props: {
           me={me}
           workspace={workspaceChoices(me).find((o) => o.id === pinned.orgId)?.name ?? null}
           role={workspaceChoices(me).find((o) => o.id === pinned.orgId)?.role ?? null}
+          counts={{
+            waiting: waiting?.scope === scope ? waiting.count : null,
+            agents: agentCount?.scope === scope ? agentCount.count : null,
+          }}
           onClose={() => { setAccount(false); (document.querySelector(".avatar-btn") as HTMLButtonElement | null)?.focus() }}
           onOpen={(id) => { setAccount(false); setPage({ id, scope }) }}
           onSignOut={() => {

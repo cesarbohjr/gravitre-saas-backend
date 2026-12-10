@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import { currentPlatform } from "../lib/platform"
 import { Icon } from "../ui/icons"
 
 export type MicState = "granted" | "denied" | "prompt" | "unknown"
@@ -22,11 +23,12 @@ export const WEB_LINKS: { label: string; path: string }[] = [
   { label: "Trust & Safety", path: "/trust-safety" },
 ]
 
-const MIC: Record<MicState, string> = {
-  granted: "Allowed",
-  prompt: "Asked the first time you talk",
-  unknown: "Asked the first time you talk",
-  denied: "Off. Turn it on in your phone's Settings to use Talk.",
+/** The microphone, said as a short value with a line under it when there's more to say. */
+const MIC: Record<MicState, { value: string | null; sub: string }> = {
+  granted: { value: "Allowed", sub: "Asked the first time you talk" },
+  prompt: { value: null, sub: "Asked the first time you talk" },
+  unknown: { value: null, sub: "Asked the first time you talk" },
+  denied: { value: "Off", sub: "Turn it on in your phone's Settings to use Talk." },
 }
 
 type Props = {
@@ -39,18 +41,21 @@ type Props = {
 }
 
 /**
- * The phone's settings, honestly: what it does today and what it doesn't do yet. Nothing here is a
- * switch for a feature the phone doesn't have; account, workspace and agent settings open the web.
+ * The phone's settings, honestly: what it does today and what is coming. Nothing here is a switch
+ * for a feature the phone doesn't have; account, workspace and agent settings open the web.
  */
 export function Settings({ version, profile, persistence, microphone = microphonePermission, openWeb, onBack }: Props) {
   const [mic, setMic] = useState<MicState | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const android = currentPlatform() === "android"
   useEffect(() => heading.current?.focus(), [])
   useEffect(() => {
     let live = true
     void microphone().then((m) => { if (live) setMic(m) })
     return () => { live = false }
   }, [microphone])
+  const store = android ? "Kept in Android Keystore" : "Kept in the iPhone Keychain"
+  const phone = android ? "phone" : "iPhone"
 
   return (
     <main className="screen">
@@ -60,22 +65,21 @@ export function Settings({ version, profile, persistence, microphone = microphon
       <h2 id="settings-heading" className="d-title" ref={heading} tabIndex={-1}>Settings</h2>
 
       <Group title="This phone">
-        <Row title="Sign-in" sub={persistence === "secure" ? "Remembered securely on this phone" : "Only until you close the app"} />
-        <Row title="App" sub={`${profile === "qa" ? "Gravitre QA · " : ""}Version ${version}`} />
+        <Row title="Sign-in" sub={persistence === "secure" ? store : "Only until you close the app"} />
       </Group>
 
       <Group title="Appearance">
-        <Row title="Light or dark" sub="Follows your phone" />
-        <Row title="Text size" sub="Follows your phone" />
+        <Row title={android ? "Theme" : "Light or dark"} sub={`Follows your ${phone}`} value="System" />
+        <Row title="Text size" sub={`Follows your ${phone}`} />
       </Group>
 
       <Group title="Microphone">
-        <Row title="Talk" sub={mic ? MIC[mic] : "Checking…"} />
+        <Row title="Talk" sub={mic ? MIC[mic].sub : "Checking…"} value={mic ? MIC[mic].value : null} />
       </Group>
 
-      <Group title="Not on the phone yet">
-        <Row title="Notifications" sub="Not on the phone yet. Approvals show here when you open the app." />
-        <Row title="Driving mode" sub="Not available yet. It needs hands-free voice that never approves anything." />
+      <Group title="Coming soon" foot="Driving mode will be hands-free and never approves anything.">
+        <Row title="Notifications" sub="Until then, approvals show here when you open the app." soon />
+        <Row title="Driving mode" sub={android ? "Hands-free, never approves anything" : ""} soon />
       </Group>
 
       <Group title="Manage on web">
@@ -88,25 +92,31 @@ export function Settings({ version, profile, persistence, microphone = microphon
           </li>
         ))}
       </Group>
+      <p className="foot set-ver">{profile === "qa" ? "Gravitre QA" : "Gravitre"} {version}</p>
     </main>
   )
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({ title, foot, children }: { title: string; foot?: string; children: ReactNode }) {
   const id = `set-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`
   return (
     <section aria-labelledby={id}>
       <h3 id={id} className="sec-h">{title}</h3>
       <ul className="grp">{children}</ul>
+      {foot ? <p className="foot">{foot}</p> : null}
     </section>
   )
 }
 
-function Row({ title, sub }: { title: string; sub: string }) {
+function Row({ title, sub, value, soon }: { title: string; sub: string; value?: string | null; soon?: boolean }) {
   return (
-    <li className="srow">
-      <span className="srow-t">{title}</span>
-      <span className="srow-s">{sub}</span>
+    <li className={`srow set-row${soon ? " soon" : ""}`}>
+      <span className="set-main">
+        <span className="srow-t">{title}</span>
+        {sub ? <span className="srow-s">{sub}</span> : null}
+      </span>
+      {value ? <span className="srow-v">{value}</span> : null}
+      {soon ? <span className="pill">Soon</span> : null}
     </li>
   )
 }
