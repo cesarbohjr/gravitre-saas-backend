@@ -171,7 +171,7 @@ class GravitreJsonAudioSerializer(FrameSerializer):
         if self._marks_seen:
             # Marked stream, but the mark was cleared by an interruption and no
             # new one arrived: only a stale frame can get here. Label it as the
-            # cut-off reply so the browser drops it, never as the new one.
+            # cut-off reply so serialization suppresses it, never as the new one.
             through = getattr(session, "cancelled_through_reply_id", None)
             if isinstance(through, int) and through >= 0:
                 return through
@@ -192,13 +192,17 @@ class GravitreJsonAudioSerializer(FrameSerializer):
             self._audio_reply_id = None
             return None
         if isinstance(frame, (OutputAudioRawFrame, TTSAudioRawFrame)):
+            reply_id = self._audio_reply_stamp()
+            through = getattr(self._voice_session, "cancelled_through_reply_id", None)
+            # The transport may already have queued a marked chunk at interruption.
+            if self._marks_seen and isinstance(reply_id, int) and isinstance(through, int) and reply_id <= through:
+                return None
             payload: dict[str, Any] = {
                 "type": "audio",
                 "pcm16_b64": base64.b64encode(frame.audio).decode("ascii"),
                 "sample_rate": int(getattr(frame, "sample_rate", None) or 16000),
                 "num_channels": int(getattr(frame, "num_channels", None) or 1),
             }
-            reply_id = self._audio_reply_stamp()
             if isinstance(reply_id, int):
                 payload["reply_id"] = reply_id
             return json.dumps(payload)

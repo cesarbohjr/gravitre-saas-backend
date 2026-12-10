@@ -253,7 +253,9 @@ async def _transport(serializer: GravitreJsonAudioSerializer, frames: list[Frame
     for frame in frames:
         if isinstance(frame, OutputAudioRawFrame):
             rebuilt = OutputAudioRawFrame(audio=frame.audio, sample_rate=16000, num_channels=1)
-            ids.append(json.loads(await serializer.serialize(rebuilt)).get("reply_id"))
+            payload = await serializer.serialize(rebuilt)
+            if payload is not None:
+                ids.append(json.loads(payload).get("reply_id"))
         elif isinstance(frame, (OutputTransportMessageFrame, InterruptionFrame)):
             payload = await serializer.serialize(frame)
             if isinstance(frame, OutputTransportMessageFrame) and frame.message.get("type") == REPLY_AUDIO_MARK:
@@ -330,13 +332,16 @@ async def test_no_audio_after_cancellation_carries_a_newer_id_than_its_own() -> 
     stamper, out = await _stamper(session)
     serializer = GravitreJsonAudioSerializer(session=session)
     expected: list[int] = []
+    sent = 0
 
     for reply in (1, 2, 3):
         session.begin_reply()
         await stamper.process_frame(_start(reply), FrameDirection.DOWNSTREAM)
         await stamper.process_frame(TTSStartedFrame(context_id=f"c{reply}"), FrameDirection.DOWNSTREAM)
         await stamper.process_frame(_audio(f"c{reply}"), FrameDirection.DOWNSTREAM)
-        expected.append(reply)
+        expected.extend(await _transport(serializer, out[sent:]))
+        sent = len(out)
+        assert expected == list(range(1, reply + 1))
         if reply == 2:
             # Barge-in cuts reply 2 off; its trailing audio arrives later.
             session.cancel_reply_audio(2)
@@ -346,16 +351,14 @@ async def test_no_audio_after_cancellation_carries_a_newer_id_than_its_own() -> 
     await stamper.process_frame(_audio("c1"), FrameDirection.DOWNSTREAM)
     await stamper.process_frame(_audio("c2"), FrameDirection.DOWNSTREAM)
     await stamper.process_frame(_audio("c3"), FrameDirection.DOWNSTREAM)
-    expected.append(3)
-
-    ids = await _transport(serializer, out)
-    assert ids == expected
+    ids = expected + await _transport(serializer, out[sent:])
+    assert ids == [1, 2, 3, 3]
     assert 2 not in ids[ids.index(3):], "no cut-off audio after its cancellation"
     assert all(i is not None for i in ids)
 
 
 @pytest.mark.asyncio
-async def test_unmarked_frame_after_interruption_is_labelled_as_the_cut_off_reply() -> None:
+async def test_queued_pcm_is_suppressed_until_next_reply_mark() -> None:
     session = VoicePipelineSession()
     serializer = GravitreJsonAudioSerializer(session=session)
     from app.services.pipecat_voice.json_audio_serializer import reply_audio_mark
@@ -363,10 +366,16 @@ async def test_unmarked_frame_after_interruption_is_labelled_as_the_cut_off_repl
     session.begin_reply()
     assert await serializer.serialize(reply_audio_mark(1)) is None
     session.cancel_reply_audio(1)
-    await serializer.serialize(InterruptionFrame())
-    session.begin_reply()  # reply 2 is now current
     stale = OutputAudioRawFrame(audio=b"\x00\x01" * 160, sample_rate=16000, num_channels=1)
-    assert json.loads(await serializer.serialize(stale))["reply_id"] == 1
+    assert await serializer.serialize(stale) is None
+    await serializer.serialize(InterruptionFrame())
+    session.begin_reply()
+    assert await serializer.serialize(stale) is None
+    await serializer.serialize(reply_audio_mark(2))
+    resumed = json.loads(await serializer.serialize(stale))
+    assert resumed["reply_id"] == 2
+    import base64
+    assert base64.b64decode(resumed["pcm16_b64"]) == stale.audio
 
 
 # --- The tool layer: last stop check and the write effect record ---------------
