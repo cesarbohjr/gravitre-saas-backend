@@ -46,6 +46,16 @@ The whole run: 124 passed, 16 failed (all of them the missing baselines above), 
 
 Front did not create or replace any baseline. The reviewed Chromium baselines are unchanged.
 
+**Baseline browser guard (2026-12-10, this commit).** The reviewed baselines are only comparable on the browser they were reviewed on, now recorded in `e2e/front-journey/__screenshots__/BROWSER.json` (Chromium 149.0.7827.55, build 1228, Playwright 1.61.1). The visual spec has one check per project that fails with the reason when the running browser differs. The pixel comparisons are then skipped, so the run stays red without 16 failures that look like UI regressions. Found while checking yesterday's ENOSPC rerun: on the machine's Chrome for Testing 158 all 16 pages differed by 2–4% of pixels, while on 149 they matched.
+
+| Run on `development` `77d29ed71` + guard | Result |
+|---|---|
+| Pinned Chromium 149 (build 1228), visual spec | 18 passed (16 pages + 2 guard checks) |
+| Machine Chromium 158, visual spec | 2 failed (guard, with the reason), 16 skipped |
+| Manifest set to the wrong version, pinned browser | 2 failed, 16 skipped (the guard can't be bypassed by a mismatch) |
+| Firefox 151 and WebKit 26.5, visual spec | 2 failed ("No baselines were reviewed on firefox/webkit"), 16 skipped |
+| Full journey, pinned Chromium | 181 passed, 0 failed, 51 skipped (the same 51 by-design skips) |
+
 ### FRONT-007 mobile slices on `development`
 
 | Slice | Commit | Checks |
@@ -64,7 +74,7 @@ Front did not create or replace any baseline. The reviewed Chromium baselines ar
 | Activity unavailable (Core's 503, `8ac6b7034`): both apps show it as unavailable, never as an empty feed; a failed refresh keeps the last list and says so (desktop no longer shows the error and "Loading…" together) | `c6c67c07f` | desktop vitest 121, phone 90; 4 mutations caught |
 | 6: Ask (Nexus): conversations, ask with a streamed answer, pending approval links to Approvals, uncertain send never resent, late answers dropped after a workspace switch; no `surface` sent (Core has no `"mobile"` value) | `104fb83de` | phone vitest 98, desktop 121, node 11; 7 mutations caught |
 | Ask fix: `104fb83de` still sent `surface: "desktop"` on `/api/assistant/chat`; the phone now sends none there either (desktop unchanged, spoken stays `voice`) | `59debab39` | phone vitest 99, desktop 121, node 11; 3 mutations caught |
-| 7: Talk (Voice) in the Ask tab: status, record, hear, ask as a spoken turn, write and speak the answer; offline sends nothing; no answer never resent; turn ends on leave, switch or sign-out; background drops the recording. iOS microphone description, CSP `media-src blob:`. Also: phone screens no longer re-read Core on every app render (`stillCurrent` stable per workspace) | this commit | phone vitest 112, cargo 3; 12 mutations caught, 1 equivalent survivor recorded |
+| 7: Talk (Voice) in the Ask tab: status, record, hear, ask as a spoken turn, write and speak the answer; offline sends nothing; no answer never resent; turn ends on leave, switch or sign-out; background drops the recording. iOS microphone description, CSP `media-src blob:`. Also: phone screens no longer re-read Core on every app render (`stillCurrent` stable per workspace) | `77d29ed71` | phone vitest 112, cargo 3; 12 mutations caught, 1 equivalent survivor recorded |
 
 The phone uses the same backend endpoints, `x-org-id`/`x-environment` scoping and decision rules as desktop, by importing the desktop modules. It adds no business logic or access rules of its own. Details: `apps/mobile/APPROACH.md`.
 

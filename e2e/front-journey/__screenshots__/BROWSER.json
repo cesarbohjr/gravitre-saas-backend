@@ -1,0 +1,6 @@
+{
+  "note": "The browser the reviewed baselines were rendered and reviewed on (see REVIEW.md). Pixel comparison is only meaningful on this exact build. Update together with the baselines, after review.",
+  "chromium": "149.0.7827.55",
+  "chromiumBuild": 1228,
+  "playwright": "1.61.1"
+}

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { expect, test } from "@playwright/test"
 import { enterpriseReads, installOverrides, persona, type Overrides } from "./fixtures"
 
@@ -14,6 +16,20 @@ import { enterpriseReads, installOverrides, persona, type Overrides } from "./fi
  * `next start` on a completed `next build`: a dev-server render is not a baseline. To refresh them,
  * run with --update-snapshots against that build and review every changed image before committing.
  */
+/**
+ * The browser the baselines were reviewed on (BROWSER.json). Another build anti-aliases text
+ * differently, so on 2026-12-10 Chrome for Testing 158 differed by 2–4% of pixels on all 16 pages
+ * while 149 (build 1228) matched. That says nothing about the UI. So when the running browser
+ * isn't the reviewed one, one check fails and says so, and the pixel comparisons are skipped:
+ * the run stays red, without 16 failures that look like UI regressions.
+ */
+const REVIEWED = JSON.parse(readFileSync(join(__dirname, "__screenshots__", "BROWSER.json"), "utf8")) as Record<string, unknown>
+const reviewedFor = (engine: string) => (typeof REVIEWED[engine] === "string" ? (REVIEWED[engine] as string) : null)
+const BROWSER_MISMATCH = (engine: string, running: string, reviewed: string | null) =>
+  reviewed
+    ? `The baselines were reviewed on ${engine} ${reviewed}; this run uses ${running}. Run with the pinned browser (PLAYWRIGHT_BROWSERS_PATH holding chromium-${String(REVIEWED.chromiumBuild)}), or re-render and review the baselines and update BROWSER.json.`
+    : `No baselines were reviewed on ${engine}; this run uses ${running}. Nothing can be compared until a reviewer approves ${engine} baselines.`
+
 const FIXED_TIME = new Date("2026-12-09T12:00:00Z")
 const SEED = 20261209
 
@@ -30,8 +46,16 @@ const SHOTS: Shot[] = [
 ]
 
 test.describe("Reviewed screenshot baselines (fixtures)", () => {
+  test("runs on the browser the baselines were reviewed on", async ({ browser, browserName }) => {
+    const running = browser.version()
+    const reviewed = reviewedFor(browserName)
+    expect(running, BROWSER_MISMATCH(browserName, running, reviewed)).toBe(reviewed)
+  })
+
   for (const s of SHOTS) {
-    test(s.name, async ({ page }) => {
+    test(s.name, async ({ page, browser, browserName }) => {
+      const reviewed = reviewedFor(browserName)
+      test.skip(browser.version() !== reviewed, BROWSER_MISMATCH(browserName, browser.version(), reviewed))
       await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
       await page.clock.install({ time: FIXED_TIME })
       await page.addInitScript((seed: number) => {

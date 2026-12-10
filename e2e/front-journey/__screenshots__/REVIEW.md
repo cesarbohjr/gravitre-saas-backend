@@ -20,4 +20,4 @@
 | settings-enterprise | ok | ok | |
 | billing-states | ok | ok | On the phone, the settings tabs scroll sideways inside their strip. The page itself doesn't. |
 
-To refresh the baselines, rebuild, run `next start`, run with `--update-snapshots=all`, review every changed image, then update this file.
+To refresh the baselines, rebuild, run `next start`, run with `--update-snapshots=all`, review every changed image, then update this file and `BROWSER.json` (the exact browser version the new images were reviewed on). The spec refuses to compare on any other browser.
