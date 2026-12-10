@@ -11,10 +11,16 @@ type Options = {
   agentId: string | null
   onConversation?: (id: string) => void
   onTurn?: (turn: VoiceTurn) => void
+  /**
+   * The conversation's messages so far, when Voice is opened inside one that is already on screen
+   * (Ask). Each spoken turn sends them as history, as a typed message would. Without it, Voice keeps
+   * its own history from its own turns.
+   */
+  history?: () => { role: "user" | "assistant"; text: string }[]
 }
 
 /** Push-to-talk: tap to record, tap again to send; the answer is spoken back. */
-export function useVoice({ conversationId, agentId, onConversation, onTurn }: Options) {
+export function useVoice({ conversationId, agentId, onConversation, onTurn, history }: Options) {
   const { api, prefs, toast, scopeCheck } = useStore()
   const [state, setState] = useState<VoiceState>("checking")
   const [reason, setReason] = useState<string | null>(null)
@@ -27,6 +33,8 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
   const convRef = useRef<string | null>(conversationId)
   convRef.current = conversationId ?? convRef.current
   const historyRef = useRef<{ role: "user" | "assistant"; text: string }[]>([])
+  const historyFrom = useRef(history)
+  historyFrom.current = history
   const stateRef = useRef(state)
   stateRef.current = state
   // Each turn gets a number; ending Voice or closing it moves the number on, so a step that
@@ -100,6 +108,8 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
           setState("idle")
           return
         }
+        // Taken before this turn's own line is added, so the question isn't sent twice.
+        const before = historyFrom.current ? historyFrom.current().slice(-20) : historyRef.current
         push({ who: "you", text: heard, at: new Date().toISOString() })
         if (!convRef.current) {
           const conv = await api.createConversation(heard)
@@ -108,7 +118,7 @@ export function useVoice({ conversationId, agentId, onConversation, onTurn }: Op
           onConversation?.(conv.id)
         }
         const reply = await api.chat({
-          history: historyRef.current,
+          history: before,
           message: heard,
           conversationId: convRef.current,
           agentId,

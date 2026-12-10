@@ -52,6 +52,9 @@ export function Ask() {
   const [q, setQ] = useState("")
   const [convId, setConvId] = useState<string | null>(nav.select ?? null)
   const [msgs, setMsgs] = useState<Msg[]>([])
+  // Read by Voice at the moment it sends, so it always gets the latest messages.
+  const msgsRef = useRef(msgs)
+  msgsRef.current = msgs
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [draft, setDraft] = useState("")
   const [busy, setBusy] = useState(false)
@@ -289,6 +292,7 @@ export function Ask() {
         {voice ? (
           <VoiceStage
             conversationId={convId}
+            history={() => msgsRef.current.filter((m) => !m.thinking && !m.error && m.text).map((m) => ({ role: m.role, text: m.text }))}
             lastLine={lastText}
             onConversation={(id) => {
               setConvId(id)

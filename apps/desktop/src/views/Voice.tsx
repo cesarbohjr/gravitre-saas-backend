@@ -78,8 +78,11 @@ export function VoiceStage({
   onTurn,
   onClose,
   lastLine,
+  history,
 }: {
   conversationId: string | null
+  /** The open conversation's messages so far (see useVoice). */
+  history?: () => { role: "user" | "assistant"; text: string }[]
   onConversation: (id: string) => void
   onTurn: (turn: VoiceTurn) => void
   onClose: () => void
@@ -87,7 +90,7 @@ export function VoiceStage({
 }) {
   const { agentId } = useStore()
   const agent = useAgentName()
-  const v = useVoice({ conversationId, agentId: agentId || null, onConversation, onTurn })
+  const v = useVoice({ conversationId, agentId: agentId || null, onConversation, onTurn, history })
   const last = v.turns.length ? v.turns[v.turns.length - 1].text : lastLine
   const close = () => {
     v.end()
