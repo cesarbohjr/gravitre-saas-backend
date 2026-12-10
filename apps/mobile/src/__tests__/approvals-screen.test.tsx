@@ -78,7 +78,7 @@ describe("mobile approvals: decide from the detail, never from the list", () => 
     const api = fakeApi()
     await render(api)
     await openFirst()
-    await act(async () => button("Reject…")!.click())
+    await act(async () => button("Reject")!.click())
     const box = host.querySelector("textarea") as HTMLTextAreaElement
     expect(box.maxLength).toBe(500)
     await act(async () => {
