@@ -4,6 +4,7 @@ import { App } from "./App"
 import { createSessionKeeper } from "./lib/session-keeper"
 import { BUILD_PROFILE, PHONE_IDENTIFIERS, type PhoneProfile } from "./lib/profile"
 import { StartupGate } from "./screens/StartupGate"
+import { Splash } from "./ui/Splash"
 import { inTauri, memorySecureStore, nativeSecureStore } from "./lib/secure-store"
 import { createVerifierVault } from "./lib/handoff"
 import { applyPlatform } from "./lib/platform"
@@ -63,5 +64,6 @@ createRoot(document.getElementById("root")!).render(
     <StartupGate profile={BUILD_PROFILE} readIdentifier={readIdentifier}>
       {(profile) => <Phone profile={profile} />}
     </StartupGate>
+    <Splash />
   </StrictMode>,
 )

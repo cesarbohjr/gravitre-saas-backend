@@ -4,9 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Gravitre</title>
+    <!-- Launch frame: the hub with the bar mark, shown until the app paints its animated splash
+         (src/ui/Splash.tsx starts from this same frame). -->
+    <style>
+      html, body { margin: 0; background: #f4f4f1; }
+      .boot { position: fixed; inset: 0; background: #f4f4f1; }
+      .boot div { position: absolute; left: calc(50% - 44px); top: calc(45% - 44px); width: 88px; height: 88px; box-sizing: border-box;
+        border-radius: 14px; background: #fff; border: 1.5px solid #cfcfc7; display: grid; place-items: center; }
+      .boot svg { width: 40px; fill: #141513; }
+      @media (prefers-color-scheme: dark) {
+        html, body, .boot { background: #101214; }
+        .boot div { background: #181b1f; border-color: #353a3f; }
+        .boot svg { fill: #f0f2f4; }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot" aria-hidden="true"><div><svg viewBox="0 0 640 367"><path d="M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"/><path transform="translate(0 207)" d="M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"/></svg></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
