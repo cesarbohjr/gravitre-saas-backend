@@ -55,7 +55,7 @@ Front did not create or replace any baseline. The reviewed Chromium baselines ar
 | 4: workspace switching from Core's list | `f39576085` | vitest 55; 5 mutations caught; `tsc -b`, `vite build` |
 | Session handling (refresh, expiry, sign-out, origins) | `86f20258c` | vitest 63; 5 mutations caught |
 | QA profile (isolated from production) | `0a7537789` | vitest 70; cargo 3; 5 mutations caught |
-| 5: Activity (read-only, safe links) | this commit | vitest 76; 5 mutations caught; `tsc -b`, `vite build` |
+| 5: Activity (read-only, safe links) | `d873a94d5` | vitest 76; 5 mutations caught; `tsc -b`, `vite build` |
 
 The phone uses the same backend endpoints, `x-org-id`/`x-environment` scoping and decision rules as desktop, by importing the desktop modules. It adds no business logic or access rules of its own. Details: `apps/mobile/APPROACH.md`.
 

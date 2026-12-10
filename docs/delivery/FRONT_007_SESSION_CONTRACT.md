@@ -124,6 +124,19 @@ What Front will do once Core publishes the contract on `development`:
 
 Front is not building any of this before the contract is published, so there is only ever one source of authority for the session contract.
 
+## Algo integration evidence on `d873a94` (2026-12-10)
+
+Recorded as Algo relayed it. Front has not re-run any of it.
+- Workspace isolation, rendered App: a late success and a late HTTP 403 from workspace A neither replace nor appear in workspace B.
+- Core's reviewed handoff contract is private and **not published**. Its shape matches request 2:
+  - the web sends `client` and an S256 challenge and gets back only `handoff_id` and `expires_at`;
+  - the native app redeems over HTTPS with the original verifier and `client`;
+  - a reused or expired handoff returns **410**, and a verifier or client mismatch returns **403**;
+  - desktop and extension stay compatible.
+- Algo replayed the Core candidate on `d873a94`. The focused auth and Front checks passed, and so did 10 disposable Redis concurrency rounds.
+- No native acceptance: the current Front still uses the callback that carries tokens. Front changes it only once Core publishes the contract (see above). The client will treat 410 as "this sign-in link expired or was used, so start again" and 403 as a refusal, with no retry in either case.
+- Activity: Algo reported a separate issue to Core. A backend storage failure reaches the client as an empty feed rather than "unavailable". Desktop and phone show what Core returns, so the error state can't appear until Core returns one. Core owns this.
+
 ## Device verification (2026-12-09)
 
 No iOS or Android run is possible from the engineering container: there is no Xcode, Android SDK, simulator or device, and no machine of Cesar's is connected to this session. The flows need an iOS build (production and QA profiles) on a simulator or device, and an Android build on an emulator or device. On each:
