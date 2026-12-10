@@ -353,13 +353,16 @@ export function createApi(store: SessionStore) {
     },
 
     async chat(
-      args: { history: ChatTurn[]; message: string; conversationId: string | null; agentId: string | null; spoken?: boolean },
+      args: { history: ChatTurn[]; message: string; conversationId: string | null; agentId: string | null; spoken?: boolean; surface?: Surface | null },
       events: ChatEvents = {},
       signal?: AbortSignal,
     ): Promise<ChatResult> {
       const messages = [...args.history.slice(-30), { role: "user" as const, text: args.message }]
         .filter((turn) => turn.text.trim())
         .map((turn, i) => ({ id: `d${i}`, role: turn.role, parts: [{ type: "text", text: turn.text }] }))
+      // Spoken turns are "voice"; otherwise the caller's surface, "desktop" unless it says
+      // otherwise. null sends none (the phone has no surface name in Core yet).
+      const surface = args.spoken ? "voice" : args.surface === undefined ? "desktop" : args.surface
       const res = await request("/api/assistant/chat", {
         method: "POST",
         signal,
@@ -369,7 +372,7 @@ export function createApi(store: SessionStore) {
           conversation_id: args.conversationId,
           agent_id: args.agentId,
           spoken_mode: Boolean(args.spoken),
-          surface: args.spoken ? "voice" : "desktop",
+          ...(surface ? { surface } : {}),
         }),
       })
       if (!res.ok) throw new ApiError(await detailOf(res, `The answer didn't come through (${res.status})`), res.status)

@@ -99,7 +99,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline }: Props
         setConvId(conv.id)
       }
       const result = await api.chat(
-        { history, message: text, conversationId: id, agentId: null },
+        { history, message: text, conversationId: id, agentId: null, surface: null },
         { onText: (sofar) => patch({ text: sofar, thinking: false }) },
         ctl.signal,
       )

@@ -68,12 +68,12 @@ Slice 5 checks: `vitest` 76 tests (6 new); `tsc -b`, `vite build`. Desktop is un
 | Area | Behaviour | Where |
 |---|---|---|
 | Conversations | Core's own conversation list and history (`/api/conversations`, `/messages`), the same calls desktop makes. | `src/screens/Ask.tsx`, shared `apps/desktop/src/lib/api.ts` |
-| Asking | A new conversation is created only when the first message is sent, then `POST /api/chat` streams the answer. The phone sends no `surface`, because Core's `ConversationSurface` has no `"mobile"` value and Front does not label the phone as desktop. | `src/screens/Ask.tsx` |
+| Asking | A new conversation is created only when the first message is sent, then `POST /api/chat` streams the answer. The phone sends no `surface`, either when it creates the conversation or on `/api/assistant/chat`, because Core's `ConversationSurface` has no `"mobile"` value and Front does not label the phone as desktop. Spoken turns are still `voice` and desktop is still `desktop`. | `src/screens/Ask.tsx` |
 | Approvals | A task the answer started that is waiting for approval shows "Waiting for approval" with a button to the Approvals tab. Ask never approves anything itself. | `src/screens/Ask.tsx`, `src/App.tsx` |
 | Uncertain send | Offline: nothing is sent. No answer, or a 5xx: "The answer didn't come through, and Gravitre may still have received your message. Check this conversation and Approvals before asking again." The message is not resent automatically. A 4xx shows Core's own text. | `src/screens/Ask.tsx` |
 | Workspace | The tab is keyed by workspace. An answer, or a new conversation, that arrives after a switch is dropped, and nothing is asked in the new workspace on the old one's behalf. Stop aborts the request. | `src/App.tsx`, `src/screens/Ask.tsx` |
 
-Slice 6 checks: phone `vitest` 98 (8 new); `tsc -b`, `vite build`. Desktop is unchanged by the optional surface: vitest 121, node 11/11, `tsc`, `vite build`. Seven mutations were each caught by a failing test: surface sent as desktop, offline guard removed, unknown outcome not mapped, late answer patched after a switch, a conversation created in the old workspace still asked in, the approval link not shown, and the shared client always sending a surface.
+Slice 6 checks: phone `vitest` 99 (9 new); `tsc -b`, `vite build`. Desktop is unchanged by the optional surface: vitest 121, node 11/11, `tsc`, `vite build`. Seven mutations were each caught by a failing test: surface sent as desktop, offline guard removed, unknown outcome not mapped, late answer patched after a switch, a conversation created in the old workspace still asked in, the approval link not shown, and the shared client always sending a surface. A follow-up fix (the chat call still sent `desktop` in `104fb83de`) added three more, all caught.
 
 ## Core requests (routed to Algo)
 

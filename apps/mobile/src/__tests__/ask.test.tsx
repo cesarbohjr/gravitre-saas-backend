@@ -62,7 +62,7 @@ describe("Ask (Nexus) on the phone", () => {
     await submit()
     expect(api.createConversation).toHaveBeenCalledWith("Chase overdue invoices", null)
     expect(api.chat).toHaveBeenCalledTimes(1)
-    expect((api.chat.mock.calls[0] as unknown[])[0]).toMatchObject({ message: "Chase overdue invoices", conversationId: "new", history: [] })
+    expect((api.chat.mock.calls[0] as unknown[])[0]).toMatchObject({ message: "Chase overdue invoices", conversationId: "new", history: [], surface: null })
     expect(host.textContent).toContain("Working on it.")
   })
 
@@ -154,6 +154,23 @@ describe("shared client: creating a conversation without a surface", () => {
     await api.createConversation("Hello", null)
     await api.createConversation("Hello")
     expect(bodies).toEqual([{ title: "Hello" }, { title: "Hello", surface: "desktop" }])
+    vi.unstubAllGlobals()
+  })
+
+  it("chat sends no surface when given null; desktop stays desktop and spoken stays voice", async () => {
+    const surfaces: unknown[] = []
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      surfaces.push("surface" in body ? body.surface : "(none)")
+      return Response.json({ reply: "ok" })
+    }))
+    const session = { accessToken: "a", refreshToken: "r", expiresAt: null, orgId: "o", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" }
+    const api = createApi({ get: () => session, set: () => {} })
+    const turn = { history: [], message: "Hi", conversationId: "c1", agentId: null }
+    await api.chat({ ...turn, surface: null })
+    await api.chat(turn)
+    await api.chat({ ...turn, spoken: true, surface: null })
+    expect(surfaces).toEqual(["(none)", "desktop", "voice"])
     vi.unstubAllGlobals()
   })
 })
