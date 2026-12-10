@@ -20,6 +20,9 @@ export default defineConfig({
   projects: [
     { name: "mac-webkit-min", use: { browserName: "webkit", viewport: { width: 960, height: 640 } } },
     { name: "windows-chromium-min", use: { browserName: "chromium", viewport: { width: 960, height: 640 } } },
+    // The app follows the system theme unless the person picks one.
+    { name: "mac-webkit-dark", use: { browserName: "webkit", viewport: { width: 960, height: 640 }, colorScheme: "dark" } },
+    { name: "windows-chromium-dark", use: { browserName: "chromium", viewport: { width: 960, height: 640 }, colorScheme: "dark" } },
   ],
   webServer: {
     command: "pnpm exec vite --port 1420 --strictPort",

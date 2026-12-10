@@ -47,6 +47,7 @@ async function fakeCore(page: Page, foreign: string[]) {
     if (path === "/api/agent-jobs") return json({ jobs: [job] })
     if (path === "/api/activity/recent") return json({ events: [event] })
     if (path === "/api/conversations") return json({ conversations: [conversation] })
+    if (path === "/api/conversations/c-1/messages") return json({ messages: [{ id: "m1", role: "user", content: "How many invoices are open?", created_at: "" }, { id: "m2", role: "assistant", content: "Twelve, totalling $8,400.", created_at: "" }] })
     if (path === "/api/voice/status") return json({ tts_enabled: true, stt_enabled: true })
     if (path === "/api/org/role-permissions") return json({ my_role: "owner", my_capabilities: ["approve_writes"] })
     return json({})
@@ -81,6 +82,9 @@ test("every view fits the smallest window, is accessible and talks only to Gravi
   await fakeCore(page, foreign)
   await page.goto("/e2e/harness.html")
   await expect(page.getByRole("heading", { name: "Ask anything" })).toBeVisible()
+  // The dark projects really render the dark theme (the app follows the system setting).
+  const dark = await page.locator(".g").first().evaluate((e) => e.classList.contains("dark"))
+  expect(dark).toBe(test.info().project.use.colorScheme === "dark")
   await check(page, "Home")
 
   // A view with work waiting adds its count to the name ("Approvals 1").
@@ -98,6 +102,47 @@ test("every view fits the smallest window, is accessible and talks only to Gravi
   await nav("Voice").click()
   await expect(page.locator("main, [role=main]").first()).toBeVisible()
   await check(page, "Voice")
+
+  expect(errors, "no script errors").toEqual([])
+  expect(foreign, "no request outside Gravitre").toEqual([])
+})
+
+test("detail views, forms and the command bar fit the smallest window and are accessible", async ({ page }) => {
+  const errors: string[] = []
+  const foreign: string[] = []
+  page.on("pageerror", (e) => errors.push(e.message))
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
+  await fakeCore(page, foreign)
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByRole("heading", { name: "Ask anything" })).toBeVisible()
+  const nav = (name: string) => page.locator("nav").getByRole("button", { name: new RegExp(`^${name}\\b`) }).first()
+
+  await nav("Approvals").click()
+  const approvalDetail = page.getByRole("region", { name: "Approval detail" })
+  await expect(approvalDetail.getByRole("heading", { name: "Send renewal email" })).toBeVisible()
+  await check(page, "Approval detail")
+  await approvalDetail.getByRole("button", { name: /^Reject/ }).click()
+  await expect(approvalDetail.locator("textarea")).toBeVisible()
+  await check(page, "Approval reject form")
+
+  await nav("Assignments").click()
+  await page.getByText("Draft the Q1 renewal plan").first().click()
+  await expect(page.getByRole("heading", { name: "Draft the Q1 renewal plan" })).toBeVisible()
+  await check(page, "Assignment detail")
+
+  await nav("Activity").click()
+  await page.getByRole("button", { name: /Invoices reconciled/ }).first().click()
+  await expect(page.getByRole("button", { name: "Close details" })).toBeVisible()
+  await check(page, "Activity detail")
+
+  await nav("Ask").click()
+  await page.getByRole("button", { name: /Invoices this week/ }).first().click()
+  await expect(page.getByText("Twelve, totalling $8,400.")).toBeVisible()
+  await check(page, "Open conversation")
+
+  await page.keyboard.press("ControlOrMeta+k")
+  await expect(page.getByRole("dialog").first()).toBeVisible()
+  await check(page, "Command bar")
 
   expect(errors, "no script errors").toEqual([])
   expect(foreign, "no request outside Gravitre").toEqual([])

@@ -106,7 +106,7 @@ For QA, every command is the same with `Gravitre QA.app` and service `app.gravit
 
 ## Rendered checks before a build (Front, no device needed)
 
-`apps/desktop/e2e/desktop.spec.ts` renders the real app on a dev-only harness page (`e2e/harness.html`; `vite build` bundles `index.html` only) at the window's minimum size, 960 × 640, in WebKit (macOS WKWebView) and Chromium (Windows WebView2), with Core answered by the spec. For each of the six views it checks: nothing past the window's right edge, axe WCAG 2.2 A/AA with no serious or critical finding (after entrance animations finish), no script errors, and no request outside Gravitre's API and gravitre.app.
+`apps/desktop/e2e/desktop.spec.ts` renders the real app on a dev-only harness page (`e2e/harness.html`; `vite build` bundles `index.html` only) at the window's minimum size, 960 × 640, in WebKit (macOS WKWebView) and Chromium (Windows WebView2), each in the light and dark theme, with Core answered by the spec. For each of the six views, the approval, assignment and activity details, the reject form, an open conversation and the command bar it checks: nothing past the window's right edge, axe WCAG 2.2 A/AA with no serious or critical finding (after entrance animations finish), no script errors, and no request outside Gravitre's API and gravitre.app.
 
 ```
 cd apps/desktop
