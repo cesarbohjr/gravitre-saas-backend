@@ -1,6 +1,7 @@
 """Tests for activity feed service."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from app.services.activity_feed_service import list_recent_activity, record_activity_event
@@ -30,7 +31,7 @@ def test_record_activity_event_inserts_connector_write():
 
 def test_list_recent_activity_returns_normalized_rows():
     client = MagicMock()
-    client.table.return_value.select.return_value.eq.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value.data = [
+    client.table.return_value.select.return_value.eq.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = SimpleNamespace(data=[
         {
             "id": "act-1",
             "source": "connector_write",
@@ -41,10 +42,44 @@ def test_list_recent_activity_returns_normalized_rows():
             "integration": "hubspot",
             "created_at": "2026-07-07T12:00:00+00:00",
         }
-    ]
+    ])
 
     rows = list_recent_activity(client, org_id="org-1", user_id="user-1", limit=5)
 
     assert len(rows) == 1
     assert rows[0]["title"] == "Created HubSpot deal"
     assert rows[0]["integration"] == "hubspot"
+
+
+def test_recent_activity_distinguishes_empty_from_unavailable(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.routers import activity
+
+    app = FastAPI()
+    app.include_router(activity.router)
+    app.dependency_overrides[activity.get_current_user] = lambda: {"user_id": "user-1"}
+    app.dependency_overrides[activity.get_org_context] = lambda: "org-1"
+    app.dependency_overrides[activity.get_settings] = lambda: object()
+    query = MagicMock()
+    for method in ("select", "eq", "order", "limit"):
+        getattr(query, method).return_value = query
+    db = MagicMock()
+    db.table.return_value = query
+    monkeypatch.setattr(activity, "shared_service_client", lambda *_: db)
+    query.execute.side_effect = [
+        SimpleNamespace(data=[]),
+        ConnectionError("private storage detail"),
+        SimpleNamespace(data=[], error="table does not exist"),
+        SimpleNamespace(data=None),
+    ]
+    with TestClient(app) as client:
+        response = client.get("/api/activity/recent")
+        assert response.status_code == 200
+        assert response.json() == {"events": []}
+        query.eq.assert_any_call("org_id", "org-1")
+        query.eq.assert_any_call("user_id", "user-1")
+        for _ in range(3):
+            response = client.get("/api/activity/recent")
+            assert response.status_code == 503
+            assert response.json() == {"detail": "Activity feed unavailable"}

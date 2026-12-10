@@ -8,10 +8,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-def _is_missing_table_error(error: Exception | None) -> bool:
-    if error is None:
-        return False
-    return "does not exist" in str(error).lower()
+class ActivityFeedUnavailable(Exception):
+    """Storage could not supply a scoped activity feed."""
 
 
 def record_activity_event(
@@ -73,26 +71,23 @@ def list_recent_activity(
     if not org_id or not user_id:
         return []
     capped = max(1, min(limit, 50))
-    query = (
-        client.table("activity_events")
-        .select(
-            "id, source, event_type, title, body, status, entity_type, entity_id, url, integration, metadata, created_at"
-        )
-        .eq("org_id", org_id)
-        .eq("user_id", user_id)
-    )
-    if source:
-        query = query.eq("source", source)
     try:
+        query = (
+            client.table("activity_events")
+            .select(
+                "id, source, event_type, title, body, status, entity_type, entity_id, url, integration, metadata, created_at"
+            )
+            .eq("org_id", org_id)
+            .eq("user_id", user_id)
+        )
+        if source:
+            query = query.eq("source", source)
         response = query.order("created_at", desc=True).limit(capped).execute()
-    except Exception as exc:  # noqa: BLE001
-        if _is_missing_table_error(exc):
-            return []
-        logger.warning("activity feed list failed org_id=%s user_id=%s: %s", org_id, user_id, exc)
-        return []
-    if getattr(response, "error", None) and _is_missing_table_error(response.error):
-        return []
-    rows = response.data or []
+    except Exception as exc:
+        raise ActivityFeedUnavailable from exc
+    rows = getattr(response, "data", None)
+    if getattr(response, "error", None) or not isinstance(rows, list):
+        raise ActivityFeedUnavailable
     return [_normalize_activity_row(row) for row in rows if isinstance(row, dict)]
 
 
