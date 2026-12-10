@@ -13,7 +13,7 @@
     "withGlobalTauri": false,
     "windows": [{ "title": "Gravitre", "label": "main", "width": 390, "height": 844 }],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https://gravitre.app https://*.gravitre.app https://*.up.railway.app http://localhost:* ws://localhost:*; img-src 'self' data: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' https://gravitre.app https://*.gravitre.app https://*.up.railway.app http://localhost:* ws://localhost:*; img-src 'self' data: https:; media-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
     }
   },
   "plugins": {

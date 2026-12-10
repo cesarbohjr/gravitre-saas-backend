@@ -6,6 +6,7 @@ import { Approvals } from "./screens/Approvals"
 import { Assignments } from "./screens/Assignments"
 import { Activity } from "./screens/Activity"
 import { Ask } from "./screens/Ask"
+import { Voice } from "./screens/Voice"
 import { WorkspacePicker } from "./screens/WorkspacePicker"
 import { switchWorkspace, workspaceChoices } from "./lib/workspaces"
 import { SignIn } from "./screens/SignIn"
@@ -31,9 +32,18 @@ export function App(props: {
   const [notice, setNotice] = useState<string | null>(null)
   const [tab, setTab] = useState<"approvals" | "assignments" | "activity" | "ask">("approvals")
   const [me, setMe] = useState<Me | null>(null)
+  const [talk, setTalk] = useState(false)
   const api = useMemo(() => createApi(keeper), [keeper])
   const fallbackVault = useMemo(() => createVerifierVault(memorySecureStore()), [])
   const vault = props.vault ?? fallbackVault
+  // Every read and write is pinned to the workspace a screen was opened for. One function per
+  // workspace, so a screen re-reads when the workspace changes, not on every render of the app.
+  const pinOrg = session?.orgId ?? null
+  const pinEnv = session?.environment ?? null
+  const stillCurrent = useMemo(
+    () => () => keeper.get()?.orgId === pinOrg && keeper.get()?.environment === pinEnv,
+    [keeper, pinOrg, pinEnv],
+  )
 
   useEffect(() => { void keeper.restore().finally(() => setReady(true)) }, [keeper])
 
@@ -66,8 +76,6 @@ export function App(props: {
   const pinned = session
   const scope = scopeKey(pinned.orgId, pinned.environment)
   const jobScope = jobScopeKey(pinned.orgId, pinned.environment)
-  // Every read and write is pinned to the workspace this screen was opened for.
-  const stillCurrent = () => keeper.get()?.orgId === pinned.orgId && keeper.get()?.environment === pinned.environment
   const openWeb = (path: string) => void props.openWeb(`${pinned.appBase}${path}`)
   return (
     <>
@@ -88,7 +96,17 @@ export function App(props: {
       ) : tab === "assignments" ? (
         <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} />
       ) : tab === "ask" ? (
-        <Ask key={scope} api={api} stillCurrent={stillCurrent} openApprovals={() => setTab("approvals")} />
+        <>
+          <div className="mode" role="group" aria-label="Ask by">
+            <button className={talk ? "" : "on"} aria-pressed={!talk} onClick={() => setTalk(false)}>Type</button>
+            <button className={talk ? "on" : ""} aria-pressed={talk} onClick={() => setTalk(true)}>Talk</button>
+          </div>
+          {talk ? (
+            <Voice key={scope} api={api} stillCurrent={stillCurrent} openApprovals={() => setTab("approvals")} />
+          ) : (
+            <Ask key={scope} api={api} stillCurrent={stillCurrent} openApprovals={() => setTab("approvals")} />
+          )}
+        </>
       ) : (
         <Activity
           key={scope}

@@ -75,6 +75,22 @@ Slice 5 checks: `vitest` 76 tests (6 new); `tsc -b`, `vite build`. Desktop is un
 
 Slice 6 checks: phone `vitest` 99 (9 new); `tsc -b`, `vite build`. Desktop is unchanged by the optional surface: vitest 121, node 11/11, `tsc`, `vite build`. Seven mutations were each caught by a failing test: surface sent as desktop, offline guard removed, unknown outcome not mapped, late answer patched after a switch, a conversation created in the old workspace still asked in, the approval link not shown, and the shared client always sending a surface. A follow-up fix (the chat call still sent `desktop` in `104fb83de`) added three more, all caught.
 
+## Slice 7: Talk (Voice) (FRONT-007)
+
+| Area | Behaviour | Where |
+|---|---|---|
+| Where | A Type/Talk switch in the Ask tab (five tabs don't fit a 390 px screen). | `src/App.tsx` |
+| Availability | Core's `/api/voice/status`. Off, or not reachable: it says why and offers no Talk button. | `src/screens/Voice.tsx`, shared `api.voiceStatus` |
+| A turn | Tap Talk to record, Send to stop. The recording goes to `/api/voice/stt`, the words to `/api/assistant/chat` as a spoken turn (`surface: "voice"`, a value Core has), and the answer is written and spoken through `/api/voice/tts`. The first turn creates a conversation with no surface; later turns continue it. Recording prefers `audio/mp4` (iOS WebKit), then webm or ogg. | `src/screens/Voice.tsx` |
+| Uncertain send | Same rule as Ask: offline, the microphone isn't opened and nothing is sent. No answer: "may still have received what you said", never resent. A refusal shows Core's text. If the answer can't be played, it is still written. | `src/screens/Voice.tsx` |
+| Approvals | An answer waiting on approval shows "Waiting for approval" with a button to Approvals. Voice approves nothing. | `src/screens/Voice.tsx` |
+| Lifecycle | Each turn is numbered. Leaving Talk, switching workspace or signing out ends the turn: a late step makes no next request, adds no line and plays nothing. Going to the background drops a recording unsent, frees the microphone and stops playback. | `src/screens/Voice.tsx` |
+| Native | iOS: `NSMicrophoneUsageDescription` in `src-tauri/Info.ios.plist`, merged by the Tauri CLI. CSP: `media-src 'self' blob:` so the spoken answer can play. Android: `RECORD_AUDIO` goes in the generated Android project, which doesn't exist here (`tauri android init` needs the Android SDK). | `src-tauri/` |
+
+Also fixed here: every phone screen re-read Core whenever the app re-rendered, because `stillCurrent` was a new function each render. It is now one function per workspace (`useMemo` on org and environment). The Talk app test caught it: `/api/voice/status` was read three times after one switch.
+
+Slice 7 checks: phone `vitest` 112 (13 new); `tsc -b`, `vite build`, `cargo test` 3/3; `tauri.conf.json` and `Info.ios.plist` parse. Twelve mutations were each caught by a failing test: surface sent as desktop, offline guard removed, unknown outcome not mapped, workspace check removed, unmount not ending the turn, short recordings sent, background not dropping the recording, approval link hidden, a playback failure not said, every turn starting a new conversation, a blocked microphone not explained, and `stillCurrent` changing every render. One survived, as expected: removing the environment comparison from `stillCurrent`, which can't be observed because every screen is keyed by org and environment and remounts on either change.
+
 ## Core requests (routed to Algo)
 
 - **Done:** `client: "mobile"` and the S256 handoff (`e295cdf65`), and server-side sign-out (`/api/auth/companion-logout`), are published and used by the phone.
@@ -85,6 +101,7 @@ Slice 6 checks: phone `vitest` 99 (9 new); `tsc -b`, `vite build`. Desktop is un
 | Check | Status | Blocker |
 |---|---|---|
 | iOS build, simulator or device | NOT RUN | No Xcode or macOS in this container |
+| Microphone and playback on a real phone (iOS prompt, Android `RECORD_AUDIO`, MediaRecorder format accepted by `/api/voice/stt`) | NOT RUN | Needs a device; Android also needs the generated project |
 | Android build, emulator or device | NOT RUN | No Android SDK or NDK |
 | Keychain read-back on a real iPhone | NOT RUN | Needs a device or simulator |
 | Android secure storage | OPEN | keyring has no Android backend. The native commands refuse, so the app keeps the sign-in for one launch. A Keystore-backed store, via a Tauri plugin, is the next native slice. |

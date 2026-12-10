@@ -1,0 +1,267 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ApiError } from "@companion/api"
+import { App } from "../App"
+import { createSessionKeeper } from "../lib/session-keeper"
+import type { SecureStore } from "../lib/secure-store"
+import { Voice, VOICE_MIC_BLOCKED, VOICE_NOT_PLAYED, VOICE_OFFLINE, VOICE_TOO_SHORT, VOICE_UNCONFIRMED } from "../screens/Voice"
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let recorded = 4000
+let played: string[]
+let micStopped: number
+let recorders: FakeRecorder[]
+
+class FakeRecorder {
+  static isTypeSupported = (t: string) => t === "audio/mp4"
+  state = "inactive"
+  mimeType: string
+  ondataavailable: ((e: { data: Blob }) => void) | null = null
+  onstop: (() => void) | null = null
+  constructor(_s: unknown, opts?: { mimeType?: string }) {
+    this.mimeType = opts?.mimeType ?? ""
+    recorders.push(this)
+  }
+  start() { this.state = "recording" }
+  stop() {
+    this.state = "inactive"
+    this.ondataavailable?.({ data: new Blob([new Uint8Array(recorded)]) })
+    setTimeout(() => this.onstop?.(), 0)
+  }
+}
+
+class FakeAudio {
+  src: string
+  onended: (() => void) | null = null
+  constructor(src: string) { this.src = src }
+  play() { played.push(this.src); return Promise.resolve() }
+  pause() {}
+}
+
+function fakeApi(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    voiceStatus: vi.fn(async () => ({ enabled: true, reason: null })),
+    transcribe: vi.fn(async () => "Chase the overdue invoices"),
+    createConversation: vi.fn(async (title: string) => ({ id: "v1", title, preview: null, updatedAt: null, createdAt: null, messageCount: 0, surface: null })),
+    chat: vi.fn(async () => ({ text: "On it.", sources: null, pendingTask: null })),
+    speak: vi.fn(async () => new Blob(["mp3"], { type: "audio/mpeg" })),
+    ...over,
+  }
+}
+
+describe("Voice on the phone", () => {
+  let host: HTMLDivElement
+  let root: Root
+  let current = true
+  let getUserMedia: ReturnType<typeof vi.fn>
+  beforeEach(() => {
+    current = true
+    recorded = 4000
+    played = []
+    micStopped = 0
+    recorders = []
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    vi.stubGlobal("MediaRecorder", FakeRecorder)
+    vi.stubGlobal("Audio", FakeAudio)
+    getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: () => micStopped++ }] }))
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } })
+    URL.createObjectURL = () => "blob:answer"
+    URL.revokeObjectURL = () => {}
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+  })
+  const flush = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)) })
+  const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined
+  const render = async (api: ReturnType<typeof fakeApi>, opts: { online?: boolean; openApprovals?: () => void } = {}) => {
+    await act(async () => root.render(<Voice api={api as never} stillCurrent={() => current} openApprovals={opts.openApprovals ?? (() => {})} initiallyOnline={opts.online ?? true} />))
+    await flush()
+  }
+  const talk = async () => { await act(async () => button("Talk")!.click()); await flush() }
+  const send = async () => { await act(async () => button("Send")!.click()); await flush() }
+
+  it("says why when Voice is off, and offers no Talk button", async () => {
+    await render(fakeApi({ voiceStatus: vi.fn(async () => ({ enabled: false, reason: "Voice is turned off for this workspace or your seat." })) }))
+    expect(host.textContent).toContain("Voice is turned off for this workspace or your seat.")
+    expect(button("Talk")).toBeUndefined()
+  })
+
+  it("hears, asks once in a new conversation with no surface, writes and speaks the answer; the next turn continues it", async () => {
+    const api = fakeApi()
+    await render(api)
+    await talk()
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true })
+    expect(recorders[0].mimeType).toBe("audio/mp4")
+    await send()
+    expect(api.transcribe).toHaveBeenCalledTimes(1)
+    expect(api.createConversation).toHaveBeenCalledWith("Chase the overdue invoices", null)
+    expect(api.chat).toHaveBeenCalledTimes(1)
+    expect((api.chat.mock.calls[0] as unknown[])[0]).toMatchObject({ message: "Chase the overdue invoices", conversationId: "v1", spoken: true, history: [] })
+    expect(api.speak).toHaveBeenCalledWith("On it.")
+    expect(played).toEqual(["blob:answer"])
+    expect(host.textContent).toContain("Chase the overdue invoices")
+    expect(host.textContent).toContain("On it.")
+    expect(micStopped).toBe(1)
+
+    await act(async () => button("Talk again")!.click())
+    await flush()
+    await send()
+    expect(api.createConversation).toHaveBeenCalledTimes(1)
+    expect(api.transcribe).toHaveBeenLastCalledWith(expect.any(Blob), "v1")
+    expect((api.chat.mock.calls[1] as unknown[])[0]).toMatchObject({ conversationId: "v1", history: [{ role: "user", text: "Chase the overdue invoices" }, { role: "assistant", text: "On it." }] })
+  })
+
+  it("a recording that is too short is not sent", async () => {
+    recorded = 100
+    const api = fakeApi()
+    await render(api)
+    await talk()
+    await send()
+    expect(api.transcribe).not.toHaveBeenCalled()
+    expect(host.textContent).toContain(VOICE_TOO_SHORT)
+  })
+
+  it("offline, the microphone isn't opened and nothing is sent", async () => {
+    const api = fakeApi()
+    await render(api, { online: false })
+    await talk()
+    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(api.transcribe).not.toHaveBeenCalled()
+    expect(host.textContent).toContain(VOICE_OFFLINE)
+  })
+
+  it("a blocked microphone says how to allow it", async () => {
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error("denied"), { name: "NotAllowedError" }))
+    await render(fakeApi())
+    await talk()
+    expect(host.textContent).toContain(VOICE_MIC_BLOCKED)
+    expect(button("Talk")).toBeDefined()
+  })
+
+  it("no answer: says it may have arrived, never asks again, plays nothing", async () => {
+    for (const failure of [new TypeError("Failed to fetch"), new ApiError("Bad gateway", 502)]) {
+      played = []
+      const api = fakeApi({ chat: vi.fn(async () => { throw failure }) })
+      await render(api)
+      await talk()
+      await send()
+      expect(api.chat).toHaveBeenCalledTimes(1)
+      expect(api.speak).not.toHaveBeenCalled()
+      expect(played).toEqual([])
+      expect(host.textContent).toContain(VOICE_UNCONFIRMED)
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+  })
+
+  it("a refusal shows Core's own words", async () => {
+    await render(fakeApi({ chat: vi.fn(async () => { throw new ApiError("Your seat can't start work in this workspace.", 403) }) }))
+    await talk()
+    await send()
+    expect(host.textContent).toContain("Your seat can't start work in this workspace.")
+    expect(host.textContent).not.toContain(VOICE_UNCONFIRMED)
+  })
+
+  it("an answer waiting on approval points to Approvals", async () => {
+    const openApprovals = vi.fn()
+    await render(fakeApi({ chat: vi.fn(async () => ({ text: "", sources: null, pendingTask: { title: "Refund $40", status: "pending", steps: [] } })) }), { openApprovals })
+    await talk()
+    await send()
+    expect(host.textContent).toContain("Waiting for approval: Refund $40")
+    await act(async () => button("Open Approvals")!.click())
+    expect(openApprovals).toHaveBeenCalledTimes(1)
+  })
+
+  it("the answer is still written when it can't be played", async () => {
+    await render(fakeApi({ speak: vi.fn(async () => { throw new ApiError("Couldn't play the answer", 502) }) }))
+    await talk()
+    await send()
+    expect(host.textContent).toContain("On it.")
+    expect(host.textContent).toContain(VOICE_NOT_PLAYED)
+    expect(played).toEqual([])
+  })
+
+  it("after a workspace switch, a late transcript asks nothing and adds no line", async () => {
+    let heard!: (t: string) => void
+    const api = fakeApi({ transcribe: vi.fn(() => new Promise<string>((r) => { heard = r })) })
+    await render(api)
+    await talk()
+    await send()
+    current = false
+    await act(async () => heard("Pay the contractor"))
+    await flush()
+    expect(api.createConversation).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(host.textContent).not.toContain("Pay the contractor")
+  })
+
+  it("leaving Voice drops a late answer: nothing is spoken", async () => {
+    let reply!: (r: unknown) => void
+    const api = fakeApi({ chat: vi.fn(() => new Promise((r) => { reply = r })) })
+    await render(api)
+    await talk()
+    await send()
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await act(async () => reply({ text: "Late.", sources: null, pendingTask: null }))
+    await flush()
+    expect(api.speak).not.toHaveBeenCalled()
+    expect(played).toEqual([])
+  })
+
+  it("going to the background drops the recording unsent and frees the microphone", async () => {
+    const api = fakeApi()
+    await render(api)
+    await talk()
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")))
+    await flush()
+    expect(api.transcribe).not.toHaveBeenCalled()
+    expect(micStopped).toBeGreaterThan(0)
+    expect(button("Talk")).toBeDefined()
+  })
+})
+
+describe("Talk in the app", () => {
+  it("is reached from Ask, reads Voice for the signed-in workspace, and starts over after a switch", async () => {
+    const host = document.createElement("div"); document.body.append(host); const root = createRoot(host)
+    const seen: Array<{ path: string; org: string | null }> = []
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname
+      const org = new Headers(init.headers).get("x-org-id")
+      seen.push({ path, org })
+      if (path === "/api/auth/me") return Response.json({ organizations: [{ id: "org-a", name: "Acme" }, { id: "org-b", name: "Beta" }] })
+      if (path === "/api/voice/status") return org === "org-a" ? new Response("{}", { status: 403 }) : Response.json({ tts_enabled: true, stt_enabled: true })
+      if (path === "/api/conversations") return Response.json({ conversations: [] })
+      return Response.json({ approvals: [] })
+    }))
+    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" })]])
+    const store: SecureStore = { kind: "native", async get(n) { return values.get(n) ?? null }, async set(n, v) { values.set(n, v) }, async delete(n) { values.delete(n) } }
+    const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    await act(async () => root.render(<App keeper={createSessionKeeper(store)} openWeb={async () => true} listenForLinks={() => () => {}} />))
+    await flush(); await flush()
+    const find = (sel: string, text: string) => [...host.querySelectorAll(sel)].find((b) => b.textContent === text) as HTMLButtonElement
+    await act(async () => find("nav button", "Ask").click())
+    await flush()
+    await act(async () => find(".mode button", "Talk").click())
+    await flush()
+    expect(host.textContent).toContain("Voice is turned off for this workspace or your seat.")
+    expect(seen.filter((s) => s.path === "/api/voice/status").map((s) => s.org)).toEqual(["org-a"])
+
+    const select = host.querySelector("#workspace-select") as HTMLSelectElement
+    await act(async () => { select.value = "org-b"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await flush(); await flush()
+    expect(host.textContent).not.toContain("Voice is turned off")
+    expect(seen.filter((s) => s.path === "/api/voice/status").map((s) => s.org)).toEqual(["org-a", "org-b"])
+    expect(find(".mode button", "Talk").getAttribute("aria-pressed")).toBe("true")
+    act(() => root.unmount()); host.remove(); vi.unstubAllGlobals()
+  })
+})
