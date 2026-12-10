@@ -19,7 +19,10 @@ Only `https://gravitre.app` can hand the extension a session, and only for Gravi
 
 ```
 node --test apps/extension/tests/*.test.mjs
+cd apps/extension/e2e && PLAYWRIGHT_BROWSERS_PATH=<pinned chromium-1228> npx playwright test -c playwright.config.ts
 ```
+
+The second renders the popup (340 px) and side panel (400 px) from these files, light and dark, signed in, signed out and offline, with the real `background.js` behind a stand-in for `chrome.*`: axe WCAG 2.2 A/AA, nothing past the right edge, visible focus and no keyboard trap, no script errors, and no request outside Gravitre. It is not the installed extension.
 
 ## Permissions
 

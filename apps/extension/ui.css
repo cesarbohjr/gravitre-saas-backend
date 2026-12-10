@@ -1,7 +1,7 @@
 /* Gravitre extension: popup, side panel and settings. Ported from the "ExtensionDesktop" design; tokens match the desktop app and gravitre.app. */
 @font-face{font-family:"Geist";src:url("fonts/geist.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Geist Mono";src:url("fonts/geist-mono.woff2") format("woff2");font-weight:100 900;font-display:swap}
-:root{--cv:#f4f4f1;--s1:#ffffff;--s2:#f7f7f4;--s3:#efefea;--sa:#f3fbf7;--t1:#141513;--t2:#3f403b;--t3:#55564f;--bs:#efefea;--bd:#e4e4df;--bx:#cbcbc3;--br:#0b8a5c;--brh:#0a6b47;--brs:#ddf3e8;--brk:#0a6b47;--ok:#19c37d;--onbr:#ffffff;--sig:#2b59e0;--sigs:#eef2ff;--ap:#e2a33a;--apk:#8a5a06;--aps:#fbf1dc;--dg:#a3333d;--dgk:#a3333d;--dgs:#f8e4e6;--carbon:#141513;--ink:#141513;--onink:#ffffff;--el:0 1px 2px rgb(21 22 24/.06),0 6px 16px -8px rgb(21 22 24/.12);color-scheme:light}
+:root{--cv:#f4f4f1;--s1:#ffffff;--s2:#f7f7f4;--s3:#efefea;--sa:#f3fbf7;--t1:#141513;--t2:#3f403b;--t3:#55564f;--bs:#efefea;--bd:#e4e4df;--bx:#cbcbc3;--br:#087a51;--brh:#0a6b47;--brs:#ddf3e8;--brk:#0a6b47;--ok:#19c37d;--onbr:#ffffff;--sig:#2b59e0;--sigs:#eef2ff;--ap:#e2a33a;--apk:#8a5a06;--aps:#fbf1dc;--dg:#a3333d;--dgk:#a3333d;--dgs:#f8e4e6;--carbon:#141513;--ink:#141513;--onink:#ffffff;--el:0 1px 2px rgb(21 22 24/.06),0 6px 16px -8px rgb(21 22 24/.12);color-scheme:light}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--cv:#101214;--s1:#181b1f;--s2:#1d2024;--s3:#22262b;--sa:#123a2d;--t1:#f0f2f4;--t2:#cbd1d6;--t3:#a2adb6;--bs:#2b2f34;--bd:#353a3f;--bx:#4b5157;--br:#19c37d;--brh:#34d08f;--brs:#123a2d;--brk:#7fe0b4;--onbr:#05261a;--sig:#7aa3e3;--sigs:#1b2638;--ap:#d9a548;--apk:#e6c27f;--aps:#33291a;--dg:#e07272;--dgk:#ec9a9a;--dgs:#3a2023;--carbon:#0b0c0e;--ink:#f0f2f4;--onink:#141513;--el:0 1px 2px rgb(0 0 0/.4),0 8px 20px -8px rgb(0 0 0/.6);color-scheme:dark}}
 :root[data-theme="dark"]{--cv:#101214;--s1:#181b1f;--s2:#1d2024;--s3:#22262b;--sa:#123a2d;--t1:#f0f2f4;--t2:#cbd1d6;--t3:#a2adb6;--bs:#2b2f34;--bd:#353a3f;--bx:#4b5157;--br:#19c37d;--brh:#34d08f;--brs:#123a2d;--brk:#7fe0b4;--onbr:#05261a;--sig:#7aa3e3;--sigs:#1b2638;--ap:#d9a548;--apk:#e6c27f;--aps:#33291a;--dg:#e07272;--dgk:#ec9a9a;--dgs:#3a2023;--carbon:#0b0c0e;--ink:#f0f2f4;--onink:#141513;--el:0 1px 2px rgb(0 0 0/.4),0 8px 20px -8px rgb(0 0 0/.6);color-scheme:dark}
 *{box-sizing:border-box}
@@ -114,7 +114,7 @@ body.popup{width:340px;background:var(--cv)}
 .pb{padding:12px;display:flex;flex-direction:column;gap:10px;min-height:300px}
 .pf{display:flex;align-items:center;gap:14px;padding:10px 14px;background:var(--s1);border-top:1px solid var(--bs);font-size:12px}
 .ask{display:flex;align-items:center;gap:8px;height:40px;padding:0 8px 0 6px;border-radius:12px;border:1px solid var(--bd);background:var(--s1)}
-.ask:focus-within{border-color:var(--br)}
+.ask:focus-within{border-color:var(--br);box-shadow:0 0 0 1px var(--br)}
 .ask input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:13px}
 .rowbtn{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--bd);background:var(--s1);cursor:pointer;text-align:left;font-size:13px;font-weight:500;color:var(--t1)}
 .rowbtn:hover{border-color:var(--bx)}
@@ -135,7 +135,7 @@ body.panel{height:100vh;display:flex;flex-direction:column;background:var(--cv)}
 .hbtn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 6px;border:0;border-radius:8px;background:transparent;font-size:12px;font-weight:600;color:var(--t1);cursor:pointer;max-width:150px}
 .hbtn:hover{background:var(--s3)}
 .composer{border:1px solid var(--bd);border-radius:12px;background:var(--s1);padding:8px;display:flex;flex-direction:column;gap:6px;box-shadow:var(--el)}
-.composer:focus-within{border-color:var(--br)}
+.composer:focus-within{border-color:var(--br);box-shadow:0 0 0 1px var(--br)}
 .ta{width:100%;border:0;background:transparent;outline:none;font-size:13px;color:var(--t1);padding:2px 4px;resize:none;min-height:20px;max-height:140px}
 .mode{display:inline-flex;padding:2px;border-radius:8px;background:var(--s3);gap:2px}
 .mode button{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--t2);font-size:11px;cursor:pointer}
