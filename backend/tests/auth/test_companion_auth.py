@@ -105,7 +105,7 @@ def test_companion_session_requires_an_email(app_client):
     assert res.status_code == 400
 
 
-def test_companion_session_rejects_unknown_clients(app_client):
+def test_mobile_session_requires_pkce(app_client):
     client, _ = app_client
     res = client.post("/api/auth/companion-session", json={"client": "mobile"})
     assert res.status_code == 422
@@ -150,3 +150,58 @@ def test_companion_refresh_maps_a_revoked_token_to_401(app_client):
     ):
         res = client.post("/api/auth/companion-refresh", json={"refresh_token": "refresh-1"})
     assert res.status_code == 401
+
+
+@pytest.mark.parametrize("case", ["success", "replay", "wrong-secret", "wrong-client", "expired", "foreign-user", "missing-user"])
+def test_bound_native_handoff(app_client, monkeypatch, case):
+    import time
+    from app.connectors.oauth_pkce import code_challenge_s256
+
+    http, _ = app_client
+    verifier = "v" * 64
+    records = {}
+    store = MagicMock()
+    def put(key, value, *, ex, nx):
+        assert ex == 60 and nx
+        records[key] = value
+        return True
+    store.set.side_effect = put
+    store.getdel.side_effect = lambda key: records.pop(key, None)
+    monkeypatch.setattr(companion_auth, "get_redis_client", lambda _: store)
+    monkeypatch.setattr(companion_auth, "_generate_link_hash", lambda *_a, **_k: "fixture")
+    minted = dict(SESSION)
+    if case in {"foreign-user", "missing-user"}:
+        minted["user"] = {"id": "other"} if case == "foreign-user" else {}
+    with patch.object(companion_auth.httpx, "Client", return_value=_http_client([_response(200, minted)])):
+        result = http.post("/api/auth/companion-session", json={
+            "client": "mobile", "code_challenge": code_challenge_s256(verifier), "code_challenge_method": "S256",
+        })
+        assert result.status_code == 200
+        assert set(result.json()) == {"handoff_id", "expires_at"}
+        data = {"client": "mobile", "code_verifier": verifier, "handoff_id": result.json()["handoff_id"]}
+        if case == "expired":
+            monkeypatch.setattr(time, "time", lambda: result.json()["expires_at"] + 1)
+        attempt = dict(data)
+        if case == "wrong-secret":
+            attempt["code_verifier"] = "x" * 64
+        if case == "wrong-client":
+            attempt["client"] = "desktop"
+        redeemed = http.post("/api/auth/companion-handoff", json=attempt)
+        if case in {"success", "replay"}:
+            assert redeemed.status_code == 200
+            assert redeemed.json()["user_id"] == "user-1"
+            assert redeemed.headers["cache-control"] == "no-store"
+        else:
+            assert redeemed.status_code == (410 if case == "expired" else 403)
+        assert http.post("/api/auth/companion-handoff", json=data).status_code == 410
+
+
+def test_logout_targets_only_presented_session(app_client):
+    http, _ = app_client
+    upstream = _http_client([_response(204, {})])
+    with patch.object(companion_auth.httpx, "Client", return_value=upstream):
+        result = http.post("/api/auth/companion-logout", headers={"Authorization": "Bearer synthetic-device-token"})
+    assert result.status_code == 204
+    kwargs = upstream.post.call_args.kwargs
+    assert kwargs["params"] == {"scope": "local"}
+    assert kwargs["headers"]["Authorization"] == "Bearer synthetic-device-token"
