@@ -86,7 +86,9 @@
 .gv-ws .ov-page.dash .pl-bar .ov-search input { font-size: 13px; }
 .gv-ws .ov-page.dash .pl-flt { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--ov-border); border-radius: 9px; background: var(--ov-card); padding: 0 4px 0 10px; min-height: 36px; font-size: 12.5px; color: var(--ov-muted); }
 .gv-ws .ov-page.dash .pl-flt select { border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ov-ink); font-weight: 500; min-height: 34px; outline: none; cursor: pointer; }
+/* The select inside has no outline: the filter shows keyboard focus with the page's green ring. */
 .gv-ws .ov-page.dash .pl-flt:focus-within { border-color: var(--gv-brand); }
+.gv-ws .ov-page.dash .pl-flt:has(select:focus-visible) { outline: 2px solid #19c37d; outline-offset: 2px; }
 .gv-ws .ov-page.dash .pl-seg { display: flex; border: 1px solid var(--ov-border); border-radius: 9px; overflow: hidden; background: var(--ov-card); margin-left: auto; }
 .gv-ws .ov-page.dash .pl-seg button { border: 0; background: transparent; font: inherit; font-size: 12.5px; color: var(--ov-muted); min-height: 34px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .gv-ws .ov-page.dash .pl-seg button + button { border-left: 1px solid var(--ov-border); }
