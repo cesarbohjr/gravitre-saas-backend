@@ -584,3 +584,5 @@ button.srow.td-ask { margin-top: 14px; border-radius: 16px; background: var(--gr
 .td-results .ag-job { display: flex; flex-direction: column; gap: 2px; }
 [data-platform="android"] .td-tile { border-radius: 12px; }
 [data-platform="android"] .td-n { font-weight: 500; }
+/* Android lists are separate cards, so the iOS hairlines between rows don't apply. */
+[data-platform="android"] .grp > li + li > .srow::before, [data-platform="android"] .grp > li + li.srow::before, [data-platform="android"] .grp > li.ag-job + li.ag-job::before { display: none; }
