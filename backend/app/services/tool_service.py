@@ -5046,6 +5046,30 @@ def registered_actions_fingerprint() -> tuple[object, int, int]:
     return (_TOOL_REGISTRY, len(_TOOL_REGISTRY), len(list_partner_actions()))
 
 
+def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id, audit_unconfirmed=True):
+    """One canonical finalizer for provider responses, including bound readbacks."""
+    from app.services.write_invoke_idempotency import finalize_write_invoke
+
+    status = "completed" if result.success else "uncertain"
+    final = finalize_write_invoke(
+        ctx.client, org_id=ctx.org_id, idempotency_key=key, claim_token=token,
+        status=status, **({"result": result} if result.success else {}),
+    )
+    if final.outcome != "finalized":
+        logger.error("write_provider_finalize_unconfirmed org_id=%s action=%s outcome=%s",
+                     ctx.org_id, action, final.outcome)
+        if result.success and audit_unconfirmed:
+            _write_tool_audit(ctx, action, result.connector_id or connector_id,
+                              "tool.invoke.outcome_uncertain", {"reason": "ledger_finalize_unconfirmed"})
+    if not result.success or final.outcome != "finalized":
+        return NormalizedResult(
+            success=False, action=action, connector_id=result.connector_id or connector_id,
+            error_code="outcome_uncertain",
+            error_message="The write could not be verified or durably settled. Reconcile before any retry.",
+        )
+    return result
+
+
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
     """Invoke a registered connector tool with audit, rate limits, retries, and agent permissions."""
     from dataclasses import replace
@@ -5336,9 +5360,13 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     write_idempotency_key: str | None = None
     write_logical_action_id: str | None = None
     write_claim_token: str | None = None
-    idempotency_enabled = _is_write_invoke(action) and (
-        bool(getattr(ctx, "autonomous_write_guarded", False))
-        or bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False))
+    run_dispatch_required = _is_write_invoke(action) and (
+        getattr(ctx, "autonomous_write_guarded", False)
+        or (declared_authority is not None and declared_authority.kind == "run")
+    )
+    run_dispatch_committed = False
+    idempotency_enabled = run_dispatch_required or (
+        _is_write_invoke(action) and bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False))
     )
     if idempotency_enabled:
         from app.services.write_invoke_idempotency import (
@@ -5349,7 +5377,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         )
 
         write_idempotency_key, write_logical_action_id = build_write_idempotency_key(ctx, action, params)
-        if getattr(ctx, "autonomous_write_guarded", False):
+        if run_dispatch_required:
             from app.services.write_invoke_idempotency import claim_approved_autonomous_write
             claim = claim_approved_autonomous_write(
                 ctx.client,
@@ -5386,6 +5414,37 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 code="write_idempotency_unavailable",
             )
         write_claim_token = claim.claim_token
+        if run_dispatch_required:
+            from app.services.write_invoke_idempotency import bind_write_recovery_context
+            recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
+            if not bind_write_recovery_context(
+                ctx.client, org_id=ctx.org_id,
+                idempotency_key=write_idempotency_key,
+                claim_token=write_claim_token, invoke_action=action,
+                connector_id=recovery_connector_id, original_args=params,
+            ):
+                # Nothing has crossed the provider boundary. Release only the
+                # same fenced claim as failed so a later authorized request can
+                # retry the pre-dispatch preparation. This is *not* an uncertain
+                # delivery and must never be reconciled as a provider side effect.
+                # If the ledger itself is unavailable, the failed finalization
+                # leaves the reservation blocked (fail closed).
+                from app.services.write_invoke_idempotency import finalize_write_invoke
+
+                cleanup = finalize_write_invoke(
+                    ctx.client, org_id=ctx.org_id,
+                    idempotency_key=write_idempotency_key,
+                    claim_token=write_claim_token, status="failed",
+                )
+                if cleanup.outcome != "finalized":
+                    logger.warning(
+                        "write_recovery_bind_cleanup_unconfirmed org_id=%s action=%s outcome=%s",
+                        ctx.org_id, action, cleanup.outcome,
+                    )
+                raise WriteIdempotencyUnavailable(
+                    "Durable recovery context unavailable; refusing provider dispatch",
+                    code="write_idempotency_unavailable",
+                )
         params = inject_provider_idempotency(params, write_idempotency_key)
 
     # Last stop check before the provider call, and the record a cancelled
@@ -5406,14 +5465,32 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     assert_current_workflow_claim_live()
                 except Exception as exc:
                     raise ToolValidationError("Workflow execution ownership was lost; write refused", code="workflow_claim_lost") from exc
-            if _is_write_invoke(action) and getattr(ctx, "autonomous_write_guarded", False):
-                # Close the time-of-check/time-of-use window: re-read the
-                # tenant-scoped approval immediately before the provider call.
+            if run_dispatch_required:
+                # The atomic commitment below rechecks approval under the run lock.
                 from app.services.canvas_write_gate import require_approved_authority_run
                 require_approved_authority_run(
                     client=ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
                     authority_ref=declared_authority.ref,
                 )
+                from app.services.write_invoke_idempotency import commit_run_write_dispatch
+
+                dispatch = commit_run_write_dispatch(
+                    ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
+                    idempotency_key=write_idempotency_key,
+                    claim_token=write_claim_token, claim_generation=claim.claim_generation,
+                    invoke_action=action,
+                )
+                if dispatch.outcome == "denied":
+                    raise ToolValidationError(
+                        "Workflow approval revoked before dispatch commitment",
+                        code="workflow_approval_invalid",
+                    )
+                if dispatch.outcome != "committed":
+                    raise ToolOutcomeUncertainError(
+                        "Dispatch commitment could not be confirmed; no provider call was made by this worker",
+                        details={"requires_reconciliation": True, "reason": dispatch.reason},
+                    )
+                run_dispatch_committed = True
             result = executor(ctx, params)
             finish_write_effect(write_effect, "completed" if result.success else "failed")
             result.latency_ms = result.latency_ms or int((time.perf_counter() - started) * 1000)
@@ -5481,7 +5558,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         connector_id=result.connector_id or cid,
                         snapshot=compensation_snapshot,
                     )
-            if result.success and write_idempotency_key and idempotency_enabled:
+            if run_dispatch_committed:
+                result = _finalize_dispatched_write(
+                    ctx, action, result, key=write_idempotency_key, token=write_claim_token, connector_id=cid,
+                )
+            elif result.success and write_idempotency_key and idempotency_enabled:
                 from app.services.write_invoke_idempotency import finalize_write_invoke
 
                 finalize_write_invoke(
@@ -5528,6 +5609,15 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         except Exception as exc:
             tool_exc = _classify_error(exc)
             last_error = tool_exc
+            if run_dispatch_committed:
+                # Once the committed generation may have crossed the provider
+                # boundary, a generic error class is not terminal non-delivery
+                # evidence. Keep it uncertain; the recovery fence prevents retry.
+                last_error = ToolOutcomeUncertainError(
+                    "Committed provider dispatch requires reconciliation",
+                    details={"requires_reconciliation": True, "underlying_code": tool_exc.code},
+                )
+                break
             if (
                 not isinstance(tool_exc, ToolRateLimitedError)
                 and _is_write_invoke(action)
