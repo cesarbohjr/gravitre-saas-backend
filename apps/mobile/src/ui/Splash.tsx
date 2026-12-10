@@ -30,7 +30,7 @@ type Logo = ComponentType<SVGProps<SVGSVGElement>>
  * symmetrically: 2 on the inner ring, 2 on the middle ring a quarter turn round, 4 on the outer ring
  * between them. All rings turn together, one slow turn, so the pattern stays symmetrical.
  */
-const TURN_SECONDS = 16
+/* One turn takes 16 s (splash.css). */
 const SIZE = 340
 const RINGS: { scale: number; offset: number; logos: Logo[] }[] = [
   { scale: 0.42, offset: 0, logos: [SlackLogo, HubSpotLogo] },
@@ -55,16 +55,15 @@ function Orbit() {
       {RINGS.map((ring, r) => {
         const logos = ring.logos
         const diameter = Math.round(SIZE * ring.scale)
-        const spin = { animationDuration: `${TURN_SECONDS}s` }
         return (
-          <div key={`ring-${r}`} className="sp-spin" style={{ width: diameter, height: diameter, ...spin }}>
+          <div key={`ring-${r}`} className="sp-spin" style={{ width: diameter, height: diameter }}>
             {logos.map((LogoMark, i) => {
               const angle = ring.offset + (360 / logos.length) * i
               const delay = { "--o": order++ } as CSSProperties
               return (
                 <div key={i} className="sp-slot" style={{ transform: `rotate(${angle}deg) translateX(${diameter / 2}px)` }}>
                   <div style={{ transform: `rotate(${-angle}deg)` }}>
-                    <div className="sp-spin-tile rev" style={spin}>
+                    <div className="sp-spin-tile rev">
                       <div className="sp-tile" style={delay}><LogoMark className="sp-logo" /></div>
                     </div>
                   </div>
@@ -89,16 +88,23 @@ export function Splash({ onDone }: { onDone?: () => void }) {
   const [reduced] = useState(prefersReducedMotion)
 
   useEffect(() => {
+    if (done) return
     const timer = window.setTimeout(() => {
       setDone(true)
       onDone?.()
     }, reduced ? SPLASH_REDUCED_MS : SPLASH_MS)
     return () => window.clearTimeout(timer)
-  }, [reduced, onDone])
+  }, [reduced, onDone, done])
+
+  // A tap skips it: nobody waits on an animation to reach their approvals.
+  const skip = () => {
+    setDone(true)
+    onDone?.()
+  }
 
   if (done) return null
   return (
-    <div className={reduced ? "splash reduced" : "splash"} data-testid="splash" role="status">
+    <div className={reduced ? "splash reduced" : "splash"} data-testid="splash" role="status" onPointerDown={skip}>
       <span className="sr-only">Gravitre is starting</span>
       <div className="sp-stage" aria-hidden="true">
         <Orbit />

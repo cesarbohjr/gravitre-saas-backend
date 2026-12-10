@@ -54,6 +54,16 @@ describe("launch splash", () => {
     expect(onDone).toHaveBeenCalledTimes(1)
   })
 
+  it("a tap skips it, once, and the timer doesn't fire again afterwards", () => {
+    const onDone = vi.fn()
+    act(() => root.render(<Splash onDone={onDone} />))
+    act(() => vi.advanceTimersByTime(400))
+    act(() => { host.querySelector("[data-testid=splash]")!.dispatchEvent(new Event("pointerdown", { bubbles: true })) })
+    expect(host.querySelector("[data-testid=splash]")).toBeNull()
+    act(() => vi.advanceTimersByTime(SPLASH_MS))
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
   it("is a short crossfade with Reduce Motion on", () => {
     setReducedMotion(true)
     act(() => root.render(<Splash />))
