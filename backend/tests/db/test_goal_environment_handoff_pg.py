@@ -22,6 +22,8 @@ CREATE TABLE environments(id uuid primary key, org_id uuid, name text, is_active
 CREATE TABLE goals(id uuid primary key, org_id uuid, category text, success_metrics jsonb,status text);
 CREATE TABLE goal_plans(id uuid primary key, org_id uuid,goal_id uuid,estimated_impact jsonb, proposed_steps jsonb,created_at timestamptz default now());
 CREATE TABLE play_runs(id uuid primary key,org_id uuid,installation_id uuid, play_key text,play_version text,operating_mode text,trigger_type text,status text,workflow_run_ids jsonb,created_by uuid,started_at timestamptz,metadata jsonb);
+CREATE TABLE workflow_steps(id uuid primary key default gen_random_uuid(), run_id uuid,
+ org_id uuid, step_id text, step_index int, step_name text, step_type text, status text);
 CREATE TABLE workflow_runs(id uuid primary key default gen_random_uuid(),org_id uuid,workflow_id uuid,run_type text,status text,triggered_by uuid,definition_snapshot jsonb,parameters jsonb,run_hash text,required_approvals int,approver_roles jsonb,environment text,trigger_type text,workflow_version_id uuid,approval_status text, environment_id uuid references environments(id) on delete set null);
 """
 
@@ -66,7 +68,7 @@ class Query:
 
 
 @requires_pg
-@pytest.mark.parametrize("change", ["none", "deleted", "replaced", "foreign"])
+@pytest.mark.parametrize("change", ["none", "client_evidence", "deleted", "replaced", "foreign"])
 def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, change):
     with pg_cluster(DDL, (MIGRATIONS/"20261206202000_bind_workflow_run_environment_at_insert.sql").read_text()) as pg, psycopg.connect(
         host=pg.host,port=pg.port,dbname="postgres",user="postgres",autocommit=True) as db:
@@ -76,14 +78,18 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",
                    (PLAN,ORG,GOAL,Jsonb({"environmentId":ENV}),Jsonb([{"playKey":"sla-rescue"}])))
         def before_insert():
-            if change != "none":
+            if change not in ("none", "client_evidence"):
                 db.execute("DELETE FROM environments WHERE id=%s",(ENV,))
                 if change != "deleted":
                     db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)",
                                (OTHER, ORG if change=="replaced" else OTHER))
-        client = SimpleNamespace(table=lambda t:Query(db,t,before_insert))
+        rpc_calls = []
+        def unexpected_rpc(name, *args, **kwargs):
+            rpc_calls.append(name)
+            raise AssertionError(f"Unexpected RPC: {name}")
+        client = SimpleNamespace(table=lambda t:Query(db,t,before_insert), rpc=unexpected_rpc)
         settings = SimpleNamespace(policy_allowed_envs="",policy_max_steps=0,policy_max_runtime_seconds=0)
-        definition = {"name":"Synthetic","steps":[{"id":"one","name":"One","type":"noop"}]}
+        definition = {"name":"Synthetic","steps":[{"id":"one","name":"One","type":"invoke_tool","config":{"action":"hubspot.contacts.create"}}]}
         active = lambda *_: {"id":VERSION,"definition":definition}
         for module, replacements in (
             (goals, {"shared_service_client":lambda *_:client}),
@@ -99,7 +105,7 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
                          "enrich_vertical_workflow_parameters":lambda _o,_w,p,*_a,**_k:p,"resolve_policy":lambda *_:(1,["admin"]),
                          "get_user_role":lambda *_:"admin","check_concurrency":lambda *_a,**_k:None,"require_feature":lambda *_:None,
                          "evaluate_policy":lambda *_:SimpleNamespace(allowed=True,required_approvals=1,approver_roles=["admin"],approval_floor_applied=False),
-                         **dict.fromkeys(["_record_workflow_run_usage","create_step","emit_execute_created","emit_execute_pending_approval"],lambda *_a,**_k:None)}),
+                         **dict.fromkeys(["_record_workflow_run_usage","emit_execute_created","emit_execute_pending_approval"],lambda *_a,**_k:None)}),
             (repository,{"get_active_workflow_version":active,"mirror_legacy_run_to_contract":lambda *_:None}),
         ):
             for name, value in replacements.items(): monkeypatch.setattr(module,name,value)
@@ -112,14 +118,35 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
             "app.services.approval_record_service.sync_workflow_pending_approval":lambda *_a,**_k:None,
             "app.services.notification_emitter.emit_notification":lambda *_a,**_k:None,
         }.items(): monkeypatch.setattr(path,fn)
+        observed = []
+        def observe_pending(_client, org, _actor, run_id, workflow_id):
+            stored = db.execute("""
+                SELECT r.id::text, s.id::text, s.run_id::text, r.environment_id::text,
+                       r.workflow_version_id::text, r.status, r.approval_status, s.status,
+                       s.step_id, r.definition_snapshot->'steps'->0->'config'->>'action'
+                FROM workflow_steps s JOIN workflow_runs r ON r.id=s.run_id AND r.org_id=s.org_id
+                WHERE r.org_id=%s AND r.id=%s AND r.workflow_id=%s
+            """, (org,run_id,workflow_id)).fetchall()
+            assert len(stored) == 1
+            observed.append(stored[0])
+        monkeypatch.setattr(workflows, "emit_execute_pending_approval", observe_pending)
         app=FastAPI()
         app.include_router(goals.router)
         app.dependency_overrides.update({goals.require_org_member:lambda:({"user_id":ACTOR},ORG,"admin"),
                                          goals.get_environment_context:lambda:"synthetic",goals.get_settings:lambda:settings})
+        payload = {"environment_id":OTHER,"_core_objective_environment":OTHER}
+        if change == "client_evidence":
+            payload.update(decision_id=OTHER, recommendation_id="untrusted", environment_id=OTHER)
         response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",
-                                     json={"environment_id":OTHER,"_core_objective_environment":OTHER})
+                                     json=payload)
+        assert rpc_calls == []
         assert response.status_code==200,response.text
-        if change=="none":
+        if change in ("none", "client_evidence"):
+            assert len(observed) == 1
+            run, step, step_run, *scope = observed[0]
+            assert UUID(run) and UUID(step) and run == step_run and run != step
+            assert scope == [ENV,VERSION,"pending_approval","pending_approval","pending","one","hubspot.contacts.create"]
+            print("pending event", change, "run", run, "step", step, "registration RPCs", rpc_calls)
             assert response.json()["started"]==["sla-rescue"],response.text
             assert db.execute("SELECT environment_id::text,parameters->>'_core_objective_environment',status,approval_status FROM workflow_runs").fetchone()==(ENV,ENV,"pending_approval","pending_approval")
         else:
