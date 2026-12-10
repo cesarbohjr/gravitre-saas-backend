@@ -234,3 +234,143 @@ test("reduced motion: nothing keeps moving on any view", async ({ page }) => {
     expect(await moving(), `${name}: no endless animation with reduced motion`).toEqual([])
   }
 })
+
+/**
+ * App zoom (founder decision 2026-12-10: the desktop app offers its own zoom). The webview's zoom
+ * scales CSS px, so at zoom z the smallest window (960 × 640) lays out like a (960/z) × (640/z) page.
+ * These checks render each view at that size: nothing is cut off past the right or bottom edge
+ * unless it sits in something that scrolls, and the rail can still reach every view.
+ */
+async function reachable(page: Page, label: string) {
+  const cut = await page.evaluate(() => {
+    const scrolls = (el: Element | null): boolean => {
+      for (let p = el?.parentElement ?? null; p; p = p.parentElement) {
+        const cs = getComputedStyle(p)
+        if (/(auto|scroll)/.test(cs.overflowY) && p.scrollHeight > p.clientHeight) return true
+      }
+      return false
+    }
+    return [...document.querySelectorAll<HTMLElement>("body *")]
+      .filter((e) => {
+        const r = e.getBoundingClientRect()
+        if (r.width === 0 || r.height === 0 || getComputedStyle(e).visibility === "hidden") return false
+        if (e.closest("[aria-hidden=true]")) return false
+        return (r.bottom > window.innerHeight + 0.5 && !scrolls(e)) || r.right > window.innerWidth + 0.5
+      })
+      .filter((e, _i, all) => !all.some((o) => o !== e && o.contains(e)))
+      .map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 40)} "${(e.textContent || "").trim().slice(0, 30)}" r=${Math.round(e.getBoundingClientRect().right)} b=${Math.round(e.getBoundingClientRect().bottom)}`)
+  })
+  expect.soft(cut, `${label}: nothing cut off at ${page.viewportSize()?.width}×${page.viewportSize()?.height}`).toEqual([])
+  // Every control that is on screen can be clicked where it is drawn: nothing covers it and no
+  // box clips it (a control scrolled out of its list is skipped; scrolling brings it back).
+  const blocked = await page.evaluate(() => {
+    // An open dialog, or the context panel opened over the conversation, is what can be used.
+    const drawer = [...document.querySelectorAll<HTMLElement>(".ctx")].find((e) => getComputedStyle(e).position === "absolute")
+    const scope = document.querySelector("[role=dialog]") ?? drawer ?? document.body
+    const out: string[] = []
+    for (const e of scope.querySelectorAll<HTMLElement>("button, a[href], input, textarea, select, [role=button], [role=radio], [tabindex='0']")) {
+      const r = e.getBoundingClientRect()
+      if (r.width === 0 || r.height === 0 || getComputedStyle(e).visibility === "hidden" || e.closest("[aria-hidden=true], .sr")) continue
+      let x = r.left + r.width / 2
+      let y = r.top + r.height / 2
+      let skip = x < 0 || y < 0 || x > innerWidth || y > innerHeight
+      for (let p = e.parentElement; p && !skip; p = p.parentElement) {
+        const cs = getComputedStyle(p)
+        if (cs.overflowX === "visible" && cs.overflowY === "visible") continue
+        const pr = p.getBoundingClientRect()
+        const scrolls = /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
+        const inside = x >= pr.left && x <= pr.right && y >= pr.top && y <= pr.bottom
+        if (!inside && scrolls) skip = true
+        else if (!inside) { out.push(`clipped: ${e.tagName.toLowerCase()} "${(e.getAttribute("aria-label") || e.textContent || "").trim().slice(0, 30)}"`); skip = true }
+        else { x = Math.min(Math.max(x, pr.left + 1), pr.right - 1); y = Math.min(Math.max(y, pr.top + 1), pr.bottom - 1) }
+      }
+      if (skip) continue
+      const top = document.elementFromPoint(x, y)
+      if (top && top !== e && !e.contains(top) && !top.contains(e)) out.push(`covered: ${e.tagName.toLowerCase()} "${(e.getAttribute("aria-label") || e.textContent || "").trim().slice(0, 30)}" by ${top.tagName.toLowerCase()}.${String(top.className).slice(0, 30)}`)
+    }
+    return [...new Set(out)]
+  })
+  expect.soft(blocked, `${label}: every control on screen can be clicked`).toEqual([])
+}
+
+for (const z of [1.25, 1.5, 2]) {
+  test(`app zoom ${z * 100}%: every view still fits the smallest window and can be reached`, async ({ page }) => {
+    const errors: string[] = []
+    page.on("pageerror", (e) => errors.push(e.message))
+    await page.setViewportSize({ width: Math.floor(960 / z), height: Math.floor(640 / z) })
+    await fakeCore(page, [])
+    await page.goto("/e2e/harness.html")
+    await expect(page.getByRole("heading", { name: "Ask anything" })).toBeVisible()
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity), undefined, { timeout: 5_000 })
+    await reachable(page, "Home")
+    const nav = (name: string) => page.locator("nav").getByRole("button", { name: new RegExp(`^${name}\\b`) }).first()
+    for (const name of ["Ask", "Assignments", "Approvals", "Activity", "Voice", "Settings"]) {
+      if (name === "Settings") await page.keyboard.press("ControlOrMeta+,")
+      else await nav(name).click()
+      await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity), undefined, { timeout: 5_000 })
+      await reachable(page, name)
+    }
+    // Open details, forms and the command bar too.
+    const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity), undefined, { timeout: 5_000 })
+    await nav("Approvals").click()
+    const approvalDetail = page.getByRole("region", { name: "Approval detail" })
+    await approvalDetail.getByRole("button", { name: /^Reject/ }).click()
+    await expect(approvalDetail.locator("textarea")).toBeAttached()
+    await settle()
+    await reachable(page, "Approval reject form")
+    await nav("Assignments").click()
+    await page.getByText("Draft the Q1 renewal plan").first().click()
+    await settle()
+    await reachable(page, "Assignment detail")
+    await nav("Activity").click()
+    await page.getByRole("button", { name: /Invoices reconciled/ }).first().click()
+    await expect(page.getByRole("button", { name: "Close details" })).toBeAttached()
+    await settle()
+    await reachable(page, "Activity detail")
+    await nav("Ask").click()
+    await page.getByRole("button", { name: /Invoices this week/ }).first().click()
+    await expect(page.getByText("Twelve, totalling $8,400.")).toBeAttached()
+    await settle()
+    await reachable(page, "Open conversation")
+    // The context panel starts closed here; opened, it can be closed again from inside it.
+    await expect(page.getByRole("complementary", { name: "Context" })).toHaveCount(0)
+    await page.getByRole("button", { name: "Show context" }).click()
+    await settle()
+    await reachable(page, "Context panel")
+    await page.getByRole("button", { name: "Close context" }).click()
+    await expect(page.getByRole("complementary", { name: "Context" })).toHaveCount(0)
+    await page.keyboard.press("ControlOrMeta+k")
+    await expect(page.getByRole("dialog").first()).toBeVisible()
+    await settle()
+    await reachable(page, "Command bar")
+    expect(errors, "no script errors").toEqual([])
+  })
+}
+
+test("app zoom keys: Ctrl/Cmd + and − step the zoom, Ctrl/Cmd 0 resets it, Settings shows it, and it is remembered", async ({ page }) => {
+  await fakeCore(page, [])
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByRole("heading", { name: "Ask anything" })).toBeVisible()
+  const zoom = () => page.evaluate(() => getComputedStyle(document.documentElement).zoom)
+  await expect.poll(zoom).toBe("1")
+  await page.keyboard.press("ControlOrMeta+=")
+  await expect.poll(zoom).toBe("1.1")
+  await page.keyboard.press("ControlOrMeta+Shift+=") // "+" on a US keyboard
+  await expect.poll(zoom).toBe("1.25")
+  await expect(page.getByRole("status").filter({ hasText: "Zoom 125%" }).first()).toBeAttached()
+  await page.keyboard.press("ControlOrMeta+-")
+  await expect.poll(zoom).toBe("1.1")
+  for (let i = 0; i < 12; i++) await page.keyboard.press("ControlOrMeta+=")
+  await expect.poll(zoom).toBe("2") // stops at 200%
+  await page.keyboard.press("ControlOrMeta+,")
+  const row = page.getByRole("group", { name: "Zoom" })
+  await expect(row.getByText("200%")).toBeVisible()
+  await expect(row.getByRole("button", { name: "Zoom in" })).toBeDisabled()
+  await page.reload()
+  await expect(page.getByRole("heading").first()).toBeVisible()
+  await expect.poll(zoom, "remembered on this computer").toBe("2")
+  await page.keyboard.press("ControlOrMeta+0")
+  await expect.poll(zoom).toBe("1")
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ControlOrMeta+-")
+  await expect.poll(zoom).toBe("0.8") // stops at 80%
+})

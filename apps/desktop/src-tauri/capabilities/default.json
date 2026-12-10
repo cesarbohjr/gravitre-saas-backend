@@ -10,6 +10,7 @@
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-set-focus",
+    "core:webview:allow-set-webview-zoom",
     "core:window:allow-is-visible",
     "core:app:allow-default-window-icon",
     "global-shortcut:allow-is-registered",

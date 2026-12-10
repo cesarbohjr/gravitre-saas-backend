@@ -110,8 +110,23 @@ function ToastView({ t, i }: { t: Toast; i: number }) {
   )
 }
 
+/** The window's CSS size after zoom: narrow or short windows get the compact rail. */
+const TIGHT = "(max-width: 899px), (max-height: 559px)"
+function useTight(): boolean {
+  const [tight, setTight] = useState(() => window.matchMedia?.(TIGHT).matches ?? false)
+  useEffect(() => {
+    const mq = window.matchMedia?.(TIGHT)
+    if (!mq) return
+    const on = (e: MediaQueryListEvent) => setTight(e.matches)
+    mq.addEventListener("change", on)
+    return () => mq.removeEventListener("change", on)
+  }, [])
+  return tight
+}
+
 function Rail() {
   const { nav, go, setOverlay, me, session, approvals, web, synced } = useStore()
+  const tight = useTight()
   const view = nav.view
   const ws = me?.organizations.find((o) => o.id === session.orgId)
   const wsName = ws?.name || "Workspace"
@@ -119,7 +134,7 @@ function Rail() {
   const syncLabel = synced.offline ? "Offline" : synced.at ? "Synced" : "Connecting…"
   const syncDot = synced.offline ? "var(--ap)" : synced.at ? "var(--ok)" : "var(--bx)"
 
-  if (COMPACT.includes(view)) {
+  if (COMPACT.includes(view) || tight) {
     return (
       <nav className="crail" aria-label="Main">
         <span style={{ height: 6 }} />

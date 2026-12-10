@@ -3,6 +3,7 @@ import { useStore } from "../store"
 import { ALT, Icon, MOD, SHIFT, Toggle } from "../ui"
 import { desktopRelease, isNewer, type DesktopRelease } from "../lib/api"
 import { hourLabel, type Prefs, type ThemePick } from "../lib/prefs"
+import { ZOOM_MAX, ZOOM_MIN, zoomIn, zoomLabel, zoomOut } from "../lib/zoom"
 import { sessionPersistence } from "../lib/session"
 
 const WEB_LINKS: { label: string; path: string }[] = [
@@ -172,7 +173,7 @@ export function Settings({ release }: { release: DesktopRelease | null }) {
         <h1 style={{ flex: 1 }}>Settings</h1>
         <span className="sub">Saved on this computer</span>
       </div>
-      <div style={{ padding: "8px 24px 24px", display: "grid", gridTemplateColumns: "minmax(0, 1.6fr) minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
+      <div className="scols" style={{ padding: "8px 24px 24px", display: "grid", gridTemplateColumns: "minmax(0, 1.6fr) minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <Group title="General">
             {login !== null ? (
@@ -190,6 +191,19 @@ export function Settings({ release }: { release: DesktopRelease | null }) {
                     {t === "light" ? "Light" : t === "dark" ? "Dark" : "System"}
                   </button>
                 ))}
+              </div>
+            </Row>
+            <Row title="Zoom" sub={`${MOD} + and ${MOD} − · ${MOD} 0 resets`}>
+              <div className="seg" role="group" aria-label="Zoom">
+                <button aria-label="Zoom out" disabled={prefs.zoom <= ZOOM_MIN} onClick={() => setPrefs({ zoom: zoomOut(prefs.zoom) })}>
+                  −
+                </button>
+                <button aria-label={`Reset zoom, now ${zoomLabel(prefs.zoom)}`} className="on" onClick={() => setPrefs({ zoom: 1 })}>
+                  {zoomLabel(prefs.zoom)}
+                </button>
+                <button aria-label="Zoom in" disabled={prefs.zoom >= ZOOM_MAX} onClick={() => setPrefs({ zoom: zoomIn(prefs.zoom) })}>
+                  +
+                </button>
               </div>
             </Row>
           </Group>

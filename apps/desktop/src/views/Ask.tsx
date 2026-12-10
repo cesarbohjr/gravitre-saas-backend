@@ -58,7 +58,8 @@ export function Ask() {
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [draft, setDraft] = useState("")
   const [busy, setBusy] = useState(false)
-  const [ctxOpen, setCtxOpen] = useState(true)
+  // The context panel starts closed in a narrow window (small window or app zoom); it then opens over the conversation.
+  const [ctxOpen, setCtxOpen] = useState(() => !(window.matchMedia?.("(max-width: 899px)").matches ?? false))
   const [voice, setVoice] = useState(false)
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [attached, setAttached] = useState<(Attachment & { at: string })[]>([])
@@ -402,7 +403,12 @@ export function Ask() {
       {ctxOpen ? (
         <aside aria-label="Context" className="ctx">
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Sources used</h3>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600, flex: 1 }}>Sources used</h3>
+              <button className="ib ctxx" aria-label="Close context" onClick={() => setCtxOpen(false)}>
+                <Icon name="x" />
+              </button>
+            </div>
             {lastSources?.used.length ? (
               lastSources.used.map((s, i) => (
                 <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>

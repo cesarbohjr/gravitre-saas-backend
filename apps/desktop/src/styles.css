@@ -77,6 +77,7 @@ body{background:#f4f4f1}
 .g .seg{display:flex;padding:2px;border-radius:10px;background:var(--s3);gap:2px}
 .g .seg button{height:28px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--t2);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap}
 .g .seg .on{background:var(--s1);color:var(--t1);box-shadow:0 0 0 1px var(--bd)}
+.g .seg button[disabled]{opacity:.45;cursor:not-allowed}
 
 /* Shell: full rail and compact rail */
 .g .shell{display:flex;flex-direction:column;height:100%}
@@ -164,6 +165,8 @@ body{background:#f4f4f1}
 .g .attach{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 6px 0 8px;border-radius:7px;border:1px solid var(--bd);background:var(--s2);font-size:12px;align-self:flex-start}
 .g .ctx{width:248px;flex:none;border-left:1px solid var(--bd);background:var(--cv);padding:14px 14px;display:flex;flex-direction:column;gap:18px;overflow:auto}
 .g .ctx h3{color:var(--t1)}
+/* The context panel's own close button: only needed when it opens over the conversation (narrow window). */
+.g .ctx .ctxx{display:none}
 .g .tag{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px 0 8px;border-radius:6px;border:1px solid var(--bd);background:var(--s1);font-size:12px}
 
 /* Overlays */
@@ -204,3 +207,36 @@ body{background:#f4f4f1}
 /* In-app notifications (the native ones carry no buttons) */
 .g .notices{position:absolute;top:12px;right:12px;z-index:70;display:flex;flex-direction:column;gap:8px;width:330px}
 .g .notice{display:flex;gap:10px;padding:12px;border-radius:12px;background:var(--s1);border:1px solid var(--bd);box-shadow:var(--el)}
+
+/* App zoom (Ctrl/Cmd + and −). The webview's zoom shrinks the CSS viewport, so at 125% to 200% the
+   smallest window (960 × 640) lays out like 768 × 512 down to 480 × 320. Media queries see that size.
+   Narrow or short: compact rail (App), one-column grids, wrapping rows. Narrower still: the view
+   scrolls as one page and its panes stack, so nothing is cut off. */
+.g .crail{overflow-y:auto}
+/* The command bar shrinks to the window and its list scrolls inside it. */
+.g .cmdbar{display:flex;flex-direction:column;max-width:calc(100% - 32px);max-height:calc(100% - 32px)}
+.g .cmdbar > div:first-child{flex:none}
+.g .cmdbar .cmdlist{flex:1 1 auto;min-height:0}
+@media (max-width: 899px), (max-height: 559px){
+  .g .scrim{padding-top:16px}
+}
+@media (max-width: 899px){
+  .g .hdr{padding:0 16px;gap:8px}
+  .g .cmd{width:auto;flex:none}
+  .g .cmd .cmdl{display:none}
+  .g .hcols,.g .scols{grid-template-columns:minmax(0,1fr) !important}
+  .g .dfoot,.g .lhead{flex-wrap:wrap}
+  .g .dhead > *{flex-wrap:wrap}
+  .g .dhead,.g .dfoot{padding-left:16px;padding-right:16px}
+  .g .main .body{position:relative}
+  .g .ctx{position:absolute;top:0;right:0;bottom:0;z-index:30;background:var(--s1);box-shadow:var(--el)}
+  .g .ctx .ctxx{display:inline-flex}
+}
+@media (max-width: 719px), (max-height: 479px){
+  .g .main{overflow-y:auto}
+  .g .main .view,.g .main > .body,.g .main .body,.g .main .scroll,.g .main .lpane,.g .main .dpane{flex:none;min-height:auto;overflow:visible}
+  .g .main .body{flex-direction:column}
+  .g .main .lpane,.g .main .dpane,.g .main .body > aside{width:auto !important;border-right:0;border-left:0;border-bottom:1px solid var(--bd)}
+  .g .hstats{grid-template-columns:minmax(0,1fr) !important}
+  .g .hdr{height:auto;min-height:56px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
+}

@@ -3,6 +3,7 @@ import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { createApi, openWeb, SignedOutError, type ActivityEvent, type Agent, type Api, type Me } from "./lib/api"
 import { toAssignment, type Assignment } from "./lib/model"
 import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs"
+import { applyZoom, nextZoom, zoomKeyOf, zoomLabel } from "./lib/zoom"
 import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
 import { agentChoiceKey, clearAllAgentChoices, effectiveAgentChoice, readAgentChoice, saveAgentChoice } from "./lib/agent-choice"
 import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
@@ -189,6 +190,27 @@ export function StoreProvider({
     setToasts((t) => [...t.slice(-2), { id, text, tone }])
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200)
   }, [])
+
+  // App zoom, on every screen: applied on start and on each change. Ctrl/Cmd + and − step it
+  // (80% to 200%), Ctrl/Cmd 0 resets it; the new level is announced.
+  const zoom = prefs.zoom
+  useEffect(() => {
+    void applyZoom(zoom)
+  }, [zoom])
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const key = zoomKeyOf(e)
+      if (!key) return
+      e.preventDefault()
+      const next = nextZoom(zoomRef.current, key)
+      if (next !== zoomRef.current) setPrefs({ zoom: next })
+      toast(`Zoom ${zoomLabel(next)}`)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [setPrefs, toast])
   const [holding, setHolding] = useState<Set<string>>(() => new Set())
   useLayoutEffect(() => {
     mounted.current = true

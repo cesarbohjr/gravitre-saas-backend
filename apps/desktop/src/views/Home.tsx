@@ -74,20 +74,20 @@ export function Home() {
           <h1>{greeting(me?.name)}</h1>
           <span className="sub">{today}</span>
         </div>
-        <button className="cmd" onClick={() => setOverlay("cmd")}>
+        <button className="cmd" aria-label="Search or jump to" onClick={() => setOverlay("cmd")}>
           <Icon name="search" />
-          <span style={{ flex: 1, textAlign: "left" }}>Search or jump to</span>
+          <span className="cmdl" style={{ flex: 1, textAlign: "left" }}>Search or jump to</span>
           <span className="kbd">{MOD} K</span>
         </button>
       </div>
       <div style={{ padding: "12px 24px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
+        <div className="hstats" style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
           <Stat label="Hours saved this week" value={num(totals.data.hoursSaved)} />
           <Stat label="Tasks completed this week" value={num(totals.data.completed)} />
           <Stat label="Assignments running now" value={assignments.at ? String(running.length) : "–"} />
         </div>
         {approvals.error && !approvals.at ? <ErrorLine message={approvals.error} /> : null}
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.55fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
+        <div className="hcols" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.55fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
             <Section
               title="Waiting for you"

@@ -247,7 +247,7 @@ export function CommandBar() {
 
   return (
     <div className="scrim" onClick={() => setOverlay(null)}>
-      <div className="pop fade" role="dialog" aria-label="Command bar" style={{ width: 620, overflow: "hidden", borderRadius: 16 }} onClick={(e) => e.stopPropagation()}>
+      <div className="pop fade cmdbar" role="dialog" aria-label="Command bar" style={{ width: 620, overflow: "hidden", borderRadius: 16 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, height: 56, padding: "0 16px", borderBottom: "1px solid var(--bs)" }}>
           <Icon name="search" style={{ color: "var(--t3)" }} />
           <label htmlFor="cmdq" className="sr">
@@ -273,7 +273,7 @@ export function CommandBar() {
           />
           <span className="kbd">Esc</span>
         </div>
-        <div style={{ padding: 6, maxHeight: 400, overflow: "auto" }}>
+        <div className="cmdlist" style={{ padding: 6, maxHeight: 400, overflow: "auto" }}>
           {shown.map((c, i) =>
             c.head ? (
               <div key={`h${i}`} className="eyebrow" style={{ padding: "10px 10px 4px" }}>

@@ -1,4 +1,6 @@
 /** Settings for this computer only. Account, workspace and policies live on the web. */
+import { normalizeZoom } from "./zoom"
+
 export type ThemePick = "light" | "dark" | "system"
 
 export type Prefs = {
@@ -16,6 +18,8 @@ export type Prefs = {
   quietTo: number
   /** Epoch ms until which notifications are paused (tray "Pause notifications for 1 hour"). */
   pausedUntil: number
+  /** App zoom on this computer, one of lib/zoom's steps (1 = 100%). */
+  zoom: number
 }
 
 const KEY = "gravitre.desktop.prefs"
@@ -32,6 +36,7 @@ export const DEFAULT_PREFS: Prefs = {
   quietFrom: 18,
   quietTo: 8,
   pausedUntil: 0,
+  zoom: 1,
 }
 
 export function loadPrefs(): Prefs {
@@ -42,7 +47,7 @@ export function loadPrefs(): Prefs {
     // workspace (lib/agent-choice); the old value can't be assigned to a workspace, so it is dropped.
     const { agentId: _legacyAgentId, ...stored } = JSON.parse(raw) as Partial<Prefs> & { agentId?: unknown }
     void _legacyAgentId
-    return { ...DEFAULT_PREFS, ...stored }
+    return { ...DEFAULT_PREFS, ...stored, zoom: normalizeZoom(stored.zoom ?? 1) }
   } catch {
     return DEFAULT_PREFS
   }
