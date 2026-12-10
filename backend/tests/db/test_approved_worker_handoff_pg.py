@@ -17,14 +17,15 @@ from tests.db.test_goal_environment_handoff_pg import DDL, registration_dependen
 
 
 @requires_pg
-@pytest.mark.parametrize("case", ["observed", "absent", "unobserved", "revoked"])
+@pytest.mark.parametrize("case", ["observed", "absent", "unobserved", "revoked", "mismatch", "cancel_before_dispatch"])
 def test_worker_stages_before_atomic_reservation(case, monkeypatch):
     schema = "CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid';"
     with pg_cluster(DDL, *registration_dependencies(), schema,
                     worker.MIGRATION.read_text(), worker.GRANTS.read_text(), worker.ATOMIC.read_text(),
                     worker.CONTEXT.read_text(), worker.DISPATCH.read_text(),
                     next(MIGRATIONS.glob("20261210004000*")).read_text(),
-                    next(MIGRATIONS.glob("20261210005000*")).read_text()) as pg, psycopg.connect(
+                    next(MIGRATIONS.glob("20261210005000*")).read_text(),
+                    next(MIGRATIONS.glob("20261210006000*")).read_text()) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         org, run, action = worker.ORG_A, worker.RUN, worker.ACTION
         env, step, decision, call, workflow, version = [uuid4() for _ in range(6)]
@@ -49,6 +50,22 @@ def test_worker_stages_before_atomic_reservation(case, monkeypatch):
             db.execute("RESET ROLE")
 
         trace, effects = [], []
+        verified = []
+        reads = []
+        db.execute("CREATE TABLE fixture_contacts(id text PRIMARY KEY, firstname text)")
+        db.execute("INSERT INTO fixture_contacts VALUES ('contact-1','Before')")
+        def check_result(context, result, params):
+            from app.workflows.handlers import _attach_step_verification
+            snap = _attach_step_verification(context, action, params, result, {})
+            verified.append(snap["outcome_verified"])
+        def read_contact(ctx, read_action, params):
+            assert ctx.org_id == org and ctx.environment_name == "acceptance"
+            assert read_action == "hubspot.contacts.get" and "contact-1" in params.values()
+            reads.append(read_action)
+            firstname, = db.execute("SELECT firstname FROM fixture_contacts WHERE id='contact-1'").fetchone()
+            return worker.NormalizedResult(success=True,action=read_action,data={"id":"contact-1","firstname":firstname})
+        monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read_contact)
+        monkeypatch.setattr("app.services.write_success_verification.schedule_write_success_verification",lambda **_:None)
         original = worker.SqlRpc.execute
         def record(request):
             result = original(request)
@@ -58,13 +75,25 @@ def test_worker_stages_before_atomic_reservation(case, monkeypatch):
                     db.execute("UPDATE workflow_runs SET status='cancelled',approval_status='revoked' WHERE id=%s",(run,))
             elif request.name == "claim_approved_autonomous_write":
                 trace.append(("claim",request.args["p_key"],result.data["outcome"]))
+                if result.data["outcome"] == "claimed":
+                    assert not db.execute("SELECT 1 FROM core_governed_decision_links WHERE receipt_id IS NOT NULL").fetchall()
+                    if case == "cancel_before_dispatch":
+                        db.execute("UPDATE workflow_steps SET status='cancelled' WHERE id=%s",(step,))
+
             return result
         monkeypatch.setattr(worker.SqlRpc, "execute", record)
         def effect(ctx, args):
             effects.append(ctx.run_id)
-            return worker.NormalizedResult(success=True, action=action, data={"id":"local"})
+            if case != "absent":
+                assert db.execute("""SELECT count(*) FROM core_governed_decision_links l JOIN write_invoke_idempotency w
+                    ON l.receipt_id=w.id AND l.dispatched_generation=w.claim_generation
+                    WHERE l.step_row_id=%s AND w.dispatch_committed_at IS NOT NULL AND w.status='in_progress'""",(step,)).fetchone()==(1,)
+            if case != "mismatch":
+                db.execute("UPDATE fixture_contacts SET firstname=%s WHERE id=%s",(args["firstname"],args["id"]))
+            return worker.NormalizedResult(success=True, action=action, data={"id":"contact-1"})
         def invoke():
-            return worker.child_worker(pg.host,pg.port,"","lineage","",lineage=True,local_executor=effect)
+            return worker.child_worker(pg.host,pg.port,"","lineage","",lineage=True,local_executor=effect,check_result=check_result,
+                                       write_params={"id":"contact-1","firstname":"After","connector_id":"qa-hubspot"})
         # The registered HTTP approval records the independent reviewer and performs
         # the real conditional pending -> running transition. The fixture replaces
         # the scheduling/step-engine boundary with the isolated worker adapter.
@@ -97,7 +126,7 @@ def test_worker_stages_before_atomic_reservation(case, monkeypatch):
             workflows.get_settings:lambda:SimpleNamespace(disable_execute=False,disable_connectors=False),
         })
         with TestClient(app) as http:
-            if case in ("observed","absent"):
+            if case in ("observed","absent","mismatch"):
                 response=http.post(f"/api/workflows/runs/{run}/approve",json={})
                 assert response.status_code==200 and response.json()["approval_status"]=="approved"
                 invoke()
@@ -111,10 +140,22 @@ def test_worker_stages_before_atomic_reservation(case, monkeypatch):
             "absent":[("stage","absent"),("claim","claimed"),("stage","absent"),("claim","replay")],
             "unobserved":[("stage","rejected")], "revoked":[("stage","staged"),("claim","blocked")],
         }
+        expected["mismatch"] = expected["observed"]
+        expected["cancel_before_dispatch"] = [("stage","staged"),("claim","claimed")]
         assert verdicts == expected[case]
         assert len({key for _,key,_ in trace}) == 1
-        assert effects == ([run] if case in ("observed","absent") else [])
+        assert effects == ([run] if case in ("observed","absent","mismatch") else [])
         links=db.execute("SELECT write_key, step_row_id, receipt_id FROM core_governed_decision_links").fetchall()
-        assert links == ([(trace[0][1],step,None)] if case in ("observed","revoked") else [])
+        if case in ("observed","mismatch"):
+            receipt, generation = db.execute("SELECT id,dispatch_claim_generation FROM write_invoke_idempotency WHERE status='completed'").fetchone()
+            assert links == [(trace[0][1],step,receipt)]
+            assert db.execute("SELECT dispatched_generation FROM core_governed_decision_links").fetchone() == (generation,)
+        else:
+            assert links == ([(trace[0][1],step,None)] if case in ("revoked","cancel_before_dispatch") else [])
+        assert verified == ([case != "mismatch"] * 2 if effects else [])
+        assert bool(reads) == bool(effects)
         assert db.execute("SELECT count(*) FROM nexus_step_consent_pins").fetchone() == (0,)
-        assert db.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (len(effects),)
+        if case == "cancel_before_dispatch":
+            assert db.execute("SELECT dispatch_committed_at FROM write_invoke_idempotency").fetchall() == [(None,)]
+        else:
+            assert db.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (len(effects),)

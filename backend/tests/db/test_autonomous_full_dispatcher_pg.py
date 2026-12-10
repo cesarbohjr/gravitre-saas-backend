@@ -94,7 +94,7 @@ class PgClient:
         return SqlRpc(self.sock, self.port, name, args)
 
 
-def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker: str, *, lineage=False, local_executor=None):
+def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker: str, *, lineage=False, local_executor=None, check_result=None, write_params=None):
     from app.services import tool_service
     from app.workers.workflow_worker import process_workflow_run_job
     from app.workers.workflow_queue import WorkflowRunJob
@@ -135,8 +135,11 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
             parameters=kwargs["parameters"], step_outputs={},
             client=kwargs["client"], is_dry_run=False,
         )
-        result = handlers._invoke_canvas_registered_tool(step, ACTION, {"id": "contact-1", "connector_id": "qa-hubspot"})
+        params = write_params or {"id": "contact-1", "connector_id": "qa-hubspot"}
+        result = handlers._invoke_canvas_registered_tool(step, ACTION, params)
         assert result.success
+        if check_result is not None:
+            check_result(step, result, params)
         return ("completed", [], [], False)
 
     row = {"required_approvals": 1, "approval_status": "approved",

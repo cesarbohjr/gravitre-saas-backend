@@ -5902,6 +5902,19 @@ def params_for_step(
         dynamic = cfg.get("param_sources")
         if isinstance(dynamic, dict):
             sources.update(dynamic)
+        # Goal/Play run context stays on StepContext. Forward a context field
+        # to the connector only when the reviewed step explicitly binds it.
+        from app.services.catalog_write_authority import invoke_action_requires_write_approval
+
+        if (
+            isinstance(static, dict)
+            and parameters.get("approval_scope")
+            and "_core_objective_environment" in parameters
+            and invoke_action_requires_write_approval(str(cfg.get("action") or cfg.get("tool_action") or ""))
+        ):
+            for context_key in ("_core_objective_environment", "play"):
+                if context_key not in sources:
+                    params.pop(context_key, None)
         for key, spec in sources.items():
             resolved = _resolve_param_source(spec, parameters, step_outputs)
             if resolved is not None and resolved != "":
