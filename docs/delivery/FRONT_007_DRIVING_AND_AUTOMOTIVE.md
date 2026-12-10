@@ -121,6 +121,19 @@ The CarPlay scene is not built yet (phase 3), so no app code changed. Android Au
 
 **Android Auto (A1):** the design uses Car App Library templates: list (A1 home), message (A2 to A4 listening, answering, paused) and pane (A5 assignment). It is kept ready. It can't ship today: Google's categories have no place for a voice assistant (see "Android Auto" above), and listing it as messaging or media would misclassify Gravitre (§8). Until a category exists, Android drivers use the phone's Driving mode over the car's audio (D4).
 
+**Car screens as data (2026-12-10, `apps/mobile/src/lib/car-scenes.ts`):** the CarPlay and Android Auto screens above are now plain data built from the Driving state mapping (Voice contract `ff730e314`). A native CarPlay or Android Auto scene would render them. Neither native scene exists, nothing in the app uses this file, and C1 and A1 keep their statuses: phase 3, and Blocked for Android Auto. Native code can't be built or tested here: there is no Xcode or simulator, and the Android SDK host is blocked. What the data keeps:
+- state only;
+- never a conversation preview, result, error or summary;
+- the approvals row opens nothing;
+- "saved in Ask" only when Core confirmed it;
+- no copy asks the driver to pick up, unlock or read the phone.
+
+Flagged for the founder (design fidelity, not decided by Front):
+1. **CarPlay title and subtitle:** CarPlay's voice control state takes title variants, not a title and a subtitle, so C1's second line ("Ask about your work. Approvals are saved for when you're parked.") may show only as a longer variant of "Listening". This needs checking on a CarPlay simulator.
+2. **CarPlay "thinking" line:** the mock's thinking line "Checking HubSpot and Gmail" needs tool names that Voice's contract doesn't send, so thinking shows "Working on it" / "Say “stop” to interrupt".
+3. **CarPlay C3 header "On your phone":** this is the approvals section's header in C3. It doesn't tell the driver to do anything, but it names the phone; keep it or rename it.
+4. **Android Auto A5 "Continue by voice":** Core gives no conversation tied to an assignment, so the pane shows status only and has no actions.
+
 **Shared with the phone's Driving mode:** the same states (listening, answering, paused for a call, ended), and the same rule that approvals are spoken as waiting and decided later. These states come from the Voice engine's hands-free contract (D1), which Front does not build.
 
 ## Order of Front work (without delaying phase 1)
