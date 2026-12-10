@@ -30,7 +30,7 @@ const approval = {
 const job = { jobId: "j-1", kind: "agent_run", status: "completed", result: { action_title: "Draft the Q1 renewal plan", agent_name: "Ava", requires_approval: true, human_input_prompt: "Draft ready. 1 approval waiting.", tool_calls: [{ action: "hubspot.search_contacts", result: { success: true } }, { action: "gmail.create_draft", result: { success: true } }] }, error: null, createdAt: "2026-12-10T08:00:00Z", finishedAt: null }
 const running = { jobId: "j-2", kind: "agent_run", status: "running", result: { action_title: "Q4 renewal notes", agent_name: "Rhea", progress_percent: 43 }, error: null, createdAt: "2026-12-10T07:30:00Z", finishedAt: null }
 const event = { id: "e-1", source: "agent", event_type: "run_completed", title: "Invoices reconciled", body: "12 invoices matched", status: "completed", entity_type: null, entity_id: null, url: "https://gravitre.app/runs/r-1", integration: null, metadata: null, created_at: "2026-12-10T07:00:00Z" }
-const conversation = { id: "c-1", title: "Invoices this week", preview: "Twelve.", updated_at: "2026-12-10T06:00:00Z", created_at: "2026-12-10T06:00:00Z", message_count: 2, surface: null }
+const conversation = { id: "c-1", title: "Invoices this week", preview: "Twelve.", updated_at: "2026-12-10T06:00:00Z", created_at: "2026-12-10T06:00:00Z", message_count: 2, surface: "desktop" }
 
 async function fakeCore(page: Page, foreign: string[]) {
   page.on("request", (r) => {
@@ -97,8 +97,9 @@ test("every tab renders, is accessible, fits the screen and talks only to Gravit
   await expect(page.getByText("Invoices this week")).toBeVisible()
   await check(page, "Ask")
 
-  await page.locator(".mode").getByRole("button", { name: "Talk" }).click()
-  await expect(page.getByRole("button", { name: "Talk", pressed: false }).last()).toBeVisible()
+  await page.getByRole("button", { name: "Talk", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Talk", exact: true, pressed: false })).toBeVisible()
+  await expect(page.getByRole("button", { name: "End" })).toBeVisible()
   await check(page, "Talk")
 
   expect(errors, "no script errors").toEqual([])
@@ -164,8 +165,12 @@ test("detail views and forms are accessible and fit the screen", async ({ page }
   await check(page, "Conversation")
   await page.getByRole("button", { name: "Continue by talking" }).click()
   await expect(page.getByText('Continuing "Invoices this week"')).toBeVisible()
-  await expect(page.locator(".mode").getByRole("button", { name: "Talk" })).toHaveAttribute("aria-pressed", "true")
+  await expect(page.getByRole("button", { name: "End" })).toBeVisible()
   await check(page, "Talk, continuing a conversation")
+  await page.getByRole("button", { name: "Type" }).click()
+  await expect(page.getByRole("heading", { name: "Invoices this week" })).toBeVisible()
+  await page.getByRole("button", { name: "Back to conversations" }).click()
+  await expect(page.getByText("Invoices this week")).toBeVisible()
 
   expect(errors, "no script errors").toEqual([])
   expect(foreign, "no request outside Gravitre's API").toEqual([])

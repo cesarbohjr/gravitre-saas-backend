@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { Api, PendingTask } from "@companion/api"
 import { approvalOutcomeUnknown, errorText } from "@companion/receipt"
 import { onConnectivity } from "../lib/lifecycle"
+import { currentPlatform } from "../lib/platform"
+import { Icon } from "../ui/icons"
 
 export type VoiceState = "checking" | "unavailable" | "idle" | "listening" | "thinking" | "speaking"
 
@@ -25,6 +27,12 @@ type Props = {
   initiallyOnline?: boolean
   /** An Ask conversation to continue by voice. Without it, the first turn starts a new conversation. */
   continuing?: { id: string; title: string }
+  /** The signed-in workspace's name, shown at the top so it's clear where a question goes. */
+  workspace?: string | null
+  /** Leaves Talk. Leaving drops a recording unsent and stops playback. */
+  onEnd?: () => void
+  /** Switches to typing, in the conversation Talk is in (null: none started yet). */
+  onType?: (conversation: { id: string; title: string } | null) => void
 }
 
 /**
@@ -34,7 +42,8 @@ type Props = {
  * comes back for an older turn stops there (no next request, no line, no sound). Going to the
  * background drops a recording unsent and stops playback.
  */
-export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, continuing }: Props) {
+export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, continuing, workspace, onEnd, onType }: Props) {
+  const android = currentPlatform() === "android"
   const [state, setState] = useState<VoiceState>("checking")
   const [reason, setReason] = useState<string | null>(null)
   const [lines, setLines] = useState<Line[]>([])
@@ -48,6 +57,7 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
   const stream = useRef<MediaStream | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
   const convRef = useRef<string | null>(null)
+  const convTitle = useRef<string>(continuing?.title ?? "")
   const history = useRef<{ role: "user" | "assistant"; text: string }[]>([])
   const turn = useRef(0)
 
@@ -161,6 +171,7 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
           const conv = await api.createConversation(heard, null)
           if (!live()) return
           convRef.current = conv.id
+          convTitle.current = conv.title || heard
         }
         const reply = await api.chat({ history: history.current, message: heard, conversationId: convRef.current, agentId: null, spoken: true })
         if (!live()) return
@@ -240,29 +251,58 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
   const label =
     state === "listening" ? "Send" : state === "thinking" ? "Working…" : state === "speaking" ? "Talk again" : state === "checking" ? "Checking…" : "Talk"
 
+  const said = [...lines].reverse().find((l) => l.who === "you")
+  const status =
+    state === "listening" ? "Listening" : state === "thinking" ? "Working" : state === "speaking" ? "Speaking" : state === "checking" ? "Checking Voice" : state === "idle" ? "Tap the circle to talk" : ""
+  const place = workspace ? ` · ${workspace}` : ""
+  const type = () => {
+    turn.current++
+    onType?.(convRef.current ? { id: convRef.current, title: convTitle.current || "Conversation" } : null)
+  }
   return (
-    <section className="screen" aria-label="Talk">
-      {continuing && state !== "unavailable" ? <p className="muted">Continuing "{continuing.title}"</p> : null}
-      <ol className="list" aria-live="polite">
-        {lines.map((line, i) => (
-          <li key={i} className={`msg ${line.who === "you" ? "user" : "assistant"}`}>
-            <span className="sr-only">{line.who === "you" ? "You said" : "Gravitre said"}: </span>
-            {line.text}
-            {line.pending ? (
-              <p className="note">
-                Waiting for approval: {line.pending.title}{" "}
-                <button className="btn secondary" onClick={openApprovals}>Open Approvals</button>
-              </p>
-            ) : null}
-          </li>
-        ))}
-      </ol>
-      {reason ? <p role="status" className="note">{reason}</p> : null}
-      {state === "unavailable" ? null : (
-        <button className="btn" disabled={state === "checking" || state === "thinking"} aria-pressed={state === "listening"} onClick={tap}>
-          {label}
-        </button>
-      )}
+    <main className="screen">
+    <section className="detail talk" aria-label="Talk">
+      <div className="detail-page talk-page" data-state={state}>
+        <p className="talk-pill"><i aria-hidden="true" />{android ? `Talk${place}` : `Talking with Gravitre${place}`}</p>
+        {continuing && state !== "unavailable" ? <p className="muted talk-cont">Continuing "{continuing.title}"</p> : null}
+        {state === "unavailable" ? null : (
+          <div className="orb-wrap">
+            <button className="orb" disabled={state === "checking" || state === "thinking"} aria-pressed={state === "listening"} onClick={tap}>
+              <span className="sr-only">{label}</span>
+            </button>
+          </div>
+        )}
+        {status && state !== "unavailable" ? <p className="talk-state" aria-hidden="true">{status}</p> : null}
+        {said ? <p className="talk-quote" aria-hidden="true">“{said.text}”</p> : null}
+        {reason ? <p role="status" className="note">{reason}</p> : null}
+        <ol className="talk-lines" aria-live="polite">
+          {lines.map((line, i) => (
+            <li key={i} className={`tl ${line.who === "you" ? "you" : "agent"}`}>
+              <span className="sr-only">{line.who === "you" ? "You said" : "Gravitre said"}: </span>
+              {line.text}
+              {line.pending ? (
+                <span className="note tl-pend">
+                  Waiting for approval: {line.pending.title}{" "}
+                  <button className="btn secondary" onClick={openApprovals}>Open Approvals</button>
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+        {onEnd || onType ? (
+          <div className="talk-bar">
+            <span className="tb-side" />
+            {onEnd ? <button className="btn danger end" onClick={() => { turn.current++; onEnd() }}>End</button> : null}
+            {onType ? (
+              <span className="tb-side">
+                <button className="round" onClick={type}><Icon name="keyboard" size={24} /><span className="sr-only">Type</span></button>
+                {android ? null : <span className="tb-l" aria-hidden="true">Type</span>}
+              </span>
+            ) : <span className="tb-side" />}
+          </div>
+        ) : null}
+      </div>
     </section>
+    </main>
   )
 }

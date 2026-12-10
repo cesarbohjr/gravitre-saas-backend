@@ -75,7 +75,7 @@ describe("Ask (Nexus) on the phone", () => {
     await type("Refund the customer")
     await submit()
     expect(host.textContent).toContain("Waiting for approval: Refund $40")
-    await act(async () => button("Open Approvals")!.click())
+    await act(async () => button("Review in Approvals")!.click())
     expect(openApprovals).toHaveBeenCalledTimes(1)
   })
 

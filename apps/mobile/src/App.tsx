@@ -47,6 +47,8 @@ export function App(props: {
   // The Ask conversation Talk continues, when opened from one, and the workspace it belongs to.
   // Choosing Type or Talk starts over, and it is never carried into another workspace.
   const [talkFrom, setTalkFrom] = useState<{ id: string; title: string; scope: string } | null>(null)
+  // The conversation Ask opens on when coming back from Talk, and the workspace it belongs to.
+  const [askAt, setAskAt] = useState<{ id: string | null; title: string; scope: string } | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
   const fallbackVault = useMemo(() => createVerifierVault(memorySecureStore()), [])
   const vault = props.vault ?? fallbackVault
@@ -92,6 +94,8 @@ export function App(props: {
   // A switch drops it for good, so coming back to the first workspace doesn't pick it up again.
   if (talkFrom && talkFrom.scope !== scope) setTalkFrom(null)
   const talkConv = talkFrom && talkFrom.scope === scope ? { id: talkFrom.id, title: talkFrom.title } : null
+  if (askAt && askAt.scope !== scope) setAskAt(null)
+  const askOpen = askAt && askAt.scope === scope ? { id: askAt.id, title: askAt.title } : null
   const jobScope = jobScopeKey(pinned.orgId, pinned.environment)
   const openWeb = (path: string) => void props.openWeb(`${pinned.appBase}${path}`)
   return (
@@ -114,29 +118,27 @@ export function App(props: {
       ) : tab === "assignments" ? (
         <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} />
       ) : tab === "ask" ? (
-        <>
-          <div className="mode" role="group" aria-label="Ask by">
-            <button className={talk ? "" : "on"} aria-pressed={!talk} onClick={() => (setTalk(false), setTalkFrom(null))}>Type</button>
-            <button className={talk ? "on" : ""} aria-pressed={talk} onClick={() => (setTalk(true), setTalkFrom(null))}>Talk</button>
-          </div>
-          {talk ? (
-            <Voice
-              key={`${scope}:${talkConv?.id ?? "new"}`}
-              api={api}
-              stillCurrent={stillCurrent}
-              openApprovals={() => setTab("approvals")}
-              continuing={talkConv ?? undefined}
-            />
-          ) : (
-            <Ask
-              key={scope}
-              api={api}
-              stillCurrent={stillCurrent}
-              openApprovals={() => setTab("approvals")}
-              onTalk={(c) => (setTalkFrom({ ...c, scope }), setTalk(true))}
-            />
-          )}
-        </>
+        talk ? (
+          <Voice
+            key={`${scope}:${talkConv?.id ?? "new"}`}
+            api={api}
+            stillCurrent={stillCurrent}
+            openApprovals={() => (setTalk(false), setTab("approvals"))}
+            continuing={talkConv ?? undefined}
+            workspace={workspaceChoices(me).find((o) => o.id === pinned.orgId)?.name ?? null}
+            onEnd={() => (setTalk(false), setAskAt(talkConv ? { ...talkConv, scope } : null), setTalkFrom(null))}
+            onType={(c) => (setTalk(false), setAskAt({ id: c?.id ?? talkConv?.id ?? null, title: c?.title ?? talkConv?.title ?? "New conversation", scope }), setTalkFrom(null))}
+          />
+        ) : (
+          <Ask
+            key={`${scope}:${askOpen ? `${askOpen.id ?? "new"}` : "list"}`}
+            api={api}
+            stillCurrent={stillCurrent}
+            openApprovals={() => setTab("approvals")}
+            openAt={askOpen}
+            onTalk={(c) => (setTalkFrom(c ? { ...c, scope } : null), setAskAt(null), setTalk(true))}
+          />
+        )
       ) : (
         <Activity
           key={scope}
@@ -152,7 +154,7 @@ export function App(props: {
         {TABS.map((t) => {
           const badge = t.id === "approvals" && waiting?.scope === scope && waiting.count > 0 ? waiting.count : 0
           return (
-            <button key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+            <button key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => (setTab(t.id), setAskAt(null))}>
               <span className="ind">
                 <Icon name={t.icon} size={24} />
                 {badge ? <span className="badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span> : null}

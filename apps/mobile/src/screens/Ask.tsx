@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { Api, Conversation, PendingTask } from "@companion/api"
+import type { Api, Conversation, PendingTask, Surface } from "@companion/api"
 import { approvalOutcomeUnknown, errorText } from "@companion/receipt"
 import { onConnectivity, onResume } from "../lib/lifecycle"
+import { currentPlatform } from "../lib/platform"
+import { Icon, Mark, type IconName } from "../ui/icons"
 
 export const ASK_OFFLINE = "You're offline. Nothing was sent."
 /** No answer came back: the message may have reached Gravitre, and may have started work. */
@@ -16,8 +18,34 @@ type Props = {
   /** Opens the Approvals tab, for an answer that is waiting on someone's approval. */
   openApprovals: () => void
   initiallyOnline?: boolean
-  /** Continues this conversation in Talk. */
-  onTalk?: (conversation: { id: string; title: string }) => void
+  /** Opens Talk: continuing this conversation, or a new one when null. */
+  onTalk?: (conversation: { id: string; title: string } | null) => void
+  /** A conversation to open straight away, such as the one Talk was in when the person chose Type. */
+  openAt?: { id: string | null; title: string } | null
+}
+
+/** Where Core says a conversation was started. Core doesn't say which phone, so none is named. */
+export function startedOn(surface: Surface | null): { text: string; icon: IconName } | null {
+  switch (surface) {
+    case "web": return { text: "Started on Web", icon: "globe" }
+    case "desktop": return { text: "Started on Desktop", icon: "desktop" }
+    case "extension": return { text: "Started on Extension", icon: "puzzle" }
+    case "voice": return { text: "Started by voice", icon: "mic" }
+    case "mobile": return { text: "Started on phone", icon: "phone" }
+    default: return null
+  }
+}
+
+/** The time on today's conversations, then "Yesterday", the weekday within a week, else the date. */
+export function whenLabel(iso: string, now = new Date()): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ""
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const days = Math.round((day(now) - day(d)) / 86_400_000)
+  if (days <= 0) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  if (days === 1) return "Yesterday"
+  if (days < 7) return d.toLocaleDateString([], { weekday: "short" })
+  return d.toLocaleDateString([], { month: "short", day: "numeric" })
 }
 
 let seq = 0
@@ -29,10 +57,13 @@ const mid = () => `m${Date.now()}-${seq++}`
  * have arrived instead of offering to send it again. Answers for a workspace the phone has left
  * are dropped.
  */
-export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk }: Props) {
+export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk, openAt }: Props) {
+  const android = currentPlatform() === "android"
   const [convs, setConvs] = useState<Conversation[] | null>(null)
   const [listError, setListError] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
   const [convId, setConvId] = useState<string | null>(null)
+  const [convTitle, setConvTitle] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [draft, setDraft] = useState("")
@@ -40,26 +71,35 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk 
   const [online, setOnline] = useState(initiallyOnline ?? navigator.onLine)
   const [notice, setNotice] = useState<string | null>(null)
   const abort = useRef<AbortController | null>(null)
+  const heading = useRef<HTMLHeadingElement | null>(null)
+  // Only the answer to the latest search is shown.
+  const asked = useRef(0)
 
-  const loadConvs = useCallback(async () => {
+  const loadConvs = useCallback(async (search = "") => {
+    const mine = ++asked.current
     try {
-      const rows = await api.conversations()
-      if (!stillCurrent()) return
+      const rows = await api.conversations(search)
+      if (!stillCurrent() || mine !== asked.current) return
       setConvs(rows)
       setListError(null)
     } catch (err) {
-      if (stillCurrent()) setListError(errorText(err, "Couldn't load conversations"))
+      if (stillCurrent() && mine === asked.current) setListError(errorText(err, "Couldn't load conversations"))
     }
   }, [api, stillCurrent])
 
-  useEffect(() => { void loadConvs() }, [loadConvs])
-  useEffect(() => onResume(() => void loadConvs()), [loadConvs])
+  useEffect(() => {
+    const t = setTimeout(() => void loadConvs(query), query ? 300 : 0)
+    return () => clearTimeout(t)
+  }, [loadConvs, query])
+  useEffect(() => onResume(() => void loadConvs(query)), [loadConvs, query])
   useEffect(() => onConnectivity(setOnline), [])
   useEffect(() => () => abort.current?.abort(), [])
+  useEffect(() => { if (open) heading.current?.focus() }, [open, convId === null])
 
-  const openConv = async (id: string | null) => {
+  const openConv = async (id: string | null, title: string | null = null) => {
     abort.current?.abort()
     setConvId(id)
+    setConvTitle(title)
     setOpen(true)
     setNotice(null)
     setMsgs([])
@@ -72,6 +112,15 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk 
       if (stillCurrent()) setNotice(errorText(err, "Couldn't load the conversation"))
     }
   }
+
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current || !openAt) return
+    opened.current = true
+    void openConv(openAt.id, openAt.title)
+    // Only on arrival: later changes to openAt don't reopen anything.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const send = async () => {
     const text = draft.trim()
@@ -99,6 +148,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk 
         if (!stillCurrent()) return
         id = conv.id
         setConvId(conv.id)
+        setConvTitle(conv.title)
       }
       const result = await api.chat(
         { history, message: text, conversationId: id, agentId: null, surface: null },
@@ -106,7 +156,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk 
         ctl.signal,
       )
       patch({ text: result.text || (result.pendingTask ? "" : "Done."), thinking: false, pending: result.pendingTask })
-      if (stillCurrent()) void loadConvs()
+      if (stillCurrent()) void loadConvs(query)
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         patch({ thinking: false, text: "Stopped." })
@@ -123,69 +173,140 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk 
 
   if (!open) {
     return (
-      <main className="screen">
+      <main className="screen ask">
+        {!android ? (
+          <div className="glass-acts">
+            {onTalk ? <button className="nav-btn" onClick={() => onTalk(null)}><Icon name="wave" size={22} /><span className="sr-only">Talk</span></button> : null}
+            <button className="nav-btn" onClick={() => void openConv(null)}><Icon name="compose" size={22} /><span className="sr-only">New conversation</span></button>
+          </div>
+        ) : null}
         {offline}
-        <button className="btn primary" onClick={() => void openConv(null)}>New conversation</button>
+        {android ? (
+          <div className="search">
+            <Icon name="search" size={22} />
+            <label htmlFor="conversation-search" className="sr-only">Search conversations</label>
+            <input id="conversation-search" type="search" placeholder="Search conversations" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
+        ) : null}
         {listError ? (
           <div role="alert" className="note error">
             <p>{listError}</p>
-            <button className="btn secondary" onClick={() => void loadConvs()}>Try again</button>
+            <button className="btn secondary" onClick={() => void loadConvs(query)}>Try again</button>
           </div>
         ) : null}
         {convs === null && !listError ? <p className="muted">Loading…</p> : null}
-        {convs && convs.length === 0 ? <p className="muted">No conversations yet. Ask Gravitre anything about this workspace.</p> : null}
+        {convs && convs.length === 0 ? (
+          <p className="muted">{query ? "No conversations match that search." : "No conversations yet. Ask Gravitre anything about this workspace."}</p>
+        ) : null}
         {convs && convs.length ? (
-          <ul className="list" aria-label="Conversations">
-            {convs.map((c) => (
-              <li key={c.id}>
-                <button className="conv" onClick={() => void openConv(c.id)}>
-                  <span className="title">{c.title || "Conversation"}</span>
-                  {c.preview ? <span className="muted">{c.preview}</span> : null}
-                </button>
-              </li>
-            ))}
+          <ul className="grp conv-list" aria-label="Conversations">
+            {convs.map((c) => {
+              const from = startedOn(c.surface)
+              return (
+                <li key={c.id}>
+                  <button className="conv" onClick={() => void openConv(c.id, c.title)}>
+                    {android ? <span className="conv-ic" aria-hidden="true"><Icon name={from?.icon ?? "bubble"} size={22} /></span> : null}
+                    <span className="conv-main">
+                      <span className="conv-top">
+                        <span className="title">{c.title || "Conversation"}</span>
+                        <span className="conv-when">{whenLabel(c.updatedAt)}</span>
+                      </span>
+                      {c.preview ? <span className="conv-prev">{c.preview}</span> : null}
+                      {from ? (
+                        <span className="conv-from">{android ? null : <Icon name={from.icon} size={16} />}{from.text}</span>
+                      ) : null}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
           </ul>
+        ) : null}
+        {!android && convs && convs.length ? <p className="foot-note">Conversations sync across web, desktop and the extension.</p> : null}
+        {android ? (
+          <div className="fabs">
+            <button className="fab ext" onClick={() => void openConv(null)}><Icon name="compose" size={22} />New chat</button>
+            {onTalk ? <button className="fab" onClick={() => onTalk(null)}><Icon name="wave" size={24} /><span className="sr-only">Talk</span></button> : null}
+          </div>
         ) : null}
       </main>
     )
   }
 
-  const title = convs?.find((c) => c.id === convId)?.title || (convId ? "Conversation" : "New conversation")
+  const listed = convs?.find((c) => c.id === convId)
+  const title = listed?.title || convTitle || (convId ? "Conversation" : "New conversation")
+  const from = startedOn(listed?.surface ?? null)
+  const back = () => { abort.current?.abort(); setOpen(false); void loadConvs(query) }
   return (
     <main className="screen">
-      <button className="btn secondary" onClick={() => { abort.current?.abort(); setOpen(false); void loadConvs() }}>Back</button>
-      <h1>{title}</h1>
-      {convId && onTalk ? (
-        <button className="btn secondary" disabled={busy} onClick={() => { abort.current?.abort(); onTalk({ id: convId, title }) }}>
-          Continue by talking
-        </button>
-      ) : null}
-      {offline}
-      {notice ? <p role="status" className="note">{notice}</p> : null}
-      <ul className="list" aria-label="Messages" aria-live="polite">
-        {msgs.map((m) => (
-          <li key={m.id} className={m.role === "user" ? "msg user" : "msg"}>
-            {m.thinking ? <p className="muted">Thinking…</p> : null}
-            {m.text ? <p>{m.text}</p> : null}
-            {m.pending ? (
-              <div className="note">
-                <p>Waiting for approval: {m.pending.title}</p>
-                <button className="btn secondary" onClick={openApprovals}>Open Approvals</button>
-              </div>
-            ) : null}
-            {m.error ? <p role="alert" className="note error">{m.error}</p> : null}
-          </li>
-        ))}
-      </ul>
-      <form className="composer" onSubmit={(e) => { e.preventDefault(); void send() }}>
-        <label htmlFor="ask-draft" className="sr-only">Message</label>
-        <textarea id="ask-draft" value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} placeholder="Ask Gravitre…" />
-        {busy ? (
-          <button type="button" className="btn secondary" onClick={() => abort.current?.abort()}>Stop</button>
-        ) : (
-          <button type="submit" className="btn primary" disabled={!draft.trim()}>Send</button>
-        )}
-      </form>
+    <section className="detail convo" aria-labelledby="conversation-heading">
+      <div className="detail-page">
+        <div className="dnav cnav">
+          <button className="nav-btn" onClick={back}><Icon name="back" size={24} /><span className="sr-only">Back to conversations</span></button>
+          <div className="cnav-t">
+            <h2 id="conversation-heading" tabIndex={-1} ref={heading}>{title}</h2>
+            {from ? <p className="cnav-s">{from.text}</p> : null}
+          </div>
+          {convId && onTalk ? (
+            <button className="nav-btn" disabled={busy} onClick={() => { abort.current?.abort(); onTalk({ id: convId, title }) }}>
+              <Icon name="wave" size={22} /><span className="sr-only">Continue by talking</span>
+            </button>
+          ) : <span className="nav-sp" aria-hidden="true" />}
+        </div>
+        {offline}
+        {notice ? <p role="status" className="note">{notice}</p> : null}
+        <ul className="chat" aria-label="Messages" aria-live="polite">
+          {msgs.map((m) => (
+            <li key={m.id} className={m.role === "user" ? "msg user" : "msg ai"}>
+              {m.role === "user" ? (
+                <p className="bub"><span className="sr-only">You: </span>{m.text}</p>
+              ) : (
+                <>
+                  <span className="ai-av" aria-hidden="true"><Mark size={16} /></span>
+                  <div className="ai-body">
+                    <span className="sr-only">Gravitre: </span>
+                    {m.thinking ? <p className="dots" role="status"><i /><i /><i /><span className="sr-only">Thinking…</span></p> : null}
+                    {m.text ? <p className="bub">{m.text}</p> : null}
+                    {m.pending ? <PendingCard task={m.pending} openApprovals={openApprovals} /> : null}
+                    {m.error ? <p role="alert" className="note error">{m.error}</p> : null}
+                  </div>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); void send() }}>
+          <label htmlFor="ask-draft" className="sr-only">Message</label>
+          <textarea id="ask-draft" value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} placeholder={android ? "Message Gravitre" : "Ask Gravitre"} />
+          {busy ? (
+            <button type="button" className="send stop" onClick={() => abort.current?.abort()}><Icon name="stop" size={20} /><span className="sr-only">Stop</span></button>
+          ) : (
+            <button type="submit" className="send" disabled={!draft.trim()}><Icon name="send" size={22} /><span className="sr-only">Send</span></button>
+          )}
+        </form>
+      </div>
+    </section>
     </main>
+  )
+}
+
+/** Core's pending task: its title, status and steps, and the way to Approvals. Nothing here decides it. */
+function PendingCard({ task, openApprovals }: { task: PendingTask; openApprovals: () => void }) {
+  const shown = task.steps.slice(0, 2)
+  const more = task.steps.length - shown.length
+  return (
+    <div className="d-card pend">
+      <div className="pend-h">
+        <p className="pend-t"><span className="sr-only">Waiting for approval: </span>{task.title}</p>
+        <span className="pill wait risk-medium">Waiting</span>
+      </div>
+      {shown.length ? (
+        <ul className="pend-steps">
+          {shown.map((s, i) => <li key={i}>{s}</li>)}
+          {more > 0 ? <li className="muted">+{more} more {more === 1 ? "step" : "steps"}</li> : null}
+        </ul>
+      ) : null}
+      <button className="btn primary wide pend-go" onClick={openApprovals}>Review in Approvals</button>
+    </div>
   )
 }

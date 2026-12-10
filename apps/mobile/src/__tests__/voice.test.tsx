@@ -290,7 +290,7 @@ describe("Talk in the app", () => {
     const find = (sel: string, text: string) => [...host.querySelectorAll(sel)].find((b) => b.textContent === text) as HTMLButtonElement
     await act(async () => find("nav button", "Ask").click())
     await flush()
-    await act(async () => find(".mode button", "Talk").click())
+    await act(async () => find(".glass-acts button", "Talk").click())
     await flush()
     expect(host.textContent).toContain("Voice is turned off for this workspace or your seat.")
     expect(seen.filter((s) => s.path === "/api/voice/status").map((s) => s.org)).toEqual(["org-a"])
@@ -300,7 +300,7 @@ describe("Talk in the app", () => {
     await flush(); await flush()
     expect(host.textContent).not.toContain("Voice is turned off")
     expect(seen.filter((s) => s.path === "/api/voice/status").map((s) => s.org)).toEqual(["org-a", "org-b"])
-    expect(find(".mode button", "Talk").getAttribute("aria-pressed")).toBe("true")
+    expect(host.querySelector('section[aria-label="Talk"]')).not.toBeNull()
     act(() => root.unmount()); host.remove(); vi.unstubAllGlobals()
   })
   it("continues an Ask conversation by talking in its own workspace, and never carries it into another", async () => {
@@ -328,7 +328,7 @@ describe("Talk in the app", () => {
     await flush()
     await act(async () => find("button", "Continue by talking").click())
     await flush()
-    expect(find(".mode button", "Talk").getAttribute("aria-pressed")).toBe("true")
+    expect(host.querySelector('section[aria-label="Talk"]')).not.toBeNull()
     expect(host.textContent).toContain('Continuing "Invoices"')
     expect(seen.filter((s) => s.path === "/api/conversations/c9/messages").map((s) => s.org)).toEqual(["org-a", "org-a"])
 
