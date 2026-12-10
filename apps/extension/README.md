@@ -18,7 +18,7 @@ Only `https://gravitre.app` can hand the extension a session, and only for Gravi
 ## Tests
 
 ```
-node --test apps/extension/tests/
+node --test apps/extension/tests/*.test.mjs
 ```
 
 ## Permissions

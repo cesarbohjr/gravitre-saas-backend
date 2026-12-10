@@ -502,9 +502,22 @@ const HANDLERS = {
   },
 }
 
+// Scripts on other sites (LinkedIn, Gmail, ...) may only ask for these. Everything else (approve,
+// run, chat, read conversations, sign out, switch workspace) answers only the popup and side
+// panel: a page that took over its own renderer can send any message its content script could.
+const FROM_PAGES = new Set(["OPEN_SIDE_PANEL", "ENRICH"])
+function fromExtensionPage(sender) {
+  const own = chrome.runtime.getURL("")
+  return sender?.id === chrome.runtime.id && !sender?.tab && typeof sender?.url === "string" && sender.url.startsWith(own)
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = HANDLERS[message?.type]
   if (!handler) return false
+  if (!fromExtensionPage(sender) && !FROM_PAGES.has(message.type)) {
+    sendResponse({ ok: false, error: "Not allowed from this page", code: "not_allowed" })
+    return false
+  }
   ;(async () => {
     try {
       sendResponse({ ok: true, ...((await handler(message, sender)) || {}) })

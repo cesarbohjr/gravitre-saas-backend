@@ -14,10 +14,13 @@ const API = "https://gravitre-saas-backend-production.up.railway.app"
 function load(stored = {}) {
   const store = { ...stored }
   let external = null
+  let internal = null
   const listener = () => ({ addListener: () => {} })
   const chrome = {
     runtime: {
-      onInstalled: listener(), onStartup: listener(), onMessage: listener(),
+      onInstalled: listener(), onStartup: listener(),
+      onMessage: { addListener: (fn) => { internal = fn } },
+      id: "extid", getURL: (p) => `chrome-extension://extid/${p}`,
       onMessageExternal: { addListener: (fn) => { external = fn } },
       getManifest: () => ({ version: "test" }),
     },
@@ -38,7 +41,10 @@ function load(stored = {}) {
   vm.runInContext(SRC, ctx, { filename: "background.js" })
   const send = (message, origin) => new Promise((resolve) => { external(message, { origin }, resolve) })
   const settings = () => vm.runInContext("getSettings()", ctx)
-  return { store, send, requests, settings }
+  const ask = (message, sender) => new Promise((resolve) => {
+    if (!internal(message, sender, resolve)) resolve(undefined)
+  })
+  return { store, send, requests, settings, ask }
 }
 
 const handoff = (extra = {}) => ({ type: "GRAVITRE_AUTH", accessToken: "tok", refreshToken: "ref", orgId: "org_a", apiBase: API, appBase: "https://gravitre.app", ...extra })
@@ -82,4 +88,28 @@ test("the store manifest lets only gravitre.app talk to the extension", () => {
   const m = JSON.parse(readFileSync(join(HERE, "..", "manifest.json"), "utf8"))
   assert.deepEqual(m.externally_connectable.matches, ["https://gravitre.app/*"])
   for (const h of m.host_permissions) assert.ok(!/vercel\.app|localhost/.test(h), h)
+})
+
+const PANEL = { id: "extid", url: "chrome-extension://extid/sidepanel.html" }
+const PAGE = { id: "extid", url: "https://www.linkedin.com/in/someone", tab: { id: 7 } }
+const signedIn = { accessToken: "tok", orgId: "org_a", apiBase: API, appBase: "https://gravitre.app" }
+
+test("a script on another site can't approve, run, chat, read conversations, sign out or switch workspace", async () => {
+  for (const type of ["DECIDE_APPROVAL", "EXECUTE_ACTION", "EXECUTE_WORKFLOW", "CHAT", "LOAD_MESSAGES", "LIST_CONVERSATIONS", "SIGN_OUT", "SWITCH_ORG", "GET_SESSION", "REGISTER_SITE"]) {
+    const x = load(signedIn)
+    const res = await x.ask({ type, id: "apr_1", decision: "approve", orgId: "org_b" }, PAGE)
+    assert.equal(res?.ok, false, type)
+    assert.deepEqual(x.requests, [], `${type}: nothing sent to Gravitre`)
+    assert.equal(x.store.accessToken, "tok", `${type}: session untouched`)
+    assert.equal(x.store.orgId, "org_a", `${type}: workspace untouched`)
+  }
+})
+
+test("the side panel still can, and a page script can still ask for what it needs", async () => {
+  const x = load(signedIn)
+  await x.ask({ type: "LIST_APPROVALS" }, PANEL)
+  assert.ok(x.requests.some((u) => u.startsWith(`${API}/api/approvals`)), "the side panel's request goes out")
+  const y = load(signedIn)
+  await y.ask({ type: "ENRICH", payload: { fullName: "Dana" } }, PAGE)
+  assert.ok(y.requests.length > 0, "ENRICH from a page script still reaches Gravitre")
 })
