@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import multiprocessing as mp
 import os
-import subprocess
 import sys
 import time
 import urllib.request
@@ -174,13 +173,7 @@ def test_independent_receiver_and_pg_ledger_matched_cases(tmp_path):
 
         # Restart PostgreSQL service over the same data directory. This is a
         # graceful service restart, not a power-loss durability simulation.
-        pg.stop()
-        opts = f"-k {pg.sock} -p {pg.port} -c listen_addresses='' -c fsync=off"
-        subprocess.run(
-            pg._cmd("pg_ctl", "-D", str(pg.data), "-o", opts, "-w",
-                    "-l", str(pg.root / "restart.log"), "start"),
-            check=True, capture_output=True,
-        )
+        pg.restart()
         for case in ("lost_ack", "crash_before_effect", "crash_after_effect"):
             key = "invoke:autonomous-" + case
             assert _claim(pg, ORG_A, key)["outcome"] == "blocked"
