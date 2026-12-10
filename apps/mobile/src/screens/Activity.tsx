@@ -76,12 +76,13 @@ export function Activity({ api, appBase, orgId, environment, stillCurrent, openU
       {offline}
       {error ? (
         <div role="alert" className="note error">
-          <p>{error}</p>
+          {/* A failed refresh keeps the last list, and says it may be out of date. */}
+          <p>{rows === null ? error : `Couldn't refresh activity (${error}). Showing what loaded earlier.`}</p>
           <button className="btn secondary" onClick={() => void load()}>Try again</button>
         </div>
       ) : null}
       {rows === null && !error ? <p className="muted">Loading…</p> : null}
-      {rows && rows.length === 0 ? <p className="muted">Nothing has run yet. Runs, changes and decisions show up here as they happen.</p> : null}
+      {rows && rows.length === 0 && !error ? <p className="muted">Nothing has run yet. Runs, changes and decisions show up here as they happen.</p> : null}
       {rows && rows.length ? (
         <ul className="list" aria-label="Activity">
           {rows.map((r) => {

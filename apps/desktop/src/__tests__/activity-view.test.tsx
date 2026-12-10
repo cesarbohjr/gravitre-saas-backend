@@ -139,4 +139,26 @@ describe("desktop Activity view", () => {
     expect(host.textContent).not.toContain("A's run")
     expect(host.textContent).not.toContain("A is down")
   })
+
+  it("Core's 503 (feed unavailable) shows as unavailable, never as an empty feed, and a later failure keeps the list but says so", async () => {
+    let unavailable = true
+    const store = await mount(async (url) => {
+      if (!url.includes("/api/activity/recent")) return json({})
+      if (unavailable) return new Response(JSON.stringify({ detail: "Activity feed unavailable" }), { status: 503, headers: { "content-type": "application/json" } })
+      return json({ events: [event({ id: "1", title: "Refund sent" })] })
+    })
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Activity feed unavailable")
+    expect(host.textContent).not.toContain("Nothing has run yet")
+    expect(host.textContent).not.toContain("Loading…")
+
+    unavailable = false
+    await act(async () => byText("button", "Try again")!.click())
+    await vi.waitFor(() => expect(byText("button", "Refund sent")).toBeTruthy())
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+
+    unavailable = true
+    await act(async () => { await store().refresh("activity") })
+    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/Couldn't refresh activity \(Activity feed unavailable\)\. Showing what loaded at /)
+    expect(byText("button", "Refund sent")).toBeTruthy()
+  })
 })

@@ -56,7 +56,11 @@ export function Activity() {
         </div>
         <div className="scroll" style={{ flex: 1, padding: "0 16px 16px" }}>
           {activity.error && !activity.at ? <ErrorLine message={activity.error} onRetry={() => void refresh("activity")} /> : null}
-          {shown.length === 0 ? (
+          {/* A failed refresh keeps the last list, and says it may be out of date. */}
+          {activity.error && activity.at ? (
+            <ErrorLine message={`Couldn't refresh activity (${activity.error}). Showing what loaded at ${clock(new Date(activity.at).toISOString())}.`} onRetry={() => void refresh("activity")} />
+          ) : null}
+          {activity.error && !activity.at ? null : shown.length === 0 ? (
             activity.at ? (
               events.length ? (
                 <div className="sub" style={{ padding: 12 }}>

@@ -135,7 +135,7 @@ Recorded as Algo relayed it. Front has not re-run any of it.
   - desktop and extension stay compatible.
 - Algo replayed the Core candidate on `d873a94`. The focused auth and Front checks passed, and so did 10 disposable Redis concurrency rounds.
 - No native acceptance: the current Front still uses the callback that carries tokens. Front changes it only once Core publishes the contract (see above). The client will treat 410 as "this sign-in link expired or was used, so start again" and 403 as a refusal, with no retry in either case.
-- Activity: Algo reported a separate issue to Core. A backend storage failure reaches the client as an empty feed rather than "unavailable". Desktop and phone show what Core returns, so the error state can't appear until Core returns one. Core owns this.
+- Activity: Algo reported a separate issue to Core. A backend storage failure reached the client as an empty feed rather than "unavailable". Core fixed it in `8ac6b7034` (503 "Activity feed unavailable"). Front now shows that as unavailable in both apps, never as "Nothing has run yet". After a failed refresh, the last list stays and is marked as possibly out of date.
 
 ## Phone callback cutover to Core's published handoff (2026-12-10)
 

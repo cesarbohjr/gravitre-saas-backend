@@ -106,6 +106,37 @@ describe("Activity screen", () => {
     expect(api.activity).toHaveBeenCalledTimes(2)
     expect(host.textContent).toContain("Back again")
   })
+
+  it("Core's 503 (feed unavailable) shows as unavailable, never as an empty feed; a later failure keeps the list but says so", async () => {
+    let answer: () => Promise<ActivityEvent[]> = () => Promise.reject(Object.assign(new Error("Activity feed unavailable"), { status: 503 }))
+    const down = answer
+    const api = { activity: vi.fn(() => answer()) }
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true })
+    const reread = async () => { await act(async () => document.dispatchEvent(new Event("visibilitychange"))); await flush() }
+    const alert = () => host.querySelector("[role=alert] p")?.textContent ?? null
+    await act(async () => root.render(<Activity api={api} appBase={APP} orgId="org-a" environment="production" stillCurrent={() => true} openUrl={() => {}} initiallyOnline />))
+    await flush()
+    expect(alert()).toBe("Activity feed unavailable")
+    expect(host.textContent).not.toContain("Nothing has run yet")
+    expect(host.textContent).not.toContain("Loading…")
+
+    answer = async () => [event({ id: "a", title: "Refund sent" })]
+    await reread()
+    expect(alert()).toBeNull()
+    answer = down
+    await reread()
+    expect(alert()).toBe("Couldn't refresh activity (Activity feed unavailable). Showing what loaded earlier.")
+    expect(host.textContent).toContain("Refund sent")
+
+    // An empty feed that then fails to refresh isn't presented as "nothing has run".
+    answer = async () => []
+    await reread()
+    expect(host.textContent).toContain("Nothing has run yet")
+    answer = down
+    await reread()
+    expect(host.textContent).not.toContain("Nothing has run yet")
+    expect(alert()).toContain("Couldn't refresh activity")
+  })
 })
 
 describe("Activity tab in the app", () => {
