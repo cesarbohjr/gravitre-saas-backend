@@ -78,7 +78,7 @@ describe("phone session lifecycle in the app", () => {
   let host: HTMLDivElement
   let root: Root
   let calls: Array<{ path: string; auth: string | null; body?: string }>
-  let refreshAnswer: () => Response
+  let refreshAnswer: () => Response | Promise<Response>
 
   beforeEach(() => {
     localStorage.clear(); sessionStorage.clear()
@@ -147,6 +147,43 @@ describe("phone session lifecycle in the app", () => {
     expect(host.textContent).not.toContain(SESSION_ENDED)
     expect(secure.values.has("session")).toBe(false)
     expect(webStorageText()).not.toContain("ABC123")
+  })
+
+  it("back from the background with an expired session: refreshes once, then re-reads the lists with the new tokens", async () => {
+    const secure = nativeStore(session)
+    const keeper = await render(secure)
+    // The phone sat in the background until the access token was about to expire.
+    calls = []
+    await act(async () => { await keeper.save({ ...keeper.get()!, expiresAt: Math.floor(Date.now() / 1000) + 30 }) })
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true })
+    // Foreground and reconnect arrive together, as they often do on a phone.
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("online")) })
+    await flush(); await flush(); await flush()
+    expect(calls.filter((c) => c.path === "/api/auth/companion-refresh")).toHaveLength(1)
+    const refreshAt = calls.findIndex((c) => c.path === "/api/auth/companion-refresh")
+    const reads = calls.slice(refreshAt + 1).filter((c) => c.path.startsWith("/api/approvals"))
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.every((c) => c.auth === "Bearer access-2")).toBe(true)
+    await vi.waitFor(() => expect(stored(secure)).toMatchObject({ refreshToken: "refresh-2" }))
+  })
+
+  it("signing out while a refresh is in flight stays signed out: the late tokens are never stored or used", async () => {
+    let answer!: () => void
+    refreshAnswer = () => new Promise<Response>((r) => (answer = () => r(Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_at: Math.floor(Date.now() / 1000) + 3600 }))))
+    const secure = nativeStore({ ...session, expiresAt: Math.floor(Date.now() / 1000) + 30 })
+    const keeper = await render(secure)
+    expect(typeof answer).toBe("function")
+    const signOut = [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign out")!
+    await act(async () => signOut.click())
+    await flush()
+    const before = calls.length
+    await act(async () => { answer(); await new Promise((r) => setTimeout(r, 20)) })
+    await flush()
+    expect(keeper.get()).toBeNull()
+    expect(secure.values.has("session")).toBe(false)
+    expect(host.textContent).toContain("Sign in to Gravitre")
+    expect(host.textContent).not.toContain(SESSION_ENDED)
+    expect(calls.slice(before).some((c) => c.auth === "Bearer access-2")).toBe(false)
   })
 
   it("accepts the sign-in link once, for the code this phone started; a replay or another build's link is refused", async () => {
