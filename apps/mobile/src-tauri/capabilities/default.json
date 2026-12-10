@@ -1,7 +1,15 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "default",
-  "description": "Gravitre for phones: open the browser for sign-in and receive the sign-in link",
-  "windows": ["main"],
-  "permissions": ["core:default", "deep-link:default", "deep-link:allow-get-current", "opener:allow-open-url"]
+  "description": "Gravitre for phones: open the browser for sign-in, receive the sign-in link, and ask for Face ID or the screen lock before approvals",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "deep-link:default",
+    "deep-link:allow-get-current",
+    "opener:allow-open-url",
+    "biometric:default"
+  ]
 }

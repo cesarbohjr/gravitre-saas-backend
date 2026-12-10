@@ -8,6 +8,7 @@ import { actOnAssignment, ASSIGNMENT_HELD, canDecide, canPause, ROLE_CANT_APPROV
 import { onConnectivity, onResume } from "../lib/lifecycle"
 import { Icon } from "../ui/icons"
 import { RejectSheet } from "../ui/RejectSheet"
+import type { ConfirmApprove } from "../lib/approval-lock"
 
 const REASON_MAX = 500
 
@@ -15,6 +16,8 @@ type Props = {
   api: Pick<Api, "jobs" | "approveJob" | "rejectJob" | "pauseJob" | "capabilities">
   jobScope: string
   stillCurrent: () => boolean
+  /** Face ID / screen lock before an approve (approval-lock.ts). */
+  confirmApprove: ConfirmApprove
   initiallyOnline?: boolean
   openWeb?: (path: string) => void
 }
@@ -28,7 +31,7 @@ const sortRows = (rows: Assignment[]) =>
  * Assignments from Core's own list, pinned to the signed-in workspace. Decisions are taken from an
  * assignment's detail, never from the list, and follow the same one-request rules as approvals.
  */
-export function Assignments({ api, jobScope, stillCurrent, initiallyOnline, openWeb = () => {} }: Props) {
+export function Assignments({ api, jobScope, stillCurrent, confirmApprove, initiallyOnline, openWeb = () => {} }: Props) {
   const [rows, setRows] = useState<Assignment[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [online, setOnline] = useState(initiallyOnline ?? navigator.onLine)
@@ -70,7 +73,7 @@ export function Assignments({ api, jobScope, stillCurrent, initiallyOnline, open
   const act = async (a: Assignment, action: AssignmentAction, reason = "") => {
     if (busy) return
     setBusy(true)
-    const result = await actOnAssignment({ api, jobScope, assignment: a, action, reason, online, stillCurrent })
+    const result = await actOnAssignment({ api, jobScope, assignment: a, action, reason, online, stillCurrent, confirmApprove })
     setBusy(false)
     setMessage(result)
     // The result shows on the page, so the sheet closes whatever Core answered.

@@ -7,6 +7,7 @@ import { jobScopeKey } from "@companion/recovery"
 import { toAssignment } from "@companion/model"
 import { Assignments, assignmentLine, progressOf } from "../screens/Assignments"
 import { Activity, toneOf } from "../screens/Activity"
+import { allowApprove } from "./helpers/lock"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -51,7 +52,7 @@ describe("phone Assignments, native design", () => {
 
   it("groups active work by what it needs, and keeps done work behind the Done filter", async () => {
     const a = api([job("d", "completed"), job("w", "completed", { requires_approval: true }), job("r", "running"), job("f", "failed")])
-    await act(async () => root.render(<Assignments api={a} jobScope={jobScope} stillCurrent={() => true} initiallyOnline />))
+    await act(async () => root.render(<Assignments api={a} jobScope={jobScope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline />))
     await flush()
     expect(headings()).toEqual(["Needs you", "Running", "Needs attention"])
     expect(button("Active 3")!.getAttribute("aria-pressed")).toBe("true")
@@ -61,7 +62,7 @@ describe("phone Assignments, native design", () => {
 
   it("the detail is a pushed page; Reject opens the sheet and sends the reason once", async () => {
     const a = api([job("w", "completed", { requires_approval: true, tool_calls: calls(true) })])
-    await act(async () => root.render(<Assignments api={a} jobScope={jobScope} stillCurrent={() => true} initiallyOnline />))
+    await act(async () => root.render(<Assignments api={a} jobScope={jobScope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline />))
     await flush()
     await act(async () => (host.querySelector(".ap-row") as HTMLButtonElement).click())
     expect(host.querySelector(".detail-page")).not.toBeNull()
@@ -84,7 +85,7 @@ describe("phone Assignments, native design", () => {
 
   it("offline: Approve and Reject are disabled and nothing is sent", async () => {
     const a = api([job("w", "completed", { requires_approval: true })])
-    await act(async () => root.render(<Assignments api={a} jobScope={jobScope} stillCurrent={() => true} initiallyOnline={false} />))
+    await act(async () => root.render(<Assignments api={a} jobScope={jobScope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline={false} />))
     await flush()
     await act(async () => (host.querySelector(".ap-row") as HTMLButtonElement).click())
     expect(button("Approve")!.disabled).toBe(true)

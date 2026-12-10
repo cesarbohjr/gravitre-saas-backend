@@ -173,7 +173,9 @@ describe("agent page", () => {
 })
 
 describe("Settings", () => {
-  const base = { version: "0.1.0", profile: "production" as const, persistence: "secure" as const, openWeb: () => {}, onBack: () => {} }
+  const lock = { status: { available: true, kind: "face" as const }, on: true, onChange: async () => null }
+  const theme = { choice: "system" as const, onChange: () => {} }
+  const base = { version: "0.1.0", profile: "production" as const, persistence: "secure" as const, lock, theme, openWeb: () => {}, onBack: () => {} }
 
   it("says what this phone does today, and what it doesn't do yet", async () => {
     await act(async () => root.render(<Settings {...base} microphone={async () => "granted"} />))
@@ -189,10 +191,12 @@ describe("Settings", () => {
     const soon = [...host.querySelectorAll(".set-row.soon")].map((r) => r.querySelector(".srow-t")?.textContent)
     expect(soon).toEqual(["Notifications", "Driving mode"])
     expect(text).toContain("Driving mode will be hands-free and never approves anything.")
-    // The phone has no biometric approval yet, so there's no Face ID row to turn on.
-    expect(text).not.toMatch(/Face ID|Screen lock/)
-    // No switch pretends to turn on something the phone can't do.
-    expect(host.querySelector('[role="switch"], input[type="checkbox"]')).toBeNull()
+    // The only switch is one the phone really has: Face ID before approvals.
+    const sw = [...host.querySelectorAll('[role="switch"]')]
+    expect(sw).toHaveLength(1)
+    expect(sw[0].getAttribute("aria-checked")).toBe("true")
+    expect(text).toContain("Face ID to approve")
+    expect(text).toContain("Asked for medium and high risk, or when the risk isn't known")
   })
 
   it("names the QA build, a session kept only for this launch, and a blocked microphone", async () => {
@@ -218,15 +222,48 @@ describe("Settings", () => {
   })
 })
 
+describe("Settings: unlock and theme", () => {
+  const props = (lock: Partial<{ on: boolean; onChange: (on: boolean) => Promise<string | null>; status: { available: boolean; kind: "face" | "none" } }>, onTheme = vi.fn()) => ({
+    version: "0.1.0", profile: "production" as const, persistence: "secure" as const, openWeb: () => {}, onBack: () => {}, microphone: async () => "granted" as const,
+    lock: { status: { available: true, kind: "face" as const }, on: true, onChange: async () => null, ...lock },
+    theme: { choice: "system" as const, onChange: onTheme },
+  })
+
+  it("asks the app to change the switch and shows why it didn't", async () => {
+    const onChange = vi.fn(async () => "Still on: the unlock was cancelled.")
+    await act(async () => root.render(<Settings {...props({ onChange })} />))
+    await act(async () => (host.querySelector('[role="switch"]') as HTMLButtonElement).click())
+    expect(onChange).toHaveBeenCalledWith(false)
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Still on: the unlock was cancelled.")
+  })
+
+  it("says when it's off, and when the phone has no lock to ask for", async () => {
+    await act(async () => root.render(<Settings {...props({ on: false })} />))
+    expect(host.textContent).toContain("Off. Approvals are sent without unlocking.")
+    await act(async () => root.render(<Settings {...props({ status: { available: false, kind: "none" } })} />))
+    expect(host.textContent).toContain("has no Face ID or passcode set up, so approvals that need it can't be sent.")
+  })
+
+  it("offers System, Light and Dark as one choice", async () => {
+    const onTheme = vi.fn()
+    await act(async () => root.render(<Settings {...props({}, onTheme)} />))
+    const radios = [...host.querySelectorAll('[role="radiogroup"] [role="radio"]')]
+    expect(radios.map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["System", "true"], ["Light", "false"], ["Dark", "false"]])
+    await act(async () => (radios[2] as HTMLButtonElement).click())
+    expect(onTheme).toHaveBeenCalledWith("dark")
+  })
+})
+
 describe("Settings on Android", () => {
   it("names Android Keystore and the theme", async () => {
     applyPlatform("android")
     try {
-      await act(async () => root.render(<Settings version="0.1.0" profile="production" persistence="secure" openWeb={() => {}} onBack={() => {}} microphone={async () => "granted"} />))
+      await act(async () => root.render(<Settings version="0.1.0" profile="production" persistence="secure" lock={{ status: { available: true, kind: "fingerprint" }, on: true, onChange: async () => null }} theme={{ choice: "dark", onChange: () => {} }} openWeb={() => {}} onBack={() => {}} microphone={async () => "granted"} />))
       await flush()
       expect(host.textContent).toContain("Kept in Android Keystore")
       expect(host.textContent).toContain("Theme")
-      expect(host.textContent).toContain("Follows your phone")
+      expect(host.textContent).toContain("Always dark")
+      expect(host.textContent).toContain("Screen lock to approve")
     } finally {
       applyPlatform("ios")
     }

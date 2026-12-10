@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AgentJob } from "@companion/api"
 import { isUnconfirmed, jobScopeKey } from "@companion/recovery"
 import { Assignments } from "../screens/Assignments"
+import { allowApprove } from "./helpers/lock"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -35,7 +36,7 @@ const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0))
 const buttons = () => [...host.querySelectorAll("button")]
 const button = (label: string) => buttons().find((b) => b.textContent === label) as HTMLButtonElement | undefined
 const render = async (api: ReturnType<typeof fakeApi>, extra: Record<string, unknown> = {}) => {
-  await act(async () => root.render(<Assignments api={api} jobScope={jobScope} stillCurrent={() => true} initiallyOnline {...extra} />))
+  await act(async () => root.render(<Assignments api={api} jobScope={jobScope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline {...extra} />))
   await flush()
 }
 const openTitled = async (title: string) => {

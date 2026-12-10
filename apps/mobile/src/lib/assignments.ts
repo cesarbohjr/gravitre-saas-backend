@@ -3,6 +3,7 @@ import type { Assignment } from "@companion/model"
 import { approvalFailure, approvalOutcomeUnknown, errorText, type Receipt } from "@companion/receipt"
 import { isUnconfirmed, markUnconfirmed } from "@companion/recovery"
 import { OFFLINE_DECISIONS } from "./decide"
+import type { ConfirmApprove } from "./approval-lock"
 
 export type AssignmentAction = "approve" | "reject" | "pause"
 
@@ -42,6 +43,8 @@ export async function actOnAssignment(args: {
   reason?: string
   online: boolean
   stillCurrent: () => boolean
+  /** Face ID / screen lock before an approve. Gravitre sends no risk for assignments, so it counts as unknown. */
+  confirmApprove: ConfirmApprove
 }): Promise<AssignmentResult> {
   const { api, jobScope, assignment, action } = args
   const title = assignment.title || "This assignment"
@@ -51,6 +54,12 @@ export async function actOnAssignment(args: {
   }
   if (!args.online) return { tone: "error", text: OFFLINE_DECISIONS, held: false }
   if (!args.stillCurrent()) return { tone: "error", text: WORKSPACE_CHANGED, held: false }
+  if (action === "approve") {
+    const gate = await args.confirmApprove(null, title)
+    if (!gate.ok) return { tone: "error", text: gate.text, held: false }
+    // The unlock prompt takes time: the workspace may have changed under it.
+    if (!args.stillCurrent()) return { tone: "error", text: WORKSPACE_CHANGED, held: false }
+  }
   try {
     if (action === "approve") {
       await api.approveJob(assignment.id)

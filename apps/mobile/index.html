@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Gravitre</title>
+    <script src="/theme-boot.js"></script>
     <!-- Launch frame: the Gravitre hub where the splash orbit opens, shown until the app paints its
          animated splash (src/ui/Splash.tsx starts from this same frame). -->
     <style>
@@ -12,11 +13,15 @@
       .boot div { position: absolute; left: calc(50% - 36px); top: calc(40% - 36px); width: 72px; height: 72px; border-radius: 16px;
         background: #fff; box-shadow: 0 0 0 1.5px #e4e4df, 0 12px 28px -14px rgba(20, 21, 19, 0.35); display: grid; place-items: center; }
       .boot svg { width: 34px; fill: #141513; }
+      /* Dark when the phone is dark (unless Light was chosen in Settings), or when Dark was chosen. */
       @media (prefers-color-scheme: dark) {
-        html, body, .boot, .boot div { background: #181b1f; }
-        .boot div { box-shadow: 0 0 0 1.5px #353a3f, 0 12px 28px -14px rgba(0, 0, 0, 0.5); }
-        .boot svg { fill: #f0f2f4; }
+        :root:not([data-theme="light"]), :root:not([data-theme="light"]) body, :root:not([data-theme="light"]) .boot, :root:not([data-theme="light"]) .boot div { background: #181b1f; }
+        :root:not([data-theme="light"]) .boot div { box-shadow: 0 0 0 1.5px #353a3f, 0 12px 28px -14px rgba(0, 0, 0, 0.5); }
+        :root:not([data-theme="light"]) .boot svg { fill: #f0f2f4; }
       }
+      :root[data-theme="dark"], :root[data-theme="dark"] body, :root[data-theme="dark"] .boot, :root[data-theme="dark"] .boot div { background: #181b1f; }
+      :root[data-theme="dark"] .boot div { box-shadow: 0 0 0 1.5px #353a3f, 0 12px 28px -14px rgba(0, 0, 0, 0.5); }
+      :root[data-theme="dark"] .boot svg { fill: #f0f2f4; }
     </style>
   </head>
   <body>

@@ -2,6 +2,7 @@
 import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
 import { fileURLToPath } from "node:url"
+import { themeChoiceCss } from "./theme-css"
 
 const host = process.env.TAURI_DEV_HOST
 
@@ -10,6 +11,8 @@ export default defineConfig(({ mode }) => {
   if (mode === "qa") process.env.VITE_GRAVITRE_PROFILE = "qa"
   return {
   plugins: [react()],
+  // Lets the Settings light/dark picker override the phone's colour scheme (theme-css.ts).
+  css: { postcss: { plugins: [themeChoiceCss() as never] } },
   // The phone app shares the desktop companion's Tauri-free core and the web app's view models.
   resolve: {
     alias: {

@@ -9,6 +9,7 @@ import { onConnectivity, onResume } from "../lib/lifecycle"
 import { ApprovalDetail } from "./ApprovalDetail"
 import { currentPlatform } from "../lib/platform"
 import { Icon } from "../ui/icons"
+import type { ConfirmApprove } from "../lib/approval-lock"
 
 type Risk = "all" | "high" | "medium" | "low"
 const RISKS: Risk[] = ["all", "high", "medium", "low"]
@@ -49,6 +50,8 @@ type Props = {
   scope: string
   environment?: string
   stillCurrent: () => boolean
+  /** Face ID / screen lock before an approve (approval-lock.ts). */
+  confirmApprove: ConfirmApprove
   initiallyOnline?: boolean
   openWeb?: (path: string) => void
 }
@@ -57,7 +60,7 @@ type Props = {
  * Waiting approvals. A decision is made from the request's detail, after the person has seen what
  * it will do; the list itself never approves.
  */
-export function Approvals({ api, scope, environment = "production", stillCurrent, initiallyOnline, openWeb = () => {}, onCount }: Props) {
+export function Approvals({ api, scope, environment = "production", stillCurrent, confirmApprove, initiallyOnline, openWeb = () => {}, onCount }: Props) {
   const [items, setItems] = useState<Approval[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [online, setOnline] = useState(initiallyOnline ?? navigator.onLine)
@@ -97,10 +100,10 @@ export function Approvals({ api, scope, environment = "production", stillCurrent
   const act = async (approval: Approval, decision: Decision, comment: string) => {
     if (busy) return
     setBusy(true)
-    const result = await decide({ api, scope, approval, decision, comment, online, stillCurrent })
+    const result = await decide({ api, scope, approval, decision, comment, online, stillCurrent, confirmApprove })
     setBusy(false)
     setMessage(result)
-    if (!result.held) setOpenId(null)
+    if (!result.held && !result.stay) setOpenId(null)
     if (!result.held && result.tone === "ok") void load()
   }
 

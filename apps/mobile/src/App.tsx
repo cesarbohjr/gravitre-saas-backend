@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { createApi, type Me } from "@companion/api"
 import { scopeKey, jobScopeKey, clearAllUnconfirmed } from "@companion/recovery"
 import { clearPendingSignIn, revokeOnCore } from "@companion/session"
@@ -21,6 +21,9 @@ import { Agents } from "./screens/Agents"
 import { Settings } from "./screens/Settings"
 import { Today } from "./screens/Today"
 import pkg from "../package.json"
+import { confirmWithLock, NO_DEVICE_LOCK, readLockPreference, writeLockPreference, type ConfirmApprove, type DeviceLock, type LockStatus } from "./lib/approval-lock"
+import { readTheme, saveTheme, type ThemeChoice } from "./lib/theme"
+import { currentPlatform } from "./lib/platform"
 import { initials } from "@companion/model"
 
 type Tab = "approvals" | "assignments" | "activity" | "ask"
@@ -35,6 +38,8 @@ export function App(props: {
   keeper: SessionKeeper
   openWeb: (url: string) => Promise<boolean>
   listenForLinks: (handle: (url: string) => void) => () => void
+  /** The phone's Face ID / screen lock. Without one, approvals that need it are refused. */
+  deviceLock?: DeviceLock
   /** This build's profile: which Gravitre it signs in to. Production unless this is the QA app. */
   profile?: PhoneProfile
   /** Where the sign-in verifier waits while the browser is open. Memory for this launch if not given. */
@@ -61,6 +66,30 @@ export function App(props: {
   const [page, setPage] = useState<{ id: AccountPage; scope: string } | null>(null)
   const [askAt, setAskAt] = useState<{ id: string | null; title: string; scope: string } | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
+  const lock = props.deviceLock ?? NO_DEVICE_LOCK
+  // Face ID / screen lock before approvals: on unless turned off on this phone.
+  const [lockOn, setLockOn] = useState(readLockPreference)
+  const [lockStatus, setLockStatus] = useState<LockStatus | null>(null)
+  const [theme, setTheme] = useState<ThemeChoice>(readTheme)
+  useEffect(() => {
+    let live = true
+    void lock.status().then((s) => { if (live) setLockStatus(s) }).catch(() => {})
+    return () => { live = false }
+  }, [lock])
+  const confirmApprove = useCallback<ConfirmApprove>(
+    (risk, title) => confirmWithLock({ lock, on: lockOn, risk, title, android: currentPlatform() === "android" }),
+    [lock, lockOn],
+  )
+  /** Turning the lock off needs the lock itself, so whoever holds the unlocked phone can't skip it. */
+  const changeLock = useCallback(async (on: boolean): Promise<string | null> => {
+    if (!on && lockStatus?.available) {
+      const r = await lock.verify("Turn off the unlock check for approvals")
+      if (r !== "verified") return r === "cancelled" ? "Still on: the unlock was cancelled." : "Still on: the phone couldn't confirm it was you."
+    }
+    writeLockPreference(on)
+    setLockOn(on)
+    return null
+  }, [lock, lockStatus])
   const fallbackVault = useMemo(() => createVerifierVault(memorySecureStore()), [])
   const vault = props.vault ?? fallbackVault
   // Every read and write is pinned to the workspace a screen was opened for. One function per
@@ -162,13 +191,15 @@ export function App(props: {
           version={pkg.version}
           profile={profile.name}
           persistence={keeper.persistence()}
+          lock={{ status: lockStatus, on: lockOn, onChange: changeLock }}
+          theme={{ choice: theme, onChange: (t) => { saveTheme(t); setTheme(t) } }}
           openWeb={openWeb}
           onBack={() => setPage(null)}
         />
       ) : tab === "approvals" ? (
-        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} onCount={(count) => setWaiting({ scope, count })} />
+        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} onCount={(count) => setWaiting({ scope, count })} />
       ) : tab === "assignments" ? (
-        <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} />
+        <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} />
       ) : tab === "ask" ? (
         talk ? (
           <Voice

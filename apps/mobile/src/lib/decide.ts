@@ -2,10 +2,12 @@ import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { DesktopSessionChangedError, type Api } from "@companion/api"
 import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, APPROVAL_UNCONFIRMED, type Receipt } from "@companion/receipt"
 import { isUnconfirmed, markUnconfirmed } from "@companion/recovery"
+import type { ConfirmApprove } from "./approval-lock"
 
 export type Decision = "approve" | "reject"
 
-export type DecideResult = Receipt & { held: boolean }
+/** stay: nothing was sent and the request is still open (the unlock was refused), so keep it on screen. */
+export type DecideResult = Receipt & { held: boolean; stay?: boolean }
 
 export const OFFLINE_DECISIONS = "You're offline. Approve and reject are off until this phone reconnects. Nothing is queued."
 export const HELD = "Gravitre couldn't confirm your earlier decision on this. Check it in the list before deciding again."
@@ -22,11 +24,18 @@ export async function decide(args: {
   comment?: string
   online: boolean
   stillCurrent: () => boolean
+  /** Face ID / screen lock before an approve (approval-lock.ts). Required, so no caller can skip it. */
+  confirmApprove: ConfirmApprove
 }): Promise<DecideResult> {
   const { api, scope, approval, decision } = args
   const title = approval.title || "This request"
   if (isUnconfirmed(scope, approval.id)) return { tone: "error", text: HELD, held: true }
   if (!args.online) return { tone: "error", text: OFFLINE_DECISIONS, held: false }
+  if (decision === "approve") {
+    // Asked only once the request could actually be sent; a refusal sends nothing.
+    const gate = await args.confirmApprove(approval.context?.riskLevel ?? null, title)
+    if (!gate.ok) return { tone: "error", text: gate.text, held: false, stay: true }
+  }
   try {
     if (decision === "approve") {
       const result = await api.approve(approval.id, args.stillCurrent)

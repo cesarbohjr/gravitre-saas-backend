@@ -4,6 +4,7 @@ import { APPROVAL_UNCONFIRMED } from "@companion/receipt"
 import { isUnconfirmed, scopeKey } from "@companion/recovery"
 import type { Approval } from "@web/components/approvals/decision-queue/model"
 import { decide, HELD, OFFLINE_DECISIONS } from "../lib/decide"
+import { allowApprove } from "./helpers/lock"
 
 const scope = scopeKey("org-1", "production")
 const approval = { id: "ap-1", title: "Send renewal email", status: "pending" } as unknown as Approval
@@ -12,7 +13,7 @@ function api(approveImpl: () => Promise<Record<string, unknown>> = async () => (
   return { approve: vi.fn(approveImpl), reject: vi.fn(async () => {}) }
 }
 const run = (a: ReturnType<typeof api>, over: Partial<Parameters<typeof decide>[0]> = {}) =>
-  decide({ api: a, scope, approval, decision: "approve", online: true, stillCurrent: () => true, ...over })
+  decide({ api: a, scope, approval, decision: "approve", online: true, stillCurrent: () => true, confirmApprove: allowApprove, ...over })
 
 beforeEach(() => localStorage.clear())
 
@@ -76,5 +77,34 @@ describe("mobile approval decisions", () => {
     expect((await run(api(async () => ({ status: "pending_approval" })))).text).toBe("Recorded for Send renewal email. Another approver is still needed.")
     expect((await run(api(async () => ({ success: false, message: "Policy blocked it" })))).text).toBe("Policy blocked it")
     expect((await run(api())).text).toBe("Approved: Send renewal email")
+  })
+})
+
+describe("Face ID / screen lock before an approve", () => {
+  const refuse = vi.fn(async () => ({ ok: false as const, text: "Not approved. Face ID was cancelled, so nothing was sent." }))
+
+  it("sends nothing when the unlock is refused, and says so", async () => {
+    const a = api()
+    const r = await run(a, { confirmApprove: refuse })
+    expect(a.approve).not.toHaveBeenCalled()
+    expect(r).toEqual({ tone: "error", text: "Not approved. Face ID was cancelled, so nothing was sent.", held: false, stay: true })
+  })
+
+  it("passes Gravitre's risk and the title, and only asks once the request could be sent", async () => {
+    const gate = vi.fn(async () => ({ ok: true as const }))
+    const risky = { ...approval, context: { riskLevel: "high" } } as unknown as Approval
+    await run(api(), { approval: risky, confirmApprove: gate })
+    expect(gate).toHaveBeenCalledWith("high", "Send renewal email")
+    gate.mockClear()
+    await run(api(), { online: false, confirmApprove: gate })
+    expect(gate).not.toHaveBeenCalled()
+  })
+
+  it("never asks before a reject", async () => {
+    const a = api()
+    const gate = vi.fn(refuse)
+    await run(a, { decision: "reject", confirmApprove: gate })
+    expect(gate).not.toHaveBeenCalled()
+    expect(a.reject).toHaveBeenCalled()
   })
 })

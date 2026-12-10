@@ -6,6 +6,7 @@ import { scopeKey } from "@companion/recovery"
 import { normalizeApproval, type Approval } from "@web/components/approvals/decision-queue/model"
 import { Approvals, appBadge, rowLine, waitingFor } from "../screens/Approvals"
 import { applyPlatform, detectPlatform } from "../lib/platform"
+import { allowApprove } from "./helpers/lock"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -46,7 +47,7 @@ describe("platform", () => {
 describe("approvals list, native design", () => {
   it("lists oldest first, with who asked, how long ago and the risk; reports the count for the tab badge", async () => {
     const onCount = vi.fn()
-    await act(async () => root.render(<Approvals api={api()} scope={scope} stillCurrent={() => true} initiallyOnline onCount={onCount} />))
+    await act(async () => root.render(<Approvals api={api()} scope={scope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline onCount={onCount} />))
     await flush()
     expect(titles()).toEqual(["Move Acme to Growth", "Post the pricing update", "Update Jordan Lee"])
     expect(host.textContent).toContain("Ava · Connector write from chat")
@@ -58,7 +59,7 @@ describe("approvals list, native design", () => {
 
   it("filters by risk without reloading, and says when nothing matches", async () => {
     const a = api()
-    await act(async () => root.render(<Approvals api={a} scope={scope} stillCurrent={() => true} initiallyOnline />))
+    await act(async () => root.render(<Approvals api={a} scope={scope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline />))
     await flush()
     expect(chip("All").textContent).toBe("All 3")
     await act(async () => chip("Medium").click())
@@ -71,7 +72,7 @@ describe("approvals list, native design", () => {
 
   it("says when nothing matches the filter", async () => {
     pending = [make("c", "Update Jordan Lee", "medium", 2)]
-    await act(async () => root.render(<Approvals api={api()} scope={scope} stillCurrent={() => true} initiallyOnline />))
+    await act(async () => root.render(<Approvals api={api()} scope={scope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline />))
     await flush()
     await act(async () => chip("High").click())
     expect(host.textContent).toContain("Nothing matches.")
@@ -79,7 +80,7 @@ describe("approvals list, native design", () => {
 
   it("on Android, searches the list", async () => {
     applyPlatform("android")
-    await act(async () => root.render(<Approvals api={api()} scope={scope} stillCurrent={() => true} initiallyOnline />))
+    await act(async () => root.render(<Approvals api={api()} scope={scope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline />))
     await flush()
     const input = host.querySelector("#approval-search") as HTMLInputElement
     expect(input).not.toBeNull()

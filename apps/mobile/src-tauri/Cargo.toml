@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
+# Face ID / Touch ID / fingerprint, with the passcode as fallback, before approvals (approval-lock.ts).
+tauri-plugin-biometric = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

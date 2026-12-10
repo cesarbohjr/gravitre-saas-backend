@@ -286,3 +286,85 @@ test("Driving mode layout: state only, accessible, fits the screen, calls nothin
   expect(foreign, "no request outside Gravitre's API").toEqual([])
   expect(requests, "Driving mode layout asks nothing of Core").toEqual([])
 })
+
+test("Face ID before an approve: a cancelled unlock sends nothing, a confirmed one sends once, and turning it off needs it too", async ({ page }) => {
+  const { errors, foreign } = watch(page)
+  await fakeCore(page, foreign)
+  const approves: string[] = []
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/approve")) approves.push(r.url()) })
+  await page.goto("/e2e/harness.html")
+  const answer = (a: string) => page.evaluate((v) => { (window as unknown as { __lockAnswer: string }).__lockAnswer = v }, a)
+  const asked = () => page.evaluate(() => (window as unknown as { __lockAsked: string[] }).__lockAsked.length)
+  const name = test.info().project.name.startsWith("android") ? "Screen lock" : "Face ID"
+
+  await page.getByText("Send renewal email").click()
+  await answer("cancelled")
+  await page.getByRole("button", { name: "Approve" }).click()
+  await expect(page.getByText(`Not approved. ${name} was cancelled, so nothing was sent.`)).toBeVisible()
+  // Still on the request, so the person can try again.
+  await expect(page.getByRole("button", { name: "Approve" })).toBeVisible()
+  expect(await asked()).toBe(1)
+  expect(approves).toEqual([])
+  await answer("verified")
+  await page.getByRole("button", { name: "Approve" }).click()
+  await expect.poll(() => approves.length).toBe(1)
+  expect(await asked()).toBe(2)
+
+  await page.getByRole("button", { name: "Account", exact: true }).click()
+  await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: /^Settings/ }).click()
+  const sw = page.getByRole("switch", { name: `${name} to approve` })
+  await expect(sw).toHaveAttribute("aria-checked", "true")
+  await check(page, "Settings with the unlock switch")
+  await answer("cancelled")
+  await sw.click()
+  await expect(page.getByText("Still on: the unlock was cancelled.")).toBeVisible()
+  await expect(sw).toHaveAttribute("aria-checked", "true")
+  await answer("verified")
+  await sw.click()
+  await expect(sw).toHaveAttribute("aria-checked", "false")
+  expect(await asked()).toBe(4)
+  // Turning it back on never needs the unlock.
+  await sw.click()
+  await expect(sw).toHaveAttribute("aria-checked", "true")
+  expect(await asked()).toBe(4)
+
+  expect(errors, "no script errors").toEqual([])
+  expect(foreign, "no request outside Gravitre's API").toEqual([])
+})
+
+test("Settings light/dark picker overrides the phone, is accessible either way, and is remembered", async ({ page }) => {
+  const { errors, foreign } = watch(page)
+  await fakeCore(page, foreign)
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByText("Send renewal email")).toBeVisible()
+  const canvas = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  const systemDark = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)
+  const before = await canvas()
+
+  const openSettings = async () => {
+    await page.getByRole("button", { name: "Account", exact: true }).click()
+    await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: /^Settings/ }).click()
+  }
+  await openSettings()
+  const other = systemDark ? "Light" : "Dark"
+  await page.getByRole("radio", { name: other }).click()
+  await expect(page.getByRole("radio", { name: other })).toHaveAttribute("aria-checked", "true")
+  await expect(page.locator("html")).toHaveAttribute("data-theme", other.toLowerCase())
+  expect(await canvas()).not.toBe(before)
+  await check(page, `Settings with ${other} chosen`)
+
+  // Remembered on this phone, and in place before the app draws.
+  await page.reload()
+  await expect(page.locator("html")).toHaveAttribute("data-theme", other.toLowerCase())
+  await expect(page.getByText("Send renewal email")).toBeVisible()
+  expect(await canvas()).not.toBe(before)
+  await check(page, `Approvals with ${other} chosen`)
+
+  await openSettings()
+  await page.getByRole("radio", { name: "System" }).click()
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/)
+  expect(await canvas()).toBe(before)
+
+  expect(errors, "no script errors").toEqual([])
+  expect(foreign, "no request outside Gravitre's API").toEqual([])
+})

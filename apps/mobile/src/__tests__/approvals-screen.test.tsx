@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { scopeKey } from "@companion/recovery"
 import { normalizeApproval, type Approval } from "@web/components/approvals/decision-queue/model"
 import { Approvals } from "../screens/Approvals"
+import { allowApprove } from "./helpers/lock"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -33,7 +34,7 @@ function fakeApi(approve: () => Promise<Record<string, unknown>> = async () => (
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined
 const render = async (api: ReturnType<typeof fakeApi>, extra: Record<string, unknown> = {}) => {
-  await act(async () => root.render(<Approvals api={api} scope={scope} stillCurrent={() => true} initiallyOnline {...extra} />))
+  await act(async () => root.render(<Approvals api={api} scope={scope} stillCurrent={() => true} confirmApprove={allowApprove} initiallyOnline {...extra} />))
   await flush()
 }
 const openFirst = async () => {

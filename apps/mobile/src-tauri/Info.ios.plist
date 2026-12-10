@@ -4,5 +4,7 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Gravitre uses the microphone when you talk to your agents.</string>
+  <key>NSFaceIDUsageDescription</key>
+  <string>Gravitre asks for Face ID before it sends an approval, so only you can approve from this iPhone.</string>
 </dict>
 </plist>

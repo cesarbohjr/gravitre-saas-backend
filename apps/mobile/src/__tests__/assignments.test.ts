@@ -3,6 +3,7 @@ import { ApiError, DesktopSessionChangedError, SignedOutError } from "@companion
 import { isUnconfirmed, jobScopeKey, reconcileJobs } from "@companion/recovery"
 import { OFFLINE_DECISIONS } from "../lib/decide"
 import { actOnAssignment, ASSIGNMENT_HELD, ASSIGNMENT_UNCONFIRMED, WORKSPACE_CHANGED } from "../lib/assignments"
+import { allowApprove } from "./helpers/lock"
 
 const jobScope = jobScopeKey("org-1", "production")
 const waiting = { id: "job-1", title: "Update the renewal quote", status: "waiting" as const }
@@ -13,7 +14,7 @@ function api(fail?: unknown) {
   return { approveJob: call, rejectJob: vi.fn(async (_id: string, _r: string) => { if (fail) throw fail }), pauseJob: vi.fn(async () => { if (fail) throw fail }) }
 }
 const run = (a: ReturnType<typeof api>, over: Partial<Parameters<typeof actOnAssignment>[0]> = {}) =>
-  actOnAssignment({ api: a, jobScope, assignment: waiting, action: "approve", online: true, stillCurrent: () => true, ...over })
+  actOnAssignment({ api: a, jobScope, assignment: waiting, action: "approve", online: true, stillCurrent: () => true, confirmApprove: allowApprove, ...over })
 
 beforeEach(() => localStorage.clear())
 
@@ -87,5 +88,30 @@ describe("mobile assignment decisions", () => {
     expect(reconcileJobs(jobScope, [{ id: "job-1", title: waiting.title, status: "waiting" }])[0]).toMatch(/still shows as waiting/)
     expect(reconcileJobs(jobScope, [{ id: "job-1", title: waiting.title, status: "done" }])[0]).toMatch(/Core shows it as done/)
     expect(isUnconfirmed(jobScope, "job-1")).toBe(false)
+  })
+})
+
+describe("Face ID / screen lock before approving an assignment", () => {
+  const refuse = async () => ({ ok: false as const, text: "Not approved. Face ID was cancelled, so nothing was sent." })
+
+  it("sends nothing when the unlock is refused; reject and pause never ask", async () => {
+    const a = api()
+    const r = await run(a, { confirmApprove: refuse })
+    expect(a.approveJob).not.toHaveBeenCalled()
+    expect(r.text).toBe("Not approved. Face ID was cancelled, so nothing was sent.")
+    const gate = vi.fn(refuse)
+    await run(a, { action: "reject", reason: "no", confirmApprove: gate })
+    expect(gate).not.toHaveBeenCalled()
+    expect(a.rejectJob).toHaveBeenCalled()
+  })
+
+  it("treats an assignment's risk as unknown, and sends nothing if the workspace changed during the unlock", async () => {
+    const a = api()
+    let current = true
+    const gate = vi.fn(async () => { current = false; return { ok: true as const } })
+    const r = await run(a, { confirmApprove: gate, stillCurrent: () => current })
+    expect(gate).toHaveBeenCalledWith(null, expect.any(String))
+    expect(a.approveJob).not.toHaveBeenCalled()
+    expect(r.held).toBe(false)
   })
 })

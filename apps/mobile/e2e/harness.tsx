@@ -10,6 +10,17 @@ import { App } from "../src/App"
 import { createSessionKeeper } from "../src/lib/session-keeper"
 import { PRODUCTION_PROFILE } from "../src/lib/profile"
 import { memorySecureStore } from "../src/lib/secure-store"
+import type { DeviceLock, LockResult } from "../src/lib/approval-lock"
+import { applyTheme, readTheme } from "../src/lib/theme"
+
+// A stand-in for Face ID: the test sets window.__lockAnswer and reads window.__lockAsked.
+const w = window as unknown as { __lockAnswer?: LockResult; __lockAsked?: string[] }
+w.__lockAsked = []
+const fakeLock: DeviceLock = {
+  async status() { return { available: true, kind: "face" } },
+  async verify(reason) { w.__lockAsked!.push(reason); return w.__lockAnswer ?? "verified" },
+}
+applyTheme(readTheme())
 import { createVerifierVault } from "../src/lib/handoff"
 import { applyPlatform } from "../src/lib/platform"
 import "../src/styles.css"
@@ -34,6 +45,6 @@ const keeper = createSessionKeeper(secure, PRODUCTION_PROFILE)
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App keeper={keeper} profile={PRODUCTION_PROFILE} openWeb={async () => true} listenForLinks={() => () => {}} vault={createVerifierVault(secure)} />
+    <App keeper={keeper} profile={PRODUCTION_PROFILE} openWeb={async () => true} listenForLinks={() => () => {}} vault={createVerifierVault(secure)} deviceLock={fakeLock} />
   </StrictMode>,
 )

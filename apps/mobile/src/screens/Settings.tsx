@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { currentPlatform } from "../lib/platform"
+import { lockName, type LockStatus } from "../lib/approval-lock"
+import { THEMES, type ThemeChoice } from "../lib/theme"
 import { Icon } from "../ui/icons"
 
 export type MicState = "granted" | "denied" | "prompt" | "unknown"
@@ -36,6 +38,9 @@ type Props = {
   profile: "production" | "qa"
   persistence: "secure" | "this_launch_only"
   microphone?: () => Promise<MicState>
+  /** Face ID / screen lock before approvals. onChange answers why it didn't change, or null. */
+  lock: { status: LockStatus | null; on: boolean; onChange: (on: boolean) => Promise<string | null> }
+  theme: { choice: ThemeChoice; onChange: (choice: ThemeChoice) => void }
   openWeb: (path: string) => void
   onBack: () => void
 }
@@ -44,8 +49,10 @@ type Props = {
  * The phone's settings, honestly: what it does today and what is coming. Nothing here is a switch
  * for a feature the phone doesn't have; account, workspace and agent settings open the web.
  */
-export function Settings({ version, profile, persistence, microphone = microphonePermission, openWeb, onBack }: Props) {
+export function Settings({ version, profile, persistence, microphone = microphonePermission, lock, theme, openWeb, onBack }: Props) {
   const [mic, setMic] = useState<MicState | null>(null)
+  const [lockNote, setLockNote] = useState<string | null>(null)
+  const [changing, setChanging] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const android = currentPlatform() === "android"
   useEffect(() => heading.current?.focus(), [])
@@ -56,6 +63,15 @@ export function Settings({ version, profile, persistence, microphone = microphon
   }, [microphone])
   const store = android ? "Kept in Android Keystore" : "Kept in the iPhone Keychain"
   const phone = android ? "phone" : "iPhone"
+  const lockTitle = `${lockName(lock.status?.kind ?? "face", android)} to approve`
+  const noLock = lock.status !== null && !lock.status.available
+  const toggleLock = async () => {
+    if (changing) return
+    setChanging(true)
+    const why = await lock.onChange(!lock.on)
+    setChanging(false)
+    setLockNote(why)
+  }
 
   return (
     <main className="screen">
@@ -65,11 +81,37 @@ export function Settings({ version, profile, persistence, microphone = microphon
       <h2 id="settings-heading" className="d-title" ref={heading} tabIndex={-1}>Settings</h2>
 
       <Group title="This phone">
+        <li className="srow set-row">
+          <span className="set-main">
+            <span className="srow-t" id="lock-title">{lockTitle}</span>
+            <span className="srow-s">
+              {!lock.on
+                ? "Off. Approvals are sent without unlocking."
+                : noLock
+                  ? `This ${phone} has no ${android ? "screen lock" : "Face ID or passcode"} set up, so approvals that need it can't be sent.`
+                  : "Asked for medium and high risk, or when the risk isn't known"}
+            </span>
+          </span>
+          <button className="switch" role="switch" aria-checked={lock.on} aria-labelledby="lock-title" disabled={changing} onClick={() => void toggleLock()}>
+            <span className="switch-knob" aria-hidden="true" />
+          </button>
+        </li>
         <Row title="Sign-in" sub={persistence === "secure" ? store : "Only until you close the app"} />
       </Group>
+      {lockNote ? <p role="status" className="note">{lockNote}</p> : null}
 
       <Group title="Appearance">
-        <Row title={android ? "Theme" : "Light or dark"} sub={`Follows your ${phone}`} value="System" />
+        <li className="srow set-theme">
+          <span className="srow-t" id="theme-title">{android ? "Theme" : "Light or dark"}</span>
+          <span className="srow-s">{theme.choice === "system" ? `Follows your ${phone}` : theme.choice === "light" ? "Always light" : "Always dark"}</span>
+          <span className="seg theme-seg" role="radiogroup" aria-labelledby="theme-title">
+            {THEMES.map((t) => (
+              <button key={t.id} role="radio" aria-checked={theme.choice === t.id} onClick={() => theme.onChange(t.id)}>
+                {t.label}
+              </button>
+            ))}
+          </span>
+        </li>
         <Row title="Text size" sub={`Follows your ${phone}`} />
       </Group>
 

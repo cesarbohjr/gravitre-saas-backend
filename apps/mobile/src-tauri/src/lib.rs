@@ -98,6 +98,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        // The phone's unlock prompt before approvals (Face ID, fingerprint or passcode). It only works on
+        // iOS and Android; other builds of this crate never call it.
+        .plugin(tauri_plugin_biometric::init())
         .invoke_handler(tauri::generate_handler![secret_get, secret_set, secret_delete])
         .run(tauri::generate_context!())
         .expect("error while running Gravitre");
