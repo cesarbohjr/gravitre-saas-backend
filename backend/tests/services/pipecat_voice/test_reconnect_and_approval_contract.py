@@ -269,6 +269,39 @@ def test_new_connection_says_the_recovered_result_before_its_next_answer(status,
     assert "Do not repeat it" in str(h.calls[-1].get("assistant_base_prompt") or "")
 
 
+def test_failed_background_verification_reconnect_keeps_delivery_unconfirmed() -> None:
+    from app.services.action_lifecycle import background_verification_patch
+
+    pending = {
+        "status": "verifying",
+        "params": {"invoke_action": "email.send", "provider_record_id": "fixture-record"},
+        "result": {"title": "Send email", "body": "Sent."},
+    }
+    fixture = {"pending_task": pending, **_marker()}
+    patch_state = background_verification_patch(
+        fixture, invoke_action="email.send", provider_record="fixture-record",
+        terminal="failed", verification={"verified": False},
+    )
+    assert patch_state and patch_state["pending_task"]["status"] == "failed"
+    state = _FakeStateService({**fixture, **patch_state})
+    h = _Harness(True, conversation_id=CONV)
+
+    async def reconnect() -> None:
+        with patch(
+            "app.services.pipecat_voice.speculative_generation.load_revision_task_state",
+            new=AsyncMock(return_value=state.state),
+        ):
+            await h.service.prepare_connection_recovery()
+        await h.turn("did it go out?")
+
+    with patch("app.services.conversation_state_service.get_conversation_state_service", return_value=state):
+        h.run(reconnect)
+    report = h.spoken_client_text()
+    assert "can't confirm" in report and "Send email" in report
+    assert "didn't go through" not in report and "Sent." not in report
+    assert state.state[recovery.UNDELIVERED_KEY] is None
+
+
 def test_first_turn_waits_for_recovery_that_is_still_loading() -> None:
     h = _Harness(True, conversation_id=CONV)
     state = _FakeStateService(

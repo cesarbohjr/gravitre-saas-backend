@@ -403,9 +403,7 @@ def recovery_line(outcome: RecoveredOutcome) -> str:
             return f"Before we got cut off, {what} went through."
         return f"I can't confirm whether {what} went through before we got cut off."
     if outcome.kind == FAILED:
-        detail = outcome.summary.strip()
-        line = f"Before we got cut off, {what} didn't go through."
-        return f"{line} {detail}" if detail and len(detail) < 200 else line
+        return f"The task was marked failed. I can't confirm whether {what} went through."
     if outcome.kind == CANCELLED:
         return f"{what} was marked cancelled. I can't confirm whether it had already gone through."
     if outcome.kind == IN_PROGRESS:
