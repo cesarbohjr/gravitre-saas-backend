@@ -39,6 +39,7 @@ from pipecat.frames.frames import (
     ProposedUserStartedSpeakingFrame,
     ProposedUserStoppedSpeakingFrame,
     TranscriptionFrame,
+    InputAudioRawFrame,
     TTSAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
@@ -434,6 +435,9 @@ class ScriptedFluxSTT(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
+        if isinstance(frame, InputAudioRawFrame):
+            self.rec.log("stt_input_pcm", size=len(frame.audio), silent=not any(frame.audio),
+                         rate=frame.sample_rate, channels=frame.num_channels)
         await self.push_frame(frame, direction)
 
     async def start_of_turn(self) -> None:

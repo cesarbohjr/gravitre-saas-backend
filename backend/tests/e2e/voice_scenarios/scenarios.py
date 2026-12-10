@@ -11,6 +11,7 @@ actually happened.
 """
 from __future__ import annotations
 
+import base64
 import fnmatch
 import re
 from typing import Any
@@ -194,7 +195,11 @@ class S2Backchannel(Scenario):
         await run.say("what was our website traffic last month", mark_start="request_start", mark_end="request_end")
         await run.wait_for(lambda: run.audio_playing("answer"), timeout=15)
         await run.sleep(1.5)
-        await run.say(self.backchannel, role="backchannel", mark_start="backchannel_start")
+        run.mark("backchannel_start")
+        await self.overlap(run)
+
+    async def overlap(self, run: Run) -> None:
+        await run.say(self.backchannel, role="backchannel")
 
     def outcome(self, run: Run, m: dict[str, Any]) -> str:
         onset = run.marks["backchannel_start"]
@@ -213,6 +218,21 @@ class S2Backchannel(Scenario):
         if kept and not stopped:
             return "kept_speaking" + ("+answered_backchannel" if extra_turn else "")
         return "bot_interrupted" + ("+answered_backchannel" if extra_turn else "")
+
+
+class S2QuietPCM(S2Backchannel):
+    id = "S2q"
+    title = "quiet microphone during playback"
+    description = "Same reference reply and onset as S2; 400 ms of silent microphone PCM."
+    expected = "Playback continues without an interruption or another user turn."
+
+    async def overlap(self, run: Run) -> None:
+        # 20 ms of mono 16 kHz signed PCM16 per socket message.
+        silence = base64.b64encode(bytes(320 * 2)).decode("ascii")
+        for _ in range(20):
+            run.socket.ws.client_send({"type": "audio", "sample_rate": 16000,
+                                       "num_channels": 1, "pcm16_b64": silence})
+            await run.sleep(0.020)
 
 
 class S2bBackchannelYeah(S2Backchannel):
@@ -889,6 +909,7 @@ ALL_SCENARIOS: list[Scenario] = [
     S1LongPause(),
     S1bLongPauseCommitted(),
     S2Backchannel(),
+    S2QuietPCM(),
     S2bBackchannelYeah(),
     S3CorrectionBeforeSpeech(),
     S4CorrectionAfterSpeech(),

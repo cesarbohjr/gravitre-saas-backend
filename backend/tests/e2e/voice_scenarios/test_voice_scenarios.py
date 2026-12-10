@@ -22,7 +22,7 @@ from typing import Any, Iterator
 import pytest
 
 SCENARIO_IDS = [
-    "S1", "S1b", "S2", "S2b", "S3", "S4", "S5", "S6", "S7", "S7b", "S8", "S9", "S10", "S11", "S12",
+    "S1", "S1b", "S2", "S2q", "S2b", "S3", "S4", "S5", "S6", "S7", "S7b", "S8", "S9", "S10", "S11", "S12",
     "S13", "S13b", "S14", "S15", "S16", "S17", "S18",
 ]
 # Flag-interaction scenarios: also run once under the production profile.
@@ -404,3 +404,17 @@ def test_overlap_scorers_on_matched_playback(bench: dict[str, Any]) -> None:
     run.scenario = ack
     browser.chunks.clear()
     assert score(result)["outcome"] == "bot_interrupted"
+
+
+def test_quiet_pcm_during_reference_reply(bench: dict[str, Any]) -> None:
+    (quiet,) = bench["scenarios"].get_scenarios(["S2q"])
+    result = bench["harness"].run_scenario(quiet, seed=1234, settings=bench["settings"])
+    assert result.error is None, result.error
+    run = result.run
+    onset = run.marks["backchannel_start"]
+    events = [(kind, data) for t, kind, data in run.rec.events if t >= onset]
+    frames = [data for kind, data in events if kind == "stt_input_pcm"]
+    assert frames == [{"size": 640, "silent": True, "rate": 16000, "channels": 1}] * 20
+    assert all(kind != "stt_start_of_turn" for kind, _ in events)
+    assert len(run.utterances) == 1
+    assert bench["metrics"].run_metrics(result)["outcome"] == "kept_speaking"
