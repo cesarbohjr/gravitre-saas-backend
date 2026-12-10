@@ -165,7 +165,10 @@ Core published the handoff in `e295cdf65` (`backend/app/routers/companion_auth.p
   - `createCompanionSession` (tokens straight in the answer) is now typed for the browser extension only. The extension gets them through `chrome.runtime.sendMessage`, never a URL.
   - Tests: desktop `sign-in-handoff.test.tsx` (5, app-level), web `desktop-connect.test.tsx` (4), and the parser tests moved to the handoff link.
   - Mutations caught (11): token-link refusal, client name, claim-before-await, screen reset, verifier taken once, dropping a waiting sign-in after a restart, 403 mapping, no token in the web link, S256 required.
-- **Not yet done:** server-side sign-out (`/api/auth/companion-logout`, published) isn't called by either app yet.
+- **Server-side sign-out:** both apps now call `/api/auth/companion-logout`, using `revokeOnCore` in `apps/desktop/src/lib/session.ts`. The order is fixed: the device forgets the session first (Keychain or OS store, web storage, in-memory state), and only then asks Core once, with the access token it held at sign-out.
+  - The request isn't retried, and a second sign-out click sends nothing more.
+  - If Core can't be reached, the device is still signed out. The refresh tokens then stay valid on Core until they expire.
+  - A 401 means Core had already ended the session.
 
 ## Device verification (2026-12-09)
 

@@ -116,4 +116,30 @@ describe("desktop sign-out", () => {
     expect(listUnconfirmed(jobScopeKey("org_b", "staging"))).toEqual([])
     expect(Object.keys(localStorage).filter((k) => k.startsWith("gravitre.desktop.unconfirmed:"))).toEqual([])
   })
+
+  it("asks Core once to revoke this computer's session, only after it is gone locally, and signs out even if Core can't be reached", async () => {
+    for (const answer of [() => new Response(null, { status: 204 }), () => { throw new TypeError("offline") }]) {
+      localStorage.setItem("gravitre.desktop.session", JSON.stringify(session))
+      const logouts: Array<{ auth: string | null; storedAtCall: string | null }> = []
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/api/auth/companion-logout")) {
+          logouts.push({ auth: new Headers(init?.headers).get("authorization"), storedAtCall: localStorage.getItem("gravitre.desktop.session") })
+          return answer()
+        }
+        return json({ approvals: [] })
+      }))
+      sessions.length = 0
+      root = createRoot(document.createElement("div"))
+      await act(async () =>
+        root.render(<StoreProvider session={session} onSession={(next) => sessions.push(next)}><Probe /></StoreProvider>))
+      await act(async () => latest!.signOut())
+      await act(async () => latest!.signOut()) // a second click sends nothing more
+      await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+      expect(sessions).toEqual([null, null])
+      expect(localStorage.getItem("gravitre.desktop.session")).toBeNull()
+      expect(logouts).toEqual([{ auth: "Bearer t", storedAtCall: null }])
+      await act(async () => root.unmount())
+    }
+    root = createRoot(document.createElement("div"))
+  })
 })

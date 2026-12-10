@@ -87,10 +87,15 @@ describe("phone session lifecycle in the app", () => {
   let handoffChallenge: string | null
   let handoffSpent: boolean
   let handoffAnswer: (body: Record<string, string>) => Promise<Response>
+  let logoutAnswer: () => Response
+  let logoutSawStored: boolean | null
+  let currentSecure: { values: Map<string, string> } | null = null
 
   beforeEach(() => {
     localStorage.clear(); sessionStorage.clear()
     calls = []
+    logoutAnswer = () => new Response(null, { status: 204 })
+    logoutSawStored = null
     handoffChallenge = null
     handoffSpent = false
     handoffAnswer = async (body) => {
@@ -107,6 +112,7 @@ describe("phone session lifecycle in the app", () => {
       const path = new URL(url).pathname
       calls.push({ path, auth: new Headers(init.headers).get("authorization"), body: typeof init.body === "string" ? init.body : undefined })
       if (path === "/api/auth/companion-refresh") return refreshAnswer()
+      if (path === "/api/auth/companion-logout") { logoutSawStored = currentSecure?.values.has("session") ?? null; return logoutAnswer() }
       if (path === "/api/auth/companion-handoff") return handoffAnswer(JSON.parse(String(init.body)))
       if (path === "/api/auth/me") return Response.json(me)
       if (path.startsWith("/api/approvals")) return Response.json({ approvals: [] })
@@ -116,7 +122,8 @@ describe("phone session lifecycle in the app", () => {
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
-  const render = async (secure: SecureStore, links: (h: (u: string) => void) => () => void = () => () => {}) => {
+  const render = async (secure: SecureStore & { values?: Map<string, string> }, links: (h: (u: string) => void) => () => void = () => () => {}) => {
+    currentSecure = secure.values ? (secure as { values: Map<string, string> }) : null
     const keeper = createSessionKeeper(secure)
     await act(async () => root.render(<App keeper={keeper} openWeb={async () => true} listenForLinks={links} />))
     await flush(); await flush(); await flush()
@@ -164,6 +171,22 @@ describe("phone session lifecycle in the app", () => {
     expect(host.textContent).not.toContain(SESSION_ENDED)
     expect(secure.values.has("session")).toBe(false)
     expect(webStorageText()).not.toContain("ABC123")
+
+    // Core is asked once to revoke this phone's session, after the phone has forgotten it.
+    await vi.waitFor(() => expect(calls.filter((c) => c.path === "/api/auth/companion-logout")).toHaveLength(1))
+    expect(calls.find((c) => c.path === "/api/auth/companion-logout")!.auth).toBe("Bearer access-1")
+    expect(logoutSawStored).toBe(false)
+  })
+
+  it("signing out works even when Core can't be reached to revoke the session", async () => {
+    logoutAnswer = () => { throw new TypeError("offline") }
+    const secure = nativeStore(session)
+    await render(secure)
+    await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign out")!.click())
+    await flush(); await flush()
+    expect(host.textContent).toContain("Sign in to Gravitre")
+    expect(secure.values.has("session")).toBe(false)
+    expect(calls.filter((c) => c.path === "/api/auth/companion-logout")).toHaveLength(1)
   })
 
   it("back from the background with an expired session: refreshes once, then re-reads the lists with the new tokens", async () => {

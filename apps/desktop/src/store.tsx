@@ -6,7 +6,7 @@ import { loadPrefs, notificationsHeld, savePrefs, type Prefs } from "./lib/prefs
 import { approvalFailure, approvalOutcomeUnknown, approvalReceipt, errorText } from "./lib/receipt"
 import { agentChoiceKey, clearAllAgentChoices, effectiveAgentChoice, readAgentChoice, saveAgentChoice } from "./lib/agent-choice"
 import { clearAllUnconfirmed, isUnconfirmed, jobScopeKey, markUnconfirmed, reconcile, reconcileJobs, reconciledText, scopeKey } from "./lib/recovery"
-import { clearSession, saveSession, type DesktopSession } from "./lib/session"
+import { clearSession, revokeOnCore, saveSession, type DesktopSession } from "./lib/session"
 import { createApprovalWindow, APPROVAL_UNDO_MS } from "./lib/approval-window"
 import { decideOpenLink, parseOpenLink, takeNativeTarget, type NativeTarget } from "./lib/open-links"
 import { BUILD_PROFILE } from "./lib/profile"
@@ -587,6 +587,8 @@ export function StoreProvider({
   )
 
   const signOut = useCallback(() => {
+    // The session this computer held at the moment of sign-out: Core is asked to revoke it below.
+    const ending = signedOut.current ? null : sessionRef.current
     signedOut.current = true
     scopeGeneration.current++
     approvalWindow.cancelAll()
@@ -599,6 +601,8 @@ export function StoreProvider({
       .catch(() => {})
     clearSession()
     onSession(null)
+    // Local sign-out is already complete; revoking on Core is best effort, once.
+    if (ending) void revokeOnCore(ending)
   }, [approvalWindow, onSession])
 
   // Read for the scope as it is now, so a switch never shows or sends the previous workspace's choice.

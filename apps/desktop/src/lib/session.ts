@@ -154,6 +154,28 @@ export function clearSession() {
   if (inTauri()) void queue(() => secret("secret_delete", {}).catch(() => {}))
 }
 
+export type RevokeOutcome = "revoked" | "already_ended" | "unconfirmed"
+
+/**
+ * Asks Core to revoke this device's own refresh-token family (POST /api/auth/companion-logout),
+ * with the access token the device held when the person signed out. Signing out on the device
+ * never waits for this and never depends on it: it is sent once, after the local session is gone,
+ * and not retried. A 401 means Core had already ended the session.
+ */
+export async function revokeOnCore(session: Pick<DesktopSession, "apiBase" | "accessToken">): Promise<RevokeOutcome> {
+  try {
+    const res = await fetch(`${session.apiBase}/api/auth/companion-logout`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+      keepalive: true,
+    })
+    if (res.ok) return "revoked"
+    return res.status === 401 ? "already_ended" : "unconfirmed"
+  } catch {
+    return "unconfirmed"
+  }
+}
+
 /** Six characters people can read aloud: no 0/O or 1/I. */
 export function newSignInCode(): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

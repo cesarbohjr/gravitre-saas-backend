@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { createApi, type Me } from "@companion/api"
 import { scopeKey, jobScopeKey, clearAllUnconfirmed } from "@companion/recovery"
-import { clearPendingSignIn } from "@companion/session"
+import { clearPendingSignIn, revokeOnCore } from "@companion/session"
 import { Approvals } from "./screens/Approvals"
 import { Assignments } from "./screens/Assignments"
 import { Activity } from "./screens/Activity"
@@ -103,7 +103,13 @@ export function App(props: {
         <button className={tab === "activity" ? "on" : ""} aria-current={tab === "activity" ? "page" : undefined} onClick={() => setTab("activity")}>Activity</button>
       </nav>
       <footer className="bar">
-        <button className="btn secondary" onClick={() => { clearAllUnconfirmed(); clearPendingSignIn(); void vault.clear(); setNotice(null); void keeper.clear() }}>Sign out</button>
+        <button className="btn secondary" onClick={() => {
+          // The session this phone held at the moment of sign-out: Core is asked to revoke it once
+          // the phone has already forgotten it. Signing out never waits for Core.
+          const ending = keeper.get()
+          clearAllUnconfirmed(); clearPendingSignIn(); void vault.clear(); setNotice(null)
+          void keeper.clear().then(() => { if (ending) void revokeOnCore(ending) })
+        }}>Sign out</button>
       </footer>
     </>
   )
