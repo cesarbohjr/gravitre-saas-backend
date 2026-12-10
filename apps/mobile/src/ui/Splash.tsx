@@ -1,58 +1,91 @@
-/// <reference types="vite/client" />
-import { useEffect, useState, type CSSProperties } from "react"
-import campaigns from "../assets/art/market-campaigns.svg"
-import finance from "../assets/art/market-finance.svg"
-import schedules from "../assets/art/spot-schedules.svg"
-import security from "../assets/art/market-security.svg"
-import revenue from "../assets/art/market-revenue.svg"
-import support from "../assets/art/market-support.svg"
+import { useEffect, useState, type CSSProperties, type ComponentType, type SVGProps } from "react"
+import {
+  AnthropicLogo,
+  ClayLogo,
+  HubSpotLogo,
+  LinearLogo,
+  NotionLogo,
+  OpenAILogo,
+  SalesforceLogo,
+  SlackLogo,
+  SupabaseLogo,
+  ZapierLogo,
+} from "./connector-logos"
 import "./splash.css"
 
 /*
- * "Gravity", the animated launch screen, drawn from Gravitre's illustration library (founder,
- * 2026-12-10: "use the artwork and graphic libraries"; no people). The library's hub, the dark tile
- * with three green bars, sits on the library's textured sand. Six object cards from the library
- * (revenue, security, schedules, support, campaigns, finance) arrive, connect to the hub over the
- * library's grey cables with a green flow, get their green check, and are pulled into the hub before
- * it hands off to the app loading underneath. Frame 0 matches the static frame in index.html.
- * Plays once per cold launch. With Reduce Motion it is a short crossfade.
+ * The animated launch screen (founder, 2026-12-10: "use this as a splash screen to match mobile",
+ * with the web CTA "Connect your stack. Put Gravitre to work."). It is the web CTA orbit
+ * (apps/web/components/marketing/nodus/cta.tsx, the phone layout: a 340 px orbit above the heading)
+ * with the same connector marks, rings and tiles, and the Gravitre hub at its centre. The rings open,
+ * the connectors arrive and orbit, the heading rises, and the screen hands off to the app loading
+ * underneath. Frame 0 matches the static frame in index.html. Plays once per cold launch.
+ * With Reduce Motion it is a short crossfade.
  */
 export const SPLASH_MS = 2600
 export const SPLASH_REDUCED_MS = 1000
 
-/** The library cards, clockwise from the top right, on an ellipse around the hub. */
-const CARDS: { id: string; src: string }[] = [
-  { id: "revenue", src: revenue },
-  { id: "security", src: security },
-  { id: "schedules", src: schedules },
-  { id: "support", src: support },
-  { id: "campaigns", src: campaigns },
-  { id: "finance", src: finance },
+type Logo = ComponentType<SVGProps<SVGSVGElement>>
+
+/** The web CTA's connector marks, in its order, split over three rings (2, 4, 7, inner to outer). */
+const LOGOS: Logo[] = [
+  HubSpotLogo, SlackLogo, SalesforceLogo, NotionLogo, ClayLogo, OpenAILogo, AnthropicLogo,
+  ZapierLogo, LinearLogo, SupabaseLogo, HubSpotLogo, SalesforceLogo, ClayLogo,
 ]
-const SPOTS = [
-  { x: 66, y: -176 }, { x: 124, y: 0 }, { x: 66, y: 176 },
-  { x: -66, y: 176 }, { x: -124, y: 0 }, { x: -66, y: -176 },
+const SIZE = 340
+const RINGS = [
+  { scale: 0.42, count: 2, seconds: 10 },
+  { scale: 0.68, count: 4, seconds: 14 },
+  { scale: 0.94, count: 7, seconds: 18 },
 ]
 
-function place(i: number) {
-  return SPOTS[i]
-}
-
-/** The library's hub: a dark tile with three green bars. */
-export function LibraryHub({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-      <rect width="64" height="64" rx="16" fill="#22272D" />
-      <rect className="sp-bar" x="14" y="16" width="36" height="7" rx="3.5" fill="#4CC27F" />
-      <rect className="sp-bar" x="14" y="29" width="28" height="7" rx="3.5" fill="#2E9E5B" />
-      <rect className="sp-bar" x="14" y="42" width="20" height="7" rx="3.5" fill="#1F7A4A" />
-    </svg>
-  )
-}
+const BAR = "M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+}
+
+function Orbit() {
+  let cursor = 0
+  let order = 0
+  return (
+    <div className="sp-orbit" style={{ width: SIZE, height: SIZE }}>
+      {[2, 1, 0].map((r) => (
+        <div key={`bg-${r}`} className={`sp-ring sp-ring-${r}`} style={{ width: Math.round(SIZE * RINGS[r].scale), height: Math.round(SIZE * RINGS[r].scale), "--r": r } as CSSProperties} />
+      ))}
+      {RINGS.map((ring, r) => {
+        const logos = LOGOS.slice(cursor, cursor + ring.count)
+        cursor += ring.count
+        const diameter = Math.round(SIZE * ring.scale)
+        const reverse = r % 2 === 1
+        const spin = { animationDuration: `${ring.seconds}s` }
+        return (
+          <div key={`ring-${r}`} className={reverse ? "sp-spin rev" : "sp-spin"} style={{ width: diameter, height: diameter, ...spin }}>
+            {logos.map((LogoMark, i) => {
+              const angle = (360 / ring.count) * i
+              const delay = { "--o": order++ } as CSSProperties
+              return (
+                <div key={i} className="sp-slot" style={{ transform: `rotate(${angle}deg) translateX(${diameter / 2}px)` }}>
+                  <div style={{ transform: `rotate(${-angle}deg)` }}>
+                    <div className={reverse ? "sp-spin-tile" : "sp-spin-tile rev"} style={spin}>
+                      <div className="sp-tile" style={delay}><LogoMark className="sp-logo" /></div>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )
+      })}
+      <div className="sp-hub">
+        <svg viewBox="0 0 640 367" aria-hidden="true" focusable="false">
+          <path d={BAR} />
+          <path d={BAR} transform="translate(0 207)" />
+        </svg>
+      </div>
+    </div>
+  )
 }
 
 export function Splash({ onDone }: { onDone?: () => void }) {
@@ -72,51 +105,11 @@ export function Splash({ onDone }: { onDone?: () => void }) {
     <div className={reduced ? "splash reduced" : "splash"} data-testid="splash" role="status">
       <span className="sr-only">Gravitre is starting</span>
       <div className="sp-stage" aria-hidden="true">
-        <svg className="sp-grain" width="100%" height="100%">
-          <filter id="sp-grain-f" x="0" y="0" width="100%" height="100%">
-            <feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" stitchTiles="stitch" />
-            <feColorMatrix values="0 0 0 0 0.15 0 0 0 0 0.13 0 0 0 0 0.1 0.9 0 0 0 -0.38" />
-          </filter>
-          <rect width="100%" height="100%" filter="url(#sp-grain-f)" />
-        </svg>
-        <div className="sp-blob" />
-        <div className="sp-field">
-        <svg className="sp-cables" width="1" height="1">
-          {CARDS.map((card, i) => {
-            const { x, y } = place(i)
-            const d = `M${x} ${y}Q0 ${y} 0 0`
-            const style = { "--i": i } as CSSProperties
-            return (
-              <g key={card.id} style={style}>
-                <path className="sp-cable" d={d} pathLength={1} />
-                <path className="sp-flow" d={d} pathLength={1} />
-              </g>
-            )
-          })}
-        </svg>
-        {CARDS.map((card, i) => {
-          const { x, y } = place(i)
-          const style = { "--x": `${x}px`, "--y": `${y}px`, "--i": i } as CSSProperties
-          return (
-            <div key={card.id} className="sp-tw" style={style}>
-              <div className="sp-card">
-                <img src={card.src} alt="" draggable={false} />
-                <b className="sp-tick">
-                  <svg viewBox="0 0 24 24" width="12" height="12"><path d="M6 12.5l4 4L18 8" /></svg>
-                </b>
-              </div>
-            </div>
-          )
-        })}
-        </div>
-        <div className="sp-hubx">
-          <div className="sp-hubbeat">
-            <div className="sp-halo" />
-            <LibraryHub className="sp-hub" />
-          </div>
-        </div>
-        <div className="sp-word">Gravitre</div>
-        <div className="sp-tag">Your agents, connected</div>
+        <Orbit />
+        <p className="sp-head">
+          <span>Connect your stack.</span>
+          <span>Put Gravitre to work.</span>
+        </p>
       </div>
     </div>
   )

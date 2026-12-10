@@ -4,17 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Gravitre</title>
-    <!-- Launch frame: the illustration library's hub on its sand, shown until the app paints its
+    <!-- Launch frame: the Gravitre hub where the splash orbit opens, shown until the app paints its
          animated splash (src/ui/Splash.tsx starts from this same frame). -->
     <style>
-      html, body { margin: 0; background: #dedad0; }
-      .boot { position: fixed; inset: 0; background: #dedad0; }
-      .boot svg { position: absolute; left: calc(50% - 42px); top: calc(45% - 42px); width: 84px; height: 84px; }
-      @media (prefers-color-scheme: dark) { html, body, .boot { background: #1c1e21; } }
+      html, body { margin: 0; background: #fff; }
+      .boot { position: fixed; inset: 0; background: #fff; }
+      .boot div { position: absolute; left: calc(50% - 36px); top: calc(40% - 36px); width: 72px; height: 72px; border-radius: 16px;
+        background: #fff; box-shadow: 0 0 0 1.5px #e4e4df, 0 12px 28px -14px rgba(20, 21, 19, 0.35); display: grid; place-items: center; }
+      .boot svg { width: 34px; fill: #141513; }
+      @media (prefers-color-scheme: dark) {
+        html, body, .boot, .boot div { background: #181b1f; }
+        .boot div { box-shadow: 0 0 0 1.5px #353a3f, 0 12px 28px -14px rgba(0, 0, 0, 0.5); }
+        .boot svg { fill: #f0f2f4; }
+      }
     </style>
   </head>
   <body>
-    <div id="root"><div class="boot" aria-hidden="true"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#22272D"/><rect x="14" y="16" width="36" height="7" rx="3.5" fill="#4CC27F"/><rect x="14" y="29" width="28" height="7" rx="3.5" fill="#2E9E5B"/><rect x="14" y="42" width="20" height="7" rx="3.5" fill="#1F7A4A"/></svg></div></div>
+    <div id="root"><div class="boot" aria-hidden="true"><div><svg viewBox="0 0 640 367"><path d="M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"/><path transform="translate(0 207)" d="M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"/></svg></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
