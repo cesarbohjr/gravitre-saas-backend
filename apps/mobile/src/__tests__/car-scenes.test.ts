@@ -31,7 +31,7 @@ describe("CarPlay and Android Auto voice screens (C1, C2, C4, A2 to A4)", () => 
     const s = carVoice(listening, "carplay")!
     expect(s.template).toBe("voice-control")
     expect(s.title).toBe("Listening")
-    expect(s.subtitle).toBe("Ask about your work. Approvals are saved for when you’re parked.")
+    expect(s.subtitle).toBe("Ask about your work. Approvals stay on your phone.")
     expect(s.actions.map((a) => a.id)).toEqual(["recent", "end"])
     expect(s.actions.find((a) => a.id === "end")!.style).toBe("destructive")
   })
@@ -46,7 +46,7 @@ describe("CarPlay and Android Auto voice screens (C1, C2, C4, A2 to A4)", () => 
   it("Android Auto listening: message template with Mute and End", () => {
     const s = carVoice(listening, "androidauto")!
     expect(s.template).toBe("message")
-    expect(s.subtitle).toBe("Ask about your work. Approvals are saved for when you’re parked.")
+    expect(s.subtitle).toBe("Ask about your work. Approvals stay on your phone.")
     expect(s.actions.map((a) => a.label)).toEqual(["Mute", "End"])
   })
 
@@ -102,11 +102,13 @@ describe("car lists (C3 Recent, A1 Home)", () => {
     expect(all(s)).not.toContain("SECRET")
   })
 
-  it("the approvals row shows Core's count, says it's saved for later, and opens nothing", () => {
+  it("the approvals row shows Core's count, says it stays on the phone, and opens nothing", () => {
     const s = carHome({ platform: "carplay", conversations: [], assignments: null, waiting: 3 })
     const row = s.sections.flatMap((x) => x.rows).find((r) => r.id === "approvals")!
-    expect(row).toMatchObject({ title: "3 approvals", subtitle: "Saved for when you’re parked", action: null })
-    expect(carHome({ platform: "androidauto", conversations: null, assignments: jobs, waiting: 1 }).sections.flatMap((x) => x.rows).find((r) => r.id === "approvals")!.title).toBe("1 approval")
+    expect(row).toMatchObject({ title: "3 approvals", subtitle: "Review them on your phone when you’re parked", action: null })
+    const aa = (waiting: number) => carHome({ platform: "androidauto", conversations: null, assignments: jobs, waiting }).sections.flatMap((x) => x.rows).find((r) => r.id === "approvals")!
+    expect(aa(3)).toMatchObject({ title: "3 approvals wait on your phone", subtitle: "Review when you’re parked", action: null })
+    expect(aa(1).title).toBe("1 approval waits on your phone")
     // No row when nothing waits or Core hasn't answered.
     for (const waiting of [0, null]) expect(all(carHome({ platform: "carplay", conversations: [], assignments: null, waiting }))).not.toContain("approval")
   })

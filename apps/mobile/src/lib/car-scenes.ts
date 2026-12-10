@@ -17,7 +17,7 @@ import type { DrivingMachine } from "./driving-state"
  * Rules kept here (CarPlay guide and Driving copy rules):
  * - state only: no answer text, and never a conversation's or assignment's content;
  * - nothing asks the driver to pick up, unlock or read the phone;
- * - approvals are counted and saved for later; their row opens nothing, and nothing decides one;
+ * - approvals are counted and stay on the phone; their row opens nothing, and nothing decides one;
  * - "saved in Ask" only when Core confirmed it.
  */
 
@@ -49,8 +49,8 @@ export type ListScene = {
 
 export type PaneScene = { template: "pane"; title: string; rows: { label: string; value: string }[]; actions: CarAction[] }
 
-const PARKED = "Saved for when you’re parked"
-const LISTEN_SUB = "Ask about your work. Approvals are saved for when you’re parked."
+// Founder's copy, Dec 10: approvals stay on the phone, to be reviewed when parked.
+const LISTEN_SUB = "Ask about your work. Approvals stay on your phone."
 const FAILED_SUB = "That didn’t finish. Ask again when you’re ready."
 const STOP_SUB = "Say “stop” to interrupt"
 const SAVED = "Your conversation is saved in Ask."
@@ -96,9 +96,12 @@ export function carVoice(m: DrivingMachine, platform: CarPlatform): VoiceScene |
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-function approvalsRow(waiting: number | null): CarRow | null {
+function approvalsRow(platform: CarPlatform, waiting: number | null): CarRow | null {
   if (waiting === null || !Number.isFinite(waiting) || waiting <= 0) return null
-  return { id: "approvals", title: plural(waiting, "approval", "approvals"), subtitle: PARKED, action: null }
+  const n = plural(waiting, "approval", "approvals")
+  return platform === "carplay"
+    ? { id: "approvals", title: n, subtitle: "Review them on your phone when you’re parked", action: null }
+    : { id: "approvals", title: `${n} wait${waiting === 1 ? "s" : ""} on your phone`, subtitle: "Review when you’re parked", action: null }
 }
 
 const ACTIVE: Record<Assignment["status"], number | null> = { waiting: 0, running: 1, failed: 2, paused: 3, queued: 4, done: null }
@@ -108,7 +111,7 @@ const ACTIVE: Record<Assignment["status"], number | null> = { waiting: 0, runnin
  * send is left out rather than shown empty. Titles only; never a preview or result.
  */
 export function carHome(input: { platform: CarPlatform; conversations: Conversation[] | null; assignments: Assignment[] | null; waiting: number | null }): ListScene {
-  const approvals = approvalsRow(input.waiting)
+  const approvals = approvalsRow(input.platform, input.waiting)
   const sections: ListScene["sections"] = []
   if (input.platform === "carplay") {
     if (input.conversations?.length) {
