@@ -374,3 +374,33 @@ def test_flux_replay_is_not_a_second_authoritative_pipeline_turn(bench, provisio
     assert notes["reconnect"]["finals"] == [final, final, final]
     assert notes["reconnect"]["history"] == first["history"] * 3
     assert not any(snapshot["tool_or_approval"] for snapshot in notes.values())
+
+
+def test_overlap_scorers_on_matched_playback(bench: dict[str, Any]) -> None:
+    """Rescore the same played chunks with controlled interruption markers."""
+    ack, correction = (bench["scenarios"].get_scenarios([key])[0] for key in ("S2b", "S4"))
+    result = bench["harness"].run_scenario(ack, seed=1234, settings=bench["settings"])
+    assert result.error is None
+    run = result.run
+    at = run.marks["backchannel_start"]
+    browser = run.socket.browser
+    assert any(c["start"] >= at + 1 and c["played_end"] > c["start"] for c in browser.chunks)
+    browser.messages[:] = [(t, msg) for t, msg in browser.messages if msg.get("type") != "speech.interrupted"]
+    marker = {"type": "speech.interrupted"}
+    browser.messages.append((at - 0.1, marker))
+    score = bench["metrics"].run_metrics
+    assert score(result)["outcome"] == "kept_speaking"
+    last_played = max(c["played_end"] for c in browser.chunks if c["played_end"] > c["start"])
+    browser.messages.append((last_played + 0.1, marker))
+    assert score(result)["outcome"] == "kept_speaking"
+    browser.messages.pop()
+    browser.messages.append((at, marker))
+    assert score(result)["outcome"] == "bot_interrupted"
+    browser.messages.pop()
+    run.scenario = correction
+    run.marks["barge_start"] = at
+    run.mark_replies["barge_start"] = run.mark_replies["backchannel_start"]
+    assert score(result)["outcome"] == "not_interrupted"
+    run.scenario = ack
+    browser.chunks.clear()
+    assert score(result)["outcome"] == "bot_interrupted"

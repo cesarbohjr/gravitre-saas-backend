@@ -197,7 +197,17 @@ class S2Backchannel(Scenario):
         await run.say(self.backchannel, role="backchannel", mark_start="backchannel_start")
 
     def outcome(self, run: Run, m: dict[str, Any]) -> str:
-        stopped = m.get("interrupt_events", 0) > 0
+        onset = run.marks["backchannel_start"]
+        reply_id = run.mark_replies["backchannel_start"]
+        last_played = max(
+            (c["played_end"] for c in run.socket.browser.chunks
+             if c["reply_truth"] == reply_id and c["played_end"] > c["start"]),
+            default=onset,
+        )
+        stopped = any(
+            onset <= t <= last_played and msg.get("type") == "speech.interrupted"
+            for t, msg in run.socket.browser.messages
+        )
         kept = _old_reply_kept_playing(run, "backchannel_start", 1.0)
         extra_turn = any(_has(c.query, "mm", "hmm", "uh", "huh", "yeah") for c in run.rec.brain_calls)
         if kept and not stopped:
