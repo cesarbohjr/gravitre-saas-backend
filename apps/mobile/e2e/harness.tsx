@@ -14,7 +14,8 @@ import { createVerifierVault } from "../src/lib/handoff"
 import "../src/styles.css"
 
 const secure = memorySecureStore()
-await secure.set(
+// ?signedOut renders the sign-in screen: no session is seeded.
+if (!new URLSearchParams(location.search).has("signedOut")) await secure.set(
   "session",
   JSON.stringify({
     accessToken: "fixture-token",

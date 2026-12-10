@@ -105,6 +105,8 @@ Slice 7 checks: phone `vitest` 112 (13 new); `tsc -b`, `vite build`, `cargo test
 - no script or console errors;
 - no request to any origin but the signed-in Gravitre API.
 
+A second test covers the detail views and forms (approval detail and reject form, assignment detail, activity detail, an open conversation), and a third covers sign-in, including the waiting-for-code state, with no request to Core before sign-in. Every screen had zero axe findings at any impact level in both engines.
+
 It found three defects, now fixed: Ask conversation rows were unstyled native buttons, so they had the browser's grey background (muted text failed contrast in WebKit) and were under the target size (Chromium). The Type/Talk switch buttons were 36 px tall. Each of the four checks was shown to fail on a planted fault (a too-small button, a low-contrast row, a thrown error, a request to another host).
 
 Run: `cd apps/mobile && PLAYWRIGHT_BROWSERS_PATH=<pinned browsers> npx playwright test -c playwright.config.ts`. This is not a device or Tauri test: the native shell, Keychain, deep links and the microphone still need a simulator or phone.

@@ -44,6 +44,7 @@ async function fakeCore(page: Page, foreign: string[]) {
     if (path === "/api/agent-jobs") return json({ jobs: [job] })
     if (path === "/api/activity/recent") return json({ events: [event] })
     if (path === "/api/conversations") return json({ conversations: [conversation] })
+    if (path === "/api/conversations/c-1/messages") return json({ messages: [{ id: "m1", role: "user", content: "How many invoices are open?", created_at: "" }, { id: "m2", role: "assistant", content: "Twelve, totalling $8,400.", created_at: "" }] })
     if (path === "/api/voice/status") return json({ tts_enabled: true, stt_enabled: true })
     if (path === "/api/org/role-permissions") return json({ my_role: "owner", my_capabilities: ["approve_writes"] })
     return json({})
@@ -101,4 +102,60 @@ test("every tab renders, is accessible, fits the screen and talks only to Gravit
 
   expect(errors, "no script errors").toEqual([])
   expect(foreign, "no request outside Gravitre's API").toEqual([])
+})
+
+function watch(page: Page) {
+  const errors: string[] = []
+  const foreign: string[] = []
+  page.on("pageerror", (e) => errors.push(e.message))
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
+  return { errors, foreign }
+}
+
+test("detail views and forms are accessible and fit the screen", async ({ page }) => {
+  const { errors, foreign } = watch(page)
+  await fakeCore(page, foreign)
+  await page.goto("/e2e/harness.html")
+  const tab = (name: string) => page.locator("nav.tabs").getByRole("button", { name, exact: true })
+
+  await page.getByText("Send renewal email").click()
+  await expect(page.getByRole("button", { name: "Approve" })).toBeVisible()
+  await check(page, "Approval detail")
+  await page.getByRole("button", { name: "Reject…" }).click()
+  await expect(page.getByLabel("Reason for rejecting (optional)")).toBeVisible()
+  await check(page, "Approval reject form")
+
+  await tab("Assignments").click()
+  await page.getByText("Draft the Q1 renewal plan").click()
+  await expect(page.getByRole("button", { name: "Open on gravitre.app" })).toBeVisible()
+  await check(page, "Assignment detail")
+
+  await tab("Activity").click()
+  await page.getByText("Invoices reconciled").click()
+  await expect(page.getByRole("button", { name: "Back to activity" })).toBeVisible()
+  await check(page, "Activity detail")
+
+  await tab("Ask").click()
+  await page.getByText("Invoices this week").click()
+  await expect(page.getByText("Twelve, totalling $8,400.")).toBeVisible()
+  await check(page, "Conversation")
+
+  expect(errors, "no script errors").toEqual([])
+  expect(foreign, "no request outside Gravitre's API").toEqual([])
+})
+
+test("sign-in is accessible, fits the screen and calls no API", async ({ page }) => {
+  const { errors, foreign } = watch(page)
+  const api: string[] = []
+  await fakeCore(page, foreign)
+  page.on("request", (r) => { if (r.url().startsWith(API)) api.push(r.url()) })
+  await page.goto("/e2e/harness.html?signedOut")
+  await expect(page.getByRole("heading", { name: "Sign in to Gravitre" })).toBeVisible()
+  await check(page, "Sign in")
+  await page.getByRole("button", { name: "Sign in with your browser" }).click()
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible()
+  await check(page, "Sign in, waiting for the code")
+  expect(errors, "no script errors").toEqual([])
+  expect(foreign, "no request outside Gravitre's API").toEqual([])
+  expect(api, "nothing is asked of Core before sign-in").toEqual([])
 })
