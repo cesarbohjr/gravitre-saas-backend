@@ -6,6 +6,7 @@ import { ApiError } from "@companion/api"
 import { App } from "../App"
 import { createSessionKeeper } from "../lib/session-keeper"
 import type { SecureStore } from "../lib/secure-store"
+import { switchWorkspaceTo } from "./helpers/switch-workspace"
 import { Voice, voiceNotContinued, VOICE_MIC_BLOCKED, VOICE_NOT_PLAYED, VOICE_OFFLINE, VOICE_TOO_SHORT, VOICE_UNCONFIRMED } from "../screens/Voice"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -295,8 +296,7 @@ describe("Talk in the app", () => {
     expect(host.textContent).toContain("Voice is turned off for this workspace or your seat.")
     expect(seen.filter((s) => s.path === "/api/voice/status").map((s) => s.org)).toEqual(["org-a"])
 
-    const select = host.querySelector("#workspace-select") as HTMLSelectElement
-    await act(async () => { select.value = "org-b"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await switchWorkspaceTo(host, "org-b")
     await flush(); await flush()
     expect(host.textContent).not.toContain("Voice is turned off")
     expect(seen.filter((s) => s.path === "/api/voice/status").map((s) => s.org)).toEqual(["org-a", "org-b"])
@@ -332,14 +332,13 @@ describe("Talk in the app", () => {
     expect(host.textContent).toContain('Continuing "Invoices"')
     expect(seen.filter((s) => s.path === "/api/conversations/c9/messages").map((s) => s.org)).toEqual(["org-a", "org-a"])
 
-    const select = host.querySelector("#workspace-select") as HTMLSelectElement
-    await act(async () => { select.value = "org-b"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await switchWorkspaceTo(host, "org-b")
     await flush(); await flush()
     expect(host.textContent).not.toContain("Continuing")
     expect(seen.filter((s) => s.path === "/api/conversations/c9/messages" && s.org === "org-b")).toEqual([])
 
     // Back in the first workspace, Talk starts a new conversation: the hand-off isn't kept across a switch.
-    await act(async () => { select.value = "org-a"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await switchWorkspaceTo(host, "org-a")
     await flush(); await flush()
     expect(host.textContent).not.toContain("Continuing")
     act(() => root.unmount()); host.remove(); vi.unstubAllGlobals()

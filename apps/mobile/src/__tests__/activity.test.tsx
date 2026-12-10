@@ -7,6 +7,7 @@ import { App } from "../App"
 import { activityRows } from "../lib/activity"
 import { createSessionKeeper } from "../lib/session-keeper"
 import type { SecureStore } from "../lib/secure-store"
+import { switchWorkspaceTo } from "./helpers/switch-workspace"
 import { Activity, ACTIVITY_OFFLINE } from "../screens/Activity"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -169,8 +170,7 @@ describe("Activity tab in the app", () => {
     expect(host.textContent).toContain("Acme-only run")
     expect(seen.filter((s) => s.path === "/api/activity/recent").every((s) => s.org === "org-a")).toBe(true)
 
-    const select = host.querySelector("#workspace-select") as HTMLSelectElement
-    await act(async () => { select.value = "org-b"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await switchWorkspaceTo(host, "org-b")
     await flush()
     expect(host.textContent).not.toContain("Acme-only run")
     expect(seen.some((s) => s.path === "/api/activity/recent" && s.org === "org-b")).toBe(true)

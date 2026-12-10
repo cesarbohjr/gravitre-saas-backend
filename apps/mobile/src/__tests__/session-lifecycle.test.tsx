@@ -8,6 +8,7 @@ import { HANDOFF_EXPIRED, HANDOFF_REFUSED } from "../lib/sign-in"
 import { createVerifierVault } from "../lib/handoff"
 import { App } from "../App"
 import { createSessionKeeper, SESSION_ENDED } from "../lib/session-keeper"
+import { signOutButton } from "./helpers/switch-workspace"
 import type { SecureStore } from "../lib/secure-store"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -164,7 +165,7 @@ describe("phone session lifecycle in the app", () => {
     const secure = nativeStore(session)
     savePendingSignIn("ABC123")
     await render(secure)
-    const signOut = [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign out")!
+    const signOut = await signOutButton(host)
     await act(async () => signOut.click())
     await flush()
     expect(host.textContent).toContain("Sign in to Gravitre")
@@ -182,7 +183,8 @@ describe("phone session lifecycle in the app", () => {
     logoutAnswer = () => { throw new TypeError("offline") }
     const secure = nativeStore(session)
     await render(secure)
-    await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign out")!.click())
+    const signOut = await signOutButton(host)
+    await act(async () => signOut.click())
     await flush(); await flush()
     expect(host.textContent).toContain("Sign in to Gravitre")
     expect(secure.values.has("session")).toBe(false)
@@ -213,7 +215,7 @@ describe("phone session lifecycle in the app", () => {
     const secure = nativeStore({ ...session, expiresAt: Math.floor(Date.now() / 1000) + 30 })
     const keeper = await render(secure)
     expect(typeof answer).toBe("function")
-    const signOut = [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign out")!
+    const signOut = await signOutButton(host)
     await act(async () => signOut.click())
     await flush()
     const before = calls.length
@@ -234,7 +236,7 @@ describe("phone session lifecycle in the app", () => {
     await act(async () => root.render(<App keeper={keeper} vault={createVerifierVault(secure)} openWeb={async (u) => { opened.push(u); return true }} listenForLinks={(h) => { deliver = h; return () => {} }} />))
     await flush(); await flush()
     expect(host.textContent).toContain("Sign in to Gravitre")
-    const start = [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign in with your browser")!
+    const start = [...host.querySelectorAll("button")].find((b) => b.textContent === "Continue with your browser")!
     await act(async () => start.click())
     await vi.waitFor(() => expect(opened).toHaveLength(1))
     await flush()
@@ -283,13 +285,13 @@ describe("phone session lifecycle in the app", () => {
       const keeper = createSessionKeeper(secure)
       await act(async () => root.render(<App key={status} keeper={keeper} vault={createVerifierVault(secure)} openWeb={async () => true} listenForLinks={(h) => { deliver = h; return () => {} }} />))
       await flush(); await flush()
-      await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign in with your browser")!.click())
+      await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Continue with your browser")!.click())
       await vi.waitFor(() => expect(loadPendingSignIn()).not.toBeNull())
       const code = loadPendingSignIn()!.code
       await act(async () => deliver(authLink(code)))
       await flush(); await flush()
       expect(host.textContent).toContain(text)
-      expect(host.textContent).toContain("Sign in with your browser")
+      expect(host.textContent).toContain("Continue with your browser")
       expect(secure.values.has("session")).toBe(false)
       expect(secure.values.has("signin_verifier")).toBe(false)
     }
@@ -299,7 +301,7 @@ describe("phone session lifecycle in the app", () => {
     const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}))
     const secure = nativeStore({ ...session, expiresAt: Math.floor(Date.now() / 1000) + 30 })
     await render(secure)
-    const signOut = [...host.querySelectorAll("button")].find((b) => b.textContent === "Sign out")!
+    const signOut = await signOutButton(host)
     await act(async () => signOut.click())
     const printed = JSON.stringify(spies.flatMap((s) => s.mock.calls))
     expect(printed).not.toMatch(/access-1|access-2|refresh-1|refresh-2/)

@@ -124,7 +124,7 @@ describe("QA app screens", () => {
     const signedOut = createSessionKeeper(nativeStore(), QA)
     await act(async () => root.render(<App keeper={signedOut} profile={QA} openWeb={async (u) => { opened.push(u); return true }} listenForLinks={() => () => {}} />))
     await flush()
-    const start = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Sign in with your browser"))!
+    const start = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Continue with your browser"))!
     await act(async () => start.click())
     await vi.waitFor(() => expect(opened).toHaveLength(1))
     expect(opened[0].startsWith(`${QA.appBase}/mobile/connect?code=`)).toBe(true)

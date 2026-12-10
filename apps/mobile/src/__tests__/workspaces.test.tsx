@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../App"
 import { createSessionKeeper } from "../lib/session-keeper"
 import type { SecureStore } from "../lib/secure-store"
+import { openWorkspaces, switchWorkspaceTo, workspaceNames } from "./helpers/switch-workspace"
 import { switchWorkspace, workspaceChoices, WORKSPACE_NOT_YOURS } from "../lib/workspaces"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -89,15 +90,13 @@ describe("App workspace switch", () => {
     const keeper = createSessionKeeper(store)
     await act(async () => root.render(<App keeper={keeper} openWeb={async () => true} listenForLinks={() => () => {}} />))
     await flush(); await flush()
-    const select = host.querySelector("#workspace-select") as HTMLSelectElement
-    expect([...select.options].map((o) => o.textContent)).toEqual(["Acme", "Beta Client"])
+    await openWorkspaces(host)
+    expect(workspaceNames(host)).toEqual(["Acme", "Beta Client"])
+    await act(async () => (host.querySelector(".sheet .nav-btn") as HTMLButtonElement).click())
     expect(seen.filter((s) => s.path.startsWith("/api/approvals")).every((s) => s.org === "org-a")).toBe(true)
 
     seen.length = 0
-    await act(async () => {
-      select.value = "org-b"
-      select.dispatchEvent(new Event("change", { bubbles: true }))
-    })
+    await switchWorkspaceTo(host, "org-b")
     await flush(); await flush()
     expect(keeper.get()!.orgId).toBe("org-b")
     expect(host.textContent).toContain("Now in Beta Client.")
@@ -125,11 +124,7 @@ describe("App workspace switch", () => {
     await act(async () => root.render(<App keeper={keeper} openWeb={async () => true} listenForLinks={() => () => {}} />))
     await flush(); await flush()
     expect(host.textContent).toContain("Acme-only refund")
-    const select = host.querySelector("#workspace-select") as HTMLSelectElement
-    await act(async () => {
-      select.value = "org-b"
-      select.dispatchEvent(new Event("change", { bubbles: true }))
-    })
+    await switchWorkspaceTo(host, "org-b")
     await flush()
     expect(host.textContent).not.toContain("Acme-only refund")
     releaseB()
@@ -141,7 +136,7 @@ describe("App workspace switch", () => {
     const keeper = createSessionKeeper(nativeStore(JSON.stringify(session)))
     await act(async () => root.render(<App keeper={keeper} openWeb={async () => true} listenForLinks={() => () => {}} />))
     await flush(); await flush()
-    expect(host.querySelector("#workspace-select")).toBeNull()
+    expect(host.querySelector(".workspace .ws-btn")).toBeNull()
     // The letter tile is decoration (hidden from screen readers); the name is what is announced.
     expect(host.querySelector(".workspace .ws-name")!.textContent).toBe("Acme")
     expect(host.querySelector(".workspace .ws")!.getAttribute("aria-hidden")).toBe("true")

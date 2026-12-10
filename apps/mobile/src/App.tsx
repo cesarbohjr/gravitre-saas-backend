@@ -15,7 +15,9 @@ import { createVerifierVault, type VerifierVault } from "./lib/handoff"
 import { memorySecureStore } from "./lib/secure-store"
 import { NOT_REMEMBERED, SESSION_ENDED, type SessionKeeper } from "./lib/session-keeper"
 import { PRODUCTION_PROFILE, type PhoneProfile } from "./lib/profile"
-import { Icon, type IconName } from "./ui/icons"
+import { Icon, Mark, type IconName } from "./ui/icons"
+import { AccountSheet } from "./ui/AccountSheet"
+import { initials } from "@companion/model"
 
 type Tab = "approvals" | "assignments" | "activity" | "ask"
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
@@ -48,6 +50,7 @@ export function App(props: {
   // Choosing Type or Talk starts over, and it is never carried into another workspace.
   const [talkFrom, setTalkFrom] = useState<{ id: string; title: string; scope: string } | null>(null)
   // The conversation Ask opens on when coming back from Talk, and the workspace it belongs to.
+  const [account, setAccount] = useState(false)
   const [askAt, setAskAt] = useState<{ id: string | null; title: string; scope: string } | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
   const fallbackVault = useMemo(() => createVerifierVault(memorySecureStore()), [])
@@ -85,7 +88,14 @@ export function App(props: {
     return () => { live = false }
   }, [api, userKey])
 
-  if (!ready) return <main className="screen"><p>Opening Gravitre…</p></main>
+  if (!ready) {
+    return (
+      <main className="splash">
+        <span className="app-tile" aria-hidden="true"><Mark size={52} /></span>
+        <p className="sr-only" role="status">Opening Gravitre…</p>
+      </main>
+    )
+  }
   // When Core ends the session the person is told why, instead of silently landing on sign-in.
   if (!session) return <SignIn appBase={profile.appBase} notice={notice ?? (keeper.ended() ? SESSION_ENDED : null)} openWeb={props.openWeb} vault={vault} />
 
@@ -101,6 +111,10 @@ export function App(props: {
   return (
     <>
       <header className="top">
+        <button className="avatar-btn" aria-haspopup="dialog" onClick={() => setAccount(true)}>
+          <span aria-hidden="true">{me ? initials(me.name) : <Icon name="person" size={22} />}</span>
+          <span className="sr-only">Account</span>
+        </button>
         <h1 className="lt">{TABS.find((t) => t.id === tab)?.label}</h1>
         <WorkspacePicker
           choices={workspaceChoices(me)}
@@ -165,15 +179,22 @@ export function App(props: {
           )
         })}
       </nav>
-      <footer className="bar">
-        <button className="btn secondary" onClick={() => {
-          // The session this phone held at the moment of sign-out: Core is asked to revoke it once
-          // the phone has already forgotten it. Signing out never waits for Core.
-          const ending = keeper.get()
-          clearAllUnconfirmed(); clearPendingSignIn(); void vault.clear(); setNotice(null)
-          void keeper.clear().then(() => { if (ending) void revokeOnCore(ending) })
-        }}>Sign out</button>
-      </footer>
+      {account ? (
+        <AccountSheet
+          me={me}
+          workspace={workspaceChoices(me).find((o) => o.id === pinned.orgId)?.name ?? null}
+          role={workspaceChoices(me).find((o) => o.id === pinned.orgId)?.role ?? null}
+          onClose={() => { setAccount(false); (document.querySelector(".avatar-btn") as HTMLButtonElement | null)?.focus() }}
+          onSignOut={() => {
+            // The session this phone held at the moment of sign-out: Core is asked to revoke it once
+            // the phone has already forgotten it. Signing out never waits for Core.
+            const ending = keeper.get()
+            setAccount(false)
+            clearAllUnconfirmed(); clearPendingSignIn(); void vault.clear(); setNotice(null)
+            void keeper.clear().then(() => { if (ending) void revokeOnCore(ending) })
+          }}
+        />
+      ) : null}
     </>
   )
 }
