@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
-import subprocess
+
+import psycopg
 
 import pytest
 
-from tests.db.pg_harness import MIGRATIONS, PG_BIN, Pg, pg_cluster, requires_pg
+from tests.db.pg_harness import MIGRATIONS, Pg, pg_cluster, requires_pg
 
 MIGRATION = MIGRATIONS / "20261012024141_domain_event_outbox.sql"
 # The relay passes p_event_types, added by this follow-up migration.
@@ -240,19 +241,17 @@ def test_concurrent_claimers_never_share_an_event(pg):
 
 def test_claim_skips_rows_locked_by_another_session(pg):
     _seed(pg, 3)
-    # Session A holds a row lock on the first event for 2s while B claims.
-    holder = subprocess.Popen(
-        [str(PG_BIN / "psql"), "-h", str(pg.sock), "-p", pg.port, "-U", "postgres", "-d", "postgres",
-         "-X", "-q", "-At", "-c",
-         "BEGIN; SELECT id FROM public.domain_event_outbox ORDER BY id LIMIT 1 FOR UPDATE; SELECT pg_sleep(2); COMMIT;"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    import time
-
-    time.sleep(0.7)
-    got = pg.value("SELECT count(*) FROM public.claim_domain_events('b', 10, 60);")
-    holder.wait(timeout=10)
-    assert got == "2"  # did not block, did not take the locked row
+    with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres") as holder:
+        locked, = holder.execute(
+            "SELECT id FROM public.domain_event_outbox ORDER BY id LIMIT 1 FOR UPDATE"
+        ).fetchone()
+        # The lock is held until this context exits. A missing SKIP LOCKED fails promptly.
+        claimed = pg.value(
+            "SET statement_timeout='3s'; SELECT id FROM public.claim_domain_events('b', 10, 60);"
+        ).splitlines()
+        assert len(set(claimed)) == 2
+        assert str(locked) not in claimed
+    assert pg.value("SELECT id FROM public.claim_domain_events('c', 10, 60);") == str(locked)
 
 
 def test_lease_expiry_lets_another_worker_reclaim_and_fences_the_old_one(pg):
@@ -399,14 +398,17 @@ def test_relay_failure_is_persisted_and_retried_on_real_db(pg):
     run_id = _new_run(pg)
     pg.psql(f"UPDATE public.workflow_runs SET status = 'failed' WHERE id = '{run_id}';")
     attempts: list[int] = []
+    completed_ids = []
+    attempted_ids = []
 
     def flaky(client, event):
+        attempted_ids.append(event["event_id"])
         attempts.append(event["attempts"])
         if event["attempts"] == 1:
             raise RuntimeError("transient")
 
     de.reset_domain_event_handlers_for_tests()
-    de.register_domain_event_handler(de.EVENT_EXECUTION_OUTCOME_FINALIZED, "ok", lambda c, e: None)
+    de.register_domain_event_handler(de.EVENT_EXECUTION_OUTCOME_FINALIZED, "ok", lambda c, e: completed_ids.append(e["event_id"]))
     de.register_domain_event_handler(de.EVENT_EXECUTION_OUTCOME_FINALIZED, "flaky", flaky)
     try:
         relay = de.DomainEventRelay(_PsqlRpcClient(pg), worker_id="w")
@@ -416,8 +418,11 @@ def test_relay_failure_is_persisted_and_retried_on_real_db(pg):
         assert "transient" in row["last_error"]
         pg.psql("UPDATE public.domain_event_outbox SET available_at = now();")  # skip the backoff wait
         second = relay.run_once()
+        assert relay.run_once().claimed == 0
     finally:
         de.reset_domain_event_handlers_for_tests()
+    assert len(completed_ids) == 1
+    assert attempted_ids == completed_ids * 2
     assert second.delivered == 1 and attempts == [1, 2]
     row = json.loads(pg.value("SELECT row_to_json(o) FROM public.domain_event_outbox o;"))
     assert row["status"] == "delivered" and row["delivered_handlers"] == ["ok", "flaky"]
