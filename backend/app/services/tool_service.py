@@ -5379,6 +5379,16 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         write_idempotency_key, write_logical_action_id = build_write_idempotency_key(ctx, action, params)
         if run_dispatch_required:
             from app.services.write_invoke_idempotency import claim_approved_autonomous_write
+            if getattr(ctx.settings, "nexus_durable_core_handoff_enabled", False) is True:
+                if not ctx.run_id or not ctx.step_id:
+                    raise WriteIdempotencyUnavailable("Missing governed step identity for lineage check")
+                verdict = ctx.client.rpc("stage_durable_core_handoff", {
+                    "p_org_id": ctx.org_id, "p_environment": ctx.environment_name,
+                    "p_run_id": ctx.run_id, "p_step_key": ctx.step_id,
+                    "p_action_key": action, "p_write_key": write_idempotency_key,
+                }).execute().data
+                if verdict not in ("absent", "staged", "duplicate"):
+                    raise WriteIdempotencyUnavailable("Scoped planner lineage did not match the governed step")
             claim = claim_approved_autonomous_write(
                 ctx.client,
                 org_id=ctx.org_id, run_id=ctx.run_id,

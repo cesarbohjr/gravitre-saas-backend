@@ -43,7 +43,10 @@ class SqlRpc:
             if value is None:
                 return "NULL"
             return "'" + str(value).replace("'", "''") + "'"
-        if self.name == "claim_approved_autonomous_write":
+        if self.name == "stage_durable_core_handoff":
+            keys = ["p_org_id", "p_environment", "p_run_id", "p_step_key", "p_action_key", "p_write_key"]
+            expr = "to_json(public.stage_durable_core_handoff(" + ",".join(val(key) for key in keys) + "))"
+        elif self.name == "claim_approved_autonomous_write":
             keys = ["p_org_id", "p_run_id", "p_key", "p_invoke_action", "p_logical_action_id", "p_lease_seconds"]
             expr = f"public.claim_approved_autonomous_write({val(keys[0])}::uuid,{val(keys[1])}::uuid,{val(keys[2])},{val(keys[3])},{val(keys[4])},{val(keys[5])}::integer)"
         elif self.name == "commit_run_write_dispatch":
@@ -91,7 +94,7 @@ class PgClient:
         return SqlRpc(self.sock, self.port, name, args)
 
 
-def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker: str):
+def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker: str, *, lineage=False, local_executor=None):
     from app.services import tool_service
     from app.workers.workflow_worker import process_workflow_run_job
     from app.workers.workflow_queue import WorkflowRunJob
@@ -101,12 +104,12 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
     client = PgClient(sock, port)
     settings = SimpleNamespace(
         write_authority_mode="enforce", write_invoke_idempotency_enabled=True,
-        private_connector_runtime_enabled=False,
+        private_connector_runtime_enabled=False, nexus_durable_core_handoff_enabled=lineage,
     )
     run = {
         "id": RUN, "status": "running", "triggered_by": "actor",
         "definition_snapshot": {"steps": []},
-        "parameters": {"_autonomous_run": True},
+        "parameters": {} if lineage else {"_autonomous_run": True},
         "environment": "acceptance",
     }
     def executor(ctx, args):
@@ -173,11 +176,12 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
         stack.enter_context(patch("app.workers.workflow_worker.execute_workflow_steps", side_effect=execute))
         stack.enter_context(patch("app.services.canvas_write_gate.bind_f1_write_hmac_context", side_effect=lambda **k: (k["tool_ctx"], k["params"])))
         stack.enter_context(patch("app.services.sealed_read_execution.bind_read_preflight", side_effect=lambda ctx, act, params, **kw: (ctx, params, None)))
-        stack.enter_context(patch("app.services.canvas_write_gate.require_approved_authority_run", side_effect=read_approval))
+        if not lineage:
+            stack.enter_context(patch("app.services.canvas_write_gate.require_approved_authority_run", side_effect=read_approval))
         stack.enter_context(patch("app.services.conversation_write_guard.assert_org_write_allowed"))
         stack.enter_context(patch("app.services.agent_interrupt_service.enforce_interrupt"))
         stack.enter_context(patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda ctx,act,params:params))
-        stack.enter_context(patch.object(tool_service, "_resolve_tool_executor", return_value=executor))
+        stack.enter_context(patch.object(tool_service, "_resolve_tool_executor", return_value=local_executor or executor))
         stack.enter_context(patch("app.services.hipaa_service.enforce_hipaa_for_tool_invoke"))
         stack.enter_context(patch("app.services.agent_guardrail_limits.enforce_agent_guardrail_limits"))
         stack.enter_context(patch.object(tool_service, "assert_agent_tool_permission"))

@@ -814,6 +814,7 @@ class Settings(BaseSettings):
             "event_trigger_use_workflow_queue",
         ),
     )
+    nexus_durable_core_handoff_enabled: bool = False
     write_invoke_idempotency_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices(
