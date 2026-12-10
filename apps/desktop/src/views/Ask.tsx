@@ -240,7 +240,7 @@ export function Ask() {
           {convsError ? <div className="sub" style={{ padding: 10 }}>{convsError}</div> : null}
           {!convsError && convs.length === 0 ? (
             <div className="sub" style={{ padding: 10 }}>
-              {q ? "No conversations match." : "Your conversations from the web, desktop and extension show up here."}
+              {q ? "No conversations match." : "Your conversations from the web, desktop, extension and phone show up here."}
             </div>
           ) : null}
           {groups.map((g) => (

@@ -71,3 +71,21 @@ it("labels a conversation started on a phone as Phone, and says so when it is op
   expect(host.textContent).toContain("Started on a phone")
   await act(async () => root.unmount())
 })
+
+it("the empty list names the phone among the places conversations come from", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (new URL(url).pathname === "/api/conversations" ? json({ conversations: [] }) : json({}))))
+  const host = document.createElement("div")
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () =>
+    root.render(
+      <StoreProvider session={session} onSession={() => {}}>
+        <Shell />
+      </StoreProvider>,
+    ),
+  )
+  await act(async () => store!.go("ask"))
+  await act(async () => void (await new Promise((r) => setTimeout(r, 30))))
+  expect(host.textContent).toContain("Your conversations from the web, desktop, extension and phone show up here.")
+  await act(async () => root.unmount())
+})
