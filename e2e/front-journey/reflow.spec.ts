@@ -36,7 +36,9 @@ const SIZES = [
 
 test.describe("Reflow: no sideways scrolling at 320 px or doubled text", () => {
   test.beforeEach(({}, info) => {
-    test.skip(info.project.name !== "desktop-chromium", "viewport set per case; runs once")
+    // The viewport is set per case, so the phone project would only repeat Chromium. Firefox and
+    // WebKit run it too when they are enabled (FJ_ENGINES=all): text and layout differ per engine.
+    test.skip(!["desktop-chromium", "desktop-firefox", "desktop-webkit"].includes(info.project.name), "viewport set per case; once per engine")
   })
 
   for (const size of SIZES) {
