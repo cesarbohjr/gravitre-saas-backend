@@ -87,15 +87,6 @@ export const NotionLogo = (props: SVGProps<SVGSVGElement>) => {
   );
 };
 
-export const ClayLogo = (props: SVGProps<SVGSVGElement>) => (
-  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" {...props}>
-    <path
-      fill="#E05836"
-      d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm0 2.5c1.38 0 2.5 1.12 2.5 2.5S13.38 9.5 12 9.5 9.5 8.38 9.5 7s1.12-2.5 2.5-2.5zm-4.2 5.8c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5S6.3 12.58 6.3 11.8s.67-1.5 1.5-1.5zm8.4 0c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5-1.5-.67-1.5-1.5.67-1.5 1.5-1.5zM8.2 16.8c1.38-1.38 3.62-1.38 5 0 .55.55.55 1.45 0 2s-1.45.55-2 0c-.55-.55-1.45-.55-2 0-.55.55-1.45.55-2 0s-.55-1.45 0-2z"
-    />
-  </svg>
-)
-
 export const OpenAILogo = (props: SVGProps<SVGSVGElement>) => {
   return (
     <svg
@@ -175,65 +166,3 @@ export const LinearLogo = (props: SVGProps<SVGSVGElement>) => {
     </svg>
   );
 };
-
-export const SupabaseLogo = (props: SVGProps<SVGSVGElement>) => {
-  return (
-    <svg
-      width="30"
-      height="31"
-      viewBox="0 0 30 31"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      {...props}
-    >
-      <g clipPath="url(#clip0_550_104)">
-        <path
-          d="M17.0678 30.0015C16.3014 30.9666 14.7475 30.4379 14.729 29.2055L14.459 11.1809H26.5787C28.7739 11.1809 29.9982 13.7164 28.6332 15.4356L17.0678 30.0015Z"
-          fill="url(#paint0_linear_550_104)"
-        />
-        <path
-          d="M17.0678 30.0015C16.3014 30.9666 14.7475 30.4379 14.729 29.2055L14.459 11.1809H26.5787C28.7739 11.1809 29.9982 13.7164 28.6332 15.4356L17.0678 30.0015Z"
-          fill="url(#paint1_linear_550_104)"
-          fillOpacity="0.2"
-        />
-        <path
-          d="M12.1392 0.998475C12.9056 0.0332315 14.4596 0.562115 14.478 1.79448L14.5964 19.8191H2.62832C0.433044 19.8191 -0.791301 17.2836 0.573786 15.5643L12.1392 0.998475Z"
-          fill="#3ECF8E"
-        />
-      </g>
-      <defs>
-        <linearGradient
-          id="paint0_linear_550_104"
-          x1="14.459"
-          y1="15.1774"
-          x2="25.2306"
-          y2="19.695"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop stopColor="#249361" />
-          <stop offset="1" stopColor="#3ECF8E" />
-        </linearGradient>
-        <linearGradient
-          id="paint1_linear_550_104"
-          x1="9.68344"
-          y1="8.63883"
-          x2="14.5958"
-          y2="17.8862"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop />
-          <stop offset="1" stopOpacity="0" />
-        </linearGradient>
-        <clipPath id="clip0_550_104">
-          <rect
-            width="29.4"
-            height="30"
-            fill="white"
-            transform="translate(0 0.5)"
-          />
-        </clipPath>
-      </defs>
-    </svg>
-  );
-};
-

@@ -1,7 +1,7 @@
 /*
  * Launch animation (see Splash.tsx): the web CTA orbit on the phone. Rings and tiles use the web's
  * values: rings filled border / muted / surface with an inner shadow, 56 px card tiles with the
- * "aceternity" hairline shadow, 32 px marks, alternate rings turning the other way. 2.6 s from the
+ * "aceternity" hairline shadow, 32 px marks. The rings turn together so the layout stays symmetrical. 2.6 s from the
  * static frame to the app. The orbit's centre sits at 40% of the screen height.
  */
 .splash {
@@ -26,7 +26,7 @@
 .sp-ring-1, .sp-ring-2 { background: var(--s3); }
 @media (prefers-color-scheme: dark) { .sp-ring-1, .sp-ring-2 { background: var(--s2); } .sp-ring-0 { background: var(--s3); } }
 
-/* Each ring turns; its tiles turn back at the same rate so the marks stay upright. */
+/* The rings turn; each tile turns back at the same rate so the marks stay upright. */
 .sp-spin { z-index: 1; animation: sp-turn 14s linear infinite; }
 .sp-spin.rev, .sp-spin-tile.rev { animation-name: sp-unturn; }
 .sp-spin-tile { animation: sp-turn 14s linear infinite; }

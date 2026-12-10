@@ -30,14 +30,14 @@ afterEach(() => {
 })
 
 describe("launch splash", () => {
-  it("announces the start, keeps the art from screen readers, and draws the web CTA orbit, its 13 connector marks, the hub and the heading", () => {
+  it("announces the start, keeps the art from screen readers, and draws the web CTA orbit, eight connector marks, the hub and the heading", () => {
     act(() => root.render(<Splash />))
     const splash = host.querySelector("[data-testid=splash]")!
     expect(splash.getAttribute("role")).toBe("status")
     expect(splash.textContent).toContain("Gravitre is starting")
     expect(splash.querySelector(".sp-stage")!.getAttribute("aria-hidden")).toBe("true")
     expect(splash.querySelectorAll(".sp-ring")).toHaveLength(3)
-    expect(splash.querySelectorAll(".sp-tile svg")).toHaveLength(13)
+    expect(splash.querySelectorAll(".sp-tile svg")).toHaveLength(8)
     expect(splash.querySelectorAll(".sp-hub path")).toHaveLength(2)
     expect(splash.textContent).toContain("Connect your stack.Put Gravitre to work.")
     expect(splash.classList.contains("reduced")).toBe(false)

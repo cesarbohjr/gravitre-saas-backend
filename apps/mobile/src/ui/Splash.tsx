@@ -1,14 +1,12 @@
 import { useEffect, useState, type CSSProperties, type ComponentType, type SVGProps } from "react"
 import {
   AnthropicLogo,
-  ClayLogo,
   HubSpotLogo,
   LinearLogo,
   NotionLogo,
   OpenAILogo,
   SalesforceLogo,
   SlackLogo,
-  SupabaseLogo,
   ZapierLogo,
 } from "./connector-logos"
 import "./splash.css"
@@ -17,7 +15,7 @@ import "./splash.css"
  * The animated launch screen (founder, 2026-12-10: "use this as a splash screen to match mobile",
  * with the web CTA "Connect your stack. Put Gravitre to work."). It is the web CTA orbit
  * (apps/web/components/marketing/nodus/cta.tsx, the phone layout: a 340 px orbit above the heading)
- * with the same connector marks, rings and tiles, and the Gravitre hub at its centre. The rings open,
+ * with the same rings and tiles, its most important connector marks once each,, and the Gravitre hub at its centre. The rings open,
  * the connectors arrive and orbit, the heading rises, and the screen hands off to the app loading
  * underneath. Frame 0 matches the static frame in index.html. Plays once per cold launch.
  * With Reduce Motion it is a short crossfade.
@@ -27,16 +25,17 @@ export const SPLASH_REDUCED_MS = 1000
 
 type Logo = ComponentType<SVGProps<SVGSVGElement>>
 
-/** The web CTA's connector marks, in its order, split over three rings (2, 4, 7, inner to outer). */
-const LOGOS: Logo[] = [
-  HubSpotLogo, SlackLogo, SalesforceLogo, NotionLogo, ClayLogo, OpenAILogo, AnthropicLogo,
-  ZapierLogo, LinearLogo, SupabaseLogo, HubSpotLogo, SalesforceLogo, ClayLogo,
-]
+/*
+ * Eight connectors, each once (founder: only the most important, no duplicates), placed
+ * symmetrically: 2 on the inner ring, 2 on the middle ring a quarter turn round, 4 on the outer ring
+ * between them. All rings turn together, one slow turn, so the pattern stays symmetrical.
+ */
+const TURN_SECONDS = 16
 const SIZE = 340
-const RINGS = [
-  { scale: 0.42, count: 2, seconds: 10 },
-  { scale: 0.68, count: 4, seconds: 14 },
-  { scale: 0.94, count: 7, seconds: 18 },
+const RINGS: { scale: number; offset: number; logos: Logo[] }[] = [
+  { scale: 0.42, offset: 0, logos: [SlackLogo, HubSpotLogo] },
+  { scale: 0.68, offset: 90, logos: [SalesforceLogo, NotionLogo] },
+  { scale: 0.94, offset: 45, logos: [OpenAILogo, LinearLogo, AnthropicLogo, ZapierLogo] },
 ]
 
 const BAR = "M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"
@@ -47,7 +46,6 @@ function prefersReducedMotion(): boolean {
 }
 
 function Orbit() {
-  let cursor = 0
   let order = 0
   return (
     <div className="sp-orbit" style={{ width: SIZE, height: SIZE }}>
@@ -55,20 +53,18 @@ function Orbit() {
         <div key={`bg-${r}`} className={`sp-ring sp-ring-${r}`} style={{ width: Math.round(SIZE * RINGS[r].scale), height: Math.round(SIZE * RINGS[r].scale), "--r": r } as CSSProperties} />
       ))}
       {RINGS.map((ring, r) => {
-        const logos = LOGOS.slice(cursor, cursor + ring.count)
-        cursor += ring.count
+        const logos = ring.logos
         const diameter = Math.round(SIZE * ring.scale)
-        const reverse = r % 2 === 1
-        const spin = { animationDuration: `${ring.seconds}s` }
+        const spin = { animationDuration: `${TURN_SECONDS}s` }
         return (
-          <div key={`ring-${r}`} className={reverse ? "sp-spin rev" : "sp-spin"} style={{ width: diameter, height: diameter, ...spin }}>
+          <div key={`ring-${r}`} className="sp-spin" style={{ width: diameter, height: diameter, ...spin }}>
             {logos.map((LogoMark, i) => {
-              const angle = (360 / ring.count) * i
+              const angle = ring.offset + (360 / logos.length) * i
               const delay = { "--o": order++ } as CSSProperties
               return (
                 <div key={i} className="sp-slot" style={{ transform: `rotate(${angle}deg) translateX(${diameter / 2}px)` }}>
                   <div style={{ transform: `rotate(${-angle}deg)` }}>
-                    <div className={reverse ? "sp-spin-tile" : "sp-spin-tile rev"} style={spin}>
+                    <div className="sp-spin-tile rev" style={spin}>
                       <div className="sp-tile" style={delay}><LogoMark className="sp-logo" /></div>
                     </div>
                   </div>
