@@ -71,13 +71,15 @@ def prune_org_expired_documents(
                 batch = ids[i : i + DELETE_BATCH]
                 # Candidate discovery is not authority to delete a document
                 # that a concurrent sync has since refreshed. Evaluate expiry
-                # again in the DELETE and return IDs only, not document bodies.
+                # again in the DELETE. Count affected rows without returning their contents.
                 deleted = (
-                    client.table("rag_documents").delete().eq("org_id", org_id)
+                    client.table("rag_documents").delete(count="exact", returning="minimal").eq("org_id", org_id)
                     .eq("source_id", sid).lt("updated_at", cutoff).in_("id", batch)
-                    .select("id").execute()
+                    .execute()
                 )
-                total += len(deleted.data or [])
+                if deleted.count is None:
+                    raise RuntimeError("Retention delete returned no affected-row count")
+                total += deleted.count
         if total:
             removed[vendor] = total
     return removed

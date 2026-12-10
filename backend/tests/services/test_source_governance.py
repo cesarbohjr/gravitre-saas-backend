@@ -25,7 +25,8 @@ class _Q:
         self.op, self.payload = "update", payload
         return self
 
-    def delete(self):
+    def delete(self, *, count, returning):
+        assert (count, returning) == ("exact", "minimal")
         self.op = "delete"
         return self
 
@@ -70,7 +71,7 @@ class _Q:
                 r.update(self.payload)
         if self.op == "delete":
             self.c.tables[self.t] = [r for r in rows if r not in hits]
-        return SimpleNamespace(data=hits)
+        return SimpleNamespace(data=hits, count=len(hits))
 
 
 class _C:
@@ -341,7 +342,7 @@ def test_retention_rechecks_expiry_and_counts_only_its_own_deletes(monkeypatch, 
     assert ("old" in remaining) == (race == "refresh")
 
 
-def test_retention_delete_wire_request_is_scoped_and_returns_ids_only():
+def test_retention_delete_wire_request_is_scoped_and_counts_without_document_bodies():
     import httpx
     from postgrest import SyncPostgrestClient
 
@@ -354,7 +355,8 @@ def test_retention_delete_wire_request_is_scoped_and_returns_ids_only():
             return httpx.Response(200, json=[{"id": "refreshed"}, {"id": "expired"}])
         assert request.method == "DELETE"
         deletes.append(dict(request.url.params))
-        return httpx.Response(200, json=[{"id": "expired"}])
+        assert set(request.headers["Prefer"].split(",")) == {"count=exact", "return=minimal"}
+        return httpx.Response(204, headers={"Content-Range": "*/1"})
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as http:
         client = SyncPostgrestClient("https://retention.invalid", http_client=http)
@@ -368,5 +370,4 @@ def test_retention_delete_wire_request_is_scoped_and_returns_ids_only():
         "source_id": "eq.source",
         "updated_at": "lt.2026-09-12T00:00:00+00:00",
         "id": 'in.(refreshed,expired)',
-        "select": "id",
     }
