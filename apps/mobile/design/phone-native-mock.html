@@ -614,7 +614,7 @@ function aaHome(t){
    ${row(`<span class="aa-ic" style="color:#e6c27f">${MS('lock',1,'font-size:24px')}</span>`,'3 approvals wait on your phone','Review when you’re parked')}</div>`;
 }
 function aaMsg(t, st){
-  const S={listen:['Listening','Ask about your work. Approvals stay on your phone.',ORB(112),[['Mute','mic_off'],['End','call_end',1]]],
+  const S={listen:['Listening','Ask about your work. Approvals are saved for when you’re parked.',ORB(112),[['Mute','mic_off'],['End','call_end',1]]],
            answer:['Answering','Say “stop” to interrupt',ORB(112,'wave'),[['Stop','stop'],['End','call_end',1]]],
            paused:['Paused for your call','Your conversation is saved in Ask',ORB(112,'idle'),[['End',''],['Resume','play_arrow',2]]]}[st];
   return `${aaHead('Gravitre','arrow_back')}
