@@ -71,7 +71,7 @@ def _actioned():
     }
 
 
-def test_source_verified_result_appends_new_event_and_preserves_actioned_lineage():
+def _verify_fixture_invoice():
     client = _Client([_actioned()])
     result = record_source_verified_play_result(
         client,
@@ -94,6 +94,11 @@ def test_source_verified_result_appends_new_event_and_preserves_actioned_lineage
         success=True,
         attribution_type=AttributionType.DIRECT,
     )
+    return client, result
+
+
+def test_source_verified_result_appends_new_event_and_preserves_actioned_lineage():
+    client, result = _verify_fixture_invoice()
     assert len(client.inserts) == 1
     assert result["metadata"]["verification_state"] == "VERIFIED SUCCESS"
     assert result["metadata"]["verified_from_actioned_outcome_id"] == "out-actioned"
@@ -206,3 +211,20 @@ def test_action_execution_source_read_cannot_be_business_verified_success():
         assert "business-result" in str(exc)
     else:
         raise AssertionError("expected action-only verification refusal")
+
+
+def test_source_verified_measurement_alone_does_not_enter_recommendation_bias(monkeypatch):
+    from app.services.cognitive_outcome_loop import bias_notes_from_event_rows
+    from app.services.cognitive_turn_kernel import CognitiveTurnContext, to_prompt_sections
+
+    monkeypatch.setenv("DOMAIN_ADAPTIVE_LEARNING_ENABLED", "false")
+    client, measurement = _verify_fixture_invoice()
+    assert measurement["metadata"]["source_of_record_verified"] is True
+    assert measurement["workflow_run_id"] == "run-1"
+    assert measurement["metadata"]["verified_from_actioned_outcome_id"] == "out-actioned"
+
+    bias = bias_notes_from_event_rows([measurement], "Review inv-42")
+    context = CognitiveTurnContext(turn_id="offline-turn", plan={"outcome_bias": bias})
+    assert bias == {"bias_notes": [], "weight_delta": 0.0}
+    assert to_prompt_sections(context)["outcome_bias_section"] == ""
+    assert len(client.inserts) == 1
