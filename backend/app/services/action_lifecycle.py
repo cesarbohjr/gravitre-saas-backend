@@ -428,6 +428,7 @@ def persist_write_outcome_patch(
     structured: dict[str, Any],
     pending_task: dict[str, Any] | None,
     verification: dict[str, Any] | None = None,
+    awaiting_durable_completion: bool = False,
     error: str | None = None,
     pending_at_start: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -448,14 +449,19 @@ def persist_write_outcome_patch(
     exec_plan = apply_observations_to_plan(exec_plan, [obs])
     from app.services.outcome_verification import evidence_is_verified
 
-    if success and evidence_is_verified(verification):
+    if awaiting_durable_completion:
+        exec_plan.terminal_status = "running"
+    elif success and evidence_is_verified(verification):
         exec_plan.terminal_status = "completed"
     elif success:
         exec_plan.terminal_status = "partial"
     pending = pending_task if isinstance(pending_task, dict) else safe_normalize_stored_dict(state, key="pending_task")
     pending = dict(pending)
     pending["type"] = "connector_action"
-    if success and evidence_is_verified(verification):
+    if awaiting_durable_completion:
+        pending["status"] = "verifying"
+        pending["lifecycle"] = "VERIFYING"
+    elif success and evidence_is_verified(verification):
         pending["status"] = "executed"
         pending["lifecycle"] = "COMPLETED"
     elif success and verification and verification.get("terminal_inconclusive"):

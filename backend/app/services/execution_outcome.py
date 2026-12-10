@@ -791,6 +791,7 @@ def finalize_execution_outcome(
     approval_status: str | None = None,
     persist_run: bool = True,
     metadata: dict[str, Any] | None = None,
+    require_chat_election: bool = False,
 ) -> FinalizeExecutionOutcomeResult:
     """Atomic fanout for one terminal execution outcome.
 
@@ -920,7 +921,35 @@ def finalize_execution_outcome(
     if isinstance(event.email_context, dict) and "final_status" in event.email_context:
         event.email_context = {**event.email_context, "final_status": terminal}
 
-    if _run_already_finalized(client, event):
+    if require_chat_election:
+        output = event.verified_output
+        if (terminal != "completed" or event.source != "assistant_chat" or not source_verified
+                or not event.run_id or not event.actor_id or output is None):
+            raise ValueError("Verified chat completion requires bound source evidence")
+        patch = {
+            "require_chat_election": True,
+            "execution_lifecycle": terminal,
+            "verification_status": "verified",
+            "verified_output": {
+                "summary": output.summary, "result_url": output.result_url,
+                "external_url": output.external_url, "entity_type": output.entity_type,
+                "entity_id": output.entity_id, "integration": output.integration,
+            },
+            "summary": output.summary,
+            **{key: meta[key] for key in ("conversation_id", "invoke_action", "verification",
+                                          "outcome_effect", "tool_name", "integration", "action_args")
+               if key in meta},
+        }
+        ack = client.rpc("persist_workflow_run_outcome", {
+            "p_run_id": event.run_id, "p_org_id": event.org_id, "p_status": terminal,
+            "p_patch": patch, "p_completed_at": ts, "p_error_message": None,
+            "p_approval_status": event.approval_status, "p_completion_proven": True,
+            "p_actor_id": event.actor_id,
+        }).execute().data
+        if not (isinstance(ack, dict) and ack.get("accepted") is True
+                and ack.get("status") == terminal and ack.get("chat_elected") is True):
+            raise RuntimeError("Chat completion election was not acknowledged")
+    elif _run_already_finalized(client, event):
         logger.info(
             "execution_outcome_idempotent_skip org_id=%s run_id=%s status=%s source=%s",
             event.org_id,
@@ -997,7 +1026,8 @@ def finalize_execution_outcome(
     learning_event: str | None = None
 
     try:
-        _persist_run(client, event, terminal, ts)
+        if not require_chat_election:
+            _persist_run(client, event, terminal, ts)
         fanout["run_persisted"] = bool(event.persist_run and event.run_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -1017,7 +1047,8 @@ def finalize_execution_outcome(
         )
 
     try:
-        notification_event = _emit_notification(client, event, terminal)
+        if not require_chat_election:
+            notification_event = _emit_notification(client, event, terminal)
         fanout["notification_emitted"] = bool(notification_event)
     except Exception as exc:  # noqa: BLE001
         logger.warning(

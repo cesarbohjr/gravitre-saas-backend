@@ -536,32 +536,34 @@ def _finalize_verified_write_run(
 
     from app.workflows.repository import merge_run_parameters
 
-    merge_run_parameters(
-        client,
-        run_id,
-        {
-            "execution_lifecycle": (
-                "completed"
-                if terminal == "completed"
-                else ("failed" if terminal == "failed" else "verification_inconclusive")
-            ),
-            "verification_status": verification_payload["status"],
-            "verification": verification_payload,
-            "outcome_effect": effect or params.get("outcome_effect"),
-        },
-    )
+    atomic_chat = owns_terminal and terminal == "completed"
+    if not atomic_chat:
+        merge_run_parameters(
+            client,
+            run_id,
+            {
+                "execution_lifecycle": (
+                    "completed"
+                    if terminal == "completed"
+                    else ("failed" if terminal == "failed" else "verification_inconclusive")
+                ),
+                "verification_status": verification_payload["status"],
+                "verification": verification_payload,
+                "outcome_effect": effect or params.get("outcome_effect"),
+            },
+        )
 
-    _update_conversation_after_verification(
-        client=client,
-        org_id=org_id,
-        conversation_id=str(params.get("conversation_id") or "").strip() or None,
-        invoke_action=invoke_action,
-        provider_record=str(
-            verification.get("entity_id") or params.get("provider_record_id") or ""
-        ).strip() or None,
-        terminal=terminal,
-        verification=verification_payload,
-    )
+        _update_conversation_after_verification(
+            client=client,
+            org_id=org_id,
+            conversation_id=str(params.get("conversation_id") or "").strip() or None,
+            invoke_action=invoke_action,
+            provider_record=str(
+                verification.get("entity_id") or params.get("provider_record_id") or ""
+            ).strip() or None,
+            terminal=terminal,
+            verification=verification_payload,
+        )
 
     if not owns_terminal:
         logger.info(
@@ -597,6 +599,7 @@ def _finalize_verified_write_run(
         actor_id=str(data.get("triggered_by") or "").strip() or None,
         run_id=run_id,
         persist_run=True,
+        require_chat_election=atomic_chat,
         error_summary=error_summary,
         verified_output=VerifiedOutputRef(
             summary=body,
@@ -617,6 +620,19 @@ def _finalize_verified_write_run(
             "provider_acceptance_is_terminal_success": False,
         },
     )
+    if atomic_chat:
+        _update_conversation_after_verification(
+            client=client,
+            org_id=org_id,
+            conversation_id=str(params.get("conversation_id") or "").strip() or None,
+            invoke_action=invoke_action,
+            provider_record=str(
+                verification.get("entity_id") or params.get("provider_record_id") or ""
+            ).strip() or None,
+            terminal=terminal,
+            verification=verification_payload,
+        )
+
 
 
 def _schedule_field_assert_verification(

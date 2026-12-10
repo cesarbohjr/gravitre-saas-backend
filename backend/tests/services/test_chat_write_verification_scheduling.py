@@ -12,6 +12,7 @@ The earlier tests missed it because they called
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -189,7 +190,17 @@ def test_verifier_owns_completed_fanout_after_positive_source_proof():
     emit.assert_not_called()
 
 
-def test_positive_source_proof_persists_completed_and_emits_once():
+@pytest.mark.parametrize(
+    "ack, elected",
+    [
+        pytest.param({"accepted": True, "status": "completed", "chat_elected": True}, True, id="elected"),
+        pytest.param(None, False, id="missing-ack"),
+        pytest.param({"accepted": False, "status": "completed", "chat_elected": True}, False, id="refused"),
+        pytest.param({"accepted": True, "status": "verifying", "chat_elected": True}, False, id="wrong-status"),
+        pytest.param({"accepted": True, "status": "completed", "chat_elected": False}, False, id="unelected"),
+    ],
+)
+def test_positive_source_proof_requires_durable_chat_election(ack, elected):
     from app.services.write_success_verification import _finalize_verified_write_run
 
     run_row = {
@@ -208,6 +219,7 @@ def test_positive_source_proof_persists_completed_and_emits_once():
     client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
         run_row
     ]
+    client.rpc.return_value.execute.return_value.data = ack
     update_run = MagicMock()
     emit = MagicMock()
     with (
@@ -231,25 +243,35 @@ def test_positive_source_proof_persists_completed_and_emits_once():
             return_value=False,
         ),
     ):
-        _finalize_verified_write_run(
-            client=client,
-            org_id="org-1",
-            run_id="run-1",
-            invoke_action="hubspot.contacts.create",
-            verification_kind="entity_get",
-            verification={
-                "verified": True,
-                "effect": "created",
-                "detail": "follow_up_entity_get_confirmed",
-                "entity_id": "42",
-                "follow_up_attempted": True,
-            },
+        expected = nullcontext() if elected else pytest.raises(
+            RuntimeError, match="Chat completion election was not acknowledged"
         )
+        with expected:
+            _finalize_verified_write_run(
+                client=client,
+                org_id="org-1",
+                run_id="run-1",
+                invoke_action="hubspot.contacts.create",
+                verification_kind="entity_get",
+                verification={
+                    "verified": True,
+                    "effect": "created",
+                    "detail": "follow_up_entity_get_confirmed",
+                    "entity_id": "42",
+                    "follow_up_attempted": True,
+                },
+            )
 
-    update_run.assert_called_once()
-    assert update_run.call_args.kwargs["status"] == "completed"
-    emit.assert_called_once()
-    assert emit.call_args.kwargs["event_type"] == "run_completed"
+    client.rpc.assert_called_once()
+    name, params = client.rpc.call_args.args
+    assert name == "persist_workflow_run_outcome"
+    assert params["p_status"] == "completed"
+    assert params["p_completion_proven"] is True
+    assert params["p_actor_id"] == run_row["triggered_by"]
+    assert (params["p_org_id"], params["p_run_id"]) == ("org-1", "run-1")
+    client.rpc.return_value.execute.assert_called_once_with()
+    update_run.assert_not_called()
+    emit.assert_not_called()  # The elected worker owns delivery.
 
 
 def test_field_assert_write_from_chat_passes_the_requested_value():

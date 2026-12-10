@@ -2593,6 +2593,26 @@ class ChatConnectorExecutionService:
                 connector_id=connector_id,
             )
 
+        awaiting_durable_completion = False
+        if own_terminal_outcome and result.success and plan.kind == "write":
+            durable_status = None
+            if finalize_run_id:
+                try:
+                    rows = (client.table("workflow_runs").select("status")
+                            .eq("org_id", org_id).eq("id", finalize_run_id)
+                            .limit(1).execute().data)
+                    durable_status = rows[0]["status"] if rows else None
+                except Exception:
+                    logger.warning("Chat write status unavailable run_id=%s", finalize_run_id)
+            if durable_status != "completed":
+                awaiting_durable_completion = True
+                result = replace(result, notification_type="system", outcome_verified=False)
+            if durable_status in {None, "running", "verifying"}:
+                result = replace(
+                    result, body="The provider accepted the request. Run confirmation is pending.",
+                    result_url=f"/runs/{finalize_run_id}" if finalize_run_id else result.result_url,
+                )
+
         try:
             prior_state: dict[str, Any] | None = await self._state.get_task_state(
                 conversation_id, org_id, client=client, strict=True
@@ -2642,6 +2662,7 @@ class ChatConnectorExecutionService:
                 session_updates=session_updates,
                 client=client,
                 ctx=ctx,
+                awaiting_durable_completion=awaiting_durable_completion,
                 pending_at_start=pending_at_start,
             )
             await self._record_outcomes(
@@ -3024,6 +3045,7 @@ class ChatConnectorExecutionService:
         session_updates: dict[str, Any],
         client: Any,
         ctx: ToolContext,
+        awaiting_durable_completion: bool = False,
         pending_at_start: dict[str, Any] | None = None,
     ) -> None:
         from app.services.action_lifecycle import persist_write_outcome_patch
@@ -3098,6 +3120,7 @@ class ChatConnectorExecutionService:
                     "result": result.__dict__,
                 },
                 verification=verification,
+                awaiting_durable_completion=awaiting_durable_completion,
                 error=None if result.success else (result.body or result.error_code),
                 pending_at_start=pending_at_start,
             )
