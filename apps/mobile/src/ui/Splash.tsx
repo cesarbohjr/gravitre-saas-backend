@@ -1,36 +1,51 @@
+/// <reference types="vite/client" />
 import { useEffect, useState, type CSSProperties } from "react"
+import campaigns from "../assets/art/market-campaigns.svg"
+import finance from "../assets/art/market-finance.svg"
+import schedules from "../assets/art/spot-schedules.svg"
+import security from "../assets/art/market-security.svg"
+import revenue from "../assets/art/market-revenue.svg"
+import support from "../assets/art/market-support.svg"
 import "./splash.css"
 
 /*
- * "Gravity", the animated launch screen (founder, 2026-12-10). Built from the web app's Nodus parts:
- * the white hub with the black bar mark, a dot field, hairlines with a travelling pulse, and tool
- * tiles. The tools connect to the hub, the bars latch, and gravity pulls everything into the mark,
- * which then hands off to the app loading underneath. Frame 0 matches the static frame in
- * index.html, so the native launch screen, the web view and this overlay read as one picture.
+ * "Gravity", the animated launch screen, drawn from Gravitre's illustration library (founder,
+ * 2026-12-10: "use the artwork and graphic libraries"; no people). The library's hub, the dark tile
+ * with three green bars, sits on the library's textured sand. Six object cards from the library
+ * (revenue, security, schedules, support, campaigns, finance) arrive, connect to the hub over the
+ * library's grey cables with a green flow, get their green check, and are pulled into the hub before
+ * it hands off to the app loading underneath. Frame 0 matches the static frame in index.html.
  * Plays once per cold launch. With Reduce Motion it is a short crossfade.
  */
 export const SPLASH_MS = 2600
 export const SPLASH_REDUCED_MS = 1000
 
-const BAR = "M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"
-
-/** The six tools that connect, clockwise from the top right. */
-const TOOLS: { id: string; d: string }[] = [
-  { id: "mail", d: "M4 6.5h16v11H4z|M4.5 7l7.5 6 7.5-6" },
-  { id: "chat", d: "M12 4.5c4.4 0 8 2.9 8 6.5s-3.6 6.5-8 6.5c-.9 0-1.8-.1-2.6-.4L5 19l1.2-3.3C4.8 14.5 4 12.9 4 11c0-3.6 3.6-6.5 8-6.5z" },
-  { id: "crm", d: "M12 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z|M5 19.5c.8-3.2 3.6-5 7-5s6.2 1.8 7 5" },
-  { id: "calendar", d: "M4.5 6h15v13.5h-15z|M4.5 10h15|M8.5 4v3.5|M15.5 4v3.5" },
-  { id: "doc", d: "M6.5 3.5h7.5l4 4v13h-11.5z|M13.5 3.5v4.5h4.5|M9 12.5h6|M9 16h6" },
-  { id: "data", d: "M12 4c4.1 0 7 1.2 7 2.8S16.1 9.6 12 9.6 5 8.4 5 6.8 7.9 4 12 4z|M5 6.8v10.4C5 18.8 7.9 20 12 20s7-1.2 7-2.8V6.8|M5 12c0 1.6 2.9 2.8 7 2.8s7-1.2 7-2.8" },
+/** The library cards, clockwise from the top right, on an ellipse around the hub. */
+const CARDS: { id: string; src: string }[] = [
+  { id: "revenue", src: revenue },
+  { id: "security", src: security },
+  { id: "schedules", src: schedules },
+  { id: "support", src: support },
+  { id: "campaigns", src: campaigns },
+  { id: "finance", src: finance },
+]
+const SPOTS = [
+  { x: 66, y: -176 }, { x: 124, y: 0 }, { x: 66, y: 176 },
+  { x: -66, y: 176 }, { x: -124, y: 0 }, { x: -66, y: -176 },
 ]
 
-export function GravitreBars({ className }: { className?: string }) {
+function place(i: number) {
+  return SPOTS[i]
+}
+
+/** The library's hub: a dark tile with three green bars. */
+export function LibraryHub({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 640 367" aria-hidden="true" focusable="false">
-      <path className="sp-b1" d={BAR} />
-      <g transform="translate(0 207)">
-        <path className="sp-b2" d={BAR} />
-      </g>
+    <svg className={className} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+      <rect width="64" height="64" rx="16" fill="#22272D" />
+      <rect className="sp-bar" x="14" y="16" width="36" height="7" rx="3.5" fill="#4CC27F" />
+      <rect className="sp-bar" x="14" y="29" width="28" height="7" rx="3.5" fill="#2E9E5B" />
+      <rect className="sp-bar" x="14" y="42" width="20" height="7" rx="3.5" fill="#1F7A4A" />
     </svg>
   )
 }
@@ -57,32 +72,47 @@ export function Splash({ onDone }: { onDone?: () => void }) {
     <div className={reduced ? "splash reduced" : "splash"} data-testid="splash" role="status">
       <span className="sr-only">Gravitre is starting</span>
       <div className="sp-stage" aria-hidden="true">
-        <div className="sp-dots" />
-        <svg className="sp-orbit" viewBox="0 0 264 264"><circle cx="132" cy="132" r="128" /></svg>
-        <div className="sp-swirl">
-          {TOOLS.map((tool, i) => (
-            <div key={tool.id} className="sp-spoke" style={{ "--a": `${-60 + 60 * i}deg`, "--i": i } as CSSProperties}>
-              <div className="sp-line"><i className={i % 2 ? "sp-pulse info" : "sp-pulse"} /></div>
-              <div className="sp-tw">
-                <div className="sp-up">
-                <div className="sp-tile">
-                  <svg viewBox="0 0 24 24" className="ic line" width="22" height="22">
-                    {tool.d.split("|").map((d) => <path key={d} d={d} />)}
-                  </svg>
-                  <b className="sp-tick">
-                    <svg viewBox="0 0 24 24" width="12" height="12"><path d="M6 12.5l4 4L18 8" /></svg>
-                  </b>
-                </div>
-                </div>
+        <svg className="sp-grain" width="100%" height="100%">
+          <filter id="sp-grain-f" x="0" y="0" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" stitchTiles="stitch" />
+            <feColorMatrix values="0 0 0 0 0.15 0 0 0 0 0.13 0 0 0 0 0.1 0.9 0 0 0 -0.38" />
+          </filter>
+          <rect width="100%" height="100%" filter="url(#sp-grain-f)" />
+        </svg>
+        <div className="sp-blob" />
+        <div className="sp-field">
+        <svg className="sp-cables" width="1" height="1">
+          {CARDS.map((card, i) => {
+            const { x, y } = place(i)
+            const d = `M${x} ${y}Q0 ${y} 0 0`
+            const style = { "--i": i } as CSSProperties
+            return (
+              <g key={card.id} style={style}>
+                <path className="sp-cable" d={d} pathLength={1} />
+                <path className="sp-flow" d={d} pathLength={1} />
+              </g>
+            )
+          })}
+        </svg>
+        {CARDS.map((card, i) => {
+          const { x, y } = place(i)
+          const style = { "--x": `${x}px`, "--y": `${y}px`, "--i": i } as CSSProperties
+          return (
+            <div key={card.id} className="sp-tw" style={style}>
+              <div className="sp-card">
+                <img src={card.src} alt="" draggable={false} />
+                <b className="sp-tick">
+                  <svg viewBox="0 0 24 24" width="12" height="12"><path d="M6 12.5l4 4L18 8" /></svg>
+                </b>
               </div>
             </div>
-          ))}
+          )
+        })}
         </div>
-        <div className="sp-sys" />
         <div className="sp-hubx">
           <div className="sp-hubbeat">
-            <div className="sp-rim"><i /></div>
-            <div className="sp-hub"><GravitreBars className="sp-mark" /></div>
+            <div className="sp-halo" />
+            <LibraryHub className="sp-hub" />
           </div>
         </div>
         <div className="sp-word">Gravitre</div>

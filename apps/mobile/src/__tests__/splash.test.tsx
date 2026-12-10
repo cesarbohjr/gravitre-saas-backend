@@ -30,14 +30,15 @@ afterEach(() => {
 })
 
 describe("launch splash", () => {
-  it("announces the start, keeps the art from screen readers, and draws the six tools and the mark", () => {
+  it("announces the start, keeps the art from screen readers, and draws the six library cards and the hub", () => {
     act(() => root.render(<Splash />))
     const splash = host.querySelector("[data-testid=splash]")!
     expect(splash.getAttribute("role")).toBe("status")
     expect(splash.textContent).toContain("Gravitre is starting")
     expect(splash.querySelector(".sp-stage")!.getAttribute("aria-hidden")).toBe("true")
-    expect(splash.querySelectorAll(".sp-tile")).toHaveLength(6)
-    expect(splash.querySelectorAll(".sp-mark path")).toHaveLength(2)
+    expect(splash.querySelectorAll(".sp-card img")).toHaveLength(6)
+    expect(splash.querySelectorAll(".sp-cable")).toHaveLength(6)
+    expect(splash.querySelectorAll(".sp-hub .sp-bar")).toHaveLength(3)
     expect(splash.classList.contains("reduced")).toBe(false)
   })
 
