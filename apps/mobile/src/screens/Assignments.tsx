@@ -147,7 +147,6 @@ export function Assignments({ api, jobScope, stillCurrent, initiallyOnline, open
 
   return (
     <main className="screen">
-      <h1>Assignments</h1>
       {banner}
       {settled.map((line) => <p key={line} className="note">{line}</p>)}
       {loadError ? <p role="alert" className="note error">{loadError}</p> : null}

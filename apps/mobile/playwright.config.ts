@@ -20,6 +20,9 @@ export default defineConfig({
     { name: "android-chromium", use: { ...devices["Pixel 7"] } },
     // 320 CSS px wide: WCAG 1.4.10 reflow, the narrowest phone still in use.
     { name: "small-webkit", use: { ...devices["iPhone SE"] } },
+    // The app follows the phone's light or dark setting (native design, 2026-12-10).
+    { name: "iphone-webkit-dark", use: { ...devices["iPhone 13"], colorScheme: "dark" } },
+    { name: "android-chromium-dark", use: { ...devices["Pixel 7"], colorScheme: "dark" } },
   ],
   webServer: {
     command: "pnpm exec vite --port 1430 --strictPort",

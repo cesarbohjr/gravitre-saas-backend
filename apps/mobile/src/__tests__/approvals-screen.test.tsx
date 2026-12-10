@@ -37,7 +37,7 @@ const render = async (api: ReturnType<typeof fakeApi>, extra: Record<string, unk
   await flush()
 }
 const openFirst = async () => {
-  await act(async () => (host.querySelector(".card-open") as HTMLButtonElement).click())
+  await act(async () => (host.querySelector(".ap-row") as HTMLButtonElement).click())
 }
 
 beforeEach(() => { pending = [write]; localStorage.clear(); host = document.createElement("div"); document.body.append(host); root = createRoot(host) })
@@ -91,7 +91,7 @@ describe("mobile approvals: decide from the detail, never from the list", () => 
     expect(api.reject).toHaveBeenCalledTimes(1)
     expect(api.reject).toHaveBeenCalledWith("ap-1", "Wrong customer")
     expect(host.textContent).toContain("Rejected: Send renewal email")
-    expect(host.querySelector(".card-open")).not.toBeNull()
+    expect(host.querySelector(".ap-row")).not.toBeNull()
   })
 
   it("after an unconfirmed approve, stays on the detail with the hold announced, and survives a reopen", async () => {

@@ -11,7 +11,10 @@ import { createSessionKeeper } from "../src/lib/session-keeper"
 import { PRODUCTION_PROFILE } from "../src/lib/profile"
 import { memorySecureStore } from "../src/lib/secure-store"
 import { createVerifierVault } from "../src/lib/handoff"
+import { applyPlatform } from "../src/lib/platform"
 import "../src/styles.css"
+
+applyPlatform()
 
 const secure = memorySecureStore()
 // ?signedOut renders the sign-in screen: no session is seeded.

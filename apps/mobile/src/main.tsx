@@ -6,7 +6,10 @@ import { BUILD_PROFILE, PHONE_IDENTIFIERS, type PhoneProfile } from "./lib/profi
 import { StartupGate } from "./screens/StartupGate"
 import { inTauri, memorySecureStore, nativeSecureStore } from "./lib/secure-store"
 import { createVerifierVault } from "./lib/handoff"
+import { applyPlatform } from "./lib/platform"
 import "./styles.css"
+
+applyPlatform()
 
 
 async function openWeb(url: string): Promise<boolean> {

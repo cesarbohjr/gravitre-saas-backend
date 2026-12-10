@@ -1,13 +1,50 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { slaLine, sourcePhrase, typeLabel, type Approval } from "@web/components/approvals/decision-queue/model"
+import { formatDuration, matchesQuery, parseTime, riskLabel, slaLine, sourcePhrase, typeLabel, type Approval } from "@web/components/approvals/decision-queue/model"
+import { providerMark } from "@companion/brands"
 import type { Api } from "@companion/api"
 import { errorText } from "@companion/receipt"
 import { isUnconfirmed, reconcile, reconciledText, releaseUnconfirmed } from "@companion/recovery"
 import { decide, HELD, OFFLINE_DECISIONS, type Decision } from "../lib/decide"
 import { onConnectivity, onResume } from "../lib/lifecycle"
 import { ApprovalDetail } from "./ApprovalDetail"
+import { currentPlatform } from "../lib/platform"
+import { Icon } from "../ui/icons"
+
+type Risk = "all" | "high" | "medium" | "low"
+const RISKS: Risk[] = ["all", "high", "medium", "low"]
+const RISK_NAME: Record<Risk, string> = { all: "All", high: "High", medium: "Medium", low: "Low" }
+
+/** How long ago it was asked for, as the list shows it ("2 min", "3 h"). */
+export function waitingFor(a: Approval, now = Date.now()): string | null {
+  const t = parseTime(a.requestedAt)
+  return t == null ? null : formatDuration(now - t)
+}
+
+/**
+ * The row's second line: who asked and why it waits. The time already shows at the right, so only a
+ * deadline or a breach is added.
+ */
+export function rowLine(a: Approval, now = Date.now()): string {
+  const why = a.context.approvalReason || `${typeLabel(a)}${sourcePhrase(a)}`
+  const sla = slaLine(a, now)
+  const due = sla && (sla.breached || parseTime(a.slaDeadline) != null) ? sla.text.replace(/ · waiting .*$/, "") : null
+  return [a.requestedBy, why, due].filter(Boolean).join(" · ")
+}
+
+/** A short label for the connector the request writes to ("GM" for Gmail), or null when unknown. */
+export function appBadge(a: Approval): { short: string; name: string } | null {
+  const mark = providerMark(a.context.integration ?? a.context.tool)
+  if (!mark) return null
+  // "HubSpot" → HS, "Google Sheets" → GS, "Gmail" → GM.
+  const words = mark.name.split(/\s+/).filter(Boolean)
+  const caps = mark.name.match(/[A-Z]/g) ?? []
+  const short = (words.length > 1 ? words[0][0] + words[1][0] : caps.length > 1 ? caps[0] + caps[1] : mark.name.slice(0, 2)).toUpperCase()
+  return { short, name: mark.name }
+}
 
 type Props = {
+  /** Told how many approvals wait, for the tab's badge. */
+  onCount?: (count: number) => void
   api: Pick<Api, "approvals" | "approvalHistory" | "approve" | "reject">
   scope: string
   environment?: string
@@ -20,7 +57,7 @@ type Props = {
  * Waiting approvals. A decision is made from the request's detail, after the person has seen what
  * it will do; the list itself never approves.
  */
-export function Approvals({ api, scope, environment = "production", stillCurrent, initiallyOnline, openWeb = () => {} }: Props) {
+export function Approvals({ api, scope, environment = "production", stillCurrent, initiallyOnline, openWeb = () => {}, onCount }: Props) {
   const [items, setItems] = useState<Approval[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [online, setOnline] = useState(initiallyOnline ?? navigator.onLine)
@@ -29,6 +66,12 @@ export function Approvals({ api, scope, environment = "production", stillCurrent
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null)
   const [settled, setSettled] = useState<string[]>([])
   const [, setTick] = useState(0)
+  const [risk, setRisk] = useState<Risk>("all")
+  const [query, setQuery] = useState("")
+  const android = currentPlatform() === "android"
+  // Read through a ref: a new callback from the app on every render must not reload the list.
+  const countTo = useRef(onCount)
+  countTo.current = onCount
   const status = useRef<HTMLParagraphElement>(null)
 
   const load = useCallback(async () => {
@@ -36,6 +79,7 @@ export function Approvals({ api, scope, environment = "production", stillCurrent
       const [pending, history] = await Promise.all([api.approvals(), api.approvalHistory()])
       if (!stillCurrent()) return
       setItems(pending)
+      countTo.current?.(pending.length)
       setLoadError(null)
       setSettled(reconciledText(reconcile(scope, pending, history)))
     } catch (err) {
@@ -91,29 +135,72 @@ export function Approvals({ api, scope, environment = "production", stillCurrent
     )
   }
 
+  const shown = (items ?? []).filter((a) => (risk === "all" || a.context.riskLevel === risk) && matchesQuery(a, query))
+  // Oldest first: what has waited longest is at the top.
+  shown.sort((x, y) => (parseTime(x.requestedAt) ?? 0) - (parseTime(y.requestedAt) ?? 0))
+  const count = (r: Risk) => (items ?? []).filter((a) => r === "all" || a.context.riskLevel === r).length
+
   return (
     <main className="screen">
-      <h1>Approvals</h1>
-      {banner}
+      {android ? (
+        <div className="search">
+          <Icon name="search" size={22} />
+          <label htmlFor="approval-search" className="sr-only">Search approvals</label>
+          <input id="approval-search" type="search" placeholder="Search approvals" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+      ) : null}
+      {items?.length ? (
+        <div className="seg" role="group" aria-label="Filter by risk">
+          {RISKS.map((r) => (
+            <button key={r} aria-pressed={risk === r} onClick={() => setRisk(r)}>
+              {android && risk === r ? <Icon name="check" size={18} /> : null}
+              {RISK_NAME[r]}{r === "all" ? ` ${count(r)}` : ""}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {!online ? <p role="status" className="note">{OFFLINE_DECISIONS}</p> : null}
+      {/* A decision's result floats above the tab bar: a glass toast on iOS, a snackbar on Android. */}
+      {message ? <p ref={status} tabIndex={-1} role="status" className={`toast ${message.tone}`}>{message.text}</p> : null}
       {settled.map((line) => <p key={line} className="note">{line}</p>)}
       {loadError ? <p role="alert" className="note error">{loadError}</p> : null}
-      {items === null && !loadError ? <p>Loading approvals…</p> : null}
-      {items?.length === 0 ? <p>Nothing is waiting for you.</p> : null}
-      <ul className="list">
-        {items?.map((a) => {
-          const sla = slaLine(a)
-          const held = isUnconfirmed(scope, a.id)
-          return (
-            <li key={a.id} className="card">
-              <button className="card-open" onClick={() => { setMessage(null); setOpenId(a.id) }}>
-                <h2>{a.title}</h2>
-                <p className="muted">{typeLabel(a)}{sourcePhrase(a)}{sla ? ` · ${sla.text}` : ""}</p>
-                {held ? <p className="note">{HELD}</p> : null}
-              </button>
-            </li>
-          )
-        })}
-      </ul>
+      {items === null && !loadError ? <p className="muted">Loading approvals…</p> : null}
+      {items?.length === 0 ? <p className="muted">Nothing is waiting for you.</p> : null}
+      {items?.length && !shown.length ? <p className="muted">Nothing matches.</p> : null}
+      {shown.length ? (
+        <>
+          <h2 className="sec-h">{android ? `Waiting on you · ${shown.length}` : "Waiting on you"}{android ? null : <span>Oldest first</span>}</h2>
+          <ul className="grp">
+            {shown.map((a) => {
+              const held = isUnconfirmed(scope, a.id)
+              const ago = waitingFor(a)
+              const badge = appBadge(a)
+              const level = a.context.riskLevel
+              return (
+                <li key={a.id}>
+                  <button className="ap-row" onClick={() => { setMessage(null); setOpenId(a.id) }}>
+                    <span className="av" aria-hidden="true">{a.requestedBy.trim().charAt(0).toUpperCase() || "?"}</span>
+                    <span className="ap-main">
+                      <span className="ap-top">
+                        <span className="ap-title">{a.title}</span>
+                        {ago ? <span className="ap-time"><span className="sr-only">, waiting </span>{ago}</span> : null}
+                      </span>
+                      <span className="ap-sub" style={{ display: "block" }}>
+                        {rowLine(a)}
+                      </span>
+                      <span className="ap-meta">
+                        {badge ? <span className="app" title={badge.name}><span aria-hidden="true">{badge.short}</span><span className="sr-only">{badge.name}</span></span> : null}
+                        <span className={`pill${level ? ` risk-${level}` : ""}`}>{riskLabel(level)}</span>
+                      </span>
+                      {held ? <span className="held" style={{ display: "block" }}>{HELD}</span> : null}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      ) : null}
     </main>
   )
 }

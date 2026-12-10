@@ -142,6 +142,8 @@ describe("App workspace switch", () => {
     await act(async () => root.render(<App keeper={keeper} openWeb={async () => true} listenForLinks={() => () => {}} />))
     await flush(); await flush()
     expect(host.querySelector("#workspace-select")).toBeNull()
-    expect(host.querySelector(".workspace")!.textContent).toBe("Acme")
+    // The letter tile is decoration (hidden from screen readers); the name is what is announced.
+    expect(host.querySelector(".workspace .ws-name")!.textContent).toBe("Acme")
+    expect(host.querySelector(".workspace .ws")!.getAttribute("aria-hidden")).toBe("true")
   })
 })

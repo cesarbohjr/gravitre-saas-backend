@@ -15,6 +15,15 @@ import { createVerifierVault, type VerifierVault } from "./lib/handoff"
 import { memorySecureStore } from "./lib/secure-store"
 import { NOT_REMEMBERED, SESSION_ENDED, type SessionKeeper } from "./lib/session-keeper"
 import { PRODUCTION_PROFILE, type PhoneProfile } from "./lib/profile"
+import { Icon, type IconName } from "./ui/icons"
+
+type Tab = "approvals" | "assignments" | "activity" | "ask"
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
+  { id: "approvals", label: "Approvals", icon: "shield" },
+  { id: "assignments", label: "Assignments", icon: "list" },
+  { id: "activity", label: "Activity", icon: "pulse" },
+  { id: "ask", label: "Ask", icon: "bubble" },
+]
 
 export function App(props: {
   keeper: SessionKeeper
@@ -30,7 +39,9 @@ export function App(props: {
   const session = useSyncExternalStore(keeper.subscribe, keeper.get)
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [tab, setTab] = useState<"approvals" | "assignments" | "activity" | "ask">("approvals")
+  const [tab, setTab] = useState<Tab>("approvals")
+  // How many approvals wait in this workspace, for the tab's badge. Reported by the Approvals screen.
+  const [waiting, setWaiting] = useState<{ scope: string; count: number } | null>(null)
   const [me, setMe] = useState<Me | null>(null)
   const [talk, setTalk] = useState(false)
   // The Ask conversation Talk continues, when opened from one, and the workspace it belongs to.
@@ -86,6 +97,7 @@ export function App(props: {
   return (
     <>
       <header className="top">
+        <h1 className="lt">{TABS.find((t) => t.id === tab)?.label}</h1>
         <WorkspacePicker
           choices={workspaceChoices(me)}
           current={pinned.orgId}
@@ -98,7 +110,7 @@ export function App(props: {
       </header>
       {notice ? <p role="status" className="note banner">{notice}</p> : null}
       {tab === "approvals" ? (
-        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} />
+        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} onCount={(count) => setWaiting({ scope, count })} />
       ) : tab === "assignments" ? (
         <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} />
       ) : tab === "ask" ? (
@@ -137,10 +149,19 @@ export function App(props: {
         />
       )}
       <nav className="tabs" aria-label="Sections">
-        <button className={tab === "approvals" ? "on" : ""} aria-current={tab === "approvals" ? "page" : undefined} onClick={() => setTab("approvals")}>Approvals</button>
-        <button className={tab === "assignments" ? "on" : ""} aria-current={tab === "assignments" ? "page" : undefined} onClick={() => setTab("assignments")}>Assignments</button>
-        <button className={tab === "activity" ? "on" : ""} aria-current={tab === "activity" ? "page" : undefined} onClick={() => setTab("activity")}>Activity</button>
-        <button className={tab === "ask" ? "on" : ""} aria-current={tab === "ask" ? "page" : undefined} onClick={() => setTab("ask")}>Ask</button>
+        {TABS.map((t) => {
+          const badge = t.id === "approvals" && waiting?.scope === scope && waiting.count > 0 ? waiting.count : 0
+          return (
+            <button key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+              <span className="ind">
+                <Icon name={t.icon} size={24} />
+                {badge ? <span className="badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span> : null}
+              </span>
+              {t.label}
+              {badge ? <span className="sr-only">, {badge} waiting</span> : null}
+            </button>
+          )
+        })}
       </nav>
       <footer className="bar">
         <button className="btn secondary" onClick={() => {

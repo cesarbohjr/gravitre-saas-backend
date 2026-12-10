@@ -72,7 +72,6 @@ export function Activity({ api, appBase, orgId, environment, stillCurrent, openU
   let lastDay = ""
   return (
     <main className="screen">
-      <h1>Activity</h1>
       {offline}
       {error ? (
         <div role="alert" className="note error">

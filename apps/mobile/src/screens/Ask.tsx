@@ -124,7 +124,6 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline, onTalk 
   if (!open) {
     return (
       <main className="screen">
-        <h1>Ask</h1>
         {offline}
         <button className="btn primary" onClick={() => void openConv(null)}>New conversation</button>
         {listError ? (

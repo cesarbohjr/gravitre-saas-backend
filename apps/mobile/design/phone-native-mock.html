@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gravitre phone · native iOS + Android redesign</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0">
+<style>
+/* ---------- Brand tokens: copied from ExtensionDesktop .g / .g.dark ---------- */
+.light{--cv:#f4f4f1;--s1:#ffffff;--s2:#f7f7f4;--s3:#efefea;--sa:#f3fbf7;--t1:#141513;--t2:#3f403b;--t3:#55564f;--bs:#efefea;--bd:#e4e4df;--bx:#cbcbc3;--br:#0b8a5c;--brh:#0a7d53;--brs:#ddf3e8;--brk:#0a6b47;--ok:#0b8a5c;--onbr:#ffffff;--sig:#2b59e0;--sigs:#eef2ff;--ap:#e2a33a;--apk:#8a5a06;--aps:#fbf1dc;--dg:#a3333d;--dgk:#8f2a33;--dgs:#fbe9ea;--ondg:#ffffff;--carbon:#141513;
+  --glass:rgba(255,255,255,.66);--glassb:rgba(255,255,255,.9);--glassline:rgba(20,21,19,.08);--scrim:rgba(20,21,19,.28);
+  --sc-h:#e9e9e3;--sc-hh:#e3e3dc;--av-ava:#5b5bd6;--av-rhea:#1f7a6e;--av-otto:#8a5a06;--av-milo:#a5563c;--ws:#a8650b}
+.dark{--cv:#101214;--s1:#181b1f;--s2:#1d2024;--s3:#22262b;--sa:#123a2d;--t1:#f0f2f4;--t2:#cbd1d6;--t3:#a2adb6;--bs:#2b2f34;--bd:#353a3f;--bx:#4b5157;--br:#19c37d;--brh:#34d08f;--brs:#123a2d;--brk:#7fe0b4;--ok:#19c37d;--onbr:#05261a;--sig:#7aa3e3;--sigs:#1b2638;--ap:#d9a548;--apk:#e6c27f;--aps:#33291a;--dg:#e07272;--dgk:#ec9a9a;--dgs:#3a2023;--ondg:#2b0b0e;--carbon:#0b0c0e;
+  --glass:rgba(38,42,47,.62);--glassb:rgba(58,63,69,.8);--glassline:rgba(255,255,255,.1);--scrim:rgba(0,0,0,.5);
+  --sc-h:#262a2f;--sc-hh:#2c3136;--av-ava:#9c9cf2;--av-rhea:#58c2b2;--av-otto:#e6c27f;--av-milo:#e69a80;--ws:#d9a548}
+
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Geist',ui-sans-serif,system-ui,sans-serif;background:#d9d9d3;color:#141513;-webkit-font-smoothing:antialiased}
+.mono{font-family:'Geist Mono',ui-monospace,monospace}
+.ms{font-family:'Material Symbols Rounded';font-weight:400;font-style:normal;font-size:24px;line-height:1;letter-spacing:normal;text-transform:none;display:inline-block;white-space:nowrap;-webkit-font-feature-settings:'liga';font-feature-settings:'liga';font-variation-settings:'FILL' 0,'wght' 400,'GRAD' 0,'opsz' 24;flex:none}
+.ms.f{font-variation-settings:'FILL' 1,'wght' 400,'GRAD' 0,'opsz' 24}
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* ---------- page ---------- */
+.page{padding:56px 64px 80px}
+.page h1{font-size:44px;letter-spacing:-.02em;font-weight:700}
+.page .lede{font-size:18px;color:#3f403b;max-width:1100px;margin-top:10px;line-height:1.5}
+.sheet-h{display:flex;align-items:flex-end;gap:24px;margin:52px 0 22px}
+.sheet-h h2{font-size:30px;font-weight:650;letter-spacing:-.01em}
+.sheet-h span{font-size:16px;color:#55564f}
+.grid{display:grid;grid-template-columns:repeat(6,auto);gap:44px 36px;justify-content:start}
+.cell{display:flex;flex-direction:column;gap:12px}
+.cell .lab{font-size:17px;font-weight:600;color:#141513;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:410px}
+.cell .lab b{font-family:'Geist Mono';font-weight:500;color:#55564f;margin-right:8px}
+.notes{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:28px;max-width:2400px}
+.notes section{background:#fff;border-radius:20px;padding:26px 30px;border:1px solid #e4e4df}
+.notes h3{font-size:20px;margin-bottom:12px;display:flex;align-items:center;gap:10px}
+.notes li{font-size:15px;line-height:1.55;color:#3f403b;margin:0 0 7px 18px}
+.notes li b{color:#141513}
+
+/* ---------- device ---------- */
+.ph{position:relative;overflow:hidden;background:var(--cv);color:var(--t1);font-size:15px;line-height:1.35;flex:none}
+.ios.ph{width:402px;height:874px;border-radius:58px;box-shadow:0 0 0 10px #1b1c1e,0 0 0 11px #3a3b3e,0 24px 50px -16px rgba(0,0,0,.45)}
+.and.ph{width:412px;height:915px;border-radius:44px;box-shadow:0 0 0 9px #1d1e20,0 0 0 10px #3c3d40,0 24px 50px -16px rgba(0,0,0,.45)}
+.scr{position:absolute;inset:0;overflow:hidden}
+
+/* iOS status bar + island + home indicator */
+.ios .sb{position:absolute;top:0;left:0;right:0;height:54px;display:flex;align-items:center;justify-content:space-between;padding:6px 34px 0 50px;z-index:30;font-weight:600;font-size:17px;letter-spacing:-.01em}
+.ios .island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:124px;height:36px;border-radius:20px;background:#000;z-index:31}
+.ios .sb .r{display:flex;gap:6px;align-items:center}
+.ios .hi{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:140px;height:5px;border-radius:3px;background:var(--t1);z-index:40}
+/* Android status bar + camera + gesture handle */
+.and .sb{position:absolute;top:0;left:0;right:0;height:44px;display:flex;align-items:center;justify-content:space-between;padding:4px 22px 0 26px;z-index:30;font-size:14.5px;font-weight:500}
+.and .sb .r{display:flex;gap:3px;align-items:center}
+.and .sb .ms{font-size:17px}
+.and .cam{position:absolute;top:14px;left:50%;transform:translateX(-50%);width:20px;height:20px;border-radius:50%;background:#000;z-index:31}
+.and .gh{position:absolute;bottom:9px;left:50%;transform:translateX(-50%);width:108px;height:4px;border-radius:2px;background:var(--t1);opacity:.8;z-index:40}
+
+/* shared atoms */
+.av{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:var(--s1);box-shadow:0 0 0 1px var(--bd);flex:none}
+.av svg{width:60%;height:60%;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.app{display:inline-flex;align-items:center;justify-content:center;font-family:'Geist Mono';font-size:9.5px;font-weight:500;width:22px;height:18px;border-radius:5px;background:var(--s3);color:var(--t2);box-shadow:inset 0 0 0 1px var(--bd);flex:none;letter-spacing:.02em}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;font-size:12px;font-weight:500;padding:3px 9px 3px 8px;white-space:nowrap}
+.pill i{width:6px;height:6px;border-radius:50%;display:block}
+.p-wait{background:var(--aps);color:var(--apk)}.p-wait i{background:var(--ap)}
+.p-run{background:var(--sigs);color:var(--sig)}.p-run i{background:var(--sig)}
+.p-done{background:var(--brs);color:var(--brk)}.p-done i{background:var(--ok)}
+.p-fail{background:var(--dgs);color:var(--dgk)}.p-fail i{background:var(--dg)}
+.p-n{background:var(--s3);color:var(--t2)}
+.risk-m{background:var(--aps);color:var(--apk)}.risk-l{background:var(--brs);color:var(--brk)}.risk-h{background:var(--dgs);color:var(--dgk)}
+.mark{display:inline-flex;align-items:center;justify-content:center;background:var(--br);color:#fff}
+.dark .mark{background:#0b8a5c}
+.mark svg{fill:#fff}
+.ws{display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:var(--ws);color:#fff;font-weight:700;font-size:12px;flex:none}
+.dark .ws{color:#2a1a02}
+.old{color:var(--t3);text-decoration:line-through;text-decoration-thickness:1.2px}
+.new{background:var(--brs);color:var(--brk);border-radius:6px;padding:1px 7px;font-weight:500}
+.t2{color:var(--t2)}.t3{color:var(--t3)}
+.link{color:var(--br)}
+.dark .link{color:var(--brk)}
+.orb{border-radius:50%;background:radial-gradient(circle at 36% 30%,#5fe3a8 0%,#19c37d 38%,#0b8a5c 80%,#086a47 100%);box-shadow:0 0 0 18px rgba(25,195,125,.10),0 0 0 44px rgba(25,195,125,.06),0 30px 90px -10px rgba(11,138,92,.55)}
+.orb.idle{background:radial-gradient(circle at 36% 30%,#c3cad0 0%,#8d979f 45%,#5f6870 100%);box-shadow:0 0 0 18px rgba(130,140,150,.10),0 20px 60px -10px rgba(60,70,80,.4)}
+.wave{display:flex;align-items:center;gap:5px;height:44px}
+.wave b{width:5px;border-radius:3px;background:var(--br);display:block}
+
+/* ============ iOS (Liquid Glass) ============ */
+.ios{font-size:17px}
+.glass{background:var(--glass);backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);box-shadow:inset 0 0 0 .5px var(--glassline),inset 0 1px 0 rgba(255,255,255,.35),0 6px 20px -8px rgba(0,0,0,.25)}
+.dark .glass{box-shadow:inset 0 0 0 .5px var(--glassline),inset 0 1px 0 rgba(255,255,255,.08),0 6px 20px -8px rgba(0,0,0,.6)}
+.gbtn{width:44px;height:44px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--t1);flex:none}
+.gcap{height:44px;border-radius:22px;display:inline-flex;align-items:center;gap:2px;padding:0 4px;color:var(--t1)}
+.gcap .gi{width:40px;height:44px;display:inline-flex;align-items:center;justify-content:center}
+.ios .nav{position:absolute;top:54px;left:0;right:0;height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:20}
+.ios .edge{position:absolute;top:0;left:0;right:0;height:120px;z-index:15;background:linear-gradient(var(--cv) 45%,transparent);pointer-events:none}
+.ios .body{position:absolute;top:106px;left:0;right:0;bottom:0;padding:0 16px 120px;overflow:hidden}
+.ios .lt{font-size:34px;font-weight:700;letter-spacing:-.025em;line-height:1.1;margin:2px 4px 2px}
+.ios .lsub{display:inline-flex;align-items:center;gap:7px;font-size:15px;color:var(--t2);margin:6px 4px 14px;font-weight:500}
+.ios .sec-h{font-size:15px;font-weight:600;color:var(--t2);margin:20px 18px 8px;display:flex;justify-content:space-between}
+.ios .sec-h span{font-weight:400;color:var(--t3)}
+.ios .grp{background:var(--s1);border-radius:26px;overflow:hidden}
+.dark.ios .grp{background:var(--s2)}
+.ios .row{display:flex;gap:12px;padding:13px 16px;align-items:flex-start;position:relative}
+.ios .row+.row::before{content:'';position:absolute;top:0;left:60px;right:0;height:.5px;background:var(--bd)}
+.ios .row.np+.row::before,.ios .row.flat+.row.flat::before{left:16px}
+.ios .rt{font-size:17px;font-weight:600;letter-spacing:-.01em;line-height:1.25}
+.ios .rs{font-size:15px;color:var(--t2);margin-top:2px}
+.ios .rm{display:flex;gap:6px;align-items:center;margin-top:8px}
+.ios .tm{font-size:15px;color:var(--t3);white-space:nowrap}
+.ios .foot{font-size:13px;color:var(--t3);margin:8px 18px 0;line-height:1.4}
+.seg{display:flex;background:var(--s3);border-radius:20px;padding:3px;height:36px;margin:0 2px}
+.dark .seg{background:var(--s3)}
+.seg div{flex:1;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:500;border-radius:17px;color:var(--t2)}
+.seg .on{background:var(--s1);color:var(--t1);font-weight:600;box-shadow:0 2px 8px -2px rgba(0,0,0,.15)}
+.dark .seg .on{background:#3a3f45}
+/* floating tab bar */
+.tabbar{position:absolute;left:21px;right:21px;bottom:25px;height:64px;border-radius:32px;display:flex;align-items:center;padding:4px;z-index:25}
+.tabbar .tb{flex:1;height:56px;border-radius:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10.5px;font-weight:600;color:var(--t1);position:relative}
+.tabbar .tb svg{width:25px;height:25px}
+.tabbar .tb.on{color:var(--br);background:rgba(20,21,19,.07)}
+.dark .tabbar .tb.on{background:rgba(255,255,255,.1);color:var(--brh)}
+.tabbar .tb.on svg{fill:currentColor;fill-opacity:.18}
+.badge{position:absolute;top:4px;left:calc(50% + 6px);min-width:19px;height:19px;border-radius:10px;background:var(--ap);color:#2a1a02;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px;box-shadow:0 0 0 2px var(--glassb)}
+.ios .btnp{height:52px;border-radius:26px;background:var(--br);color:var(--onbr);font-size:17px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 22px -10px rgba(11,138,92,.7)}
+.ios .btng{height:52px;border-radius:26px;font-size:17px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
+/* sheets */
+.dim{position:absolute;inset:0;background:var(--scrim);z-index:50}
+.isheet{position:absolute;left:8px;right:8px;bottom:8px;border-radius:40px;z-index:60;padding:14px 16px 22px;background:var(--glassb);backdrop-filter:blur(30px) saturate(1.8);-webkit-backdrop-filter:blur(30px) saturate(1.8);box-shadow:inset 0 0 0 .5px var(--glassline),0 -10px 40px -10px rgba(0,0,0,.3)}
+.light .isheet{background:rgba(249,249,247,.94)}
+.dark .isheet{background:rgba(32,35,39,.94)}
+.isheet.full{left:0;right:0;bottom:0;top:62px;border-radius:40px 40px 0 0}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--bx);margin:0 auto 10px}
+.ish{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.ish b{font-size:17px;font-weight:600}
+.pushback{position:absolute;inset:0;transform:scale(.92) translateY(14px);border-radius:40px;overflow:hidden;z-index:1;filter:brightness(.8)}
+/* bottom toolbar (detail) */
+.ibar{position:absolute;left:0;right:0;bottom:0;padding:12px 20px 34px;z-index:22;background:linear-gradient(transparent,var(--cv) 30%)}
+.toast-i{position:absolute;left:16px;right:16px;bottom:104px;border-radius:26px;padding:10px 10px 10px 12px;display:flex;align-items:center;gap:12px;z-index:26}
+.tile{width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;flex:none}
+
+/* ============ Android (Material 3 Expressive) ============ */
+.and{font-size:16px;letter-spacing:.005em}
+.and .tab-top{position:absolute;top:44px;left:0;right:0;height:64px;display:flex;align-items:center;padding:0 4px 0 4px;gap:2px;z-index:20;background:var(--cv)}
+.and .tab-top .ttl{font-size:22px;font-weight:500;flex:1;padding-left:4px;letter-spacing:0}
+.iconbtn{width:48px;height:48px;display:flex;align-items:center;justify-content:center;border-radius:50%;color:var(--t1);flex:none}
+.and .body{position:absolute;top:108px;left:0;right:0;bottom:0;overflow:hidden;padding:0 0 100px}
+.and .hl{font-size:32px;font-weight:500;letter-spacing:-.01em;padding:4px 16px 0}
+.and .sub{font-size:14px;color:var(--t2);padding:4px 16px 0}
+.search{height:56px;border-radius:28px;background:var(--sc-h);display:flex;align-items:center;gap:12px;padding:0 6px 0 16px;margin:0 16px;color:var(--t2);font-size:16px}
+.search .grow{flex:1}
+.chips{display:flex;gap:8px;padding:14px 16px 6px;overflow:hidden}
+.chip{height:32px;border-radius:8px;border:1px solid var(--bx);display:flex;align-items:center;gap:6px;padding:0 12px;font-size:14px;font-weight:500;color:var(--t2);white-space:nowrap}
+.chip.on{background:var(--brs);border-color:transparent;color:var(--brk)}
+.chip .ms{font-size:18px}
+.and .shd{font-size:14px;font-weight:500;color:var(--br);padding:18px 16px 6px}
+.dark.and .shd{color:var(--brk)}
+.li{display:flex;gap:16px;padding:12px 16px 12px 16px;align-items:flex-start;position:relative}
+.li .lt1{font-size:16px;font-weight:500;line-height:1.3}
+.li .lt2{font-size:14px;color:var(--t2);margin-top:2px}
+.li .tr{font-size:12px;color:var(--t3);white-space:nowrap;margin-top:3px}
+.card{background:var(--s1);border-radius:16px;margin:0 16px 8px;overflow:hidden}
+.dark .card{background:var(--s2)}
+.card.out{background:transparent;border:1px solid var(--bd)}
+.mcard{background:var(--s2);border-radius:20px;margin:0 12px 6px}
+.light .mcard{background:#fbfbf9;box-shadow:0 0 0 1px var(--bs)}
+.navbar{position:absolute;left:0;right:0;bottom:0;height:88px;padding-bottom:24px;background:var(--s3);display:flex;z-index:25}
+.light .navbar{background:#ecece6}
+.navbar .ni{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:500;color:var(--t2)}
+.navbar .ind{width:56px;height:32px;border-radius:16px;display:flex;align-items:center;justify-content:center;position:relative;color:var(--t2)}
+.navbar .on .ind{background:var(--brs);color:var(--brk)}
+.navbar .on{color:var(--t1);font-weight:600}
+.navbar .badge{top:-2px;left:30px;height:16px;min-width:16px;font-size:11px;box-shadow:none}
+.fab-x{position:absolute;right:16px;bottom:104px;height:56px;border-radius:16px;background:var(--brs);color:var(--brk);display:flex;align-items:center;gap:10px;padding:0 20px 0 16px;font-size:16px;font-weight:500;z-index:24;box-shadow:0 4px 10px -2px rgba(0,0,0,.2)}
+.abtn{height:48px;border-radius:24px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:500;padding:0 22px}
+.abtn.fill{background:var(--br);color:var(--onbr)}
+.abtn.tonal{background:var(--brs);color:var(--brk)}
+.abtn.outl{border:1px solid var(--bx);color:var(--t1)}
+.abtn.err{background:var(--dg);color:var(--ondg)}
+.abtn.text{color:var(--br);padding:0 14px}
+.dark .abtn.text{color:var(--brk)}
+.abtn.lg{height:56px;border-radius:28px;font-size:16px}
+.asheet{position:absolute;left:0;right:0;bottom:0;border-radius:28px 28px 0 0;background:var(--s1);z-index:60;padding:8px 0 40px}
+.dark .asheet{background:#20242a}
+.asheet .handle{width:32px;height:4px;border-radius:2px;background:var(--t3);opacity:.5;margin:14px auto 18px}
+.snack{position:absolute;left:12px;right:12px;bottom:100px;min-height:48px;border-radius:6px;background:#2f3133;color:#eff1f1;display:flex;align-items:center;padding:4px 8px 4px 16px;font-size:14px;z-index:26;box-shadow:0 4px 12px -2px rgba(0,0,0,.3)}
+.dark .snack{background:#e2e4e6;color:#1b1d20}
+.snack .act{margin-left:auto;color:#7fe0b4;font-weight:600;padding:10px 12px}
+.dark .snack .act{color:#0a6b47}
+.tf{border:1px solid var(--bx);border-radius:6px;padding:14px 16px;position:relative;font-size:16px;min-height:96px}
+.tf.focus{border:2px solid var(--br)}
+.tf label{position:absolute;top:-9px;left:12px;background:var(--s1);padding:0 4px;font-size:12px;color:var(--br)}
+.dark .tf label{background:#20242a;color:var(--brk)}
+.sw{width:52px;height:32px;border-radius:16px;background:var(--br);position:relative;flex:none}
+.sw::after{content:'';position:absolute;right:4px;top:4px;width:24px;height:24px;border-radius:50%;background:var(--onbr)}
+.dark .sw::after{background:#05261a}
+.isw{width:64px;height:28px;border-radius:14px;background:var(--br);position:relative;flex:none}
+.isw::after{content:'';position:absolute;right:2px;top:2px;width:38px;height:24px;border-radius:12px;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.2)}
+.radio{width:20px;height:20px;border-radius:50%;border:2px solid var(--t2);flex:none;position:relative}
+.radio.on{border-color:var(--br)}
+.radio.on::after{content:'';position:absolute;inset:3px;border-radius:50%;background:var(--br)}
+</style></head>
+<body>
+<div class="page" id="page"></div>
+<script>
+/* Gravitre phone — native iOS (Liquid Glass) + Android (Material 3 Expressive) design mock.
+   Placeholder data mirrors the desktop / extension designs (Trust & Safety → Approvals). */
+
+// ---------- iOS SF-Symbols-style glyphs ----------
+const P = {
+  shield:'M12 3l7.5 3v5.2c0 4.6-3.1 8.4-7.5 9.8-4.4-1.4-7.5-5.2-7.5-9.8V6z|M8.6 12.1l2.4 2.4 4.4-4.7',
+  list:'M10 6.5h10|M10 12h10|M10 17.5h10|M3.8 6.4l1.4 1.4 2.4-2.6|M3.8 11.9l1.4 1.4 2.4-2.6|M4 17.5h3',
+  pulse:'M2.5 12.5h4l2.3-6.5 4.4 13 2.6-7.5 1.4 1h4.3',
+  bubble:'M12 3.8c4.9 0 8.6 3.2 8.6 7.3s-3.7 7.3-8.6 7.3c-1 0-2-.1-2.9-.4L4.8 20l1.3-3.7c-1.7-1.4-2.7-3.2-2.7-5.2 0-4.1 3.7-7.3 8.6-7.3z',
+  chevL:'M14.5 5l-7 7 7 7', chevR:'M9.5 5l7 7-7 7', chevD:'M6 9.5l6 6 6-6', chevUD:'M8 9l4-4 4 4|M8 15l4 4 4-4',
+  x:'M6.5 6.5l11 11|M17.5 6.5l-11 11', check:'M5 12.5l4.5 4.5L19 7.5',
+  mic:'M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3z|M6 11.5a6 6 0 0 0 12 0|M12 17.5v3',
+  micoff:'M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-.3 1.3|M9 9v2.5a3 3 0 0 0 4.6 2.5|M6 11.5a6 6 0 0 0 9.5 4.9|M18 11.5a6 6 0 0 1-.4 2.1|M12 17.5v3|M4 4l16 16',
+  up:'M12 19V5.5|M6 11.5l6-6 6 6', plus:'M12 5v14|M5 12h14', more:'M6 12h.01|M12 12h.01|M18 12h.01',
+  compose:'M11 4.5H6.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V13|M18 3.5l2.5 2.5-8 8-3.3.8.8-3.3z',
+  wave:'M4 10v4|M8 7v10|M12 4v16|M16 8v8|M20 11v2', filter:'M4 7h16|M7 12h10|M10 17h4',
+  lock:'M7 11V8a5 5 0 0 1 10 0v3|M5.5 11h13v9h-13z', ext:'M14 4.5h5.5V10|M19.5 4.5l-8 8|M17 13.5v5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5',
+  phone:'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3z|M11 18h2',
+  desk:'M3.5 5h17v11h-17z|M9 20h6|M12 16v4', globe:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M3 12h18|M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z',
+  puzzle:'M10 4.5a2 2 0 0 1 4 0V6h4v4h-1.5a2 2 0 0 0 0 4H18v4h-4v-1.5a2 2 0 0 0-4 0V18H6v-4h1.5a2 2 0 0 0 0-4H6V6h4z',
+  bell:'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z|M10 20.5a2 2 0 0 0 4 0', moon:'M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z',
+  car:'M5 16.5V12l2-5h10l2 5v4.5|M4 12h16v4.5H4z|M7 19v-2.5|M17 19v-2.5|M7.5 14.2h.01|M16.5 14.2h.01',
+  face:'M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8|M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8|M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16|M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16|M9 9.5v1|M15 9.5v1|M12 9.5v3.5h-1|M9.5 16c1.5 1 3.5 1 5 0',
+  help:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z|M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6|M12 17h.01',
+  out:'M14 4.5H6.5v15H14|M10 12h10|M16.5 8.5L20 12l-3.5 3.5', kbd:'M3.5 7h17v10h-17z|M7 10.5h.01|M10.5 10.5h.01|M14 10.5h.01|M17 10.5h.01|M8 14h8',
+  hour:'M7 3.5h10|M7 20.5h10|M8 3.5c0 4 4 5 4 8.5s-4 4.5-4 8.5|M16 3.5c0 4-4 5-4 8.5s4 4.5 4 8.5', pause:'M8.5 5.5v13|M15.5 5.5v13', play:'M8 5.5l11 6.5-11 6.5z',
+  stop:'M7 7h10v10H7z', warn:'M12 4l9 16H3z|M12 10v4.5|M12 17.5h.01', key:'M14.5 4a5.5 5.5 0 1 1-4.3 8.9L4 19.2V21h3v-2h2v-2h2l.8-.8A5.5 5.5 0 0 1 14.5 4z|M16 8h.01'
+};
+const I = (n, s) => `<svg class="i" viewBox="0 0 24 24" ${s?`style="${s}"`:''}>${P[n].split('|').map(d=>`<path d="${d}"/>`).join('')}</svg>`;
+const M = (n, f, s) => `<span class="ms${f?' f':''}" ${s?`style="${s}"`:''}>${n}</span>`;
+const MARK = `<svg viewBox="0 0 30 22" aria-hidden="true"><path d="M7 0h23l-4 6H3z M5 8h22l-4 6H1z M3 16h20l-4 6H0z"/></svg>`;
+const tileMark = (sz, r) => `<span class="mark" style="width:${sz}px;height:${sz}px;border-radius:${r}px">${MARK.replace('<svg','<svg style="width:'+Math.round(sz*.5)+'px"')}</span>`;
+
+// ---------- agent identities (from the desktop / side panel designs) ----------
+const AG = {
+  ava:{n:'Ava',c:'--av-ava',p:'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2z'},
+  rhea:{n:'Rhea',c:'--av-rhea',p:'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z'},
+  otto:{n:'Otto',c:'--av-otto',p:'M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1l2.1-2.1 M17 7l2.1-2.1'},
+  milo:{n:'Milo',c:'--av-milo',p:'M3 10v4h3l7 4V6L6 10z M16 9a4 4 0 0 1 0 6 M18.5 6.5a7.5 7.5 0 0 1 0 11'},
+  you:{n:'You',c:'--t2'}
+};
+const av = (k, sz=32) => k==='you'
+  ? `<span class="av" style="width:${sz}px;height:${sz}px;background:var(--carbon);color:#fff;font-size:${Math.round(sz*.36)}px;font-weight:600;box-shadow:none">CB</span>`
+  : `<span class="av" style="width:${sz}px;height:${sz}px;color:var(${AG[k].c})"><svg viewBox="0 0 24 24"><path d="${AG[k].p}"/></svg></span>`;
+const app = t => `<span class="app">${t}</span>`;
+const pill = (k, t) => `<span class="pill p-${k}"><i></i>${t}</span>`;
+const risk = r => `<span class="pill risk-${r[0].toLowerCase()}">${r} risk</span>`;
+const wsTile = (l='A', sz=28) => `<span class="ws" style="width:${sz}px;height:${sz}px;border-radius:${Math.round(sz*.28)}px;font-size:${Math.round(sz*.45)}px">${l}</span>`;
+
+// ---------- data ----------
+const APPROVALS = [
+  {t:'Update Jordan Lee in HubSpot', a:'ava', s:'Contact changes need approval', tm:'2 min', app:'HS', r:'Medium'},
+  {t:'Update 12 HubSpot deals', a:'ava', s:'Deal stage changes need approval', tm:'14 min', app:'HS', r:'Medium'},
+  {t:'Post Q4 pricing update to #sales', a:'milo', s:'Posts to shared channels', tm:'38 min', app:'SL', r:'Low'},
+  {t:'Move Acme to the Growth plan', a:'otto', s:'Billing change', tm:'2 h', app:'ST', r:'High', locked:'Your role can’t approve billing changes'}
+];
+const DIFF = [['Lifecycle stage','Lead','Marketing qualified'],['Lead status','New','Attempting contact'],['Contact owner','Unassigned','Cesar Bohorquez']];
+const WHY = [['Policy','Contact changes need approval'],['Who can approve','Admins · you'],['Reversible','Yes, for 30 days from the audit trail']];
+const ASSIGN = [
+  {g:'Needs you', t:'Northwind Analytics outreach', a:'ava', st:['wait','Waiting'], s:'Draft ready. 1 approval waiting.', prog:.6, step:'Step 3 of 5', tm:'Now'},
+  {g:'Running', t:'Q4 renewal notes', a:'rhea', st:['run','Running'], s:'6 of 14 accounts summarized', prog:.43, step:'6 of 14', tm:'10:15'},
+  {g:'Needs attention', t:'Sync invoices to finance sheet', a:'otto', st:['fail','Failed'], s:'Google Sheets access expired. Reconnect on web.', tm:'09:58'},
+  {g:'Done', t:'Enrich webinar leads', a:'ava', st:['done','Done'], s:'18 leads enriched, 3 duplicates merged', tm:'10:42'},
+  {g:'Done', t:'Weekly campaign recap', a:'milo', st:['done','Done'], s:'Recap posted to #marketing', tm:'Yesterday'}
+];
+const STEPS = [
+  ['done','Find Northwind contacts','Read · HubSpot','HS'],
+  ['done','Draft the intro email','Draft · Gmail','GM'],
+  ['wait','Update Jordan Lee in HubSpot','Waiting on you · 3 fields','HS'],
+  ['todo','Send the intro email','Write · Gmail','GM'],
+  ['todo','Report back in the conversation','Ask','']
+];
+const ACT = [
+  ['Today',[['10:48','ava','Asked to update Jordan Lee in HubSpot','HS','wait','Needs approval'],['10:42','ava','Enriched 18 webinar leads','AP','done','Done'],['10:36','ava','Saved a Gmail draft for Jordan Lee','GM','done','Done'],['10:15','rhea','Summarizing Q4 renewal accounts','SL','run','Running'],['09:58','otto','Couldn’t sync invoices to the finance sheet','GS','fail','Failed']]],
+  ['Yesterday',[['17:20','milo','Posted the weekly campaign recap','SL','done','Done'],['15:04','you','You approved 6 deal stage changes','HS','done','Done'],['11:30','rhea','Tagged 42 new support tickets','ZD','done','Done']]]
+];
+const CONVOS = [
+  {t:'Northwind Analytics outreach', p:'Draft ready. Jordan Lee’s HubSpot update is waiting on you.', d:'phone', dn:'iPhone', dna:'Pixel', tm:'10:31', live:true},
+  {t:'Invoices this week', p:'Twelve open, $8,400 in total. Four are past due.', d:'desk', dn:'Desktop', tm:'9:12'},
+  {t:'Q4 renewal risks', p:'Three accounts need attention before Friday.', d:'globe', dn:'Web', tm:'Yesterday'},
+  {t:'Prep for the Acme call', p:'Here’s a one-page brief with the open items.', d:'puzzle', dn:'Extension', tm:'Mon'}
+];
+const WSS = [['A','Acme Inc.','Admin',true],['N','Northwind Labs','Member'],['B','Beta Studio','Viewer']];
+
+// ---------- frame helpers ----------
+const iosSB = (theme, onDark) => `<div class="sb" ${onDark?'style="color:#fff"':''}><span>9:41</span><span class="r">
+ <svg width="19" height="12" viewBox="0 0 19 12"><rect x="0" y="8" width="3.2" height="4" rx="1" fill="currentColor"/><rect x="5" y="5.5" width="3.2" height="6.5" rx="1" fill="currentColor"/><rect x="10" y="3" width="3.2" height="9" rx="1" fill="currentColor"/><rect x="15" y="0" width="3.2" height="12" rx="1" fill="currentColor"/></svg>
+ <svg width="17" height="12" viewBox="0 0 17 12"><path d="M8.5 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8.5.5 10.4 10.4 0 0 0 1.1 3.5l1.2 1.2c1.6-1.6 3.8-2.5 6.2-2.5zm0 3.4c1.5 0 2.8.6 3.8 1.5l1.2-1.2a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zm0 3.3c.6 0 1.1.2 1.5.6L8.5 11 7 9.5c.4-.4.9-.6 1.5-.6z" fill="currentColor"/></svg>
+ <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2.5" fill="currentColor"/><path d="M25 4.5v4c.8-.3 1.3-1.1 1.3-2s-.5-1.7-1.3-2z" fill="currentColor" opacity=".45"/></svg></span></div><div class="island"></div>`;
+const andSB = () => `<div class="sb"><span>9:41</span><span class="r">${M('wifi',1)}${M('signal_cellular_alt',1)}${M('battery_full',1,'transform:rotate(90deg)')}</span></div><div class="cam"></div>`;
+
+function frame(plat, theme, inner, opts={}) {
+  const chrome = plat==='ios'
+    ? iosSB(theme, opts.onDark) + `<div class="hi" ${opts.onDark?'style="background:#fff"':''}></div>`
+    : andSB() + `<div class="gh"></div>`;
+  return `<div class="ph ${plat} ${theme}"><div class="scr">${inner}</div>${chrome}</div>`;
+}
+
+// ================= iOS =================
+const iTab = on => {
+  const t=[['Approvals','shield',3],['Assignments','list'],['Activity','pulse'],['Ask','bubble']];
+  return `<div class="tabbar glass">${t.map(([n,ic,b])=>`<div class="tb ${on===n?'on':''}">${I(ic)}${n}${b?`<span class="badge">${b}</span>`:''}</div>`).join('')}</div>`;
+};
+const iRootNav = (extra='') => `<div class="edge"></div><div class="nav"><span></span><span style="display:flex;gap:10px">${extra}<span class="gbtn glass" style="padding:0">${av('you',36)}</span></span></div>`;
+const iWsLine = () => `<div class="lsub">${wsTile('A',20)}Acme Inc.${I('chevUD','width:15px;height:15px;color:var(--t3)')}</div>`;
+const iPushNav = (title, right='') => `<div class="edge"></div><div class="nav"><span class="gbtn glass">${I('chevL')}</span>${title?`<b style="font-size:17px;font-weight:600;position:absolute;left:0;right:0;text-align:center;pointer-events:none">${title}</b>`:''}<span style="display:flex;gap:10px">${right}</span></div>`;
+
+function iApprovalRows() {
+  return APPROVALS.slice(0,3).map(x=>`<div class="row">${av(x.a,36)}<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px"><div class="rt">${x.t}</div><span class="tm">${x.tm}</span></div><div class="rs">${AG[x.a].n} · ${x.s}</div><div class="rm">${app(x.app)}${risk(x.r)}</div></div></div>`).join('');
+}
+const iLocked = () => { const x=APPROVALS[3]; return `<div class="row" style="opacity:1">${av(x.a,36)}<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px"><div class="rt" style="color:var(--t2)">${x.t}</div><span class="tm">${x.tm}</span></div><div class="rs" style="display:flex;gap:6px;align-items:center">${I('lock','width:15px;height:15px;color:var(--t3)')}${x.locked}</div><div class="rm">${app(x.app)}${risk(x.r)}</div></div></div>`; };
+
+const IOS = {
+ splash: t => `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">${tileMark(112,26)}</div>`,
+ signin: t => `<div style="position:absolute;inset:0;padding:150px 28px 0">${tileMark(72,17)}
+   <div style="font-size:34px;font-weight:700;letter-spacing:-.025em;margin-top:26px;line-height:1.1">Your agents,<br>in your pocket</div>
+   <div style="font-size:17px;color:var(--t2);margin-top:12px;line-height:1.4">Approve what they propose, follow their work and ask anything, wherever you are.</div>
+   <div style="margin-top:34px;display:flex;flex-direction:column;gap:22px">
+   ${[['shield','Approve with the full picture','Every field that changes, and why it’s waiting.'],['list','Follow assignments','Step by step, from any device.'],['wave','Ask or talk','Type, or talk hands-free in the car.']].map(([i,a,b])=>`<div style="display:flex;gap:16px;align-items:flex-start"><span style="color:var(--br);margin-top:1px">${I(i,'width:28px;height:28px')}</span><div><div style="font-weight:600;font-size:17px">${a}</div><div style="font-size:15px;color:var(--t2);margin-top:2px">${b}</div></div></div>`).join('')}</div></div>
+   <div style="position:absolute;left:24px;right:24px;bottom:48px"><div class="btnp">Continue with your browser</div><div style="text-align:center;font-size:13px;color:var(--t3);margin-top:14px;line-height:1.4">Opens gravitre.app in a secure browser sheet.<br>Your password never touches this app.</div></div>`,
+ code: t => `${iPushNav('', '')}
+   <div class="body" style="padding:0 20px"><div class="lt" style="margin-top:4px">Check the code</div><div style="font-size:17px;color:var(--t2);margin:8px 4px 22px;line-height:1.4">Your browser shows a code too. If it matches, approve this iPhone there.</div>
+   <div class="grp" style="padding:26px 0;text-align:center"><div class="mono" style="font-size:44px;font-weight:500;letter-spacing:.12em">NXU·3V4</div><div style="font-size:13px;color:var(--t3);margin-top:8px">Expires in 9:42</div></div>
+   <div class="grp" style="margin-top:16px">${[['1','gravitre.app opened in your browser',1],['2','Match the code and tap Approve'],['3','Come back here. We finish on our own.']].map(([n,s,d])=>`<div class="row flat" style="align-items:center"><span style="width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;${d?'background:var(--br);color:var(--onbr)':'background:var(--s3);color:var(--t2)'}">${d?I('check','width:16px;height:16px;stroke-width:2.6'):n}</span><span style="font-size:17px">${s}</span></div>`).join('')}</div>
+   <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:34px;color:var(--t2);font-size:15px"><svg width="20" height="20" viewBox="0 0 20 20">${Array.from({length:8},(_,k)=>`<rect x="9" y="1.5" width="2" height="5" rx="1" fill="currentColor" opacity="${.25+k*.1}" transform="rotate(${k*45} 10 10)"/>`).join('')}</svg>Waiting for your browser…</div></div>
+   <div style="position:absolute;left:24px;right:24px;bottom:48px"><div class="btng glass" style="color:var(--t1)">Cancel</div></div>`,
+ approvals: t => `${iRootNav(`<span class="gbtn glass">${I('filter')}</span>`)}<div class="body"><div class="lt">Approvals</div>${iWsLine()}
+   <div class="seg"><div class="on">All 4</div><div>High</div><div>Medium</div><div>Low</div></div>
+   <div class="sec-h" style="margin-top:14px">Waiting on you<span>Oldest first</span></div><div class="grp">${iApprovalRows()}</div>
+   <div class="sec-h" style="margin-top:14px">Needs another approver</div><div class="grp">${iLocked()}</div></div>
+   <div class="toast-i glass" style="bottom:100px"><span class="tile" style="background:var(--brs);color:var(--brk)">${I('check','width:18px;height:18px;stroke-width:2.4')}</span><div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:600">Approved</div><div style="font-size:13px;color:var(--t2)">Renewal reminders to 8 accounts</div></div><span class="gcap" style="background:var(--s3);padding:0 16px;height:36px;font-size:15px;font-weight:600">Undo</span></div>
+   ${iTab('Approvals')}`,
+ detail: t => `${iPushNav('', `<span class="gcap glass"><span class="gi">${I('ext')}</span><span class="gi">${I('more')}</span></span>`)}
+   <div class="body" style="padding-bottom:170px">${pill('wait','Waiting on you · 2 min')}
+   <div style="font-size:28px;font-weight:700;letter-spacing:-.02em;line-height:1.15;margin:12px 4px 10px">Update Jordan Lee in HubSpot</div>
+   <div style="display:flex;align-items:center;gap:8px;font-size:15px;color:var(--t2);margin:0 4px">${av('ava',22)}<span>Ava for <span class="link" style="font-weight:500">Northwind Analytics outreach</span></span></div>
+   <div class="sec-h">HubSpot contact · Jordan Lee<span>3 fields</span></div>
+   <div class="grp">${DIFF.map(([f,o,n])=>`<div class="row flat" style="flex-direction:column;gap:5px;padding:12px 16px"><div style="font-size:13px;color:var(--t3);font-weight:500">${f}</div><div style="display:flex;align-items:center;gap:8px;font-size:16px;flex-wrap:wrap"><span class="old">${o}</span><span class="t3">→</span><span class="new">${n}</span></div></div>`).join('')}</div>
+   <div class="sec-h">Why it’s waiting</div>
+   <div class="grp">${WHY.map(([k,v])=>`<div class="row flat" style="justify-content:space-between;padding:12px 16px;font-size:16px"><span class="t2">${k}</span><span style="text-align:right;max-width:62%">${v}</span></div>`).join('')}</div></div>
+   <div class="ibar"><div style="font-size:13px;color:var(--t3);text-align:center;margin-bottom:12px">Approving runs step 3 now. Ava reports back in the conversation.</div>
+   <div style="display:flex;gap:12px"><div class="btng glass" style="flex:1;color:var(--dg)">Reject</div><div class="btnp" style="flex:1.6">${I('face','width:22px;height:22px')}Approve</div></div></div>`,
+ reject: t => `<div class="pushback" style="transform:none;filter:none;border-radius:0">${IOS.detail(t)}</div><div class="dim" style="background:${t==='dark'?'rgba(0,0,0,.35)':'rgba(20,21,19,.14)'}"></div>
+   <div class="isheet"><div class="grab"></div><div class="ish"><span class="gbtn glass">${I('x')}</span><b>Reject change</b><span class="gcap" style="background:var(--dg);color:var(--ondg);padding:0 18px;font-weight:600;font-size:16px">Reject</span></div>
+   <div class="grp" style="background:var(--s1)"><div class="row flat" style="align-items:center">${app('HS')}<div style="flex:1"><div style="font-size:16px;font-weight:600">Update Jordan Lee in HubSpot</div><div style="font-size:13px;color:var(--t2)">Ava · 3 fields</div></div></div></div>
+   <div class="sec-h" style="margin-top:16px">Why are you rejecting this?</div>
+   <div class="grp" style="background:var(--s1);padding:14px 16px;min-height:96px;font-size:17px">Owner should be Priya in EMEA, not me.<span style="display:inline-block;width:2px;height:20px;background:var(--br);vertical-align:-4px;margin-left:1px"></span></div>
+   <div class="foot">Optional. Ava sees your reason and can replan. Nothing changes in HubSpot.</div></div>`,
+ assignments: t => `${iRootNav()}<div class="body"><div class="lt">Assignments</div>${iWsLine()}
+   <div class="seg"><div class="on">Active 3</div><div>Done today 2</div></div>
+   ${['Needs you','Running','Needs attention'].map(g=>`<div class="sec-h">${g}</div><div class="grp">${ASSIGN.filter(a=>a.g===g).map(a=>`<div class="row">${av(a.a,36)}<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px"><div class="rt">${a.t}</div><span class="tm">${a.tm}</span></div><div class="rs">${a.s}</div>${a.prog?`<div style="display:flex;align-items:center;gap:10px;margin-top:10px"><div style="flex:1;height:4px;border-radius:2px;background:var(--s3)"><div style="width:${a.prog*100}%;height:100%;border-radius:2px;background:${a.st[0]==='wait'?'var(--ap)':'var(--br)'}"></div></div><span style="font-size:13px;color:var(--t3)">${a.step}</span></div>`:''}<div class="rm">${pill(...a.st)}<span style="font-size:13px;color:var(--t3)">${AG[a.a].n}</span></div></div></div>`).join('')}</div>`).join('')}</div>${iTab('Assignments')}`,
+ assignment: t => `${iPushNav('', `<span class="gbtn glass">${I('more')}</span>`)}<div class="body">
+   ${pill('wait','Waiting on you')}<div style="font-size:28px;font-weight:700;letter-spacing:-.02em;line-height:1.15;margin:12px 4px 10px">Northwind Analytics outreach</div>
+   <div style="display:flex;align-items:center;gap:8px;font-size:15px;color:var(--t2);margin:0 4px">${av('ava',22)}Ava · started from Ask on iPhone · 10:31</div>
+   <div class="sec-h">Steps<span>2 of 5 done</span></div>
+   <div class="grp">${STEPS.map(([s,a,b,ap],k)=>`<div class="row" style="align-items:center${s==='wait'?';background:var(--sa)':''}"><span style="width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;font-size:14px;font-weight:600;${s==='done'?'background:var(--brs);color:var(--brk)':s==='wait'?'background:var(--aps);color:var(--apk)':'background:var(--s3);color:var(--t3)'}">${s==='done'?I('check','width:16px;height:16px;stroke-width:2.6'):s==='wait'?I('hour','width:16px;height:16px'):k+1}</span><div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:${s==='todo'?400:600};color:${s==='todo'?'var(--t2)':'var(--t1)'}">${a}</div><div style="font-size:13px;color:var(--t3);margin-top:1px">${b}</div></div>${s==='wait'?`<span class="gcap" style="background:var(--br);color:var(--onbr);height:34px;padding:0 14px;font-size:15px;font-weight:600">Review</span>`:(ap?app(ap):'')}</div>`).join('')}</div>
+   <div class="sec-h">Details</div><div class="grp">${[['Agent',`${av('ava',20)} Ava`],['Systems',`${app('HS')} HubSpot  ${app('GM')} Gmail`],['Conversation','<span class="link">Open in Ask</span>']].map(([k,v])=>`<div class="row flat" style="justify-content:space-between;align-items:center;font-size:16px;padding:12px 16px"><span class="t2">${k}</span><span style="display:flex;align-items:center;gap:6px">${v}</span></div>`).join('')}</div></div>`,
+ activity: t => `${iRootNav(`<span class="gbtn glass">${I('filter')}</span>`)}<div class="body"><div class="lt">Activity</div>${iWsLine()}
+   ${ACT.map(([d,rows])=>`<div class="sec-h" style="margin-top:12px">${d}</div><div class="grp">${rows.map(([tm,a,ti,ap,st,sl])=>`<div class="row" style="align-items:center;gap:10px;padding:12px 14px"><span class="mono" style="font-size:13px;color:var(--t3);width:40px">${tm}</span>${av(a,28)}<div style="flex:1;min-width:0;font-size:15px;font-weight:500;line-height:1.3">${ti}</div>${pill(st,sl)}</div>`).join('')}</div>`).join('')}</div>${iTab('Activity')}`,
+ ask: t => `${iRootNav(`<span class="gcap glass"><span class="gi">${I('wave')}</span><span class="gi">${I('compose')}</span></span>`)}<div class="body"><div class="lt">Ask</div>${iWsLine()}
+   <div class="grp">${CONVOS.map(c=>`<div class="row np" style="flex-direction:column;gap:4px;padding:14px 16px"><div style="display:flex;justify-content:space-between;width:100%"><span class="rt">${c.t}</span><span class="tm">${c.tm}</span></div><div style="font-size:15px;color:var(--t2);line-height:1.35">${c.p}</div><div style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--t3);margin-top:4px">${I(c.d,'width:15px;height:15px')}Started on ${c.dn}${c.live?` · ${pill('wait','1 approval')}`:''}</div></div>`).join('')}</div>
+   <div class="foot" style="text-align:center;margin-top:14px">Conversations sync across web, desktop and the extension.</div></div>${iTab('Ask')}`,
+ convo: t => `${iPushNav('', `<span class="gbtn glass">${I('wave')}</span>`)}
+   <div style="position:absolute;top:58px;left:70px;right:70px;text-align:center;z-index:21"><div style="font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Northwind Analytics outreach</div><div style="font-size:12px;color:var(--t3)">Ava · started on iPhone</div></div>
+   <div class="body" style="padding:14px 16px">
+   <div style="display:flex;justify-content:flex-end"><div style="max-width:78%;background:var(--br);color:var(--onbr);padding:10px 14px;border-radius:20px 20px 6px 20px;font-size:16px">Find Northwind’s marketing lead and get an intro email ready.</div></div>
+   <div style="display:flex;gap:10px;margin-top:18px">${av('ava',28)}<div style="flex:1"><div style="font-size:16px;line-height:1.45">Jordan Lee runs growth at Northwind. I drafted the intro in Gmail. Before sending, I need to update their HubSpot record.</div>
+   <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><span class="pill p-n">${app('HS')} HubSpot · Contacts</span><span class="pill p-n">${app('AP')} Apollo</span></div>
+   <div class="grp" style="margin-top:12px;background:var(--s1);box-shadow:inset 0 0 0 1px var(--bd);border-radius:22px"><div style="padding:14px 16px 4px;display:flex;justify-content:space-between;align-items:center"><span style="font-size:15px;font-weight:600">Update Jordan Lee in HubSpot</span>${pill('wait','Waiting')}</div>
+   <div style="padding:4px 16px 12px;font-size:14px;color:var(--t2);display:flex;flex-direction:column;gap:4px">${DIFF.slice(0,2).map(([f,o,n])=>`<div>${f}: <span class="old">${o}</span> → <span class="link" style="font-weight:500">${n}</span></div>`).join('')}<div class="t3">+1 more field</div></div>
+   <div style="padding:0 12px 12px"><div class="btnp" style="height:42px;font-size:15px">Review in Approvals</div></div></div></div></div>
+   <div style="display:flex;justify-content:flex-end;margin-top:18px"><div style="max-width:78%;background:var(--br);color:var(--onbr);padding:10px 14px;border-radius:20px 20px 6px 20px;font-size:16px">Who else did we contact there?</div></div>
+   <div style="display:flex;gap:10px;margin-top:16px;align-items:center">${av('ava',28)}<span style="display:flex;gap:4px">${[.9,.6,.35].map(o=>`<i style="width:7px;height:7px;border-radius:50%;background:var(--t3);opacity:${o}"></i>`).join('')}</span></div></div>
+   <div style="position:absolute;left:12px;right:12px;bottom:34px;display:flex;gap:10px;align-items:center;z-index:22"><span class="gbtn glass">${I('plus')}</span><div class="glass" style="flex:1;height:48px;border-radius:24px;display:flex;align-items:center;padding:0 6px 0 18px;color:var(--t3);font-size:17px"><span style="flex:1">Ask Ava</span>${I('mic','color:var(--t2);margin-right:8px')}<span style="width:36px;height:36px;border-radius:50%;background:var(--br);color:var(--onbr);display:flex;align-items:center;justify-content:center">${I('up','width:20px;height:20px;stroke-width:2.4')}</span></div></div>`,
+ talk: t => `<div style="position:absolute;inset:0;background:radial-gradient(120% 70% at 50% 30%,${t==='dark'?'#123a2d':'#ddf3e8'} 0%,var(--cv) 60%)"></div>
+   <div class="nav" style="justify-content:center"><span class="gcap glass" style="padding:0 16px;gap:8px;font-size:15px;font-weight:600"><i style="width:8px;height:8px;border-radius:50%;background:var(--br)"></i>Talking with Gravitre · Acme Inc.</span></div>
+   <div style="position:absolute;top:150px;left:0;right:0;display:flex;justify-content:center"><div class="orb" style="width:170px;height:170px"></div></div>
+   <div style="position:absolute;top:388px;left:28px;right:28px;text-align:center"><div style="font-size:15px;font-weight:600;color:var(--br)">Listening</div>
+   <div style="font-size:26px;font-weight:600;letter-spacing:-.015em;line-height:1.25;margin-top:12px">“What’s waiting on me before lunch<span style="color:var(--t3)">…</span>”</div>
+   <div style="font-size:15px;color:var(--t2);margin-top:22px">Try asking</div>
+   <div style="display:flex;flex-direction:column;gap:8px;align-items:center;margin-top:10px">${['How did the webinar enrichment go?','Summarize Q4 renewal risks'].map(s=>`<span class="glass" style="padding:9px 16px;border-radius:20px;font-size:15px">${s}</span>`).join('')}</div></div>
+   <div style="position:absolute;left:24px;right:24px;bottom:56px;display:flex;align-items:center;justify-content:space-between">
+   <div style="text-align:center;font-size:12px;color:var(--t2)"><span class="gbtn glass" style="width:64px;height:64px">${I('micoff','width:26px;height:26px')}</span><div style="margin-top:6px">Mute</div></div>
+   <div style="text-align:center;font-size:12px;color:var(--t2)"><span style="width:150px;height:64px;border-radius:32px;background:var(--dg);color:var(--ondg);display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:600">End</span><div style="margin-top:6px">&nbsp;</div></div>
+   <div style="text-align:center;font-size:12px;color:var(--t2)"><span class="gbtn glass" style="width:64px;height:64px">${I('kbd','width:26px;height:26px')}</span><div style="margin-top:6px">Type</div></div></div>`,
+ workspace: t => `<div class="pushback" style="transform:none;filter:none;border-radius:0">${IOS.approvals(t)}</div><div class="dim" style="background:${t==='dark'?'rgba(0,0,0,.35)':'rgba(20,21,19,.14)'}"></div>
+   <div class="isheet"><div class="grab"></div><div class="ish"><span class="gbtn glass">${I('x')}</span><b>Workspaces</b><span style="width:44px"></span></div>
+   <div class="grp" style="background:var(--s1)">${WSS.map(([l,n,r,on])=>`<div class="row" style="align-items:center">${wsTile(l,32)}<div style="flex:1"><div style="font-size:17px;font-weight:600">${n}</div><div style="font-size:13px;color:var(--t3)">${r}</div></div>${on?`<span style="color:var(--br)">${I('check','stroke-width:2.6')}</span>`:''}</div>`).join('')}</div>
+   <div class="foot">Approvals and counts switch with the workspace. Add or leave workspaces on <span class="link">gravitre.app</span>.</div></div>`,
+ account: t => `<div class="pushback">${IOS.approvals(t)}</div><div class="dim" style="background:${t==='dark'?'rgba(0,0,0,.4)':'rgba(20,21,19,.2)'}"></div>
+   <div class="isheet full" style="padding:14px 16px"><div class="grab"></div><div class="ish"><span style="width:44px"></span><b>Account</b><span class="gbtn" style="background:var(--br);color:var(--onbr)">${I('check','stroke-width:2.4')}</span></div>
+   <div style="text-align:center;margin:6px 0 18px">${av('you',72)}<div style="font-size:22px;font-weight:700;margin-top:10px">Cesar Bohorquez</div><div style="font-size:15px;color:var(--t2)">Admin · Acme Inc.</div></div>
+   <div class="grp" style="background:var(--s1)">${[['face','Face ID to approve','',1],['bell','Notifications','Approvals only'],['car','Driving mode','Automatic'],['moon','Appearance','System']].map(([i,a,b,sw])=>`<div class="row" style="align-items:center;padding:11px 16px"><span style="width:30px;height:30px;border-radius:8px;background:var(--s3);display:flex;align-items:center;justify-content:center;color:var(--t1)">${I(i,'width:19px;height:19px')}</span><span style="flex:1;font-size:17px">${a}</span>${sw?'<span class="isw"></span>':`<span style="color:var(--t3);font-size:17px;display:flex;align-items:center;gap:4px">${b}${I('chevR','width:16px;height:16px')}</span>`}</div>`).join('')}</div>
+   <div class="foot">Face ID is asked for medium and high risk approvals.</div>
+   <div class="grp" style="background:var(--s1);margin-top:18px">${[['help','Help and privacy']].map(([i,a])=>`<div class="row" style="align-items:center;padding:11px 16px"><span style="width:30px;height:30px;border-radius:8px;background:var(--s3);display:flex;align-items:center;justify-content:center">${I(i,'width:19px;height:19px')}</span><span style="flex:1;font-size:17px">${a}</span><span class="t3">${I('chevR','width:16px;height:16px')}</span></div>`).join('')}</div>
+   <div class="grp" style="background:var(--s1);margin-top:18px"><div class="row flat" style="justify-content:center;color:var(--dg);font-size:17px;font-weight:500;padding:14px">Sign out</div></div>
+   <div class="foot" style="text-align:center;margin-top:14px">Gravitre 1.0 · Signed in on this iPhone since Dec 2</div></div>`
+};
+
+// ================= Android =================
+const aNav = on => {
+  const t=[['Approvals','verified_user',3],['Assignments','assignment'],['Activity','timeline'],['Ask','forum']];
+  return `<div class="navbar">${t.map(([n,ic,b])=>`<div class="ni ${on===n?'on':''}"><span class="ind">${M(ic,on===n)}${b?`<span class="badge">${b}</span>`:''}</span>${n}</div>`).join('')}</div>`;
+};
+const aSearch = ph => `<div style="position:absolute;top:52px;left:0;right:0;z-index:20;background:var(--cv);padding-bottom:4px"><div class="search">${M('search')}<span class="grow">${ph}</span><span style="display:flex;align-items:center;gap:6px;padding:4px 6px 4px 4px;border-radius:20px;background:var(--s1);color:var(--t1);font-size:14px;font-weight:500">${wsTile('A',24)}Acme${M('arrow_drop_down','','font-size:20px')}</span>${av('you',34)}</div></div>`;
+const aTop = (title, right='', lead='arrow_back') => `<div class="tab-top"><span class="iconbtn">${M(lead)}</span><span class="ttl">${title}</span>${right}</div>`;
+
+const aApprovalItem = (x, locked) => `<div class="li" style="padding:14px 16px">${av(x.a,40)}<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px"><div class="lt1" ${locked?'style="color:var(--t2)"':''}>${x.t}</div><span class="tr">${x.tm}</span></div><div class="lt2" ${locked?'style="display:flex;gap:6px;align-items:center"':''}>${locked?M('lock','','font-size:16px;color:var(--t3)')+x.locked:`${AG[x.a].n} · ${x.s}`}</div><div style="display:flex;gap:6px;align-items:center;margin-top:8px">${app(x.app)}${risk(x.r)}</div></div></div>`;
+
+const AND = {
+ splash: t => `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><div style="width:240px;height:240px;border-radius:50%;background:${t==='dark'?'#0b8a5c':'#0b8a5c'};display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 30 22" style="width:96px;fill:#fff"><path d="M7 0h23l-4 6H3z M5 8h22l-4 6H1z M3 16h20l-4 6H0z"/></svg></div></div>
+   <div style="position:absolute;bottom:64px;left:0;right:0;text-align:center;font-size:22px;font-weight:600;letter-spacing:-.01em">Gravitre</div>`,
+ signin: t => `<div style="position:absolute;inset:0;padding:120px 24px 0">${tileMark(64,20)}
+   <div style="font-size:36px;font-weight:500;letter-spacing:-.015em;margin-top:28px;line-height:1.15">Your agents,<br>in your pocket</div>
+   <div style="font-size:16px;color:var(--t2);margin-top:14px;line-height:1.5">Approve what they propose, follow their work and ask anything, wherever you are.</div>
+   <div style="margin-top:28px;display:flex;flex-direction:column;gap:2px">${[['verified_user','Approve with the full picture'],['assignment','Follow assignments step by step'],['graphic_eq','Ask, or talk hands-free in the car']].map(([i,a])=>`<div style="display:flex;gap:16px;align-items:center;padding:12px 0"><span style="width:40px;height:40px;border-radius:20px;background:var(--brs);color:var(--brk);display:flex;align-items:center;justify-content:center">${M(i,1,'font-size:22px')}</span><span style="font-size:16px">${a}</span></div>`).join('')}</div></div>
+   <div style="position:absolute;left:24px;right:24px;bottom:48px"><div class="abtn fill lg">Continue with your browser</div><div style="text-align:center;font-size:13px;color:var(--t3);margin-top:14px;line-height:1.45">Opens gravitre.app in a secure Custom Tab.<br>Your password never touches this app.</div></div>`,
+ code: t => `${aTop('', '', 'close')}<div class="body" style="padding:0 24px"><div style="font-size:32px;font-weight:500;margin-top:8px">Check the code</div><div style="font-size:16px;color:var(--t2);margin-top:10px;line-height:1.5">Your browser shows a code too. If it matches, approve this phone there.</div>
+   <div style="margin-top:26px;border-radius:28px;background:var(--brs);padding:28px 0;text-align:center;color:var(--brk)"><div class="mono" style="font-size:44px;font-weight:500;letter-spacing:.12em">NXU·3V4</div><div style="font-size:13px;margin-top:8px;opacity:.85">Expires in 9:42</div></div>
+   <div style="margin-top:20px">${[['1','gravitre.app opened in your browser',1],['2','Match the code and tap Approve'],['3','Come back here. We finish on our own.']].map(([n,s,d])=>`<div style="display:flex;gap:16px;align-items:center;padding:12px 0"><span style="width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;${d?'background:var(--br);color:var(--onbr)':'border:1px solid var(--bx);color:var(--t2)'}">${d?M('check','','font-size:20px'):n}</span><span style="font-size:16px">${s}</span></div>`).join('')}</div>
+   <div style="display:flex;align-items:center;gap:14px;margin-top:26px;color:var(--t2);font-size:15px"><svg width="38" height="38" viewBox="0 0 40 40"><path d="M20 4l4.6 6.3 7.6-1.3-1.3 7.6L37 20l-6.1 3.4 1.3 7.6-7.6-1.3L20 36l-4.6-6.3-7.6 1.3 1.3-7.6L3 20l6.1-3.4-1.3-7.6 7.6 1.3z" fill="var(--br)"/></svg>Waiting for your browser…</div></div>
+   <div style="position:absolute;left:24px;right:24px;bottom:48px;display:flex;justify-content:flex-end"><div class="abtn outl">Cancel</div></div>`,
+ approvals: t => `${aSearch('Search approvals')}<div class="body" style="top:116px">
+   <div class="chips"><span class="chip on">${M('check','','font-size:18px')}All 4</span><span class="chip">High</span><span class="chip">Medium</span><span class="chip">Low</span></div>
+   <div class="shd">Waiting on you · 3</div>
+   ${APPROVALS.slice(0,3).map(x=>`<div class="mcard">${aApprovalItem(x)}</div>`).join('')}
+   <div class="shd">Needs another approver</div><div class="mcard" style="opacity:.92">${aApprovalItem(APPROVALS[3],1)}</div></div>
+   <div class="snack">Approved: renewal reminders to 8 accounts<span class="act">Undo</span></div>${aNav('Approvals')}`,
+ detail: t => `${aTop('', `<span class="iconbtn">${M('open_in_new')}</span><span class="iconbtn">${M('more_vert')}</span>`)}<div class="body" style="padding-bottom:180px">
+   <div style="padding:0 16px"><span class="pill p-wait" style="height:28px;border-radius:8px;padding:0 10px;font-size:13px"><i></i>Waiting on you · 2 min</span>
+   <div style="font-size:28px;font-weight:500;line-height:1.2;margin:12px 0 10px">Update Jordan Lee in HubSpot</div>
+   <div style="display:flex;align-items:center;gap:8px;font-size:14px;color:var(--t2)">${av('ava',24)}Ava for&nbsp;<span class="link" style="font-weight:500">Northwind Analytics outreach</span></div></div>
+   <div class="card out" style="margin-top:18px"><div style="display:flex;align-items:center;gap:10px;padding:14px 16px">${app('HS')}<div style="flex:1"><div style="font-size:15px;font-weight:600">HubSpot contact · Jordan Lee</div><div style="font-size:13px;color:var(--t2)">3 fields change</div></div><span class="link" style="font-size:14px;font-weight:500">View record</span></div>
+   <div style="display:grid;grid-template-columns:1fr 1fr;padding:6px 16px;font-size:12px;color:var(--t3);border-top:1px solid var(--bd)"><span>Now</span><span>After approval</span></div>
+   ${DIFF.map(([f,o,n])=>`<div style="padding:10px 16px;border-top:1px solid var(--bd)"><div style="font-size:12px;color:var(--t2);font-weight:500;margin-bottom:4px">${f}</div><div style="display:grid;grid-template-columns:1fr 1fr;font-size:15px;align-items:center"><span class="old">${o}</span><span><span class="new">${n}</span></span></div></div>`).join('')}</div>
+   <div class="card out"><div style="padding:14px 16px 6px;font-size:15px;font-weight:600">Why this needs approval</div>${WHY.map(([k,v])=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:10px 16px;font-size:14px;border-top:1px solid var(--bd)"><span class="t2">${k}</span><span style="text-align:right">${v}</span></div>`).join('')}</div></div>
+   <div style="position:absolute;left:0;right:0;bottom:0;padding:14px 16px 40px;background:var(--s3);z-index:22" class="${t}"><div style="font-size:13px;color:var(--t2);margin-bottom:12px">Approving runs step 3 now. Ava reports back in the conversation.</div>
+   <div style="display:flex;gap:8px"><div class="abtn lg outl" style="flex:1;color:var(--dg);border-color:var(--bx)">Reject</div><div class="abtn lg fill" style="flex:1.5">${M('fingerprint','','font-size:22px')}Approve</div></div></div>`,
+ reject: t => `${AND.detail(t)}<div class="dim" style="background:rgba(0,0,0,.32)"></div>
+   <div class="asheet"><div class="handle"></div><div style="padding:0 24px"><div style="font-size:24px;font-weight:500">Reject this change?</div><div style="font-size:14px;color:var(--t2);margin-top:8px;line-height:1.5">Nothing changes in HubSpot. Ava sees your reason and can replan.</div>
+   <div style="display:flex;align-items:center;gap:12px;margin:18px 0 22px;padding:12px;border-radius:16px;background:var(--s2)">${app('HS')}<div><div style="font-size:15px;font-weight:600">Update Jordan Lee in HubSpot</div><div style="font-size:13px;color:var(--t2)">Ava · 3 fields</div></div></div>
+   <div class="tf focus"><label>Reason (optional)</label>Owner should be Priya in EMEA, not me.<span style="display:inline-block;width:2px;height:20px;background:var(--br);vertical-align:-4px;margin-left:1px"></span></div>
+   <div style="font-size:12px;color:var(--t2);margin:6px 16px 0">Shared with Ava and kept in the audit trail</div>
+   <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:24px"><div class="abtn text">Cancel</div><div class="abtn err">Reject</div></div></div></div>`,
+ assignments: t => `${aSearch('Search assignments')}<div class="body" style="top:116px">
+   <div style="display:flex;gap:2px;padding:12px 16px 4px"><span class="abtn" style="height:40px;flex:1;background:var(--br);color:var(--onbr);border-radius:20px 8px 8px 20px">${M('check','','font-size:18px')}Active 3</span><span class="abtn" style="height:40px;flex:1;background:var(--sc-h);color:var(--t2);border-radius:8px 20px 20px 8px">Done today 2</span></div>
+   ${ASSIGN.slice(0,3).map(a=>`<div class="shd">${a.g}</div><div class="mcard"><div class="li" style="padding:14px 16px">${av(a.a,40)}<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px"><div class="lt1">${a.t}</div><span class="tr">${a.tm}</span></div><div class="lt2">${a.s}</div>${a.prog?`<div style="display:flex;align-items:center;gap:10px;margin-top:12px"><svg viewBox="0 0 200 10" preserveAspectRatio="none" style="flex:1;height:10px"><path d="M2 5 ${Array.from({length:Math.floor(a.prog*190/4)},(_,k)=>`q2 ${k%2?3.5:-3.5} 4 0 `).join('')}" fill="none" stroke="${a.st[0]==='wait'?'var(--ap)':'var(--br)'}" stroke-width="3.2" stroke-linecap="round"/><line x1="${a.prog*200+8}" y1="5" x2="198" y2="5" stroke="var(--sc-hh)" stroke-width="3.2" stroke-linecap="round"/><circle cx="198" cy="5" r="2" fill="${a.st[0]==='wait'?'var(--ap)':'var(--br)'}"/></svg><span style="font-size:12px;color:var(--t2)">${a.step}</span></div>`:''}<div style="display:flex;gap:8px;align-items:center;margin-top:10px">${pill(...a.st)}<span style="font-size:12px;color:var(--t3)">${AG[a.a].n}</span></div></div></div></div>`).join('')}</div>${aNav('Assignments')}`,
+ assignment: t => `${aTop('', `<span class="iconbtn">${M('more_vert')}</span>`)}<div class="body"><div style="padding:0 16px">${pill('wait','Waiting on you')}<div style="font-size:28px;font-weight:500;line-height:1.2;margin:12px 0 10px">Northwind Analytics outreach</div><div style="display:flex;align-items:center;gap:8px;font-size:14px;color:var(--t2)">${av('ava',24)}Ava · from Ask on Pixel · 10:31</div></div>
+   <div class="shd" style="display:flex;justify-content:space-between">Steps<span style="color:var(--t3);font-weight:400">2 of 5 done</span></div>
+   <div style="padding:0 16px">${STEPS.map(([s,a,b,ap],k)=>`<div style="display:flex;gap:16px;position:relative;padding-bottom:${k<4?18:0}px">${k<4?`<span style="position:absolute;left:15px;top:34px;bottom:2px;width:2px;background:${s==='done'?'var(--br)':'var(--bd)'}"></span>`:''}<span style="width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;font-size:14px;font-weight:600;${s==='done'?'background:var(--br);color:var(--onbr)':s==='wait'?'background:var(--ap);color:#2a1a02':'border:2px solid var(--bx);color:var(--t2)'}">${s==='done'?M('check','','font-size:20px'):s==='wait'?M('hourglass_top',1,'font-size:18px'):k+1}</span><div style="flex:1;padding-top:4px"><div style="font-size:16px;font-weight:${s==='todo'?400:500};color:${s==='todo'?'var(--t2)':'var(--t1)'}">${a}</div><div style="font-size:13px;color:var(--t3);margin-top:2px">${b}</div>${s==='wait'?`<div class="abtn fill" style="height:40px;display:inline-flex;margin-top:10px;padding:0 18px">Review approval</div>`:''}</div>${ap&&s!=='wait'?app(ap):''}</div>`).join('')}</div>
+   <div class="card out" style="margin-top:20px">${[['Agent',`${av('ava',20)} Ava`],['Systems',`${app('HS')} ${app('GM')}`],['Conversation','<span class="link">Open in Ask</span>']].map(([k,v],i)=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;font-size:14px;${i?'border-top:1px solid var(--bd)':''}"><span class="t2">${k}</span><span style="display:flex;gap:6px;align-items:center">${v}</span></div>`).join('')}</div></div>`,
+ activity: t => `${aSearch('Search activity')}<div class="body" style="top:116px"><div class="chips"><span class="chip on">${M('check','','font-size:18px')}All</span><span class="chip">Needs you</span><span class="chip">Failed</span><span class="chip">${M('person','','font-size:18px')}Agent</span></div>
+   ${ACT.map(([d,rows])=>`<div class="shd">${d}</div>${rows.map(([tm,a,ti,ap,st,sl])=>`<div class="li" style="align-items:center;gap:12px;padding:10px 16px"><span class="mono" style="font-size:12px;color:var(--t3);width:38px">${tm}</span>${av(a,32)}<div style="flex:1;min-width:0;font-size:15px;line-height:1.3">${ti}</div>${pill(st,sl)}</div>`).join('')}`).join('')}</div>${aNav('Activity')}`,
+ ask: t => `${aSearch('Search conversations')}<div class="body" style="top:116px;padding-top:8px">
+   ${CONVOS.map(c=>`<div class="li" style="padding:14px 16px"><span style="width:40px;height:40px;border-radius:20px;background:var(--sc-h);display:flex;align-items:center;justify-content:center;color:var(--t2);flex:none">${M(c.d==='phone'?'smartphone':c.d==='desk'?'desktop_windows':c.d==='globe'?'language':'extension','','font-size:20px')}</span><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between"><span class="lt1">${c.t}</span><span class="tr">${c.tm}</span></div><div class="lt2" style="line-height:1.4">${c.p}</div><div style="font-size:12px;color:var(--t3);margin-top:6px;display:flex;gap:8px;align-items:center">Started on ${c.dna||c.dn}${c.live?pill('wait','1 approval'):''}</div></div></div>`).join('')}</div>
+   <div class="fab-x" style="right:96px">${M('edit')}New chat</div><div class="fab-x" style="width:56px;padding:0;justify-content:center;background:var(--br);color:var(--onbr)">${M('graphic_eq')}</div>${aNav('Ask')}`,
+ convo: t => `${aTop('<div style="font-size:18px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:250px">Northwind Analytics outreach</div><div style="font-size:12px;color:var(--t2)">Ava · started on Pixel</div>', `<span class="iconbtn">${M('graphic_eq')}</span><span class="iconbtn">${M('more_vert')}</span>`)}
+   <div class="body" style="padding:14px 16px">
+   <div style="display:flex;justify-content:flex-end"><div style="max-width:78%;background:var(--br);color:var(--onbr);padding:12px 16px;border-radius:20px 20px 4px 20px;font-size:15px;line-height:1.4">Find Northwind’s marketing lead and get an intro email ready.</div></div>
+   <div style="display:flex;gap:10px;margin-top:18px">${av('ava',32)}<div style="flex:1"><div style="background:var(--sc-h);padding:12px 16px;border-radius:4px 20px 20px 20px;font-size:15px;line-height:1.45">Jordan Lee runs growth at Northwind. I drafted the intro in Gmail. Before sending, I need to update their HubSpot record.</div>
+   <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><span class="chip" style="height:28px">${app('HS')}HubSpot · Contacts</span><span class="chip" style="height:28px">${app('AP')}Apollo</span></div>
+   <div class="card out" style="margin:10px 0 0"><div style="padding:14px 16px 6px;display:flex;justify-content:space-between;align-items:center"><span style="font-size:15px;font-weight:600">Update Jordan Lee in HubSpot</span>${pill('wait','Waiting')}</div>
+   <div style="padding:2px 16px 12px;font-size:14px;color:var(--t2);display:flex;flex-direction:column;gap:4px">${DIFF.slice(0,2).map(([f,o,n])=>`<div>${f}: <span class="old">${o}</span> → <span class="link" style="font-weight:500">${n}</span></div>`).join('')}<div class="t3">+1 more field</div></div>
+   <div style="padding:0 12px 12px"><div class="abtn tonal" style="height:40px">Review in Approvals</div></div></div></div></div>
+   <div style="display:flex;justify-content:flex-end;margin-top:18px"><div style="max-width:78%;background:var(--br);color:var(--onbr);padding:12px 16px;border-radius:20px 20px 4px 20px;font-size:15px">Who else did we contact there?</div></div>
+   <div style="display:flex;gap:10px;margin-top:14px;align-items:center">${av('ava',32)}<svg width="30" height="30" viewBox="0 0 40 40"><path d="M20 4c5 0 6 5 10 7s6 6 4 11-4 6-6 10-7 4-11 2-9-3-10-8 1-8 3-12 5-10 10-10z" fill="var(--br)"/></svg></div></div>
+   <div style="position:absolute;left:0;right:0;bottom:0;padding:10px 12px 34px;background:var(--cv);display:flex;gap:8px;align-items:center;z-index:22"><span class="iconbtn" style="color:var(--t2)">${M('add_circle')}</span><div style="flex:1;height:52px;border-radius:26px;background:var(--sc-h);display:flex;align-items:center;padding:0 8px 0 18px;color:var(--t2);font-size:16px"><span style="flex:1">Message Ava</span>${M('mic')}</div><span style="width:52px;height:52px;border-radius:16px;background:var(--br);color:var(--onbr);display:flex;align-items:center;justify-content:center">${M('send',1)}</span></div>`,
+ talk: t => `<div style="position:absolute;inset:0;background:radial-gradient(120% 70% at 50% 30%,${t==='dark'?'#123a2d':'#ddf3e8'} 0%,var(--cv) 62%)"></div>${aTop('<span style="font-size:16px;display:flex;align-items:center;gap:8px"><i style="width:8px;height:8px;border-radius:50%;background:var(--br)"></i>Talk · Acme Inc.</span>', `<span class="iconbtn">${M('closed_caption',1)}</span>`, 'keyboard_arrow_down').replace('background:var(--cv)','background:transparent')}
+   <div style="position:absolute;top:156px;left:0;right:0;display:flex;justify-content:center"><div class="orb" style="width:170px;height:170px"></div></div>
+   <div style="position:absolute;top:400px;left:24px;right:24px;text-align:center"><div style="font-size:14px;font-weight:600;color:var(--br)">Listening</div><div style="font-size:26px;font-weight:500;line-height:1.25;margin-top:12px">“What’s waiting on me before lunch<span style="color:var(--t3)">…</span>”</div>
+   <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:26px">${['How did the webinar enrichment go?','Summarize Q4 renewal risks'].map(s=>`<span class="chip" style="height:36px;background:var(--s1)">${M('auto_awesome','','font-size:18px')}${s}</span>`).join('')}</div></div>
+   <div style="position:absolute;left:0;right:0;bottom:52px;display:flex;align-items:center;justify-content:center;gap:16px">
+   <span style="width:72px;height:72px;border-radius:24px;background:var(--sc-hh);display:flex;align-items:center;justify-content:center">${M('mic_off','','font-size:30px')}</span>
+   <span style="width:150px;height:72px;border-radius:36px;background:var(--dg);color:var(--ondg);display:flex;align-items:center;justify-content:center;gap:8px;font-size:18px;font-weight:600">${M('call_end',1)}End</span>
+   <span style="width:72px;height:72px;border-radius:24px;background:var(--sc-hh);display:flex;align-items:center;justify-content:center">${M('keyboard','','font-size:30px')}</span></div>`,
+ workspace: t => `${AND.approvals(t)}<div class="dim" style="background:rgba(0,0,0,.32)"></div>
+   <div class="asheet"><div class="handle"></div><div style="padding:0 24px 10px;font-size:22px;font-weight:500">Switch workspace</div>
+   ${WSS.map(([l,n,r,on])=>`<div style="display:flex;align-items:center;gap:16px;padding:12px 24px;${on?'background:var(--sa)':''}">${wsTile(l,40)}<div style="flex:1"><div style="font-size:16px;font-weight:500">${n}</div><div style="font-size:14px;color:var(--t2)">${r}</div></div><span class="radio ${on?'on':''}"></span></div>`).join('')}
+   <div style="height:1px;background:var(--bd);margin:10px 0"></div><div style="display:flex;align-items:center;gap:16px;padding:12px 24px;font-size:16px;color:var(--t2)">${M('open_in_new')}Manage workspaces on gravitre.app</div></div>`,
+ account: t => `${AND.approvals(t)}<div class="dim" style="background:rgba(0,0,0,.32)"></div>
+   <div class="asheet" style="top:120px"><div class="handle"></div>
+   <div style="display:flex;align-items:center;gap:16px;padding:0 24px 18px">${av('you',56)}<div style="flex:1"><div style="font-size:22px;font-weight:500">Cesar Bohorquez</div><div style="font-size:14px;color:var(--t2)">Admin · Acme Inc.</div></div></div>
+   <div style="height:1px;background:var(--bd)"></div>
+   ${[['fingerprint','Screen lock to approve','Asked for medium and high risk',1],['notifications','Notifications','Approvals only'],['directions_car','Driving mode','Automatic with car Bluetooth'],['dark_mode','Theme','System default'],['help','Help and privacy','']].map(([i,a,b,sw])=>`<div style="display:flex;align-items:center;gap:20px;padding:14px 24px"><span style="color:var(--t2)">${M(i)}</span><div style="flex:1"><div style="font-size:16px">${a}</div>${b?`<div style="font-size:14px;color:var(--t2)">${b}</div>`:''}</div>${sw?'<span class="sw"></span>':''}</div>`).join('')}
+   <div style="height:1px;background:var(--bd);margin:6px 0"></div>
+   <div style="padding:16px 24px"><div class="abtn outl" style="color:var(--dg)">${M('logout','','font-size:20px')}Sign out</div></div>
+   <div style="text-align:center;font-size:12px;color:var(--t3)">Gravitre 1.0 · Signed in on this phone since Dec 2</div></div>`
+};
+
+// ================= Driving mode (both platforms) =================
+function drive(plat, t, state) {
+  const ios = plat==='ios';
+  const isL = state==='listen', isA = state==='answer', isP = state==='paused';
+  const glassBtn = (inner, lab, w=76) => ios ? `<div style="text-align:center"><span class="gbtn glass" style="width:${w}px;height:${w}px">${inner}</span><div style="font-size:14px;color:var(--t2);margin-top:8px;font-weight:500">${lab}</div></div>`
+                                         : `<div style="text-align:center"><span style="width:${w}px;height:${w}px;border-radius:26px;background:var(--sc-hh);display:flex;align-items:center;justify-content:center">${inner}</span><div style="font-size:14px;color:var(--t2);margin-top:8px;font-weight:500">${lab}</div></div>`;
+  const ic = (i, m) => ios ? I(i,'width:30px;height:30px') : M(m,'','font-size:32px');
+  const top = ios ? `<div class="nav" style="justify-content:center"><span class="gcap glass" style="padding:0 16px;gap:8px;font-size:16px;font-weight:600">${I('car','width:20px;height:20px')}Driving · Acme Inc.</span></div>`
+                  : `<div style="position:absolute;top:56px;left:0;right:0;display:flex;justify-content:center"><span style="height:40px;border-radius:20px;background:var(--sc-h);display:flex;align-items:center;gap:8px;padding:0 16px;font-size:15px;font-weight:500">${M('directions_car',1,'font-size:20px')}Driving · Acme Inc.</span></div>`;
+  const orb = isP ? `<div class="orb idle" style="width:150px;height:150px"></div>`
+    : `<div class="orb" style="width:${isA?150:170}px;height:${isA?150:170}px;display:flex;align-items:center;justify-content:center">${isA?`<div class="wave">${[16,30,44,26,38,20,32,14].map(h=>`<b style="height:${h}px;background:#fff;opacity:.92"></b>`).join('')}</div>`:''}</div>`;
+  const head = isL ? 'Listening' : isA ? 'Answering' : 'Paused and saved';
+  const sub = isL ? 'Just talk. Nothing to read.' : isA ? 'Say “stop” to interrupt.' : 'A call came in. Your conversation is saved in Ask.';
+  const big = isP
+    ? `<div style="display:flex;flex-direction:column;gap:14px;width:100%"><div style="height:76px;border-radius:38px;background:var(--br);color:var(--onbr);display:flex;align-items:center;justify-content:center;gap:10px;font-size:22px;font-weight:600">${ios?I('play','width:24px;height:24px;fill:currentColor'):M('play_arrow',1,'font-size:30px')}Resume</div>
+       <div style="height:64px;border-radius:32px;display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:600;${ios?'':'border:1px solid var(--bx)'}" class="${ios?'glass':''}">End</div></div>`
+    : `<div style="display:flex;align-items:flex-start;justify-content:space-between;width:100%">${glassBtn(isA?ic('stop','stop'):ic('micoff','mic_off'), isA?'Stop':'Mute')}
+       <div style="text-align:center"><span style="width:190px;height:76px;border-radius:38px;background:var(--dg);color:var(--ondg);display:flex;align-items:center;justify-content:center;gap:8px;font-size:22px;font-weight:700">${ios?'':M('call_end',1,'font-size:28px')}End</span></div>
+       <span style="width:76px"></span></div>`;
+  const deferred = `<div style="display:inline-flex;align-items:center;gap:8px;border-radius:20px;padding:8px 14px;font-size:14px;font-weight:500;background:var(--aps);color:var(--apk)">${ios?I('shield','width:17px;height:17px'):M('verified_user',1,'font-size:18px')}3 approvals wait until you’re parked</div>`;
+  return `<div style="position:absolute;inset:0;background:${isP?'var(--cv)':`radial-gradient(120% 70% at 50% 34%,${t==='dark'?'#123a2d':'#ddf3e8'} 0%,var(--cv) 62%)`}"></div>${top}
+   <div style="position:absolute;top:${ios?190:200}px;left:0;right:0;display:flex;justify-content:center">${orb}</div>
+   <div style="position:absolute;top:${ios?420:440}px;left:24px;right:24px;text-align:center"><div style="font-size:${ios?40:42}px;font-weight:${ios?700:500};letter-spacing:-.02em;line-height:1.1">${head}</div><div style="font-size:20px;color:var(--t2);margin-top:12px;line-height:1.35">${sub}</div>
+   <div style="margin-top:22px">${deferred}</div></div>
+   <div style="position:absolute;left:24px;right:24px;bottom:${ios?54:56}px;display:flex;justify-content:center">${big}</div>`;
+}
+
+// ================= screens + layout =================
+const SCREENS = [
+  ['01','Splash','splash'],['02','Sign in','signin'],['03','Check the code','code'],['04','Approvals','approvals'],['05','Approval detail','detail'],['06','Reject','reject'],
+  ['07','Assignments','assignments'],['08','Assignment detail','assignment'],['09','Activity','activity'],['10','Ask','ask'],['11','Conversation','convo'],['12','Talk','talk'],
+  ['13','Switch workspace','workspace'],['14','Account','account'],['15','Driving · listening','d:listen'],['16','Driving · answering','d:answer'],['17','Driving · paused','d:paused']
+];
+function render(plat, theme, key) {
+  if (key.startsWith('d:')) return frame(plat, theme, drive(plat, theme, key.slice(2)));
+  return frame(plat, theme, (plat==='ios'?IOS:AND)[key](theme));
+}
+
+const q = new URLSearchParams(location.search);
+const page = document.getElementById('page');
+const only = q.get('only');           // e.g. ios-light-approvals  (single screen, for PNG export)
+if (only) {
+  const [p,t,k] = only.split('-'); const key = k.startsWith('d') && k.length>1 && k[1]===':' ? k : k;
+  document.body.style.background='transparent'; page.style.padding='14px';page.style.display='inline-block';
+  page.innerHTML = render(p,t,key.replace('_',':'));
+} else {
+  const sheets = q.get('sheet') ? [q.get('sheet')] : ['ios-light','ios-dark','and-light','and-dark'];
+  const NAMES = {ios:'iOS 26+ · Liquid Glass · iPhone 17 Pro (402×874 pt)', and:'Android 16 · Material 3 Expressive · Pixel 10 (412×915 dp)'};
+  let html = q.get('sheet') ? '' : `<h1>Gravitre phone · native redesign for review</h1><p class="lede">Same Gravitre brand as web, desktop and the extension (Geist, the bar mark, the green and ink tokens, agent identities, risk pills, field diffs, the activity timeline), built from each platform’s own components. Placeholder data mirrors Trust &amp; Safety → Approvals on desktop.</p>`;
+  for (const s of sheets) {
+    const [p,t] = s.split('-');
+    html += `<div class="sheet-h"><h2>${p==='ios'?'iOS':'Android'} · ${t}</h2><span>${NAMES[p]}</span></div><div class="grid">${SCREENS.map(([n,l,k])=>`<div class="cell"><div class="lab"><b>${n}</b>${l}</div>${render(p,t,k)}</div>`).join('')}</div>`;
+  }
+  page.innerHTML = html;
+}
+
+</script>
+</body></html>
