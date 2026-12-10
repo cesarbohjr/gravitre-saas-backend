@@ -171,13 +171,16 @@ export function Home() {
                     }
                   }}
                 />
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                {/* At the window's minimum width this column is narrower than chip + mode + send: the
+                    controls wrap under the chip instead of pushing Ask past the edge. */}
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                   <AgentChip />
-                  <span style={{ flex: 1 }} />
-                  <ModeSwitch onVoice={() => go("voice")} />
-                  <button className="ib send" aria-label="Ask" disabled={!draft.trim()} onClick={() => ask(draft)}>
-                    <Icon name="up" size={15} strokeWidth={2} />
-                  </button>
+                  <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+                    <ModeSwitch onVoice={() => go("voice")} />
+                    <button className="ib send" aria-label="Ask" disabled={!draft.trim()} onClick={() => ask(draft)}>
+                      <Icon name="up" size={15} strokeWidth={2} />
+                    </button>
+                  </span>
                 </div>
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>

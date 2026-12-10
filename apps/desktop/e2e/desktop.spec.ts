@@ -1,0 +1,104 @@
+import { existsSync, realpathSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { expect, test, type Page } from "@playwright/test"
+
+/**
+ * The desktop app's six views at the window's minimum size, in WebKit (macOS) and Chromium
+ * (Windows): nothing runs past the window's edge (the shell never scrolls sideways, so anything
+ * past it is cut off), axe WCAG 2.2 A/AA has no serious or critical finding, no script errors,
+ * and no request to any origin but Gravitre's API and gravitre.app (the release feed).
+ */
+const HERE = dirname(fileURLToPath(import.meta.url))
+const API = "https://gravitre-saas-backend-production.up.railway.app"
+const APP = "https://gravitre.app"
+
+/** Same axe-core the web journey and the phone use: apps/web → eslint-config-next → jsx-a11y → axe-core. */
+function axePath(): string {
+  const sibling = (dir: string, name: string) => realpathSync(join(realpathSync(dir), "..", name))
+  const next = join(HERE, "..", "..", "web", "node_modules", "eslint-config-next")
+  const file = join(sibling(sibling(next, "eslint-plugin-jsx-a11y"), "axe-core"), "axe.min.js")
+  if (!existsSync(file)) throw new Error(`axe-core not found at ${file}`)
+  return file
+}
+const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
+
+const approval = {
+  id: "ap-1", title: "Send renewal email", status: "pending", gate_type: "chat_connector_write", environment: "production",
+  created_at: "2026-12-10T09:00:00Z",
+  context: { action: "send_email", label: "Send email", integration: "gmail", args: { to: "buyer@example.com", subject: "Renewal" }, risk_level: "medium", run_id: "run-9" },
+  policy: { source: "hitl_default", required_approvals: 1 },
+}
+const job = { jobId: "j-1", kind: "agent_run", status: "awaiting_approval", result: { action_title: "Draft the Q1 renewal plan" }, error: null, createdAt: "2026-12-10T08:00:00Z", finishedAt: null }
+const event = { id: "e-1", source: "agent", event_type: "run_completed", title: "Invoices reconciled", body: "12 invoices matched", status: "completed", entity_type: null, entity_id: null, url: "https://gravitre.app/runs/r-1", integration: null, metadata: null, created_at: "2026-12-10T07:00:00Z" }
+const conversation = { id: "c-1", title: "Invoices this week", preview: "Twelve.", updated_at: "2026-12-10T06:00:00Z", created_at: "2026-12-10T06:00:00Z", message_count: 2, surface: "mobile" }
+
+async function fakeCore(page: Page, foreign: string[]) {
+  page.on("request", (r) => {
+    const u = new URL(r.url())
+    if (u.origin !== API && u.origin !== APP && u.origin !== "http://localhost:1420" && !u.protocol.startsWith("data") && !u.protocol.startsWith("blob")) foreign.push(r.url())
+  })
+  await page.route(`${APP}/**`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }))
+  await page.route(`${API}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname
+    const json = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
+    if (path === "/api/auth/me") return json({ email: "owner@example.com", organizations: [{ id: "org-a", name: "Acme Holdings International" }, { id: "org-b", name: "Beta" }] })
+    if (path === "/api/approvals") return json({ approvals: [approval] })
+    if (path === "/api/agent-jobs") return json({ jobs: [job] })
+    if (path === "/api/activity/recent") return json({ events: [event] })
+    if (path === "/api/conversations") return json({ conversations: [conversation] })
+    if (path === "/api/voice/status") return json({ tts_enabled: true, stt_enabled: true })
+    if (path === "/api/org/role-permissions") return json({ my_role: "owner", my_capabilities: ["approve_writes"] })
+    return json({})
+  })
+}
+
+async function check(page: Page, label: string) {
+  // Views fade in: let entrance animations finish, or axe measures text colour mid-fade.
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity), undefined, { timeout: 5_000 })
+  await page.addScriptTag({ path: axePath() })
+  const violations = await page.evaluate(async (tags) => {
+    const w = window as unknown as { axe: { run: (d: Document, o: unknown) => Promise<{ violations: Array<{ id: string; impact: string | null; nodes: Array<{ target: unknown[] }> }> }> } }
+    const r = await w.axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] })
+    return r.violations.map((v) => ({ id: v.id, impact: v.impact, targets: v.nodes.slice(0, 4).map((n) => n.target.join(" ")) }))
+  }, TAGS)
+  test.info().annotations.push({ type: `axe ${label}`, description: JSON.stringify(violations) })
+  const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+  expect(serious, `${label}: ${JSON.stringify(serious, null, 2)}`).toEqual([])
+  const cut = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("body *")]
+      .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > window.innerWidth + 0.5 })
+      .map((e) => `${e.tagName.toLowerCase()}.${String(e.className)} "${(e.textContent || "").trim().slice(0, 30)}" right=${Math.round(e.getBoundingClientRect().right)}`),
+  )
+  expect(cut, `${label}: nothing past the window's right edge`).toEqual([])
+}
+
+test("every view fits the smallest window, is accessible and talks only to Gravitre", async ({ page }) => {
+  const errors: string[] = []
+  const foreign: string[] = []
+  page.on("pageerror", (e) => errors.push(e.message))
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
+  await fakeCore(page, foreign)
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByRole("heading", { name: "Ask anything" })).toBeVisible()
+  await check(page, "Home")
+
+  // A view with work waiting adds its count to the name ("Approvals 1").
+  const nav = (name: string) => page.locator("nav").getByRole("button", { name: new RegExp(`^${name}\\b`) }).first()
+  for (const [name, shows] of [
+    ["Ask", "Invoices this week"],
+    ["Assignments", "Draft the Q1 renewal plan"],
+    ["Approvals", "Send renewal email"],
+    ["Activity", "Invoices reconciled"],
+  ] as const) {
+    await nav(name).click()
+    await expect(page.getByText(shows).first()).toBeVisible()
+    await check(page, name)
+  }
+  await nav("Voice").click()
+  await expect(page.locator("main, [role=main]").first()).toBeVisible()
+  await check(page, "Voice")
+
+  expect(errors, "no script errors").toEqual([])
+  expect(foreign, "no request outside Gravitre").toEqual([])
+})

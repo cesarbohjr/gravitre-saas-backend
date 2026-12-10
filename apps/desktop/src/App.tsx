@@ -132,7 +132,7 @@ function Rail() {
           </button>
         ))}
         <span style={{ flex: 1 }} />
-        <span className="dot" title={syncLabel} aria-label={syncLabel} style={{ background: syncDot, marginBottom: 10 }} />
+        <span className="dot" role="img" title={syncLabel} aria-label={syncLabel} style={{ background: syncDot, marginBottom: 10 }} />
         <button className="cn" onClick={() => setOverlay("ws")} aria-label={`Switch workspace, current ${wsName}`} title={wsName}>
           <WorkspaceTile name={wsName} size={24} />
         </button>

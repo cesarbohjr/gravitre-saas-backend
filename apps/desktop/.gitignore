@@ -7,3 +7,4 @@ src-tauri/icons/ios
 .DS_Store
 *.log
 
+e2e/results/
