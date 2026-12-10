@@ -3,6 +3,15 @@
 const DEFAULT_API =
   "https://gravitre-saas-backend-production.up.railway.app"
 const DEFAULT_APP = "https://gravitre.app"
+// Only gravitre.app may hand the extension a session, and only for Gravitre's own API and app.
+// Anything else (another site, a preview on a shared host, a stored value from an older build)
+// is refused, so a page can never point the extension's requests, or what it reads, elsewhere.
+// For local development, add your origin here and to manifest.json in your own copy only.
+const AUTH_SENDERS = ["https://gravitre.app"]
+const API_BASES = [DEFAULT_API, "https://api.gravitre.app"]
+const APP_BASES = [DEFAULT_APP]
+const trimBase = (v) => String(v || "").trim().replace(/\/+$/, "")
+const allowed = (list, v) => list.includes(trimBase(v))
 
 async function getSettings() {
   const data = await chrome.storage.local.get([
@@ -14,14 +23,16 @@ async function getSettings() {
     "apiBase",
     "appBase",
   ])
+  // A session stored for any other API or app (an older build accepted them) is not used.
+  const trusted = (!data.apiBase || allowed(API_BASES, data.apiBase)) && (!data.appBase || allowed(APP_BASES, data.appBase))
   return {
-    accessToken: data.accessToken || "",
-    refreshToken: data.refreshToken || "",
+    accessToken: trusted ? data.accessToken || "" : "",
+    refreshToken: trusted ? data.refreshToken || "" : "",
     expiresAt: typeof data.expiresAt === "number" ? data.expiresAt : null,
     orgId: data.orgId || "",
     environment: data.environment || "production",
-    apiBase: (data.apiBase || DEFAULT_API).replace(/\/+$/, ""),
-    appBase: (data.appBase || DEFAULT_APP).replace(/\/+$/, ""),
+    apiBase: trusted && data.apiBase ? trimBase(data.apiBase) : DEFAULT_API,
+    appBase: trusted && data.appBase ? trimBase(data.appBase) : DEFAULT_APP,
   }
 }
 
@@ -511,8 +522,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 })
 
 // gravitre.app /extension/connect: PING to see the extension is installed, GRAVITRE_AUTH to hand over a session.
-chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
   ;(async () => {
+    if (!allowed(AUTH_SENDERS, sender?.origin)) {
+      sendResponse({ ok: false, error: "Not allowed" })
+      return
+    }
     if (message?.type === "PING") {
       sendResponse({ ok: true, version: chrome.runtime.getManifest().version })
       return
@@ -527,6 +542,12 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
       sendResponse({ ok: false, error: "Missing token or orgId" })
       return
     }
+    const apiBase = message.apiBase ? trimBase(message.apiBase) : DEFAULT_API
+    const appBase = message.appBase ? trimBase(message.appBase) : DEFAULT_APP
+    if (!allowed(API_BASES, apiBase) || !allowed(APP_BASES, appBase)) {
+      sendResponse({ ok: false, error: "Not a Gravitre address" })
+      return
+    }
     const expiresAt = Number(message.expiresAt)
     await chrome.storage.local.set({
       accessToken: token,
@@ -535,8 +556,8 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
       expiresAt: Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
       orgId,
       environment: message.environment || "production",
-      apiBase: message.apiBase || DEFAULT_API,
-      appBase: message.appBase || DEFAULT_APP,
+      apiBase,
+      appBase,
       sessionExpired: false,
     })
     void refreshBadge()

@@ -22,8 +22,6 @@
     "https://*.force.com/*",
     "https://app.slack.com/*",
     "https://gravitre.app/*",
-    "https://*.vercel.app/*",
-    "http://localhost:3000/*",
     "https://gravitre-saas-backend-production.up.railway.app/*",
     "https://api.gravitre.app/*"
   ],
@@ -112,9 +110,7 @@
   ],
   "externally_connectable": {
     "matches": [
-      "https://gravitre.app/*",
-      "https://*.vercel.app/*",
-      "http://localhost:3000/*"
+      "https://gravitre.app/*"
     ]
   },
   "icons": {

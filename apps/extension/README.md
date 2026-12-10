@@ -13,6 +13,14 @@ The extension holds its own renewable session (minted by `/extension/connect` th
 3. Click the extension → **Connect Gravitre** → authorize with your logged-in org.
 4. Open the side panel, review "Before you start", then open a LinkedIn `/in/...` profile.
 
+Only `https://gravitre.app` can hand the extension a session, and only for Gravitre's API (`gravitre-saas-backend-production.up.railway.app`, `api.gravitre.app`) and app (`gravitre.app`); anything else is refused, and a stored session for any other address counts as signed out. To connect a local web build, add its origin to `externally_connectable` and `AUTH_SENDERS` (and its API to `API_BASES`) in your own copy; never commit that.
+
+## Tests
+
+```
+node --test apps/extension/tests/
+```
+
 ## Permissions
 
 See `manifest.json` and `docs/delivery/browser-extension-v1-2026-08-02.md`.
