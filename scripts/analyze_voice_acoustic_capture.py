@@ -10,7 +10,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
+
+
+def _valid_clock(value: object) -> bool:
+    return type(value) in (int, float) and 0 <= value < 1e15 and math.isfinite(value)
 
 
 def analyze(manifest: dict, *, audio: bytes | None = None) -> dict:
@@ -22,7 +27,16 @@ def analyze(manifest: dict, *, audio: bytes | None = None) -> dict:
     if manifest.get("captured_audio_kind") != "post_duck_browser_stream":
         raise ValueError("unsupported capture provenance")
 
+    audio_hash = hashlib.sha256(audio).hexdigest() if audio is not None else None
+    declared_hash = manifest.get("audio_sha256")
+    pairing = "timeline_only"
+    if audio is not None:
+        if not audio or ("audio_sha256" in manifest and audio_hash != declared_hash):
+            raise ValueError("empty audio or capture checksum mismatch")
+        pairing = "checksum_matched" if declared_hash else "unbound_audio"
+
     timings = []
+    context_times = []
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("event"), str):
             raise ValueError("invalid event")
@@ -30,9 +44,18 @@ def analyze(manifest: dict, *, audio: bytes | None = None) -> dict:
         if not isinstance(t, (float, int)) or isinstance(t, bool) or not (0 <= t < 1e15):
             raise ValueError("invalid timestamp")
         timings.append(float(t))
+        context_times.append(row.get("audio_context_s"))
     if any(b < a for a, b in zip(timings, timings[1:])):
         raise ValueError("out-of-order manifest observations")
 
+    start = manifest.get("started_monotonic_ms")
+    duration = manifest.get("duration_ms")
+    valid_window = _valid_clock(start) and _valid_clock(duration)
+    valid_context = all(_valid_clock(t) for t in context_times) and all(
+        a <= b for a, b in zip(context_times, context_times[1:])
+    )
+    active_reply = None
+    running = True
     counts: dict[str, int] = {}
     enqueue_gaps = []
     previous_enqueue = None
@@ -43,6 +66,22 @@ def analyze(manifest: dict, *, audio: bytes | None = None) -> dict:
     for row, timestamp in zip(rows, timings):
         kind = row["event"]
         counts[kind] = counts.get(kind, 0) + 1
+        if kind == "context_state":
+            running = row.get("state") == "running"
+            if not running:
+                non_running.append({"at_ms": timestamp, "state": row.get("state")})
+        reply = row.get("reply_id")
+        identified = type(reply) is int and reply >= 0
+        eligible = valid_window and start <= timestamp <= start + duration and valid_context and running
+        if (not eligible or kind == "flush" or
+                (identified and reply != active_reply) or
+                (not identified and kind in {"duck", "unduck", "pcm_enqueue", "server_reply_announced", "playback_started"})):
+            previous_enqueue = None
+            duck_started = None
+            active_reply = None
+        if not eligible or not identified or kind == "flush":
+            continue
+        active_reply = reply
         if kind == "rebuffer":
             count = row.get("rebuffer_events")
             gap_ms = row.get("rebuffer_ms")
@@ -57,18 +96,10 @@ def analyze(manifest: dict, *, audio: bytes | None = None) -> dict:
         elif kind == "duck":
             if duck_started is None:
                 duck_started = timestamp
-        elif kind in {"unduck", "flush"}:
+        elif kind == "unduck":
             if duck_started is not None:
                 duck_intervals.append(round(timestamp - duck_started, 2))
                 duck_started = None
-            if kind == "flush":
-                previous_enqueue = None
-        elif kind == "context_state" and row.get("state") != "running":
-            non_running.append({"at_ms": timestamp, "state": row.get("state")})
-
-    if duck_started is not None and timings:
-        duck_intervals.append(round(timings[-1] - duck_started, 2))
-
     # An enqueue gap may be linguistic or transport-induced. Do not classify
     # it as starvation without simultaneous queue and worklet evidence.
     candidates = []
@@ -84,8 +115,9 @@ def analyze(manifest: dict, *, audio: bytes | None = None) -> dict:
         candidates.append("flush_observed__correlate_stop_or_barge_in")
     return {
         "schema": "gravitre.acoustic-triage.v1",
-        "evidence_class": "browser_post_duck_capture",
-        "audio_sha256": hashlib.sha256(audio).hexdigest() if audio is not None else None,
+        "evidence_class": "browser_post_duck_capture" if pairing == "checksum_matched" else pairing,
+        "audio_pairing": pairing,
+        "audio_sha256": audio_hash,
         "events": counts,
         "recovered_starvation_events": recovered_starvations[:100],
         "maximum_pcm_arrival_gap_ms": max(enqueue_gaps) if enqueue_gaps else None,
