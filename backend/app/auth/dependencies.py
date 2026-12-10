@@ -166,6 +166,8 @@ async def _resolve_org_context_live(
     user_id: str,
     requested_org_id: str,
     email: str | None,
+    *,
+    allow_delegated: bool = True,
 ) -> str | None:
     """Do the real (network) org-context resolution — no caching, no contextvars.
 
@@ -218,7 +220,7 @@ async def _resolve_org_context_live(
     if requested_org_id:
         if requested_org_id in member_org_ids or platform_admin:
             return requested_org_id
-        if bool(getattr(settings, "msp_parent_org_enabled", False)):
+        if allow_delegated and bool(getattr(settings, "msp_parent_org_enabled", False)):
             from app.services.msp_org_context import msp_parent_grants_access
 
             if msp_parent_grants_access(
@@ -260,6 +262,15 @@ async def _resolve_org_context_live(
 
     logger.warning("org_membership_missing user_id=%s", user_id)
     return None
+
+
+async def require_current_voice_workspace(settings: Settings, user_id: str, org_id: str) -> None:
+    """Recheck the fixed workspace of a Voice session that already passed seat and agent admission."""
+    if not org_id or not user_id:
+        raise _OrgContextForbidden()
+    resolved = await _resolve_org_context_live(settings, user_id, org_id, None, allow_delegated=False)
+    if resolved != org_id:
+        raise _OrgContextForbidden()
 
 
 async def get_org_context(

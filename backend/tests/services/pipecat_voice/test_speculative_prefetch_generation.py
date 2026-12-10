@@ -252,3 +252,33 @@ class TestSpeculativeRunCarriesBrainCheckpoints:
 
         assert events == ["ok"]
         assert run.latency_marks == {"intent_gateway": 42}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_speculative_access_precedes_socket_history_and_model(allowed):
+    from app.auth.dependencies import _OrgContextUnavailable
+
+    history = [{"role": "assistant", "content": "Synthetic authorized history."}]
+    durable = AsyncMock(return_value=(history, None, "conv-1"))
+    if not allowed:
+        durable.side_effect = _OrgContextUnavailable()
+    proc = await _processor(min_chars=5, durable_context_provider=durable, llm_context=MagicMock())
+    calls = []
+
+    async def stream(**kwargs):
+        calls.append(kwargs["conversation_history"])
+        yield "fixture"
+
+    with patch("app.operators.agent_intelligence.get_agent_intelligence",
+               return_value=SimpleNamespace(execute_task_streaming=stream)), patch(
+        "app.services.pipecat_voice.speculative_prefetch.messages_from_context", return_value=("", [])
+    ) as socket_history:
+        await proc.process_frame(_interim("what is the account status"), FrameDirection.DOWNSTREAM)
+        await proc.process_frame(ProposedUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        run = proc._speculative_coordinator._run
+        assert run is not None
+        await asyncio.wait_for(asyncio.shield(run.task), timeout=3)
+        durable.assert_awaited_once()
+        assert socket_history.call_count == int(allowed)
+        assert calls == ([history] if allowed else [])

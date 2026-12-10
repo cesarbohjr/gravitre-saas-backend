@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import re
 import time
+from collections.abc import Awaitable
 from typing import Any, Callable
 
 from pipecat.frames.frames import (
@@ -457,10 +458,12 @@ class GravitreCognitiveLLMService(LLMService):
         agent: dict[str, Any] | None = None,
         conversation_id: str | None = None,
         speculative_coordinator: SpeculativeGenerationCoordinator | None = None,
+        require_history_access: Callable[[], Awaitable[None]] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         # Never assign to self._settings — AIService owns that for Pipecat ServiceSettings.
+        self._require_history_access = require_history_access
         self._app_settings = app_settings
         self._org_id = org_id
         self._user_id = user_id
@@ -674,6 +677,8 @@ class GravitreCognitiveLLMService(LLMService):
 
     async def speculative_durable_context(self) -> tuple[list[dict[str, Any]], str | None, str | None]:
         """Return the same durable history/summary used by confirmed voice turns."""
+        if self._require_history_access is not None:
+            await self._require_history_access()
         await self._ensure_durable_context()
         await self._refresh_durable_tail()
         return self._durable_rows(), self._durable_summary, self._conversation_id
@@ -1265,6 +1270,13 @@ class GravitreCognitiveLLMService(LLMService):
         ):
             raise RuntimeError(VOICE_TURN_FAILURE_MESSAGE)
 
+        if self._require_history_access is not None:
+            try:
+                await self._require_history_access()
+            except Exception:
+                if self._speculative_coordinator is not None:
+                    self._speculative_coordinator.cancel()
+                raise
         user_text, history = _messages_from_context(context)
         if not user_text:
             return
@@ -2676,6 +2688,8 @@ class GravitreCognitiveLLMService(LLMService):
         from app.services.shared_turn_preparation import TurnGuardrailBlocked, guard_spoken_turn
         from app.services.speculative_execution import SpeculativeScope, speculative_scope
 
+        if self._require_history_access is not None:
+            await self._require_history_access()
         history = self._durable_rows()
         request = str(self._task_progress.get("request") or "").strip()
         if request:

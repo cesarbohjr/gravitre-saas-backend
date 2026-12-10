@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.websockets import WebSocketState
 
+from app.auth.dependencies import require_current_voice_workspace
 from app.auth.jwt_verify import decode_supabase_jwt
 from app.auth.platform_admin import is_platform_admin
 from app.billing.seat_context import assert_agent_voice_use, resolve_seat_context
@@ -212,6 +213,9 @@ async def pipecat_voice_ws(
     resolved_org = str(access["org_id"])
     agent: dict[str, Any] | None = access.get("agent")
 
+    async def require_history_access() -> None:
+        await require_current_voice_workspace(settings, user_id, resolved_org)
+
     keyterms: list[str] = []
     keyterm_meta: dict[str, Any] = {"keyterms_enabled": False}
     if bool(getattr(settings, "voice_keyterms_v1", False)):
@@ -324,6 +328,7 @@ async def pipecat_voice_ws(
                     user_id=user_id,
                     agent=agent,
                     conversation_id=conversation_id,
+                    require_history_access=require_history_access,
                     voice_key=voice,
                     stt_provider=prov,
                     stt_fallback_from=fb_from,

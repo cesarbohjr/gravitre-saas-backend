@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pipecat.pipeline.pipeline import Pipeline
@@ -140,6 +141,7 @@ def build_pipecat_voice_task(
     stt_fallback_reason: str | None = None,
     keyterms: list[str] | None = None,
     keyterm_meta: dict[str, Any] | None = None,
+    require_history_access: Callable[[], Awaitable[None]] | None = None,
     stt_service: Any | None = None,
     stt_service_info: dict[str, Any] | None = None,
     tts_service: Any | None = None,
@@ -264,6 +266,7 @@ def build_pipecat_voice_task(
         agent=agent,
         conversation_id=conversation_id,
         speculative_coordinator=speculative_coordinator,
+        require_history_access=require_history_access,
     )
     speculative = SpeculativePrefetchProcessor(
         app_settings=settings,

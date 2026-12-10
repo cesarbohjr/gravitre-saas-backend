@@ -290,17 +290,19 @@ class SpeculativePrefetchProcessor(FrameProcessor):
                 # not part of this speculation: never deferred or dropped.
                 with outside_speculation():
                     await self.before_run()
-            intelligence = get_agent_intelligence()
-            _, socket_history = messages_from_context(self._llm_context) if self._llm_context else ("", [])
-            history = socket_history
+            durable = []
             history_summary = None
             conversation_id = self._conversation_id
             if self._durable_context_provider is not None:
                 # Awaited, not called: the first load on a resumed conversation
                 # is two Supabase queries and must not run on the event loop.
                 durable, history_summary, provider_conversation_id = await self._durable_context_provider()
-                history = merge_durable_and_socket_history(list(durable or []), list(socket_history or []))
                 conversation_id = provider_conversation_id or conversation_id
+            _, socket_history = messages_from_context(self._llm_context) if self._llm_context else ("", [])
+            history = (
+                merge_durable_and_socket_history(list(durable or []), list(socket_history or []))
+                if self._durable_context_provider is not None else socket_history
+            )
             if self._revisions_v1 and run_holder:
                 # Bind the run to the state it answers; adoption requires the
                 # confirmed turn to see the same versions.
@@ -324,7 +326,7 @@ class SpeculativePrefetchProcessor(FrameProcessor):
             spec_tier, spec_mode = resolve_voice_turn_routing(query, history=history or None)
             if run_holder:
                 run_holder[0].tier = spec_tier.tier
-            stream = intelligence.execute_task_streaming(
+            stream = get_agent_intelligence().execute_task_streaming(
                 settings=self._app_settings,
                 org_id=self._org_id,
                 user_id=self._user_id,
