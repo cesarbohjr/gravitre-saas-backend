@@ -27,6 +27,25 @@ CREATE TABLE workflow_steps(id uuid primary key default gen_random_uuid(), run_i
 CREATE TABLE workflow_runs(id uuid primary key default gen_random_uuid(),org_id uuid,workflow_id uuid,run_type text,status text,triggered_by uuid,definition_snapshot jsonb,parameters jsonb,run_hash text,required_approvals int,approver_roles jsonb,environment text,trigger_type text,workflow_version_id uuid,approval_status text, environment_id uuid references environments(id) on delete set null);
 """
 
+# Use the published model-call definitions and service-role grant.
+def registration_dependencies():
+    base = (MIGRATIONS / "20260429013000_ai_services_layer.sql").read_text()
+    models = (MIGRATIONS / "20260606160000_agent_finetuned_models.sql").read_text()
+    grants = (MIGRATIONS / "20261016032109_assistant_billing_recovery_contract.sql").read_text()
+    grant = next(line for line in grants.splitlines() if line.startswith("GRANT SELECT, INSERT, UPDATE ON public.model_calls"))
+    return (
+        """CREATE SCHEMA auth;
+        CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS
+          $$ SELECT current_setting('request.jwt.claim.role', true) $$;
+        CREATE TABLE organizations(id uuid PRIMARY KEY);
+        CREATE TABLE agents(id uuid PRIMARY KEY);
+        CREATE TABLE trained_models(id uuid PRIMARY KEY);""",
+        base.split("CREATE TABLE IF NOT EXISTS decisions", 1)[0],
+        "ALTER TABLE public.model_calls" + models.split("ALTER TABLE public.model_calls", 1)[1].split(";", 1)[0] + ";",
+        grant,
+    )
+
+
 class Query:
     def __init__(self, db, table, before_insert):
         self.db, self.table, self.before_insert = db, sql.Identifier(table), before_insert
@@ -68,9 +87,9 @@ class Query:
 
 
 @requires_pg
-@pytest.mark.parametrize("change", ["none", "client_evidence", "deleted", "replaced", "foreign"])
+@pytest.mark.parametrize("change", ["none", "client_evidence", "review_unavailable", "deleted", "replaced", "foreign"])
 def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, change):
-    with pg_cluster(DDL, (MIGRATIONS/"20261206202000_bind_workflow_run_environment_at_insert.sql").read_text()) as pg, psycopg.connect(
+    with pg_cluster(DDL, *registration_dependencies(), (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(), (MIGRATIONS/"20261206202000_bind_workflow_run_environment_at_insert.sql").read_text()) as pg, psycopg.connect(
         host=pg.host,port=pg.port,dbname="postgres",user="postgres",autocommit=True) as db:
         db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)",(ENV,ORG))
         db.execute("INSERT INTO goals VALUES (%s,%s,%s,%s,'planned')",
@@ -78,7 +97,7 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",
                    (PLAN,ORG,GOAL,Jsonb({"environmentId":ENV}),Jsonb([{"playKey":"sla-rescue"}])))
         def before_insert():
-            if change not in ("none", "client_evidence"):
+            if change not in ("none", "client_evidence", "review_unavailable"):
                 db.execute("DELETE FROM environments WHERE id=%s",(ENV,))
                 if change != "deleted":
                     db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)",
@@ -131,6 +150,14 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
             observed.append(stored[0])
         monkeypatch.setattr(workflows, "emit_execute_pending_approval", observe_pending)
         app=FastAPI()
+        targets = []
+        async def no_observation(target):
+            targets.append(target)
+            if change == "review_unavailable":
+                raise ConnectionError("fixture reviewer unavailable")
+            return None
+        if change != "client_evidence":
+            app.state.goal_recommendation_reviewer = no_observation
         app.include_router(goals.router)
         app.dependency_overrides.update({goals.require_org_member:lambda:({"user_id":ACTOR},ORG,"admin"),
                                          goals.get_environment_context:lambda:"synthetic",goals.get_settings:lambda:settings})
@@ -139,11 +166,22 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
             payload.update(decision_id=OTHER, recommendation_id="untrusted", environment_id=OTHER)
         response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",
                                      json=payload)
+        assert db.execute("""
+            SELECT (SELECT count(*) FROM model_calls), (SELECT count(*) FROM core_planner_step_handoffs),
+                   (SELECT count(*) FROM nexus_exact_learning_consent), (SELECT count(*) FROM nexus_step_consent_pins)
+        """).fetchone() == (0,0,0,0)
         assert rpc_calls == []
         assert response.status_code==200,response.text
-        if change in ("none", "client_evidence"):
+        if change in ("none", "client_evidence", "review_unavailable"):
             assert len(observed) == 1
             run, step, step_run, *scope = observed[0]
+            if change in ("none", "review_unavailable"):
+                target, = targets
+                assert (target.org_id,target.actor_id,target.environment_id,target.objective_id,target.run_id,
+                        target.step_row_id,target.step_key,target.action_key) == (
+                            ORG,ACTOR,ENV,GOAL,run,step,"one","hubspot.contacts.create")
+            else:
+                assert not targets
             assert UUID(run) and UUID(step) and run == step_run and run != step
             assert scope == [ENV,VERSION,"pending_approval","pending_approval","pending","one","hubspot.contacts.create"]
             print("pending event", change, "run", run, "step", step, "registration RPCs", rpc_calls)

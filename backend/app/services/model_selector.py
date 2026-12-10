@@ -17,6 +17,10 @@ from app.services.model_router import ModelRouter
 from app.services.strategy_performance_ledger import get_strategy_performance_ledger, PROVIDER_STRATEGY_KEYS
 from app.services.domain_routing_policy import apply_model_selection_policy
 
+from app.services.nexus_planner_decision import PlannerDecision, issue_planner_decision
+from app.services.nexus_scoped_llm_reader import LLMReadScope, read_scoped_llm_choice
+from app.workflows.repository import get_supabase_client
+
 ML_TASK_MAP: dict[str, str] = {
     "data_analysis": "workflow_anomaly_detector",
     "analytics": "workflow_anomaly_detector",
@@ -40,6 +44,57 @@ class ModelSelector:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self._router = ModelRouter(self.settings)
+
+    async def select_scoped_llm_with_decision(
+        self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
+    ) -> tuple[dict[str, Any], PlannerDecision | None]:
+        """Return the actual selection and its internal lineage, when eligible."""
+        task = str(classification.get("intent") or "question_answering")
+        segment = parse_segment_key(classification)
+        selection = self._llm_selection(task, classification)
+        if task != "objective_review" or classification.get("risk_level") != "low":
+            return apply_model_selection_policy(selection, classification), None
+        selection["segment_key"] = segment
+        baseline = apply_model_selection_policy(selection, classification)
+        # Compare with the policy-authorized choice, not the raw tier. In the
+        # scoped lane, resolve a policy tier change to its concrete model as
+        # well, so a policy-only escalation cannot masquerade as learning.
+        if baseline["llm_tier"] != selection["llm_tier"]:
+            baseline_model = self._router.resolve_scoped_llm_tier(baseline["llm_tier"])
+            if not baseline_model:
+                return baseline, None
+            baseline = {**baseline, "llm_model": baseline_model}
+        try:
+            client = get_supabase_client(self.settings)
+        except Exception:
+            return baseline, None
+        default = f"llm:{baseline['llm_tier']}"
+        choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
+                                              segment_key=segment, default_key=default)
+        candidate, _ = self._apply_scoped_choice(baseline, selection, classification, choice)
+        if candidate is baseline:
+            return baseline, None
+        return candidate, issue_planner_decision(org_id, scope, segment, choice, candidate["llm_model"])
+
+    def _apply_scoped_choice(
+        self, baseline: dict[str, Any], selection: dict[str, Any], classification: dict[str, Any], choice: str,
+    ) -> tuple[dict[str, Any], str]:
+        if choice == f"llm:{baseline['llm_tier']}":
+            return baseline, "unchanged_tier"
+        tier = choice.split(":", 1)[1]
+        candidate = apply_model_selection_policy({**selection, "llm_tier": tier}, classification)
+        if candidate["llm_tier"] != tier:
+            return baseline, "policy_veto"  # A veto must not mint a learned decision.
+        concrete = self._router.resolve_scoped_llm_tier(tier)
+        if not concrete:
+            return baseline, "model_unavailable"
+        if concrete == baseline.get("llm_model"):
+            # Changing only the tier label cannot justify attribution or learning.
+            return baseline, "no_concrete_model_change"
+        candidate["llm_model"] = concrete
+        candidate["reason"] = "Exact-scope preference changed the concrete model for objective review"
+        return candidate, "changed_model"
+
 
     async def select(self, org_id: str, classification: dict[str, Any]) -> dict[str, Any]:
         task_type = str(classification.get("intent") or "question_answering")

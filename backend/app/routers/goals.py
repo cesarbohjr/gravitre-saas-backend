@@ -10,6 +10,7 @@ from app.core.db import shared_service_client
 from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_org_member
 from app.config import Settings, get_settings
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
+from app.services.pending_goal_recommendation import goal_recommendation_reviewer
 from app.services.goal_service import get_goal_service
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
@@ -475,6 +476,7 @@ async def execute_objective(
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
 ) -> dict[str, Any]:
     """Start every runnable plan step through the canonical Play runtime (approval gates apply)."""
     from app.routers.plays import RunPlayRequest, _run_play
@@ -524,6 +526,7 @@ async def execute_objective(
                 environment_name=environment_name,
                 settings=settings,
                 objective_claim=claim,
+                reviewer=reviewer,
             )
             if result.get("objectiveReplay") is True:
                 request.update(state="existing_execution", playRunId=result["playRunId"], runStatus=result["status"])

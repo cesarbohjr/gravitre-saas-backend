@@ -1714,7 +1714,7 @@ def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: d
 
 async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
                             environment_name: str, settings: Settings, *,
-                            objective_environment_id: str | None = None) -> dict:
+                            objective_environment_id: str | None = None, objective_claim=None, reviewer=None) -> dict:
     """Create execute run. Approval required if policy requires it; else run immediately."""
     if org_id is None:
         raise HTTPException(
@@ -1906,8 +1906,9 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 metadata={"workflow_id": workflow_id, "forced_required_approvals": 1},
             )
         steps_def = definition.get("steps", [])
+        pending_targets = []
         for idx, sdef in enumerate(steps_def):
-            create_step(
+            step = create_step(
                 client=client,
                 run_id=run_id,
                 org_id=org_id,
@@ -1916,6 +1917,22 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 step_name=sdef["name"],
                 step_type=sdef["type"],
             )
+            if reviewer is not None and objective_claim is not None and sdef["type"] == "invoke_tool":
+                action = (sdef.get("config") or {}).get("action")
+                if action and step and step.get("status") == "pending" and str(step.get("run_id")) == run_id:
+                    from app.services.pending_goal_recommendation import PendingGoalStep
+                    pending_targets.append(PendingGoalStep(
+                        org_id, current_user["user_id"], environment_name, objective_environment_id,
+                        objective_claim.objective_id, objective_claim.revision, objective_claim.run_id,
+                        workflow_id, workflow_version_id, run_hash, run_id, str(step["id"]), sdef["id"], action,
+                    ))
+        if len(pending_targets) == 1 and sum(s["type"] == "invoke_tool" for s in steps_def) == 1:
+            from app.services.pending_goal_recommendation import receive_pending_recommendation
+            try:
+                await receive_pending_recommendation(client, reviewer, pending_targets[0])
+            except Exception:
+                # The run and step are already durable. Advisory failure cannot suppress approval delivery.
+                logger.warning("pending_goal_recommendation_unavailable")
         emit_execute_created(client, org_id, current_user["user_id"], run_id, workflow_id)
         emit_execute_pending_approval(client, org_id, current_user["user_id"], run_id, workflow_id)
         from app.services.approval_record_service import sync_workflow_pending_approval

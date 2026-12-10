@@ -1154,6 +1154,16 @@ class ModelRouter:
             return self._get_model_for_complexity("low")
         return self._get_model_for_complexity(task_complexity)
 
+    def resolve_scoped_llm_tier(self, tier: str) -> str | None:
+        """Resolve an already policy-eligible Nexus tier using the shared catalog.
+
+        This does not select a provider, authorize a model, or dispatch inference.
+        The scoped selector is restricted to low-risk objective review.
+        """
+        complexity = {"fast": "low", "standard": "medium", "reasoning": "high"}.get(tier)
+        return self._get_model_for_complexity(complexity) if complexity else None
+
+
     async def route_with_cost_awareness(
         self,
         task_complexity: str,

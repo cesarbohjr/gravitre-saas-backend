@@ -500,7 +500,7 @@ async def run_play(
 
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
-                    objective_claim: ObjectivePlayClaim | None = None) -> dict[str, Any]:
+                    objective_claim: ObjectivePlayClaim | None = None, reviewer=None) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
@@ -671,7 +671,8 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 org_id=org_id,
                 environment_name=environment_name,
                 settings=settings,
-                **({"objective_environment_id": objective_claim.environment_id} if objective_claim is not None else {}),
+                **({"objective_environment_id": objective_claim.environment_id,
+                    "objective_claim": objective_claim, "reviewer": reviewer} if objective_claim is not None else {}),
             )
             workflow_run_id = str(result.get("run_id") or "")
             if workflow_run_id:
