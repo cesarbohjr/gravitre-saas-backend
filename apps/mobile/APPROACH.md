@@ -68,7 +68,7 @@ Slice 5 checks: `vitest` 76 tests (6 new); `tsc -b`, `vite build`. Desktop is un
 | Area | Behaviour | Where |
 |---|---|---|
 | Conversations | Core's own conversation list and history (`/api/conversations`, `/messages`), the same calls desktop makes. | `src/screens/Ask.tsx`, shared `apps/desktop/src/lib/api.ts` |
-| Asking | A new conversation is created only when the first message is sent, then `POST /api/chat` streams the answer. The phone sends no `surface`, either when it creates the conversation or on `/api/assistant/chat`, because Core's `ConversationSurface` has no `"mobile"` value and Front does not label the phone as desktop. Spoken turns are still `voice` and desktop is still `desktop`. | `src/screens/Ask.tsx` |
+| Asking | A new conversation is created only when the first message is sent, then `POST /api/assistant/chat` streams the answer. The phone sends no `surface`, either when it creates the conversation or on `/api/assistant/chat`, because Core's `ConversationSurface` has no `"mobile"` value and Front does not label the phone as desktop. Spoken turns are still `voice` and desktop is still `desktop`. | `src/screens/Ask.tsx` |
 | Approvals | A task the answer started that is waiting for approval shows "Waiting for approval" with a button to the Approvals tab. Ask never approves anything itself. | `src/screens/Ask.tsx`, `src/App.tsx` |
 | Uncertain send | Offline: nothing is sent. No answer, or a 5xx: "The answer didn't come through, and Gravitre may still have received your message. Check this conversation and Approvals before asking again." The message is not resent automatically. A 4xx shows Core's own text. | `src/screens/Ask.tsx` |
 | Workspace | The tab is keyed by workspace. An answer, or a new conversation, that arrives after a switch is dropped, and nothing is asked in the new workspace on the old one's behalf. Stop aborts the request. | `src/App.tsx`, `src/screens/Ask.tsx` |
@@ -94,7 +94,7 @@ Slice 7 checks: phone `vitest` 112 (13 new); `tsc -b`, `vite build`, `cargo test
 ## Core requests (routed to Algo)
 
 - **Done:** `client: "mobile"` and the S256 handoff (`e295cdf65`), and server-side sign-out (`/api/auth/companion-logout`), are published and used by the phone.
-- **Open:** add `"mobile"` to `ConversationSurface` so phone conversations can be labelled as such. Until then the phone sends no surface. This doesn't block the slice.
+- **Open, non-blocking:** a `"mobile"` conversation origin. Today both the API (422) and the database constraint (`conversations_surface_check`, SQLSTATE 23514) refuse it. Core's private candidate `c45a285` adds it to both. Front opts in only after the migration is applied and the API is released, changing just the `createConversation(text, null)` call. Until then the phone sends no surface.
 
 ## Not run here, and why
 

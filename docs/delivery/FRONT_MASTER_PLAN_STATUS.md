@@ -92,5 +92,5 @@ FRONT-002 mobile rows:
 
 ## Interface requests (routed through Algo; Front does not change Core)
 
-1. Core: done. `client: "mobile"`, the S256 handoff and server-side sign-out are published (`e295cdf65`) and Front uses them. Open, non-blocking: add `"mobile"` to `ConversationSurface` (`backend/app/routers/conversations.py`); the phone sends no surface until then. Details: `FRONT_007_SESSION_CONTRACT.md`.
+1. Core: done. `client: "mobile"`, the S256 handoff and server-side sign-out are published (`e295cdf65`) and Front uses them. Open, non-blocking: a `"mobile"` conversation origin. It needs the API and the `conversations_surface_check` constraint; Core's private candidate `c45a285` covers both and is in integration review. Order: migration, API release, then the Front opt-in. The phone sends no surface until then. Details: `FRONT_007_SESSION_CONTRACT.md`.
 2. Core: CR-3 `linkedRecords` and `attributionStatus`, needed for verified Goal results.
