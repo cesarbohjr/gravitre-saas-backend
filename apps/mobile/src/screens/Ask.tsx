@@ -92,7 +92,7 @@ export function Ask({ api, stillCurrent, openApprovals, initiallyOnline }: Props
     let id = convId
     try {
       if (!id) {
-        // Core has no surface name for the phone yet, so none is claimed.
+        // No surface yet: Core accepts "mobile" from 5a254420d, but the phone opts in only after its migration is applied and that API is released.
         const conv = await api.createConversation(text, null)
         if (!stillCurrent()) return
         id = conv.id

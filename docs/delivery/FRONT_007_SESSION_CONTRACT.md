@@ -50,6 +50,7 @@ These keep Core's companion-session design: a separate session per device, renew
 3. **Server-side sign-out.** For example `POST /api/auth/companion-logout` with the refresh token, ending that one Supabase session. Today sign-out on a device removes only the local copy, and the refresh token stays valid until Supabase expires it.
 4. **A `"mobile"` conversation surface.** `ConversationSurface` is `Literal["web","desktop","extension","voice"]`. The phone's Ask tab leaves `surface` out rather than claim to be desktop. Adding `"mobile"` lets Core tell phone conversations apart. It doesn't block the phone.
    - **Core's verification on `77d29ed71` (2026-12-10, as received from Algo):** `POST /api/conversations` returns 422 for `surface: "mobile"`. Disposable PostgreSQL rejects it with SQLSTATE 23514 (`conversations_surface_check`). NULL, web, desktop, extension and voice all round-trip. So the change needs a forward migration as well as the API. Recorded in Core checklist sequence 1177.
+   - **Published to `development` as `5a254420d`** (API, migration `20261210000000_mobile_conversation_surface.sql`, PostgreSQL test). No managed migration was run. Front reads `"mobile"` from then on (desktop shows "Phone"); the phone keeps sending no surface until the release owner confirms the migration is applied and the API is released.
    - **Core candidate, private, not on `development`:** `c45a285415b0775cd427ac1c90200a4c3faf01fb` on base `77d29ed71`, handoff recorded in Core checklist sequence 1179. 23 tests passed, 0 skipped. After the migration, the route returns 201 for mobile, the four existing origins and omission. A historical NULL survives. Unknown origins are rejected by both the API and the database. Authentication, workspace context and the write guard are unchanged; surface is display metadata only.
    - **Rollout order:** (1) apply the reviewed migration, (2) release the API, (3) Front opts the phone in. Front changes nothing before (1) and (2) are published on `development`. The opt-in only changes `createConversation`; the phone still sends no `surface` on `/api/assistant/chat`, where the field is separate free-text learning metadata.
 
@@ -186,7 +187,7 @@ No iOS or Android run is possible from the engineering container: there is no Xc
 ## What moves FRONT-007 out of Blocked
 
 - Core: requests 1, 2 and 3 published (`e295cdf65`, done). Front calls all three: phone `8223da7a0`, desktop `604c1c22d`, sign-out `24858d22b`.
-- Core, open and non-blocking: request 4, a `"mobile"` conversation origin. Core has a private candidate (`c45a285`, API + PostgreSQL constraint), in integration review. Order: migration, then API, then the Front opt-in. The phone sends no surface until then.
+- Core, open and non-blocking: request 4, a `"mobile"` conversation origin. Core published it on `development` as `5a254420d` (API + migration, not applied to any managed database). Front reads it. Order: migration, then API, then the Front opt-in. The phone sends no surface until then.
 - Algo: the integrated tree.
 - Release owner: a phone build run on an iOS simulator or device, with the deep link and Keychain read-back observed.
 - Android: secure storage still needs a Keystore-backed store, so Android sign-in lasts one launch until then.

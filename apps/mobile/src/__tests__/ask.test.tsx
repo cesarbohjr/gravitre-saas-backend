@@ -173,4 +173,16 @@ describe("shared client: creating a conversation without a surface", () => {
     expect(surfaces).toEqual(["(none)", "desktop", "voice"])
     vi.unstubAllGlobals()
   })
+
+  it("reads Core's mobile origin; an unknown origin still reads as none", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ conversations: [
+      { id: "p1", title: "From the phone", surface: "mobile", created_at: "2026-12-10T10:00:00Z" },
+      { id: "p2", title: "Elsewhere", surface: "watch", created_at: "2026-12-10T10:00:00Z" },
+    ] })))
+    const session = { accessToken: "a", refreshToken: "r", expiresAt: null, orgId: "o", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" }
+    const api = createApi({ get: () => session, set: () => {} })
+    const list = await api.conversations()
+    expect(list.map((c) => [c.id, c.surface])).toEqual([["p1", "mobile"], ["p2", null]])
+    vi.unstubAllGlobals()
+  })
 })

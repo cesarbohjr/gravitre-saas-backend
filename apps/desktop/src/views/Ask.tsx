@@ -33,6 +33,7 @@ const SURFACE: Record<Surface, { label: string; icon: IconName; started: string 
   desktop: { label: "Desktop", icon: "monitor", started: "Started on desktop" },
   extension: { label: "Extension", icon: "puzzle", started: "Started in the extension" },
   voice: { label: "Voice", icon: "voice", started: "Started by voice" },
+  mobile: { label: "Phone", icon: "phone", started: "Started on a phone" },
 }
 
 function startedLine(c: Conversation | undefined): string {

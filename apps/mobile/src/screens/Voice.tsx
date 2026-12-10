@@ -135,7 +135,7 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline }: Pro
       let said: string
       try {
         if (!convRef.current) {
-          // No surface: Core has none for the phone, and the phone isn't desktop.
+          // No surface yet: the phone opts in to "mobile" only after Core's migration (5a254420d) is applied and that API is released.
           const conv = await api.createConversation(heard, null)
           if (!live()) return
           convRef.current = conv.id

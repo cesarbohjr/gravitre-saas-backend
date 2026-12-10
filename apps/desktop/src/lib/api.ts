@@ -41,7 +41,9 @@ export type Me = {
   organizations: { id: string; name: string; role: string | null }[]
 }
 
-export type Surface = "web" | "desktop" | "extension" | "voice"
+/** Where a conversation started. Core accepts "mobile" from 5a254420d (API + migration); reading it is safe
+ * everywhere, but the phone only starts sending it once that migration is applied and the API released. */
+export type Surface = "web" | "desktop" | "extension" | "voice" | "mobile"
 
 export type Conversation = {
   id: string
@@ -108,7 +110,7 @@ function str(value: unknown): string {
 
 function surfaceOf(value: unknown): Surface | null {
   const s = str(value).toLowerCase()
-  return s === "web" || s === "desktop" || s === "extension" || s === "voice" ? s : null
+  return s === "web" || s === "desktop" || s === "extension" || s === "voice" || s === "mobile" ? s : null
 }
 
 function toConversation(c: Record<string, unknown>, fallbackTitle = "New conversation"): Conversation {
