@@ -141,3 +141,65 @@ async def test_duplicate_recommendation_preclaim_blocks_canonical_runtime(monkey
                 "org-a", ({"user_id": "admin-a"}, "org-a", "admin"), "production", object())
     assert exc.value.status_code == 409
     runner.assert_not_awaited()
+
+
+@pytest.fixture
+def get_evidence_advice(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(overview.router)
+    app.dependency_overrides[overview.get_org_context] = lambda: "org-a"
+    app.dependency_overrides[overview.require_org_member] = lambda: ({"sub": "viewer"}, "org-a", "member")
+    app.dependency_overrides[overview.get_settings] = lambda: object()
+
+    def request(records, matches):
+        tables = {"intelligence_history_records": records, "intelligence_entity_matches": matches}
+
+        def table(name):
+            query = MagicMock()
+            scoped = query.select.return_value.eq
+            scoped.return_value.limit.side_effect = lambda n: SimpleNamespace(
+                execute=lambda: SimpleNamespace(data=tables[name][:n])
+            )
+            return query
+
+        monkeypatch.setattr(overview, "_db", lambda _: SimpleNamespace(table=table))
+        with TestClient(app) as client:
+            return client.get("/api/intelligence/overview/evidence-recommendations")
+
+    return request
+
+
+@pytest.mark.parametrize(("record_count", "match_count", "status"), [
+    (1999, 999, 200), (2000, 999, 409), (1999, 1000, 409), (2000, 1000, 409),
+])
+def test_http_advice_at_evidence_read_caps(get_evidence_advice, record_count, match_count, status):
+    records, matches = fixtures()
+    records.extend(dict(records[0], external_id=f"unused-{i}") for i in range(record_count - 2))
+    matches.extend(dict(matches[0], match_status="rejected") for _ in range(match_count - 1))
+    response = get_evidence_advice(records, matches)
+    assert response.status_code == status
+    body = response.json()
+    if status == 409:
+        assert body == {"detail": "Evidence index too large for bounded assessment."}
+    else:
+        assert body["count"] == 1
+        item, = body["recommendations"]
+        assert item["sources"] == matches[0]["record_references"]
+        assert item["outcome_verified"] is False
+
+
+@pytest.mark.parametrize("repeated_reference", [False, True], ids=["one-connector", "one-reference"])
+def test_http_advice_requires_distinct_connectors(get_evidence_advice, repeated_reference):
+    records, matches = fixtures()
+    refs = matches[0]["record_references"]
+    if repeated_reference:
+        refs[1] = refs[0].copy()
+    else:
+        records[1]["connector_id"] = refs[1]["connector_id"] = records[0]["connector_id"]
+    response = get_evidence_advice(records, matches)
+    assert response.status_code == 200
+    assert response.json()["recommendations"] == []
+    assert response.json()["count"] == 0
