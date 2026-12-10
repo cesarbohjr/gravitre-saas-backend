@@ -144,7 +144,7 @@ def _normalize_message(row: dict) -> dict:
     }
 
 
-ConversationSurface = Literal["web", "desktop", "extension", "voice"]
+ConversationSurface = Literal["web", "desktop", "extension", "voice", "mobile"]
 
 
 class ConversationCreateRequest(BaseModel):
