@@ -4,6 +4,7 @@ import { approvalDetail, REJECT_REASON_MAX } from "../lib/approval-detail"
 import { HELD, type Decision } from "../lib/decide"
 import { currentPlatform } from "../lib/platform"
 import { Icon } from "../ui/icons"
+import { RejectSheet } from "../ui/RejectSheet"
 import { appBadge, waitingFor } from "./Approvals"
 
 type Props = {
@@ -28,15 +29,12 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
   const badge = appBadge(approval)
   const wait = waitingFor(approval)
   const [rejecting, setRejecting] = useState(false)
-  const [reason, setReason] = useState("")
   const heading = useRef<HTMLHeadingElement>(null)
   const rejectButton = useRef<HTMLButtonElement>(null)
-  const reasonBox = useRef<HTMLTextAreaElement>(null)
   const reopenFocus = useRef(false)
   useEffect(() => heading.current?.focus(), [])
   useEffect(() => {
-    if (rejecting) reasonBox.current?.focus()
-    else if (reopenFocus.current) rejectButton.current?.focus()
+    if (!rejecting && reopenFocus.current) rejectButton.current?.focus()
   }, [rejecting])
 
   const blocked = held || Boolean(d.environmentMismatch)
@@ -47,33 +45,8 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
   }
   const nothingRuns = badge ? `Nothing changes in ${badge.name}.` : "Nothing runs."
 
-  const reasonField = (label: string) => (
-    <>
-      <label htmlFor="reject-reason" className="field-label">{label}</label>
-      <textarea
-        id="reject-reason"
-        ref={reasonBox}
-        maxLength={REJECT_REASON_MAX}
-        value={reason}
-        onChange={(e) => setReason(e.target.value)}
-        rows={3}
-        aria-describedby="reject-help"
-      />
-    </>
-  )
-  const summary = (
-    <div className="sheet-sum">
-      {badge ? <span className="app" title={badge.name}>{badge.short}</span> : null}
-      <div>
-        <p className="sheet-sum-t">{d.heading}</p>
-        <p className="sheet-sum-s">{approval.requestedBy ? `${approval.requestedBy} · ${d.kind}` : d.kind}</p>
-      </div>
-    </div>
-  )
-  const reject = <button className="btn danger" disabled={!canDecide} onClick={() => onDecide("reject", reason.trim())}>Reject</button>
-
   return (
-    <section className="detail" aria-labelledby="approval-heading" onKeyDown={(e) => { if (rejecting && e.key === "Escape") closeSheet() }}>
+    <section className="detail" aria-labelledby="approval-heading">
       <div className="detail-page" inert={rejecting}>
         <div className="dnav">
           <button className="nav-btn" aria-label="Back to approvals" onClick={onBack}><Icon name="back" /></button>
@@ -82,7 +55,7 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
           </button>
         </div>
 
-        <p className="pill wait"><i aria-hidden="true" />{wait ? `${d.waiting} · ${wait}` : d.waiting}</p>
+        <p className="pill wait risk-medium"><i aria-hidden="true" />{wait ? `${d.waiting} · ${wait}` : d.waiting}</p>
         <h2 id="approval-heading" className="d-title" ref={heading} tabIndex={-1}>{d.heading}</h2>
         <p className="d-by">
           {approval.requestedBy ? <span className="av sm" aria-hidden="true">{approval.requestedBy.trim().charAt(0).toUpperCase()}</span> : null}
@@ -140,38 +113,17 @@ export function ApprovalDetail({ approval, environment, held, online, busy, onBa
       </div>
 
       {rejecting && !held ? (
-        <>
-          <div className="scrim" aria-hidden="true" onClick={closeSheet} />
-          <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="reject-heading">
-            <div className="grab" aria-hidden="true" />
-            {android ? (
-              <>
-                <h2 id="reject-heading" className="sheet-title">Reject this change?</h2>
-                <p className="sheet-body">{nothingRuns} The requester sees your reason.</p>
-                {summary}
-                <div className="tf">{reasonField("Reason (optional)")}</div>
-                <p id="reject-help" className="helper">Shared with the requester and kept with the decision · {reason.length} of {REJECT_REASON_MAX} characters</p>
-                <div className="sheet-actions">
-                  <button className="btn text" disabled={busy} onClick={closeSheet}>Cancel</button>
-                  {reject}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="sheet-head">
-                  <button className="nav-btn" aria-label="Cancel" disabled={busy} onClick={closeSheet}><Icon name="x" size={22} /></button>
-                  <h2 id="reject-heading" className="sheet-title">Reject change</h2>
-                  {reject}
-                </div>
-                {summary}
-                <div className="tf">{reasonField("Why are you rejecting this?")}</div>
-                <p id="reject-help" className="foot">
-                  Optional. The requester sees your reason, and it's kept with the decision. {nothingRuns} {reason.length} of {REJECT_REASON_MAX} characters.
-                </p>
-              </>
-            )}
-          </div>
-        </>
+        <RejectSheet
+          fieldId="reject-reason"
+          summary={{ badge, title: d.heading, sub: approval.requestedBy ? `${approval.requestedBy} · ${d.kind}` : d.kind }}
+          nothingRuns={nothingRuns}
+          reader="The requester"
+          max={REJECT_REASON_MAX}
+          busy={busy}
+          canDecide={canDecide}
+          onCancel={closeSheet}
+          onReject={(reason) => onDecide("reject", reason)}
+        />
       ) : null}
     </section>
   )

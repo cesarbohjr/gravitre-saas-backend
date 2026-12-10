@@ -95,7 +95,7 @@ describe("phone approval detail, native design", () => {
     applyPlatform("android")
     render()
     act(() => button("Reject")!.click())
-    expect(document.getElementById("reject-heading")!.textContent).toBe("Reject this change?")
+    expect(document.getElementById(dialog()!.getAttribute("aria-labelledby")!)!.textContent).toBe("Reject this change?")
     expect(host.querySelector('label[for="reject-reason"]')!.textContent).toBe("Reason (optional)")
     expect(button("Cancel")!.className).toContain("text")
   })

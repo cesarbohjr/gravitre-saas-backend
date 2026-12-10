@@ -186,7 +186,7 @@ textarea { width: 100%; padding: 12px 14px; border-radius: 14px; margin: 6px 0; 
 
 /* ---------- approval detail: a pushed page with the decision bar at the bottom ---------- */
 /* A pushed page, as in the design: no large title and no tab bar; Back returns to the list. */
-body:has(.detail-page) .top, body:has(.detail-page) .tabs { display: none; }
+body:has(.detail-page) .top, body:has(.detail-page) .tabs, body:has(.detail-page) footer.bar { display: none; }
 body:has(.detail-page) .screen { padding-bottom: 24px; }
 .detail-page { padding-top: calc(8px + env(safe-area-inset-top)); }
 .dnav { display: flex; justify-content: space-between; align-items: center; margin: 0 -4px 14px; }
@@ -277,3 +277,49 @@ body:has(.detail-page) .screen { padding-bottom: 24px; }
 .sheet-actions .btn { flex: none; min-height: 48px; padding: 0 22px; }
 .btn.text { background: none; color: var(--br); }
 @media (prefers-color-scheme: dark) { .btn.text { color: var(--brk); } }
+
+/* ---------- assignments and activity ---------- */
+.tone-run { background: var(--sigs); color: var(--sig); }
+.pill.wait.risk-low, .pill.wait.risk-high, .pill.wait.tone-run, .pill.wait.plain { background: none; }
+.pill.wait.risk-low { background: var(--brs); color: var(--brk); }
+.pill.wait.risk-low i { background: var(--br); }
+.pill.wait.risk-high { background: var(--dgs); color: var(--dgk); }
+.pill.wait.risk-high i { background: var(--dg); }
+.pill.wait.tone-run { background: var(--sigs); color: var(--sig); }
+.pill.wait.tone-run i { background: var(--sig); }
+.pill.wait:not(.risk-medium):not(.risk-low):not(.risk-high):not(.tone-run) { background: var(--s3); color: var(--t2); }
+.pill.wait:not(.risk-medium):not(.risk-low):not(.risk-high):not(.tone-run) i { background: var(--bx); }
+.pill.risk-medium::before, .pill.risk-low::before, .pill.risk-high::before, .pill.tone-run::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.pill.wait::before { display: none; }
+.ap-agent { font-size: 14px; color: var(--t3); }
+.prog { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.prog .pbar { flex: 1; height: 4px; border-radius: 2px; background: var(--s3); overflow: hidden; }
+.prog .pbar i { display: block; height: 100%; border-radius: 2px; background: var(--br); }
+.prog .pbar i.wait { background: var(--ap); }
+.prog-l { font-size: 13px; color: var(--t3); white-space: nowrap; }
+.d-text { margin: 0 0 12px; color: var(--t2); overflow-wrap: anywhere; }
+.d-link { display: block; margin: 12px 4px 0; }
+.d-li { font-size: 15px; overflow-wrap: anywhere; }
+.kv .d-row dd .app + .app { margin-left: 6px; }
+.steps-h { justify-content: space-between; }
+.steps { list-style: none; margin: 0; padding: 4px 0; background: var(--grp); border-radius: 26px; }
+[data-platform="android"] .steps { background: none; border-radius: 0; padding: 4px 0 8px; }
+.step { position: relative; display: flex; gap: 14px; align-items: flex-start; padding: 10px 16px; }
+.step + .step::before { content: ""; position: absolute; left: 30px; top: -10px; height: 20px; width: 2px; background: var(--bd); }
+.step.done + .step::before { background: var(--br); }
+.dot { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; font-size: 14px; font-weight: 600; background: var(--s3); color: var(--t3); position: relative; z-index: 1; }
+.step.done .dot { background: var(--brs); color: var(--brk); }
+.step.waiting .dot { background: var(--aps); color: var(--apk); }
+.step.running .dot { background: var(--sigs); color: var(--sig); }
+.step.failed .dot { background: var(--dgs); color: var(--dgk); }
+[data-platform="android"] .step.done .dot { background: var(--br); color: var(--onbr); }
+[data-platform="android"] .step.queued .dot { background: none; box-shadow: inset 0 0 0 2px var(--bd); }
+.step-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.step-t { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.step.queued .step-t { font-weight: 400; color: var(--t2); }
+[data-platform="android"] .step-t { font-weight: 400; }
+.step-s { font-size: 13px; color: var(--t3); overflow-wrap: anywhere; }
+.act-row { align-items: center; gap: 10px; }
+.act-time { font-size: 13px; color: var(--t3); flex: none; white-space: nowrap; min-width: 52px; }
+.act-title { font-size: 16px; font-weight: 400; }
+.act-row .pill { flex: none; }

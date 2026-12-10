@@ -39,7 +39,7 @@ const render = async (api: ReturnType<typeof fakeApi>, extra: Record<string, unk
   await flush()
 }
 const openTitled = async (title: string) => {
-  const card = [...host.querySelectorAll(".card-open")].find((b) => b.textContent?.includes(title)) as HTMLButtonElement
+  const card = [...host.querySelectorAll(".ap-row")].find((b) => b.textContent?.includes(title)) as HTMLButtonElement
   await act(async () => card.click())
 }
 
@@ -55,7 +55,7 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 describe("mobile Assignments", () => {
   it("lists waiting first and never offers a decision in the list", async () => {
     await render(fakeApi())
-    const titles = [...host.querySelectorAll(".card-open h2")].map((h) => h.textContent)
+    const titles = [...host.querySelectorAll(".ap-row .ap-title")].map((h) => h.textContent)
     expect(titles[0]).toBe("Job wait-1")
     expect(button("Approve")).toBeUndefined()
   })
@@ -78,7 +78,9 @@ describe("mobile Assignments", () => {
     await act(async () => button("Approve")!.click())
     await flush()
     expect(isUnconfirmed(jobScope, "wait-1")).toBe(true)
-    expect(button("Approve")!.disabled).toBe(true)
+    // Held: the hold is shown and no decision is offered until the person checks.
+    expect(button("Approve")).toBeUndefined()
+    expect(button("Reject")).toBeUndefined()
     expect(button("I checked, let me decide again")).toBeDefined()
     expect(api.approveJob).toHaveBeenCalledTimes(1)
   })
@@ -102,6 +104,6 @@ describe("mobile Assignments", () => {
     const api = fakeApi()
     api.jobs.mockImplementation(async () => { current = false; return jobs })
     await render(api, { stillCurrent: () => current })
-    expect(host.querySelectorAll(".card-open").length).toBe(0)
+    expect(host.querySelectorAll(".ap-row").length).toBe(0)
   })
 })

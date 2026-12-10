@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { Api } from "@companion/api"
 import { errorText } from "@companion/receipt"
+import { initials } from "@companion/model"
 import { activityRows, type ActivityRow } from "../lib/activity"
 import { onConnectivity, onResume } from "../lib/lifecycle"
+import { Icon } from "../ui/icons"
 
 export const ACTIVITY_OFFLINE = "You're offline. This is what Core last sent and may be out of date."
 
@@ -49,27 +51,17 @@ export function Activity({ api, appBase, orgId, environment, stillCurrent, openU
     return (
       <main className="screen">
         {offline}
-        <section className="detail" aria-labelledby="activity-heading">
-          <button className="btn secondary back" onClick={() => setOpenId(null)}>Back to activity</button>
-          <h1 id="activity-heading">{open.title}</h1>
-          <p className="muted">{open.status} · {open.day} {open.time}</p>
-          <dl className="rows">
-            <div className="row-item"><dt>Who</dt><dd>{open.actor}</dd></div>
-            {open.approval ? <div className="row-item"><dt>Approval</dt><dd>{open.approval}</dd></div> : null}
-          </dl>
-          {open.results.length ? (
-            <>
-              <h3>What it reported</h3>
-              <ul className="rows">{open.results.map((l, i) => <li key={i}>{l}</li>)}</ul>
-            </>
-          ) : null}
-          {open.link ? <button className="link" onClick={() => openUrl(open.link!)}>Open in your browser</button> : null}
-        </section>
+        <ActivityDetail row={open} onBack={() => setOpenId(null)} openUrl={openUrl} />
       </main>
     )
   }
 
-  let lastDay = ""
+  const days: { day: string; rows: ActivityRow[] }[] = []
+  for (const r of rows ?? []) {
+    const last = days[days.length - 1]
+    if (last && last.day === r.day) last.rows.push(r)
+    else days.push({ day: r.day, rows: [r] })
+  }
   return (
     <main className="screen">
       {offline}
@@ -82,24 +74,70 @@ export function Activity({ api, appBase, orgId, environment, stillCurrent, openU
       ) : null}
       {rows === null && !error ? <p className="muted">Loading…</p> : null}
       {rows && rows.length === 0 && !error ? <p className="muted">Nothing has run yet. Runs, changes and decisions show up here as they happen.</p> : null}
-      {rows && rows.length ? (
-        <ul className="list" aria-label="Activity">
-          {rows.map((r) => {
-            const header = r.day !== lastDay
-            lastDay = r.day
-            return (
+      {days.map((d) => (
+        <section key={d.day} aria-label={d.day}>
+          <h2 className="sec-h">{d.day}</h2>
+          <ul className="grp">
+            {d.rows.map((r) => (
               <li key={r.id}>
-                {header ? <h2>{r.day}</h2> : null}
-                <button className="card card-open" onClick={() => setOpenId(r.id)}>
-                  <span className="mono muted">{r.time}</span> {r.title}
-                  <br />
-                  <span className="muted">{r.actor} · {r.status}</span>
+                <button className="ap-row act-row" onClick={() => setOpenId(r.id)}>
+                  <span className="act-time mono">{r.time}</span>
+                  <span className="av sm" aria-hidden="true">{initials(r.actor)}</span>
+                  <span className="ap-main">
+                    <span className="ap-title act-title">{r.title}</span>
+                    <span className="sr-only">, {r.actor}</span>
+                  </span>
+                  <span className={`pill ${toneOf(r.status)}`}>{r.status}</span>
                 </button>
               </li>
-            )
-          })}
-        </ul>
-      ) : null}
+            ))}
+          </ul>
+        </section>
+      ))}
     </main>
+  )
+}
+
+/** The pill colour for the status wording desktop uses. */
+export function toneOf(status: string): string {
+  if (status === "Done" || status === "Approved") return "risk-low"
+  if (status === "Failed" || status === "Rejected" || status === "Cancelled") return "risk-high"
+  if (status === "Waiting") return "risk-medium"
+  if (status === "Running") return "tone-run"
+  return ""
+}
+
+function ActivityDetail({ row, onBack, openUrl }: { row: ActivityRow; onBack: () => void; openUrl: (url: string) => void }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus(), [])
+  return (
+    <section className="detail" aria-labelledby="activity-heading">
+      <div className="detail-page">
+        <div className="dnav">
+          <button className="nav-btn" aria-label="Back to activity" onClick={onBack}><Icon name="back" /></button>
+        </div>
+        <p className={`pill wait ${toneOf(row.status)}`}><i aria-hidden="true" />{row.status}</p>
+        <h2 id="activity-heading" className="d-title" ref={heading} tabIndex={-1}>{row.title}</h2>
+        <p className="d-by">
+          <span className="av sm" aria-hidden="true">{initials(row.actor)}</span>
+          <span>{row.actor} · {row.day} {row.time}</span>
+        </p>
+        <div className="d-card">
+          <h3 className="sec-h d-card-h">Details</h3>
+          <dl className="d-rows kv">
+            <div className="d-row"><dt>Who</dt><dd>{row.actor}</dd></div>
+            <div className="d-row"><dt>When</dt><dd>{row.day} {row.time}</dd></div>
+            {row.approval ? <div className="d-row"><dt>Approval</dt><dd>{row.approval}</dd></div> : null}
+          </dl>
+        </div>
+        {row.results.length ? (
+          <div className="d-card">
+            <h3 className="sec-h d-card-h">What it reported</h3>
+            <ul className="d-rows">{row.results.map((l, i) => <li key={i} className="d-row"><span className="d-li">{l}</span></li>)}</ul>
+          </div>
+        ) : null}
+        {row.link ? <button className="link d-link" onClick={() => openUrl(row.link!)}>Open in your browser</button> : null}
+      </div>
+    </section>
   )
 }

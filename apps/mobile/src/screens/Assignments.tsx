@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Api } from "@companion/api"
-import { progressLine, STATUS, toAssignment, type Assignment, type Status } from "@companion/model"
+import { age, initials, STATUS, systemBadge, toAssignment, type Assignment, type Status } from "@companion/model"
 import { errorText } from "@companion/receipt"
 import { isUnconfirmed, reconcileJobs, releaseUnconfirmed } from "@companion/recovery"
 import { OFFLINE_DECISIONS } from "../lib/decide"
 import { actOnAssignment, ASSIGNMENT_HELD, canDecide, canPause, ROLE_CANT_APPROVE, type AssignmentAction } from "../lib/assignments"
 import { onConnectivity, onResume } from "../lib/lifecycle"
+import { Icon } from "../ui/icons"
+import { RejectSheet } from "../ui/RejectSheet"
 
 const REASON_MAX = 500
 
@@ -33,7 +35,7 @@ export function Assignments({ api, jobScope, stillCurrent, initiallyOnline, open
   const [busy, setBusy] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [rejecting, setRejecting] = useState(false)
-  const [reason, setReason] = useState("")
+  const [view, setView] = useState<"active" | "done">("active")
   const [canApprove, setCanApprove] = useState(true)
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null)
   const [settled, setSettled] = useState<string[]>([])
@@ -65,13 +67,14 @@ export function Assignments({ api, jobScope, stillCurrent, initiallyOnline, open
 
   const open = rows?.find((a) => a.id === openId) ?? null
 
-  const act = async (a: Assignment, action: AssignmentAction) => {
+  const act = async (a: Assignment, action: AssignmentAction, reason = "") => {
     if (busy) return
     setBusy(true)
     const result = await actOnAssignment({ api, jobScope, assignment: a, action, reason, online, stillCurrent })
     setBusy(false)
     setMessage(result)
-    if (result.tone === "ok") { setRejecting(false); setReason("") }
+    // The result shows on the page, so the sheet closes whatever Core answered.
+    setRejecting(false)
     // Core's list decides what the screen shows next, whatever the answer was.
     void load()
   }
@@ -84,85 +87,224 @@ export function Assignments({ api, jobScope, stillCurrent, initiallyOnline, open
   )
 
   if (open) {
-    const held = isUnconfirmed(jobScope, open.id)
-    const done = open.steps.filter((s) => s.state === "done").length
-    const blocked = !online || busy || held || !canApprove
     return (
       <main className="screen">
         {banner}
-        <section className="detail" aria-labelledby="assignment-heading">
-          <button className="btn secondary back" onClick={() => { setOpenId(null); setMessage(null); setRejecting(false) }}>Back to assignments</button>
-          <h1 id="assignment-heading">{open.title}</h1>
-          <p className="muted">{STATUS[open.status].label} · {open.agent}</p>
-          {open.objective ? <p>{open.objective}</p> : null}
-          {open.approvalPrompt && canDecide(open) ? <p className="note">{open.approvalPrompt}</p> : null}
-          {open.outcome && !canDecide(open) ? <p className="note">{open.outcome}</p> : null}
-          {open.steps.length ? (
-            <>
-              <h2>Plan · {done} of {open.steps.length} done</h2>
-              <ol className="rows">
-                {open.steps.map((s, i) => (
-                  <li key={i} className="row-item"><span>{s.title}</span> <span className="muted">{STATUS[s.state as Status]?.label ?? s.state}</span></li>
-                ))}
-              </ol>
-            </>
-          ) : null}
-          {canDecide(open) ? (
-            <>
-              {held ? <p role="status" className="note">{ASSIGNMENT_HELD}</p> : null}
-              {!canApprove ? <p className="note">{ROLE_CANT_APPROVE}</p> : null}
-              {rejecting ? (
-                <div className="reject">
-                  <label htmlFor="assignment-reason">Reason (optional)</label>
-                  <textarea id="assignment-reason" maxLength={REASON_MAX} value={reason} onChange={(e) => setReason(e.target.value)} />
-                  <p className="muted">{reason.length} of {REASON_MAX} characters. {open.agent} sees this.</p>
-                  <div className="row">
-                    <button className="btn secondary" disabled={busy} onClick={() => setRejecting(false)}>Cancel</button>
-                    <button className="btn danger" disabled={blocked} onClick={() => void act(open, "reject")}>Reject</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="row">
-                  <button className="btn primary" disabled={blocked} onClick={() => void act(open, "approve")}>Approve</button>
-                  <button className="btn secondary" disabled={blocked} onClick={() => setRejecting(true)}>Reject…</button>
-                </div>
-              )}
-              {held ? (
-                <button className="btn secondary" onClick={() => { releaseUnconfirmed(jobScope, open.id); setMessage(null); setTick((t) => t + 1) }}>
-                  I checked, let me decide again
-                </button>
-              ) : null}
-            </>
-          ) : null}
-          {canPause(open) ? (
-            <div className="row">
-              <button className="btn secondary" disabled={!online || busy} onClick={() => void act(open, "pause")}>Pause</button>
-            </div>
-          ) : null}
-          <button className="link" onClick={() => openWeb(`/assignments/${encodeURIComponent(open.id)}`)}>Open on gravitre.app</button>
-        </section>
+        <AssignmentDetail
+          assignment={open}
+          held={isUnconfirmed(jobScope, open.id)}
+          online={online}
+          busy={busy}
+          canApprove={canApprove}
+          rejecting={rejecting}
+          setRejecting={setRejecting}
+          onBack={() => { setOpenId(null); setMessage(null); setRejecting(false) }}
+          onAct={(action, reason) => void act(open, action, reason)}
+          onRelease={() => { releaseUnconfirmed(jobScope, open.id); setMessage(null); setTick((t) => t + 1) }}
+          openWeb={openWeb}
+        />
       </main>
     )
   }
 
+  const active = rows?.filter((a) => a.status !== "done") ?? []
+  const done = rows?.filter((a) => a.status === "done") ?? []
+  const shown = view === "active" ? active : done
   return (
     <main className="screen">
       {banner}
       {settled.map((line) => <p key={line} className="note">{line}</p>)}
       {loadError ? <p role="alert" className="note error">{loadError}</p> : null}
-      {rows === null && !loadError ? <p>Loading assignments…</p> : null}
-      {rows?.length === 0 ? <p>No assignments yet. Hand an objective to an agent on gravitre.app.</p> : null}
-      <ul className="list">
-        {rows?.map((a) => (
-          <li key={a.id} className="card">
-            <button className="card-open" onClick={() => { setMessage(null); setRejecting(false); setReason(""); setOpenId(a.id) }}>
-              <h2>{a.title}</h2>
-              <p className="muted">{STATUS[a.status].label}{progressLine(a) && a.status !== "done" && a.status !== "failed" ? ` · ${progressLine(a)}` : ""}</p>
-              {isUnconfirmed(jobScope, a.id) ? <p className="note">{ASSIGNMENT_HELD}</p> : null}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {rows === null && !loadError ? <p className="muted">Loading assignments…</p> : null}
+      {rows?.length === 0 ? <p className="muted">No assignments yet. Hand an objective to an agent on gravitre.app.</p> : null}
+      {rows?.length ? (
+        <div className="seg" role="group" aria-label="Show">
+          <button aria-pressed={view === "active"} onClick={() => setView("active")}>Active {active.length}</button>
+          <button aria-pressed={view === "done"} onClick={() => setView("done")}>Done {done.length}</button>
+        </div>
+      ) : null}
+      {rows?.length && !shown.length ? <p className="muted">{view === "active" ? "Nothing is active." : "Nothing is done yet."}</p> : null}
+      {GROUPS.map((g) => {
+        const list = shown.filter((a) => g.statuses.includes(a.status))
+        if (!list.length) return null
+        return (
+          <section key={g.title} aria-labelledby={`as-${g.key}`}>
+            <h2 id={`as-${g.key}`} className="sec-h">{g.title}</h2>
+            <ul className="grp">
+              {list.map((a) => (
+                <li key={a.id}>
+                  <AssignmentRow a={a} held={isUnconfirmed(jobScope, a.id)} onOpen={() => { setMessage(null); setRejecting(false); setOpenId(a.id) }} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )
+      })}
     </main>
+  )
+}
+
+const GROUPS: { key: string; title: string; statuses: Status[] }[] = [
+  { key: "you", title: "Needs you", statuses: ["waiting"] },
+  { key: "run", title: "Running", statuses: ["running"] },
+  { key: "later", title: "Queued or paused", statuses: ["queued", "paused"] },
+  { key: "att", title: "Needs attention", statuses: ["failed"] },
+  { key: "done", title: "Done", statuses: ["done"] },
+]
+
+/** The status pill's colour, from Core's status. */
+export const TONE: Record<Status, string> = { waiting: "risk-medium", running: "tone-run", failed: "risk-high", done: "risk-low", queued: "", paused: "" }
+
+/** Steps done out of the plan, only when Core reported a plan or a percentage. */
+export function progressOf(a: Assignment): { value: number; label: string } | null {
+  if (a.status === "done" || a.status === "failed") return null
+  const total = a.steps.length
+  if (total > 1) {
+    const doneSteps = a.steps.filter((s) => s.state === "done").length
+    return { value: doneSteps / total, label: `Step ${Math.min(doneSteps + 1, total)} of ${total}` }
+  }
+  if (a.progress != null) return { value: a.progress / 100, label: `${a.progress}%` }
+  return null
+}
+
+/** The row's second line: what is waiting, what went wrong, or the objective. */
+export function assignmentLine(a: Assignment): string | null {
+  if (a.status === "waiting" && a.approvalPrompt) return a.approvalPrompt
+  if ((a.status === "failed" || a.status === "done") && a.outcome) return a.outcome
+  return hasObjective(a) ? a.objective : null
+}
+
+/** The model writes "Agent task" when Core sent no readable objective: that is not shown as one. */
+const hasObjective = (a: Assignment) => Boolean(a.objective) && a.objective !== a.title && a.objective !== "Agent task"
+
+function AssignmentRow({ a, held, onOpen }: { a: Assignment; held: boolean; onOpen: () => void }) {
+  const p = progressOf(a)
+  const line = assignmentLine(a)
+  return (
+    <button className="ap-row" onClick={onOpen}>
+      <span className="av" aria-hidden="true">{initials(a.agent)}</span>
+      <span className="ap-main">
+        <span className="ap-top"><span className="ap-title">{a.title}</span><span className="ap-time">{age(a.createdAt)}</span></span>
+        {line ? <span className="ap-sub">{line}</span> : null}
+        {p ? (
+          <span className="prog">
+            <span className="pbar" aria-hidden="true"><i className={a.status === "waiting" ? "wait" : undefined} style={{ width: `${Math.round(p.value * 100)}%` }} /></span>
+            <span className="prog-l">{p.label}</span>
+          </span>
+        ) : null}
+        <span className="ap-meta"><span className={`pill ${TONE[a.status]}`}>{STATUS[a.status].label}</span><span className="ap-agent">{a.agent}</span></span>
+        {held ? <span className="held">{ASSIGNMENT_HELD}</span> : null}
+      </span>
+    </button>
+  )
+}
+
+type DetailProps = {
+  assignment: Assignment
+  held: boolean
+  online: boolean
+  busy: boolean
+  canApprove: boolean
+  rejecting: boolean
+  setRejecting: (v: boolean) => void
+  onBack: () => void
+  onAct: (action: AssignmentAction, reason?: string) => void
+  onRelease: () => void
+  openWeb: (path: string) => void
+}
+
+/** One assignment as a pushed page: its plan as steps, and the decision bar when Core shows it waiting. */
+function AssignmentDetail({ assignment: a, held, online, busy, canApprove, rejecting, setRejecting, onBack, onAct, onRelease, openWeb }: DetailProps) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const rejectButton = useRef<HTMLButtonElement>(null)
+  const reopenFocus = useRef(false)
+  useEffect(() => heading.current?.focus(), [])
+  useEffect(() => { if (!rejecting && reopenFocus.current) rejectButton.current?.focus() }, [rejecting])
+  const doneSteps = a.steps.filter((s) => s.state === "done").length
+  const blocked = !online || busy || held || !canApprove
+  const deciding = canDecide(a)
+  const systems = [...new Set(a.steps.map((s) => systemBadge(s.system)).filter(Boolean))]
+  const closeSheet = () => { reopenFocus.current = true; setRejecting(false) }
+  const sheetOpen = rejecting && deciding && !held
+
+  return (
+    <section className="detail" aria-labelledby="assignment-heading">
+      <div className="detail-page" inert={sheetOpen}>
+        <div className="dnav">
+          <button className="nav-btn" aria-label="Back to assignments" onClick={onBack}><Icon name="back" /></button>
+          <button className="nav-btn" aria-label="Open on gravitre.app" onClick={() => openWeb(`/assignments/${encodeURIComponent(a.id)}`)}><Icon name="ext" size={22} /></button>
+        </div>
+        <p className={`pill wait ${TONE[a.status]}`}><i aria-hidden="true" />{STATUS[a.status].label}</p>
+        <h2 id="assignment-heading" className="d-title" ref={heading} tabIndex={-1}>{a.title}</h2>
+        <p className="d-by">
+          <span className="av sm" aria-hidden="true">{initials(a.agent)}</span>
+          <span>{[a.agent, age(a.createdAt)].filter(Boolean).join(" · ")}</span>
+        </p>
+        {hasObjective(a) ? <p className="d-text">{a.objective}</p> : null}
+        {/* Core's approval prompt shows in the plan's "Your approval" step, so it isn't repeated here. */}
+        {a.outcome && !deciding ? <p className="note">{a.outcome}</p> : null}
+
+        {a.steps.length ? (
+          <div className="d-card">
+            <h3 className="sec-h d-card-h steps-h">Steps<span>{doneSteps} of {a.steps.length} done</span></h3>
+            <ol className="steps">
+              {a.steps.map((s, i) => (
+                <li key={i} className={`step ${s.state}`}>
+                  <span className="dot" aria-hidden="true">{s.state === "done" ? <Icon name="check" size={16} /> : s.state === "failed" ? <Icon name="warn" size={16} /> : i + 1}</span>
+                  <span className="step-main">
+                    <span className="step-t">{s.title}</span>
+                    <span className="step-s">{[STATUS[s.state as Status]?.label ?? s.state, s.detail !== "Done" ? s.detail : ""].filter(Boolean).join(" · ")}</span>
+                  </span>
+                  {systemBadge(s.system) ? <span className="app" aria-hidden="true">{systemBadge(s.system)}</span> : null}
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : null}
+
+        <div className="d-card">
+          <h3 className="sec-h d-card-h">Details</h3>
+          <dl className="d-rows kv">
+            <div className="d-row"><dt>Agent</dt><dd>{a.agent}</dd></div>
+            {systems.length ? <div className="d-row"><dt>Systems</dt><dd>{systems.map((b) => <span key={b} className="app">{b}</span>)}</dd></div> : null}
+          </dl>
+        </div>
+
+        {deciding && !sheetOpen ? (
+          <div className="dbar">
+            {!canApprove ? <p className="note">{ROLE_CANT_APPROVE}</p> : null}
+            {held ? (
+              <>
+                <p role="status" className="note">{ASSIGNMENT_HELD}</p>
+                <button className="btn secondary" onClick={onRelease}>I checked, let me decide again</button>
+              </>
+            ) : (
+              <div className="row">
+                <button ref={rejectButton} className="btn ghost-danger" disabled={blocked} onClick={() => setRejecting(true)}>Reject</button>
+                <button className="btn primary wide" disabled={blocked} onClick={() => onAct("approve")}>Approve</button>
+              </div>
+            )}
+          </div>
+        ) : null}
+        {canPause(a) ? (
+          <div className="dbar">
+            <div className="row"><button className="btn secondary" disabled={!online || busy} onClick={() => onAct("pause")}>Pause</button></div>
+          </div>
+        ) : null}
+      </div>
+      {sheetOpen ? (
+        <RejectSheet
+          fieldId="assignment-reason"
+          summary={{ title: a.title, sub: [a.agent, a.steps.length ? `step ${Math.min(doneSteps + 1, a.steps.length)} of ${a.steps.length}` : ""].filter(Boolean).join(" · ") }}
+          nothingRuns="The waiting step doesn't run."
+          reader={a.agent || "The agent"}
+          max={REASON_MAX}
+          busy={busy}
+          canDecide={!blocked}
+          onCancel={closeSheet}
+          onReject={(reason) => onAct("reject", reason)}
+        />
+      ) : null}
+    </section>
   )
 }

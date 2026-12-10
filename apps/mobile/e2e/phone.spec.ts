@@ -27,7 +27,8 @@ const approval = {
   context: { action: "send_email", label: "Send email", integration: "gmail", args: { to: "buyer@example.com", subject: "Renewal" }, risk_level: "medium", run_id: "run-9" },
   policy: { source: "hitl_default", required_approvals: 1 },
 }
-const job = { jobId: "j-1", kind: "agent_run", status: "awaiting_approval", result: { action_title: "Draft the Q1 renewal plan" }, error: null, createdAt: "2026-12-10T08:00:00Z", finishedAt: null }
+const job = { jobId: "j-1", kind: "agent_run", status: "completed", result: { action_title: "Draft the Q1 renewal plan", agent_name: "Ava", requires_approval: true, human_input_prompt: "Draft ready. 1 approval waiting.", tool_calls: [{ action: "hubspot.search_contacts", result: { success: true } }, { action: "gmail.create_draft", result: { success: true } }] }, error: null, createdAt: "2026-12-10T08:00:00Z", finishedAt: null }
+const running = { jobId: "j-2", kind: "agent_run", status: "running", result: { action_title: "Q4 renewal notes", agent_name: "Rhea", progress_percent: 43 }, error: null, createdAt: "2026-12-10T07:30:00Z", finishedAt: null }
 const event = { id: "e-1", source: "agent", event_type: "run_completed", title: "Invoices reconciled", body: "12 invoices matched", status: "completed", entity_type: null, entity_id: null, url: "https://gravitre.app/runs/r-1", integration: null, metadata: null, created_at: "2026-12-10T07:00:00Z" }
 const conversation = { id: "c-1", title: "Invoices this week", preview: "Twelve.", updated_at: "2026-12-10T06:00:00Z", created_at: "2026-12-10T06:00:00Z", message_count: 2, surface: null }
 
@@ -41,8 +42,8 @@ async function fakeCore(page: Page, foreign: string[]) {
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
     if (path === "/api/auth/me") return json({ email: "owner@example.com", organizations: [{ id: "org-a", name: "Acme" }, { id: "org-b", name: "Beta" }] })
     if (path === "/api/approvals") return json({ approvals: [approval] })
-    if (path === "/api/agent-jobs") return json({ jobs: [job] })
-    if (path === "/api/activity/recent") return json({ events: [event] })
+    if (path === "/api/agent-jobs") return json({ jobs: [job, running] })
+    if (path === "/api/activity/recent") return json({ events: [event, { ...event, id: "e-2", title: "Asked to update Jordan Lee in HubSpot", status: "pending_approval", url: null, created_at: "2026-12-10T07:10:00Z", metadata: { agent_name: "Ava" } }] })
     if (path === "/api/conversations") return json({ conversations: [conversation] })
     if (path === "/api/conversations/c-1/messages") return json({ messages: [{ id: "m1", role: "user", content: "How many invoices are open?", created_at: "" }, { id: "m2", role: "assistant", content: "Twelve, totalling $8,400.", created_at: "" }] })
     if (path === "/api/voice/status") return json({ tts_enabled: true, stt_enabled: true })
@@ -149,11 +150,13 @@ test("detail views and forms are accessible and fit the screen", async ({ page }
   await page.getByText("Draft the Q1 renewal plan").click()
   await expect(page.getByRole("button", { name: "Open on gravitre.app" })).toBeVisible()
   await check(page, "Assignment detail")
+  await page.getByRole("button", { name: "Back to assignments" }).click()
 
   await tab("Activity").click()
   await page.getByText("Invoices reconciled").click()
   await expect(page.getByRole("button", { name: "Back to activity" })).toBeVisible()
   await check(page, "Activity detail")
+  await page.getByRole("button", { name: "Back to activity" }).click()
 
   await tab("Ask").click()
   await page.getByText("Invoices this week").click()

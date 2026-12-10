@@ -56,7 +56,7 @@ describe("Activity screen", () => {
   beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host) })
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals() })
   const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
-  const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text))
+  const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text) || b.getAttribute("aria-label") === text)
 
   it("shows the feed, opens a detail, and opens only a safe link", async () => {
     const openUrl = vi.fn()
