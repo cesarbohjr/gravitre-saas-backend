@@ -26,9 +26,9 @@ Statuses use the Master Plan's four values. "Front" is Claude Front.
 | FRONT-007.D7 | Microphone permission and privacy controls | iOS `NSMicrophoneUsageDescription` is set. Android `RECORD_AUDIO` needs the Android project, which needs the Android SDK (`dl.google.com` blocked here). | **Blocked** | Front → environment owner for SDK access. → Core: retention and deletion controls for driving conversations (§5). |
 | FRONT-007.D8 | Real-device testing: voice, persistence, lock, interruptions, vehicle audio | Phone checks run in WebKit and Chromium only (`phone.spec.ts`; 12 passed at `cbd0f11f1`). No device, simulator or car here. | **Blocked** | Release owner: devices and vehicle. → Agent 4: independent evidence (§7). |
 | FRONT-007.D9 | Store review: App Store and Google Play | No signing, TestFlight or Play Console action is authorized. | **Not Started** | Release owner, at the authorized stage (§3). |
-| FRONT-007.D10 | Founder review before significant design changes | Driving mode screens (listening, answering, paused and saved; iOS and Android, light and dark) were sent to the founder on 2026-12-10 in the design mock (`apps/mobile/design/phone-mock.html`, `d3e599231`). On 2026-12-10 the founder sent the native iOS and Android design to follow (`apps/mobile/design/phone-native-mock.html`), including Driving listening, answering and paused. The phone is being built to it in slices; Driving mode's screens come last, and its behaviour still waits for D1. | **In Progress** | Front: build to the founder's design. |
-| FRONT-007.C1 | CarPlay dashboard (phase 3) | Eligible category exists. See "Apple CarPlay" below. | **Not Started** (phase 3) | Front: native CarPlay scene. → Release owner: entitlement request to Apple. → Founder: go/no-go. |
-| FRONT-007.A1 | Android Auto dashboard (phase 3) | No supported category fits a conversational assistant. See "Android Auto" below. | **Blocked** (no eligible category) | Front records the limitation; the phone's Driving mode over Bluetooth stays the Android path. Re-check Google's category list each quarter. |
+| FRONT-007.D10 | Founder review before significant design changes | Driving mode screens (listening, answering, paused and saved; iOS and Android, light and dark) were sent to the founder on 2026-12-10 in the design mock (`apps/mobile/design/phone-mock.html`, `d3e599231`). On 2026-12-10 the founder sent the native iOS and Android design to follow (`apps/mobile/design/phone-native-mock.html`), including Driving listening, answering and paused. The phone is being built to it in slices; Driving mode's screens come last, and its behaviour still waits for D1. On the same day the founder sent the CarPlay (C1 to C4) and Android Auto (A1 to A5) designs, added to the same mock. | **In Progress** | Front: build to the founder's design. |
+| FRONT-007.C1 | CarPlay dashboard (phase 3) | Eligible category exists. See "Apple CarPlay" below. The founder's CarPlay design arrived on 2026-12-10 (C1 to C4, light and dark, in `apps/mobile/design/phone-native-mock.html`) and uses only templates Apple allows for this category. See "Car designs from the founder" below. | **Not Started** (phase 3) | Front: native CarPlay scene to this design, after D1, D4, D5 and D6. → Release owner: entitlement request to Apple. → Founder: go/no-go, and the two copy lines flagged below. |
+| FRONT-007.A1 | Android Auto dashboard (phase 3) | No supported category fits a conversational assistant. See "Android Auto" below. The founder's Android Auto design arrived on 2026-12-10 (A1 to A5) and is kept ready, but it can't be listed under any current category without misclassifying Gravitre. | **Blocked** (no eligible category) | Front records the limitation and keeps the design; the phone's Driving mode over Bluetooth stays the Android path. Re-check Google's category list each quarter; if a conversational category appears, build to this design. |
 
 ### Requirements the directive implies but doesn't state
 
@@ -99,6 +99,29 @@ Sources, read 2026-12-10:
   - an extra manual car-app quality review, blocking for open testing and production.
 
 **Result:** Android Auto dashboard support is not possible under Google's current categories. The Android path is the phone's Driving mode over the car's Bluetooth or projected audio (D4), which still has to be tested in a car. Re-check Google's category list each quarter. If a conversational category appears, A1 reopens.
+
+## Car designs from the founder (2026-12-10)
+
+The founder sent the dashboard designs on 2026-12-10. They are in `apps/mobile/design/phone-native-mock.html` (car section), 800×480, light and dark.
+
+**CarPlay (C1), checked against Apple's CarPlay Developer Guide (October 2026):**
+
+| Screen | Template | Check |
+|---|---|---|
+| C1 Listening (root) | Voice control (iOS 26.4+) | Allowed. Recording only with this template, as the guide requires. Shows state only, no answer text. "End" releases the audio session. |
+| C2 Answering | Voice control | Allowed. State only ("Say “stop” to interrupt"); the spoken answer is not shown as text. |
+| C3 Recent | List, pushed from the root | Allowed. Depth 2 of the 3 allowed. Rows show conversation titles and status, not message content. |
+| C4 Paused for a call | Alert | Allowed. Resume or End; the conversation is saved in Ask. |
+
+Flagged for the founder (copy, not layout): Apple says an app must "never tell people to pick up their iPhone".
+- C3 "Review them on your phone when you're parked".
+- C1 "Approvals stay on your phone."
+
+Neither asks the driver to pick up the phone now, but a reviewer may read them that way. A safer wording is the one the design already uses on Android Auto A5: "Saved for when you're parked". Front will use the founder's choice. The approvals row must not open anything on the car screen, since approvals are not decided while driving (see "Product rules" above).
+
+**Android Auto (A1):** the design uses Car App Library templates: list (A1 home), message (A2 to A4 listening, answering, paused) and pane (A5 assignment). It is kept ready. It can't ship today: Google's categories have no place for a voice assistant (see "Android Auto" above), and listing it as messaging or media would misclassify Gravitre (§8). Until a category exists, Android drivers use the phone's Driving mode over the car's audio (D4).
+
+**Shared with the phone's Driving mode:** the same states (listening, answering, paused for a call, ended), and the same rule that approvals are spoken as waiting and decided later. These states come from the Voice engine's hands-free contract (D1), which Front does not build.
 
 ## Order of Front work (without delaying phase 1)
 

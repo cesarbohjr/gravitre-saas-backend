@@ -546,4 +546,160 @@ if (only) {
 }
 
 </script>
+<script>
+/* Gravitre in the car: Apple CarPlay (voice-based conversational app template set)
+   and Android Auto (Car App Library templates). Rendered with system fonts as the hosts do. */
+(function(){
+const ORB = (sz, mode) => `<div class="orb${mode==='idle'?' idle':''}" style="width:${sz}px;height:${sz}px;box-shadow:0 0 0 ${sz*.09}px rgba(25,195,125,.12),0 0 0 ${sz*.2}px rgba(25,195,125,.06);display:flex;align-items:center;justify-content:center">${mode==='wave'?`<div class="wave" style="gap:${sz*.03}px">${[.12,.24,.36,.2,.3,.16].map(h=>`<b style="width:${sz*.035}px;height:${sz*h}px;background:#fff"></b>`).join('')}</div>`:''}</div>`;
+const SF = (n) => I(n);
+const MS = (n,f,s) => M(n,f,s);
+const ICON = (sz,r) => `<span style="width:${sz}px;height:${sz}px;border-radius:${r}px;background:#0b8a5c;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 30 22" style="width:${sz*.52}px;fill:#fff"><path d="M7 0h23l-4 6H3z M5 8h22l-4 6H1z M3 16h20l-4 6H0z"/></svg></span>`;
+
+// ---------- CarPlay ----------
+function cpSide(t){
+  const dk=t==='dark';
+  const app=(bg,ic)=>`<span style="width:46px;height:46px;border-radius:11px;background:${bg};display:flex;align-items:center;justify-content:center;color:#fff">${ic}</span>`;
+  return `<div class="cp-side"><div style="font-weight:600;font-size:17px">9:41</div><div style="display:flex;gap:3px;align-items:center;opacity:.9;margin-top:2px"><svg width="16" height="10" viewBox="0 0 19 12"><rect x="0" y="8" width="3.2" height="4" rx="1" fill="currentColor"/><rect x="5" y="5.5" width="3.2" height="6.5" rx="1" fill="currentColor"/><rect x="10" y="3" width="3.2" height="9" rx="1" fill="currentColor"/><rect x="15" y="0" width="3.2" height="12" rx="1" fill="currentColor"/></svg><span style="font-size:11px;font-weight:600">5G</span></div>
+   <div style="display:flex;flex-direction:column;gap:12px;margin-top:22px">${app('#2f7cf6',I('car','width:24px;height:24px'))}${app('#fa2d48',`<svg viewBox="0 0 24 24" style="width:24px;height:24px;fill:#fff"><path d="M9 18.5V6l11-2.5v12"/><circle cx="6.5" cy="18.5" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>`)}<span style="position:relative">${ICON(46,11)}<i style="position:absolute;left:-10px;top:19px;width:5px;height:8px;border-radius:3px;background:currentColor"></i></span></div>
+   <span style="margin-top:auto;width:46px;height:46px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:${dk?'rgba(255,255,255,.1)':'rgba(0,0,0,.06)'}"><svg viewBox="0 0 24 24" style="width:22px;height:22px;fill:currentColor"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></span></div>`;
+}
+const cpBar = (lead, title, trail) => `<div class="cp-bar"><span style="display:flex;gap:8px">${lead||''}</span><b>${title||''}</b><span style="display:flex;gap:8px">${trail||''}</span></div>`;
+const cpBtn = (txt, tone) => `<span class="cp-btn ${tone||''}">${txt}</span>`;
+
+function cpVoice(t, st){
+  const S={listen:['Listening','Ask about your work. Approvals stay on your phone.',ORB(132)],
+           answer:['Answering','Say “stop” to interrupt',ORB(132,'wave')],
+           think:['Working on it','Checking HubSpot and Gmail',ORB(132)]}[st];
+  return `${cpBar(cpBtn(`${I('list','width:18px;height:18px')}Recent`), '', cpBtn('End','red'))}
+   <div style="position:absolute;inset:56px 0 0 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding-bottom:26px">${S[2]}<div style="text-align:center"><div style="font-size:28px;font-weight:600;letter-spacing:-.01em">${S[0]}</div><div class="cp-sub" style="font-size:17px;margin-top:6px">${S[1]}</div></div></div>`;
+}
+function cpRecent(t){
+  const row=(ic,a,b,acc)=>`<div class="cp-row">${ic}<div style="flex:1;min-width:0"><div style="font-size:18px;font-weight:500">${a}</div><div class="cp-sub" style="font-size:14px;margin-top:2px">${b}</div></div>${acc||''}</div>`;
+  const avi=k=>`<span style="width:40px;height:40px;border-radius:9px;background:${t==='dark'?'#2c2c2e':'#efeff4'};display:flex;align-items:center;justify-content:center;color:var(${AG[k].c})"><svg viewBox="0 0 24 24" style="width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="${AG[k].p}"/></svg></span>`;
+  return `${cpBar(cpBtn(`${I('chevL','width:18px;height:18px')}Back`), 'Recent', '')}
+   <div style="position:absolute;inset:60px 18px 0 18px;overflow:hidden">
+   <div class="cp-sh">Continue by voice</div>
+   ${row(avi('ava'),'Northwind Analytics outreach','Ava · draft ready')}
+   ${row(avi('rhea'),'Q4 renewal notes','Rhea · 6 of 14 accounts')}
+   ${row(avi('otto'),'Invoices this week','Otto · 4 past due')}
+   <div class="cp-sh">On your phone</div>
+   ${row(`<span style="width:40px;height:40px;border-radius:9px;background:var(--aps);color:var(--apk);display:flex;align-items:center;justify-content:center">${I('lock','width:20px;height:20px')}</span>`,'3 approvals','Review them on your phone when you’re parked')}</div>`;
+}
+function cpPaused(t){
+  return `${cpVoice(t,'listen')}<div style="position:absolute;inset:0;background:${t==='dark'?'rgba(0,0,0,.55)':'rgba(0,0,0,.25)'}"></div>
+   <div class="cp-alert"><div style="font-size:20px;font-weight:600;text-align:center">Paused for your call</div><div class="cp-sub" style="font-size:15px;text-align:center;margin-top:6px">Your conversation is saved in Ask.</div>
+   <div style="display:flex;flex-direction:column;gap:10px;margin-top:20px"><span class="cp-abtn prim">Resume</span><span class="cp-abtn">End</span></div></div>`;
+}
+function carplay(t, key){
+  const body = key==='recent'?cpRecent(t):key==='paused'?cpPaused(t):cpVoice(t,key);
+  return `<div class="car cp ${t}">${cpSide(t)}<div class="cp-main">${body}</div></div>`;
+}
+
+// ---------- Android Auto ----------
+function aaRail(t){
+  return `<div class="aa-rail"><span style="display:flex;flex-direction:column;align-items:center;gap:14px;margin-top:6px">${MS('navigation',1,'font-size:28px;color:#8ab4f8')}${MS('music_note',1,'font-size:28px;color:#f28b82')}<span style="position:relative">${ICON(40,20)}</span></span>
+   <span style="margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:16px">${MS('apps','','font-size:28px')}${MS('notifications','','font-size:26px')}${MS('mic',1,'font-size:28px')}<span style="font-size:16px;font-weight:500">9:41</span></span></div>`;
+}
+const aaHead = (title, lead, strip) => `<div class="aa-head">${lead?`<span class="aa-ib">${MS(lead)}</span>`:`<span style="margin:0 10px 0 4px">${ICON(36,18)}</span>`}<b>${title}</b><span style="margin-left:auto;display:flex;gap:8px">${strip||''}</span></div>`;
+const aaChip = (txt, ic, prim) => `<span class="aa-chip ${prim?'prim':''}">${ic?MS(ic,1,'font-size:22px'):''}${txt}</span>`;
+function aaHome(t){
+  const row=(ic,a,b,tail)=>`<div class="aa-row">${ic}<div style="flex:1;min-width:0"><div style="font-size:20px">${a}</div><div class="aa-sub" style="font-size:16px;margin-top:2px">${b}</div></div>${tail||''}</div>`;
+  const avi=k=>`<span class="aa-ic" style="color:var(${AG[k].c})"><svg viewBox="0 0 24 24" style="width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="${AG[k].p}"/></svg></span>`;
+  return `${aaHead('Gravitre','',aaChip('Talk','mic',1))}
+   <div style="position:absolute;inset:76px 24px 0 24px;overflow:hidden">
+   ${row(`<span class="aa-ic" style="background:#0b8a5c;color:#fff">${MS('graphic_eq',1,'font-size:26px')}</span>`,'Talk to Gravitre','Ask about your agents and their work')}
+   <div class="aa-sh">Recent</div>
+   ${row(avi('ava'),'Northwind Analytics outreach','Ava · draft ready')}
+   ${row(avi('rhea'),'Q4 renewal notes','Rhea · 6 of 14 accounts summarized')}
+   ${row(`<span class="aa-ic" style="color:#e6c27f">${MS('lock',1,'font-size:24px')}</span>`,'3 approvals wait on your phone','Review when you’re parked')}</div>`;
+}
+function aaMsg(t, st){
+  const S={listen:['Listening','Ask about your work. Approvals stay on your phone.',ORB(112),[['Mute','mic_off'],['End','call_end',1]]],
+           answer:['Answering','Say “stop” to interrupt',ORB(112,'wave'),[['Stop','stop'],['End','call_end',1]]],
+           paused:['Paused for your call','Your conversation is saved in Ask',ORB(112,'idle'),[['End',''],['Resume','play_arrow',2]]]}[st];
+  return `${aaHead('Gravitre','arrow_back')}
+   <div style="position:absolute;inset:70px 0 0 0;display:flex;flex-direction:column;align-items:center;padding-top:22px">${S[2]}<div style="font-size:28px;font-weight:500;margin-top:30px">${S[0]}</div><div class="aa-sub" style="font-size:18px;margin-top:6px">${S[1]}</div>
+   <div style="display:flex;gap:14px;margin-top:26px">${S[3].map(([l,ic,k])=>`<span class="aa-btn ${k===1?'red':k===2?'prim':''}">${ic?MS(ic,1,'font-size:24px'):''}${l}</span>`).join('')}</div></div>`;
+}
+function aaPane(t){
+  return `${aaHead('Northwind Analytics outreach','arrow_back')}
+   <div style="position:absolute;inset:76px 24px 0 24px;display:flex;gap:26px">
+   <div style="flex:1">${[['Status','Waiting on you · 1 approval'],['Progress','Step 3 of 5 · intro email drafted'],['Agent','Ava'],['Next','Approval saved for when you’re parked']].map(([a,b])=>`<div class="aa-row" style="padding:12px 4px"><div><div class="aa-sub" style="font-size:15px">${a}</div><div style="font-size:20px;margin-top:2px">${b}</div></div></div>`).join('')}
+   <div style="display:flex;gap:14px;margin-top:16px"><span class="aa-btn prim">${MS('graphic_eq',1,'font-size:24px')}Continue by voice</span></div></div>
+   <div style="width:190px;height:190px;border-radius:24px;background:var(--aa-s2);display:flex;align-items:center;justify-content:center;margin-top:8px">${ORB(92)}</div></div>`;
+}
+function androidAuto(t, key){
+  const body = key==='home'?aaHome(t):key==='pane'?aaPane(t):aaMsg(t,key);
+  return `<div class="car aa ${t}">${aaRail(t)}<div class="aa-main">${body}</div></div>`;
+}
+
+// ---------- styles ----------
+const css = `
+.car{width:800px;height:480px;border-radius:22px;overflow:hidden;position:relative;display:flex;box-shadow:0 0 0 12px #111214,0 0 0 13px #3a3b3e,0 24px 50px -16px rgba(0,0,0,.45);flex:none}
+.cp{font-family:'Inter',system-ui,sans-serif}
+.cp.light{background:#fff;color:#000;--cps:#6c6c70;--cpline:#e5e5ea;--cpfill:#f2f2f7}
+.cp.dark{background:#000;color:#fff;--cps:#98989f;--cpline:#2c2c2e;--cpfill:#1c1c1e}
+.cp-side{width:78px;display:flex;flex-direction:column;align-items:center;padding:12px 0 14px;background:var(--cpfill);flex:none}
+.cp-main{flex:1;position:relative}
+.cp-bar{position:absolute;top:10px;left:14px;right:14px;height:44px;display:flex;align-items:center;justify-content:space-between;z-index:2}
+.cp-bar b{position:absolute;left:0;right:0;text-align:center;font-size:19px;font-weight:600;pointer-events:none}
+.cp-btn{height:40px;border-radius:20px;padding:0 18px;display:inline-flex;align-items:center;gap:6px;font-size:17px;font-weight:600;background:var(--cpfill);color:inherit}
+.cp.light .cp-btn{background:#efeff4}
+.cp-btn.red{color:#ff3b30}.cp.dark .cp-btn.red{color:#ff6961}
+.cp-sub{color:var(--cps)}
+.cp-sh{font-size:14px;font-weight:600;color:var(--cps);margin:12px 4px 6px}
+.cp-row{display:flex;gap:14px;align-items:center;padding:9px 4px;border-bottom:.5px solid var(--cpline)}
+.cp-alert{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:330px;border-radius:26px;padding:22px 20px 18px;background:var(--cpfill);z-index:5}
+.cp.light .cp-alert{background:#fff;box-shadow:0 20px 50px -10px rgba(0,0,0,.35)}
+.cp-abtn{height:48px;border-radius:24px;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600;background:rgba(127,127,127,.16)}
+.cp-abtn.prim{background:#0b8a5c;color:#fff}
+.aa{font-family:'Roboto',system-ui,sans-serif}
+.aa.dark{background:#000;color:#e8eaed;--aas:#9aa0a6;--aa-s1:#1f2023;--aa-s2:#2a2b2f;--aaline:#2d2e31}
+.aa.light{background:#f8f9fa;color:#1f1f1f;--aas:#5f6368;--aa-s1:#ffffff;--aa-s2:#eceef1;--aaline:#e0e2e6}
+.aa-rail{width:84px;display:flex;flex-direction:column;align-items:center;padding:16px 0 16px;background:var(--aa-s1);flex:none}
+.aa.dark .aa-rail{background:#121315}
+.aa-main{flex:1;position:relative}
+.aa-head{position:absolute;top:14px;left:16px;right:20px;height:52px;display:flex;align-items:center}
+.aa-head b{font-size:24px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:430px}
+.aa-ib{width:52px;height:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;margin-right:8px}
+.aa-ib .ms{font-size:30px}
+.aa-chip{height:52px;border-radius:26px;padding:0 22px 0 18px;display:inline-flex;align-items:center;gap:8px;font-size:19px;font-weight:500;background:var(--aa-s2)}
+.aa-chip.prim{background:#19c37d;color:#05261a}
+.aa.light .aa-chip.prim{background:#0b8a5c;color:#fff}
+.aa-sub{color:var(--aas)}
+.aa-sh{font-size:16px;font-weight:500;color:var(--aas);margin:14px 4px 4px}
+.aa-row{display:flex;gap:18px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--aaline)}
+.aa-ic{width:48px;height:48px;border-radius:24px;background:var(--aa-s2);display:flex;align-items:center;justify-content:center;flex:none}
+.aa-btn{height:60px;min-width:150px;border-radius:30px;padding:0 28px;display:inline-flex;align-items:center;justify-content:center;gap:10px;font-size:20px;font-weight:500;background:var(--aa-s2)}
+.aa-btn.prim{background:#19c37d;color:#05261a}
+.aa.light .aa-btn.prim{background:#0b8a5c;color:#fff}
+.aa-btn.red{background:#e07272;color:#2b0b0e}
+.aa.light .aa-btn.red{background:#a3333d;color:#fff}
+.car .light,.car.light{--aps:#fbf1dc;--apk:#8a5a06}
+.car.dark{--aps:#33291a;--apk:#e6c27f}
+.car{--av-ava:#7b7be6;--av-rhea:#3aa594;--av-otto:#d9a548;--av-milo:#d98a6e}`;
+const st=document.createElement('style');st.textContent=css;document.head.appendChild(st);
+const lk=document.createElement('link');lk.rel='stylesheet';lk.href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap';document.head.appendChild(lk);
+
+const CP=[['C1','Listening (voice control, root)','listen'],['C2','Answering','answer'],['C3','Recent (list)','recent'],['C4','Paused for a call (alert)','paused']];
+const AA=[['A1','Home (list)','home'],['A2','Listening (message)','listen'],['A3','Answering (message)','answer'],['A4','Paused for a call (message)','paused'],['A5','Assignment (pane)','pane']];
+window.CAR={carplay,androidAuto,CP,AA};
+
+const q=new URLSearchParams(location.search), page=document.getElementById('page');
+const only=q.get('car');
+if(only){const [p,t,k]=only.split('-');page.innerHTML=p==='cp'?carplay(t,k):androidAuto(t,k);document.body.style.background='transparent';page.style.padding='16px';page.style.display='inline-block';return;}
+const sheet=q.get('carsheet');
+if(sheet||!q.get('sheet')&&!q.get('only')){
+  const sheets = sheet?[sheet]:['cp','aa'];
+  let h='';
+  for(const s of sheets){
+    const L=s==='cp'?CP:AA, fn=s==='cp'?carplay:androidAuto;
+    h+=`<div class="sheet-h"><h2>${s==='cp'?'Apple CarPlay':'Android Auto'}</h2><span>${s==='cp'?'Voice-based conversational app (iOS 26.4+) · CarPlay templates only · 800×480':'Car App Library templates · host-rendered · 800×480'}</span></div>`;
+    for(const t of ['light','dark']) h+=`<div class="grid" style="grid-template-columns:repeat(${Math.min(L.length,5)},auto);margin-bottom:44px">${L.map(([n,l,k])=>`<div class="cell"><div class="lab"><b>${n}</b>${l} · ${t}</div>${fn(t,k)}</div>`).join('')}</div>`;
+  }
+  page.innerHTML = sheet ? h : page.innerHTML + h; if(sheet) page.style.display='inline-block';
+}
+})();
+
+</script>
 </body></html>
