@@ -30,13 +30,15 @@ h2 { font-size: 1rem; margin: 0 0 12px; }
 .card-open { all: unset; display: block; cursor: pointer; min-height: 44px; }
 .card-open:focus-visible { outline: 3px solid #7aa2ff; outline-offset: 2px; border-radius: 8px; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border-radius: 10px; margin: 6px 0; }
-.tabs { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 6px 12px; background: Canvas; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
-.tabs button { min-height: 44px; border: 0; border-radius: 10px; background: none; font: inherit; color: inherit; }
+/* Four tabs share one row; with very large text they wrap rather than scroll the page sideways (WCAG 1.4.10). */
+.tabs { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 12px; background: Canvas; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+.tabs button { flex: 1 1 0; min-width: max-content; min-height: 44px; padding: 0 6px; border: 0; border-radius: 10px; background: none; font: inherit; color: inherit; }
 .tabs button.on { font-weight: 600; background: color-mix(in srgb, currentColor 10%, transparent); }
 .tabs button:focus-visible { outline: 3px solid #7aa2ff; outline-offset: 2px; }
+@media (max-width: 359px) { .tabs { padding: 6px 8px; } .tabs button { padding: 0 4px; font-size: 0.875rem; } }
 .top { padding: calc(8px + env(safe-area-inset-top)) 16px 0; }
-.workspace { display: flex; align-items: center; gap: 8px; margin: 0; min-height: 44px; }
-.workspace select { min-height: 44px; font: inherit; border-radius: 10px; padding: 0 10px; max-width: 70%; }
+.workspace { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; min-height: 44px; }
+.workspace select { min-height: 44px; min-width: 0; max-width: 100%; font: inherit; border-radius: 10px; padding: 0 10px; }
 
 .msg { padding: 8px 0; }
 .msg.user { text-align: right; }

@@ -18,6 +18,8 @@ export default defineConfig({
   projects: [
     { name: "iphone-webkit", use: { ...devices["iPhone 13"] } },
     { name: "android-chromium", use: { ...devices["Pixel 7"] } },
+    // 320 CSS px wide: WCAG 1.4.10 reflow, the narrowest phone still in use.
+    { name: "small-webkit", use: { ...devices["iPhone SE"] } },
   ],
   webServer: {
     command: "pnpm exec vite --port 1430 --strictPort",

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { expect, test, type Page } from "@playwright/test"
 
 /**
- * The phone app's four tabs in WebKit (iPhone 13) and Chromium (Pixel 7): axe (WCAG 2.2 A/AA),
+ * The phone app's four tabs in WebKit (iPhone 13, and iPhone SE at 320 px) and Chromium (Pixel 7): axe (WCAG 2.2 A/AA),
  * no sideways scrolling, 44 px touch targets for the tab bar and primary buttons, no script
  * errors, and no request to any origin but the signed-in Gravitre API.
  */
@@ -102,6 +102,21 @@ test("every tab renders, is accessible, fits the screen and talks only to Gravit
 
   expect(errors, "no script errors").toEqual([])
   expect(foreign, "no request outside Gravitre's API").toEqual([])
+})
+
+test("doubled text size still fits: the tab bar wraps instead of scrolling sideways", async ({ page }) => {
+  const foreign: string[] = []
+  await fakeCore(page, foreign)
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByText("Send renewal email")).toBeVisible()
+  // Stands in for iOS Dynamic Type and Android font scale at 200% (WCAG 1.4.4 with 1.4.10).
+  await page.addStyleTag({ content: "body { font-size: 200% }" })
+  const { scrollWidth, innerWidth } = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }))
+  expect(scrollWidth, "no sideways scrolling at 200% text").toBeLessThanOrEqual(innerWidth)
+  const tabs = await page.locator("nav.tabs button").evaluateAll((bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { right: r.right, h: r.height } }))
+  expect(tabs).toHaveLength(4)
+  for (const t of tabs) { expect(t.right).toBeLessThanOrEqual(innerWidth); expect(t.h).toBeGreaterThanOrEqual(44) }
+  expect(foreign).toEqual([])
 })
 
 function watch(page: Page) {
