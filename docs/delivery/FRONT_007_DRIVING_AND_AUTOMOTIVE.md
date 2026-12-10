@@ -1,0 +1,109 @@
+# FRONT-007: Driving Voice Mode, vehicle audio, CarPlay and Android Auto
+
+Recorded 2026-12-10 by Front engineering, from the multi-agent directive "Mobile Launch, Driving Voice Mode, Apple CarPlay & Android Auto".
+
+This file registers the directive's mobile and automotive requirements as **sub-requirements of FRONT-007**. It is not a separate plan or checklist. The authoritative checklist is the Master Plan Command Centre, which Algo reconciles with `FRONT_MASTER_PLAN_STATUS.md`. The 12 QA gates and E01–E24 traceability are unchanged. Nothing here is certified, released or deployed.
+
+Launch order is unchanged:
+1. Commercial launch: Core, Nexus, Voice, web, desktop.
+2. FRONT-007 mobile release, with Driving Voice Mode.
+3. Dashboard integration (CarPlay, Android Auto), only where eligible.
+
+Dashboard work does not block phases 1 or 2.
+
+## Sub-requirements
+
+Statuses use the Master Plan's four values. "Front" is Claude Front.
+
+| ID | Requirement (directive §10 unless noted) | Today, with evidence | Status | Owner → dependencies |
+|---|---|---|---|---|
+| FRONT-007.D1 | Voice-only conversations, with no typing or screen interaction during an active drive | The phone's Talk is tap to record, tap to send (`apps/mobile/src/screens/Voice.tsx`, slice 7, `77d29ed71`). It needs taps every turn, so it does not meet this requirement. | **Not Started** | Front: a Driving mode screen that starts listening on open and needs no taps. → Voice: hands-free turn-taking (end-of-speech detection, barge-in) from the existing engine, with a mobile contract. Front won't build a second engine (§4). |
+| FRONT-007.D2 | Conversations save automatically to authenticated history | Talk's first turn creates a conversation through Core, and later turns continue it (`createConversation`, `chat` with `conversationId`). The phone sends no surface until Core's `"mobile"` origin (`5a254420d`) is applied and released. | **In Progress** | Front (client done). → Core: confirm every spoken turn persists, user and assistant, with no raw audio kept (§5). → Agent 4 verifies. |
+| FRONT-007.D3 | Resume earlier conversations across phone, web and desktop | Ask lists and opens conversations from any surface (slice 6, `104fb83de`). Desktop labels phone conversations (`8ab6055f6`). Talk always starts a new conversation and can't continue an existing one by voice. | **In Progress** | Front: continue a conversation in Talk and Driving mode ("continue my last conversation"). → Nexus: concise spoken recap of the resumed context (§6). |
+| FRONT-007.D4 | Reliable vehicle audio routing: Bluetooth hands-free and CarPlay/Android Auto audio | Recording uses the web view's `MediaRecorder`. No native audio session is set (iOS `AVAudioSession` category, mode or Bluetooth options), so routing to a car is untested and not controlled. | **Not Started** | Front: native audio-session plugin (iOS `playAndRecord` with Bluetooth HFP; Android audio focus and SCO). → Release owner: real iPhone and Android phones and a car or head unit (§3). |
+| FRONT-007.D5 | Interruptions, reconnection, route changes | Going to the background drops the recording and stops playback, on purpose (privacy, slice 7). Phone calls, Siri, navigation prompts and Bluetooth disconnects aren't handled natively. | **Not Started** | Front: interruption and route-change handling in the native plugin; resume a turn safely, never resend a turn that may have arrived (same rule as Ask). → Voice: session recovery after network loss (§4). |
+| FRONT-007.D6 | Works with the phone locked | Two blockers. (a) Talk stops when the app leaves the foreground. (b) The iOS sign-in is stored with the `keyring` crate's default Keychain accessibility. No `kSecAttrAccessible` is set, so Apple's default, readable only while unlocked, applies, and a launch or refresh while locked can't read it. Apple: "CarPlay is frequently used while iPhone is in a locked state" (CarPlay Developer Guide, Oct 2026, p. 30). | **Blocked** | **Decision needed (founder and security):** both fixes loosen a current control. (a) An audio background mode while Driving mode is on. (b) Keychain `AfterFirstUnlockThisDeviceOnly` for the session entry. Front won't change either without approval ("do not weaken security controls"). → Agent 4 reviews. |
+| FRONT-007.D7 | Microphone permission and privacy controls | iOS `NSMicrophoneUsageDescription` is set. Android `RECORD_AUDIO` needs the Android project, which needs the Android SDK (`dl.google.com` blocked here). | **Blocked** | Front → environment owner for SDK access. → Core: retention and deletion controls for driving conversations (§5). |
+| FRONT-007.D8 | Real-device testing: voice, persistence, lock, interruptions, vehicle audio | Phone checks run in WebKit and Chromium only (`phone.spec.ts`; 12 passed at `cbd0f11f1`). No device, simulator or car here. | **Blocked** | Release owner: devices and vehicle. → Agent 4: independent evidence (§7). |
+| FRONT-007.D9 | Store review: App Store and Google Play | No signing, TestFlight or Play Console action is authorized. | **Not Started** | Release owner, at the authorized stage (§3). |
+| FRONT-007.D10 | Founder review before significant design changes | Driving mode will be a new screen built from the phone's existing styles. Screenshots go to the founder before it ships. | **Not Started** | Front → founder. |
+| FRONT-007.C1 | CarPlay dashboard (phase 3) | Eligible category exists. See "Apple CarPlay" below. | **Not Started** (phase 3) | Front: native CarPlay scene. → Release owner: entitlement request to Apple. → Founder: go/no-go. |
+| FRONT-007.A1 | Android Auto dashboard (phase 3) | No supported category fits a conversational assistant. See "Android Auto" below. | **Blocked** (no eligible category) | Front records the limitation; the phone's Driving mode over Bluetooth stays the Android path. Re-check Google's category list each quarter. |
+
+### Requirements the directive implies but doesn't state
+
+These are added as acceptance details of the rows above, not as new items:
+- **Driving safety copy (D1, C1):** spoken prompts never ask the driver to pick up the phone. CarPlay forbids this outright (guideline 2 for all apps). The same rule applies to phone-only Driving mode.
+- **No visual answer text while driving (D1, C1):** CarPlay voice apps must not "show text or imagery in response to queries". Driving mode shows state only (listening, thinking, speaking) and keeps the transcript for later in Ask.
+- **Approvals by voice (D1):** Talk approves nothing today. Driving mode keeps that: a pending approval is spoken as waiting and is handled later, so no consequential action is taken by voice while driving. Any change would need Core, Nexus and an explicit decision.
+- **Uncertain sends (D5):** the "may have reached Gravitre, never resent" rule from Ask and Talk carries over to reconnection.
+- **Session audio only while active (D4, C1):** CarPlay requires the audio session to be held only while voice is in use. The phone mode should behave the same way so it doesn't hold the car's audio.
+
+## Apple CarPlay (C1): eligible in principle
+
+Source: Apple, *CarPlay Developer Guide*, October 2026. Downloaded 2026-12-10 from `developer.apple.com/download/files/CarPlay-Developer-Guide.pdf`, sha256 `e2c7d1a068de89f6f540f5f19312bd27dc8ddc8eed7c1d514d912a80042c093d`. Also `developer.apple.com/carplay/`, which lists "voice-based conversational apps" among the categories.
+
+- **Category:** "Voice-based conversational apps enable conversations with voice assistants." (p. 4)
+- **Entitlement:** `com.apple.developer.carplay-voice-based-conversation`, minimum iOS 26.4 (p. 14). It can't be combined with another CarPlay entitlement in the same app (p. 14), and "Multiple categories cannot be combined in a single app" (p. 4).
+- **Category rules (p. 8):**
+  1. The app "must have a primary modality of voice upon launch; and after launch, appropriately respond to questions or requests and perform actions."
+  2. "Only hold an audio session open when voice features are actively being used."
+  3. "Optimize for voice interaction in the driving environment (for example, don't show text or imagery in response to queries)."
+- **Rules for all CarPlay apps (p. 5):**
+  - The app must be designed primarily for its category.
+  - It must never tell people to pick up their iPhone.
+  - "All CarPlay flows must be possible without interacting with iPhone."
+  - No unrelated features.
+  - "Never show the content of messages, texts, or emails."
+- **Templates (p. 15):**
+  - Allowed: action sheet, alert, grid, list, tab bar, information and point of interest.
+  - Voice control is allowed from iOS 26.4.
+  - Depth is limited to 3 templates, including the root.
+- **Recording (p. 30):** generally not supported in CarPlay. The exception is navigation and voice-based conversational apps, which may record "only in conjunction with the voice control template".
+- **Locked phone (p. 30):** items with `kSecAttrAccessibleWhenUnlocked` and similar classes can't be read while locked. This is why D6 is a prerequisite.
+
+**What Gravitre would need:**
+- Apple's approval of the entitlement, requested by the account holder.
+- A native CarPlay scene using the voice control template, built on the same Voice engine (D1).
+- D4, D5 and D6 done first.
+
+Gravitre's purpose, conversations with a business assistant, matches the category's definition. That is Front's reading, not an Apple decision; Apple reviews each request. Until it is granted, no dashboard availability is promised, and installing the phone app does not put Gravitre on a CarPlay screen.
+
+## Android Auto (A1): no eligible category today
+
+Sources, read 2026-12-10:
+- `developer.android.com/training/cars` (supported categories)
+- `developer.android.com/training/cars/apps`
+- `developer.android.com/training/cars/distribute`
+- `developer.android.com/docs/quality-guidelines/car-app-quality` (read in part)
+
+- **Supported categories, as Google lists them:**
+  - Media (audio)
+  - Communication: messaging notifications; templated messaging (labs); calling (labs)
+  - Navigation
+  - Point of interest
+  - IoT
+  - Weather
+  - Parked: video, games, browsers (labs)
+
+  None is for voice assistants or conversational AI.
+- **Gravitre doesn't fit the existing categories:**
+  - Media apps browse and play audio content.
+  - Messaging must be "a peer-to-peer messaging service and not notification services" (MF-5), and long-form messaging is not permitted (MF-4).
+  - "The app must not include features outside the app types intended for cars" (PC-1).
+
+  Classifying Gravitre as media or messaging to get onto the dashboard would misrepresent it, and the directive forbids that (§8).
+- **Listing:** listing on Android Auto is separate from ordinary Play review. It needs:
+  - a Play Console form-factor opt-in;
+  - a supported category;
+  - an extra manual car-app quality review, blocking for open testing and production.
+
+**Result:** Android Auto dashboard support is not possible under Google's current categories. The Android path is the phone's Driving mode over the car's Bluetooth or projected audio (D4), which still has to be tested in a car. Re-check Google's category list each quarter. If a conversational category appears, A1 reopens.
+
+## Order of Front work (without delaying phase 1)
+
+1. D10: a Driving mode design shown to the founder as screenshots, built from the phone's existing styles.
+2. D1 and D3 client work behind the Voice agent's hands-free contract. Front stubs the contract in tests only; nothing ships until Voice publishes it.
+3. D4 and D5 native audio-session plugin, then device tests by the release owner.
+4. D6 after the founder and security decision.
+5. C1 only after phase 2 and Apple's entitlement.
