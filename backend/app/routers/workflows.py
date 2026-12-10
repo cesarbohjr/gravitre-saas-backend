@@ -1698,6 +1698,23 @@ async def execute_workflow(
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
+    return await _execute_workflow(body, current_user, org_id, environment_name, settings)
+
+
+def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: dict[str, Any]) -> None:
+    from app.workflows.binding_validation import missing_external_tool_inputs
+
+    missing = missing_external_tool_inputs(definition, parameters)
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "objective_inputs_required", "missingInputs": missing},
+        )
+
+
+async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
+                            environment_name: str, settings: Settings, *,
+                            objective_environment_id: str | None = None) -> dict:
     """Create execute run. Approval required if policy requires it; else run immediately."""
     if org_id is None:
         raise HTTPException(
@@ -1754,6 +1771,7 @@ async def execute_workflow(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     parameters = validate_parameters(body.parameters)
+    parameters.pop("_core_objective_environment", None)
     parameters = enrich_vertical_workflow_parameters(
         org_id,
         workflow_id,
@@ -1762,6 +1780,8 @@ async def execute_workflow(
         client=client,
         environment_name=environment_name,
     )
+    if objective_environment_id is not None:
+        _require_objective_workflow_inputs(definition, parameters)
     if play_binding is not None:
         requested_play = parameters.get("play") if isinstance(parameters.get("play"), dict) else {}
         parameters = {
@@ -1837,6 +1857,10 @@ async def execute_workflow(
     required_approvals = required_approvals_for_definition(client, org_id, definition, required_approvals)
 
     approval_required = required_approvals > 0
+    if objective_environment_id is not None:
+        if play_binding is None or not approval_required:
+            raise HTTPException(status_code=409, detail="Objective Play requires current approval policy")
+        parameters["_core_objective_environment"] = objective_environment_id
     if approval_required:
         try:
             run = create_execute_run(
@@ -1852,9 +1876,13 @@ async def execute_workflow(
                 required_approvals=required_approvals,
                 approver_roles=approver_roles,
                 environment_name=environment_name,
+                **({"objective_environment_id": objective_environment_id} if objective_environment_id is not None else {}),
                 workflow_version_id=workflow_version_id,
             )
-        except Exception:
+        except Exception as exc:
+            if (objective_environment_id is not None and getattr(exc, "code", None) == "23514"
+                    and getattr(exc, "message", None) == "objective workflow environment or approval changed"):
+                raise HTTPException(status_code=409, detail="Objective execution scope changed") from exc
             active_run_id = check_concurrency(client, org_id, workflow_id, environment_name=environment_name)
             if active_run_id:
                 raise HTTPException(

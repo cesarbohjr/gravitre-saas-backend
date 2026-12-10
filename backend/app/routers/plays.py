@@ -10,6 +10,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
+from app.services.objective_execution_scope import (
+    ObjectiveClaimConflict, ObjectivePlayClaim, active_environment_id, existing_objective_claim, reserve_objective_play,
+)
 from app.auth.dependencies import get_environment_context, require_admin, require_org_member
 from app.capabilities.registry import connected_vendors
 from app.config import Settings, get_settings
@@ -492,6 +495,12 @@ async def run_play(
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
+    return await _run_play(play_key, body, member, environment_name, settings)
+
+
+async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
+                    environment_name: str, settings: Settings, *,
+                    objective_claim: ObjectivePlayClaim | None = None) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
@@ -502,6 +511,19 @@ async def run_play(
     if play is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Play not found")
     client = get_supabase_client(settings)
+    def replay(row: dict) -> dict:
+        return {"playRunId": row["id"], "status": row.get("status"),
+                "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
+
+    if objective_claim is not None:
+        if (objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
+                or objective_claim.objective_id != body.objective_id
+                or active_environment_id(client, org_id, environment_name) != objective_claim.environment_id):
+            raise ObjectiveClaimConflict("Objective execution scope changed")
+        prior = existing_objective_claim(client, objective_claim, play_key=play.key)
+        if prior is not None:
+            return replay(prior)
+
     installation = _load_installation(
         client,
         org_id=org_id,
@@ -572,10 +594,27 @@ async def run_play(
                 detail=f"Linked workflow {workflow_id} must require approval before this Play can run in Act with approval mode",
             )
 
-    from app.routers.workflows import ExecuteRequest, execute_workflow
+        if objective_claim is not None:
+            from app.routers.workflows import _require_objective_workflow_inputs
+            from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
+            from app.workflows.definition_resolver import resolve_executable_definition
+            from app.workflows.repository import get_active_workflow_version
 
-    play_run_id = str(uuid4())
-    client.table("play_runs").insert({
+            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+            if not active or not active.get("definition"):
+                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+            definition = resolve_executable_definition(
+                client, org_id, workflow_id, active["definition"], environment_name
+            )
+            parameters = enrich_vertical_workflow_parameters(
+                org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
+            )
+            _require_objective_workflow_inputs(definition, parameters)
+
+    from app.routers.workflows import ExecuteRequest, _execute_workflow, execute_workflow
+
+    play_run_id = objective_claim.run_id if objective_claim is not None else str(uuid4())
+    play_row = {
         "id": play_run_id,
         "org_id": org_id,
         "installation_id": body.installation_id,
@@ -592,14 +631,24 @@ async def run_play(
             **({"work_object_id": work_object_id} if work_object_id else {}),
             **({"business_entity_id": business_entity_id} if business_entity_id else {}),
         },
-    }).execute()
+    }
+    if objective_claim is not None:
+        play_row["metadata"]["objective_id"] = objective_claim.objective_id
+        play_row["metadata"]["objective_execution"] = objective_claim.marker()
+        prior = reserve_objective_play(client, play_row, objective_claim)
+        if prior is not None:
+            return replay(prior)
+    else:
+        client.table("play_runs").insert(play_row).execute()
+
 
     workflow_runs: list[dict[str, Any]] = []
     run_ids: list[str] = []
     try:
         for binding in bindings:
             workflow_id = str(binding.get("workflowId") or "")
-            result = await execute_workflow(
+            execute = _execute_workflow if objective_claim is not None else execute_workflow
+            result = await execute(
                 ExecuteRequest(
                     workflow_id=workflow_id,
                     playKey=play.key,
@@ -622,6 +671,7 @@ async def run_play(
                 org_id=org_id,
                 environment_name=environment_name,
                 settings=settings,
+                **({"objective_environment_id": objective_claim.environment_id} if objective_claim is not None else {}),
             )
             workflow_run_id = str(result.get("run_id") or "")
             if workflow_run_id:

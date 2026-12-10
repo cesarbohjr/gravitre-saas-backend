@@ -361,6 +361,7 @@ def create_execute_run(
     trigger_type: str = "manual",
     schedule_id: str | None = None,
     rollback_of_run_id: str | None = None,
+    *, objective_environment_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required."""
     row: dict[str, Any] = {
@@ -377,6 +378,11 @@ def create_execute_run(
         "environment": environment_name,
         "trigger_type": trigger_type,
     }
+    if objective_environment_id is not None:
+        if (status != "pending_approval" or approval_status != "pending_approval" or required_approvals < 1
+                or (parameters or {}).get("_core_objective_environment") != objective_environment_id):
+            raise ValueError("Objective environment requires pending approval")
+        row["environment_id"] = objective_environment_id
     if schedule_id:
         row["schedule_id"] = schedule_id
     if rollback_of_run_id:

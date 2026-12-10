@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -471,56 +471,108 @@ def replan_objective_route(
 @router.post("/objectives/{objective_id}/execute")
 async def execute_objective(
     objective_id: str,
-    user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     """Start every runnable plan step through the canonical Play runtime (approval gates apply)."""
-    from app.routers.plays import RunPlayRequest, run_play
+    from app.routers.plays import RunPlayRequest, _run_play
+    from app.services.objective_execution_scope import (
+        ObjectiveClaimConflict, objective_claims, objective_environment_id,
+    )
     from app.services.objective_capability_composer import execution_requests, load_objective, org_context
 
-    org = _objective_org(org_id)
+    user, org, role = member
+    if role == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer cannot execute objectives")
     client = shared_service_client(settings, create_client)
     goal = load_objective(client, org, objective_id)
     if goal is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found")
-    from app.services.objective_execution_scope import objective_environment_id
-
-    metrics = goal.get("success_metrics") or {}
-    if ((metrics.get("contract") or {}).get("environmentId") or metrics.get("promotion")) and not objective_environment_id(
-        client, org, environment_name, goal
-    ):
-        raise HTTPException(status_code=404, detail="Objective not found")
-    if isinstance(metrics.get("promotion"), dict):
+    environment_id = objective_environment_id(client, org, environment_name, goal)
+    if not environment_id:
+        metrics = goal.get("success_metrics") or {}
+        if (metrics.get("contract") or {}).get("environmentId") or metrics.get("promotion"):
+            raise HTTPException(status_code=404, detail="Objective not found")
+        raise HTTPException(status_code=409, detail="Objective has no binding to the selected active workspace")
+    if isinstance((goal.get("success_metrics") or {}).get("promotion"), dict):
         raise HTTPException(status_code=409, detail="Promoted Objective execution is unavailable")
-    steps = (goal.get("plan") or {}).get("proposed_steps") or []
+    plan = goal.get("plan") or {}
+    steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
     requests = execution_requests(steps, installs, objective_id)
     started = []
-    for request in requests:
-        if request["state"] != "runnable":
-            continue
+    runnable = [request for request in requests if request["state"] == "runnable"]
+    if not runnable:
+        return {"objectiveId": objective_id, "started": started, "steps": requests}
+    try:
+        claims = objective_claims(org_id=org, actor_id=user.get("user_id"), environment_id=environment_id,
+                                  objective_id=objective_id, plan=plan, requests=runnable, key=idempotency_key)
+    except ObjectiveClaimConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    for idx, (request, claim) in enumerate(zip(runnable, claims, strict=True)):
         try:
-            result = await run_play(
+            result = await _run_play(
                 request["playKey"],
                 RunPlayRequest(
                     installationId=str(request["installationId"]),
                     objectiveId=objective_id,
                     capabilityVendors=request["capabilityVendors"],
                 ),
-                member=(user, org, "member"),
+                member=member,
                 environment_name=environment_name,
                 settings=settings,
+                objective_claim=claim,
             )
+            if result.get("objectiveReplay") is True:
+                request.update(state="existing_execution", playRunId=result["playRunId"], runStatus=result["status"])
+                for later in runnable[idx + 1:]:
+                    later["state"] = "not_replayed"
+                return {"objectiveId": objective_id, "started": started, "steps": requests}
+            # A Play router response is not itself proof that a governed
+            # workflow was dispatched. Require the canonical workflow run
+            # receipt before recording objective activity or claiming a start.
+            workflow_runs = result.get("workflowRuns") if isinstance(result, dict) else None
+            has_run = (
+                isinstance(workflow_runs, list)
+                and any(
+                    isinstance(item, dict) and str(item.get("runId") or "").strip()
+                    for item in workflow_runs
+                )
+            )
+            accepted_status = (
+                isinstance(result, dict)
+                and result.get("status") in {"running", "awaiting_approval"}
+                and result.get("executionAuthority") == "canonical_workflow_runtime"
+                and str(result.get("playRunId") or "").strip()
+            )
+            if not (has_run and accepted_status):
+                request["state"] = "not_started"
+                request["reason"] = "No verified canonical workflow run was started"
+                for later in runnable[idx + 1:]:
+                    later["state"] = "not_started"
+                break
             request["state"] = "started"
-            request["playRunId"] = result.get("playRunId")
-            request["runStatus"] = result.get("status")
+            request["playRunId"] = result["playRunId"]
+            request["runStatus"] = result["status"]
             started.append(request["playKey"])
+        except ObjectiveClaimConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except HTTPException as exc:
-            request["state"] = "not_started"
+            missing_inputs = (
+                isinstance(exc.detail, dict) and exc.detail.get("code") == "objective_inputs_required"
+            )
+            request["state"] = "clarification_required" if missing_inputs else "not_started"
             request["reason"] = exc.detail
-    client.table("goals").update({"status": "active"}).eq("id", objective_id).eq("org_id", org).execute()
+            for later in runnable[idx + 1:]:
+                later["state"] = "not_started"
+            break
+    # Do not mark an objective active merely because execution was requested.
+    # A fully blocked or rejected plan has not started any governed workflow.
+    # Its objective status must not claim otherwise; return the actual reasons.
+    if started:
+        client.table("goals").update({"status": "active"}).eq("id", objective_id).eq("org_id", org).execute()
     return {"objectiveId": objective_id, "started": started, "steps": requests}
 
 

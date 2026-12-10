@@ -18,10 +18,10 @@ async def test_promoted_goal_cannot_reach_unported_dispatch_or_measurement(monke
     def unexpected(*args, **kwargs):
         pytest.fail("Unported dispatch or measurement must never be called")
 
-    monkeypatch.setattr(plays, "run_play", unexpected)
+    monkeypatch.setattr(plays, "_run_play", unexpected)
     monkeypatch.setattr(composer, "objective_progress", unexpected)
     with pytest.raises(HTTPException) as refusal:
-        await goals.execute_objective("goal", {"user_id": "u"}, "org", "stage", object())
+        await goals.execute_objective("goal", ({"user_id": "u"}, "org", "admin"), "stage", object())
     assert refusal.value.status_code == expected
     with pytest.raises(HTTPException) as refusal:
         goals.get_objective_progress("goal", {"user_id": "u"}, "org", "stage", object())
