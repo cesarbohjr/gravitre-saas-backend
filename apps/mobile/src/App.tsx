@@ -5,6 +5,7 @@ import { clearPendingSignIn, revokeOnCore } from "@companion/session"
 import { Approvals } from "./screens/Approvals"
 import { Assignments } from "./screens/Assignments"
 import { Activity } from "./screens/Activity"
+import { Ask } from "./screens/Ask"
 import { WorkspacePicker } from "./screens/WorkspacePicker"
 import { switchWorkspace, workspaceChoices } from "./lib/workspaces"
 import { SignIn } from "./screens/SignIn"
@@ -28,7 +29,7 @@ export function App(props: {
   const session = useSyncExternalStore(keeper.subscribe, keeper.get)
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [tab, setTab] = useState<"approvals" | "assignments" | "activity">("approvals")
+  const [tab, setTab] = useState<"approvals" | "assignments" | "activity" | "ask">("approvals")
   const [me, setMe] = useState<Me | null>(null)
   const api = useMemo(() => createApi(keeper), [keeper])
   const fallbackVault = useMemo(() => createVerifierVault(memorySecureStore()), [])
@@ -86,6 +87,8 @@ export function App(props: {
         <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} />
       ) : tab === "assignments" ? (
         <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} />
+      ) : tab === "ask" ? (
+        <Ask key={scope} api={api} stillCurrent={stillCurrent} openApprovals={() => setTab("approvals")} />
       ) : (
         <Activity
           key={scope}
@@ -101,6 +104,7 @@ export function App(props: {
         <button className={tab === "approvals" ? "on" : ""} aria-current={tab === "approvals" ? "page" : undefined} onClick={() => setTab("approvals")}>Approvals</button>
         <button className={tab === "assignments" ? "on" : ""} aria-current={tab === "assignments" ? "page" : undefined} onClick={() => setTab("assignments")}>Assignments</button>
         <button className={tab === "activity" ? "on" : ""} aria-current={tab === "activity" ? "page" : undefined} onClick={() => setTab("activity")}>Activity</button>
+        <button className={tab === "ask" ? "on" : ""} aria-current={tab === "ask" ? "page" : undefined} onClick={() => setTab("ask")}>Ask</button>
       </nav>
       <footer className="bar">
         <button className="btn secondary" onClick={() => {

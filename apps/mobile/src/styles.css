@@ -30,10 +30,17 @@ h2 { font-size: 1rem; margin: 0 0 12px; }
 .card-open { all: unset; display: block; cursor: pointer; min-height: 44px; }
 .card-open:focus-visible { outline: 3px solid #7aa2ff; outline-offset: 2px; border-radius: 8px; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border-radius: 10px; margin: 6px 0; }
-.tabs { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 6px 12px; background: Canvas; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+.tabs { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 6px 12px; background: Canvas; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
 .tabs button { min-height: 44px; border: 0; border-radius: 10px; background: none; font: inherit; color: inherit; }
 .tabs button.on { font-weight: 600; background: color-mix(in srgb, currentColor 10%, transparent); }
 .tabs button:focus-visible { outline: 3px solid #7aa2ff; outline-offset: 2px; }
 .top { padding: calc(8px + env(safe-area-inset-top)) 16px 0; }
 .workspace { display: flex; align-items: center; gap: 8px; margin: 0; min-height: 44px; }
 .workspace select { min-height: 44px; font: inherit; border-radius: 10px; padding: 0 10px; max-width: 70%; }
+
+.msg { padding: 8px 0; }
+.msg.user { text-align: right; }
+.msg.user p { display: inline-block; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, currentColor 8%, transparent); }
+.composer { position: sticky; bottom: 60px; display: flex; gap: 8px; align-items: flex-end; padding: 8px 0; background: Canvas; }
+.composer textarea { flex: 1; min-height: 44px; font: inherit; border-radius: 10px; padding: 8px 10px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

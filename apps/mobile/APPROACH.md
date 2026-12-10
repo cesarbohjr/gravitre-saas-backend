@@ -63,9 +63,22 @@ Slice 4 checks: `vitest` 55 tests (8 new). Five mutations were each caught by a 
 
 Slice 5 checks: `vitest` 76 tests (6 new); `tsc -b`, `vite build`. Desktop is unchanged after the helper move: vitest 111/111, node 11/11, `tsc`. Five mutations were each caught by a failing test: a stale feed shown, a raw link opened, no remount on a switch, not newest first, and Try again not wired.
 
-## Blocked on Core (routed to Algo)
+## Slice 6: Ask (Nexus) (FRONT-007)
 
-- **`client: "mobile"`.** `POST /api/auth/companion-session` accepts only `"desktop" | "extension"`, in `backend/app/routers/companion_auth.py`. The web page asks for `"mobile"`. Until Core accepts it, the page says "Your phone wasn't connected" and sends nothing to the phone. Front did not label phone sessions as desktop to work around this.
+| Area | Behaviour | Where |
+|---|---|---|
+| Conversations | Core's own conversation list and history (`/api/conversations`, `/messages`), the same calls desktop makes. | `src/screens/Ask.tsx`, shared `apps/desktop/src/lib/api.ts` |
+| Asking | A new conversation is created only when the first message is sent, then `POST /api/chat` streams the answer. The phone sends no `surface`, because Core's `ConversationSurface` has no `"mobile"` value and Front does not label the phone as desktop. | `src/screens/Ask.tsx` |
+| Approvals | A task the answer started that is waiting for approval shows "Waiting for approval" with a button to the Approvals tab. Ask never approves anything itself. | `src/screens/Ask.tsx`, `src/App.tsx` |
+| Uncertain send | Offline: nothing is sent. No answer, or a 5xx: "The answer didn't come through, and Gravitre may still have received your message. Check this conversation and Approvals before asking again." The message is not resent automatically. A 4xx shows Core's own text. | `src/screens/Ask.tsx` |
+| Workspace | The tab is keyed by workspace. An answer, or a new conversation, that arrives after a switch is dropped, and nothing is asked in the new workspace on the old one's behalf. Stop aborts the request. | `src/App.tsx`, `src/screens/Ask.tsx` |
+
+Slice 6 checks: phone `vitest` 98 (8 new); `tsc -b`, `vite build`. Desktop is unchanged by the optional surface: vitest 121, node 11/11, `tsc`, `vite build`. Seven mutations were each caught by a failing test: surface sent as desktop, offline guard removed, unknown outcome not mapped, late answer patched after a switch, a conversation created in the old workspace still asked in, the approval link not shown, and the shared client always sending a surface.
+
+## Core requests (routed to Algo)
+
+- **Done:** `client: "mobile"` and the S256 handoff (`e295cdf65`), and server-side sign-out (`/api/auth/companion-logout`), are published and used by the phone.
+- **Open:** add `"mobile"` to `ConversationSurface` so phone conversations can be labelled as such. Until then the phone sends no surface. This doesn't block the slice.
 
 ## Not run here, and why
 
@@ -77,7 +90,7 @@ Slice 5 checks: `vitest` 76 tests (6 new); `tsc -b`, `vite build`. Desktop is un
 | Android secure storage | OPEN | keyring has no Android backend. The native commands refuse, so the app keeps the sign-in for one launch. A Keystore-backed store, via a Tauri plugin, is the next native slice. |
 | `gravitre://` deep link registered by the OS | NOT RUN | Needs a device. Configured in `tauri.conf.json` under `plugins.deep-link.mobile` |
 | Signing, TestFlight, Play Console | NOT AUTHORIZED | No signing or distribution action is authorized |
-| Real sign-in against production | NOT AUTHORIZED | No live provider or customer data; also blocked on `client: "mobile"` |
+| Real sign-in against production | NOT AUTHORIZED | No live provider or customer data |
 
 ## What ran here
 

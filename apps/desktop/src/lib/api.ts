@@ -326,10 +326,11 @@ export function createApi(store: SessionStore) {
       return (body.conversations || []).map((c) => toConversation(c))
     },
 
-    async createConversation(title: string, surface: Surface = "desktop"): Promise<Conversation> {
+    /** `surface: null` sends none: for an app Core has no surface name for yet (the phone). */
+    async createConversation(title: string, surface: Surface | null = "desktop"): Promise<Conversation> {
       const c = await post<Record<string, unknown>>(
         "/api/conversations",
-        { title: title.slice(0, 80), surface },
+        surface ? { title: title.slice(0, 80), surface } : { title: title.slice(0, 80) },
         "Couldn't start a conversation",
       )
       return { ...toConversation(c, title), surface: surfaceOf(c.surface) ?? surface }

@@ -48,6 +48,7 @@ These keep Core's companion-session design: a separate session per device, renew
 
    This applies to desktop as well as the phone. Core owns the final shape.
 3. **Server-side sign-out.** For example `POST /api/auth/companion-logout` with the refresh token, ending that one Supabase session. Today sign-out on a device removes only the local copy, and the refresh token stays valid until Supabase expires it.
+4. **A `"mobile"` conversation surface.** `ConversationSurface` is `Literal["web","desktop","extension","voice"]`. The phone's Ask tab leaves `surface` out rather than claim to be desktop. Adding `"mobile"` lets Core tell phone conversations apart. It doesn't block the phone.
 
 ## Algo integration findings (2026-12-09, recorded as received)
 
@@ -181,8 +182,8 @@ No iOS or Android run is possible from the engineering container: there is no Xc
 
 ## What moves FRONT-007 out of Blocked
 
-- Core: requests 1 and 2 published (`e295cdf65`, done). Request 3 is also published (`/api/auth/companion-logout`); Front still has to call it.
-- Front: the client side of 2 on the phone and `/mobile/connect` (done, with regression tests), then on desktop.
+- Core: requests 1, 2 and 3 published (`e295cdf65`, done). Front calls all three: phone `8223da7a0`, desktop `604c1c22d`, sign-out `24858d22b`.
+- Core, open and non-blocking: request 4, add `"mobile"` to `ConversationSurface`. The phone's Ask tab sends no surface until then.
 - Algo: the integrated tree.
 - Release owner: a phone build run on an iOS simulator or device, with the deep link and Keychain read-back observed.
 - Android: secure storage still needs a Keystore-backed store, so Android sign-in lasts one launch until then.

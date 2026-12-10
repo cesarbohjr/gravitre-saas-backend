@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ApiError, createApi, type Conversation } from "@companion/api"
+import { Ask, ASK_OFFLINE, ASK_UNCONFIRMED } from "../screens/Ask"
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const conv = (id: string, title: string): Conversation => ({ id, title, preview: null, updatedAt: "2026-12-10T10:00:00Z", createdAt: "2026-12-10T10:00:00Z", messageCount: 1, surface: null })
+
+function fakeApi(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    conversations: vi.fn(async () => [conv("c1", "Invoices this week")]),
+    messages: vi.fn(async () => [{ id: "u1", role: "user" as const, content: "How many invoices?", createdAt: "" }, { id: "a1", role: "assistant" as const, content: "Twelve.", createdAt: "" }]),
+    createConversation: vi.fn(async (title: string) => conv("new", title)),
+    chat: vi.fn(async (_args: unknown, events: { onText?: (t: string) => void }) => {
+      events.onText?.("Working on")
+      return { text: "Working on it.", sources: null, pendingTask: null }
+    }),
+    ...over,
+  }
+}
+
+describe("Ask (Nexus) on the phone", () => {
+  let host: HTMLDivElement
+  let root: Root
+  let current = true
+  beforeEach(() => { current = true; host = document.createElement("div"); document.body.append(host); root = createRoot(host) })
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals() })
+  const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+  const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined
+  const render = async (api: ReturnType<typeof fakeApi>, opts: { online?: boolean; openApprovals?: () => void } = {}) => {
+    await act(async () => root.render(<Ask api={api as never} stillCurrent={() => current} openApprovals={opts.openApprovals ?? (() => {})} initiallyOnline={opts.online ?? true} />))
+    await flush()
+  }
+  const type = async (text: string) => {
+    const box = host.querySelector("textarea") as HTMLTextAreaElement
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
+      set.call(box, text)
+      box.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+  const submit = async () => { await act(async () => button("Send")!.click()); await flush() }
+
+  it("lists the workspace's conversations and opens one with its history", async () => {
+    const api = fakeApi()
+    await render(api)
+    await act(async () => button("Invoices this week")!.click())
+    await flush()
+    expect(api.messages).toHaveBeenCalledWith("c1")
+    expect(host.textContent).toContain("How many invoices?")
+    expect(host.textContent).toContain("Twelve.")
+  })
+
+  it("a new conversation claims no surface, sends once, and shows the streamed answer", async () => {
+    const api = fakeApi()
+    await render(api)
+    await act(async () => button("New conversation")!.click())
+    await type("Chase overdue invoices")
+    await submit()
+    expect(api.createConversation).toHaveBeenCalledWith("Chase overdue invoices", null)
+    expect(api.chat).toHaveBeenCalledTimes(1)
+    expect((api.chat.mock.calls[0] as unknown[])[0]).toMatchObject({ message: "Chase overdue invoices", conversationId: "new", history: [] })
+    expect(host.textContent).toContain("Working on it.")
+  })
+
+  it("an answer waiting on approval points to Approvals", async () => {
+    const openApprovals = vi.fn()
+    const api = fakeApi({ chat: vi.fn(async () => ({ text: "", sources: null, pendingTask: { title: "Refund $40", status: "pending", steps: [] } })) })
+    await render(api, { openApprovals })
+    await act(async () => button("Invoices this week")!.click())
+    await flush()
+    await type("Refund the customer")
+    await submit()
+    expect(host.textContent).toContain("Waiting for approval: Refund $40")
+    await act(async () => button("Open Approvals")!.click())
+    expect(openApprovals).toHaveBeenCalledTimes(1)
+  })
+
+  it("offline: nothing is sent and the screen says so", async () => {
+    const api = fakeApi()
+    await render(api, { online: false })
+    await act(async () => button("New conversation")!.click())
+    await type("Anything")
+    await submit()
+    expect(api.createConversation).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(host.textContent).toContain(ASK_OFFLINE)
+  })
+
+  it("no answer (dropped connection or server error) says the message may have arrived, and nothing is resent", async () => {
+    for (const failure of [new TypeError("Failed to fetch"), new ApiError("Bad gateway", 502)]) {
+      const api = fakeApi({ chat: vi.fn(async () => { throw failure }) })
+      await render(api)
+      await act(async () => button("Invoices this week")!.click())
+      await flush()
+      await type("Pay the vendor")
+      await submit()
+      expect(api.chat).toHaveBeenCalledTimes(1)
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe(ASK_UNCONFIRMED)
+      expect((host.querySelector("textarea") as HTMLTextAreaElement).value).toBe("")
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+  })
+
+  it("Core's refusal is shown as Core said it", async () => {
+    const api = fakeApi({ chat: vi.fn(async () => { throw new ApiError("You don't have access to Nexus in this workspace.", 403) }) })
+    await render(api)
+    await act(async () => button("Invoices this week")!.click())
+    await flush()
+    await type("Hi")
+    await submit()
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("You don't have access to Nexus in this workspace.")
+  })
+
+  it("after a workspace switch: a late answer isn't shown, and a conversation started in the old workspace isn't asked in", async () => {
+    let finish!: (v: { text: string; sources: null; pendingTask: null }) => void
+    const api = fakeApi({ chat: vi.fn(() => new Promise((r) => (finish = r))) })
+    await render(api)
+    await act(async () => button("Invoices this week")!.click())
+    await flush()
+    await type("Summarise")
+    await submit()
+    current = false
+    await act(async () => finish({ text: "Old workspace answer", sources: null, pendingTask: null }))
+    await flush()
+    expect(host.textContent).not.toContain("Old workspace answer")
+
+    current = true
+    let created!: (c: Conversation) => void
+    const api2 = fakeApi({ createConversation: vi.fn(() => new Promise<Conversation>((r) => (created = r))) })
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await render(api2)
+    await act(async () => button("New conversation")!.click())
+    await type("Start something")
+    await submit()
+    current = false
+    await act(async () => created(conv("late", "Start something")))
+    await flush()
+    expect(api2.chat).not.toHaveBeenCalled()
+  })
+})
+
+describe("shared client: creating a conversation without a surface", () => {
+  it("sends no surface when given null, and desktop's default is unchanged", async () => {
+    const bodies: unknown[] = []
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return Response.json({ id: "c9", title: "x" }) }))
+    const session = { accessToken: "a", refreshToken: "r", expiresAt: null, orgId: "o", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" }
+    const api = createApi({ get: () => session, set: () => {} })
+    await api.createConversation("Hello", null)
+    await api.createConversation("Hello")
+    expect(bodies).toEqual([{ title: "Hello" }, { title: "Hello", surface: "desktop" }])
+    vi.unstubAllGlobals()
+  })
+})
