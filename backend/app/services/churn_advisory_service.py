@@ -30,7 +30,8 @@ def _card(
     customer_id: str,
     prediction: dict[str, Any],
 ) -> dict[str, Any]:
-    risk = float(prediction.get("risk_score") or 0.0)
+    raw_score = prediction.get("risk_score")
+    risk = float(raw_score) if raw_score is not None else None
     level = str(prediction.get("risk_level") or "unknown")
     return {
         "id": f"churn-advisory-{customer_id}",
@@ -191,13 +192,14 @@ async def build_churn_advisory_cards(
             )
             continue
         cards.append(_card(customer_id=str(row.get("customer_id")), prediction=prediction))
-        if trained and log_predictions:
+        if trained and log_predictions and prediction.get("risk_score") is not None:
             _log_checkable_prediction(db, active, org_id, scorer, str(row.get("customer_id")), prediction)
 
     # Sort highest risk first when scores exist.
     def _sort_key(card: dict[str, Any]) -> float:
         evidence = card.get("evidence") or {}
-        return -float(evidence.get("riskScore") or 0.0)
+        score = evidence.get("riskScore")
+        return -float(score) if score is not None else float("inf")
 
     cards.sort(key=_sort_key)
 

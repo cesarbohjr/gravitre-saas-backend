@@ -281,8 +281,11 @@ def _churn_reading(card: dict[str, Any]) -> dict[str, Any]:
     level = str(ev.get("riskLevel") or "unknown")
     factors = [str(f) for f in ev.get("contributingFactors") or []][:3]
     trained = card.get("_trained") is True
+    score = ev.get("riskScore")
+    if score is None:
+        return {"source": _CHURN_SOURCE, "reading": "unknown", "basis": "Churn model score unavailable"}
     basis = (
-        f"Churn model score {float(ev.get('riskScore') or 0):.2f} from account usage features"
+        f"Churn model score {float(score):.2f} from account usage features"
         + (", trained on this organisation's outcomes" if trained else ", untrained (no outcomes from this organisation yet)")
         + (f"; factors: {', '.join(factors)}" if factors else "")
     )
