@@ -142,6 +142,16 @@ What changed after the founder's answer:
 
 **Shared with the phone's Driving mode:** the same states (listening, answering, paused for a call, ended), and the same rule that approvals are spoken as waiting and decided later. These states come from the Voice engine's hands-free contract (D1), which Front does not build.
 
+## Front client for Voice's contract (2026-12-10)
+
+`apps/mobile/src/lib/driving-session.ts` is the phone's side of the "Open, converse, close" section of Voice's contract (`ff730e314`). It sits behind the gate: nothing in the app imports it, and it doesn't start the microphone or play audio itself. It is tested against a fake socket only.
+- It waits for `session.ready` and the phone's readiness. Only then does it send 16 kHz mono PCM16 `audio` frames, and nothing else: no text, no end-of-speech packet, no approval, no retry.
+- It passes reply audio on for playback, and drops audio for a reply that was cut, with or without a `reply_id`. A pause or an end flushes playback.
+- End closes the socket with 1000. Every socket is a generation, and late frames or closes from an older one are ignored.
+- Reconnect resumes only a conversation the server named in `session.ready`, never one it guessed, and never after the person ended or the server refused.
+
+**Open question for Voice and Core (transport):** the contract sends the bearer token in an Authorization header, and a web view's WebSocket can't set headers. The server also accepts `access_token` in the query, which is what the web client uses. Front has not used that on the phone, because a token in a URL can end up in proxy and server logs. The phone needs either a native WebSocket transport that can send the header, or an agreed alternative from Voice and Core. Until then the client takes its transport from outside (`open(url, headers, handlers)`), and activation stays blocked anyway.
+
 ## Order of Front work (without delaying phase 1)
 
 1. D10: a Driving mode design shown to the founder as screenshots, built from the phone's existing styles.
