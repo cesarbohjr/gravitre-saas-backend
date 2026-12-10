@@ -916,7 +916,12 @@ class GravitreCognitiveLLMService(LLMService):
         outcome = classify_recovery(state)
         label = outcome.label or "the action you approved"
         if outcome.kind == COMPLETED and outcome.undelivered:
-            completed.append(label)
+            from app.services.outcome_verification import evidence_is_verified
+
+            if evidence_is_verified(state["pending_task"].get("result")):
+                completed.append(label)
+            else:
+                unconfirmed.append(label)
         elif outcome.kind in (IN_PROGRESS, UNKNOWN):
             unconfirmed.append(label)
 
@@ -2974,8 +2979,12 @@ class GravitreCognitiveLLMService(LLMService):
                 if not any(e["status"] == STATUS_STARTED for e in effects) or time.monotonic() >= deadline:
                     break
                 await asyncio.sleep(0.1)
-        completed = [e["action"] for e in effects if e["status"] == STATUS_COMPLETED]
-        unconfirmed = [e["action"] for e in effects if e["status"] in (STATUS_STARTED, STATUS_UNCERTAIN)]
+        # The effect ledger records provider returns, without a verification record.
+        completed: list[str] = []
+        unconfirmed = [
+            e["action"] for e in effects if e["status"] in (STATUS_STARTED, STATUS_COMPLETED, STATUS_UNCERTAIN)
+        ]
+        blocked = [e["action"] for e in effects if e["status"] == STATUS_BLOCKED]
         if not effects and self.replaced_connection:
             # The cancelled work may be the previous connection's, in another
             # worker: report what its stored record says, never "nothing sent"
@@ -2984,7 +2993,7 @@ class GravitreCognitiveLLMService(LLMService):
         report = describe_cancelled_work(
             completed=completed,
             unconfirmed=unconfirmed,
-            blocked=[e["action"] for e in effects if e["status"] == STATUS_BLOCKED],
+            blocked=blocked,
         )
         logger.info(
             "pipecat_voice_task_cancel org_id=%s conversation_id=%s effects=%s",
@@ -2994,10 +3003,8 @@ class GravitreCognitiveLLMService(LLMService):
         )
         withdrawn = await self._withdraw_pending_write()
         if withdrawn is not None and withdrawn.get(_WITHDRAW_FAILED):
-            report = (
-                f"{report} I couldn't clear what was waiting for your approval, so it may still be there. "
-                "Nothing will be sent unless you approve it again."
-            )
+            approval_status = "I couldn't confirm whether a pending approval was withdrawn."
+            report = f"{report} {approval_status}" if completed or unconfirmed or blocked else approval_status
         elif withdrawn is not None:
             report = f"{report} {_withdrawn_write_line(withdrawn)}"
         if withdrawn is not None:

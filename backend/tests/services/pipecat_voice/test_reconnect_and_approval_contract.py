@@ -659,5 +659,27 @@ def test_a_failed_withdraw_is_said_not_swallowed() -> None:
     with patch("app.services.conversation_state_service.get_conversation_state_service", return_value=_Broken()):
         h.run(_script)
     report = h.spoken_client_text()
-    assert "couldn't clear what was waiting for your approval" in report
+    assert "couldn't confirm whether a pending approval was withdrawn" in report
+    assert "Nothing had been sent" not in report and "Nothing will be sent" not in report
     assert h.session.approval_read_back_id is None, "a later yes re-reads before approving"
+
+@pytest.mark.parametrize("verified", [False, True])
+def test_cancel_recovered_write_requires_attributable_proof(verified: bool) -> None:
+    h = _Harness(True, conversation_id=CONV)
+    h.service.replaced_connection = True
+    result = {"success": True}
+    if verified:
+        result["verification"] = {"verified": True, "method": "entity_get", "read_action": "mail.get"}
+    state = _email("executed", result=result)
+    state.update({recovery.UNDELIVERED_KEY: recovery.undelivered_marker(status="executed", label="", connection="A")})
+
+    async def cancel() -> None:
+        await h.turn("cancel it")
+
+    with patch(
+        "app.services.pipecat_voice.cognitive_llm.load_revision_task_state", new=AsyncMock(return_value=state)
+    ), patch("app.services.conversation_state_service.get_conversation_state_service", return_value=_FakeStateService(state)):
+        h.run(cancel)
+    report = h.spoken_client_text()
+    assert ("already gone through" in report) is verified
+    assert ("can't confirm" in report) is (not verified)

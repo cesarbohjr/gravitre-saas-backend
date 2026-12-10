@@ -602,8 +602,8 @@ def test_task_cancel_blocks_pending_writes_and_reports_what_already_happened(int
     if intents_on:
         assert len(h.calls) == 1, "'cancel it' is answered from the record, not by the brain"
         report = h.spoken_client_text()
-        assert "email send" in report and "already gone through" in report
-        assert "doesn't undo" in report, "never claims the email was unsent"
+        assert "email send" in report and "can't confirm" in report
+        assert "already gone through" not in report
         assert "crm update" in report and "before it was sent" in report
         assert "undone" not in report.lower()
         # The stop stays armed for anything of the cancelled work still in flight.
