@@ -74,6 +74,9 @@ describe("desktop approvals without a confirmed answer", () => {
     expect(approveCalls).toBe(0)
     expect(toastTexts()).toContain("You're offline, so the approval for Send invoice wasn't sent. It's still waiting for you.")
     expect(listUnconfirmed(scopeKey("org_a", "production"))).toEqual([])
+    // "Still waiting for you" must be true: it is back in the queue, not hidden as if sent.
+    expect(latest!.holding.has("apr_1")).toBe(false)
+    expect(latest!.approvals.data.map((a) => a.id)).toEqual(["apr_1"])
   })
 
   it("keeps an unconfirmed approval and settles it from Core's history on the next load", async () => {

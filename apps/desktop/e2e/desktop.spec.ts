@@ -185,3 +185,52 @@ test("keyboard: every view can be tabbed through, focus is always visible, and T
     expect(problems, `${view}`).toEqual([])
   }
 })
+
+test("offline: the window says so, an approval made offline is not sent and stays waiting, and it goes through once back online", async ({ page, context }) => {
+  const errors: string[] = []
+  const foreign: string[] = []
+  page.on("pageerror", (e) => errors.push(e.message))
+  await fakeCore(page, foreign)
+  const approves: string[] = []
+  await page.route(`${API}/api/approvals/*/approve`, (route) => {
+    approves.push(route.request().url())
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "approved", execution_status: "completed" }) })
+  })
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByRole("heading", { name: "Ask anything" })).toBeVisible()
+  await expect(page.getByText("Synced", { exact: true }).first()).toBeVisible()
+  const nav = page.locator("nav").getByRole("button", { name: /^Approvals\b/ }).first()
+  await nav.click()
+  await expect(page.getByText("Send renewal email").first()).toBeVisible()
+
+  await context.setOffline(true)
+  await expect(page.getByText("Offline", { exact: true }).first()).toBeVisible()
+  await page.getByRole("button", { name: /^Approve\b/ }).click()
+  // The undo window (4 s) runs first; only then does the app decide whether to send.
+  await expect(page.getByText(/You're offline, so the approval for Send renewal email wasn't sent\. It's still waiting for you\./)).toBeVisible({ timeout: 8_000 })
+  expect(approves, "nothing is sent while offline").toEqual([])
+  await expect(page.getByText("Send renewal email").first()).toBeVisible()
+  await check(page, "Approvals offline")
+
+  await context.setOffline(false)
+  await expect(page.getByText("Synced", { exact: true }).first()).toBeVisible()
+  await page.getByRole("button", { name: /^Approve\b/ }).click()
+  await expect.poll(() => approves.length, { timeout: 8_000 }).toBe(1)
+  expect(errors, "no script errors").toEqual([])
+  expect(foreign, "no request outside Gravitre").toEqual([])
+})
+
+test("reduced motion: nothing keeps moving on any view", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await fakeCore(page, [])
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByRole("heading", { name: "Ask anything" })).toBeVisible()
+  const moving = () => page.evaluate(() => document.getAnimations()
+    .filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity)
+    .map((a) => { const t = (a.effect as KeyframeEffect | null)?.target as Element | null; return `${(a as CSSAnimation).animationName ?? "?"} on ${t?.tagName.toLowerCase()}.${t?.className}` }))
+  for (const name of ["Home", "Ask", "Assignments", "Approvals", "Activity", "Voice"]) {
+    if (name !== "Home") await page.locator("nav").getByRole("button", { name: new RegExp(`^${name}\\b`) }).first().click()
+    await page.waitForTimeout(400)
+    expect(await moving(), `${name}: no endless animation with reduced motion`).toEqual([])
+  }
+})

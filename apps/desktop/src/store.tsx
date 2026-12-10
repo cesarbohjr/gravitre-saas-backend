@@ -466,7 +466,8 @@ export function StoreProvider({
         if (!activeScope()) return
         hideToast()
         if (typeof navigator !== "undefined" && navigator.onLine === false) {
-          // Not sent at all, so it is safe to say so; it stays in the queue.
+          // Not sent at all, so it is safe to say so; it goes back in the queue (and the tray count).
+          release()
           toast(`You're offline, so the approval for ${a.title} wasn't sent. It's still waiting for you.`, "error")
           return
         }
