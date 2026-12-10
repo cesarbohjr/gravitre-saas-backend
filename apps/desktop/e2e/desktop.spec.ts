@@ -147,3 +147,41 @@ test("detail views, forms and the command bar fit the smallest window and are ac
   expect(errors, "no script errors").toEqual([])
   expect(foreign, "no request outside Gravitre").toEqual([])
 })
+
+test("keyboard: every view can be tabbed through, focus is always visible, and Tab never gets stuck", async ({ page }) => {
+  await fakeCore(page, [])
+  await page.goto("/e2e/harness.html")
+  await expect(page.getByRole("heading", { name: "Ask anything" })).toBeVisible()
+  for (const view of ["Home", "Ask", "Assignments", "Approvals", "Activity", "Voice"]) {
+    if (view !== "Home") await page.locator("nav").getByRole("button", { name: new RegExp(`^${view}\\b`) }).first().click()
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity), undefined, { timeout: 5_000 })
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    const stops: string[] = []
+    const problems: string[] = []
+    let wrapped = false
+    for (let i = 0; i < 80 && !wrapped; i++) {
+      await page.keyboard.press("Tab")
+      const stop = await page.evaluate(() => {
+        const e = document.activeElement as HTMLElement | null
+        if (!e || e === document.body) return null
+        const shows = (el: Element) => { const cs = getComputedStyle(el); return (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none" }
+        // A text field may draw its focus ring on its container (.composer, .field).
+        const box = e.closest(".composer, .field")
+        const r = e.getBoundingClientRect()
+        return {
+          id: `${e.tagName.toLowerCase()}[${(e.getAttribute("aria-label") || e.textContent || "").trim().slice(0, 24)}]#${[...document.querySelectorAll("*")].indexOf(e)}`,
+          ring: shows(e) || (box !== null && shows(box)),
+          onScreen: r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth,
+        }
+      })
+      if (!stop) { stops.push("(page)"); continue }
+      if (stops.includes(stop.id)) { wrapped = true; break }
+      stops.push(stop.id)
+      if (!stop.ring) problems.push(`no visible focus: ${stop.id}`)
+      if (!stop.onScreen) problems.push(`focus off screen: ${stop.id}`)
+    }
+    expect(wrapped, `${view}: Tab comes back round instead of getting stuck (${stops.length} stops)`).toBe(true)
+    expect(stops.length, `${view}: has keyboard stops`).toBeGreaterThan(3)
+    expect(problems, `${view}`).toEqual([])
+  }
+})
