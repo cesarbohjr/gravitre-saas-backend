@@ -5964,6 +5964,7 @@ class AgentIntelligence:
             ),
         )
 
+        is_diagnostic = _react_plan_runtime.plan.source == "multi_source_diagnostic"
         async for event in self.react_engine.run_streaming(
             ctx=ctx,
             task=task_prompt,
@@ -6094,7 +6095,7 @@ class AgentIntelligence:
             elif event.kind == "text_delta" and event.content:
                 from app.services.first_token_honesty import looks_like_tool_payload
 
-                if looks_like_tool_payload(event.content) or post_tool_hold:
+                if is_diagnostic or looks_like_tool_payload(event.content) or post_tool_hold:
                     continue
                 full_content_parts.append(event.content)
                 # Buffer run-history answers until the honesty gate — streaming a
@@ -6114,10 +6115,8 @@ class AgentIntelligence:
                 answer=str(react_result.answer or ""),
             )
             task_state = {**(task_state or {}), **_react_plan_patch}
-            diagnostic = _react_plan_patch.get("diagnostic_conclusion")
-            if isinstance(diagnostic, dict) and diagnostic.get("message"):
-                if not diagnostic.get("sufficient") or not str(react_result.answer or "").strip():
-                    react_result.answer = str(diagnostic["message"])
+            if is_diagnostic:
+                react_result.answer = _react_plan_patch["diagnostic_answer"]
             if _cognitive_trace_builder is not None:
                 _cognitive_trace_builder.link("execution_plan", _react_plan_runtime.plan.plan_id)
                 _cognitive_trace_builder.link("execution_strategy", "REACT")

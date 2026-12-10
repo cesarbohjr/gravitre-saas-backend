@@ -76,11 +76,13 @@ _TOPICS = iter(
 )
 
 
-async def _run_typed_turn(fake_live, *, streaming: bool = True, query: str | None = None):
+async def _run_typed_turn(fake_live, *, streaming: bool = True, query: str | None = None, react_stream=None):
     # A fresh question per turn: in-process caches remember an org's recent
     # questions, and a repeat would skip LIVE altogether.
     query = query or next(_TOPICS)
     intel = _make_intelligence(streaming=streaming)
+    if react_stream is not None:
+        intel.react_engine.run_streaming = react_stream
     client = MagicMock()
     client.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
         data=[]
@@ -370,3 +372,38 @@ class TestGate:
         assert not typed_should_stream_live_deltas(
             spoken_mode=False, message="Explain what a churn rate means.", task_state=state
         )
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("counts", [{}, {"result_count": 0}])
+async def test_diagnostic_stream_releases_only_observed_counts(counts):
+    from app.services.execution_plan_service import ExecutionObservation
+
+    draft = "HubSpot found 0 matching items. This proves causation."
+    async def react_stream(**kwargs):
+        runtime = kwargs["plan_runtime"]
+        step = next(s for s in runtime.plan.steps if s.kind == "evidence" and s.action_key)
+        runtime.observations.append(ExecutionObservation(
+            step_id=step.step_id, connector_id="hubspot", success=True, summary="ok",
+            structured={"action_key": step.action_key, **counts}, observation_id="fixture-read",
+        ))
+        yield SimpleNamespace(kind="text_delta", content=draft)
+        yield SimpleNamespace(kind="tool_complete", tool_name="invoke_connector", tool_call_id="fixture-read",
+                              tool_args={"action": step.action_key}, result={"success": True, **counts})
+        yield SimpleNamespace(kind="text_delta", content=draft)
+        yield SimpleNamespace(kind="done", react_result=ReActResult(status=ReActStatus.COMPLETED, answer=draft))
+
+    from app.services.react_execution_strategy import prepare_react_execution_plan
+    runtime = prepare_react_execution_plan(message="Why did our pipeline drop?", task_state={},
+                                          connected_integrations=["hubspot"])
+    with patch("app.services.react_execution_strategy.prepare_react_execution_plan", return_value=runtime):
+        timeline = await _run_typed_turn(AsyncMock(return_value=None), query=("Explain pipeline coverage." if counts else "Explain sales forecasting."),
+                                         react_stream=react_stream)
+    complete = _complete(timeline)
+    shown = "".join(delta for _, delta in _deltas(timeline))
+    assert "proves causation" not in shown
+    from app.services.multi_source_diagnostic import conclude_diagnostic
+    expected = conclude_diagnostic(runtime.plan, runtime.observations)["message"]
+    assert complete.react_result.answer == expected
+    assert _squash(shown) == _squash(complete.full_content) == _squash(expected)
+    assert ("0 matching items" in shown) == ("result_count" in counts)
+    assert not complete.pending_task

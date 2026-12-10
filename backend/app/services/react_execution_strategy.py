@@ -323,10 +323,5 @@ def execution_plan_patch_from_react_runtime(
 
         verdict = conclude_diagnostic(plan, observations)
         patch["diagnostic_conclusion"] = verdict
-        if not verdict.get("sufficient"):
-            patch["diagnostic_answer"] = verdict.get("message")
-        elif answer.strip():
-            patch["diagnostic_answer"] = answer
-        else:
-            patch["diagnostic_answer"] = verdict.get("message")
+        patch["diagnostic_answer"] = verdict["message"]
     return patch
