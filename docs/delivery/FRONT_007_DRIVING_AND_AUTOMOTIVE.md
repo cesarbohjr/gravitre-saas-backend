@@ -128,11 +128,17 @@ The CarPlay scene is not built yet (phase 3), so no app code changed. Android Au
 - "saved in Ask" only when Core confirmed it;
 - no copy asks the driver to pick up, unlock or read the phone.
 
-Flagged for the founder (design fidelity, not decided by Front):
+Design-fidelity questions, **all four accepted by the founder on 2026-12-10** ("yes that's ok"):
 1. **CarPlay title and subtitle:** CarPlay's voice control state takes title variants, not a title and a subtitle, so C1's second line ("Ask about your work. Approvals are saved for when you're parked.") may show only as a longer variant of "Listening". This needs checking on a CarPlay simulator.
 2. **CarPlay "thinking" line:** the mock's thinking line "Checking HubSpot and Gmail" needs tool names that Voice's contract doesn't send, so thinking shows "Working on it" / "Say “stop” to interrupt".
 3. **CarPlay C3 header "On your phone":** this is the approvals section's header in C3. It doesn't tell the driver to do anything, but it names the phone; keep it or rename it.
 4. **Android Auto A5 "Continue by voice":** Core gives no conversation tied to an assignment, so the pane shows status only and has no actions.
+
+What changed after the founder's answer:
+- **Question 1:** accepted as is. If the CarPlay simulator shows only one line, the second line becomes a longer title variant. Still to be checked on a simulator.
+- **Question 2:** the mock's CarPlay thinking line now reads "Say “stop” to interrupt".
+- **Question 3:** "On your phone" stays.
+- **Question 4:** the mock's A5 no longer has the "Continue by voice" button.
 
 **Shared with the phone's Driving mode:** the same states (listening, answering, paused for a call, ended), and the same rule that approvals are spoken as waiting and decided later. These states come from the Voice engine's hands-free contract (D1), which Front does not build.
 
