@@ -1140,3 +1140,14 @@ evidence of MSP ROI.
 
 ### Dot engineering continuity protocol
 Treat this document as the single authoritative backlog and acceptance contract. On every authorized session: inspect Master Plan + open PRs + exact-head CI → choose the highest-priority unblocked dependency → implement minimal cohesive changes in the owning PR → run focused and broad tests → record SHA, evidence, failures, blockers and next task → continue with the next eligible task within session/tool/approval limits. If blocked, preserve a resumable checkpoint and advance another independent permitted task. Do not mark incomplete work certified, invent results, bypass governance, merge or deploy without required authorization. Do not stop merely because one PR increment is complete; resume from documented checkpoints in subsequent sessions. Front web/desktop readiness runs in parallel where independent, but final certification requires integrated Core/Nexus/Voice acceptance.
+
+
+### FRONT-007 — Founder-approved Driving Voice Mode for first mobile release (2026-12-09)
+
+**Scope/sequence:** Driving Voice Mode is required in the **first native iOS/Android mobile release**, after the initial Core/Nexus/Voice/authenticated-web/packaged-desktop launch. It does not change prelaunch gates, create a separate CarPlay app, or imply a CarPlay dashboard entitlement.
+
+**Experience:** Start, conduct, interrupt, and end a voice-only Gravitre chat using the phone and supported vehicle audio (Bluetooth/CarPlay audio routing), without typing or interacting with a screen while driving. Automatically save each conversation in the existing authorized conversation history, with date/time, title, resumable continuity and optional transcript/summary/follow-ups for review when parked. Preserve shared conversation and governance contracts; do not create a parallel voice history service.
+
+**Security/privacy:** Disclose automatic conversation saving and honor user consent, tenant isolation, retention/deletion/export, and existing proprietary-data non-retention and user-selected connected-storage requirements. Do not silently store raw audio or proprietary connected-source content. Resolve permitted transcript/history fields and destination before certification.
+
+**Owners and acceptance:** Claude/Front: native interface, history and lifecycle; Voice: duplex conversation, interruption and physical latency; Core: secure sessions, authorized persistence and retention; Nexus: existing authorized context. Algo integrates; independent auditor reports evidence. Require real iOS and Android device/car-audio tests for routing, lock/background behavior, call interruptions, reconnect, safe voice-only control, automatic history persistence, resume, consent/deletion and cross-tenant isolation. No certification from mocked/synthetic tests alone. Preserve 12 QA lanes, existing branding, and postlaunch FRONT-007 sequencing.
