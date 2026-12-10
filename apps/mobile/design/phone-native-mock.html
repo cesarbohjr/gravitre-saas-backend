@@ -567,7 +567,7 @@ const cpBar = (lead, title, trail) => `<div class="cp-bar"><span style="display:
 const cpBtn = (txt, tone) => `<span class="cp-btn ${tone||''}">${txt}</span>`;
 
 function cpVoice(t, st){
-  const S={listen:['Listening','Ask about your work. Approvals stay on your phone.',ORB(132)],
+  const S={listen:['Listening','Ask about your work. Approvals are saved for when you’re parked.',ORB(132)],
            answer:['Answering','Say “stop” to interrupt',ORB(132,'wave')],
            think:['Working on it','Checking HubSpot and Gmail',ORB(132)]}[st];
   return `${cpBar(cpBtn(`${I('list','width:18px;height:18px')}Recent`), '', cpBtn('End','red'))}
@@ -583,7 +583,7 @@ function cpRecent(t){
    ${row(avi('rhea'),'Q4 renewal notes','Rhea · 6 of 14 accounts')}
    ${row(avi('otto'),'Invoices this week','Otto · 4 past due')}
    <div class="cp-sh">On your phone</div>
-   ${row(`<span style="width:40px;height:40px;border-radius:9px;background:var(--aps);color:var(--apk);display:flex;align-items:center;justify-content:center">${I('lock','width:20px;height:20px')}</span>`,'3 approvals','Review them on your phone when you’re parked')}</div>`;
+   ${row(`<span style="width:40px;height:40px;border-radius:9px;background:var(--aps);color:var(--apk);display:flex;align-items:center;justify-content:center">${I('lock','width:20px;height:20px')}</span>`,'3 approvals','Saved for when you’re parked')}</div>`;
 }
 function cpPaused(t){
   return `${cpVoice(t,'listen')}<div style="position:absolute;inset:0;background:${t==='dark'?'rgba(0,0,0,.55)':'rgba(0,0,0,.25)'}"></div>

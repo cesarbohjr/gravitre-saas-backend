@@ -113,11 +113,11 @@ The founder sent the dashboard designs on 2026-12-10. They are in `apps/mobile/d
 | C3 Recent | List, pushed from the root | Allowed. Depth 2 of the 3 allowed. Rows show conversation titles and status, not message content. |
 | C4 Paused for a call | Alert | Allowed. Resume or End; the conversation is saved in Ask. |
 
-Flagged for the founder (copy, not layout): Apple says an app must "never tell people to pick up their iPhone".
-- C3 "Review them on your phone when you're parked".
-- C1 "Approvals stay on your phone."
+Flagged for the founder (copy, not layout): Apple says an app must "never tell people to pick up their iPhone". **Decided by the founder on 2026-12-10: use "Saved for when you're parked", the Android Auto A5 wording.** Changed in the design mock (`apps/mobile/design/phone-native-mock.html`):
+- C3, approvals row: "Review them on your phone when you're parked" → "Saved for when you're parked".
+- C1, Listening: "Ask about your work. Approvals stay on your phone." → "Ask about your work. Approvals are saved for when you're parked."
 
-Neither asks the driver to pick up the phone now, but a reviewer may read them that way. A safer wording is the one the design already uses on Android Auto A5: "Saved for when you're parked". Front will use the founder's choice. The approvals row must not open anything on the car screen, since approvals are not decided while driving (see "Product rules" above).
+The CarPlay scene is not built yet (phase 3), so no app code changed. Android Auto A1 still reads "Approvals stay on your phone."; the decision covered CarPlay only, so it is left for the founder. The approvals row must not open anything on the car screen, since approvals are not decided while driving (see "Product rules" above).
 
 **Android Auto (A1):** the design uses Car App Library templates: list (A1 home), message (A2 to A4 listening, answering, paused) and pane (A5 assignment). It is kept ready. It can't ship today: Google's categories have no place for a voice assistant (see "Android Auto" above), and listing it as messaging or media would misclassify Gravitre (§8). Until a category exists, Android drivers use the phone's Driving mode over the car's audio (D4).
 
