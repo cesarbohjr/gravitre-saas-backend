@@ -195,7 +195,7 @@ def test_provider_completion_after_disconnect_is_recovered_once() -> None:
     }
     outcome = recovery.classify_recovery(state)
     assert outcome.kind == recovery.COMPLETED and outcome.should_announce
-    assert "went through" in recovery.recovery_line(outcome)
+    assert "can't confirm" in recovery.recovery_line(outcome)
     # Without the marker the user was already told: nothing to repeat.
     del state[recovery.UNDELIVERED_KEY]
     assert not recovery.classify_recovery(state).should_announce
@@ -213,7 +213,8 @@ def test_cancelled_before_disconnect_is_recovered() -> None:
     }
     outcome = recovery.classify_recovery(state)
     assert outcome.kind == recovery.CANCELLED
-    assert "nothing was sent" in recovery.recovery_line(outcome)
+    assert "can't confirm" in recovery.recovery_line(outcome)
+    assert "nothing was sent" not in recovery.recovery_line(outcome)
 
 
 def test_worker_restart_mid_write_is_unknown_and_never_resent() -> None:
@@ -239,11 +240,16 @@ def test_unreadable_state_recovers_nothing() -> None:
     assert recovery.classify_recovery({"_unavailable": True}).kind == recovery.NOTHING
 
 
-def test_new_connection_says_the_recovered_result_before_its_next_answer() -> None:
+@pytest.mark.parametrize("status,proof,confirmed", [
+    ("executed", {}, False),
+    ("executed", {"verified": True}, False),
+    ("executed", {"verified": True, "method": "entity_get", "read_action": "mail.get"}, True),
+    ("cancelled", {}, False),
+])
+def test_new_connection_says_the_recovered_result_before_its_next_answer(status, proof, confirmed) -> None:
     h = _Harness(True, conversation_id=CONV)
-    state = _FakeStateService(
-        {"pending_task": {"status": "executed", "result": {"title": "Send email to Stephanie"}}, **_marker()}
-    )
+    result = {"title": "Send email to Stephanie", "verification": proof}
+    state = _FakeStateService({"pending_task": {"status": status, "result": result}, **_marker()})
 
     async def _script() -> None:
         with patch(
@@ -256,7 +262,9 @@ def test_new_connection_says_the_recovered_result_before_its_next_answer() -> No
     with patch("app.services.conversation_state_service.get_conversation_state_service", return_value=state):
         h.run(_script)
     text = h.spoken_client_text()
-    assert text.startswith("Before we got cut off, \"Send email to Stephanie\" went through.")
+    assert ('"Send email to Stephanie" went through.' in text) is confirmed
+    assert ("can't confirm" in text) is (not confirmed)
+    assert "nothing was sent" not in text
     assert state.state[recovery.UNDELIVERED_KEY] is None, "said once"
     assert "Do not repeat it" in str(h.calls[-1].get("assistant_base_prompt") or "")
 
@@ -280,7 +288,7 @@ def test_first_turn_waits_for_recovery_that_is_still_loading() -> None:
 
     with patch("app.services.conversation_state_service.get_conversation_state_service", return_value=state):
         h.run(_script)
-    assert h.spoken_client_text().startswith("Before we got cut off, \"Send email to Stephanie\" went through.")
+    assert "can't confirm" in h.spoken_client_text()
 
 
 def test_a_turn_on_a_connection_replaced_on_another_worker_is_not_answered(monkeypatch) -> None:

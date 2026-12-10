@@ -322,6 +322,7 @@ class RecoveredOutcome:
     summary: str = ""
     #: True when the user has not been told yet (announce once).
     undelivered: bool = False
+    outcome_verified: bool = False
 
     @property
     def should_announce(self) -> bool:
@@ -369,7 +370,9 @@ def classify_recovery(
     summary = str(result.get("body") or "").strip()
     undelivered = marker is not None
     if status in _DONE:
-        return RecoveredOutcome(COMPLETED, label, summary, undelivered)
+        from app.services.outcome_verification import evidence_is_verified
+
+        return RecoveredOutcome(COMPLETED, label, summary, undelivered, outcome_verified=evidence_is_verified(result))
     if status in _FAILED:
         return RecoveredOutcome(FAILED, label, summary, undelivered)
     if status in _AWAITING:
@@ -396,13 +399,15 @@ def recovery_line(outcome: RecoveredOutcome) -> str:
     """One spoken line telling the user what happened while they were away."""
     what = _named(outcome.label, "the action you approved")
     if outcome.kind == COMPLETED:
-        return f"Before we got cut off, {what} went through."
+        if outcome.outcome_verified:
+            return f"Before we got cut off, {what} went through."
+        return f"I can't confirm whether {what} went through before we got cut off."
     if outcome.kind == FAILED:
         detail = outcome.summary.strip()
         line = f"Before we got cut off, {what} didn't go through."
         return f"{line} {detail}" if detail and len(detail) < 200 else line
     if outcome.kind == CANCELLED:
-        return f"Before we got cut off, I cancelled {what}, so nothing was sent."
+        return f"{what} was marked cancelled. I can't confirm whether it had already gone through."
     if outcome.kind == IN_PROGRESS:
         return f"{what[0].upper()}{what[1:]} is still going out. Ask me in a moment and I'll confirm it."
     if outcome.kind == UNKNOWN:
