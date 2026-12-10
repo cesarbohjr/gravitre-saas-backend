@@ -1,0 +1,122 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { Api } from "@companion/api"
+import { age, greeting, toAssignment, type Assignment } from "@companion/model"
+import { onResume } from "../lib/lifecycle"
+import { Icon } from "../ui/icons"
+
+export type TodayTab = "approvals" | "assignments" | "ask"
+
+type Totals = { hoursSaved: number | null; completed: number | null }
+
+type Props = {
+  api: Pick<Api, "approvals" | "jobs" | "weekTotals">
+  /** The signed-in person's name from Core, or null when it isn't known. */
+  name: string | null
+  stillCurrent: () => boolean
+  onTab: (tab: TodayTab) => void
+  onBack: () => void
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** The week's totals, only those Core sent; null when it sent neither. */
+export function weekLine(t: Totals): string | null {
+  const parts = [
+    t.completed !== null ? plural(t.completed, "task done", "tasks done") : "",
+    t.hoursSaved !== null ? plural(t.hoursSaved, "hour saved", "hours saved") : "",
+  ].filter(Boolean)
+  return parts.length ? `${parts.join(" · ")} this week` : null
+}
+
+/** Finished work, newest first, three at most. Anything still waiting on a person isn't a result. */
+export function recentResults(jobs: Assignment[]): Assignment[] {
+  return jobs
+    .filter((j) => j.status === "done")
+    .sort((a, b) => (b.finishedAt || b.createdAt || "").localeCompare(a.finishedAt || a.createdAt || ""))
+    .slice(0, 3)
+}
+
+/**
+ * Today: a one-screen summary of the workspace, from Core's own lists. It decides nothing: each
+ * count opens the tab where the work is, and a count Core didn't send is a dash, never zero.
+ */
+export function Today({ api, name, stillCurrent, onTab, onBack }: Props) {
+  const [waiting, setWaiting] = useState<number | null>(null)
+  const [jobs, setJobs] = useState<Assignment[] | null>(null)
+  const [totals, setTotals] = useState<Totals | null>(null)
+  const [failed, setFailed] = useState<{ approvals: boolean; jobs: boolean }>({ approvals: false, jobs: false })
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  const load = useCallback(async () => {
+    const [a, j, t] = await Promise.allSettled([api.approvals(), api.jobs(), api.weekTotals()])
+    // Answers for a workspace the person has left are dropped.
+    if (!stillCurrent()) return
+    if (a.status === "fulfilled") setWaiting(a.value.length)
+    if (j.status === "fulfilled") setJobs(j.value.map(toAssignment))
+    setTotals(t.status === "fulfilled" ? t.value : null)
+    setFailed({ approvals: a.status === "rejected", jobs: j.status === "rejected" })
+  }, [api, stillCurrent])
+
+  useEffect(() => { void load() }, [load])
+  useEffect(() => onResume(() => void load()), [load])
+  useEffect(() => heading.current?.focus(), [])
+
+  const showJobs = jobs !== null && !failed.jobs
+  const count = (s: Assignment["status"]) => (showJobs ? jobs!.filter((j) => j.status === s).length : null)
+  const shownWaiting = failed.approvals ? null : waiting
+  const tiles: { label: string; value: number | null; tab: TodayTab; tone: string }[] = [
+    { label: "Approvals waiting", value: shownWaiting, tab: "approvals", tone: "td-wait" },
+    { label: "Running now", value: count("running"), tab: "assignments", tone: "td-run" },
+    { label: "Needs attention", value: count("failed"), tab: "assignments", tone: "td-fail" },
+  ]
+  const problems = [failed.approvals ? "Approvals couldn't be loaded." : "", failed.jobs ? "Assignments couldn't be loaded." : ""].filter(Boolean)
+  const week = totals ? weekLine(totals) : null
+  const results = showJobs ? recentResults(jobs!) : null
+  const today = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })
+  const quiet = shownWaiting === 0 && count("running") === 0 && count("failed") === 0
+
+  return (
+    <main className="screen">
+      <div className="dnav">
+        <button className="nav-btn" aria-label="Back" onClick={onBack}><Icon name="back" /></button>
+      </div>
+      <h2 id="today-heading" className="d-title" ref={heading} tabIndex={-1}>Today</h2>
+      <p className="muted td-hello">{greeting(name ?? undefined)} · {today}</p>
+      {problems.length ? <p role="alert" className="note error">{problems.join(" ")} Counts Gravitre couldn't load show a dash.</p> : null}
+      <ul className="td-tiles" aria-label="Right now">
+        {tiles.map((t) => (
+          <li key={t.label}>
+            <button className={`td-tile ${t.value ? t.tone : ""}`} onClick={() => onTab(t.tab)}>
+              <span className="td-n">{t.value === null ? "–" : t.value}</span>
+              <span className="td-l">{t.label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {quiet ? <p className="muted">Nothing needs you right now.</p> : null}
+      {week ? <p className="td-week">{week}</p> : null}
+      <button className="srow linkrow td-ask" onClick={() => onTab("ask")}>
+        <Icon name="bubble" size={20} />
+        <span className="srow-t">Ask Gravitre</span>
+        <Icon name="chev" size={18} />
+      </button>
+      {results ? (
+        <section aria-labelledby="td-results-h">
+          <h3 id="td-results-h" className="sec-h">Recent results</h3>
+          {results.length === 0 ? (
+            <p className="muted">No finished work yet.</p>
+          ) : (
+            <ul className="grp td-results">
+              {results.map((r) => (
+                <li key={r.id} className="ag-job">
+                  <span className="ap-title">{r.title}</span>
+                  <span className="ap-sub">{[r.agent, age(r.finishedAt || r.createdAt)].filter(Boolean).join(" · ")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
+    </main>
+  )
+}

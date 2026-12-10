@@ -570,3 +570,17 @@ button.srow.linkrow { width: 100%; flex-direction: row; align-items: center; gap
 .grp > li.ag-job + li.ag-job::before { content: ""; position: absolute; top: 0; left: 18px; right: 0; height: 0.5px; background: var(--bd); }
 .detail .sec-h { margin-top: 24px; }
 .screen > .detail + .foot, .detail .foot { margin-top: 10px; }
+
+/* Today: a summary reached from Account. Tiles open the tab where the work is. */
+.td-hello { margin: -4px 4px 12px; }
+.td-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.td-tile { width: 100%; min-height: 88px; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 6px; padding: 12px; border: 0; border-radius: 16px; background: var(--grp); color: var(--t1); text-align: left; font: inherit; cursor: pointer; }
+.td-n { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+.td-l { font-size: 13px; color: var(--t2); line-height: 1.25; overflow-wrap: anywhere; }
+.td-wait .td-n { color: var(--apk); }
+.td-fail .td-n { color: var(--dgk); }
+.td-week { margin: 14px 4px 0; color: var(--t2); }
+button.srow.td-ask { margin-top: 14px; border-radius: 16px; background: var(--grp); }
+.td-results .ag-job { display: flex; flex-direction: column; gap: 2px; }
+[data-platform="android"] .td-tile { border-radius: 12px; }
+[data-platform="android"] .td-n { font-weight: 500; }

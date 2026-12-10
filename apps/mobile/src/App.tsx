@@ -19,6 +19,7 @@ import { Icon, Mark, type IconName } from "./ui/icons"
 import { AccountSheet, type AccountPage } from "./ui/AccountSheet"
 import { Agents } from "./screens/Agents"
 import { Settings } from "./screens/Settings"
+import { Today } from "./screens/Today"
 import pkg from "../package.json"
 import { initials } from "@companion/model"
 
@@ -134,7 +135,9 @@ export function App(props: {
         />
       </header>
       {notice ? <p role="status" className="note banner">{notice}</p> : null}
-      {shown === "agents" ? (
+      {shown === "today" ? (
+        <Today key={scope} api={api} name={me?.name ?? null} stillCurrent={stillCurrent} onTab={(t) => (setPage(null), setAskAt(null), setTab(t))} onBack={() => setPage(null)} />
+      ) : shown === "agents" ? (
         <Agents key={scope} api={api} stillCurrent={stillCurrent} openWeb={openWeb} onBack={() => setPage(null)} />
       ) : shown === "settings" ? (
         <Settings

@@ -4,7 +4,7 @@ import { roleLabel } from "../screens/WorkspacePicker"
 import { Icon } from "./icons"
 import { Sheet } from "./Sheet"
 
-export type AccountPage = "agents" | "settings"
+export type AccountPage = "today" | "agents" | "settings"
 
 /**
  * Who is signed in, as Core says (name, email, role in this workspace), the Agents and Settings
@@ -26,6 +26,7 @@ export function AccountSheet(props: { me: Me | null; workspace: string | null; r
       </div>
       {onOpen ? (
         <ul className="grp acct-links">
+          <li><button className="srow linkrow" onClick={() => onOpen("today")}><Icon name="pulse" size={20} /><span className="srow-t">Today</span><Icon name="chev" size={18} /></button></li>
           <li><button className="srow linkrow" onClick={() => onOpen("agents")}><Icon name="person" size={20} /><span className="srow-t">Agents</span><Icon name="chev" size={18} /></button></li>
           <li><button className="srow linkrow" onClick={() => onOpen("settings")}><Icon name="gear" size={20} /><span className="srow-t">Settings</span><Icon name="chev" size={18} /></button></li>
         </ul>

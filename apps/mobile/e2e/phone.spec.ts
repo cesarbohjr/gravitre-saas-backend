@@ -48,6 +48,7 @@ async function fakeCore(page: Page, foreign: string[]) {
     if (path === "/api/conversations/c-1/messages") return json({ messages: [{ id: "m1", role: "user", content: "How many invoices are open?", created_at: "" }, { id: "m2", role: "assistant", content: "Twelve, totalling $8,400.", created_at: "" }] })
     if (path === "/api/voice/status") return json({ tts_enabled: true, stt_enabled: true })
     if (path === "/api/org/role-permissions") return json({ my_role: "owner", my_capabilities: ["approve_writes"] })
+    if (path === "/api/metrics/home-reports") return json({ totals: { hoursSaved: 6, completed: 14 } })
     if (path === "/api/agents") return json({ agents: [{ id: "ag-ava", name: "Ava", role: "Outreach", department: "Sales", status: "active" }, { id: "ag-rhea", name: "Rhea", role: "Account notes", status: "error" }] })
     return json({})
   })
@@ -191,7 +192,7 @@ test("detail views and forms are accessible and fit the screen", async ({ page }
   expect(foreign, "no request outside Gravitre's API").toEqual([])
 })
 
-test("Agents and Settings, opened from the account sheet, are accessible and fit the screen", async ({ page }) => {
+test("Today, Agents and Settings, opened from the account sheet, are accessible and fit the screen", async ({ page }) => {
   const { errors, foreign } = watch(page)
   await fakeCore(page, foreign)
   await page.goto("/e2e/harness.html")
@@ -213,6 +214,17 @@ test("Agents and Settings, opened from the account sheet, are accessible and fit
   await page.getByRole("button", { name: "Back to agents" }).click()
   await page.getByRole("button", { name: "Back", exact: true }).click()
   await expect(page.getByText("Send renewal email")).toBeVisible()
+
+  await page.getByRole("button", { name: "Account" }).click()
+  await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: "Today" }).click()
+  await expect(page.getByRole("heading", { name: "Today" })).toBeFocused()
+  await expect(page.getByText("14 tasks done · 6 hours saved this week")).toBeVisible()
+  await expect(page.locator(".td-tile", { hasText: "Approvals waiting" })).toContainText("1")
+  await expect(page.locator(".td-tile", { hasText: "Running now" })).toContainText("1")
+  await check(page, "Today")
+  await page.locator(".td-tile", { hasText: "Running now" }).click()
+  await expect(page.getByText("Draft the Q1 renewal plan")).toBeVisible()
+  await expect(page.locator('nav.tabs [aria-current="page"]')).toHaveText(/Assignments/)
 
   await page.getByRole("button", { name: "Account" }).click()
   await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: "Settings" }).click()
