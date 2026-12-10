@@ -541,6 +541,10 @@ def replan_objective_route(
     return result
 
 
+class ObjectiveExecuteRequest(BaseModel):
+    revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
+
+
 @router.post("/objectives/{objective_id}/execute")
 async def execute_objective(
     objective_id: str,
@@ -549,6 +553,7 @@ async def execute_objective(
     settings: Annotated[Settings, Depends(get_settings)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
+    body: ObjectiveExecuteRequest | None = None,
 ) -> dict[str, Any]:
     """Start every runnable plan step through the canonical Play runtime (approval gates apply)."""
     from app.routers.plays import RunPlayRequest, _run_play
@@ -573,7 +578,11 @@ async def execute_objective(
     if isinstance((goal.get("success_metrics") or {}).get("promotion"), dict):
         raise HTTPException(status_code=409, detail="Promoted Objective execution is unavailable")
     plan = goal.get("plan") or {}
-    if (plan.get("estimated_impact") or {}).get("bindingDispatchable") is False:
+    selected = body.revision_id if body else None
+    prepared = (plan.get("estimated_impact") or {}).get("bindingDispatchable") is False
+    if selected is not None and (not prepared or selected != plan.get("id")):
+        raise HTTPException(status_code=409, detail="Prepared Objective revision changed")
+    if prepared and selected is None:
         return {"objectiveId": objective_id, "started": [], "steps": [{
             "state": "clarification_required",
             "reason": {
@@ -586,6 +595,8 @@ async def execute_objective(
     requests = execution_requests(steps, installs, objective_id)
     started = []
     runnable = [request for request in requests if request["state"] == "runnable"]
+    if prepared and len(runnable) != 1:
+        raise HTTPException(status_code=409, detail="Prepared Objective requires one runnable Play")
     if not runnable:
         return {"objectiveId": objective_id, "started": started, "steps": requests}
     try:
@@ -606,6 +617,7 @@ async def execute_objective(
                 environment_name=environment_name,
                 settings=settings,
                 objective_claim=claim,
+                **({"prepared_revision": selected} if prepared else {}),
                 reviewer=reviewer,
             )
             if result.get("objectiveReplay") is True:

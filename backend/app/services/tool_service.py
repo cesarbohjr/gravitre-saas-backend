@@ -5327,6 +5327,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             )
     _write_tool_audit(ctx, action, cid, "tool.invoke.requested")
 
+    prepared_lineage_required = False
     if _is_write_invoke(action) and ctx.run_id and ctx.client:
         from app.services.canvas_write_gate import load_run_for_write_gate
         from app.services.workflow_approval_scope import block_invoke_by_approval_scope
@@ -5334,6 +5335,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         run_row = approved_authority_run if approved_authority_run is not None else load_run_for_write_gate(ctx.client, ctx.org_id, str(ctx.run_id))
         if run_row is not None:
             definition = run_row.get("definition_snapshot") or run_row.get("definition")
+            prepared_lineage_required = isinstance(definition, dict) and "_core_objective_binding" in definition
             params_raw = run_row.get("parameters") if isinstance(run_row.get("parameters"), dict) else {}
             scope_block = block_invoke_by_approval_scope(
                 invoke_action=action,
@@ -5364,6 +5366,10 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         getattr(ctx, "autonomous_write_guarded", False)
         or (declared_authority is not None and declared_authority.kind == "run")
     )
+    if prepared_lineage_required and (
+        not run_dispatch_required or getattr(ctx.settings, "nexus_durable_core_handoff_enabled", False) is not True
+    ):
+        raise ToolValidationError("Prepared Objective requires observed step lineage", code="prepared_lineage_required")
     run_dispatch_committed = False
     idempotency_enabled = run_dispatch_required or (
         _is_write_invoke(action) and bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False))
@@ -5387,6 +5393,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     "p_run_id": ctx.run_id, "p_step_key": ctx.step_id,
                     "p_action_key": action, "p_write_key": write_idempotency_key,
                 }).execute().data
+                if prepared_lineage_required and verdict == "absent":
+                    raise WriteIdempotencyUnavailable("Prepared Objective has no observed step lineage")
                 if verdict not in ("absent", "staged", "duplicate"):
                     raise WriteIdempotencyUnavailable("Scoped planner lineage did not match the governed step")
             claim = claim_approved_autonomous_write(

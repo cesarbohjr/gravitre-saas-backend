@@ -1714,7 +1714,8 @@ def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: d
 
 async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
                             environment_name: str, settings: Settings, *,
-                            objective_environment_id: str | None = None, objective_claim=None, reviewer=None) -> dict:
+                            objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
+                            prepared_objective_scope=None, prepared_objective_digest: str | None = None) -> dict:
     """Create execute run. Approval required if policy requires it; else run immediately."""
     if org_id is None:
         raise HTTPException(
@@ -1780,6 +1781,36 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
         client=client,
         environment_name=environment_name,
     )
+    if prepared_objective_scope is not None or prepared_objective_digest is not None:
+        from app.services.objective_capability_binding import (
+            BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
+            _scope_for_freshservice, _stamp,
+        )
+        from app.services.objective_capability_composer import load_objective
+
+        scope = prepared_objective_scope
+        if (not isinstance(scope, BindingScope) or not prepared_objective_digest
+                or objective_claim is None or play_binding is None
+                or (scope.org_id, scope.actor_id, scope.environment_name, scope.environment_id, scope.play_key)
+                != (org_id, current_user.get("user_id"), environment_name, objective_environment_id, body.play_key)
+                or (scope.org_id, scope.actor_id, scope.environment_id, scope.objective_id, scope.revision_id)
+                != (objective_claim.org_id, objective_claim.actor_id, objective_claim.environment_id,
+                    objective_claim.objective_id, objective_claim.revision)):
+            raise HTTPException(status_code=409, detail="Prepared Objective scope changed")
+        current = load_objective(client, org_id, scope.objective_id) or {}
+        try:
+            candidate = compile_objective_approval_candidate(
+                scope=scope, prepared_plan=current.get("plan") or {}, definition=definition)
+            marker = candidate["definition"]["_core_objective_binding"]
+            connector = _scope_for_freshservice(client, scope, marker["arguments"]["connector_id"])
+            if ((connector.revision, connector.workspace_id, connector.client_id)
+                    != (_stamp(marker["connectorRevision"]).isoformat(),
+                        marker["providerWorkspaceId"], marker["providerClientId"])
+                    or candidate["approval_scope"]["definition_digest"] != prepared_objective_digest):
+                raise CapabilityBindingRequired("Prepared Objective approval snapshot changed")
+        except CapabilityBindingRequired as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        definition = candidate["definition"]
     if objective_environment_id is not None:
         _require_objective_workflow_inputs(definition, parameters)
     if play_binding is not None:

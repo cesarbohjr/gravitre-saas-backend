@@ -500,7 +500,7 @@ async def run_play(
 
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
-                    objective_claim: ObjectivePlayClaim | None = None, reviewer=None) -> dict[str, Any]:
+                    objective_claim: ObjectivePlayClaim | None = None, reviewer=None, prepared_revision: str | None = None) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
@@ -577,6 +577,11 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     if not bindings:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
 
+    prepared_kwargs = {}
+    if prepared_revision is not None and (objective_claim is None or len(bindings) != 1
+                                          or objective_claim.revision != prepared_revision):
+        raise HTTPException(status_code=409, detail="Prepared Objective workflow binding changed")
+
     # Preflight every workflow before starting any of them. This prevents a
     # partially-started Play when one workflow lacks the required approval gate.
     for binding in bindings:
@@ -609,6 +614,23 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             parameters = enrich_vertical_workflow_parameters(
                 org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
             )
+            if prepared_revision is not None:
+                from app.services.objective_capability_binding import (
+                    BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
+                )
+                from app.services.objective_capability_composer import load_objective
+
+                scope = BindingScope(org_id, environment_name, objective_claim.environment_id,
+                                     objective_claim.actor_id, objective_claim.objective_id, prepared_revision, play.key)
+                current = load_objective(client, org_id, scope.objective_id) or {}
+                try:
+                    candidate = compile_objective_approval_candidate(
+                        scope=scope, prepared_plan=current.get("plan") or {}, definition=definition)
+                except CapabilityBindingRequired as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                definition = candidate["definition"]
+                prepared_kwargs = {"prepared_objective_scope": scope,
+                                   "prepared_objective_digest": candidate["approval_scope"]["definition_digest"]}
             _require_objective_workflow_inputs(definition, parameters)
 
     from app.routers.workflows import ExecuteRequest, _execute_workflow, execute_workflow
@@ -671,6 +693,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 org_id=org_id,
                 environment_name=environment_name,
                 settings=settings,
+                **prepared_kwargs,
                 **({"objective_environment_id": objective_claim.environment_id,
                     "objective_claim": objective_claim, "reviewer": reviewer} if objective_claim is not None else {}),
             )

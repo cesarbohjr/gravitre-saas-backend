@@ -105,3 +105,33 @@ def test_confirm_source_ticket_and_deadline(monkeypatch):
         assert start.json()["steps"][0]["reason"]["code"] == "binding_awaits_approval_integration"
         db.execute("RESET ROLE")
         assert db.execute("SELECT (SELECT count(*) FROM play_runs), (SELECT count(*) FROM workflow_runs), (SELECT count(*) FROM write_invoke_idempotency)").fetchone() == (0, 0, 0)
+
+        # Exercise the retained compiler against the exact stored revision. It
+        # creates an approval candidate only; the registered start stays held.
+        from dataclasses import replace
+        import pytest
+        from app.services.workflow_approval_scope import definition_digest_matches
+
+        plan = client.table("goal_plans").select("*").eq("id", result["revisionId"]).execute().data[0]
+        scope = binding.BindingScope(ORG, "synthetic", ENV, ACTOR, GOAL, plan["id"], "sla-rescue")
+        template = {"steps": [{"id": "status", "type": "invoke_tool", "config": {
+            "action": "freshservice.tickets.update_status",
+            "param_sources": {"ticket_id": "$TICKET_ID", "status": "$TARGET_STATUS"},
+        }}]}
+        candidate = binding.compile_objective_approval_candidate(scope=scope, prepared_plan=plan, definition=template)
+        compiled = candidate["definition"]
+        marker = compiled["_core_objective_binding"]
+        assert marker["scope"]["revision_id"] == result["revisionId"]
+        assert (marker["scope"]["objective_id"], marker["scope"]["environment_id"]) == (GOAL, ENV)
+        assert marker["parentRevisionId"] == PLAN and marker["dueBy"] == deadline
+        assert marker["connectorRevision"] == seal["connector_revision"]
+        assert (marker["providerWorkspaceId"], marker["providerClientId"]) == (7, 9)
+        assert marker["arguments"] == {"connector_id": connector, "ticket_id": 42, "status": 4}
+        assert compiled["steps"][0]["config"]["params"] == marker["arguments"]
+        assert definition_digest_matches(candidate["approval_scope"], compiled)
+        for changed_scope in (replace(scope, environment_id=GOAL), replace(scope, revision_id=PLAN)):
+            with pytest.raises(binding.CapabilityBindingRequired):
+                binding.compile_objective_approval_candidate(scope=changed_scope, prepared_plan=plan, definition=template)
+        marker["dueBy"] = "2026-12-09T12:00:00Z"
+        assert not definition_digest_matches(candidate["approval_scope"], compiled)
+        assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
