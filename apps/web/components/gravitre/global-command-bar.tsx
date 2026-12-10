@@ -170,7 +170,7 @@ export function GlobalCommandBar() {
         type="button"
         onClick={() => setIsOpen(true)}
         aria-keyshortcuts="Meta+K Control+K"
-        className="group flex h-11 w-11 items-center justify-center gap-2 rounded-md border border-transparent bg-transparent text-sm sm:w-auto sm:rounded-[4px] sm:border-[color:var(--g-border-default)] sm:bg-background sm:px-3 text-muted-foreground transition-colors hover:border-brand/40 hover:text-foreground sm:h-8 sm:px-3.5 lg:w-[min(260px,24vw)] lg:justify-start xl:w-[min(300px,20vw)]"
+        className="group flex h-[44px] w-[44px] items-center justify-center gap-2 rounded-md border border-transparent bg-transparent text-sm sm:w-auto sm:rounded-[4px] sm:border-[color:var(--g-border-default)] sm:bg-background sm:px-3 text-muted-foreground transition-colors hover:border-brand/40 hover:text-foreground sm:h-8 sm:px-3.5 lg:w-[min(260px,24vw)] lg:justify-start xl:w-[min(300px,20vw)]"
       >
         <Icon name="search" size="sm" className="shrink-0" />
         <span className="sr-only font-medium lg:not-sr-only lg:inline">Search or command…</span>

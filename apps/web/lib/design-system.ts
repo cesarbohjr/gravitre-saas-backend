@@ -389,8 +389,13 @@ export function resolveStatusTone(status: string): StatusTone {
  * A 32px square holding a 16px glyph is comfortable with a mouse but sits under
  * the 44px touch-target guidance and reads as visually tiny on a phone — so the
  * larger step is the mobile default and desktop opts back down.
+ *
+ * The phone size is in px, not rem: a touch target is a physical size. In rem it doubled with
+ * the reader's text size (2.75rem = 88px at 200%), and the phone top bar ran past the screen,
+ * squeezing the navigation toggle to nothing and cutting off the Account menu (WCAG 1.4.4/1.4.10,
+ * e2e/front-journey/reflow.spec.ts). At the default text size 44px is exactly 2.75rem.
  */
-export const TOUCH_ICON_BUTTON = "h-11 w-11 sm:h-8 sm:w-8 [&_svg]:size-5 sm:[&_svg]:size-4"
+export const TOUCH_ICON_BUTTON = "h-[44px] w-[44px] sm:h-8 sm:w-8 [&_svg]:size-5 sm:[&_svg]:size-4"
 
 /** Canonical hover/focus transition for interactive surfaces. */
 export const INTERACTION =

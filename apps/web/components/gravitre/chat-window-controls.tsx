@@ -85,7 +85,7 @@ export function ChatWindowControls({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className={cn(TOUCH_ICON_BUTTON, "h-11 w-11")}
+                className={cn(TOUCH_ICON_BUTTON, "h-[44px] w-[44px]")}
                 aria-label={label}
                 data-chat-window-control={id}
                 onClick={onClick}

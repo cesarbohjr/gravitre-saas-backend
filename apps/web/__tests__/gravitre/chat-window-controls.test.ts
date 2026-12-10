@@ -107,7 +107,7 @@ describe("surface-specific expectations", () => {
     renderSurface("embedded", handlers)
     const btn = container.querySelector("[data-chat-window-control='openAsFloat']") as HTMLButtonElement
     expect(btn).toBeTruthy()
-    expect(btn.className).toMatch(/h-9|h-11/)
+    expect(btn.className).toMatch(/h-9|h-11|h-\[44px\]/)
     act(() => btn.click())
     expect(handlers.openAsFloat).toHaveBeenCalledTimes(1)
   })
