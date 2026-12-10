@@ -182,3 +182,22 @@ for (const state of ["signed-in", "signed-out", "offline"] as const) {
     expect(foreign, "no request outside Gravitre").toEqual([])
   })
 }
+
+// WCAG 1.4.10 reflow: Chrome lets people narrow the side panel, and its page zoom shrinks the panel's
+// CSS width further (a 640 px panel at 200% is 320 CSS px). At 320 CSS px nothing may need sideways
+// scrolling or run past the edge, and every control must still be reachable by keyboard.
+for (const state of ["signed-in", "signed-out", "offline"] as const) {
+  test(`side panel at 320 CSS px, ${state}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    const foreign: string[] = []
+    const errors: string[] = []
+    await open(page, "sidepanel.html", state, foreign, errors)
+    await expect(page.locator("body")).not.toBeEmpty()
+    await check(page, `side panel 320 ${state}`)
+    const { scrollWidth, clientWidth } = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }))
+    expect(scrollWidth, `side panel 320 ${state}: no sideways scrolling`).toBeLessThanOrEqual(clientWidth)
+    await keyboard(page, `side panel 320 ${state}`)
+    expect(errors, "no script errors").toEqual([])
+    expect(foreign, "no request outside Gravitre").toEqual([])
+  })
+}
