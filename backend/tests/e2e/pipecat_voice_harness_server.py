@@ -26,11 +26,15 @@ import argparse
 import math
 import os
 import struct
+import sys
 import uuid
+import zlib
 from typing import Any, AsyncGenerator
 
 # Settings must load, but nothing here may reach a real service: Supabase,
-# Redis and the model are replaced below. Empty CI secrets count as unset.
+# Redis, the model and embeddings are replaced below, and
+# _install_egress_guard() refuses any non-loopback connection. Empty CI
+# secrets count as unset.
 for _key, _value in {
     "APP_ENV": "dev",
     "SUPABASE_URL": "https://test.supabase.co",
@@ -150,14 +154,68 @@ class ScriptedIntelligence:
         )
 
 
+class _HashEncoder:
+    """Deterministic stand-in for the tool-retrieval sentence encoder."""
+
+    dim = 384
+
+    def encode(self, texts: list[str], **_kwargs: Any) -> list[list[float]]:
+        rows = []
+        for text in texts:
+            row = [0.0] * self.dim
+            for token in str(text).lower().split():
+                row[zlib.crc32(token.encode()) % self.dim] += 1.0
+            norm = math.sqrt(sum(v * v for v in row)) or 1.0
+            rows.append([v / norm for v in row])
+        return rows
+
+
 def _install_fakes() -> None:
+    import supabase
+
+    import app.billing.service as billing_service
+    import app.core.db as core_db
     import app.operators.agent_intelligence as agent_intelligence
     import app.routers.assistant as assistant_router
     import app.workflows.repository as repository
+    from app.rag import embedding, tool_retrieval_embedding
     from app.services import chat_turn_cancel_service
 
-    repository.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
-    assistant_router.get_supabase_client = lambda _settings=None: DB  # type: ignore[assignment]
+    def fake_client(*_args: Any, **_kwargs: Any) -> FakeSupabase:
+        return DB
+
+    # Every way the app builds a Supabase client: the three factories, the
+    # shared-client helper and the library's create_client, including copies
+    # modules imported by name. A real client would reach the network (the
+    # conversation-state, model-policy and budget reads did) and stall the turn.
+    real = {
+        id(obj): obj
+        for obj in (
+            repository.get_supabase_client,
+            core_db.get_supabase_client,
+            billing_service.get_supabase_client,
+            core_db.shared_service_client,
+            supabase.create_client,
+        )
+    }
+    for module in list(sys.modules.values()):
+        name = getattr(module, "__name__", "")
+        if not (name.startswith("app.") or name == "supabase"):
+            continue
+        for attr in ("get_supabase_client", "shared_service_client", "create_client"):
+            if id(getattr(module, attr, None)) in real:
+                setattr(module, attr, fake_client)
+    # Tool retrieval would download a sentence-transformers model (or fall
+    # back to OpenAI embeddings); a deterministic local encoder stands in.
+    tool_retrieval_embedding._use_local_tool_embed = lambda _settings=None: True  # type: ignore[assignment]
+    tool_retrieval_embedding._get_sentence_encoder = lambda _settings=None: _HashEncoder()  # type: ignore[assignment]
+    # Knowledge prefetch embeds through OpenAI: refuse at once, as when no
+    # provider is configured, instead of calling the network.
+    def no_openai(_settings: Any = None) -> Any:
+        raise RuntimeError("provider-free harness: no OpenAI client")
+
+    embedding._get_sync_openai_client = no_openai  # type: ignore[assignment]
+    assistant_router.get_supabase_client = fake_client  # type: ignore[assignment]
     assistant_router._remember_completed_turn = lambda **_kwargs: None  # type: ignore[assignment]
     chat_turn_cancel_service.get_redis_client = lambda _settings=None: None  # type: ignore[assignment]
     agent_intelligence.get_agent_intelligence = lambda: ScriptedIntelligence()  # type: ignore[assignment]
@@ -174,8 +232,43 @@ def _seed() -> str:
     return conv
 
 
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def _install_egress_guard() -> None:
+    """Refuse any non-loopback lookup or connection, and record it.
+
+    The fakes above are meant to leave nothing reaching a real service; this
+    makes a missed one fail fast (and show in /harness/state) instead of
+    quietly calling a provider or stalling on an unreachable host.
+    """
+    STATE["external_egress"] = []
+    # A proxy on loopback would hide the real destination from the guard.
+    for key in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
+        os.environ.pop(key, None)
+
+    def guard(event: str, args: tuple[Any, ...]) -> None:
+        if event == "socket.getaddrinfo":
+            host = args[0]
+        elif event == "socket.connect":
+            address = args[1]
+            host = address[0] if isinstance(address, tuple) else None
+        else:
+            return
+        if isinstance(host, bytes):
+            host = host.decode(errors="replace")
+        if host is None or host in _LOOPBACK:
+            return
+        STATE["external_egress"].append(str(host))
+        sys.stderr.write(f"provider-free harness: external host refused: {host}\n")
+        raise OSError(f"provider-free harness: external host refused: {host}")
+
+    sys.addaudithook(guard)
+
+
 def build_app() -> FastAPI:
     _install_fakes()
+    _install_egress_guard()
     app = FastAPI()
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
