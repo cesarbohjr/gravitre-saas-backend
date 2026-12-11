@@ -9,7 +9,7 @@
  * Prices, never invented.
  */
 import { confirmDialog } from "@/components/agents/overlays/confirm"
-import { useMemo, useState } from "react"
+import { useId, useMemo, useRef, useState, type MouseEvent } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { Building2, Download, HandCoins, Plus, Users, Wallet } from "lucide-react"
@@ -190,6 +190,15 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
     revalidateOnFocus: false,
   })
   const [addOpen, setAddOpen] = useState(false)
+  // The dialog opens from page state, not a DialogTrigger, so closing it must hand focus back itself: to the
+  // button that opened it, or to the toolbar's Add client when that one is gone (the empty state after a create).
+  const addButtonRef = useRef<HTMLButtonElement>(null)
+  const addOpenerRef = useRef<HTMLElement | null>(null)
+  const openAdd = (event: MouseEvent<HTMLButtonElement>) => {
+    addOpenerRef.current = event.currentTarget
+    setAddOpen(true)
+  }
+  const addReturnFocus = () => (addOpenerRef.current?.isConnected ? addOpenerRef.current : addButtonRef.current)
   const [editing, setEditing] = useState<MspClientRow | null>(null)
   const mspOrgId = overview.org.id
   const [held, setHeld] = useState<HeldCreate | null>(() => readHeldCreate(mspOrgId))
@@ -384,7 +393,7 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
 
       <section className="gs-card clip">
         <div className="gs-toolbar">
-          <button type="button" className="gs-btn dark sm" onClick={() => setAddOpen(true)}>
+          <button ref={addButtonRef} type="button" className="gs-btn dark sm" onClick={openAdd}>
             <Plus size={15} aria-hidden />
             Add client
           </button>
@@ -420,7 +429,7 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
             <p>Here is how it works, start to finish.</p>
             <MspHowItWorks />
             <div>
-              <button type="button" className="gs-btn dark sm" onClick={() => setAddOpen(true)}>
+              <button type="button" className="gs-btn dark sm" onClick={openAdd}>
                 <Plus size={15} aria-hidden />
                 Add your first client
               </button>
@@ -484,6 +493,7 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
       <AddClientDialog
         open={addOpen}
         onOpenChange={setAddOpen}
+        returnFocus={addReturnFocus}
         overview={overview}
         held={held}
         onUnconfirmed={holdUnconfirmed}
@@ -600,6 +610,8 @@ function PriceFields({
   overview: Pick<MspOverview, "wholesale">
 }) {
   const wholesale = overview.wholesale.prices?.[plan]
+  const priceHintId = useId()
+  const priceInvalid = price.trim() !== "" && parseDollarsToCents(price) === null
   return (
     <div className="gv-set">
       <div className="gs-grid-fields">
@@ -618,8 +630,23 @@ function PriceFields({
         </label>
         <label className="gs-field">
           Your price to the client
-          <input inputMode="decimal" placeholder="e.g. 199" value={price} onChange={(event) => setPrice(event.target.value)} />
-          <span className="hint">In US dollars. Optional, you can set it later.</span>
+          <input
+            inputMode="decimal"
+            placeholder="e.g. 199"
+            value={price}
+            aria-invalid={priceInvalid || undefined}
+            aria-describedby={priceHintId}
+            onChange={(event) => setPrice(event.target.value)}
+          />
+          {priceInvalid ? (
+            <span id={priceHintId} className="hint" role="alert" style={{ color: "var(--gs-red-ink)" }}>
+              Enter the price as a number, like 199 or 199.50
+            </span>
+          ) : (
+            <span id={priceHintId} className="hint">
+              In US dollars. Optional, you can set it later.
+            </span>
+          )}
         </label>
         <label className="gs-field">
           Billed
@@ -636,6 +663,7 @@ function PriceFields({
 function AddClientDialog({
   open,
   onOpenChange,
+  returnFocus,
   overview,
   held,
   onUnconfirmed,
@@ -643,6 +671,8 @@ function AddClientDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Where focus goes when the dialog closes (Escape, Cancel, Close, or after a create). */
+  returnFocus: () => HTMLElement | null
   overview: MspOverview
   /** A create whose answer never arrived. Creating stays paused while it's held. */
   held: HeldCreate | null
@@ -656,14 +686,19 @@ function AddClientDialog({
   const [price, setPrice] = useState("")
   const [billedEvery, setBilledEvery] = useState<MspInterval>("month")
   const [busy, setBusy] = useState(false)
+  // Synchronous guard: Create stays focusable while a request is out (so focus isn't dropped), and a second
+  // Enter or click before the answer must never send a second create.
+  const inFlight = useRef(false)
   const cents = useMemo(() => parseDollarsToCents(price), [price])
   const priceInvalid = price.trim() !== "" && cents === null
 
   async function submit() {
+    if (inFlight.current) return
     if (priceInvalid) {
       toast.error("Enter the price as a number, like 199 or 199.50")
       return
     }
+    inFlight.current = true
     setBusy(true)
     try {
       if (mode === "create") {
@@ -705,6 +740,7 @@ function AddClientDialog({
         toast.error(`${reason.trim() || "Gravitre refused this."} No request was sent.`)
       }
     } finally {
+      inFlight.current = false
       setBusy(false)
     }
   }
@@ -713,7 +749,15 @@ function AddClientDialog({
   const ready = mode === "create" ? name.trim().length > 0 && !createPaused : /^[0-9a-f-]{36}$/i.test(workspaceId.trim())
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent
+        className="sm:max-w-lg"
+        onCloseAutoFocus={(event) => {
+          const target = returnFocus()
+          if (!target) return
+          event.preventDefault()
+          target.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Add a client</DialogTitle>
           <DialogDescription>
@@ -755,7 +799,13 @@ function AddClientDialog({
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="button" disabled={busy || !ready || priceInvalid} onClick={() => void submit()}>
+          <Button
+            type="button"
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            disabled={!ready || priceInvalid}
+            aria-disabled={busy || undefined}
+            onClick={() => void submit()}
+          >
             {mode === "create" ? "Create workspace" : "Send request"}
           </Button>
         </DialogFooter>
