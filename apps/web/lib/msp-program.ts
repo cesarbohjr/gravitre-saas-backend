@@ -287,3 +287,64 @@ export function billingStateCopy(overview: Pick<MspOverview, "wholesale" | "bill
     action: "start",
   }
 }
+
+/**
+ * A client create whose answer never arrived (timeout, lost connection, 5xx). Core writes the new
+ * workspace before it links it to the partner, so it may exist even if the client list doesn't show it.
+ * Until Core offers a keyed create, the page holds Create for this workspace and never retries by itself.
+ */
+export type HeldCreate = { name: string; at: string }
+
+const heldKey = (mspOrgId: string) => `gravitre.msp.create-unconfirmed.${mspOrgId}`
+
+export function readHeldCreate(mspOrgId: string, store: Storage | null = safeStorage()): HeldCreate | null {
+  try {
+    const raw = store?.getItem(heldKey(mspOrgId))
+    if (!raw) return null
+    const value = JSON.parse(raw) as Partial<HeldCreate>
+    return typeof value.name === "string" && typeof value.at === "string" ? { name: value.name, at: value.at } : null
+  } catch {
+    return null
+  }
+}
+
+/** Returns false when the hold couldn't be saved; the caller still holds for this page view. */
+export function holdCreate(mspOrgId: string, held: HeldCreate, store: Storage | null = safeStorage()): boolean {
+  try {
+    if (!store) return false
+    store.setItem(heldKey(mspOrgId), JSON.stringify(held))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function releaseHeldCreate(mspOrgId: string, store: Storage | null = safeStorage()): void {
+  try {
+    store?.removeItem(heldKey(mspOrgId))
+  } catch {
+    /* nothing kept */
+  }
+}
+
+/**
+ * The listed client that settles a held create: same name, created no earlier than ten minutes before
+ * the attempt (allowing for clock difference). An older client with the same name doesn't count.
+ */
+export function settlesHeldCreate(held: HeldCreate, clients: Pick<MspClientRow, "name" | "created_at" | "origin">[]): boolean {
+  const name = held.name.trim().toLowerCase()
+  const since = Date.parse(held.at) - 10 * 60 * 1000
+  return clients.some((c) => {
+    if ((c.name ?? "").trim().toLowerCase() !== name) return false
+    const created = Date.parse(c.created_at ?? "")
+    return Number.isFinite(created) && Number.isFinite(since) && created >= since
+  })
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage
+  } catch {
+    return null
+  }
+}

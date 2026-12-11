@@ -20,7 +20,7 @@ vi.mock("@/components/gravitre/workspace-switcher", () => ({
   useWorkspaceIdentity: () => ({ ...ws, isSwitchingOrg: false }),
 }))
 
-import { WorkspaceLinkNotice } from "@/components/gravitre/workspace-link-notice"
+import { useLinkedWorkspaceLock, WorkspaceLinkNotice } from "@/components/gravitre/workspace-link-notice"
 
 let host: HTMLDivElement
 let root: Root
@@ -74,5 +74,27 @@ describe("links from Gravitre for desktop", () => {
     act(() => button()!.click())
     expect(ws.selectEnvironment).toHaveBeenCalledWith("staging")
     expect(ws.switchOrg).not.toHaveBeenCalled()
+  })
+})
+
+describe("pages that write, opened from a desktop link", () => {
+  function lockFor(query: string): boolean {
+    nav.query = query
+    let locked: boolean | null = null
+    function Probe() {
+      locked = useLinkedWorkspaceLock()
+      return null
+    }
+    act(() => root.render(<Probe />))
+    return locked!
+  }
+
+  it("lock while the link's workspace or environment isn't the active one, or isn't known yet", () => {
+    expect(lockFor("")).toBe(false)
+    expect(lockFor("ws=org_a&env=production")).toBe(false)
+    expect(lockFor("ws=org_b&env=production")).toBe(true)
+    expect(lockFor("ws=org_a&env=staging")).toBe(true)
+    ws.orgId = null
+    expect(lockFor("ws=org_a")).toBe(true)
   })
 })

@@ -17,6 +17,25 @@ export function WorkspaceLinkNotice() {
   return params.get("ws")?.trim() ? <TaggedLinkNotice /> : null
 }
 
+/** True when this page was opened with a link for a workspace (`ws`, `env`) and that workspace isn't the active one. */
+function linkMismatch(wantOrg: string | null, wantEnv: string | null, orgId: string | null, environment: string): boolean {
+  if (!wantOrg) return false
+  return !(wantOrg === orgId && (!wantEnv || wantEnv === environment))
+}
+
+/**
+ * For pages that write. True while a link from Gravitre for desktop names a workspace other than the active one,
+ * including while the active workspace isn't known yet. Such a page must not offer a write until it is false:
+ * the person switches with the notice above, or opens the page without the link.
+ */
+export function useLinkedWorkspaceLock(): boolean {
+  const params = useSearchParams()
+  const wantOrg = params.get("ws")?.trim() || null
+  const wantEnv = params.get("env") ? normalizeEnvironment(params.get("env")) : null
+  const { orgId, environment } = useWorkspaceIdentity()
+  return linkMismatch(wantOrg, wantEnv, orgId, environment)
+}
+
 function TaggedLinkNotice() {
   const params = useSearchParams()
   const pathname = usePathname()
@@ -26,7 +45,7 @@ function TaggedLinkNotice() {
   const wantEnv = params.get("env") ? normalizeEnvironment(params.get("env")) : null
   const target = useMemo(() => memberOrgs.find((o) => o.id === wantOrg) ?? null, [memberOrgs, wantOrg])
 
-  const matches = Boolean(wantOrg) && wantOrg === orgId && (!wantEnv || wantEnv === environment)
+  const matches = Boolean(wantOrg) && !linkMismatch(wantOrg, wantEnv, orgId, environment)
 
   // Once the link's workspace is the active one, drop the tags so they aren't copied or shared on.
   useEffect(() => {

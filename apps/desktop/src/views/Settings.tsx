@@ -6,9 +6,12 @@ import { hourLabel, type Prefs, type ThemePick } from "../lib/prefs"
 import { ZOOM_MAX, ZOOM_MIN, zoomIn, zoomLabel, zoomOut } from "../lib/zoom"
 import { sessionPersistence } from "../lib/session"
 
-const WEB_LINKS: { label: string; path: string }[] = [
+export const WEB_LINKS: { label: string; path: string }[] = [
   { label: "Account and sign-in", path: "/settings/profile" },
   { label: "Workspace and team", path: "/settings" },
+  // MSP partners add and manage client workspaces on the web. The link carries this session's workspace,
+  // and the web page offers no write until that workspace is the one in the browser.
+  { label: "Clients (partners)", path: "/settings/clients" },
   { label: "Agents, Plays and Workflows", path: "/agents" },
   { label: "Connectors and sources", path: "/connectors" },
   { label: "Trust & Safety", path: "/trust-safety" },

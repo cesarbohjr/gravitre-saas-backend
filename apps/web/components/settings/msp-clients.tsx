@@ -9,7 +9,7 @@
  * Prices, never invented.
  */
 import { confirmDialog } from "@/components/agents/overlays/confirm"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { Building2, Download, HandCoins, Plus, Users, Wallet } from "lucide-react"
@@ -27,6 +27,8 @@ import { SetError, SetNote, SetPill, SetSkeleton, SetStat, SetTabs } from "@/com
 import { MspClientRelationship } from "@/components/settings/msp-client-relationship"
 import { MSP_OVERVIEW_KEY, useMspOverview } from "@/lib/use-msp-overview"
 import { organizationsApi } from "@/lib/api"
+import { useLinkedWorkspaceLock } from "@/components/gravitre/workspace-link-notice"
+import { classifyWriteFailure } from "@/lib/write-outcome"
 import { invalidateOrgCache, setSelectedOrgInStorage } from "@/lib/org-context"
 import {
   MSP_DOCS_HREF,
@@ -36,7 +38,12 @@ import {
   billingStateCopy,
   clientStatusLabel,
   formatCents,
+  holdCreate,
   mspProgramApi,
+  readHeldCreate,
+  releaseHeldCreate,
+  settlesHeldCreate,
+  type HeldCreate,
   parseDollarsToCents,
   type BillingSync,
   type MspClientList,
@@ -51,7 +58,20 @@ export const MSP_CLIENTS_KEY = "msp:program:clients"
 const COLS = "minmax(180px,1.6fr) 110px 120px 90px 110px 110px 120px 110px minmax(150px,auto)"
 
 export function MspClientsContent() {
+  const linkLocked = useLinkedWorkspaceLock()
   const { data: overview, error, isLoading, mutate } = useMspOverview()
+  // Opened from Gravitre for desktop for another workspace: show nothing from this one and offer no write
+  // until the person switches with the notice at the top of the page.
+  if (linkLocked) {
+    return (
+      <section className="gs-card" style={{ padding: 20 }} data-testid="msp-clients-link-locked">
+        <p className="gs-sub" style={{ margin: 0 }}>
+          This page was opened for a different workspace than the one you&apos;re viewing. Switch workspace with the
+          notice above before joining the partner program or adding clients. Nothing has been changed.
+        </p>
+      </section>
+    )
+  }
   if (error && !overview) return <SetError message="Could not load the partner program." onRetry={() => void mutate()} />
   if (isLoading || !overview) return <SetSkeleton rows={4} label="Loading partner program" />
   if (!overview.is_msp) return <NotPartner overview={overview} onEnrolled={() => void mutate()} />
@@ -106,7 +126,16 @@ function NotPartner({ overview, onEnrolled }: { overview: MspOverview; onEnrolle
       toast.success("You're in the partner program. Add your first client.")
       onEnrolled()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not join the partner program")
+      const failure = classifyWriteFailure(err)
+      if (failure.kind === "uncertain") {
+        // Joining twice changes nothing on Core, but the answer is unknown: show Core's state, don't assume it.
+        toast.error("We couldn't confirm whether you joined. Showing the current state.")
+        onEnrolled()
+      } else if (failure.kind === "not_sent") {
+        toast.error("Nothing was sent, because your workspace or environment changed.")
+      } else {
+        toast.error(`${(failure.detail || "Gravitre refused this").replace(/[.!?]+$/, "")}. You haven't joined.`)
+      }
     } finally {
       setBusy(false)
     }
@@ -156,6 +185,8 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
   })
   const [addOpen, setAddOpen] = useState(false)
   const [editing, setEditing] = useState<MspClientRow | null>(null)
+  const mspOrgId = overview.org.id
+  const [held, setHeld] = useState<HeldCreate | null>(() => readHeldCreate(mspOrgId))
   const [busy, setBusy] = useState(false)
   const [wholesaleInterval, setWholesaleInterval] = useState<MspInterval>("month")
   const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7))
@@ -165,6 +196,35 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
 
   const refresh = async () => {
     await Promise.all([mutate(), onOverviewChange()])
+  }
+
+  // A held create is settled only by Core's list: a client with that name, created around the attempt.
+  useEffect(() => {
+    if (!held || !data) return
+    if (settlesHeldCreate(held, data.clients)) {
+      releaseHeldCreate(mspOrgId)
+      setHeld(null)
+      toast.success(`${held.name} is in your client list.`)
+    }
+  }, [held, data, mspOrgId])
+
+  function holdUnconfirmed(name: string) {
+    const next = { name, at: new Date().toISOString() }
+    holdCreate(mspOrgId, next)
+    setHeld(next)
+    void refresh()
+  }
+
+  async function releaseHeld() {
+    if (!held) return
+    const ok = await confirmDialog({
+      title: `Create ${held.name} again?`,
+      description: `Only do this if ${held.name} isn't in Settings › Organizations. If it is there, creating it again makes a second workspace.`,
+      confirmLabel: "It isn't there",
+    })
+    if (!ok) return
+    releaseHeldCreate(mspOrgId)
+    setHeld(null)
   }
 
   async function startBilling() {
@@ -240,6 +300,24 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
       <p className="gs-sub" style={{ margin: 0 }}>
         {MSP_EARNING_COPY}
       </p>
+
+      {held ? (
+        <div role="alert" data-testid="msp-create-held">
+          <SetNote tone="amber">
+            <b>We couldn&apos;t confirm whether {held.name} was created.</b> It may already exist as a workspace you own,
+            even if it isn&apos;t listed here yet. Check <Link href="/settings/organizations">Settings › Organizations</Link>{" "}
+            before creating it again. Creating a client stays paused until it shows up here or you confirm it wasn&apos;t
+            created.{" "}
+            <button type="button" className="gs-link" onClick={() => void refresh()}>
+              Check the list again
+            </button>{" "}
+            ·{" "}
+            <button type="button" className="gs-link" onClick={() => void releaseHeld()}>
+              It wasn&apos;t created
+            </button>
+          </SetNote>
+        </div>
+      ) : null}
 
       <SetNote tone={billing.tone}>
         <b>{billing.title}.</b> {billing.body}
@@ -390,6 +468,8 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
         open={addOpen}
         onOpenChange={setAddOpen}
         overview={overview}
+        held={held}
+        onUnconfirmed={holdUnconfirmed}
         onAdded={async (billingResult) => {
           syncToast(billingResult)
           await refresh()
@@ -540,11 +620,16 @@ function AddClientDialog({
   open,
   onOpenChange,
   overview,
+  held,
+  onUnconfirmed,
   onAdded,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   overview: MspOverview
+  /** A create whose answer never arrived. Creating stays paused while it's held. */
+  held: HeldCreate | null
+  onUnconfirmed: (name: string) => void
   onAdded: (billing?: BillingSync) => Promise<void>
 }) {
   const [mode, setMode] = useState<AddMode>("create")
@@ -578,13 +663,33 @@ function AddClientDialog({
       setPrice("")
       onOpenChange(false)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not add the client")
+      const failure = classifyWriteFailure(err)
+      const reason = failure.detail ? ` ${failure.detail.replace(/[.!?]+$/, "")}.` : ""
+      if (failure.kind === "uncertain") {
+        if (mode === "create") {
+          // Never retried here: the workspace may exist already. The page holds Create until Core's list settles it.
+          onUnconfirmed(name.trim())
+          setName("")
+          setPrice("")
+          onOpenChange(false)
+        } else {
+          toast.error("We couldn't confirm whether the request was sent. Check the client list before sending it again.")
+          await onAdded()
+        }
+      } else if (failure.kind === "not_sent") {
+        toast.error("Nothing was sent, because your workspace or environment changed.")
+      } else if (failure.kind === "existing") {
+        toast.error(`${reason.trim() || "This client already exists."} Check the client list.`)
+      } else {
+        toast.error(`${reason.trim() || "Gravitre refused this."} ${mode === "create" ? "Nothing was created." : "No request was sent."}`)
+      }
     } finally {
       setBusy(false)
     }
   }
 
-  const ready = mode === "create" ? name.trim().length > 0 : /^[0-9a-f-]{36}$/i.test(workspaceId.trim())
+  const createPaused = mode === "create" && held !== null
+  const ready = mode === "create" ? name.trim().length > 0 && !createPaused : /^[0-9a-f-]{36}$/i.test(workspaceId.trim())
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
@@ -610,6 +715,11 @@ function AddClientDialog({
             <label className="gs-field">
               Client name
               <input value={name} placeholder="Northwind Dental" onChange={(event) => setName(event.target.value)} />
+              {createPaused ? (
+                <span className="hint" role="status">
+                  Paused: we couldn&apos;t confirm whether {held?.name} was created. Check the note on the Clients page first.
+                </span>
+              ) : null}
             </label>
           ) : (
             <label className="gs-field">

@@ -110,7 +110,11 @@ export function useOrgAdmin(): OrgAdminState {
     { revalidateOnFocus: false },
   )
 
-  const cached = useMemo(() => readCachedOrgAdmin(userId, orgId), [userId, orgId])
+  // The cache lives in this browser's storage, which the server can't see. Read it only after hydration, so
+  // the first client render matches the server's HTML (otherwise every admin reload of a Settings page fails
+  // hydration), then show the cached answer straight after.
+  const hydrated = useSyncExternalStore(noSubscription, isClient, isServer)
+  const cached = useMemo(() => (hydrated ? readCachedOrgAdmin(userId, orgId) : null), [hydrated, userId, orgId])
 
   // Only the selected org's role counts: being admin of another org grants nothing here.
   // Fail closed: with no selected workspace, or an auth/me answer that names no org or a
@@ -146,3 +150,9 @@ export function useOrgAdmin(): OrgAdminState {
     pending: authLoading || (Boolean(user) && !confirmed && cached === undefined),
   }
 }
+
+function noSubscription(): () => void {
+  return () => {}
+}
+const isClient = () => true
+const isServer = () => false

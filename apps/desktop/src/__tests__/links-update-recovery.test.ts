@@ -95,3 +95,16 @@ describe("unconfirmed decisions", () => {
     expect(listUnconfirmed(key, UNCONFIRMED_TTL_MS + 1)).toEqual([])
   })
 })
+
+describe("Manage on web: MSP Clients", () => {
+  it("opens Settings › Clients tagged with the session's workspace, like every other web link", async () => {
+    const { WEB_LINKS } = await import("../views/Settings")
+    expect(WEB_LINKS.map((l) => l.path)).toContain("/settings/clients")
+    for (const link of WEB_LINKS) {
+      const url = new URL(safeLink(APP, link.path, scope)!.url)
+      expect(url.origin).toBe(APP)
+      expect(url.searchParams.get("ws")).toBe("org_a")
+      expect(url.searchParams.get("env")).toBe("staging")
+    }
+  })
+})

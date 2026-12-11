@@ -25,7 +25,10 @@ export default function ClientsSettingsPage() {
           company as an equal partner, with each side keeping its own billing, use{" "}
           <Link href="/settings/federation">Federation</Link> instead.
         </SetNote>
-        <MspClientsContent />
+        {/* Reads the desktop link's workspace tag, so it renders inside Suspense like the notice above. */}
+        <Suspense fallback={null}>
+          <MspClientsContent />
+        </Suspense>
       </SettingsShell>
     </AppShell>
   )

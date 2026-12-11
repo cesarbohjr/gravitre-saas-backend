@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MspClientList, MspOverview } from "@/lib/msp-program"
 
-const mocks = vi.hoisted(() => ({ byKey: {} as Record<string, unknown> }))
+const mocks = vi.hoisted(() => ({ byKey: {} as Record<string, unknown>, linkLocked: false }))
+vi.mock("@/components/gravitre/workspace-link-notice", () => ({ useLinkedWorkspaceLock: () => mocks.linkLocked }))
+vi.mock("@/components/agents/overlays/confirm", () => ({ confirmDialog: vi.fn(async () => true) }))
 
 vi.mock("swr", () => ({
   default: (key: unknown) => {
@@ -27,7 +29,18 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: v
 import { MspClientsContent } from "@/components/settings/msp-clients"
 import { MSP_CLIENTS_KEY } from "@/components/settings/msp-clients"
 import { MSP_OVERVIEW_KEY } from "@/lib/use-msp-overview"
-import { billingStateCopy, formatCents, parseDollarsToCents, MSP_EARNING_COPY } from "@/lib/msp-program"
+import {
+  billingStateCopy,
+  formatCents,
+  holdCreate,
+  parseDollarsToCents,
+  readHeldCreate,
+  releaseHeldCreate,
+  settlesHeldCreate,
+  MSP_EARNING_COPY,
+  MspRequestError,
+} from "@/lib/msp-program"
+import { classifyWriteFailure } from "@/lib/write-outcome"
 
 let root: Root
 let host: HTMLDivElement
@@ -37,6 +50,8 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   mocks.byKey = {}
+  mocks.linkLocked = false
+  localStorage.clear()
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -219,5 +234,55 @@ describe("msp-program helpers", () => {
     )
     expect(billingStateCopy({ wholesale: ws, billing_account: null }).action).toBe("start")
     expect(billingStateCopy({ wholesale: ws, billing_account: { status: "past_due", current_period_end: null, cancel_at_period_end: false } }).tone).toBe("red")
+  })
+})
+
+describe("Settings › Clients: opened from desktop for another workspace", () => {
+  it("shows nothing from this workspace and offers no join or add until the person switches", () => {
+    mocks.byKey[MSP_OVERVIEW_KEY] = { ...baseOverview, is_msp: false, can_enroll: true, role: "owner" }
+    mocks.linkLocked = true
+    render()
+    expect(host.querySelector('[data-testid="msp-clients-link-locked"]')?.textContent).toContain("Nothing has been changed")
+    expect(host.textContent).not.toContain("Join the partner program")
+    expect(host.textContent).not.toContain("Add client")
+  })
+})
+
+describe("Settings › Clients: a create whose answer never arrived", () => {
+  it("is held from storage: the note explains it and points to Organizations", () => {
+    mocks.byKey[MSP_OVERVIEW_KEY] = baseOverview
+    mocks.byKey[MSP_CLIENTS_KEY] = list
+    holdCreate("msp-1", { name: "Harbor Clinic", at: "2026-12-11T05:00:00Z" })
+    render()
+    const note = host.querySelector('[data-testid="msp-create-held"]')
+    expect(note?.getAttribute("role")).toBe("alert")
+    expect(note?.textContent).toContain("We couldn't confirm whether Harbor Clinic was created.")
+    expect(note?.querySelector('a[href="/settings/organizations"]')).not.toBeNull()
+  })
+
+  it("is released only by a listed client of that name created around the attempt", () => {
+    const held = { name: "Harbor Clinic", at: "2026-12-11T05:00:00Z" }
+    const row = (name: string, created_at: string | null) => ({ name, created_at, origin: "created" as const })
+    expect(settlesHeldCreate(held, [row("harbor clinic ", "2026-12-11T05:00:03Z")])).toBe(true)
+    expect(settlesHeldCreate(held, [row("Harbor Clinic", "2026-12-11T04:55:00Z")])).toBe(true)
+    // An older client with the same name, or another name, doesn't settle it.
+    expect(settlesHeldCreate(held, [row("Harbor Clinic", "2026-11-01T00:00:00Z")])).toBe(false)
+    expect(settlesHeldCreate(held, [row("Harbor Dental", "2026-12-11T05:00:03Z")])).toBe(false)
+    expect(settlesHeldCreate(held, [row("Harbor Clinic", null)])).toBe(false)
+  })
+
+  it("keeps one hold per partner workspace", () => {
+    holdCreate("msp-1", { name: "A", at: "2026-12-11T05:00:00Z" })
+    expect(readHeldCreate("msp-2")).toBeNull()
+    expect(readHeldCreate("msp-1")?.name).toBe("A")
+    releaseHeldCreate("msp-1")
+    expect(readHeldCreate("msp-1")).toBeNull()
+  })
+
+  it("treats Core's 5xx as unknown and its 4xx as a refusal", () => {
+    expect(classifyWriteFailure(new MspRequestError("Service unavailable", 503)).kind).toBe("uncertain")
+    expect(classifyWriteFailure(new MspRequestError("Only owners can add clients", 403)).kind).toBe("refused")
+    expect(classifyWriteFailure(new MspRequestError("Exists", 409)).kind).toBe("existing")
+    expect(classifyWriteFailure(new TypeError("Failed to fetch")).kind).toBe("uncertain")
   })
 })

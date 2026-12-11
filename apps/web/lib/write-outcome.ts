@@ -52,10 +52,10 @@ export function playStartFailureMessage(failure: WriteFailure): string {
   }
 }
 
-/** HTTP status carried by `ApiError` (fetcher) or `ApiRequestError` (api client). */
+/** HTTP status carried by `ApiError` (fetcher), `ApiRequestError` (api client) or `MspRequestError` (MSP program). */
 function statusOf(error: unknown): number | null {
   if (error instanceof ApiError) return error.status
-  if (error instanceof Error && error.name === "ApiRequestError") {
+  if (error instanceof Error && (error.name === "ApiRequestError" || error.name === "MspRequestError")) {
     const status = (error as Error & { status?: unknown }).status
     return typeof status === "number" ? status : null
   }
