@@ -69,7 +69,11 @@ export function Icon({
   )
 }
 
-export function Switch({ on, label, onToggle, disabled }: { on: boolean; label: string; onToggle: () => void; disabled?: boolean }) {
+/**
+ * `busy` blocks the switch while a save is out without `disabled`, so keyboard focus stays on it
+ * (a disabled button drops focus to the page).
+ */
+export function Switch({ on, label, onToggle, disabled, busy }: { on: boolean; label: string; onToggle: () => void; disabled?: boolean; busy?: boolean }) {
   return (
     <button
       type="button"
@@ -77,8 +81,11 @@ export function Switch({ on, label, onToggle, disabled }: { on: boolean; label: 
       aria-label={label}
       aria-checked={on}
       disabled={disabled}
+      aria-disabled={busy || undefined}
       className={`ts-sw${on ? " on" : ""}`}
-      onClick={onToggle}
+      onClick={() => {
+        if (!busy) onToggle()
+      }}
     />
   )
 }

@@ -23,6 +23,7 @@ import { ApiRequestError } from "@/lib/api"
 import { intelligenceEvidenceApi } from "@/lib/intelligence-evidence-api"
 import { classifyWriteFailure, playStartFailureMessage, saveFailureMessage } from "@/lib/write-outcome"
 import { promotionFailure } from "@/lib/goals/goal-promotion"
+import { SettingsRequestError } from "@/lib/settings-api/security"
 
 const scope = { orgId: "workspace-a", environment: "staging" }
 const FALSE_NON_EVENT = /not started|nothing was changed|nothing changed|wasn't started/i
@@ -135,6 +136,15 @@ describe("classification without a network", () => {
     expect(saveFailureMessage(new WorkspaceChangedError(false), "x").message).toBe(
       "Nothing was sent, because your workspace or environment changed.",
     )
+  })
+
+  it("reads the status the settings helpers keep, so a settings refusal isn't called unknown", () => {
+    expect(saveFailureMessage(new SettingsRequestError("Only owners can change security.", 403), "x")).toEqual({
+      message: "Only owners can change security. Nothing was changed.", uncertain: false,
+    })
+    const noAnswer = saveFailureMessage(new SettingsRequestError("Service unavailable", 503), "x")
+    expect(noAnswer.uncertain).toBe(true)
+    expect(noAnswer.message).not.toMatch(FALSE_NON_EVENT)
   })
 
   it("keeps a timed-out goal promotion unknown instead of 'Nothing was changed'", () => {

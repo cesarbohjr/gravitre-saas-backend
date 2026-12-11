@@ -1,9 +1,10 @@
 "use client"
 
-import { useState } from "react"
+import { useId, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { toast } from "./overlays/toast"
+import { saveFailureMessage } from "@/lib/write-outcome"
 import { ssoApi } from "@/lib/api"
 import { useOrgAdmin } from "@/lib/use-org-admin"
 import { useEntitlements } from "@/lib/entitlements-context"
@@ -61,9 +62,14 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [ipDraft, setIpDraft] = useState("")
   const [copied, setCopied] = useState(false)
+  const [ipError, setIpError] = useState<string | null>(null)
+  const ipHintId = useId()
+  // One save at a time: controls stay focusable (aria-disabled) while a save is out, so guard here.
+  const inFlight = useRef(false)
 
   const save = async (key: string, patch: SecurityControlsPatch, optimistic: SecurityControls) => {
-    if (!isAdmin || !sec.data) return false
+    if (!isAdmin || !sec.data || inFlight.current) return false
+    inFlight.current = true
     setBusy(key)
     const previous = sec.data
     await sec.mutate({ security: optimistic }, { revalidate: false })
@@ -71,10 +77,14 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
       await sec.mutate(await securityApi.update(patch), { revalidate: false })
       return true
     } catch (err) {
+      const failure = saveFailureMessage(err, "Gravitre refused this security change")
       await sec.mutate(previous, { revalidate: false })
-      toast.error(err instanceof Error ? err.message : "Could not save the security setting")
+      // Unknown result: never resend; read the saved controls back instead of trusting either value.
+      if (failure.uncertain) void sec.mutate()
+      toast.error(failure.message)
       return false
     } finally {
+      inFlight.current = false
       setBusy(null)
     }
   }
@@ -84,6 +94,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
   const ranges = controls?.ipAllowlist.ranges ?? []
   const timeout: SessionTimeout = controls?.sessionTimeout ?? "never"
   const locked = !isAdmin || !controls
+  const saving = busy != null
 
   const toggleTfa = () => controls && void save("tfa", { requireTwoFactor: !tfa }, { ...controls, requireTwoFactor: !tfa })
   const toggleIp = () => controls && void save("ip", { ipAllowlist: { enabled: !ip } }, { ...controls, ipAllowlist: { ...controls.ipAllowlist, enabled: !ip } })
@@ -91,19 +102,21 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
   const addRange = async () => {
     if (!controls) return
     const check = validateIpRange(ipDraft)
+    if (inFlight.current) return
     if (!check.ok) {
-      toast.error(check.error)
+      setIpError(check.error)
       return
     }
     if (ranges.includes(check.value)) {
-      toast.error(`${check.value} is already on the list.`)
+      setIpError(`${check.value} is already on the list.`)
       return
     }
+    setIpError(null)
     const next = [...ranges, check.value]
     if (await save("ip-ranges", { ipAllowlist: { ranges: next } }, { ...controls, ipAllowlist: { ...controls.ipAllowlist, ranges: next } })) setIpDraft("")
   }
   const removeRange = (range: string) => {
-    if (!controls) return
+    if (!controls || inFlight.current) return
     const next = ranges.filter((r) => r !== range)
     void save("ip-ranges", { ipAllowlist: { ranges: next } }, { ...controls, ipAllowlist: { ...controls.ipAllowlist, ranges: next } })
   }
@@ -246,7 +259,7 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>Require two factor authentication</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Everyone confirms sign in with an authenticator app</div>
           </div>
-          <Switch on={tfa} label="Require two factor authentication" disabled={locked || busy != null} onToggle={toggleTfa} />
+          <Switch on={tfa} label="Require two factor authentication" disabled={locked} busy={saving} onToggle={toggleTfa} />
         </div>
         <div className="ts-sec">
           <span className="ts-ico"><Icon name="globe" /></span>
@@ -254,14 +267,14 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>IP allowlist</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Only allow sign in from these networks</div>
           </div>
-          <Switch on={ip} label="IP allowlist" disabled={locked || busy != null} onToggle={toggleIp} />
+          <Switch on={ip} label="IP allowlist" disabled={locked} busy={saving} onToggle={toggleIp} />
           {ip ? (
             <div className="ts-sub">
               {ranges.map((r) => (
                 <span key={r} className="ts-chip ts-mono" style={{ cursor: "default" }}>
                   {r}
                   {!locked ? (
-                    <button type="button" aria-label={`Remove ${r}`} onClick={() => removeRange(r)} style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0, color: "#8A8B85", display: "inline-flex" }}>
+                    <button type="button" aria-label={`Remove ${r}`} aria-disabled={saving || undefined} onClick={() => removeRange(r)} style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0, color: "#8A8B85", display: "inline-flex" }}>
                       <Icon name="x" size={12} width={2.2} />
                     </button>
                   ) : null}
@@ -274,11 +287,21 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
                       aria-label="Add IP range"
                       placeholder="Add a range, e.g. 10.0.0.0/24"
                       value={ipDraft}
-                      onChange={(e) => setIpDraft(e.target.value)}
+                      aria-invalid={ipError ? true : undefined}
+                      aria-describedby={ipError ? ipHintId : undefined}
+                      onChange={(e) => {
+                        setIpDraft(e.target.value)
+                        setIpError(null)
+                      }}
                       onKeyDown={(e) => { if (e.key === "Enter") void addRange() }}
                     />
                   </label>
-                  <button type="button" className="ts-btn line sm" disabled={busy != null} onClick={() => void addRange()}>Add</button>
+                  <button type="button" className="ts-btn line sm" aria-disabled={saving || undefined} onClick={() => void addRange()}>Add</button>
+                  {ipError ? (
+                    <div id={ipHintId} role="alert" style={{ flexBasis: "100%", fontSize: 13, color: "var(--gs-red-ink, #8a2530)" }}>
+                      {ipError}
+                    </div>
+                  ) : null}
                 </>
               ) : null}
             </div>
@@ -290,7 +313,9 @@ export function TrustSafetySecurity({ state }: { state: SecurityState }) {
             <div style={{ fontWeight: 600 }}>Session timeout</div>
             <div style={{ fontSize: 13, color: "#55564F", marginTop: 2 }}>Sign people out after a period of inactivity</div>
           </div>
-          <select className="ts-select sm" aria-label="Session timeout" value={timeout} disabled={locked || busy != null} onChange={(e) => setTimeoutValue(e.target.value as SessionTimeout)}>
+          <select className="ts-select sm" aria-label="Session timeout" value={timeout} disabled={locked} aria-disabled={saving || undefined} onChange={(e) => {
+            if (!inFlight.current) setTimeoutValue(e.target.value as SessionTimeout)
+          }}>
             {SESSION_TIMEOUT_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </div>
