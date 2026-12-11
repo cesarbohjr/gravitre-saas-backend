@@ -51,10 +51,26 @@ for attempt in 1 2; do
   sleep 8
 done
 echo 'Starting disposable issuer and database'
+start_time=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
 if "$cli" start >"$d/start.log" 2>&1; then
   :
 else
   rc=$?
+  # Docker retains recent events even if the CLI already removed a container.
+  if ! timeout 5s docker events --since "$start_time" --until "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" \
+      --filter type=container --format '{{.Actor.Attributes.name}}|{{.Action}}|{{index .Actor.Attributes "exitCode"}}' 2>/dev/null |
+    awk -F '|' '
+      BEGIN { n=split("db auth rest kong storage realtime studio meta edge_runtime analytics vector imgproxy inbucket pooler", names, " ");
+              for (i=1;i<=n;i++) service["supabase_" names[i] "_stack"]=names[i] }
+      $1 in service && $2 ~ /^(create|start|die|destroy|oom|health_status: (healthy|unhealthy|starting))$/ {
+        key=service[$1] " " $2
+        if ($2=="die" && $3 ~ /^[0-9][0-9]?[0-9]?$/ && $3+0<=255) key=key " exit=" ($3+0)
+        if (!seen[key]++ && count++ < 64) print "Startup event:", key
+      }
+      END { if (!count) print "Startup events: no matching retained events" }
+    '; then
+    echo 'Startup event query incomplete'
+  fi
   category=unclassified
   if grep -Fqi 'no space left on device' "$d/start.log"; then
     category=storage
