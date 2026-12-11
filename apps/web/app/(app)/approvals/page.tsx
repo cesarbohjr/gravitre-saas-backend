@@ -104,7 +104,6 @@ export default function ApprovalsPage() {
 }
 
 /** Exported for reuse in the Trust & Safety tabbed view. */
-export { DecisionQueue }
 
 function DecisionQueue() {
   const { identity, loading, signedIn } = useApprovalWorkspace()

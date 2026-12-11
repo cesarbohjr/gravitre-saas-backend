@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ session: state.session, loading: false }) }))
 vi.mock("@/lib/org-context", () => ({ getSelectedOrgFromStorage: () => ({ id: "org-1" }) }))
 
-import { DesktopConnectInner } from "@/app/desktop/connect/page"
+import { DesktopConnectInner } from "@/components/connect/desktop-connect"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
