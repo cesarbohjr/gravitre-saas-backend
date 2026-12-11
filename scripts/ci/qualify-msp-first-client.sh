@@ -27,6 +27,29 @@ test "$(find supabase/migrations -name '20261019120000_*.sql' | wc -l)" -eq 1
 trap '"$cli" stop --no-backup >/dev/null 2>&1 || true' EXIT
 touch "$d/start.log" "$d/migrate.log" "$d/test.log"
 chmod 600 "$d/start.log" "$d/migrate.log" "$d/test.log"
+# Warm only the pinned Auth image. Leave registry fallback to the CLI on a miss.
+auth_image=public.ecr.aws/supabase/gotrue:v2.197.0
+install -d -m 700 "$d/anonymous-docker"
+for attempt in 1 2; do
+  if timeout 60s env -i PATH="$PATH" HOME="$d/anonymous-docker" DOCKER_HOST="${DOCKER_HOST:?}" \
+      docker --config "$d/anonymous-docker" pull "$auth_image" >"$d/start.log" 2>&1; then
+    if docker image inspect "$auth_image" >/dev/null 2>&1; then
+      echo 'Auth image prefetch: cached'
+    else
+      echo 'Auth image prefetch: cache unconfirmed; continuing with CLI resolution'
+    fi
+    break
+  fi
+  if ! grep -Eqi 'toomanyrequests|too many requests' "$d/start.log"; then
+    echo 'Auth image prefetch: unavailable; continuing with CLI resolution'
+    break
+  fi
+  if [[ $attempt == 2 ]]; then
+    echo 'Auth image prefetch: throttle budget exhausted; continuing with CLI resolution'
+    break
+  fi
+  sleep 8
+done
 echo 'Starting disposable issuer and database'
 if "$cli" start >"$d/start.log" 2>&1; then
   :
@@ -35,10 +58,36 @@ else
   category=unclassified
   if grep -Fqi 'no space left on device' "$d/start.log"; then
     category=storage
-  elif grep -Eqi 'manifest unknown|pull access denied|toomanyrequests' "$d/start.log"; then
+  elif grep -Eqi 'manifest unknown|pull access denied|toomanyrequests|too many requests' "$d/start.log"; then
     category=image-pull
   elif grep -Eqi 'unhealthy|health check' "$d/start.log"; then
     category=health-check
+  fi
+  if [[ $category == image-pull ]]; then
+    python - "$d/start.log" <<'PY'
+import re
+import sys
+
+# Exact public tags from the pinned CLI v2.121.0 service Dockerfile.
+images = """postgres:17.11.0.004 postgres:15.19.0.004 postgres:14.1.0.89
+kong:2.8.1 mailpit:v1.31.3 postgrest:v16.4 postgres-meta:v0.100.0
+studio:2026.10.12-sha-3699278 imgproxy:v3.26.0 edge-runtime:v1.77.4
+vector:0.58.0-alpine supavisor:2.9.13 gotrue:v2.197.0 realtime:v2.143.4
+storage-api:v1.82.1 logflare:1.53.0""".split()
+reasons = {"throttled": "toomanyrequests|too many requests",
+           "manifest-unavailable": "manifest unknown",
+           "pull-denied": "pull access denied"}
+seen = set()
+with open(sys.argv[1], errors="replace") as log:
+    for line in log:
+        # CLI joins registry failures as "<reference>: <error>" per line.
+        matches = [image for image in images if "/" + image + ": " in line]
+        for reason, pattern in reasons.items():
+            if re.search(pattern, line, re.I):
+                seen.add((matches[0] if len(matches) == 1 else "unattributed", reason))
+for image, reason in sorted(seen):
+    print(f"Image pull diagnostic: {image} {reason}", file=sys.stderr)
+PY
   fi
   printf 'Disposable stack startup failed (exit %d, category %s).\n' "$rc" "$category" >&2
   exit "$rc"
