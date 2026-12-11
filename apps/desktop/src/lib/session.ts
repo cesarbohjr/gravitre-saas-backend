@@ -98,13 +98,16 @@ export async function restoreSession(profile: DesktopProfile | { error: string }
   // First, before any migration: was this app identity explicitly uninstalled since it last ran? The uninstaller's
   // credential removal (`--remove-saved-credentials`) leaves a marker; an update never runs it. After an uninstall
   // nothing is restored, not even tokens an older build left in web storage or a sign-in attempt still in its window.
-  if (inTauri() && (await takeUninstallMarker())) {
-    localStorage.removeItem(KEY)
-    clearPendingSignIn()
-    forgetAccountData()
-    await queue(() => secret("secret_delete", {}).catch(() => {}))
-    persistence = "keychain"
-    return null
+  // Fail closed: when the marker can't be read, nothing is restored or migrated this launch (and nothing deleted, so
+  // an ordinary update's sign-in comes back once it can be read). The marker stays until the cleanup has succeeded,
+  // so a cleanup that fails is repeated at the next launch.
+  if (inTauri()) {
+    const marker = await uninstallMarkerState()
+    if (marker !== "absent") {
+      if (marker === "present" && (await forgetUninstalledAccount())) await clearUninstallMarker()
+      persistence = "keychain"
+      return null
+    }
   }
   const session = await restore(profile)
   // Signed out at startup (after sign-out, or a reinstall whose saved credential the uninstaller removed): drop
@@ -114,13 +117,46 @@ export async function restoreSession(profile: DesktopProfile | { error: string }
   return session
 }
 
-/** Reads and removes the uninstall marker. False when there is none, or when it can't be read (an ordinary launch). */
-async function takeUninstallMarker(): Promise<boolean> {
+/** Whether the uninstall marker is there. "unknown" when the app couldn't tell (the restore boundary fails closed). */
+async function uninstallMarkerState(): Promise<"present" | "absent" | "unknown"> {
   try {
     const { invoke } = await import("@tauri-apps/api/core")
-    return (await invoke<boolean>("take_uninstall_marker")) === true
+    const state = await invoke<unknown>("uninstall_marker_state")
+    return state === true ? "present" : state === false ? "absent" : "unknown"
   } catch {
-    return false
+    return "unknown"
+  }
+}
+
+/**
+ * The cleanup after an uninstall: the session record (and any tokens an older build left in it), the sign-in attempt,
+ * the account's data and this identity's credential. True only when every part is known to have succeeded.
+ */
+async function forgetUninstalledAccount(): Promise<boolean> {
+  let done = true
+  try {
+    localStorage.removeItem(KEY)
+    clearPendingSignIn()
+    forgetAccountData()
+    done = localStorage.getItem(KEY) === null
+  } catch {
+    done = false
+  }
+  try {
+    await queue(() => secret("secret_delete", {}))
+  } catch {
+    done = false
+  }
+  return done
+}
+
+/** Removes the marker after a successful cleanup. A failure leaves it, so the next launch repeats the cleanup. */
+async function clearUninstallMarker(): Promise<void> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core")
+    await invoke("clear_uninstall_marker")
+  } catch {
+    // Kept: the cleanup above is safe to repeat.
   }
 }
 

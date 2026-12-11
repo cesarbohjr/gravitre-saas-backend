@@ -95,11 +95,28 @@ pub fn write_uninstall_marker(path: Option<std::path::PathBuf>) -> Result<(), St
     std::fs::write(&path, b"uninstalled\n").map_err(|e| e.to_string())
 }
 
-/// Reads and removes the marker: true once after an uninstall, false otherwise.
-pub fn take_uninstall_marker(path: Option<std::path::PathBuf>) -> bool {
-    match path {
-        Some(p) if p.is_file() => std::fs::remove_file(&p).is_ok() || !p.exists(),
-        _ => false,
+/// Whether this identity's marker is there: Ok(true) after an uninstall whose cleanup hasn't finished, Ok(false) when
+/// there is none (an ordinary launch or update). Err when it can't be told (no app-data folder, the path can't be
+/// read, or something other than a file sits there): the restore boundary then restores nothing, fail closed.
+/// Reading never removes it; `clear_uninstall_marker` does, once the restore boundary's cleanup has succeeded.
+pub fn uninstall_marker_state(path: Option<std::path::PathBuf>) -> Result<bool, String> {
+    let path = path.ok_or("no app-data folder for this identity")?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => Ok(true),
+        Ok(_) => Err(format!("{} is not a file", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Removes the marker after the restore boundary finished its cleanup. Ok when it is gone (or was already gone); Err
+/// leaves it, so the next launch repeats the cleanup.
+pub fn clear_uninstall_marker(path: Option<std::path::PathBuf>) -> Result<(), String> {
+    let path = path.ok_or("no app-data folder for this identity")?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -222,18 +239,40 @@ mod tests {
         }
 
         #[test]
-        fn marker_is_written_once_read_once_and_kept_per_identity() {
-            use super::super::{take_uninstall_marker, uninstall_marker_path, write_uninstall_marker};
+        fn marker_is_kept_until_cleared_and_per_identity() {
+            use super::super::{clear_uninstall_marker, uninstall_marker_path, uninstall_marker_state, write_uninstall_marker};
             let f = fixture();
             let dir = std::env::temp_dir().join(format!("gravitre-marker-{}", std::process::id()));
             let prod = uninstall_marker_path(Some(dir.clone()), f["identity"].as_str().unwrap());
             let qa = uninstall_marker_path(Some(dir.clone()), f["other_identity"].as_str().unwrap());
             assert!(uninstall_marker_path(Some(dir.clone()), "com.example.other").is_none());
-            assert!(!take_uninstall_marker(prod.clone()), "no marker before an uninstall");
+            assert_eq!(uninstall_marker_state(prod.clone()), Ok(false), "no marker before an uninstall");
             write_uninstall_marker(prod.clone()).unwrap();
-            assert!(!take_uninstall_marker(qa.clone()), "the sibling identity has its own marker");
-            assert!(take_uninstall_marker(prod.clone()));
-            assert!(!take_uninstall_marker(prod), "consumed once");
+            assert_eq!(uninstall_marker_state(qa.clone()), Ok(false), "the sibling identity has its own marker");
+            assert_eq!(uninstall_marker_state(prod.clone()), Ok(true));
+            assert_eq!(uninstall_marker_state(prod.clone()), Ok(true), "reading doesn't remove it");
+            clear_uninstall_marker(prod.clone()).unwrap();
+            assert_eq!(uninstall_marker_state(prod.clone()), Ok(false), "removed only by the clear after cleanup");
+            clear_uninstall_marker(prod).unwrap(); // already gone: Ok
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        #[test]
+        fn marker_read_and_clear_failures_fail_closed() {
+            use super::super::{clear_uninstall_marker, uninstall_marker_path, uninstall_marker_state};
+            let f = fixture();
+            // Injected failures: no app-data folder, and a directory where the marker file belongs (unreadable as a
+            // marker, and not removable as one). Neither may read as "no marker", and a failed clear leaves it.
+            assert!(uninstall_marker_state(None).is_err());
+            assert!(clear_uninstall_marker(None).is_err());
+            let dir = std::env::temp_dir().join(format!("gravitre-marker-fail-{}", std::process::id()));
+            let prod = uninstall_marker_path(Some(dir.clone()), f["identity"].as_str().unwrap()).unwrap();
+            std::fs::create_dir_all(&prod).unwrap();
+            assert!(uninstall_marker_state(Some(prod.clone())).is_err(), "unreadable marker is not 'absent'");
+            assert!(clear_uninstall_marker(Some(prod.clone())).is_err(), "a failed clear is reported");
+            assert!(prod.exists(), "and leaves the marker in place");
+            let qa = uninstall_marker_path(Some(dir.clone()), f["other_identity"].as_str().unwrap());
+            assert_eq!(uninstall_marker_state(qa), Ok(false), "the sibling identity is unaffected");
             let _ = std::fs::remove_dir_all(dir);
         }
 

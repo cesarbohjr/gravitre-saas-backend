@@ -13,21 +13,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const PROD = "app.gravitre.desktop"
 const QA = "app.gravitre.desktop.qa"
-type Disk = { keychain: Map<string, string>; local: Record<string, string>; marker: boolean }
+type Disk = { keychain: Map<string, string>; local: Record<string, string>; marker: boolean; fail: Set<string> }
 const disks: Record<string, Disk> = {}
 let active = PROD
 
+/** Synthetic store and marker for the identity that is running. `fail` injects a failure into a command. */
 const invoke = vi.fn(async (cmd: string, args: { name: string; value?: string }) => {
-  const keychain = disks[active].keychain
+  const disk = disks[active]
+  if (disk.fail.has(cmd)) throw new Error(`injected failure: ${cmd}`)
+  const keychain = disk.keychain
   if (cmd === "secret_get") return keychain.get(args.name) ?? null
   if (cmd === "secret_set") return void keychain.set(args.name, args.value!)
   if (cmd === "secret_delete") return void keychain.delete(args.name)
-  if (cmd === "take_uninstall_marker") {
-    // The non-secret marker the removal entry point leaves in the app-data folder; reading it removes it.
-    const had = disks[active].marker
-    disks[active].marker = false
-    return had
-  }
+  // The non-secret marker the removal entry point leaves in the app-data folder: read without removing it, and
+  // removed only by the clear the restore boundary sends once its cleanup succeeded.
+  if (cmd === "uninstall_marker_state") return disk.marker
+  if (cmd === "clear_uninstall_marker") return void (disk.marker = false)
   throw new Error(cmd)
 })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
@@ -131,8 +132,8 @@ function everyStoredString(local: Record<string, string>): string {
 
 beforeEach(() => {
   ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
-  disks[PROD] = { keychain: new Map(), local: {}, marker: false }
-  disks[QA] = { keychain: new Map(), local: {}, marker: false }
+  disks[PROD] = { keychain: new Map(), local: {}, marker: false, fail: new Set() }
+  disks[QA] = { keychain: new Map(), local: {}, marker: false, fail: new Set() }
   localStorage.clear()
 })
 
@@ -218,7 +219,7 @@ describe("keep-data uninstall with synthetic app data", () => {
     expect(left["gravitre.desktop.signin"]).toBeUndefined()
     for (const t of Object.values(TOKENS[PROD])) expect(everyStoredString(left)).not.toContain(t)
     expect(disks[PROD].keychain.size).toBe(0) // legacy tokens were not migrated into the credential store
-    expect(disks[PROD].marker).toBe(false) // consumed once
+    expect(disks[PROD].marker).toBe(false) // cleared after the cleanup succeeded
     expect(prefs.loadPrefs()).toMatchObject({ theme: "dark", zoom: 1.1 })
     unmount()
     expect(disks[QA].keychain).toEqual(qaBefore.keychain)
@@ -237,7 +238,7 @@ describe("keep-data uninstall with synthetic app data", () => {
     expect(localStorage.getItem("gravitre.desktop.session")).not.toContain(TOKENS[PROD].accessToken)
   })
 
-  it("the marker is consumed once: the next launch after a fresh sign-in restores it", async () => {
+  it("the marker is cleared after a successful cleanup: the next launch after a fresh sign-in restores it", async () => {
     await use(PROD)
     uninstallKeepData(PROD)
     mount(PROD)
@@ -265,5 +266,92 @@ describe("keep-data uninstall with synthetic app data", () => {
     const keys = Object.keys(snapshot())
     expect(keys.some((k) => k.startsWith("gravitre.desktop.unconfirmed:"))).toBe(true)
     expect(keys.some((k) => k.startsWith("gravitre.desktop.agent:"))).toBe(true)
+  })
+})
+
+/** One app launch of `identity` through the restore boundary, with web storage saved back to its disk afterwards. */
+async function launch(identity: typeof PROD | typeof QA, profileName: "production" | "qa" = "production") {
+  mount(identity)
+  const { session, profile } = await modules()
+  const restored = await session.restoreSession(profileName === "qa" ? QA_PROFILE : profile.PRODUCTION_PROFILE)
+  unmount()
+  return restored
+}
+
+/** An uninstall whose own credential removal failed (store unreachable: exit 1) but which left the marker. */
+function uninstallWithStoreUnreachable(identity: string) {
+  disks[identity].marker = true
+}
+
+describe("keep-data uninstall: fail-closed recovery at the restore boundary (synthetic failure injection)", () => {
+  it("credential cleanup fails: nothing is restored, the marker stays, and the next launch finishes the cleanup", async () => {
+    await use(PROD)
+    await use(QA)
+    leaveLegacySignIn(PROD)
+    const qaBefore = { keychain: new Map(disks[QA].keychain), local: { ...disks[QA].local } }
+    uninstallWithStoreUnreachable(PROD)
+    disks[PROD].fail.add("secret_delete")
+    expect(await launch(PROD)).toBeNull()
+    expect(disks[PROD].marker).toBe(true) // kept: the cleanup isn't known to have succeeded
+    expect(disks[PROD].keychain.get("session")).toContain(TOKENS[PROD].accessToken) // still there: the store refused
+    for (const t of Object.values(TOKENS[PROD])) expect(everyStoredString(disks[PROD].local)).not.toContain(t)
+    disks[PROD].fail.clear()
+    expect(await launch(PROD)).toBeNull() // still nothing restored
+    expect(disks[PROD].keychain.size).toBe(0)
+    expect(disks[PROD].marker).toBe(false) // cleared only now, after the cleanup succeeded
+    for (const key of Object.keys(disks[PROD].local)) expect(ACCOUNT_DATA.some((re) => re.test(key)), key).toBe(false)
+    expect(disks[QA].keychain).toEqual(qaBefore.keychain)
+    expect(disks[QA].local).toEqual(qaBefore.local)
+  })
+
+  it("clearing the marker fails: nothing is restored and the marker stays for the next launch", async () => {
+    await use(PROD)
+    uninstallKeepData(PROD)
+    disks[PROD].fail.add("clear_uninstall_marker")
+    expect(await launch(PROD)).toBeNull()
+    expect(disks[PROD].marker).toBe(true)
+    expect(Object.keys(disks[PROD].local).some((k) => ACCOUNT_DATA.some((re) => re.test(k)))).toBe(false)
+    disks[PROD].fail.clear()
+    expect(await launch(PROD)).toBeNull()
+    expect(disks[PROD].marker).toBe(false)
+  })
+
+  it("the marker can't be read: nothing is restored or migrated, nothing is deleted, and the next launch decides", async () => {
+    await use(PROD)
+    leaveLegacySignIn(PROD)
+    disks[PROD].keychain.clear()
+    uninstallKeepData(PROD)
+    disks[PROD].fail.add("uninstall_marker_state")
+    invoke.mockClear()
+    expect(await launch(PROD)).toBeNull()
+    expect(invoke.mock.calls.map(([cmd]) => cmd).filter((c) => c.startsWith("secret_"))).toEqual([]) // no credential touched
+    expect(disks[PROD].keychain.size).toBe(0) // legacy tokens were not migrated
+    expect(disks[PROD].marker).toBe(true)
+    disks[PROD].fail.clear()
+    expect(await launch(PROD)).toBeNull()
+    for (const t of Object.values(TOKENS[PROD])) expect(everyStoredString(disks[PROD].local)).not.toContain(t)
+    expect(disks[PROD].keychain.size).toBe(0)
+    expect(disks[PROD].marker).toBe(false)
+  })
+
+  it("an ordinary update whose marker read fails keeps the sign-in for the next launch", async () => {
+    await use(PROD)
+    disks[PROD].fail.add("uninstall_marker_state")
+    expect(await launch(PROD)).toBeNull() // fail closed this launch
+    expect(disks[PROD].keychain.get("session")).toContain(TOKENS[PROD].accessToken) // nothing deleted
+    disks[PROD].fail.clear()
+    expect(await launch(PROD)).toMatchObject({ accessToken: TOKENS[PROD].accessToken, orgId: "org_synthetic_prod" })
+    expect(Object.keys(disks[PROD].local).some((k) => k.startsWith("gravitre.desktop.unconfirmed:"))).toBe(true)
+  })
+
+  it("a sibling identity's failures never touch this identity", async () => {
+    await use(PROD)
+    await use(QA)
+    uninstallWithStoreUnreachable(QA)
+    disks[QA].fail.add("secret_delete")
+    expect(await launch(QA, "qa")).toBeNull()
+    expect(disks[QA].marker).toBe(true)
+    expect(await launch(PROD)).toMatchObject({ accessToken: TOKENS[PROD].accessToken })
+    expect(disks[PROD].marker).toBe(false)
   })
 })

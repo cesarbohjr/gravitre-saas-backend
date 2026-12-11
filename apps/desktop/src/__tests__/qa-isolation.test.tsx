@@ -17,6 +17,7 @@ const invoke = vi.fn(async (cmd: string, args: { name: string; value?: string })
   if (cmd === "secret_get") return keychain.get(args.name) ?? null
   if (cmd === "secret_set") return void keychain.set(args.name, args.value!)
   if (cmd === "secret_delete") return void keychain.delete(args.name)
+  if (cmd === "uninstall_marker_state") return false // no uninstall since the last launch
   throw new Error(cmd)
 })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
@@ -99,7 +100,7 @@ describe("session restore is bound to this build's profile", () => {
     const s = await session()
     expect(await s.restoreSession(QA)).toBeNull()
     // The uninstall-marker check (no credential involved) comes first; no secret is ever read.
-    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["take_uninstall_marker", "secret_delete"])
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["uninstall_marker_state", "secret_delete"])
     expect(localStorage.getItem(KEY)).toBeNull()
     expect(keychain.has("session")).toBe(false)
     expect(fetchSpy).not.toHaveBeenCalled()

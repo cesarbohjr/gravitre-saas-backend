@@ -9,9 +9,15 @@
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     DetailPrint "Removing the saved Gravitre sign-in from this Windows account"
+    ; Fail closed: ExecWait leaves $0 unchanged and sets the error flag when the binary can't be started, so start
+    ; from a failure code and only exit code 0 counts as removed.
+    StrCpy $0 -1
+    ClearErrors
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-saved-credentials' $0
-    ${If} $0 <> 0
-      DetailPrint "Gravitre could not remove its saved sign-in (exit code $0). Remove it in Credential Manager: Windows Credentials, session.${BUNDLEID}."
+    ${If} ${Errors}
+    ${OrIf} $0 <> 0
+      DetailPrint "Gravitre could not confirm that its saved sign-in was removed (exit code $0). Remove it in Credential Manager: Windows Credentials, session.${BUNDLEID}."
+      MessageBox MB_ICONEXCLAMATION|MB_OK "Gravitre could not confirm that its saved sign-in was removed from this Windows account (exit code $0).$\r$\n$\r$\nTo remove it yourself, open Credential Manager, choose Windows Credentials and remove session.${BUNDLEID}." /SD IDOK
     ${EndIf}
   ${EndIf}
 !macroend

@@ -87,11 +87,19 @@ fn secret_delete(app: AppHandle, name: String) -> Result<(), String> {
     }
 }
 
-/// True once after this identity was uninstalled (see secrets::handle_removal_flag); reading it removes the marker.
+/// Whether this identity was uninstalled and the restore boundary hasn't finished its cleanup yet
+/// (see secrets::handle_removal_flag). Err when that can't be told; reading never removes the marker.
 #[tauri::command]
-fn take_uninstall_marker(app: AppHandle) -> bool {
+fn uninstall_marker_state(app: AppHandle) -> Result<bool, String> {
     let identifier = app.config().identifier.clone();
-    secrets::take_uninstall_marker(secrets::uninstall_marker_path(dirs::data_dir(), &identifier))
+    secrets::uninstall_marker_state(secrets::uninstall_marker_path(dirs::data_dir(), &identifier))
+}
+
+/// Removes the marker; the restore boundary calls this only after its cleanup succeeded.
+#[tauri::command]
+fn clear_uninstall_marker(app: AppHandle) -> Result<(), String> {
+    let identifier = app.config().identifier.clone();
+    secrets::clear_uninstall_marker(secrets::uninstall_marker_path(dirs::data_dir(), &identifier))
 }
 
 #[tauri::command]
@@ -189,7 +197,8 @@ pub fn run() {
             secret_get,
             secret_set,
             secret_delete,
-            take_uninstall_marker
+            uninstall_marker_state,
+            clear_uninstall_marker
         ])
         .manage(TrayState(Mutex::new(None)))
         .on_window_event(|window, event| {

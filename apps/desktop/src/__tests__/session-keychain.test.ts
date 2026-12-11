@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const keychain = new Map<string, string>()
 let keychainDown = false
 const invoke = vi.fn(async (cmd: string, args: { name: string; value?: string }) => {
+  // The uninstall marker is a file in the app-data folder, not in the credential store, so it reads either way.
+  if (cmd === "uninstall_marker_state") return false // no uninstall since the last launch
   if (keychainDown) throw new Error("no secret service")
   if (cmd === "secret_get") return keychain.get(args.name) ?? null
   if (cmd === "secret_set") return void keychain.set(args.name, args.value!)
