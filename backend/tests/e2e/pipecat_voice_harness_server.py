@@ -33,15 +33,22 @@ from typing import Any, AsyncGenerator
 
 # Settings must load, but nothing here may reach a real service: Supabase,
 # Redis, the model and embeddings are replaced below, and
-# _install_egress_guard() refuses any non-loopback connection. Empty CI
-# secrets count as unset.
+# _install_egress_guard() refuses any non-loopback connection. Service
+# endpoints and keys are always the test values, never inherited CI secrets,
+# so isolation does not depend on what the runner happens to provide.
+os.environ.update(
+    {
+        "SUPABASE_URL": "https://test.supabase.co",
+        "SUPABASE_ANON_KEY": "anon-test",
+        "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
+        "SUPABASE_JWT_SECRET": "jwt-secret-test",
+        "OPENAI_API_KEY": "sk-test-openai",
+    }
+)
+for _key in ("ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "ELEVENLABS_API_KEY", "VOYAGE_API_KEY", "REDIS_URL"):
+    os.environ.pop(_key, None)
 for _key, _value in {
     "APP_ENV": "dev",
-    "SUPABASE_URL": "https://test.supabase.co",
-    "SUPABASE_ANON_KEY": "anon-test",
-    "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
-    "SUPABASE_JWT_SECRET": "jwt-secret-test",
-    "OPENAI_API_KEY": "sk-test-openai",
     # The guard asserts the exact reply; a slow CI runner would otherwise get
     # the deep-turn "one moment" acknowledgement spoken ahead of it.
     "VOICE_DEEP_ACK_SECONDS": "0",
@@ -215,6 +222,16 @@ def _install_fakes() -> None:
         raise RuntimeError("provider-free harness: no OpenAI client")
 
     embedding._get_sync_openai_client = no_openai  # type: ignore[assignment]
+
+    # Count acoustic scheduling at the real pipeline boundary instead of
+    # running background analysis and audit writes in the isolated harness.
+    from app.services import voice_acoustic_signal
+
+    def counted_acoustic_analysis(**_kwargs: Any) -> None:
+        STATE["live_acoustic_analysis_calls"] = STATE.get("live_acoustic_analysis_calls", 0) + 1
+
+    STATE["live_acoustic_analysis_calls"] = 0
+    voice_acoustic_signal.schedule_acoustic_analysis = counted_acoustic_analysis  # type: ignore[assignment]
     assistant_router.get_supabase_client = fake_client  # type: ignore[assignment]
     assistant_router._remember_completed_turn = lambda **_kwargs: None  # type: ignore[assignment]
     chat_turn_cancel_service.get_redis_client = lambda _settings=None: None  # type: ignore[assignment]
@@ -310,6 +327,7 @@ def build_app() -> FastAPI:
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
             tts_service=ToneTTS(sample_rate=24000),
         )
+        STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
         await PipelineRunner(handle_sigint=False).run(task)
 
     return app
