@@ -1,3 +1,4 @@
+import path from "node:path"
 import { defineConfig, devices } from "@playwright/test"
 
 /**
@@ -11,6 +12,16 @@ const port = new URL(baseURL).port || "3001"
 // Firefox and WebKit are opt-in (FJ_ENGINES=all): they need their own browser builds for the pinned
 // Playwright, which a Chromium-only machine doesn't have. Their results are reported separately.
 const otherEngines = process.env.FJ_ENGINES === "all"
+/**
+ * Candidate screenshots for review (FJ_CANDIDATES=<dir>): written there, never into the reviewed baselines. Used to
+ * prepare Firefox and WebKit images for a reviewer; nothing is compared and nothing becomes a baseline until a
+ * person approves the images and they are copied into __screenshots__ with BROWSER.json updated.
+ */
+const candidates = process.env.FJ_CANDIDATES ? path.resolve(process.env.FJ_CANDIDATES) : null
+const reviewed = path.resolve(__dirname, "e2e/front-journey/__screenshots__")
+if (candidates && (candidates === reviewed || candidates.startsWith(reviewed + path.sep))) {
+  throw new Error("FJ_CANDIDATES must not be inside the reviewed baselines (e2e/front-journey/__screenshots__)")
+}
 
 export default defineConfig({
   testDir: "./e2e/front-journey",
@@ -23,7 +34,9 @@ export default defineConfig({
   reporter: [["list"], ["junit", { outputFile: "e2e/front-journey/results/junit.xml" }]],
   outputDir: "e2e/front-journey/results/artifacts",
   // Reviewed screenshot baselines: one directory per project, no OS suffix; they are Linux renders.
-  snapshotPathTemplate: "{testDir}/__screenshots__/{projectName}/{testFilePath}/{arg}{ext}",
+  snapshotPathTemplate: candidates
+    ? `${candidates}/{projectName}/{testFilePath}/{arg}{ext}`
+    : "{testDir}/__screenshots__/{projectName}/{testFilePath}/{arg}{ext}",
   use: {
     baseURL,
     trace: "retain-on-failure",

@@ -30,6 +30,9 @@ const BROWSER_MISMATCH = (engine: string, running: string, reviewed: string | nu
     ? `The baselines were reviewed on ${engine} ${reviewed}; this run uses ${running}. Run with the pinned browser (PLAYWRIGHT_BROWSERS_PATH holding chromium-${String(REVIEWED.chromiumBuild)}), or re-render and review the baselines and update BROWSER.json.`
     : `No baselines were reviewed on ${engine}; this run uses ${running}. Nothing can be compared until a reviewer approves ${engine} baselines.`
 
+/** Candidate mode (FJ_CANDIDATES, see the config): render for review on any browser, compare nothing. */
+const CANDIDATES = Boolean(process.env.FJ_CANDIDATES)
+
 const FIXED_TIME = new Date("2026-12-09T12:00:00Z")
 const SEED = 20261209
 
@@ -47,6 +50,7 @@ const SHOTS: Shot[] = [
 
 test.describe("Reviewed screenshot baselines (fixtures)", () => {
   test("runs on the browser the baselines were reviewed on", async ({ browser, browserName }) => {
+    test.skip(CANDIDATES, "Candidate run: images are written for review, not compared")
     const running = browser.version()
     const reviewed = reviewedFor(browserName)
     expect(running, BROWSER_MISMATCH(browserName, running, reviewed)).toBe(reviewed)
@@ -55,7 +59,7 @@ test.describe("Reviewed screenshot baselines (fixtures)", () => {
   for (const s of SHOTS) {
     test(s.name, async ({ page, browser, browserName }) => {
       const reviewed = reviewedFor(browserName)
-      test.skip(browser.version() !== reviewed, BROWSER_MISMATCH(browserName, browser.version(), reviewed))
+      test.skip(!CANDIDATES && browser.version() !== reviewed, BROWSER_MISMATCH(browserName, browser.version(), reviewed))
       await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
       await page.clock.install({ time: FIXED_TIME })
       await page.addInitScript((seed: number) => {
