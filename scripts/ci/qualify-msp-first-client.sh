@@ -289,6 +289,76 @@ if ! "${sql[@]}" --single-transaction -f - <"$d/billing-prelude.sql" >/dev/null 
   echo 'Billing prerequisite transaction failed'
   exit 1
 fi
+# The repository ledger cannot bootstrap an empty database in file order: four
+# migrations depend on an object that production already had (a table created
+# by a later migration, a seeded organization, or an unrecorded column). The
+# migrations themselves stay byte-identical; at each boundary only this
+# disposable database receives the prerequisite, then replay resumes. The same
+# boundaries are named for production-history replay in
+# scripts/migration_recovery/candidate.py.
+boundary_prelude() {
+  python - "$d/supabase/migrations" "$1" <<'PY'
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+root, boundary = Path(sys.argv[1]), sys.argv[2]
+absent = "DO $$ BEGIN IF {} THEN RAISE EXCEPTION 'Unexpected {} boundary'; END IF; END $$;"
+# boundary: (later migration, pinned blob, table, statement length)
+later = {
+    "20260703170000": ("20260708150000_notifications.sql",
+                       "8eadebadd803ac96ebb964d9541da1ef92a85498", "notifications", 529),
+    "20260705050000": ("20260709200000_extended_intelligence_engine.sql",
+                       "c71881435d3781c709505173e8d07c297658ee50", "organization_process_inventory", 452),
+    "20260811175745": ("20260811180000_platform_knowledge_fabric.sql",
+                       "60512dd4776ffd19d5eeaf2def29008800f60b63", "knowledge_sources", 1396),
+}
+if boundary in later:
+    name, blob, table, size = later[boundary]
+    path = root / name
+    if subprocess.run(["git", "hash-object", str(path)], capture_output=True, text=True,
+                      check=True).stdout.strip() != blob:
+        sys.exit("Prerequisite source changed")
+    pattern = rb"^CREATE TABLE IF NOT EXISTS public\." + table.encode() + rb" \([^;]+?^\);"
+    statements = re.findall(pattern, path.read_bytes(), re.M)
+    if len(statements) != 1 or len(statements[0]) != size:
+        sys.exit("Prerequisite definition mismatch")
+    print(absent.format(f"to_regclass('public.{table}') IS NOT NULL", table))
+    print(statements[0].decode("ascii"))
+    # The later migration enables RLS too; never leave the table open meanwhile.
+    print(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY;")
+elif boundary == "20260719180000":
+    # The migration seeds an allowlist row for a production smoke organization.
+    org = "f07e57c0-1501-4000-8000-c04e57a00001"
+    print(absent.format("to_regclass('public.test_credential_org_allowlist') IS NOT NULL OR "
+                        f"EXISTS (SELECT FROM public.organizations WHERE id='{org}'::uuid)", "test-org"))
+    print(f"INSERT INTO public.organizations (id, name) "
+          f"VALUES ('{org}'::uuid, 'disposable qualification precondition');")
+elif boundary == "20260805221000":
+    # Production column absent from every recorded CREATE; this migration indexes it.
+    print(absent.format("EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' "
+                        "AND table_name='runs' AND column_name='triggered_by')", "runs"))
+    print("ALTER TABLE public.runs ADD COLUMN IF NOT EXISTS triggered_by uuid;")
+else:
+    sys.exit("Unknown boundary")
+PY
+}
+for boundary in 20260703170000 20260705050000 20260719180000 20260805221000 20260811175745; do
+  for source in "${sources[@]}"; do
+    name=${source##*/}
+    if [[ ${name%%_*} < $boundary && ! -e supabase/migrations/$name ]]; then
+      cp -- "$source" "supabase/migrations/$name"
+    fi
+  done
+  "$cli" migration up --local >"$d/migrate.log" 2>&1 || migration_failure "resume-$boundary" "$?"
+  if ! boundary_prelude "$boundary" >"$d/prelude.sql" ||
+      ! "${sql[@]}" --single-transaction -f - <"$d/prelude.sql" >/dev/null 2>&1; then
+    echo "Bootstrap prerequisite failed: boundary=$boundary"
+    exit 1
+  fi
+  echo "Bootstrap prerequisite applied: boundary=$boundary"
+done
 cp -- "${sources[@]}" supabase/migrations/
 staged=(supabase/migrations/*.sql)
 (( ${#staged[@]} == ${#sources[@]} ))
@@ -318,10 +388,15 @@ DO $$ DECLARE n text; pol record; BEGIN
            'org_idINSELECTom.org_idFROMorganization_membersomWHEREom.user_id=auth.uid'))
     THEN RAISE EXCEPTION 'Unexpected final billing policy'; END IF;
   END LOOP;
+  FOREACH n IN ARRAY ARRAY['notifications','organization_process_inventory','knowledge_sources'] LOOP
+    IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid=('public.'||n)::regclass)
+       OR NOT EXISTS (SELECT FROM pg_policies WHERE schemaname='public' AND tablename=n)
+    THEN RAISE EXCEPTION 'Unexpected final prerequisite access'; END IF;
+  END LOOP;
 END $$;
 COMMIT;
 SQL
-  echo 'Final billing access verification failed'
+  echo 'Final billing and prerequisite access verification failed'
   exit 1
 fi
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin mspfixture
