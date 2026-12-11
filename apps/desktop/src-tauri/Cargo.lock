@@ -1527,6 +1527,7 @@ dependencies = [
 name = "gravitre-desktop"
 version = "0.4.1"
 dependencies = [
+ "dirs 6.0.0",
  "keyring",
  "serde",
  "serde_json",

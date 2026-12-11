@@ -50,9 +50,14 @@ where
 /// None when the flag isn't present (a normal launch, or an update's relaunch): nothing is removed. Otherwise the
 /// process exit code and the line to log: 0 when this identity's entries were removed or absent, 1 when the store
 /// couldn't be reached.
+///
+/// Before removing anything it leaves the uninstall marker (`mark`), so the next launch's restore boundary treats the
+/// app as uninstalled even where removal fails, and restores nothing. An update never passes the flag, so it leaves
+/// no marker and the sign-in and legacy migration carry on.
 pub fn handle_removal_flag<I, E>(
     args: I,
     identifier: &str,
+    mark: impl FnOnce() -> Result<(), String>,
     delete: impl FnMut(&str, &str) -> Result<bool, E>,
 ) -> Option<(i32, String)>
 where
@@ -62,10 +67,40 @@ where
     if !wants_credential_removal(args) {
         return None;
     }
-    Some(match remove_saved_credentials(identifier, delete) {
-        Ok(n) => (0, format!("removed {n} saved credential(s) for {identifier}")),
-        Err(err) => (1, format!("could not remove saved credentials for {identifier}: {err}")),
+    let marked = mark();
+    Some(match (remove_saved_credentials(identifier, delete), marked) {
+        (Ok(n), Ok(())) => (0, format!("removed {n} saved credential(s) for {identifier}")),
+        (Ok(n), Err(err)) => (1, format!("removed {n} saved credential(s) for {identifier}, but could not leave the uninstall marker: {err}")),
+        (Err(err), _) => (1, format!("could not remove saved credentials for {identifier}: {err}")),
     })
+}
+
+/// File name of the uninstall marker in this identity's app-data folder. It holds no secret: only that the app was
+/// uninstalled. Deleting the app data (NSIS checkbox) removes it along with everything else.
+pub const UNINSTALL_MARKER: &str = "uninstalled-keep-data";
+
+/// `<data dir>/<identifier>/uninstalled-keep-data`: the same folder Tauri uses for app data on desktop
+/// (dirs::data_dir joined with the identifier). Both the removal flag and the next launch use this function.
+pub fn uninstall_marker_path(data_dir: Option<std::path::PathBuf>, identifier: &str) -> Option<std::path::PathBuf> {
+    secret_key(identifier, SECRET_NAMES[0]).ok()?;
+    Some(data_dir?.join(identifier).join(UNINSTALL_MARKER))
+}
+
+/// Leaves the marker (creating the folder if needed).
+pub fn write_uninstall_marker(path: Option<std::path::PathBuf>) -> Result<(), String> {
+    let path = path.ok_or("no app-data folder for this identity")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, b"uninstalled\n").map_err(|e| e.to_string())
+}
+
+/// Reads and removes the marker: true once after an uninstall, false otherwise.
+pub fn take_uninstall_marker(path: Option<std::path::PathBuf>) -> bool {
+    match path {
+        Some(p) if p.is_file() => std::fs::remove_file(&p).is_ok() || !p.exists(),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -153,9 +188,14 @@ mod tests {
         }
 
         fn run(store: &mut BTreeSet<(String, String)>, args: Vec<String>, identity: &str) -> Option<(i32, String)> {
-            handle_removal_flag(args, identity, |service, account| {
+            let mut marked = false;
+            let out = handle_removal_flag(args, identity, || { marked = true; Ok(()) }, |service, account| {
                 Ok::<bool, String>(store.remove(&(service.to_string(), account.to_string())))
-            })
+            });
+            let f = fixture();
+            let expected = if out.is_some() { &f["marker_after_uninstall"] } else { &f["marker_after_update"] };
+            assert_eq!(Some(marked), expected.as_bool(), "uninstall marker");
+            out
         }
 
         #[test]
@@ -182,9 +222,38 @@ mod tests {
         }
 
         #[test]
+        fn marker_is_written_once_read_once_and_kept_per_identity() {
+            use super::super::{take_uninstall_marker, uninstall_marker_path, write_uninstall_marker};
+            let f = fixture();
+            let dir = std::env::temp_dir().join(format!("gravitre-marker-{}", std::process::id()));
+            let prod = uninstall_marker_path(Some(dir.clone()), f["identity"].as_str().unwrap());
+            let qa = uninstall_marker_path(Some(dir.clone()), f["other_identity"].as_str().unwrap());
+            assert!(uninstall_marker_path(Some(dir.clone()), "com.example.other").is_none());
+            assert!(!take_uninstall_marker(prod.clone()), "no marker before an uninstall");
+            write_uninstall_marker(prod.clone()).unwrap();
+            assert!(!take_uninstall_marker(qa.clone()), "the sibling identity has its own marker");
+            assert!(take_uninstall_marker(prod.clone()));
+            assert!(!take_uninstall_marker(prod), "consumed once");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        #[test]
+        fn marker_failure_still_removes_credentials_and_exits_1() {
+            let f = fixture();
+            let mut disposable = store(&f["store_before"]);
+            let (code, line) = handle_removal_flag(args(&f["uninstall_args"]), f["identity"].as_str().unwrap(), || Err("read-only".into()), |s, a| {
+                Ok::<bool, String>(disposable.remove(&(s.to_string(), a.to_string())))
+            })
+            .expect("flag handled");
+            assert_eq!(code, 1);
+            assert!(line.contains("uninstall marker"));
+            assert_eq!(disposable, store(&f["store_after_uninstall"]));
+        }
+
+        #[test]
         fn unreachable_store_exits_1_and_reports_it() {
             let f = fixture();
-            let out = handle_removal_flag(args(&f["uninstall_args"]), f["identity"].as_str().unwrap(), |_, _| {
+            let out = handle_removal_flag(args(&f["uninstall_args"]), f["identity"].as_str().unwrap(), || Ok(()), |_, _| {
                 Err::<bool, String>("no secret service".into())
             });
             let (code, line) = out.expect("flag handled");

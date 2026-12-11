@@ -87,6 +87,13 @@ fn secret_delete(app: AppHandle, name: String) -> Result<(), String> {
     }
 }
 
+/// True once after this identity was uninstalled (see secrets::handle_removal_flag); reading it removes the marker.
+#[tauri::command]
+fn take_uninstall_marker(app: AppHandle) -> bool {
+    let identifier = app.config().identifier.clone();
+    secrets::take_uninstall_marker(secrets::uninstall_marker_path(dirs::data_dir(), &identifier))
+}
+
 #[tauri::command]
 fn show_companion_window(app: AppHandle) -> Result<(), String> {
     show_main(&app);
@@ -138,7 +145,8 @@ pub fn run() {
     // `--remove-saved-credentials`: run by the Windows uninstaller (or by hand) to delete this app identity's saved
     // session from the OS credential store, then exit. No window, tray or single-instance hand-off starts.
     let identifier = context.config().identifier.clone();
-    if let Some((code, line)) = secrets::handle_removal_flag(std::env::args(), &identifier, |service, account| {
+    let marker = secrets::uninstall_marker_path(dirs::data_dir(), &identifier);
+    if let Some((code, line)) = secrets::handle_removal_flag(std::env::args(), &identifier, || secrets::write_uninstall_marker(marker), |service, account| {
         match keyring::Entry::new(service, account)?.delete_credential() {
             Ok(()) => Ok(true),
             Err(keyring::Error::NoEntry) => Ok(false),
@@ -180,7 +188,8 @@ pub fn run() {
             set_tray_status,
             secret_get,
             secret_set,
-            secret_delete
+            secret_delete,
+            take_uninstall_marker
         ])
         .manage(TrayState(Mutex::new(None)))
         .on_window_event(|window, event| {

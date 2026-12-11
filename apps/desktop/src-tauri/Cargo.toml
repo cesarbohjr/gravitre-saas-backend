@@ -22,6 +22,8 @@ tauri-plugin-store = "2"
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The app-data folder for the uninstall marker, before any Tauri app exists (same crate Tauri resolves it with).
+dirs = "6"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

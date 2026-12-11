@@ -137,10 +137,24 @@ Until the first launch after reinstall, these entries stay in the folder; tickin
 uninstall. The earlier version of this table (at `3e156b8`) left out the unconfirmed-decision entries, which then
 survived a reinstall; fixed at the commit below. Ticking **Delete the application data** (NSIS) removes the folder.
 
+**Uninstall versus upgrade (restore boundary).** `--remove-saved-credentials`, which the NSIS uninstaller runs and an
+update (`/UPDATE`) doesn't, first leaves a non-secret marker, `<data dir>/<identifier>/uninstalled-keep-data`
+(`%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `~/.local/share` on Linux). At the next launch,
+before any legacy-token migration, the app reads and removes the marker. If it was there, nothing is restored:
+- tokens an older build left in web storage;
+- a sign-in attempt still inside its five minutes;
+- the session record, unconfirmed decisions and agent choices;
+- any credential entry left behind.
+
+Preferences stay. With no marker (an ordinary upgrade), legacy tokens migrate into the credential store and the sign-in
+continues. Each identity has its own marker. Deleting the app data removes it too. If the marker can't be written,
+the credentials are still removed and the flag exits 1.
+
 **Coverage, reported separately**
 
 | | Covered | How | Status |
 |---|---|---|---|
+| Restore boundary, immediate reinstall | Synthetic legacy tokens and an unexpired sign-in attempt aren't restored after uninstall, and legacy tokens aren't migrated; the marker is consumed once; an ordinary upgrade migrates legacy tokens; preferences and the QA identity survive | `uninstall-keep-data.test.ts` (10 tests); `cargo test --lib secrets` (11, incl. marker per identity and marker failure); Linux real binary writes the production marker only | **PASS (local)** |
 | Production entry point, disposable store | `secrets::handle_removal_flag` (what `run()` calls for `--remove-saved-credentials`) on the store in `apps/desktop/tests/fixtures/keep-data-uninstall.json`: this identity removed, QA and unrelated entries kept, second run exit 0, update/normal launch removes nothing, unreachable store exits 1 | `cargo test --lib secrets` (9 tests) | **PASS (local)** |
 | App logic after uninstall, every platform | Reinstall from the entry point's result: nobody signed in; session record, unconfirmed decisions and agent choices removed by default; benign preferences kept; no token on disk; QA identity's credential and data untouched; an update keeps the sign-in and its data | `apps/desktop/src/__tests__/uninstall-keep-data.test.ts` (7 tests, synthetic data, two identities) | **PASS (local)** |
 | Linux, real binary | Disposable HOME, private D-Bus, throwaway keyring | Probe above | **PASS (local)**; not a launch target |

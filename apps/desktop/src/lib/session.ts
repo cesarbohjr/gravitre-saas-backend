@@ -95,12 +95,33 @@ function writeMeta(session: DesktopSession, storageGeneration: string) {
 export async function restoreSession(profile: DesktopProfile | { error: string } = BUILD_PROFILE): Promise<DesktopSession | null> {
   // A build without a usable profile restores nothing and touches no credential.
   if ("error" in profile) return null
+  // First, before any migration: was this app identity explicitly uninstalled since it last ran? The uninstaller's
+  // credential removal (`--remove-saved-credentials`) leaves a marker; an update never runs it. After an uninstall
+  // nothing is restored, not even tokens an older build left in web storage or a sign-in attempt still in its window.
+  if (inTauri() && (await takeUninstallMarker())) {
+    localStorage.removeItem(KEY)
+    clearPendingSignIn()
+    forgetAccountData()
+    await queue(() => secret("secret_delete", {}).catch(() => {}))
+    persistence = "keychain"
+    return null
+  }
   const session = await restore(profile)
   // Signed out at startup (after sign-out, or a reinstall whose saved credential the uninstaller removed): drop
   // the account's data that sign-out drops, so a later sign-in is never told about this account's decisions. Not
   // when a sign-in finished during the restore and already wrote its own record.
   if (!session && inTauri() && localStorage.getItem(KEY) === null) forgetAccountData()
   return session
+}
+
+/** Reads and removes the uninstall marker. False when there is none, or when it can't be read (an ordinary launch). */
+async function takeUninstallMarker(): Promise<boolean> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core")
+    return (await invoke<boolean>("take_uninstall_marker")) === true
+  } catch {
+    return false
+  }
 }
 
 /** What sign-out removes from this computer besides the session: unconfirmed decisions and agent choices. */

@@ -98,7 +98,8 @@ describe("session restore is bound to this build's profile", () => {
     stored({ apiBase: PROD_API, appBase: "https://gravitre.app" })
     const s = await session()
     expect(await s.restoreSession(QA)).toBeNull()
-    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["secret_delete"])
+    // The uninstall-marker check (no credential involved) comes first; no secret is ever read.
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["take_uninstall_marker", "secret_delete"])
     expect(localStorage.getItem(KEY)).toBeNull()
     expect(keychain.has("session")).toBe(false)
     expect(fetchSpy).not.toHaveBeenCalled()

@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const PROD = "app.gravitre.desktop"
 const QA = "app.gravitre.desktop.qa"
-type Disk = { keychain: Map<string, string>; local: Record<string, string> }
+type Disk = { keychain: Map<string, string>; local: Record<string, string>; marker: boolean }
 const disks: Record<string, Disk> = {}
 let active = PROD
 
@@ -22,6 +22,12 @@ const invoke = vi.fn(async (cmd: string, args: { name: string; value?: string })
   if (cmd === "secret_get") return keychain.get(args.name) ?? null
   if (cmd === "secret_set") return void keychain.set(args.name, args.value!)
   if (cmd === "secret_delete") return void keychain.delete(args.name)
+  if (cmd === "take_uninstall_marker") {
+    // The non-secret marker the removal entry point leaves in the app-data folder; reading it removes it.
+    const had = disks[active].marker
+    disks[active].marker = false
+    return had
+  }
   throw new Error(cmd)
 })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
@@ -106,6 +112,17 @@ function uninstallKeepData(identity: string) {
     const before = (fixture.store_before as Entry[]).filter((e) => e.service === id).map((e) => e.account)
     for (const account of before) if (!kept.includes(account)) disks[id].keychain.delete(account)
   }
+  disks[identity].marker = fixture.marker_after_uninstall
+}
+
+/** Data an older build left in web storage: tokens in the session record, before they moved to the keychain. */
+function leaveLegacySignIn(identity: typeof PROD | typeof QA) {
+  disks[identity].local["gravitre.desktop.session"] = JSON.stringify({ ...SESSIONS[identity] })
+}
+
+/** A sign-in started a moment ago, still inside its five minutes. */
+function leaveFreshSignInAttempt(identity: string) {
+  disks[identity].local["gravitre.desktop.signin"] = JSON.stringify({ code: "XYZ789", startedAt: Date.now() - 1000 })
 }
 
 function everyStoredString(local: Record<string, string>): string {
@@ -114,8 +131,8 @@ function everyStoredString(local: Record<string, string>): string {
 
 beforeEach(() => {
   ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
-  disks[PROD] = { keychain: new Map(), local: {} }
-  disks[QA] = { keychain: new Map(), local: {} }
+  disks[PROD] = { keychain: new Map(), local: {}, marker: false }
+  disks[QA] = { keychain: new Map(), local: {}, marker: false }
   localStorage.clear()
 })
 
@@ -183,6 +200,55 @@ describe("keep-data uninstall with synthetic app data", () => {
     const { session } = await modules()
     expect(await session.restoreSession(QA_PROFILE)).toMatchObject({ accessToken: TOKENS[QA].accessToken, orgId: "org_synthetic_qa" })
     expect(Object.keys(snapshot()).some((k) => k.startsWith("gravitre.desktop.unconfirmed:org_synthetic_qa"))).toBe(true)
+  })
+
+  it("immediate reinstall restores neither legacy sign-in data nor an unexpired sign-in attempt", async () => {
+    await use(PROD)
+    await use(QA)
+    leaveLegacySignIn(PROD)
+    leaveFreshSignInAttempt(PROD)
+    const qaBefore = { keychain: new Map(disks[QA].keychain), local: { ...disks[QA].local } }
+    uninstallKeepData(PROD)
+    mount(PROD)
+    const { session, prefs, profile } = await modules()
+    expect(await session.restoreSession(profile.PRODUCTION_PROFILE)).toBeNull()
+    expect(session.loadPendingSignIn()).toBeNull()
+    const left = snapshot()
+    expect(left["gravitre.desktop.session"]).toBeUndefined()
+    expect(left["gravitre.desktop.signin"]).toBeUndefined()
+    for (const t of Object.values(TOKENS[PROD])) expect(everyStoredString(left)).not.toContain(t)
+    expect(disks[PROD].keychain.size).toBe(0) // legacy tokens were not migrated into the credential store
+    expect(disks[PROD].marker).toBe(false) // consumed once
+    expect(prefs.loadPrefs()).toMatchObject({ theme: "dark", zoom: 1.1 })
+    unmount()
+    expect(disks[QA].keychain).toEqual(qaBefore.keychain)
+    expect(disks[QA].local).toEqual(qaBefore.local)
+  })
+
+  it("an ordinary upgrade still migrates legacy sign-in data and keeps the attempt it can finish", async () => {
+    await use(PROD)
+    leaveLegacySignIn(PROD)
+    disks[PROD].keychain.clear()
+    expect(disks[PROD].marker).toBe(fixture.marker_after_update)
+    mount(PROD)
+    const { session, profile } = await modules()
+    expect(await session.restoreSession(profile.PRODUCTION_PROFILE)).toMatchObject({ accessToken: TOKENS[PROD].accessToken, orgId: "org_synthetic_prod" })
+    await vi.waitFor(() => expect(disks[PROD].keychain.get("session")).toContain(TOKENS[PROD].accessToken))
+    expect(localStorage.getItem("gravitre.desktop.session")).not.toContain(TOKENS[PROD].accessToken)
+  })
+
+  it("the marker is consumed once: the next launch after a fresh sign-in restores it", async () => {
+    await use(PROD)
+    uninstallKeepData(PROD)
+    mount(PROD)
+    let m = await modules()
+    expect(await m.session.restoreSession(m.profile.PRODUCTION_PROFILE)).toBeNull()
+    m.session.saveSession(SESSIONS[PROD])
+    await vi.waitFor(() => expect(disks[PROD].keychain.get("session")).toContain(TOKENS[PROD].accessToken))
+    unmount()
+    mount(PROD)
+    m = await modules()
+    expect(await m.session.restoreSession(m.profile.PRODUCTION_PROFILE)).toMatchObject({ accessToken: TOKENS[PROD].accessToken })
   })
 
   it("an update (/UPDATE) keeps the sign-in", async () => {
