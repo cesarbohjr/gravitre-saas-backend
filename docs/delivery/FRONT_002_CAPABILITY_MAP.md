@@ -205,7 +205,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 | **Roles and gates** | M-OP is owner in the MSP org and member in a client org. Client data is shown only inside the client. Partner health grants follow Core's status. |
 | **UI states and claims** | A switch drops late answers and stale admin answers. A grant timeout is "couldn't be confirmed", not a failure that invites a second grant. |
 | **Evidence** | U: 6 web unit files; desktop `store-workspace-switch`. LR: `workspace-switch-authority` (same-tab, cross-tab and environment-switch cases); `msp-clients-isolation` on `/settings/clients` (member sees no join control; a cross-tab switch drops the client list and re-asks for the new org; a late client list isn't shown; a refused billing sync shows Core's reason after one call), desktop and phone, 9e3e478b2. AH: NOT RUN. |
-| **Status** | **Implemented** (U, LR); partner grant panel is U only |
+| **Status** | **Implemented** (U, LR); partner grant panel is U only. Row-by-row evidence for the Clients onboarding journey is in the slice below. |
 | **Owner** | Front (Claude): Clients UI and the workspace boundary. Core (Codex): MSP program, client relationships and wholesale billing. |
 
 ### Enterprise identity, federation and governance
@@ -244,6 +244,38 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 | **Status** | **Partial** |
 | **Owner** | Front (Claude): layouts and rendered checks. Release owner / QA: hosted roles, engines, human usability. |
 | | Native mobile (FRONT-007) is postlaunch and outside this map. |
+
+## Slice: MSP Settings → Clients onboarding (route × role × gate × state × evidence)
+
+Launch-critical journey for #638. Development baseline: `b16eb80` (Clients changes from `930059f`). Each row cites one test by file and exact title. `apps/web/__tests__/meta/capability-map-evidence.test.ts` fails if a cited test is renamed or removed. Kinds: U = vitest with mocked Core; LR = pinned Chromium journey with fixtures, desktop 1280×800 and Pixel 7.
+
+| Route | Role | Gate | State shown | Kind | Evidence |
+|---|---|---|---|---|---|
+| `/settings/clients` | S-O (owner, not a partner) | Owner/admin of a workspace that isn't a partner | Join invite | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “invites an owner of a normal workspace to join” |
+| `/settings/clients` | S-M (member, not a partner) | Not owner/admin | Explains why; no join control | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a member of a workspace that isn't a partner sees why, with no join control” |
+| `/settings/clients` | Partner member | Partner workspace, not owner/admin | Only owners and admins manage clients | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “tells partner members that only owners and admins manage clients” |
+| `/settings/clients` | M-OP (partner owner) | Partner, owner/admin | Client list with wholesale, resale, margin and totals | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “lists clients with wholesale, resale, margin and totals” |
+| `/settings/clients` | M-OP (partner owner) | Partner, no clients, billing not set up | How-it-works guide | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “shows the how-it-works guide when there are no clients and billing is not set up” |
+| `/settings/clients?org=…&env=…` (from desktop) | Any | Link names another workspace or environment | Locked: nothing from this workspace, no join/add/billing, no `/api/msp/*` read | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “opened from desktop for another workspace: no join, add or billing control until the workspace matches” |
+| `/settings/clients?org=…&env=…` | Any | Link names another workspace | No overview or client subscription | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “shows nothing from this workspace and offers no join or add until the person switches” |
+| `/settings/clients?org=…&env=…` | Any | Link matches the active workspace | Subscribes to this workspace's partner program | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “subscribes to this workspace's partner program once the link matches” |
+| Workspace switcher (shared nav) | Any | Link for another workspace or environment, or active one unknown | Clients link doesn't read the partner program | U | `apps/web/__tests__/lib/workspace-link.test.ts` › “is elsewhere for another workspace, another environment, or while the active one is unknown” |
+| `/settings/clients` | M-OP | Another tab switches workspace | Drops the partner's clients and billing; asks again for the new workspace | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “another tab switches the workspace: this tab drops the partner's clients and billing, and asks again for the new one” |
+| `/settings/clients` | M-OP | Late answer for the previous workspace | Never shown in the new workspace | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a late client list for the previous workspace is never shown in the new one” |
+| `/settings/clients` › Add client | M-OP | Create gets no answer (503) | Held: one POST, Create paused, survives reload | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a create with no answer (503) is held: one POST, Create paused, the hold survives a reload” |
+| `/settings/clients` › Add client | M-OP | Create answered 409 | Held, not called “nothing was created” | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a create answered with a conflict (409) is held, not called 'nothing was created'” |
+| `/settings/clients` › Add client | M-OP | Core refuses before writing (400/401/402/403/422) | Core's reason + “Nothing was created”; not held | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a refused create says nothing was created and isn't held” |
+| `/settings/clients` › Add client | M-OP | Core refuses before writing | Pre-create refusal set is exactly 400/401/402/403/422 | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “says nothing was created only for Core's pre-create refusals” |
+| `/settings/clients` (held) | M-OP | Same-name client appears in the list | Hold stays; the person confirms with “That's the one” | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a same-name client appearing in the list doesn't release the hold: the person confirms it” |
+| `/settings/clients` (held) | M-OP | Hold in storage | Note explains it and points to Organizations | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “is held from storage: the note explains it and points to Organizations” |
+| `/settings/clients` › Billing sync | M-OP | Core refuses the sync | Core's reason after one call; no retry | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a refused billing sync shows Core's reason and isn't retried” |
+| Desktop Settings › Clients | Any | Signed in | Opens web `/settings/clients` tagged with the session's workspace | U | `apps/desktop/src/__tests__/links-update-recovery.test.ts` › “opens Settings › Clients tagged with the session's workspace, like every other web link” |
+
+**Not covered by this slice (open):**
+- **AH (hosted, by role): NOT RUN.** The real browser-to-database run (an MSP owner creates a synthetic client, the row exists in the database, and the billing state matches Core) needs the Integration Lead runner signed in. Owner: Codex / Integration Lead.
+- **Idempotent create: BLOCKED on Core.** A held create is resolved by the person, because Core's create has no Idempotency-Key contract. Owner: Core (Codex).
+- **J (joined): NOT RUN.**
+- **Firefox/WebKit and screen readers: NOT RUN** (see `FRONT_HUMAN_VERIFICATION_CHECKLIST.md`).
 
 ## What this map shows is missing
 
