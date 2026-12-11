@@ -134,6 +134,27 @@ fn set_tray_status(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // `--remove-saved-credentials`: run by the Windows uninstaller (or by hand) to delete this app identity's saved
+    // session from the OS credential store, then exit. No window, tray or single-instance hand-off starts.
+    if secrets::wants_credential_removal(std::env::args()) {
+        let identifier = context.config().identifier.clone();
+        let result = secrets::remove_saved_credentials(&identifier, |service, account| {
+            match keyring::Entry::new(service, account)?.delete_credential() {
+                Ok(()) => Ok(true),
+                Err(keyring::Error::NoEntry) => Ok(false),
+                Err(e) => Err(e),
+            }
+        });
+        match result {
+            Ok(n) => log(&format!("removed {n} saved credential(s) for {identifier}")),
+            Err(err) => {
+                log(&format!("could not remove saved credentials for {identifier}: {err}"));
+                std::process::exit(1);
+            }
+        }
+        std::process::exit(0);
+    }
     let quick = quick_ask_shortcut();
     let talk = talk_shortcut();
     tauri::Builder::default()
@@ -235,6 +256,6 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Gravitre desktop");
 }

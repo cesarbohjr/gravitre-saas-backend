@@ -69,8 +69,11 @@ Artifacts: `src-tauri\target\release\bundle\nsis\Gravitre_0.4.1_x64-setup.exe` a
 | First run | Launch; SmartScreen | No "unknown publisher" warning (EV) or the expected reputation prompt (OV); sign in by browser code; session in Credential Manager |
 | Update | Install the next version's installer over this one | Same identifier, so the Credential Manager entry and settings stay; app shows the new version |
 | Rollback | Install the previous signed installer over the newer one (Tauri NSIS allows downgrade by default; check `bundle.windows.allowDowngrades` in the release config) | Previous version runs; session kept, or sign-in asked; never a broken state |
-| Uninstall (NSIS) | Settings → Apps → Gravitre → Uninstall, or `"%LOCALAPPDATA%\Gravitre\uninstall.exe" /S` | App and shortcuts removed. **The Credential Manager entry and WebView data remain** (no uninstall hook; product decision open) |
-| Uninstall (MSI) | `msiexec /x Gravitre_0.4.1_x64_en-US.msi /qn` | As above |
+| Uninstall (NSIS), keep app data | Settings → Apps → Gravitre → Uninstall, leave **Delete the application data** unticked | App and shortcuts removed. **The saved sign-in is removed** (Credential Manager → Windows Credentials → `session.app.gravitre.desktop` is gone). Settings and WebView data under `%APPDATA%` / `%LOCALAPPDATA%\app.gravitre.desktop` stay, so a reinstall keeps preferences and asks for sign-in |
+| Uninstall (NSIS), delete app data | Same, with **Delete the application data** ticked | As above, and the app-data folders are removed too |
+| Uninstall (NSIS), silent | `"%LOCALAPPDATA%\Gravitre\uninstall.exe" /S` | Saved sign-in removed; app data kept (the checkbox defaults to unticked) |
+| Update over this version | Run the next installer | Runs the old uninstaller with `/UPDATE`: the saved sign-in is **kept**, so an update never signs the person out |
+| Uninstall (MSI) | `msiexec /x Gravitre_0.4.1_x64_en-US.msi /qn` | App removed. **MSI runs no app hook, so the saved sign-in remains.** Ship NSIS as the Windows download, or run `"<install dir>\gravitre-desktop.exe" --remove-saved-credentials` first (release-owner decision) |
 | Tamper check | Change one byte of a copy of the signed `.exe`; run `Get-AuthenticodeSignature` | `HashMismatch`; Windows refuses or warns |
 
 ## macOS
@@ -99,10 +102,24 @@ Artifacts: `src-tauri/target/<target>/release/bundle/dmg/Gravitre_0.4.1_<arch>.d
 | First Voice use | Talk | One microphone prompt; refusal, no mic and busy mic each show their own fix |
 | Update | Replace `/Applications/Gravitre.app` with the next version | Keychain item (service `app.gravitre.desktop`, account `session`) and settings stay |
 | Rollback | Replace with the previous notarized app | Previous version runs; session kept or sign-in asked |
-| Uninstall | Quit; `rm -rf /Applications/Gravitre.app` | App removed. **Keychain item and `~/Library/Application Support/app.gravitre.desktop` remain** (policy open). Manual clean-up: `security delete-generic-password -s app.gravitre.desktop -a session` |
+| Uninstall | Quit; `"/Applications/Gravitre.app/Contents/MacOS/gravitre-desktop" --remove-saved-credentials`; then `rm -rf /Applications/Gravitre.app` | Saved sign-in removed from the Keychain (service `app.gravitre.desktop`, account `session`); app removed. `~/Library/Application Support/app.gravitre.desktop` stays unless deleted by hand. **Dragging the app to the Trash runs no app code, so the Keychain item then remains** (macOS has no uninstaller hook); manual clean-up: `security delete-generic-password -s app.gravitre.desktop -a session` |
 | Tamper check | Edit a resource inside a copy of the signed app; `codesign --verify` | Fails; Gatekeeper refuses |
 
 For QA, every command is the same with `Gravitre QA.app` and service `app.gravitre.desktop.qa`.
+
+## Uninstall and saved sign-in (all platforms)
+
+The saved sign-in is the one secret the app keeps: OS credential store, service `app.gravitre.desktop`
+(`app.gravitre.desktop.qa` for QA), account `session`. `gravitre-desktop --remove-saved-credentials` deletes this
+app identity's entry with the same key the app signs in with, opens no window, exits 0 when removed or absent and 1
+when the store can't be reached. It never touches the other identity's entry or other apps' entries.
+
+| Platform | How the sign-in is removed on uninstall | Local app data | Verified here | Still needs a real device |
+|---|---|---|---|---|
+| Windows (NSIS) | Automatically: `NSIS_HOOK_PREUNINSTALL` runs the flag, skipped on `/UPDATE` | Kept unless **Delete the application data** is ticked | Hook config and update guard (node test); flag logic (Rust tests) | Install → sign in → uninstall both ways → Credential Manager and folders checked; update keeps sign-in |
+| Windows (MSI) | Not automatic (no hook) | Kept | — | Decide: drop MSI, or document the manual step |
+| macOS | Not automatic: drag-to-Trash runs no app code. Run the flag first (table above) | Kept | Flag logic (Rust tests) | Keychain item removed by the flag on a signed build |
+| Linux (deb/AppImage) | Not automatic: package scripts run as root and can't reach the person's keyring. Run the flag first | Kept | **Ran:** disposable HOME + private D-Bus + throwaway gnome-keyring: production entry removed; QA and unrelated entries and `~/.local/share/app.gravitre.desktop` kept; second run exit 0; no keyring reachable → exit 1, no window | — (Linux isn't a launch target) |
 
 ## Rendered checks before a build (Front, no device needed)
 
@@ -127,7 +144,7 @@ This is not the packaged app, not Tauri and not a device: it does not replace th
 | 6 | Deep link while running and while closed | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
 | 7 | Update over the previous version keeps session | NOT RUN — two signed versions | NOT RUN | NOT RUN | NOT RUN |
 | 8 | Rollback to the previous version | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
-| 9 | Uninstall, and what remains | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
+| 9 | Uninstall removes the saved sign-in; app data kept or deleted per choice; update keeps sign-in | NOT RUN — signed NSIS build | NOT RUN | NOT RUN — run the flag, then remove | NOT RUN |
 | 10 | Tampered installer refused | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
 | 11 | QA and production side by side; each refuses the other's link; no shared session | NOT RUN — real QA origins | NOT RUN | NOT RUN | NOT RUN |
 | 12 | QA package built without the QA profile shows "This build can't start", zero requests | NOT RUN on device (unit-tested) | NOT RUN | NOT RUN | NOT RUN |

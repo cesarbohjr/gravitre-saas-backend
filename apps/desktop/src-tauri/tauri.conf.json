@@ -52,7 +52,10 @@
     },
     "windows": {
       "digestAlgorithm": "sha256",
-      "certificateThumbprint": null
+      "certificateThumbprint": null,
+      "nsis": {
+        "installerHooks": "windows/uninstall-hooks.nsh"
+      }
     },
     "linux": {
       "deb": {
