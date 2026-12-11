@@ -4,6 +4,7 @@ import { useEffect, useMemo } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { normalizeEnvironment } from "@/lib/environment-context"
 import { useWorkspaceIdentity } from "@/components/gravitre/workspace-switcher"
+import { linkMismatch } from "@/lib/workspace-link"
 
 /**
  * Links opened from Gravitre for desktop carry the workspace they were made in (`ws`, `env`).
@@ -15,12 +16,6 @@ export function WorkspaceLinkNotice() {
   const params = useSearchParams()
   // Most pages have no tag: don't look up workspaces for them.
   return params.get("ws")?.trim() ? <TaggedLinkNotice /> : null
-}
-
-/** True when this page was opened with a link for a workspace (`ws`, `env`) and that workspace isn't the active one. */
-function linkMismatch(wantOrg: string | null, wantEnv: string | null, orgId: string | null, environment: string): boolean {
-  if (!wantOrg) return false
-  return !(wantOrg === orgId && (!wantEnv || wantEnv === environment))
 }
 
 /**

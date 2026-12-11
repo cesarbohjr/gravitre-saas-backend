@@ -48,6 +48,9 @@ async function open(page: Page, overrides: Overrides) {
   await page.goto(PAGE)
   return errors
 }
+/** Partner-program reads (overview, client list, billed-by...) the page has sent since it loaded. */
+const mspReads = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __FJ_CALLS: string[] }).__FJ_CALLS.filter((c) => c.startsWith("GET /api/msp/")).length)
 const clientRow = (page: Page) => page.getByText(CLIENT, { exact: true })
 const syncBilling = (page: Page) => page.getByRole("button", { name: "Sync billing" })
 
@@ -104,10 +107,21 @@ test.describe("MSP Clients follow the selected workspace (fixtures)", () => {
     await expect(page.getByRole("button", { name: "Add client" })).toHaveCount(0)
     await expect(syncBilling(page)).toHaveCount(0)
     await expect(clientRow(page)).toHaveCount(0)
-    // The same link for the workspace that is active here opens the page as usual.
+    await page.waitForTimeout(500)
+    expect(await mspReads(page), "no partner-program read is mounted, page or top bar").toBe(0)
+    // Opening the workspace menu (the shared navigation's only partner-program read) still reads nothing here.
+    const menu = page.getByTestId("workspace-identity")
+    if (await menu.isVisible()) {
+      await menu.click()
+      await page.waitForTimeout(500)
+      await page.keyboard.press("Escape")
+    }
+    expect(await mspReads(page), "nothing read from the workspace menu either").toBe(0)
+    // The same link for the workspace that is active here opens the page as usual, and reads resume.
     await page.goto(`${PAGE}?ws=${MSP_ORG}&env=production`)
     await expect(page.getByRole("button", { name: "Add client" }).first()).toBeVisible()
     await expect(page.getByTestId("msp-clients-link-locked")).toHaveCount(0)
+    expect(await calls(page, "GET /api/msp/program")).toBeGreaterThan(0)
     expect(await calls(page, "POST /api/msp/program/clients")).toBe(0)
     expect(errors).toEqual([])
   })
@@ -141,6 +155,39 @@ test.describe("MSP Clients follow the selected workspace (fixtures)", () => {
     await page.getByRole("button", { name: "Create workspace" }).click()
     await expect(page.getByText("Only owners can add clients. Nothing was created.")).toBeVisible()
     await expect(page.getByTestId("msp-create-held")).toHaveCount(0)
+    expect(await calls(page, "POST /api/msp/program/clients")).toBe(1)
+    expect(errors).toEqual([])
+  })
+
+  test("a same-name client appearing in the list doesn't release the hold: the person confirms it", async ({ page }) => {
+    const errors = await open(page, { ...ownerInMsp, "POST /api/msp/program/clients": { status: 503, body: { detail: "Service unavailable" } } })
+    await page.getByRole("button", { name: "Add client" }).first().click()
+    await page.getByLabel("Client name").fill("Harbor Clinic")
+    await page.getByRole("button", { name: "Create workspace" }).click()
+    await expect(page.getByTestId("msp-create-held")).toBeVisible()
+    const harbor = { ...clientList.clients[0], id: "rel-2", client_org_id: "00000000-0000-0000-0000-0000000000c2", name: "Harbor Clinic", created_at: new Date().toISOString() }
+    await setReplies(page, { "/api/msp/program/clients": { body: { ...clientList, clients: [...clientList.clients, harbor] } } })
+    await page.getByRole("button", { name: "Check the list again" }).click()
+    await expect(page.getByTestId("msp-create-held-candidate")).toContainText("If that's the one you submitted, confirm it.")
+    await page.reload()
+    // Still held after a reload: a name match is not confirmation. (Replies live in the page, so set them again.)
+    await expect(page.getByTestId("msp-create-held")).toBeVisible()
+    await setReplies(page, { "/api/msp/program/clients": { body: { ...clientList, clients: [...clientList.clients, harbor] } } })
+    await page.getByRole("button", { name: "Check the list again" }).click()
+    await expect(page.getByTestId("msp-create-held-candidate")).toBeVisible()
+    await page.getByRole("button", { name: "That's the one" }).click()
+    await expect(page.getByTestId("msp-create-held")).toHaveCount(0)
+    expect(await calls(page, "POST /api/msp/program/clients"), "nothing sent after the reload").toBe(0)
+    expect(errors).toEqual([])
+  })
+
+  test("a create answered with a conflict (409) is held, not called 'nothing was created'", async ({ page }) => {
+    const errors = await open(page, { ...ownerInMsp, "POST /api/msp/program/clients": { status: 409, body: { detail: "Conflict" } } })
+    await page.getByRole("button", { name: "Add client" }).first().click()
+    await page.getByLabel("Client name").fill("Harbor Clinic")
+    await page.getByRole("button", { name: "Create workspace" }).click()
+    await expect(page.getByTestId("msp-create-held")).toContainText("We couldn't confirm whether Harbor Clinic was created.")
+    await expect(page.getByText("Nothing was created.")).toHaveCount(0)
     expect(await calls(page, "POST /api/msp/program/clients")).toBe(1)
     expect(errors).toEqual([])
   })

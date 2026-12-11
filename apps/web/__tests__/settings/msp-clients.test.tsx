@@ -4,13 +4,14 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MspClientList, MspOverview } from "@/lib/msp-program"
 
-const mocks = vi.hoisted(() => ({ byKey: {} as Record<string, unknown>, linkLocked: false }))
+const mocks = vi.hoisted(() => ({ byKey: {} as Record<string, unknown>, keys: [] as string[], linkLocked: false }))
 vi.mock("@/components/gravitre/workspace-link-notice", () => ({ useLinkedWorkspaceLock: () => mocks.linkLocked }))
 vi.mock("@/components/agents/overlays/confirm", () => ({ confirmDialog: vi.fn(async () => true) }))
 
 vi.mock("swr", () => ({
   default: (key: unknown) => {
     const k = key === null ? "" : String(key)
+    if (k) mocks.keys.push(k)
     return { data: k ? mocks.byKey[k] : undefined, error: undefined, isLoading: false, mutate: vi.fn() }
   },
 }))
@@ -36,7 +37,8 @@ import {
   parseDollarsToCents,
   readHeldCreate,
   releaseHeldCreate,
-  settlesHeldCreate,
+  heldCreateCandidates,
+  CREATE_REFUSED_BEFORE_WRITE,
   MSP_EARNING_COPY,
   MspRequestError,
 } from "@/lib/msp-program"
@@ -50,6 +52,7 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   mocks.byKey = {}
+  mocks.keys = []
   mocks.linkLocked = false
   localStorage.clear()
 })
@@ -245,6 +248,17 @@ describe("Settings › Clients: opened from desktop for another workspace", () =
     expect(host.querySelector('[data-testid="msp-clients-link-locked"]')?.textContent).toContain("Nothing has been changed")
     expect(host.textContent).not.toContain("Join the partner program")
     expect(host.textContent).not.toContain("Add client")
+    // No partner-program read or client list is even subscribed while the link names another workspace.
+    expect(mocks.keys).not.toContain(MSP_OVERVIEW_KEY)
+    expect(mocks.keys).not.toContain(MSP_CLIENTS_KEY)
+  })
+
+  it("subscribes to this workspace's partner program once the link matches", () => {
+    mocks.byKey[MSP_OVERVIEW_KEY] = baseOverview
+    mocks.byKey[MSP_CLIENTS_KEY] = list
+    render()
+    expect(mocks.keys).toContain(MSP_OVERVIEW_KEY)
+    expect(mocks.keys).toContain(MSP_CLIENTS_KEY)
   })
 })
 
@@ -260,15 +274,38 @@ describe("Settings › Clients: a create whose answer never arrived", () => {
     expect(note?.querySelector('a[href="/settings/organizations"]')).not.toBeNull()
   })
 
-  it("is released only by a listed client of that name created around the attempt", () => {
+  it("is not released by a same-name client in the list: the person confirms it", async () => {
+    const at = new Date(Date.now() - 60_000).toISOString()
+    mocks.byKey[MSP_OVERVIEW_KEY] = baseOverview
+    mocks.byKey[MSP_CLIENTS_KEY] = {
+      ...list,
+      clients: [...list.clients, { ...list.clients[0], id: "rel-new", name: "Harbor Clinic", created_at: new Date().toISOString() }],
+    }
+    holdCreate("msp-1", { name: "Harbor Clinic", at })
+    render()
+    expect(host.querySelector('[data-testid="msp-create-held"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="msp-create-held-candidate"]')?.textContent).toContain("If that's the one you submitted")
+    expect(readHeldCreate("msp-1")?.name).toBe("Harbor Clinic")
+    const confirm = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "That's the one")
+    await act(async () => confirm?.click())
+    expect(readHeldCreate("msp-1")).toBeNull()
+    expect(host.querySelector('[data-testid="msp-create-held"]')).toBeNull()
+  })
+
+  it("lists only same-name clients created around the attempt as candidates", () => {
     const held = { name: "Harbor Clinic", at: "2026-12-11T05:00:00Z" }
-    const row = (name: string, created_at: string | null) => ({ name, created_at, origin: "created" as const })
-    expect(settlesHeldCreate(held, [row("harbor clinic ", "2026-12-11T05:00:03Z")])).toBe(true)
-    expect(settlesHeldCreate(held, [row("Harbor Clinic", "2026-12-11T04:55:00Z")])).toBe(true)
-    // An older client with the same name, or another name, doesn't settle it.
-    expect(settlesHeldCreate(held, [row("Harbor Clinic", "2026-11-01T00:00:00Z")])).toBe(false)
-    expect(settlesHeldCreate(held, [row("Harbor Dental", "2026-12-11T05:00:03Z")])).toBe(false)
-    expect(settlesHeldCreate(held, [row("Harbor Clinic", null)])).toBe(false)
+    const row = (name: string, created_at: string | null) => ({ name, created_at })
+    expect(heldCreateCandidates(held, [row("harbor clinic ", "2026-12-11T05:00:03Z")])).toHaveLength(1)
+    expect(heldCreateCandidates(held, [row("Harbor Clinic", "2026-12-11T04:55:00Z")])).toHaveLength(1)
+    expect(heldCreateCandidates(held, [row("Harbor Clinic", "2026-11-01T00:00:00Z")])).toHaveLength(0)
+    expect(heldCreateCandidates(held, [row("Harbor Dental", "2026-12-11T05:00:03Z")])).toHaveLength(0)
+    expect(heldCreateCandidates(held, [row("Harbor Clinic", null)])).toHaveLength(0)
+  })
+
+  it("says nothing was created only for Core's pre-create refusals", () => {
+    for (const status of [400, 401, 402, 403, 422]) expect(CREATE_REFUSED_BEFORE_WRITE.has(status)).toBe(true)
+    // A conflict, a rate limit, the organization insert (500) or linking (503) may leave a workspace behind.
+    for (const status of [404, 409, 429, 500, 503]) expect(CREATE_REFUSED_BEFORE_WRITE.has(status)).toBe(false)
   })
 
   it("keeps one hold per partner workspace", () => {

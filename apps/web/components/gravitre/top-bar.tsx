@@ -33,6 +33,7 @@ import { Icon } from "@/lib/icons"
 import { UserAccountAvatar } from "@/components/gravitre/user-account-avatar"
 import { OrgMonogram } from "@/components/gravitre/organization-logo"
 import { useMspOverview } from "@/lib/use-msp-overview"
+import { linkedElsewhere } from "@/lib/workspace-link"
 import { useViewMode } from "@/lib/view-mode-context"
 import { useAuth } from "@/lib/auth-context"
 import {
@@ -145,8 +146,6 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
     { revalidateOnFocus: false },
   )
   const memberOrgs = (orgsData?.organizations as Organization[] | undefined) ?? []
-  // Partner (MSP) workspaces get a direct way to their clients from the switcher.
-  const { data: mspOverview } = useMspOverview(Boolean(user))
 
   const planCodeKnown = Boolean(
     billingStatus?.planCode && billingStatus.billingKnown !== false && !billingStatus._auth_degraded,
@@ -315,14 +314,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              {mspOverview?.is_msp ? (
-                <DropdownMenuItem className="gap-2 text-muted-foreground cursor-pointer" asChild>
-                  <Link href="/settings/clients">
-                    <Icon name="company" size="sm" />
-                    Clients
-                  </Link>
-                </DropdownMenuItem>
-              ) : null}
+              {user ? <SwitcherClientsLink orgId={orgId} environment={environment} /> : null}
               <DropdownMenuItem className="gap-2 text-muted-foreground cursor-pointer" asChild>
                 <Link href="/settings/organizations">
                   <Icon name="settings" size="sm" />
@@ -644,5 +636,25 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
         </div>
       </header>
     </TooltipProvider>
+  )
+}
+
+/**
+ * Partner (MSP) workspaces get a direct way to their clients from the workspace menu. Rendered inside the menu's
+ * content, which mounts only while the menu is open, so no page mounts a partner-program read just by showing the
+ * top bar. Nothing is read while the page was opened by a link for another workspace (`ws`/`env` from Gravitre for
+ * desktop) until the person switches.
+ */
+function SwitcherClientsLink({ orgId, environment }: { orgId: string | null; environment: string }) {
+  const elsewhere = typeof window === "undefined" || linkedElsewhere(window.location.search, orgId, environment)
+  const { data } = useMspOverview(!elsewhere)
+  if (elsewhere || !data?.is_msp) return null
+  return (
+    <DropdownMenuItem className="gap-2 text-muted-foreground cursor-pointer" asChild>
+      <Link href="/settings/clients">
+        <Icon name="company" size="sm" />
+        Clients
+      </Link>
+    </DropdownMenuItem>
   )
 }

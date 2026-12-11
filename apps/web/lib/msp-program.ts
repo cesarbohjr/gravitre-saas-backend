@@ -328,18 +328,27 @@ export function releaseHeldCreate(mspOrgId: string, store: Storage | null = safe
 }
 
 /**
- * The listed client that settles a held create: same name, created no earlier than ten minutes before
- * the attempt (allowing for clock difference). An older client with the same name doesn't count.
+ * Listed clients that might be the held create: same name, created no earlier than ten minutes before the attempt
+ * (allowing for clock difference). Shown to the person to decide; a name match is never taken as confirmation,
+ * because nothing ties a listed row to the submission whose answer was lost. Only the person releases a hold.
  */
-export function settlesHeldCreate(held: HeldCreate, clients: Pick<MspClientRow, "name" | "created_at" | "origin">[]): boolean {
+export function heldCreateCandidates<T extends Pick<MspClientRow, "name" | "created_at">>(held: HeldCreate, clients: T[]): T[] {
   const name = held.name.trim().toLowerCase()
   const since = Date.parse(held.at) - 10 * 60 * 1000
-  return clients.some((c) => {
+  return clients.filter((c) => {
     if ((c.name ?? "").trim().toLowerCase() !== name) return false
     const created = Date.parse(c.created_at ?? "")
     return Number.isFinite(created) && Number.isFinite(since) && created >= since
   })
 }
+
+/**
+ * Answers to POST /api/msp/program/clients that Core gives before anything is created: sign-in (401), billing
+ * entitlement (402), no workspace context or not an owner/admin of a partner workspace (403), and invalid terms
+ * (400/422). Every later failure, including the organization insert (500) and linking (503), may leave a workspace
+ * behind, so it is held, not reported as "nothing was created".
+ */
+export const CREATE_REFUSED_BEFORE_WRITE = new Set([400, 401, 402, 403, 422])
 
 function safeStorage(): Storage | null {
   try {
