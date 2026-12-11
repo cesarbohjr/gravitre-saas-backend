@@ -81,6 +81,17 @@ mod tests {
         assert_eq!(resolve(BASE, "http://localhost:3000/home").as_deref(), Some("http://localhost:3000/home"));
     }
 
+    /// FRONT-006: the page builds Settings › Clients as an absolute URL on the session's own web
+    /// origin, tagged with the workspace and environment. The OS must get it byte for byte: a
+    /// dropped `ws` or `env` would open the web page for whatever workspace the browser has.
+    #[test]
+    fn keeps_the_workspace_tag_on_a_session_origin_link() {
+        let clients = "https://staging.gravitre.app/settings/clients?ws=org_msp_a&env=staging";
+        assert_eq!(resolve(BASE, clients).as_deref(), Some(clients));
+        let local = "http://localhost:3000/settings/clients?ws=org_msp_a&env=production";
+        assert_eq!(resolve(BASE, local).as_deref(), Some(local));
+    }
+
     #[test]
     fn refuses_everything_else() {
         for target in [
