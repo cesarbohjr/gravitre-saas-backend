@@ -36,6 +36,25 @@ No credentials, customer data or real account names in the issue. Use synthetic 
 | B3 | Desktop approval window and tray notifications read correctly | Installed Desktop + NVDA / VoiceOver | Step log |
 | B4 | 200% zoom and 320 px reflow on Clients and Approvals | Browser zoom | Screenshots; no horizontal scroll and no lost controls |
 
+### B1 in steps: Settings › Clients, Add a client (NVDA or VoiceOver)
+
+Build: `303875c` or later on `development`, served on a non-production origin with a synthetic MSP owner whose
+workspace is already a partner. Use one pairing per run: **Chrome + NVDA** on Windows, or **Safari + VoiceOver**
+on macOS. Mouse and trackpad stay untouched. Record the OS, browser, screen reader and their versions, then
+PASS / FAIL per step with what was heard. Automated keyboard checks (`e2e/front-journey/msp-clients-keyboard.spec.ts`)
+do not count toward any step.
+
+| Step | Do | Expect to hear / see |
+|---|---|---|
+| B1.1 | Open Settings › Clients. Tab to **Add client** (or **Add your first client**) and press Enter | Dialog announced with its name "Add a client" and its description ("A new workspace you own…"). Focus is inside the dialog, on "Create a client workspace" |
+| B1.2 | Tab through the whole dialog twice | Mode choice, Client name, Plan, Your price to the client, Billed, Cancel, Close, then back to the start. Focus never leaves the dialog and is always visible. Create workspace is skipped until a name is typed |
+| B1.3 | Press Escape. Then reopen and close with Cancel, then with Close | Each time, focus is announced back on the button that opened the dialog |
+| B1.4 | Type a name, then type `abc` as the price | "Enter the price as a number, like 199 or 199.50" is announced **once**. The price field is reported invalid. Create workspace is unavailable |
+| B1.5 | Replace the price with `199` | The error is gone, the field is no longer invalid, and its hint reads "In US dollars. Optional, you can set it later." |
+| B1.6 | With the server set to refuse the create (a synthetic owner without permission), press Create workspace | While it is sending, focus stays on Create workspace (reported unavailable). Core's reason, ending "Nothing was created.", is announced. Focus is still on Create workspace, and the dialog and the typed name are still there |
+| B1.7 | With the create left unanswered (stop the API after the request is sent), press Create workspace | The dialog closes, the held note "We couldn't confirm whether … was created." is announced as an alert, and focus is back on the opener |
+| B1.8 | Press Create workspace twice quickly in B1.6 or B1.7 | Only one create request reaches the server (check the API log). There is no automatic retry |
+
 ## C. Role-specific authorized accounts and real-user sessions (Integration Lead, with Core)
 
 Runs only once the disposable runner reaches Auth with independent readback. Until then the status is

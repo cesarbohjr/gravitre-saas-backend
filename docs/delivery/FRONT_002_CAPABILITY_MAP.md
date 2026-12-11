@@ -247,7 +247,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 
 ## Slice: MSP Settings → Clients onboarding (route × role × gate × state × evidence)
 
-Launch-critical journey for #638. Development baseline: `b16eb80` (Clients changes from `930059f`). Each row cites one test by file and exact title. `apps/web/__tests__/meta/capability-map-evidence.test.ts` fails if a cited test is renamed or removed. Kinds: U = vitest with mocked Core; LR = pinned Chromium journey with fixtures, desktop 1280×800 and Pixel 7.
+Launch-critical journey for #638. Development baseline: `303875c` (Clients changes from `930059f`; keyboard fixes in `303875c`). Each row cites one test by file and exact title. `apps/web/__tests__/meta/capability-map-evidence.test.ts` fails if a cited test is renamed or removed. Kinds: U = vitest with mocked Core; LR = pinned journey with fixtures, desktop 1280×800 and Pixel 7 in Chromium; the Clients specs below also pass in Firefox 151.0 and WebKit 26.5 at desktop size.
 
 | Route | Role | Gate | State shown | Kind | Evidence |
 |---|---|---|---|---|---|
@@ -269,13 +269,19 @@ Launch-critical journey for #638. Development baseline: `b16eb80` (Clients chang
 | `/settings/clients` (held) | M-OP | Same-name client appears in the list | Hold stays; the person confirms with “That's the one” | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a same-name client appearing in the list doesn't release the hold: the person confirms it” |
 | `/settings/clients` (held) | M-OP | Hold in storage | Note explains it and points to Organizations | U | `apps/web/__tests__/settings/msp-clients.test.tsx` › “is held from storage: the note explains it and points to Organizations” |
 | `/settings/clients` › Billing sync | M-OP | Core refuses the sync | Core's reason after one call; no retry | LR | `e2e/front-journey/msp-clients-isolation.spec.ts` › “a refused billing sync shows Core's reason and isn't retried” |
+| `/settings/clients` › Add client | M-OP | Keyboard only | Opens with focus inside; Tab walks every create control in order and wraps | LR | `e2e/front-journey/msp-clients-keyboard.spec.ts` › “opens from the keyboard, keeps focus inside, and walks every create control in order” |
+| `/settings/clients` › Add client | M-OP | Keyboard only, invalid price | Message next to the field, field marked invalid, focus kept; fixing it clears both | LR | `e2e/front-journey/msp-clients-keyboard.spec.ts` › “an invalid price is explained next to the field, focus stays there, and fixing it clears the message” |
+| `/settings/clients` › Add client | M-OP | Keyboard only, Core refuses | Focus stays on Create while sending and after; reason announced above the dialog; one POST | LR | `e2e/front-journey/msp-clients-keyboard.spec.ts` › “a refused create keeps focus on Create, shows Core's reason on top, and a second Enter sends nothing” |
+| `/settings/clients` › Add client | M-OP | Keyboard only, no answer | Dialog closes onto the held alert; focus back on the opener; one POST | LR | `e2e/front-journey/msp-clients-keyboard.spec.ts` › “a create with no answer closes the dialog onto the held note, focus back on the opener, one request” |
+| `/settings/clients` › Add client | M-OP | Keyboard only, first client created | Focus lands on Add client when the empty-state button is gone | LR | `e2e/front-journey/msp-clients-keyboard.spec.ts` › “after the first client is created, focus lands on Add client (the empty-state button is gone)” |
 | Desktop Settings › Clients | Any | Signed in | Opens web `/settings/clients` tagged with the session's workspace | U | `apps/desktop/src/__tests__/links-update-recovery.test.ts` › “opens Settings › Clients tagged with the session's workspace, like every other web link” |
 
 **Not covered by this slice (open):**
-- **AH (hosted, by role): NOT RUN.** The real browser-to-database run (an MSP owner creates a synthetic client, the row exists in the database, and the billing state matches Core) needs the Integration Lead runner signed in. Owner: Codex / Integration Lead.
-- **Idempotent create: BLOCKED on Core.** A held create is resolved by the person, because Core's create has no Idempotency-Key contract. Owner: Core (Codex).
+- **Focus return on Escape, Cancel and Close** is covered by the same keyboard spec. Its three cases are generated from one loop (“closing with Escape | Cancel | Close hands focus back to the button that opened it”), so they are not cited as rows.
+- **Hosted browser-to-database (disposable stack): PASS at `6cd0654`** ([run 48856742356](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/48856742356), GVT-MSP-02). That run covers real Auth sign-in, create (one POST, no Idempotency-Key), reload, independent SQL readback and unrelated-tenant refusal. The exact-tree rerun after the keyboard fix is reported on #638. This is CI on loopback, not gravitre.app and not production.
+- **Idempotent create: BLOCKED on Core.** A held create is resolved by the person, because Core's create has no Idempotency-Key contract. Owner: Core.
 - **J (joined): NOT RUN.**
-- **Firefox/WebKit and screen readers: NOT RUN** (see `FRONT_HUMAN_VERIFICATION_CHECKLIST.md`).
+- **Screen readers: NOT RUN.** Steps are in `FRONT_HUMAN_VERIFICATION_CHECKLIST.md` § B1 in steps.
 
 ## What this map shows is missing
 
@@ -283,4 +289,4 @@ Launch-critical journey for #638. Development baseline: `b16eb80` (Clients chang
 2. **Joined evidence.** Only the Goal capture exists. The Voice capture lacks the Goal and receipt fields (owner: Algo/Core).
 3. **Hosted evidence.** None, by role (owner: release owner).
 4. **Installed desktop.** None (owner: release owner).
-5. **Browser engines and assistive technology.** No WebKit, Firefox or screen-reader runs (QA).
+5. **Assistive technology.** No screen-reader runs (QA; checklist B1). Firefox and WebKit now run the visual baselines and the Clients specs.
