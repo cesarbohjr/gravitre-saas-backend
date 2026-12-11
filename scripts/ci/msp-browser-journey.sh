@@ -74,7 +74,7 @@ for user in "${users[@]}"; do
 done
 
 nodebin=$(dirname "$(command -v node)")
-eval "$(python - "$j/local.json" <<'PY'
+eval "$(python - "$d/config/local.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))
 assert c["API_URL"] == "http://127.0.0.1:54321"
