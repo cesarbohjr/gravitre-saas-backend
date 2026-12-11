@@ -144,9 +144,16 @@ export default function ShotsLayout({ children }: { children: React.ReactNode })
 })();
 `.trim()
 
+  // The script travels as HTML inside a hidden wrapper rather than as a React <script> element. In the server HTML the
+  // browser still runs it as a blocking script during parse, exactly as before. When React has to render this
+  // segment on the client (the root app/loading.tsx boundary can be client-rendered in dev), a React-created <script>
+  // never runs and React logs "Encountered a script tag while rendering React component"; inner HTML is inert there
+  // and logs nothing. `</` is escaped so fixture text can never close the script early.
+  const html = `<script>${bootstrap.replace(/<\//g, "<\\/")}</script>`
+
   return (
     <>
-      <script dangerouslySetInnerHTML={{ __html: bootstrap }} />
+      <div hidden data-shot-bootstrap="" dangerouslySetInnerHTML={{ __html: html }} />
       {children}
     </>
   )

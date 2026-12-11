@@ -44,7 +44,22 @@ const CASES: Case[] = [
   { page: "audit", who: "enterpriseAdmin" },
 ]
 
+/** Colour contrast is measured on rendered pixels, so an entrance animation (`gv-rise` fades from opacity 0) caught
+ * mid-fade blends text toward the background and reports a contrast the finished page doesn't have. Wait for every
+ * finite running animation to finish first; the final colours are then what axe checks. */
+async function settleAnimations(page: Page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity))
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  )
+}
+
 async function axe(page: Page) {
+  await settleAnimations(page)
   await page.addScriptTag({ path: axePath() })
   return page.evaluate(async (tags) => {
     const w = window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: Array<{ id: string; impact: string | null; help: string; nodes: Array<{ target: unknown[] }> }> }> } }
