@@ -121,65 +121,21 @@ done
 prefix=(supabase/migrations/*.sql)
 (( ${#prefix[@]} == 46 ))
 test -f supabase/migrations/20260430100000_ml_models.sql
-echo 'Applying repository migrations to local database'
-if "$cli" db reset --local >"$d/migrate.log" 2>&1; then
-  :
-else
-  reset_rc=$?
-  python - "$d/supabase/migrations" "$d/migrate.log" 2>/dev/null <<'PY' || echo 'Reset evidence unavailable'
-from pathlib import Path
-import re
-import sys
-
-versions = {}
-for path in Path(sys.argv[1]).glob("*.sql"):
-    match = re.fullmatch(r"([0-9]+)(?:_.*)?\.sql", path.name)
-    if match:
-        versions[f"Applying migration {path.name}..."] = match[1]
-phases = {
-    "Resetting local database...": "reset",
-    "Recreating database...": "recreate",
-    "Initialising schema...": "schema",
-    "Initializing schema...": "schema",
-    "Restarting containers...": "restart",
-}
-# Emit only recognized PostgreSQL error codes, never a free-form five-character value.
-codes = set("08006 0A000 22001 22003 22007 22023 22P02 23502 23503 23505 23514 25001 "
-            "25P02 28P01 2BP01 3D000 3F000 40001 40P01 42501 42601 42701 42703 42704 "
-            "42710 42804 42830 42883 42P01 42P07 42P10 42P16 53000 53100 53200 53300 "
-            "54000 55000 55P03 57014 57P01 58P01 P0001 XX000".split())
-phase = version = state = "unknown"
-with open(sys.argv[2], errors="replace") as log:
-    for raw in log:
-        line = raw.rstrip("\r\n")
-        if line.startswith("ERROR:"):
-            match = re.search(r" \(SQLSTATE ([0-9A-Z]{5})\)$", line)
-            if match and match[1] in codes:
-                state = match[1]
-            break  # Following lines can contain arbitrary SQL and server detail.
-        if line in phases:
-            phase, version = phases[line], "unknown"
-        elif line.startswith("Applying migration "):
-            phase, version = "migration", versions.get(line, "unknown")
-        elif line.startswith("Seeding data from "):
-            phase, version = "seed", "unknown"
-print(f"Reset evidence: last_phase={phase} last_source_version={version} sqlstate={state}")
-PY
-  exit "$reset_rc"
-fi
 check_ledger() {
 # Read the disposable database directly, before any authenticated API call.
 ledger="$d/ledger.tsv"
-install -m 600 /dev/null "$ledger"
-if ! docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
+install -m 600 /dev/null "$ledger" || return 1
+local -a deadline=()
+if [[ ${2:-full} == partial ]]; then deadline=(timeout 10s); fi
+if ! "${deadline[@]}" docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
     psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
     -c "SELECT current_setting('server_version_num')::int / 10000" \
     -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version COLLATE "C"' \
     >"$ledger" 2>/dev/null; then
   echo 'Migration ledger query failed'
-  exit 1
+  return 1
 fi
-python - "$1" "$ledger" <<'PY'
+python - "$1" "$ledger" "${2:-full}" <<'PY'
 from collections import Counter
 from pathlib import Path
 import re
@@ -202,6 +158,20 @@ missing = sum((expected - actual).values())
 extra = sum((actual - expected).values())
 source_duplicates = len(source) - len(expected)
 ledger_duplicates = len(installed) - len(actual)
+if sys.argv[3] == "partial":
+    if source_duplicates:
+        sys.exit("Migration source inventory invalid")
+    prefix = 0
+    for known, recorded in zip(source, installed):
+        if known != recorded:
+            break
+        prefix += 1
+    last = source[prefix - 1] if prefix else "none"
+    following = source[prefix] if prefix < len(source) else "none"
+    print(f"Partial ledger: source={len(source)} installed={len(installed)} consecutive={prefix} "
+          f"outside_prefix={len(installed) - prefix} last_source_version={last} "
+          f"next_source_version={following}")
+    sys.exit(0)
 print(f"PostgreSQL major={major} source={len(source)} installed={len(installed)} "
       f"missing={missing} extra={extra} source_duplicates={source_duplicates} "
       f"ledger_duplicates={ledger_duplicates}")
@@ -209,6 +179,71 @@ if source != installed or source_duplicates or ledger_duplicates:
     sys.exit("Migration ledger mismatch")
 PY
 }
+migration_failure() {
+  local stage=$1 rc=$2
+  echo "Local migration failure: stage=$stage exit=$rc"
+  python - supabase/migrations "$d/migrate.log" 2>/dev/null <<'PY' || echo 'Migration log evidence unavailable'
+from pathlib import Path
+import json
+import re
+import sys
+
+versions = {}
+for path in Path(sys.argv[1]).glob("*.sql"):
+    match = re.fullmatch(r"([0-9]+)(?:_.*)?\.sql", path.name)
+    if match:
+        versions[f"Applying migration {path.name}..."] = match[1]
+phases = {
+    "Connecting to local database...": "connect",
+    "Resetting local database...": "reset",
+    "Recreating database...": "recreate",
+    "Initialising schema...": "schema",
+    "Initializing schema...": "schema",
+    "Restarting containers...": "restart",
+}
+# Emit only recognized PostgreSQL error codes, never a free-form five-character value.
+codes = set("08006 0A000 22001 22003 22007 22023 22P02 23502 23503 23505 23514 25001 "
+            "25P02 28P01 2BP01 3D000 3F000 40001 40P01 42501 42601 42701 42703 42704 "
+            "42710 42804 42830 42883 42P01 42P07 42P10 42P16 53000 53100 53200 53300 "
+            "54000 55000 55P03 57014 57P01 58P01 P0001 XX000".split())
+phase = version = state = "unknown"
+with open(sys.argv[2], errors="replace") as log:
+    for raw in log:
+        line = raw.rstrip("\r\n")
+        if line.startswith("{"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or event.get("_tag") != "Error":
+                continue
+            error = event.get("error")
+            message = error.get("message") if isinstance(error, dict) else None
+            if not isinstance(message, str):
+                break
+            line = message.partition("\n")[0]
+            match = re.search(r"\(SQLSTATE ([0-9A-Z]{5})\)\)*$", line)
+            if match and match[1] in codes:
+                state = match[1]
+            break
+        if line.startswith("ERROR:"):
+            match = re.search(r" \(SQLSTATE ([0-9A-Z]{5})\)$", line)
+            if match and match[1] in codes:
+                state = match[1]
+            break  # Following lines can contain arbitrary SQL and server detail.
+        if line in phases:
+            phase, version = phases[line], "unknown"
+        elif line.startswith("Applying migration "):
+            phase, version = "migration", versions.get(line, "unknown")
+        elif line.startswith("Seeding data from "):
+            phase, version = "seed", "unknown"
+print(f"Migration evidence: last_phase={phase} last_source_version={version} sqlstate={state}")
+PY
+  (check_ledger supabase/migrations partial) 2>/dev/null || echo 'Partial ledger evidence unavailable'
+  exit "$rc"
+}
+echo 'Applying repository migrations to local database'
+"$cli" db reset --local >"$d/migrate.log" 2>&1 || migration_failure prefix "$?"
 check_ledger supabase/migrations
 active="$d/supabase/migrations/20260531000400_activate_billing_core.sql"
 legacy="$d/supabase/migrations/legacy/20260318000003_phase16_billing.sql"
@@ -260,13 +295,8 @@ staged=(supabase/migrations/*.sql)
 for source in "${sources[@]}"; do
   cmp -s -- "$source" "supabase/migrations/${source##*/}"
 done
-if "$cli" migration up --local >"$d/migrate.log" 2>&1; then
-  echo 'Local pending migration replay completed'
-else
-  rc=$?
-  echo "Local pending migration replay failed (exit $rc)"
-  exit "$rc"
-fi
+"$cli" migration up --local >"$d/migrate.log" 2>&1 || migration_failure resume "$?"
+echo 'Local pending migration replay completed'
 check_ledger "$d/supabase/migrations"
 if ! "${sql[@]}" -f - >/dev/null 2>&1 <<'SQL'; then
 BEGIN READ ONLY;
