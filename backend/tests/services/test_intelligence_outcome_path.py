@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 from app.schemas.intelligence_projection import (
     CanonicalAgent,
     CanonicalPrediction,
@@ -119,8 +121,9 @@ def test_outcome_path_fills_steps_from_real_snapshot_rows():
     assert by_kind["outcome"].present is True
     assert by_kind["business_impact"].present is True
     assert "2 measured" in by_kind["business_impact"].label
-    assert by_kind["learning"].present is True
-    assert path.complete is True
+    assert by_kind["learning"].present is False
+    assert by_kind["learning"].qualityNote == "INSUFFICIENT_EVIDENCE"
+    assert path.complete is False
 
 
 def test_unknown_steps_do_not_invent_dollar_impact():
@@ -136,3 +139,45 @@ def test_unknown_steps_do_not_invent_dollar_impact():
     impact = next(step for step in path.steps if step.kind == "business_impact")
     assert impact.present is False
     assert "$" not in impact.label
+
+
+@pytest.mark.parametrize("event", [
+    "recommendation_created", "approval_granted", "recommendation_approved",
+    "connector_action_executed", "workflow_executed", "unknown_event",
+])
+def test_activity_alone_is_not_outcome_evidence(event):
+    snapshot = IntelligenceSnapshot(
+        generatedAt=_now(), tenantId="org-i7", timeWindowHours=24,
+        coreState="idle", agents=[],
+        metrics=IntelligenceMetrics(outcomes={"measuredOutcomes": 0}),
+        departments=[{"id": "sales", "recentResolved": 0}],
+        outcomes=[{"id": "activity", "event": event, "department": "sales"}],
+    )
+    path = build_outcome_paths(snapshot)[0]
+    steps = {step.kind: step for step in path.steps}
+    assert not steps["outcome"].present
+    assert steps["outcome"].sourceRecordId is None
+    assert steps["outcome"].qualityNote == "INSUFFICIENT_EVIDENCE"
+    assert not steps["learning"].present
+    assert not path.complete
+
+
+@pytest.mark.parametrize("event", ["business_metric_improved", "business_metric_declined"])
+def test_recognized_result_does_not_link_unrelated_learning(event):
+    snapshot = IntelligenceSnapshot(
+        generatedAt=_now(), tenantId="org-i7", timeWindowHours=24,
+        coreState="idle", agents=[],
+        metrics=IntelligenceMetrics(outcomes={"measuredOutcomes": 1}),
+        departments=[{"id": "sales", "recentResolved": 1}],
+        outcomes=[{"id": "result", "event": event, "department": "sales"}],
+        learnings=[LearningInsight(
+            id="unrelated", businessStatement="Unrelated promotion",
+            learnedFrom=["memory_promotion"], evidence=["other result"], source=_prov(),
+        )],
+    )
+    steps = {step.kind: step for step in build_outcome_paths(snapshot)[0].steps}
+    assert steps["outcome"].present
+    assert steps["outcome"].sourceRecordId == "result"
+    assert not steps["learning"].present
+    assert steps["learning"].evidence == []
+    assert snapshot.learnings[0].id == "unrelated"
