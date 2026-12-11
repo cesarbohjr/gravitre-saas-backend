@@ -21,9 +21,6 @@ python -m venv --copies "$d/venv"
 "$d/venv/bin/pip" install -q -r "$d/backend/requirements-core.txt" pytest==8.3.5 'psycopg[binary]==3.2.9'
 cd "$d/stack"
 "$cli" init >/dev/null
-mkdir -p supabase/migrations
-cp "$d"/supabase/migrations/*.sql supabase/migrations/
-test "$(find supabase/migrations -name '20261019120000_*.sql' | wc -l)" -eq 1
 trap '"$cli" stop --no-backup >/dev/null 2>&1 || true' EXIT
 touch "$d/start.log" "$d/migrate.log" "$d/test.log"
 chmod 600 "$d/start.log" "$d/migrate.log" "$d/test.log"
@@ -52,7 +49,9 @@ for attempt in 1 2; do
 done
 echo 'Starting disposable issuer and database'
 start_time=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
-if "$cli" start >"$d/start.log" 2>&1; then
+# Storage initializes the storage schema required by repository migrations.
+excluded=realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+if "$cli" start --exclude "$excluded" >"$d/start.log" 2>&1; then
   :
 else
   rc=$?
@@ -108,8 +107,51 @@ PY
   printf 'Disposable stack startup failed (exit %d, category %s).\n' "$rc" "$category" >&2
   exit "$rc"
 fi
+mkdir -p supabase/migrations
+cp "$d"/supabase/migrations/*.sql supabase/migrations/
+test "$(find supabase/migrations -name '20261019120000_*.sql' | wc -l)" -eq 1
 echo 'Applying repository migrations to local database'
 "$cli" db reset --local >"$d/migrate.log" 2>&1
+# Read the disposable database directly, before any authenticated API call.
+ledger="$d/ledger.tsv"
+install -m 600 /dev/null "$ledger"
+if ! docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
+    psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+    -c "SELECT current_setting('server_version_num')::int / 10000" \
+    -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version COLLATE "C"' \
+    >"$ledger" 2>/dev/null; then
+  echo 'Migration ledger query failed'
+  exit 1
+fi
+python - "$d/supabase/migrations" "$ledger" <<'PY'
+from collections import Counter
+from pathlib import Path
+import re
+import sys
+
+source = []
+for path in Path(sys.argv[1]).glob("*.sql"):
+    match = re.fullmatch(r"([0-9]+)(?:_.*)?\.sql", path.name)
+    if not match:
+        sys.exit("Migration source filename invalid")
+    source.append(match[1])
+source.sort()
+rows = Path(sys.argv[2]).read_bytes().splitlines()
+if not source or not rows or not re.fullmatch(rb"[1-9][0-9]{0,2}", rows[0]):
+    sys.exit("Migration ledger metadata invalid")
+major = int(rows[0])
+installed = [row.decode("ascii", errors="replace") for row in rows[1:]]
+expected, actual = Counter(source), Counter(installed)
+missing = sum((expected - actual).values())
+extra = sum((actual - expected).values())
+source_duplicates = len(source) - len(expected)
+ledger_duplicates = len(installed) - len(actual)
+print(f"PostgreSQL major={major} source={len(source)} installed={len(installed)} "
+      f"missing={missing} extra={extra} source_duplicates={source_duplicates} "
+      f"ledger_duplicates={ledger_duplicates}")
+if source != installed or source_duplicates or ledger_duplicates:
+    sys.exit("Migration ledger mismatch")
+PY
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin mspfixture
 uid=$(id -u mspfixture)
 install -d -m 700 "$d/config"
