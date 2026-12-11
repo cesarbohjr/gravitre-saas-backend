@@ -462,6 +462,7 @@ class GravitreCognitiveLLMService(LLMService):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self._dispatch_diagnostic_sink = None
         # Never assign to self._settings — AIService owns that for Pipecat ServiceSettings.
         self._require_history_access = require_history_access
         self._app_settings = app_settings
@@ -772,7 +773,18 @@ class GravitreCognitiveLLMService(LLMService):
         response = query.order("created_at", desc=False).limit(48).execute()
         return list(getattr(response, "data", None) or [])
 
+    def _dispatch_note(self, stage: str, **meta: Any) -> None:
+        sink = self._dispatch_diagnostic_sink
+        if sink is not None:
+            try:
+                sink(stage, meta)
+            except Exception:
+                logger.debug("voice_dispatch_diagnostic_failed", exc_info=True)
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        if isinstance(frame, LLMContextFrame):
+            self._dispatch_note("context_received", provisional=bool(getattr(frame, "speculation", False)),
+                                direction=getattr(direction, "name", None), frame_id=frame.id)
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             # A real barge-in cuts an aside off too.
@@ -785,6 +797,7 @@ class GravitreCognitiveLLMService(LLMService):
             logger.info("pipecat_voice_provisional_context_ignored org_id=%s", self._org_id)
             return
         if isinstance(frame, LLMContextFrame):
+            self._dispatch_note("context_accepted", frame_id=frame.id)
             # The reply id is bound here, on the frame that opens this reply's
             # TTS context, so its audio keeps this id however late it arrives.
             start = LLMFullResponseStartFrame()
@@ -1278,6 +1291,7 @@ class GravitreCognitiveLLMService(LLMService):
                     self._speculative_coordinator.cancel()
                 raise
         user_text, history = _messages_from_context(context)
+        self._dispatch_note("context_decoded", has_user_text=bool(user_text), history_count=len(history))
         if not user_text:
             return
         if is_filler_only(user_text):
@@ -1479,6 +1493,7 @@ class GravitreCognitiveLLMService(LLMService):
             task, guard_task = guard_task, None
             try:
                 await task
+                self._dispatch_note("guard_passed")
             except TurnGuardrailBlocked as blocked:
                 logger.info("pipecat_voice_guardrail_blocked org_id=%s kind=%s", self._org_id, blocked.kind)
                 # The refusal is this turn's answer.

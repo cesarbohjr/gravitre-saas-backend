@@ -308,6 +308,14 @@ class ScriptedIntelligence:
     """Stands in for the reasoning model; records what the voice path sent it."""
 
     async def execute_task_streaming(self, **kwargs: Any):
+        from app.services.speculative_execution import current_scope, is_speculative
+
+        STATE.setdefault("cognitive_invocations", []).append({
+            "invocation_id": str(uuid.uuid4()),
+            "speculative": is_speculative(),
+            "scope_present": current_scope() is not None,
+            "conversation_id": str(kwargs.get("conversation_id") or ""),
+        })
         query = kwargs.get("query")
         STATE["llm_queries"].append(query)
         STATE.setdefault("llm_query_events", []).append({"t_ms": _now_ms(), "query": query})
@@ -365,7 +373,7 @@ def _install_fakes() -> None:
     import app.routers.assistant as assistant_router
     import app.workflows.repository as repository
     from app.rag import embedding, tool_retrieval_embedding
-    from app.services import chat_turn_cancel_service
+    from app.services import chat_turn_cancel_service, shared_turn_preparation
 
     def fake_client(*_args: Any, **_kwargs: Any) -> FakeSupabase:
         return DB
@@ -401,6 +409,20 @@ def _install_fakes() -> None:
         raise RuntimeError("provider-free harness: no OpenAI client")
 
     embedding._get_sync_openai_client = no_openai  # type: ignore[assignment]
+
+    # The prompt and guard are dependency boundaries too; count each pass so
+    # the guard can prove the real turn path called them.
+    def synthetic_prompt(*_args: Any, **_kwargs: Any) -> str:
+        STATE["prompt_calls"] = STATE.get("prompt_calls", 0) + 1
+        return "Answer the caller using the seeded conversation context."
+
+    async def synthetic_guard(*_args: Any, **_kwargs: Any) -> None:
+        STATE["guard_calls"] = STATE.get("guard_calls", 0) + 1
+        await asyncio.sleep(0)
+        STATE["guard_passes"] = STATE.get("guard_passes", 0) + 1
+
+    shared_turn_preparation.build_turn_system_prompt = synthetic_prompt  # type: ignore[assignment]
+    shared_turn_preparation.enforce_turn_guardrails = synthetic_guard  # type: ignore[assignment]
 
     # Count acoustic scheduling at the real pipeline boundary instead of
     # running background analysis and audit writes in the isolated harness.
@@ -582,6 +604,10 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
         return {
             **STATE,
             "seeded_conversation_id": STATE.get("seeded_conversation_id"),
+            "conversation_task_states": [
+                {"id": row.get("id"), "task_state": row.get("task_state")}
+                for row in DB.tables.get("conversations", [])
+            ],
             "conversation_messages": [
                 {k: row.get(k) for k in ("id", "conversation_id", "role", "content")}
                 for row in DB.tables.get("conversation_messages", [])
@@ -649,6 +675,11 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             STATE["llm_query_events"] = []
         conversation_id = websocket.query_params.get("conversation_id") or _seed()
         STATE["seeded_conversation_id"] = conversation_id
+        STATE["dispatch_events"] = []
+
+        def record_dispatch(stage: str, meta: dict[str, Any]) -> None:
+            STATE["dispatch_events"].append({"stage": stage, **meta})
+
         native_peer = None
         pipeline_socket: Any = websocket
         if playback == "native":
@@ -664,6 +695,7 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             stt_service=ScriptedFluxSTT(explicit_transcript=scripted_render_smoke, script=script),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
             tts_service=ToneTTS(sample_rate=24000, distinct_reply_tones=scripted_render_smoke),
+            dispatch_diagnostic_sink=record_dispatch,
         )
         STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
         try:
