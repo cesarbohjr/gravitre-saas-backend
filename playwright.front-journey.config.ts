@@ -18,9 +18,10 @@ const otherEngines = process.env.FJ_ENGINES === "all"
  * person approves the images and they are copied into __screenshots__ with BROWSER.json updated.
  */
 const candidates = process.env.FJ_CANDIDATES ? path.resolve(process.env.FJ_CANDIDATES) : null
-const reviewed = path.resolve(__dirname, "e2e/front-journey/__screenshots__")
-if (candidates && (candidates === reviewed || candidates.startsWith(reviewed + path.sep))) {
-  throw new Error("FJ_CANDIDATES must not be inside the reviewed baselines (e2e/front-journey/__screenshots__)")
+// Physically separate: outside this repository checkout, so a candidate can't land in a tracked path or a commit.
+const repoRoot = path.resolve(__dirname)
+if (candidates && (candidates === repoRoot || candidates.startsWith(repoRoot + path.sep))) {
+  throw new Error("FJ_CANDIDATES must be outside the repository checkout (it must not share a path with the reviewed baselines)")
 }
 
 export default defineConfig({

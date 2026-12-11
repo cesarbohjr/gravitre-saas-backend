@@ -28,9 +28,11 @@ No Firefox or WebKit baselines are reviewed. On those engines the spec's browser
 
 1. Run `next build`, then `next start`, with the journey fixture environment (see `playwright.front-journey.config.ts`).
 2. Run `PLAYWRIGHT_BASE_URL=<that server> scripts/front/visual-candidates.sh <out-dir>`.
-   - Candidates are written under `<out-dir>/<project>/`. The config refuses any directory inside `__screenshots__`.
-   - The browser versions go into `<out-dir>/BROWSER.candidate.json`.
-   - The script fails if any reviewed baseline changed.
+   - `<out-dir>` must be outside the repository checkout; the script and the config both refuse one inside it.
+   - Candidates are written under `<out-dir>/<project>/`.
+   - The script refuses a server that isn't serving the finished build: the page's `BUILD_ID` must match `apps/web/.next/BUILD_ID`. A dev server reports `development`.
+   - Every file under `__screenshots__` is hashed before and after the capture (`reviewed-hashes.before.txt`, `.after.txt`). The script fails if any changed.
+   - The source commit, `BUILD_ID` and browser versions go into `<out-dir>/BROWSER.candidate.json`, with `reviewOnly: true`.
    - `<out-dir>/review.html` shows each page as the Chromium baseline next to each candidate, with a verdict line per page.
 3. A person reviews layout, copy and state, not anti-aliasing. For each approved engine:
    - copy its images into `__screenshots__/<project>/`;
@@ -38,4 +40,10 @@ No Firefox or WebKit baselines are reviewed. On those engines the spec's browser
    - add a table here.
    Do all three in one commit.
 
-**Status:** tooling only. The pipeline was checked on `05a4f6763` against a **dev server** (16 images, Firefox 151.0 and WebKit 26.5; reviewed baselines unchanged). Dev renders can't be baselines. The `next start` candidate run and the human review are **NOT RUN**.
+**Status:** candidates only, nothing promoted.
+- **Capture.** Run on `96d4b91d8` against `next start` on a finished local production build: BUILD_ID `yCQWmNbSZuz-lfQwkjtx4`, Next.js 16.4.5.
+- **Build.** The build used `next build --webpack`, because the Turbopack build ran out of memory in this container.
+- **Images.** 16 images, from Firefox 151.0 and WebKit 26.5.
+- **Reviewed files.** All 18 hash the same before and after.
+- **Dev servers.** A dev server is refused (exit 2, nothing written).
+- **Not done yet.** The per-page, per-engine human QA verdict is **NOT RUN**. Until it is recorded here, no candidate is a baseline.
