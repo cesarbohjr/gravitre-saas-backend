@@ -22,9 +22,9 @@
 
 To refresh the baselines, rebuild, run `next start`, run with `--update-snapshots=all`, review every changed image, then update this file and `BROWSER.json` (the exact browser version the new images were reviewed on). The spec refuses to compare on any other browser.
 
-## Firefox and WebKit: candidates for review (not baselines)
+## Firefox and WebKit
 
-No Firefox or WebKit baselines are reviewed. On those engines the spec's browser check fails, and each page comparison is skipped. To prepare images for a reviewer:
+Desktop baselines for Firefox and WebKit were reviewed and approved on 2026-12-11 (below). On any other engine version the spec's browser check fails and each page comparison is skipped. To refresh them, prepare candidates for a reviewer:
 
 1. Run `next build`, then `next start`, with the journey fixture environment (see `playwright.front-journey.config.ts`).
 2. Run `PLAYWRIGHT_BASE_URL=<that server> scripts/front/visual-candidates.sh <out-dir>`.
@@ -40,10 +40,22 @@ No Firefox or WebKit baselines are reviewed. On those engines the spec's browser
    - add a table here.
    Do all three in one commit.
 
-**Status:** candidates only, nothing promoted.
-- **Capture.** Run on `96d4b91d8` against `next start` on a finished local production build: BUILD_ID `yCQWmNbSZuz-lfQwkjtx4`, Next.js 16.4.5.
-- **Build.** The build used `next build --webpack`, because the Turbopack build ran out of memory in this container.
-- **Images.** 16 images, from Firefox 151.0 and WebKit 26.5.
-- **Reviewed files.** All 18 hash the same before and after.
-- **Dev servers.** A dev server is refused (exit 2, nothing written).
-- **Not done yet.** The per-page, per-engine human QA verdict is **NOT RUN**. Until it is recorded here, no candidate is a baseline.
+**Status: approved and promoted (2026-12-11).**
+- **Source.** Captured from `a4ea19624` against `next start` on a finished frozen-lockfile production build: BUILD_ID `J8PscXvKQah3wb9IGnETk`, Next.js 16.4.5, `next build --webpack` (Turbopack runs out of memory in this container). The web tree on `development` is unchanged since that commit.
+- **Engines.** Firefox 151.0 (`desktop-firefox`) and WebKit 26.5 (`desktop-webkit`), 1280×800, same fixtures, clock, seed and network rules as Chromium. Both versions are pinned in `BROWSER.json`.
+- **Reviewed files.** The 16 Chromium baselines hashed the same before and after the capture (hash list `8924cb47…`).
+- **Human review.** Cesar, the repository owner, approved all 16 images ("The screenshots are great and approved") on the private review sheet `review.html` (sha256 `93b18b10…`). Each image was shown next to its Chromium baseline. The committed files are byte-identical to the reviewed ones.
+- **Earlier set.** The `727044c` capture was not promoted: every row showed the old top-bar layout, with "Production" clipped in Firefox at 1280 px.
+
+| Page | Firefox 151.0 | WebKit 26.5 | Verdict |
+|---|---|---|---|
+| home | `193177f0…` | `b1d6e363…` | approved |
+| goal-detail | `0c18c792…` | `8471520f…` | approved |
+| approvals | `4168885a…` | `786cbd97…` | approved |
+| play-detail | `18d21e9b…` | `2df5d95b…` | approved |
+| run-detail | `ca16330b…` | `0a0a7c60…` | approved |
+| assignment-detail | `6d6b6222…` | `0a020d00…` | approved |
+| settings-enterprise | `ffc7c9ba…` | `6a86fb70…` | approved |
+| billing-states | `0dd9dfed…` | `f8eee94c…` | approved |
+
+Phone baselines exist for Chromium only (`mobile-chromium`). Firefox and WebKit are compared at desktop size.
