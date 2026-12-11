@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 REPO = "cesarbohjr/gravitre-saas-backend"
@@ -40,6 +41,37 @@ WRITE_PERMISSIONS = {"admin", "maintain", "write"}
 def gh(*args: str) -> Any:
     out = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
     return json.loads(out) if out.strip() else None
+
+
+def gh_write(args: list[str], payload: str) -> Any:
+    out = subprocess.run(["gh", "api", *args], input=payload, check=True, capture_output=True, text=True).stdout
+    return json.loads(out)
+
+
+def validate_policy(policy: Any) -> dict[str, Any] | None:
+    """The committed authorization policy, or None when it is missing or malformed (the run is then informational).
+    Senders and the state record are identified by immutable numeric GitHub ids; logins are labels only."""
+    try:
+        senders = policy["authorized_senders"]
+        record = policy["state_record"]
+        ok = (
+            isinstance(senders, list) and senders
+            and all(type(s["id"]) is int and isinstance(s["login"], str) for s in senders)
+            and type(record["comment_id"]) is int and type(record["owner_id"]) is int
+        )
+    except (TypeError, KeyError):
+        return None
+    return policy if ok else None
+
+
+def load_policy() -> dict[str, Any] | None:
+    try:
+        return validate_policy(json.loads(Path(__file__).with_name("front_intake_policy.json").read_text()))
+    except (OSError, ValueError):
+        return None
+
+
+POLICY = load_policy()
 
 
 def all_comments() -> list[dict[str, Any]]:
@@ -70,9 +102,10 @@ def has_write_access(login: str) -> bool:
     return _permission_cache[login]
 
 
-def front_identity() -> str:
-    """The account this run is authenticated as. Only state comments written by it are read or edited."""
-    return gh("user")["login"]
+def front_identity() -> dict[str, Any]:
+    """The account this run is authenticated as ({login, id}). It must own the pinned state record."""
+    me = gh("user")
+    return {"login": me["login"], "id": me["id"]}
 
 
 def first_line(body: str) -> str:
@@ -83,28 +116,50 @@ def is_front_own(body: str) -> bool:
     return FRONT_AUTHORED in body or STATE_MARKER in body or bool(FRONT_OWN_HEAD.match(first_line(body)))
 
 
-def read_state(comments: list[dict[str, Any]], owner: str) -> tuple[dict[str, Any] | None, dict[str, Any], list[str]]:
-    """The state comment: the oldest one carrying STATE_MARKER written by `owner` (Front's own identity). Marked
-    comments by anyone else are never read or edited; their URLs are returned so the run can report them."""
+def read_state(comments: list[dict[str, Any]], policy: dict[str, Any] | None
+               ) -> tuple[dict[str, Any] | None, dict[str, Any], list[str], str | None]:
+    """The pinned state record: the comment whose id and author id match the policy and that carries STATE_MARKER.
+    Any other comment carrying the marker is never read or edited; its URL is returned so the run can report it.
+    Returns (record, state, impostors, error); error says why no record could be trusted."""
+    pin = policy["state_record"] if policy else None
     impostors: list[str] = []
     found: dict[str, Any] | None = None
+    error: str | None = None if pin else "no valid authorization policy"
     for c in comments:
-        if STATE_MARKER not in c["body"]:
-            continue
-        if c["user"]["login"] != owner:
+        if pin and c["id"] == pin["comment_id"]:
+            if c["user"]["id"] != pin["owner_id"]:
+                error = f"pinned state record {c['id']} is written by user id {c['user']['id']}, not {pin['owner_id']}"
+            elif STATE_MARKER not in c["body"]:
+                error = f"pinned state record {c['id']} has no state marker"
+            else:
+                found = c
+                continue
+        if STATE_MARKER in c["body"]:
             impostors.append(c["html_url"])
-        elif found is None:
-            found = c
+    if pin and not found and not error:
+        error = f"pinned state record {pin['comment_id']} not found"
     if not found:
-        return None, {}, impostors
+        return None, {}, impostors, error
     m = re.search(r"```json\n(.*?)\n```", found["body"], re.DOTALL)
-    return found, (json.loads(m.group(1)) if m else {}), impostors
+    return found, (json.loads(m.group(1)) if m else {}), impostors, None
+
+
+def authorized_sender(user: dict[str, Any], policy: dict[str, Any] | None) -> bool:
+    """An explicitly authorized Front sender (by immutable id) who still holds write access to the repository."""
+    if not policy or not any(s["id"] == user.get("id") for s in policy["authorized_senders"]):
+        return False
+    return has_write_access(user["login"])
 
 
 def scan() -> dict[str, Any]:
     comments = all_comments()
-    owner = front_identity()
-    state_comment, state, state_impostors = read_state(comments, owner)
+    policy = POLICY
+    me = front_identity()
+    state_comment, state, state_impostors, state_error = read_state(comments, policy)
+    if state_comment and me["id"] != policy["state_record"]["owner_id"]:
+        state_error = f"this run is authenticated as user id {me['id']}, not the state owner"
+    # Unattended runs act only when the policy is valid, the pinned record is trusted and this run owns it.
+    enforced = state_error is None
     acked: dict[str, str] = state.get("acked", {})  # directive comment id -> updated_at that was acknowledged
     last_seen = int(state.get("last_seen_comment_id", 0))
 
@@ -116,9 +171,9 @@ def scan() -> dict[str, Any]:
         key = str(c["id"])
         entry = {"id": c["id"], "url": c["html_url"], "created_at": c["created_at"], "updated_at": c["updated_at"],
                  "author": c["user"]["login"], "head": first_line(body)[:160]}
-        if not has_write_access(c["user"]["login"]):
-            # No verified authority: informational only, never acknowledged or executed.
-            if c["id"] > last_seen:
+        if not enforced or not authorized_sender(c["user"], policy):
+            # No verified authority (or no trusted state): informational only, never acknowledged or executed.
+            if not enforced or c["id"] > last_seen:
                 unverified.append(entry)
             continue
         if key not in acked:
@@ -150,7 +205,9 @@ def scan() -> dict[str, Any]:
         "issue": ISSUE,
         "state_comment": state_comment["html_url"] if state_comment else None,
         "development": {"sha": dev["sha"], "changed": dev["sha"] != state.get("development_sha")},
-        "front_identity": owner,
+        "front_identity": me,
+        "mode": "enforced" if enforced else "informational",
+        "mode_reason": state_error,
         "pending_directives": pending,
         "unverified_directives": unverified,
         "state_impostors": state_impostors,
@@ -161,7 +218,7 @@ def scan() -> dict[str, Any]:
                         "changed": plan_blob is not None and plan_blob != state.get("master_plan_blob")},
         "latest_comment_id": max((c["id"] for c in comments), default=0),
         "latest_run_id": max((r["id"] for r in runs["workflow_runs"]), default=0),
-        "needs_action": bool(pending or updated),
+        "needs_action": enforced and bool(pending or updated),
         "state": state,
     }
 
@@ -187,17 +244,18 @@ def render_state(state: dict[str, Any]) -> str:
 
 
 def state_put(path: str) -> str:
+    """Edit the pinned state record in place. Never creates a record: if the pinned one is missing, written by
+    another account, or this run is not its owner, nothing is written."""
+    policy = POLICY
+    existing, _, _, error = read_state(all_comments(), policy)
+    if existing and front_identity()["id"] != policy["state_record"]["owner_id"]:
+        error = "this run is not authenticated as the state owner"
+    if error or not existing:
+        sys.exit(f"state-put refused: {error}")
     with open(path) as f:
         state = json.load(f)
-    body = render_state(state)
-    existing, _, _ = read_state(all_comments(), front_identity())
-    payload = json.dumps({"body": body})
-    if existing:
-        args = ["-X", "PATCH", f"repos/{REPO}/issues/comments/{existing['id']}", "--input", "-"]
-    else:
-        args = ["-X", "POST", f"repos/{REPO}/issues/{ISSUE}/comments", "--input", "-"]
-    out = subprocess.run(["gh", "api", *args], input=payload, check=True, capture_output=True, text=True).stdout
-    return json.loads(out)["html_url"]
+    payload = json.dumps({"body": render_state(state)})
+    return gh_write(["-X", "PATCH", f"repos/{REPO}/issues/comments/{existing['id']}", "--input", "-"], payload)["html_url"]
 
 
 if __name__ == "__main__":

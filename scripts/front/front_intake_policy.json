@@ -1,0 +1,7 @@
+{
+ "_comment": "Who may direct Front through issue 638, and which comment is Front's state record. Matched by immutable GitHub user and comment ids, never by login or text. Changing this file is a reviewed commit.",
+ "authorized_senders": [
+  {"id": 108694295, "login": "cesarbohjr"}
+ ],
+ "state_record": {"comment_id": 7612100843, "owner_id": 108694295}
+}

@@ -16,18 +16,25 @@ The detector treats a comment as a directive when its first line names Claude Fr
 
 It skips Front's own posts. Those carry `<!-- front-authored -->` or open with `Front ACK:` or `Front report`.
 
-### Authority and state ownership (directive 7612640353)
+### Authority and state ownership (directives 7612640353 and 7613211829)
 
-Before any run acts on a directive, the intake asks GitHub, not the comment, whether the author holds `write`,
-`maintain` or `admin` on the repository (`repos/{repo}/collaborators/{login}/permission`). A lookup error counts as
-not verified. Directives without verified authority are listed under `unverified_directives`: informational only,
-never acknowledged and never executed. An edit to an acknowledged directive by an author who no longer has authority
-is not treated as an update.
+The intake runs in one of two modes, reported as `mode` with a `mode_reason`:
 
-The state comment is read and edited only when it was written by the account the run is authenticated as
-(`front_identity`, from `gh api user`). A comment carrying the state marker from any other account is ignored and
-listed under `state_impostors`. Tests: `python3 -m unittest scripts/front/test_front_intake.py` (`gh` replaced, no
-network).
+- **enforced**: only when the committed policy `scripts/front/front_intake_policy.json` is valid, the pinned state
+  record (comment id `7612100843`) exists, carries the state marker and is written by the pinned owner id, and the run
+  is authenticated as that owner (`gh api user` id).
+- **informational**: in every other case. Every directive is listed under `unverified_directives`; nothing is
+  pending, nothing is acknowledged or executed, and `state-put` refuses to write.
+
+In enforced mode a directive is acted on only when its author's **immutable GitHub user id** is in
+`authorized_senders` and GitHub still reports `write`, `maintain` or `admin` on the repository. Logins are labels
+only: a renamed account keeps its authority, and a login taken over by another account gains none. Any other
+comment carrying the state marker, including an older one by the owner, is listed under `state_impostors` and never
+read. `state-put` only edits the pinned record in place and never creates one. Changing who may direct Front is a
+reviewed commit to the policy file.
+
+Tests use offline fixtures only (`gh` replaced, no live issue input):
+`python3 -m unittest scripts/front/test_front_intake.py`.
 
 ## What is verified
 
