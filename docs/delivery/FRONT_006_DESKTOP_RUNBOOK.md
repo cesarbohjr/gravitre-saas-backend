@@ -121,6 +121,31 @@ when the store can't be reached. It never touches the other identity's entry or 
 | macOS | Not automatic: drag-to-Trash runs no app code. Run the flag first (table above) | Kept | Flag logic (Rust tests) | Keychain item removed by the flag on a signed build |
 | Linux (deb/AppImage) | Not automatic: package scripts run as root and can't reach the person's keyring. Run the flag first | Kept | **Ran:** disposable HOME + private D-Bus + throwaway gnome-keyring: production entry removed; QA and unrelated entries and `~/.local/share/app.gravitre.desktop` kept; second run exit 0; no keyring reachable → exit 1, no window | — (Linux isn't a launch target) |
 
+### Keep-data uninstall: what survives (directive 7612640353)
+
+What a keep-data uninstall leaves in the app-data folder (the webview's storage), and what the app does with it:
+
+| Stored key | Holds | Credential? | After a keep-data uninstall and reinstall |
+|---|---|---|---|
+| `gravitre.desktop.prefs` | Theme, zoom, notifications, quiet hours, microphone id, tray | No | Kept and used |
+| `gravitre.desktop.session` | Workspace id, environment, API and app origins, expiry, storage generation. Tokens are never written here | No | Cleared at first launch: with no credential entry, nobody is signed in |
+| `gravitre.desktop.agent:<workspace>:<env>` | Chosen agent id per workspace | No | Kept; used only if Core lists that agent for the workspace |
+| `gravitre.desktop.signin` | A pending six-character sign-in code and its start time | No (expires after 5 minutes) | Shown as timed out; can't be completed |
+
+Workspace ids are identifiers, not credentials; they stay in the folder until the next launch, or until the person
+deletes the app data. Ticking **Delete the application data** (NSIS) removes the folder.
+
+**Coverage, reported separately**
+
+| | Covered | How | Status |
+|---|---|---|---|
+| App logic, every platform | Only the keys above survive and none holds a token; reinstall signs nobody in and clears the session record; preferences kept; the other identity's entry and data untouched; an update keeps the sign-in; JS and Rust secret-name lists agree | `apps/desktop/src/__tests__/uninstall-keep-data.test.ts` (6 tests, synthetic data, two identities) | **PASS (local)** |
+| Credential removal logic | Flag parsing; every secret name removed for one identity only | `cargo test --lib secrets` | **PASS (local)** |
+| Linux, real binary | Disposable HOME, private D-Bus, throwaway keyring | Probe above | **PASS (local)**; not a launch target |
+| Windows NSIS installer | Hook wired, `/UPDATE` guard, independent of the delete-data checkbox | `tests/uninstall-hooks.test.mjs` (config only) | **PASS (offline)**; installed run **NOT RUN** (device + signing) |
+| Windows MSI installer | — | — | **OPEN**: no hook; D4 decision (drop or document) |
+| macOS (.app / dmg) | — | — | **NOT RUN** (device + signing); removal is manual (run the flag first) |
+
 ## Rendered checks before a build (Front, no device needed)
 
 `apps/desktop/e2e/desktop.spec.ts` renders the real app on a dev-only harness page (`e2e/harness.html`; `vite build` bundles `index.html` only) at the window's minimum size, 960 × 640, in WebKit (macOS WKWebView) and Chromium (Windows WebView2), each in the light and dark theme, with Core answered by the spec. For each of the six views, the approval, assignment and activity details, the reject form, an open conversation and the command bar it checks: nothing past the window's right edge, axe WCAG 2.2 A/AA with no serious or critical finding (after entrance animations finish), no script errors, and no request outside Gravitre's API and gravitre.app. A keyboard test tabs through every view: focus always visible and on screen, no trap. An offline test cuts the network: the window says Offline, an approval made offline is not sent and goes back in the queue, and once back online it is sent exactly once. A reduced-motion test checks that nothing keeps moving on any view.
