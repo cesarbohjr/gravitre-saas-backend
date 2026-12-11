@@ -25,7 +25,6 @@ from pipecat.turns.user_stop.external_user_turn_stop_strategy import (
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.core.logging import get_logger
-from app.services.pipecat_voice.acoustic_tap import AcousticTapProcessor
 from app.services.pipecat_voice.backchannel_turn_strategy import (
     BackchannelAwareUserTurnStartStrategy,
 )
@@ -398,14 +397,6 @@ def build_pipecat_voice_task(
         [
             transport.input(),
             stt,
-            # STT forwards PCM; observe without adding work to synthesis or
-            # changing transcript/approval handling. Raw audio is turn-bounded.
-            AcousticTapProcessor(
-                settings=settings, org_id=org_id, user_id=user_id,
-                conversation_id_getter=lambda: getattr(llm, "_conversation_id", None) or conversation_id,
-                audio_origin_getter=lambda: voice_session.origin,
-                agent_id=str(agent.get("id")) if isinstance(agent, dict) and agent.get("id") else None,
-            ),
             # Before anything reads a final transcript: a cough, breath or "uh"
             # Flux finalizes as a turn must never reach the brain.
             UtteranceGateProcessor(app_settings=settings, org_id=org_id, voice_session=voice_session),
@@ -516,8 +507,9 @@ def build_pipecat_voice_task(
         "speak_v2": False,
         "speak_v2_note": "N/A — live TTS uses the selected ElevenLabs model, not Deepgram Speak v2",
         "acoustic_observation": {
-            "enabled": True, "origin": "user_mic", "max_seconds": 8,
-            "calibration_status": "unvalidated", "learning_eligible": False,
+            "enabled": False, "origin": None, "max_seconds": 0,
+            "calibration_status": "not_run", "learning_eligible": False,
+            "reason": "retired_from_live_pipeline",
         },
         "speculative_prefetch": "read_only_embed_knowledge_tool_docs",
         "speculative_generation": "probable_eot_cancelable_adopt_on_match" if use_flux else "disabled_non_flux_stt",
