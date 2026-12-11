@@ -4,6 +4,7 @@ import { confirmDialog } from "@/components/agents/overlays/confirm"
 import { useMemo, useState } from "react"
 import useSWR from "swr"
 import { toast } from "@/components/agents/overlays/toast"
+import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -74,7 +75,14 @@ export function AgentToolPermissionsPanel({
       setConnectorId("")
       toast.success("Agent connector permission granted")
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : "Could not grant permission")
+      const failure = classifyWriteFailure(reason)
+      if (failure.kind === "refused" || failure.kind === "not_sent") {
+        toast.error(saveFailureMessage(reason, "Gravitre refused this grant").message)
+      } else {
+        // Access may have been granted: never invite a second grant before the list is read back.
+        toast.error("We couldn't confirm whether access was granted. Check the grants below before granting again.")
+        void mutate()
+      }
     } finally {
       setBusy(false)
     }
@@ -100,10 +108,20 @@ export function AgentToolPermissionsPanel({
       await mutate()
       toast.success(`${app} access revoked`, { eyebrow: `${app} · Access` })
     } catch (reason) {
-      toast.error(`Couldn’t revoke ${app} access`, {
-        eyebrow: `${app} · Access`,
-        description: reason instanceof Error ? reason.message : "The grant is unchanged. Try again.",
-      })
+      const failure = classifyWriteFailure(reason)
+      if (failure.kind === "refused" || failure.kind === "not_sent") {
+        toast.error(`Couldn’t revoke ${app} access`, {
+          eyebrow: `${app} · Access`,
+          description: saveFailureMessage(reason, "Gravitre refused this revoke").message,
+        })
+      } else {
+        // The agent may already have lost access: read the grants back rather than say it's unchanged.
+        toast.error(`We couldn’t confirm whether ${app} access was revoked`, {
+          eyebrow: `${app} · Access`,
+          description: "Check the grants below before trying again.",
+        })
+        void mutate()
+      }
     } finally {
       setBusy(false)
     }

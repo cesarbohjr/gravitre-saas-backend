@@ -84,8 +84,8 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 | **Desktop** | Agent choice per workspace (inside Ask) |
 | **Roles and gates** | Create and edit require admin (`isOrgAdmin` checks); members read |
 | **UI states and claims** | List, detail, capabilities, knowledge, memory, chat. Training freezes creation during persistence. |
-| **Evidence** | U: 22 web unit files; desktop `agent-choice-per-workspace`. LR: responsive shots only. AH: NOT RUN. |
-| **Status** | **Partial**: no rendered role journey |
+| **Evidence** | U: 22 web unit files; desktop `agent-choice-per-workspace`. LR: `agent-tool-permissions-journey` on the agent detail Governance tab (a member sees the admin-only notice and no grants are read; a revoke or grant with no answer says Gravitre couldn't confirm it and reads the grants back, with one write; Core's refusal of a revoke shows its reason and says nothing changed), Chromium/Firefox/WebKit at desktop size and Chromium at phone size. AH: NOT RUN. |
+| **Status** | **Partial**: one rendered role journey (connector tool permissions); create, edit and training not yet rendered |
 | **Owner** | Front (Claude): UI. Core (Codex): agent APIs and admin rule. |
 
 ### Plays and workflows
@@ -285,7 +285,7 @@ Launch-critical journey for #638. Development baseline: `303875c` (Clients chang
 
 ## What this map shows is missing
 
-1. **Rendered journeys.** There are none for Chat, Agents, connectors, reporting, or enterprise roles and security. These can be added locally with fixtures. MSP clients and federation now have route cases.
+1. **Rendered journeys.** There are none for Chat, connectors, reporting, or enterprise roles and security. These can be added locally with fixtures. MSP clients and federation now have route cases.
 2. **Joined evidence.** Only the Goal capture exists. The Voice capture lacks the Goal and receipt fields (owner: Algo/Core).
 3. **Hosted evidence.** None, by role (owner: release owner).
 4. **Installed desktop.** None (owner: release owner).

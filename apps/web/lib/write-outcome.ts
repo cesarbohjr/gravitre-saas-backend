@@ -52,7 +52,7 @@ export function playStartFailureMessage(failure: WriteFailure): string {
   }
 }
 
-const STATUS_ERROR_NAMES = new Set(["ApiRequestError", "MspRequestError", "SettingsRequestError"])
+const STATUS_ERROR_NAMES = new Set(["ApiRequestError", "MspRequestError", "SettingsRequestError", "AgentPermissionError"])
 
 /** HTTP status carried by `ApiError` (fetcher), `ApiRequestError` (api client), `MspRequestError` (MSP program) or `SettingsRequestError` (settings helpers). */
 function statusOf(error: unknown): number | null {
