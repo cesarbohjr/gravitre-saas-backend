@@ -71,6 +71,26 @@ test("all 12 gates retained and provider checks never certify; no invented denom
   assert.equal(x.items[0].proposed_status, "Insufficient Evidence");
   assert.ok(Object.values(x.qa_gates).every((g) => g.certified === false));
 });
+test("explicitly not eligible is distinct from insufficient evidence and unknown eligibility", () => {
+  const items = [
+    { ...manifest.items[0], eligible: true },
+    { ...manifest.items[1] },
+    { ...manifest.items[2], qa_gates: ["QA01"], acceptance_criteria: [] },
+  ];
+  const x = observed(snapshot([{ ...run, conclusion: "failure" }]), { ...manifest, items });
+  assert.deepEqual(x.items.map((item) => item.eligible), [true, null, false]);
+  assert.deepEqual(x.items.map((item) => item.proposed_status), ["Failed", "Insufficient Evidence", "Not Yet Eligible"]);
+  assert.equal(x.coverage.not_yet_eligible, 1);
+  assert.equal(x.coverage.eligibility_not_assessed, 1);
+  assert.equal(x.coverage.lacking_evidence, 1);
+  assert.equal(x.coverage.eligible_lacking_evidence, 0);
+
+  const noRuns = observed(snapshot(), { ...manifest, items });
+  assert.equal(noRuns.coverage.eligible_lacking_evidence, 1);
+  assert.equal(noRuns.coverage.lacking_evidence, 2);
+  assert.equal(noRuns.coverage.not_yet_eligible, 1);
+  assert.equal(noRuns.coverage.verified, 0);
+});
 test("observations accepted only with exact identity and manifest provenance; text cannot verify", () => {
   const view = {
     development_sha: HEAD, development_tree: TREE, source_refs: sources,

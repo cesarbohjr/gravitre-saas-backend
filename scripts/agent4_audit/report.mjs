@@ -130,8 +130,8 @@ export function makeReport(manifest, evidence, { head, tree, timestamp } = {
       (evidence?.development_tree ?? evidence?.tree_sha) === tree && Object.hasOwn(evidence?.item_observations ?? {}, ident)
       ? itemObservation(item, evidence.item_observations[ident], head, tree) : null;
     const blockers = [...(Array.isArray(item.blockers) ? item.blockers : []), ...(observation?.blockers ?? [])];
-    const eligible = item.eligible !== false;
-    const status = !eligible || !criteriaKnown ? "Insufficient Evidence" : states.has("failed") ? "Failed"
+    const eligible = typeof item.eligible === "boolean" ? item.eligible : null;
+    const status = eligible === false ? "Not Yet Eligible" : !criteriaKnown ? "Insufficient Evidence" : states.has("failed") ? "Failed"
       : blockers.length ? "Blocked" : states.has("pending") ? "In Progress" :
         observation?.proposed_status ?? "Insufficient Evidence";
     return {
@@ -144,8 +144,9 @@ export function makeReport(manifest, evidence, { head, tree, timestamp } = {
       evidence_sources: [...proof, ...(observation ? [{ kind: observation.kind, source_refs: observation.source_refs }] : [])],
       proposed_status: status, eligible, blockers,
       corrective_actions: [...(item.corrective_actions ?? []), ...(observation?.corrective_actions ?? [])],
-      not_certified_reason: criteriaKnown ? "Independent acceptance has not been verified. CI alone is insufficient."
-        : "Original acceptance criteria have not been recovered.",
+      not_certified_reason: eligible === false ? "The authoritative manifest does not yet qualify this item for verification."
+        : criteriaKnown ? "Independent acceptance has not been verified. CI alone is insufficient."
+          : "Original acceptance criteria have not been recovered.",
     };
   });
   return {
@@ -158,8 +159,10 @@ export function makeReport(manifest, evidence, { head, tree, timestamp } = {
       examined: rows.filter((r) => r.evidence_sources.some((e) => e.kind === "reconciler_observation" ||
         (e.gate && (e.run || e.actions_state === "not_triggered")))).length,
       verified: 0, blocked: rows.filter((r) => r.proposed_status === "Blocked").length,
-      lacking_evidence: rows.filter((r) => r.eligible && r.proposed_status === "Insufficient Evidence").length,
-      not_yet_eligible: rows.filter((r) => !r.eligible).length,
+      lacking_evidence: rows.filter((r) => r.proposed_status === "Insufficient Evidence").length,
+      eligible_lacking_evidence: rows.filter((r) => r.eligible === true && r.proposed_status === "Insufficient Evidence").length,
+      not_yet_eligible: rows.filter((r) => r.proposed_status === "Not Yet Eligible").length,
+      eligibility_not_assessed: rows.filter((r) => r.eligible === null).length,
       failed: rows.filter((r) => r.proposed_status === "Failed").length,
       in_progress: rows.filter((r) => r.proposed_status === "In Progress").length,
       authoritative_denominator_verified: false, coverage_percent: null,

@@ -1,0 +1,108 @@
+name: Development Gate26 PostgreSQL outbox evidence (not QA certification)
+
+on:
+  push:
+    branches: [development]
+    paths:
+      - 'backend/tests/__init__.py'
+      - 'backend/tests/db/__init__.py'
+      - 'backend/tests/db/pg_harness.py'
+      - 'backend/tests/db/test_domain_event_outbox_pg.py'
+      - 'supabase/migrations/20261012024141_domain_event_outbox.sql'
+      - 'supabase/migrations/20261013020000_domain_event_claim_handled_types.sql'
+      - '.github/workflows/development-gate26-outbox-evidence.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  gate26-outbox:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development'
+    name: Isolated Gate26 PostgreSQL outbox evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out exact development push SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Prepare pinned Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+          check-latest: false
+      - name: Verify exact source and ephemeral runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/gravitre-gate26-evidence"
+          pg=/usr/lib/postgresql/16/bin
+          mkdir -p "$out" "$RUNNER_TEMP/g26-home" "$RUNNER_TEMP/g26-tmp"
+          actual="$(git rev-parse HEAD)"
+          [[ "$actual" == "$GITHUB_SHA" && "$GITHUB_REF" == refs/heads/development ]]
+          [[ "$(python --version)" == 'Python 3.12.16' ]]
+          [[ "$(id -u)" != 0 ]]
+          for bin in initdb pg_ctl postgres psql; do test -x "$pg/$bin"; done
+          free_kib="$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
+          free_inodes="$(df -Pi "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
+          [[ "$free_kib" =~ ^[0-9]+$ && "$free_inodes" =~ ^[0-9]+$ ]]
+          (( free_kib >= 1048576 && free_inodes >= 10000 ))
+          sudo -n unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups --no-new-privs -- /usr/bin/true
+          {
+            printf 'commit=%s\ntree=%s\n' "$actual" "$(git rev-parse HEAD^{tree})"
+            printf 'scope=existing Gate26 outbox PostgreSQL test only; not QA01, QA03, or QA04 certification\n'
+            python --version
+            "$pg/postgres" --version
+            df -h "$RUNNER_TEMP"
+            df -i "$RUNNER_TEMP"
+          } | tee "$out/source.txt"
+      - name: Install only pinned isolated test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/g26-venv"
+          py="$RUNNER_TEMP/g26-venv/bin/python"
+          env -i PATH="/usr/bin:/bin" HOME="$RUNNER_TEMP/g26-home" \
+            "$py" -I -m pip --isolated install --index-url=https://pypi.org/simple \
+              --disable-pip-version-check --no-input --no-cache-dir --only-binary=:all: --no-deps \
+              pytest==8.3.5 psycopg==3.2.9 psycopg-binary==3.2.9 \
+              iniconfig==2.0.0 packaging==24.2 pluggy==1.5.0 typing-extensions==4.13.2
+          "$py" -I -m pip check
+      - name: Run the existing disposable outbox suite with network disabled
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/gravitre-gate26-evidence"
+          py="$RUNNER_TEMP/g26-venv/bin/python"
+          sudo -n unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups --no-new-privs -- \
+            /usr/bin/env -i PATH="/usr/bin:/bin" HOME="$RUNNER_TEMP/g26-home" TMPDIR="$RUNNER_TEMP/g26-tmp" \
+              TZ=UTC PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH="$PWD" \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin SUPABASE_URL=http://127.0.0.1:1 \
+              "$py" -m pytest --noconftest -p no:cacheprovider -q -rs \
+                --junitxml="$out/outbox.junit.xml" tests/db/test_domain_event_outbox_pg.py | tee "$out/outbox.log"
+          "$py" -I - "$out/outbox.junit.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+          tests = sum(int(suite.attrib["tests"]) for suite in suites)
+          failures = sum(int(suite.attrib[key]) for suite in suites for key in ("failures", "errors", "skipped"))
+          if tests < 26 or failures:
+              raise SystemExit(f"Expected at least the 26 reviewed cases and zero skips/errors/failures; got {tests=} {failures=}")
+          print(f"{tests} Gate26 outbox tests passed with zero skips; not whole-gate certification.")
+          PY
+      - name: Preserve bounded exact-source and test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gate26-outbox-evidence-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gravitre-gate26-evidence/source.txt
+            ${{ runner.temp }}/gravitre-gate26-evidence/outbox.log
+            ${{ runner.temp }}/gravitre-gate26-evidence/outbox.junit.xml
+          if-no-files-found: warn
+          retention-days: 7
