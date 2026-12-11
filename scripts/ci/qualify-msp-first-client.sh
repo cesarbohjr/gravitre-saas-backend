@@ -108,8 +108,19 @@ PY
   exit "$rc"
 fi
 mkdir -p supabase/migrations
-cp "$d"/supabase/migrations/*.sql supabase/migrations/
-test "$(find supabase/migrations -name '20261019120000_*.sql' | wc -l)" -eq 1
+shopt -s nullglob
+sources=("$d"/supabase/migrations/*.sql)
+(( ${#sources[@]} == 329 ))
+for source in "${sources[@]}"; do
+  name=${source##*/}
+  version=${name%%_*}
+  if [[ $version < 20260529120000 ]]; then
+    cp -- "$source" "supabase/migrations/$name"
+  fi
+done
+prefix=(supabase/migrations/*.sql)
+(( ${#prefix[@]} == 46 ))
+test -f supabase/migrations/20260430100000_ml_models.sql
 echo 'Applying repository migrations to local database'
 if "$cli" db reset --local >"$d/migrate.log" 2>&1; then
   :
@@ -156,6 +167,7 @@ print(f"Reset evidence: last_phase={phase} last_source_version={version} sqlstat
 PY
   exit "$reset_rc"
 fi
+check_ledger() {
 # Read the disposable database directly, before any authenticated API call.
 ledger="$d/ledger.tsv"
 install -m 600 /dev/null "$ledger"
@@ -167,7 +179,7 @@ if ! docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_sta
   echo 'Migration ledger query failed'
   exit 1
 fi
-python - "$d/supabase/migrations" "$ledger" <<'PY'
+python - "$1" "$ledger" <<'PY'
 from collections import Counter
 from pathlib import Path
 import re
@@ -196,6 +208,92 @@ print(f"PostgreSQL major={major} source={len(source)} installed={len(installed)}
 if source != installed or source_duplicates or ledger_duplicates:
     sys.exit("Migration ledger mismatch")
 PY
+}
+check_ledger supabase/migrations
+active="$d/supabase/migrations/20260531000400_activate_billing_core.sql"
+legacy="$d/supabase/migrations/legacy/20260318000003_phase16_billing.sql"
+test "$(git hash-object "$active")" = 17e354cffb19863bc4057bfb7746b6ceea265d8e
+test "$(git hash-object "$legacy")" = 8a9cca4b77e7445fa5f0c9e9b70d8f5c3494f551
+sql=(docker exec -i supabase_db_stack psql -Xqw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1)
+if ! python - "$active" "$legacy" >"$d/billing-prelude.sql" <<'PY'; then
+from pathlib import Path
+import re
+import sys
+
+active, legacy = (Path(p).read_bytes() for p in sys.argv[1:])
+ddl = []
+for table, size in [(b"billing_plans", 490), (b"org_billing", 525)]:
+    pattern = rb"^CREATE TABLE IF NOT EXISTS public\." + table + rb" \([^;]+?^\);"
+    statements = re.findall(pattern, active, re.M)
+    if len(statements) != 1 or len(statements[0]) != size or re.findall(pattern, legacy, re.M) != statements:
+        sys.exit("Billing definition mismatch")
+    ddl.extend(statements)
+print("""DO $$ BEGIN
+  IF to_regclass('public.organizations') IS NULL OR to_regclass('public.billing_plans') IS NOT NULL
+     OR to_regclass('public.org_billing') IS NOT NULL THEN
+    RAISE EXCEPTION 'Unexpected billing boundary';
+  END IF;
+END $$;""")
+for statement in ddl:
+    print(statement.decode("ascii"))
+print("""ALTER TABLE public.billing_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.org_billing ENABLE ROW LEVEL SECURITY;
+REVOKE TRUNCATE ON public.billing_plans, public.org_billing FROM PUBLIC, anon, authenticated;
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_policies WHERE schemaname='public' AND tablename IN ('billing_plans','org_billing'))
+     OR EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated') AND (rolsuper OR rolbypassrls))
+     OR EXISTS (SELECT FROM pg_roles r CROSS JOIN (VALUES ('public.billing_plans'),('public.org_billing')) t(n)
+                WHERE r.rolname IN ('anon','authenticated') AND has_table_privilege(r.oid,t.n,'TRUNCATE'))
+  THEN RAISE EXCEPTION 'Unexpected initial billing access'; END IF;
+END $$;""")
+PY
+  echo 'Billing prerequisite extraction failed'
+  exit 1
+fi
+if ! "${sql[@]}" --single-transaction -f - <"$d/billing-prelude.sql" >/dev/null 2>&1; then
+  echo 'Billing prerequisite transaction failed'
+  exit 1
+fi
+cp -- "${sources[@]}" supabase/migrations/
+staged=(supabase/migrations/*.sql)
+(( ${#staged[@]} == ${#sources[@]} ))
+for source in "${sources[@]}"; do
+  cmp -s -- "$source" "supabase/migrations/${source##*/}"
+done
+if "$cli" migration up --local >"$d/migrate.log" 2>&1; then
+  echo 'Local pending migration replay completed'
+else
+  rc=$?
+  echo "Local pending migration replay failed (exit $rc)"
+  exit "$rc"
+fi
+check_ledger "$d/supabase/migrations"
+if ! "${sql[@]}" -f - >/dev/null 2>&1 <<'SQL'; then
+BEGIN READ ONLY;
+DO $$ DECLARE n text; pol record; BEGIN
+  FOREACH n IN ARRAY ARRAY['billing_plans','org_billing'] LOOP
+    IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid=('public.'||n)::regclass)
+       OR (SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename=n) <> 1
+       OR NOT has_table_privilege('authenticated','public.'||n,'SELECT')
+       OR NOT has_table_privilege('service_role','public.'||n,'SELECT')
+       OR NOT has_table_privilege('service_role','public.'||n,'INSERT')
+       OR has_table_privilege('anon','public.'||n,'TRUNCATE')
+       OR has_table_privilege('authenticated','public.'||n,'TRUNCATE')
+    THEN RAISE EXCEPTION 'Unexpected final billing access'; END IF;
+    SELECT * INTO STRICT pol FROM pg_policies WHERE schemaname='public' AND tablename=n;
+    IF pol.cmd <> 'SELECT' OR pol.roles <> ARRAY['public']::name[] OR pol.permissive <> 'PERMISSIVE'
+       OR (n='billing_plans' AND (pol.policyname <> 'billing_plans_public_read' OR pol.qual <> 'true'))
+       OR (n='org_billing' AND (pol.policyname <> 'org_billing_tenant_isolation' OR
+           regexp_replace(pol.qual,'[[:space:]()]','','g') <>
+           'org_idINSELECTom.org_idFROMorganization_membersomWHEREom.user_id=auth.uid'))
+    THEN RAISE EXCEPTION 'Unexpected final billing policy'; END IF;
+  END LOOP;
+END $$;
+COMMIT;
+SQL
+  echo 'Final billing access verification failed'
+  exit 1
+fi
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin mspfixture
 uid=$(id -u mspfixture)
 install -d -m 700 "$d/config"
