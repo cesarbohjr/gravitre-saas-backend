@@ -113,6 +113,48 @@ test("missing original criteria never become verified or hide a known item", () 
 test("duplicate stable requirement IDs demand reconciliation", () => {
   assert.throws(() => observed(snapshot(), { ...manifest, items: [manifest.items[0], manifest.items[0]] }), /duplicate/);
 });
+test("unmapped passing supporting workflows preserve only exact supplemental metadata", () => {
+  const support = {
+    ...run, id: 150, workflow_id: 55, path: ".github/workflows/support.yml",
+    name: "Runner qualification", html_url: "https://invalid.example/secret",
+    raw_log: "sensitive text",
+    jobs: { state: "complete", items: [
+      {...run.jobs.items[0], run_id: 150, run_attempt: 1, head_sha: HEAD, raw_log: "sensitive text"},
+      {...run.jobs.items[0], id: 12, run_id: 150, run_attempt: 2, head_sha: HEAD},
+    ] },
+    artifacts: { state: "complete", items: [
+      {...run.artifacts.items[0], run_id: 150, run_attempt: undefined, head_sha: HEAD,
+        content_verified: true, size_in_bytes: 300, download_url: "https://invalid.example/secret"},
+      {...run.artifacts.items[0], id: 21, run_id: 150, head_sha: "f".repeat(40)},
+    ] },
+  };
+  const x = observed(snapshot([support]));
+  assert.equal(x.qa_gates.QA01.actions_state, "not_triggered");
+  assert.equal(x.coverage.verified, 0);
+  const s = x.supplemental_actions;
+  assert.equal(s.qualifying_qa_evidence, false);
+  assert.equal(s.certification_evidence, false);
+  assert.equal(s.runs[0].html_url, "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/150");
+  assert.equal(s.runs[0].conclusion, "success");
+  assert.deepEqual(s.runs[0].jobs.items.map((j) => j.id), [10]);
+  assert.equal(s.runs[0].jobs.omitted, 1);
+  assert.deepEqual(s.runs[0].artifacts.items.map((a) => a.id), [20]);
+  assert.equal(s.runs[0].artifacts.items[0].digest, run.artifacts.items[0].digest);
+  assert.equal(s.runs[0].artifacts.items[0].run_attempt, null);
+  assert.equal(s.runs[0].artifacts.items[0].content_verified, false);
+  assert.doesNotMatch(JSON.stringify(s), /invalid.example|sensitive text|download_url/);
+});
+
+test("supplemental evidence is bounded and withheld on wrong tree", () => {
+  const r = Array.from({length: 40}, (_, i) => ({ ...run, id: 100+i }));
+  const s = observed(snapshot(r)).supplemental_actions;
+  assert.equal(s.runs.length, 25);
+  assert.equal(s.omitted_runs, 15);
+  const wrong = observed({ ...snapshot(r), development_tree: "f".repeat(40) }).supplemental_actions;
+  assert.equal(wrong.inventory_state, "unavailable");
+  assert.deepEqual(wrong.runs, []);
+});
+
 test("actual offline CLI atomically creates one immutable report across duplicate reads", async () => {
   const dir = await mkdtemp(join(tmpdir(), "qa-agent4-test-"));
   try {

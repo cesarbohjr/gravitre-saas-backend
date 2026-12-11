@@ -56,6 +56,9 @@ jobs:
               scripts/agent4_audit/github_evidence.test.mjs \
               scripts/agent4_audit/run_evidence_audit.test.mjs \
               scripts/agent4_audit/scheduled_report.test.mjs \
+              scripts/agent4_audit/compat_launcher.test.mjs \
+              scripts/agent4_audit/github_app_issuer.test.mjs \
+              scripts/agent4_audit/private_report_export.test.mjs \
               scripts/agent4_audit/test_report.mjs | tee "$out/report.tap"
       - name: Preserve bounded exact-source inputs and TAP evidence
         if: always()

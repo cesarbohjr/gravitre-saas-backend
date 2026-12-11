@@ -28,6 +28,75 @@ const snapshotAvailable = (evidence, head, tree) =>
   evidence.actions.runs.every((run) => object(run) && run.head_sha === head &&
     safeId(run.id) && safeId(run.run_attempt) && safeId(run.workflow_id));
 
+// Supplemental Actions metadata documents supporting work (including unmapped
+// workflows) without upgrading any authoritative QA disposition.
+const ACTIONS_WEB = "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs";
+const SUPPORT_LIMITS = {runs: 25, jobs_per_run: 40, artifacts_per_run: 20};
+const evidenceState = (x) => ["complete", "incomplete", "unavailable"].includes(x) ? x : "unavailable";
+const statusWord = (x) => typeof x === "string" && /^[a-z_]{1,50}$/.test(x) ? x : null;
+const named = (x) => typeof x === "string" && x.length > 0 && x.length <= 256 &&
+  !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(x) ? x : null;
+
+function retained(items, limit, project) {
+  const source = Array.isArray(items) ? items : [];
+  const selected = [];
+  let omitted = 0;
+  for (const item of source) {
+    if (selected.length >= limit) { omitted++; continue; }
+    const value = project(item);
+    if (value) selected.push(value);
+    else omitted++;
+  }
+  return {items: selected, omitted};
+}
+
+function supplementaryActions(evidence, head, tree) {
+  const detail = {
+    qualifying_qa_evidence: false,
+    certification_evidence: false,
+    development_sha: head, development_tree: tree,
+    limits: SUPPORT_LIMITS,
+  };
+  const exact = evidence?.development_sha === head &&
+    (evidence?.development_tree ?? evidence?.tree_sha) === tree;
+  const state = exact ? evidenceState(evidence?.actions?.state) : "unavailable";
+  if (state === "unavailable" || !Array.isArray(evidence.actions.runs))
+    return {...detail, inventory_state: "unavailable", runs: [], omitted_runs: 0};
+  const listed = retained(evidence.actions.runs, SUPPORT_LIMITS.runs, (run) => {
+    if (!object(run) || run.head_sha !== head || !safeId(run.id) ||
+        !safeId(run.workflow_id) || !safeId(run.run_attempt)) return null;
+    const url = ACTIONS_WEB + "/" + run.id;
+    const path = typeof run.path === "string" && run.path.length <= 260 &&
+      /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/.test(run.path) ? run.path : null;
+    const jobs = retained(run.jobs?.items, SUPPORT_LIMITS.jobs_per_run, (job) => {
+      if (!object(job) || !safeId(job.id) || job.run_id !== run.id || job.head_sha !== head ||
+          job.run_attempt !== run.run_attempt) return null;
+      return {id: job.id, head_sha: head, run_id: run.id, run_attempt: run.run_attempt,
+        name: named(job.name), status: statusWord(job.status), conclusion: statusWord(job.conclusion),
+        html_url: url + "/job/" + job.id};
+    });
+    const artifacts = retained(run.artifacts?.items, SUPPORT_LIMITS.artifacts_per_run, (artifact) => {
+      if (!object(artifact) || !safeId(artifact.id) || artifact.run_id !== run.id ||
+          artifact.head_sha !== head || typeof artifact.expired !== "boolean") return null;
+      const attempt = artifact.run_attempt === run.run_attempt ? run.run_attempt : null;
+      return {id: artifact.id, name: named(artifact.name), head_sha: head, run_id: run.id,
+        html_url: url + "/artifacts/" + artifact.id, expired: artifact.expired, run_attempt: attempt,
+        digest: typeof artifact.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(artifact.digest)
+          ? artifact.digest : null,
+        size_in_bytes: Number.isSafeInteger(artifact.size_in_bytes) && artifact.size_in_bytes >= 0
+          ? artifact.size_in_bytes : null,
+        content_verified: false, qualifying_qa_evidence: false};
+    });
+    return {
+      id: run.id, head_sha: head, workflow_id: run.workflow_id, run_attempt: run.run_attempt,
+      name: named(run.name), path, html_url: url, status: statusWord(run.status), conclusion: statusWord(run.conclusion),
+      jobs: {state: evidenceState(run.jobs?.state), ...jobs},
+      artifacts: {state: evidenceState(run.artifacts?.state), ...artifacts},
+    };
+  });
+  return {...detail, inventory_state: state, runs: listed.items, omitted_runs: listed.omitted};
+}
+
 export function gateResult(gate, contract, evidence, head, tree) {
   const workflowIds = Array.isArray(contract?.workflow_ids) ? contract.workflow_ids : [];
   const detail = { gate, workflow_ids: workflowIds, certified: false };
@@ -153,6 +222,7 @@ export function makeReport(manifest, evidence, { head, tree, timestamp } = {
     schema_version: 1, timestamp, development_sha: head, development_tree: tree,
     manifest_sha256: sha256(canonical(manifest)), manifest_sources: manifest.sources ?? [],
     qa_gates: gates, items: rows,
+    supplemental_actions: supplementaryActions(evidence, head, tree),
     coverage: {
       requirements_in_manifest: rows.length,
       evaluated: rows.length,
