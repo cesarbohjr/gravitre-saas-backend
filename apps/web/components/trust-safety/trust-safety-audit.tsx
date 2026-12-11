@@ -1,9 +1,10 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { toast } from "./overlays/toast"
+import { extractApiErrorMessage } from "@/lib/api-error-message"
 import { useAuth } from "@/lib/auth-context"
 import {
   AUDIT_CATEGORIES,
@@ -73,6 +74,7 @@ export function TrustSafetyAudit() {
   const [outcome, setOutcome] = useState<AuditOutcomeFilter>("all")
   const [page, setPage] = useState(1)
   const [exporting, setExporting] = useState(false)
+  const exportingRef = useRef(false)
   const [selected, setSelected] = useState<AuditEvent | null>(null)
   const closeDetails = useCallback(() => setSelected(null), [])
   const q = useDebounced(search.trim())
@@ -119,11 +121,18 @@ export function TrustSafetyAudit() {
           : "Filter to errors to see what failed and who it affected."
 
   async function download(format: "csv" | "json") {
-    if (exporting) return
+    // Buttons stay focusable while exporting (aria-disabled), so guard against a second export here.
+    if (exportingRef.current) return
+    exportingRef.current = true
     setExporting(true)
     try {
       const response = await exportAudit(format, query, from)
-      if (!response.ok) throw new Error(`Export failed (${response.status})`)
+      if (!response.ok) {
+        // Core's refusal (e.g. the role lacks audit_export) carries its reason; show that, not a generic failure.
+        const reason = response.status === 403 ? extractApiErrorMessage(await response.json().catch(() => null)) : null
+        toast.error(reason ?? "Couldn't export the audit trail. Try again.")
+        return
+      }
       const url = URL.createObjectURL(await response.blob())
       const anchor = document.createElement("a")
       anchor.href = url
@@ -134,8 +143,9 @@ export function TrustSafetyAudit() {
       URL.revokeObjectURL(url)
       toast.success(`Exported ${format.toUpperCase()}`)
     } catch {
-      toast.error("Failed to export audit logs")
+      toast.error("Couldn't export the audit trail. Try again.")
     } finally {
+      exportingRef.current = false
       setExporting(false)
     }
   }
@@ -181,8 +191,8 @@ export function TrustSafetyAudit() {
             <option value="err">Errors</option>
           </select>
           <div style={{ display: "flex", gap: 8, marginLeft: "auto" }}>
-            <button type="button" className="ts-btn line sm" disabled={exporting} onClick={() => void download("csv")}><Icon name="csv" size={15} />CSV</button>
-            <button type="button" className="ts-btn line sm" disabled={exporting} onClick={() => void download("json")}><Icon name="json" size={15} />JSON</button>
+            <button type="button" className="ts-btn line sm" aria-disabled={exporting || undefined} onClick={() => void download("csv")}><Icon name="csv" size={15} />CSV</button>
+            <button type="button" className="ts-btn line sm" aria-disabled={exporting || undefined} onClick={() => void download("json")}><Icon name="json" size={15} />JSON</button>
           </div>
         </div>
         <div className="ts-tblwrap">

@@ -178,9 +178,9 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 |---|---|
 | **Web routes** | `/metrics`, `/metrics/business/[metricKey]`, `/intelligence/reports`, `/audit`, `/settings/audit`, `/activity` |
 | **Desktop** | Activity view |
-| **Roles and gates** | Role gating of audit export isn't verified in this map |
+| **Roles and gates** | `/settings/audit` is admin-only in the web; export needs Core's per-role `audit_export` permission |
 | **UI states and claims** | Export failure is stated, not silent. |
-| **Evidence** | U: 7 web unit files. LR: none dedicated. AH: NOT RUN. |
+| **Evidence** | U: 7 web unit files. LR: `settings-audit-journey` on `/settings/audit` (a member gets the Admins only lock and exports nothing; exporting by keyboard keeps focus while preparing and after, with one request; Core's refusal of the export shows its reason; another failure says it can be tried again), Chromium/Firefox/WebKit at desktop size. AH: NOT RUN. |
 | **Status** | **Partial** |
 | **Owner** | Front (Claude): UI. Core (Codex): audit and report data. |
 
