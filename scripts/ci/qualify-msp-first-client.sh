@@ -111,7 +111,51 @@ mkdir -p supabase/migrations
 cp "$d"/supabase/migrations/*.sql supabase/migrations/
 test "$(find supabase/migrations -name '20261019120000_*.sql' | wc -l)" -eq 1
 echo 'Applying repository migrations to local database'
-"$cli" db reset --local >"$d/migrate.log" 2>&1
+if "$cli" db reset --local >"$d/migrate.log" 2>&1; then
+  :
+else
+  reset_rc=$?
+  python - "$d/supabase/migrations" "$d/migrate.log" 2>/dev/null <<'PY' || echo 'Reset evidence unavailable'
+from pathlib import Path
+import re
+import sys
+
+versions = {}
+for path in Path(sys.argv[1]).glob("*.sql"):
+    match = re.fullmatch(r"([0-9]+)(?:_.*)?\.sql", path.name)
+    if match:
+        versions[f"Applying migration {path.name}..."] = match[1]
+phases = {
+    "Resetting local database...": "reset",
+    "Recreating database...": "recreate",
+    "Initialising schema...": "schema",
+    "Initializing schema...": "schema",
+    "Restarting containers...": "restart",
+}
+# Emit only recognized PostgreSQL error codes, never a free-form five-character value.
+codes = set("08006 0A000 22001 22003 22007 22023 22P02 23502 23503 23505 23514 25001 "
+            "25P02 28P01 2BP01 3D000 3F000 40001 40P01 42501 42601 42701 42703 42704 "
+            "42710 42804 42830 42883 42P01 42P07 42P10 42P16 53000 53100 53200 53300 "
+            "54000 55000 55P03 57014 57P01 58P01 P0001 XX000".split())
+phase = version = state = "unknown"
+with open(sys.argv[2], errors="replace") as log:
+    for raw in log:
+        line = raw.rstrip("\r\n")
+        if line.startswith("ERROR:"):
+            match = re.search(r" \(SQLSTATE ([0-9A-Z]{5})\)$", line)
+            if match and match[1] in codes:
+                state = match[1]
+            break  # Following lines can contain arbitrary SQL and server detail.
+        if line in phases:
+            phase, version = phases[line], "unknown"
+        elif line.startswith("Applying migration "):
+            phase, version = "migration", versions.get(line, "unknown")
+        elif line.startswith("Seeding data from "):
+            phase, version = "seed", "unknown"
+print(f"Reset evidence: last_phase={phase} last_source_version={version} sqlstate={state}")
+PY
+  exit "$reset_rc"
+fi
 # Read the disposable database directly, before any authenticated API call.
 ledger="$d/ledger.tsv"
 install -m 600 /dev/null "$ledger"
