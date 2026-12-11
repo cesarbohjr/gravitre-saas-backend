@@ -18,7 +18,10 @@ enforces that snapshot, which the generic approve route records but never reads:
   no longer apply and the run stays pending.
 
 Only Objective runs are affected; other workflow approvals keep their existing
-behaviour. Nothing here starts, dispatches or measures anything.
+behaviour. ``claim_objective_run`` is the only function here that changes a
+run: it moves it to running through ``public.claim_objective_run``, which
+repeats these checks under row locks in the claim's own transaction. Nothing
+here dispatches or measures anything.
 """
 from __future__ import annotations
 
@@ -108,6 +111,51 @@ def objective_revision_current(client: Any, org_id: str, run: dict[str, Any]) ->
     objective = load_objective(client, org_id, str(scope.get("objective_id") or "")) or {}
     plan = objective.get("plan") or {}
     return bool(plan.get("id")) and str(plan.get("id")) == str(scope.get("revision_id"))
+
+
+HOLD_MESSAGES = {
+    "approvals_not_eligible": "Not enough approvals are from reviewers who are still eligible; the run stays pending.",
+    "objective_revision_changed": "The Objective changed after this run was opened; its approvals no longer apply.",
+    "role_permissions_changed": "Workspace role permissions changed while approving; approve again to continue.",
+    "objective_atomic_claim_unavailable": "The governed claim could not be checked, so the run stays pending.",
+}
+
+
+def claim_objective_run(client: Any, org_id: str, run: dict[str, Any]) -> dict[str, Any]:
+    """Claim an Objective run in one transaction with its eligibility and revision checks.
+
+    The database function re-checks, under row locks, every rule this module
+    applies in application code: approvals from current, selected, capable and
+    distinct reviewers, and the sealed revision still current. The capable
+    roles are derived from the same settings object that is sent, and the
+    function refuses if those settings changed. Any failure leaves the run
+    pending (fail closed).
+    """
+    from app.auth.org_role_permissions import load_org_settings, role_holds_capability
+    from app.workflows import repository
+
+    settings = load_org_settings(client, org_id)
+    capable = sorted(
+        role for role in selected_reviewer_roles(run) if role_holds_capability(settings, role, "approve_writes"))
+    try:
+        data = client.rpc("claim_objective_run", {
+            "p_org_id": str(org_id), "p_run_id": str(run["id"]),
+            "p_capable_roles": capable, "p_role_settings": settings,
+        }).execute().data
+    except Exception:  # noqa: BLE001 - a missing or failing function must not start the run
+        return {"claimed": False, "reason": "objective_atomic_claim_unavailable"}
+    if isinstance(data, list):
+        data = data[0] if data else None
+    if not isinstance(data, dict):
+        return {"claimed": False, "reason": "objective_atomic_claim_unavailable"}
+    if data.get("claimed") is True:
+        repository.mirror_legacy_run_to_contract(client, str(run["id"]))
+    return data
+
+
+def claim_hold_detail(reason: str) -> dict[str, str]:
+    code = reason if reason in HOLD_MESSAGES else "objective_atomic_claim_unavailable"
+    return {"code": code, "message": HOLD_MESSAGES[code]}
 
 
 def denied_detail(reason: str) -> dict[str, str]:

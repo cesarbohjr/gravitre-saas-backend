@@ -302,6 +302,12 @@ def _accept_observed_step(monkeypatch, db, client, target):
     reviewer, member = str(uuid4()), str(uuid4())
     db.execute("CREATE TABLE organization_members(org_id uuid, user_id uuid, role text)")
     db.execute("CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text, UNIQUE(run_id,approver_id))")
+    # The claim itself is the atomic database function (source-only migration, disposable cluster).
+    from tests.db.test_objective_reviewer_eligibility_pg import ATOMIC_CLAIM, _rpc
+    db.execute("ALTER TABLE organizations ADD COLUMN settings jsonb")
+    db.execute(ATOMIC_CLAIM)
+    registered, atomic = client.rpc, _rpc(db)
+    client.rpc = lambda name, *a, **k: atomic(name, *a, **k) if name == "claim_objective_run" else registered(name, *a, **k)
     for user, role in ((ACTOR, "admin"), (reviewer, "admin"), (member, "member")):
         db.execute("INSERT INTO organization_members VALUES (%s,%s,%s)", (ORG, user, role))
     noop = lambda *_a, **_k: None
