@@ -25,6 +25,10 @@ from pipecat.turns.user_stop.external_user_turn_stop_strategy import (
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.core.logging import get_logger
+from app.services.pipecat_voice.committed_turn_barrier import CommittedTurnBarrierProcessor
+from app.services.pipecat_voice.turn_audio_evidence import (
+    OutboundAudioEvidenceProcessor, VoiceTurnAudioEvidence,
+)
 from app.services.pipecat_voice.backchannel_turn_strategy import (
     BackchannelAwareUserTurnStartStrategy,
 )
@@ -144,6 +148,7 @@ def build_pipecat_voice_task(
     stt_service: Any | None = None,
     stt_service_info: dict[str, Any] | None = None,
     tts_service: Any | None = None,
+    dispatch_diagnostic_sink: Any | None = None,
 ) -> tuple[PipelineTask, dict[str, Any]]:
     """Construct a PipelineTask for one authenticated browser WebSocket session.
 
@@ -244,6 +249,7 @@ def build_pipecat_voice_task(
         if stt_info.get("stt_provider_key") != STT_FLUX and not dg_key and stt_info.get("stt_provider_key") != "openai":
             raise RuntimeError("DEEPGRAM_API_KEY required for Pipecat voice")
     use_flux = stt_info.get("stt_provider_key") == STT_FLUX
+    boundary_evidence = VoiceTurnAudioEvidence() if use_flux else None
     if use_flux and hasattr(stt, "partial_control_enabled"):
         stt.partial_control_enabled = lambda: bool(
             voice_session.work_active or voice_session.turn_state in {SPEAKING, WARMING}
@@ -343,6 +349,7 @@ def build_pipecat_voice_task(
     voice_session.aside_handler = llm.start_explain_aside
     voice_session.resume_handler = llm.resume_paused_reply
     llm._turn_trace = turn_trace
+    llm._dispatch_diagnostic_sink = dispatch_diagnostic_sink
     speculative.before_run = interrupt_reporter.settle_barge_in
 
     # Flux: native EOT — do not stack Silero VAD turn machine alongside it.
@@ -408,6 +415,12 @@ def build_pipecat_voice_task(
             TranscriptRelayProcessor(voice_session=voice_session if use_flux else None),
             TextTurnKickProcessor(),
             speculative,
+            # Speculative eager STT is visible to prefetch, not to the
+            # authoritative user-turn aggregator until a final transcript.
+            *([CommittedTurnBarrierProcessor(
+                evidence=boundary_evidence, voice_session=voice_session,
+                dispatch_diagnostic_sink=dispatch_diagnostic_sink,
+            )] if use_flux else []),
             user_agg,
             llm,
             interrupt_reporter,
@@ -419,6 +432,10 @@ def build_pipecat_voice_task(
             # (maps the browser's played ms to heard text).
             GeneratedSpeechTapProcessor(playback_tracker, voice_session=voice_session),
             *playout_processors,
+            # Observe PCM at the last server-side hop, not as client-heard audio.
+            *([OutboundAudioEvidenceProcessor(
+                evidence=boundary_evidence, turn_trace=turn_trace,
+            )] if boundary_evidence is not None else []),
             transport.output(),
             # After the output transport: word-level TTSTextFrames ride the
             # transport clock queue, so this position tracks real playback rather
