@@ -43,7 +43,13 @@ async function main() {
       await b.setRemoteDescription(await gather(a,await a.createOffer()));
       await a.setRemoteDescription(await gather(b,await b.createAnswer()));
       await until(()=>remote && b.connectionState==='connected');
-      const input=ac.createMediaStreamSource(new MediaStream([remote]));
+      const receivedStream = new MediaStream([remote]);
+      const playout = document.createElement('audio');
+      playout.muted = true;
+      playout.srcObject = receivedStream;
+      document.body.append(playout);
+      await playout.play();
+      const input=ac.createMediaStreamSource(receivedStream);
       const analyser=ac.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=0;
       const mute=ac.createGain();mute.gain.value=0;input.connect(analyser).connect(mute).connect(ac.destination);
       const bins=new Float32Array(analyser.frequencyBinCount);
@@ -54,7 +60,14 @@ async function main() {
       const phases=[];
       for(const hz of [440,880]){
         osc.frequency.value=hz;gain.gain.value=0.2;
-        await until(()=>{const p=peak();return p.db>-45 && Math.abs(p.hz-hz)<40});
+        try {
+          await until(()=>{const p=peak();return p.db>-45 && Math.abs(p.hz-hz)<40});
+        } catch (err) {
+          const inbound=[...(await b.getStats()).values()].find(s=>s.type==='inbound-rtp' && s.kind==='audio');
+          throw new Error(JSON.stringify({phase:'receiver-tone', expectedHz:hz, peak:peak(),
+            completedPhases:phases, context:ac.state, track:remote.readyState, muted:remote.muted,
+            packetsReceived:inbound?.packetsReceived, totalAudioEnergy:inbound?.totalAudioEnergy}), {cause:err});
+        }
         phases.push({sourceHz:hz,receiverPeakHz:peak().hz,contextSeconds:ac.currentTime});
       }
       const stats=await b.getStats(), transport=[...stats.values()].find(s=>s.type==='transport'&&s.selectedCandidatePairId);
@@ -65,7 +78,7 @@ async function main() {
       const audio=[...stats.values()].find(s=>s.type==='inbound-rtp'&&s.kind==='audio');
       if(!(audio?.packetsReceived>0 && phases[1].contextSeconds>phases[0].contextSeconds))throw Error('missing delivery or render clock');
       const result={phases,candidateTypes,packetsReceived:audio.packetsReceived,contextSampleRate:ac.sampleRate};
-      a.close();b.close();osc.stop();await ac.close();return result;
+      playout.pause();playout.srcObject=null;playout.remove();a.close();b.close();osc.stop();await ac.close();return result;
     });
     console.log(JSON.stringify({scope:'same-browser synthetic RTC receiver Web Audio graph',browser:browser.version(),playwright:pkg.version,...evidence}));
   } finally {await browser.close()}
