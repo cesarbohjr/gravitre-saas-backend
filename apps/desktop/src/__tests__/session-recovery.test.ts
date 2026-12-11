@@ -132,6 +132,22 @@ describe("intentional 403 from Core", () => {
     expect(approvalFailure(err)).toEqual({ tone: "error", text: denied })
     vi.unstubAllGlobals()
   })
+
+  it("keeps Core's reason when it comes as an object (Objective reviewer refusal, cd81eee)", async () => {
+    const store = memoryStore({ ...base })
+    const message = "The person who requested this Objective run cannot also approve it."
+    const fetchMock = vi.fn(async () =>
+      json({ detail: { code: "objective_reviewer_ineligible", reason: "requester", message } }, 403),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    const err = await createApi(store).approve("run_1", () => true).catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err.status).toBe(403)
+    expect(err.message).toBe(message)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(approvalFailure(err)).toEqual({ tone: "error", text: message })
+    vi.unstubAllGlobals()
+  })
 })
 
 describe("approval bound to the scope it was made in", () => {

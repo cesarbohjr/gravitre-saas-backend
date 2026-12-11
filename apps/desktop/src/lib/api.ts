@@ -29,6 +29,11 @@ async function detailOf(res: Response, fallback: string): Promise<string> {
   const detail = body?.detail ?? body?.message
   if (typeof detail === "string" && detail.trim()) return detail
   if (Array.isArray(detail) && detail.length) return fallback
+  // Core's structured refusals, e.g. { code, reason, message } for an ineligible Objective reviewer.
+  if (detail && typeof detail === "object") {
+    const message = (detail as { message?: unknown }).message
+    if (typeof message === "string" && message.trim()) return message
+  }
   return fallback
 }
 
