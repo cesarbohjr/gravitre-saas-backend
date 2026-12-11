@@ -8,6 +8,14 @@ on:
       - 'scripts/ci/msp_browser_readback.py'
       - 'playwright.msp-local.config.ts'
       - 'e2e/msp-local/**'
+      # The Settings > Clients UI this journey drives, so a Front change to it reruns the journey.
+      - 'apps/web/app/(app)/settings/clients/**'
+      - 'apps/web/components/settings/msp-clients.tsx'
+      - 'apps/web/components/settings/msp-client-relationship.tsx'
+      - 'apps/web/lib/msp-program.ts'
+      - 'apps/web/lib/use-msp-overview.ts'
+      - 'apps/web/lib/workspace-link.ts'
+      - 'apps/web/lib/write-outcome.ts'
 permissions:
   contents: read
 jobs:
