@@ -34,6 +34,9 @@ FRONT_OWN_HEAD = re.compile(r"^\s*(Front ACK:|#*\s*Front (report|receipt|status|
 RELEVANT = re.compile(r"\b(Front|FRONT-\d{3}|web|desktop|Voice|Nexus|Core\b.*(contract|interface|API)|Integration Lead)", re.IGNORECASE)
 
 
+WRITE_PERMISSIONS = {"admin", "maintain", "write"}
+
+
 def gh(*args: str) -> Any:
     out = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
     return json.loads(out) if out.strip() else None
@@ -50,6 +53,28 @@ def all_comments() -> list[dict[str, Any]]:
         page += 1
 
 
+_permission_cache: dict[str, bool] = {}
+
+
+def has_write_access(login: str) -> bool:
+    """Directive authority, checked with GitHub rather than read from the comment: the author must hold write,
+    maintain or admin permission on the repository. Any error counts as not verified."""
+    if login not in _permission_cache:
+        try:
+            perm = gh(f"repos/{REPO}/collaborators/{login}/permission")
+            _permission_cache[login] = bool(perm) and (
+                perm.get("permission") in WRITE_PERMISSIONS or perm.get("role_name") in WRITE_PERMISSIONS
+            )
+        except (subprocess.CalledProcessError, ValueError):
+            _permission_cache[login] = False
+    return _permission_cache[login]
+
+
+def front_identity() -> str:
+    """The account this run is authenticated as. Only state comments written by it are read or edited."""
+    return gh("user")["login"]
+
+
 def first_line(body: str) -> str:
     return next((line for line in body.splitlines() if line.strip()), "")
 
@@ -58,28 +83,44 @@ def is_front_own(body: str) -> bool:
     return FRONT_AUTHORED in body or STATE_MARKER in body or bool(FRONT_OWN_HEAD.match(first_line(body)))
 
 
-def read_state(comments: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+def read_state(comments: list[dict[str, Any]], owner: str) -> tuple[dict[str, Any] | None, dict[str, Any], list[str]]:
+    """The state comment: the oldest one carrying STATE_MARKER written by `owner` (Front's own identity). Marked
+    comments by anyone else are never read or edited; their URLs are returned so the run can report them."""
+    impostors: list[str] = []
+    found: dict[str, Any] | None = None
     for c in comments:
-        if STATE_MARKER in c["body"]:
-            m = re.search(r"```json\n(.*?)\n```", c["body"], re.DOTALL)
-            return c, (json.loads(m.group(1)) if m else {})
-    return None, {}
+        if STATE_MARKER not in c["body"]:
+            continue
+        if c["user"]["login"] != owner:
+            impostors.append(c["html_url"])
+        elif found is None:
+            found = c
+    if not found:
+        return None, {}, impostors
+    m = re.search(r"```json\n(.*?)\n```", found["body"], re.DOTALL)
+    return found, (json.loads(m.group(1)) if m else {}), impostors
 
 
 def scan() -> dict[str, Any]:
     comments = all_comments()
-    state_comment, state = read_state(comments)
+    owner = front_identity()
+    state_comment, state, state_impostors = read_state(comments, owner)
     acked: dict[str, str] = state.get("acked", {})  # directive comment id -> updated_at that was acknowledged
     last_seen = int(state.get("last_seen_comment_id", 0))
 
-    pending, updated = [], []
+    pending, updated, unverified = [], [], []
     for c in comments:
         body = c["body"]
         if is_front_own(body) or not DIRECTIVE_HEAD.match(first_line(body)):
             continue
         key = str(c["id"])
         entry = {"id": c["id"], "url": c["html_url"], "created_at": c["created_at"], "updated_at": c["updated_at"],
-                 "head": first_line(body)[:160]}
+                 "author": c["user"]["login"], "head": first_line(body)[:160]}
+        if not has_write_access(c["user"]["login"]):
+            # No verified authority: informational only, never acknowledged or executed.
+            if c["id"] > last_seen:
+                unverified.append(entry)
+            continue
         if key not in acked:
             pending.append(entry)
         elif c["updated_at"] > acked[key]:
@@ -109,7 +150,10 @@ def scan() -> dict[str, Any]:
         "issue": ISSUE,
         "state_comment": state_comment["html_url"] if state_comment else None,
         "development": {"sha": dev["sha"], "changed": dev["sha"] != state.get("development_sha")},
+        "front_identity": owner,
         "pending_directives": pending,
+        "unverified_directives": unverified,
+        "state_impostors": state_impostors,
         "updated_directives": updated,
         "other_relevant_comments": other_new,
         "development_ci_failures": failed,
@@ -146,7 +190,7 @@ def state_put(path: str) -> str:
     with open(path) as f:
         state = json.load(f)
     body = render_state(state)
-    existing, _ = read_state(all_comments())
+    existing, _, _ = read_state(all_comments(), front_identity())
     payload = json.dumps({"body": body})
     if existing:
         args = ["-X", "PATCH", f"repos/{REPO}/issues/comments/{existing['id']}", "--input", "-"]

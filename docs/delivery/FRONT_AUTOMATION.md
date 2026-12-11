@@ -16,6 +16,19 @@ The detector treats a comment as a directive when its first line names Claude Fr
 
 It skips Front's own posts. Those carry `<!-- front-authored -->` or open with `Front ACK:` or `Front report`.
 
+### Authority and state ownership (directive 7612640353)
+
+Before any run acts on a directive, the intake asks GitHub, not the comment, whether the author holds `write`,
+`maintain` or `admin` on the repository (`repos/{repo}/collaborators/{login}/permission`). A lookup error counts as
+not verified. Directives without verified authority are listed under `unverified_directives`: informational only,
+never acknowledged and never executed. An edit to an acknowledged directive by an author who no longer has authority
+is not treated as an update.
+
+The state comment is read and edited only when it was written by the account the run is authenticated as
+(`front_identity`, from `gh api user`). A comment carrying the state marker from any other account is ignored and
+listed under `state_impostors`. Tests: `python3 -m unittest scripts/front/test_front_intake.py` (`gh` replaced, no
+network).
+
 ## What is verified
 
 - On 2026-12-11, the scan found two unacknowledged directives, 7611021975 and 7611678942. Front acknowledged them in #issuecomment-7612097810 and recorded them in the state comment #issuecomment-7612100843.
