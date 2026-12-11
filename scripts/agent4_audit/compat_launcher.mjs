@@ -3,9 +3,11 @@ import {createHash} from 'node:crypto';
 import {constants} from 'node:os';
 const shaPattern=/^[0-9a-f]{40}$/;
 const copyKeys=['AUDITOR_GITHUB_APP_ID','AUDITOR_GITHUB_INSTALLATION_ID','AUDITOR_GITHUB_PRIVATE_KEY','AUDITOR_GITHUB_REPOSITORY','AUDITOR_GITHUB_REF','AUDITOR_SHADOW_MANIFEST_B64','RAILWAY_ENVIRONMENT_ID','RAILWAY_SERVICE_ID','RAILWAY_VOLUME_MOUNT_PATH'];
-export async function runCompatibility({old,digest,scope,env=process.env,limit=65000,log=process.stdout,spawnLegacy=spawn,spawnShadow=spawnSync,now=Date.now}){
+export async function runCompatibility({old,digest,scope,env=process.env,limit=65000,log=process.stdout,spawnLegacy=spawn,spawnShadow=spawnSync,now=Date.now,observeAfterMs=15000}){
  const emit=r=>log.write(JSON.stringify({event:'agent4.shadow',reason:r})+'\n');
+ const lifecycle=(stage,fields={})=>log.write(JSON.stringify({event:'agent4.compat_lifecycle',stage,...fields})+'\n');
  let count=0,selected=null,line='',discard=false;
+ lifecycle('launcher_started');
  function completed(){
   if(!discard&&line[0]==='{'){
    let x;try{x=JSON.parse(line);}catch{}
@@ -30,11 +32,16 @@ export async function runCompatibility({old,digest,scope,env=process.env,limit=6
    if(i<lines.length-1)completed();
   }
  });
+ const wait=setTimeout(()=>lifecycle('primary_still_running',{records:count,qualified:Boolean(selected)}),observeAfterMs);
+ wait.unref();
  const r=await new Promise(resolve=>{
-  p.once('error',()=>resolve({code:126}));p.once('close',(code,signal)=>resolve({code,signal}));
+  p.once('error',()=>resolve({code:126,spawnError:true}));p.once('close',(code,signal)=>resolve({code,signal}));
  });
- if(r.code!==0)return Number.isInteger(r.code)?r.code:128+(constants.signals[r.signal]||1);
+ clearTimeout(wait);
  if(line||discard)completed();
+ const primaryExit=Number.isInteger(r.code)?r.code:128+(constants.signals[r.signal]||1);
+ lifecycle(r.spawnError?'primary_spawn_failed':'primary_closed',{exitCode:primaryExit,records:count,qualified:Boolean(selected)});
+ if(r.code!==0)return primaryExit;
  if(count!==1||!selected){emit('no_qualified_primary_slot');return 0;}
  try{
   if(!scope?.environmentId||!scope?.serviceId||env.RAILWAY_ENVIRONMENT_ID!==scope.environmentId||

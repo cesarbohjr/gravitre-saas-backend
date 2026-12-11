@@ -22,7 +22,12 @@ async function exercise(overrides={}) {
 test('passes exactly one prior safe slot with sanitized service env',async()=>{
  const x=await exercise();
  assert.equal(x.status,0);assert.equal(x.calls.length,1);
- assert.ok(x.output.startsWith(JSON.stringify(event)+'\n'));
+ const records=x.output.trim().split('\n').map(line=>JSON.parse(line));
+ assert.deepEqual(records.slice(0,3),[
+  {event:'agent4.compat_lifecycle',stage:'launcher_started'},
+  event,
+  {event:'agent4.compat_lifecycle',stage:'primary_closed',exitCode:0,records:1,qualified:true},
+ ]);
  const env=x.calls[0][2].env;
  assert.equal(env.AUDITOR_SHADOW_SLOT,String(slot));assert.equal(env.AUDITOR_SHADOW_SHA,head);
  assert.equal(env.AUDITOR_SHADOW_TREE,tree);assert.equal(env.NOT_FOR_SHADOW,undefined);
@@ -49,4 +54,25 @@ test('volume exhaustion is explicit before issuer or report creation',async()=>{
    fs:{lstat:async()=>({isDirectory:()=>true}),statfs:async()=>({bsize:4096,bavail:1})},
    scheduled:async()=>{throw Error('not expected')}});
  assert.equal(ok,false); assert.equal(log[0].reason,'storage_headroom');
+});
+
+test('nonzero legacy exit is visible and still never runs shadow',async()=>{
+ const x=await exercise({old:shell([event],17)});
+ assert.equal(x.status,17);
+ assert.equal(x.calls.length,0);
+ assert.match(x.output,/"stage":"primary_closed","exitCode":17,"records":1,"qualified":true/);
+});
+test('one bounded observation distinguishes a qualified record from legacy exit',async()=>{
+ const {EventEmitter}=await import('node:events');
+ const p=new EventEmitter();
+ p.stdout=new EventEmitter();
+ const run=exercise({observeAfterMs:1,spawnLegacy:()=>p});
+ p.stdout.emit('data',Buffer.from(JSON.stringify(event)+'\n'));
+ // This timer keeps the fixture alive; no real child is required.
+ await new Promise(resolve=>setTimeout(resolve,15));
+ p.emit('close',17);
+ const x=await run;
+ assert.equal(x.calls.length,0);
+ assert.match(x.output,/"stage":"primary_still_running","records":1,"qualified":true/);
+ assert.match(x.output,/"stage":"primary_closed","exitCode":17/);
 });
