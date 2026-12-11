@@ -278,12 +278,16 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-11 gap-1.5 rounded-[4px] px-2.5 text-sm font-medium hover:bg-accent sm:h-8 sm:px-2 sm:text-[13px]"
+                // From sm up, the workspace name gives way before the environment: it truncates (full name on hover and
+                // in the switcher) so the environment control beside it is never clipped by the centre cluster. On phones
+                // the button is an icon-only touch target and keeps its size.
+                className="h-11 gap-1.5 rounded-[4px] px-2.5 text-sm font-medium hover:bg-accent sm:h-8 sm:min-w-0 sm:shrink sm:px-2 sm:text-[13px]"
                 aria-label={`${org}, switch organization`}
+                title={org}
                 data-testid="workspace-identity"
               >
                 <Icon name="company" size="md" className="text-muted-foreground sm:hidden" />
-                <span className="hidden max-w-[180px] truncate font-semibold sm:inline">{org}</span>
+                <span className="hidden min-w-0 max-w-[180px] truncate font-semibold sm:inline">{org}</span>
                 <Icon name="caretDown" size="sm" className="text-muted-foreground sm:hidden" />
                 <Icon
                   name="caretDown"
@@ -324,7 +328,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <span className="hidden text-muted-foreground/50 sm:inline" aria-hidden>/</span>
+          <span className="hidden shrink-0 text-muted-foreground/50 sm:inline" aria-hidden>/</span>
 
           {/* Environment — part of the workspace path, not a separate control cluster */}
           <DropdownMenu>
@@ -332,7 +336,7 @@ export function TopBar({ title, onMenuClick, compact = false }: TopBarProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="hidden h-8 gap-1.5 rounded-[4px] px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground sm:flex"
+                className="hidden h-8 shrink-0 gap-1.5 rounded-[4px] px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground sm:flex"
                 aria-label={`Environment: ${environment}. Switch environment`}
               >
                 <span
