@@ -399,11 +399,19 @@ SQL
   echo 'Final billing and prerequisite access verification failed'
   exit 1
 fi
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin mspfixture
-uid=$(id -u mspfixture)
 install -d -m 700 "$d/config"
 "$cli" status -o env 2>/dev/null | python -c 'import json,sys; keys={"DB_URL","API_URL","SERVICE_ROLE_KEY","ANON_KEY","JWT_SECRET"}; vals=dict(s.strip().split("=",1) for s in sys.stdin if "=" in s); print(json.dumps({k:vals[k].strip(chr(34)) for k in keys}))' > "$d/config/local.json"
 chmod 600 "$d/config/local.json"
+# scripts/ci/msp-browser-journey.sh reuses this verified bootstrap and runs its own
+# fixture; it takes over the stack and stops it itself.
+if [[ ${MSP_BOOTSTRAP_ONLY:-} == 1 ]]; then
+  printf '%s\n' "$d" >"${MSP_BOOTSTRAP_STATE:?}"
+  trap - EXIT
+  echo 'Bootstrap verified; disposable stack handed to the caller'
+  exit 0
+fi
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin mspfixture
+uid=$(id -u mspfixture)
 sudo chown -R mspfixture "$d/config"
 # OUTPUT sees Docker-published packets after DNAT. Permit only connections
 # originally made to the two local test ports; count all other attempts.
