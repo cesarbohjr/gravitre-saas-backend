@@ -370,6 +370,7 @@ def _write_decision(
         "recipe_key": recipe.key,
         "pack_id": candidate.get("pack_id"),
         "objective_id": candidate.get("objective_id"),
+        "governed_receipt": candidate.get("governed_receipt"),
         "measurement_engine": "outcome_pack_recipe/v1",
     }
     evidence = SourceVerificationEvidence(
@@ -450,7 +451,8 @@ def measure_actioned_row(
     semantics_cache: dict[str, dict[str, Any]] = {}
 
     for candidate in candidates:
-        candidate = {**candidate, "objective_id": meta.get("objective_id")}
+        candidate = {**candidate, "objective_id": meta.get("objective_id"),
+                     "governed_receipt": meta.get("governed_receipt")}
         if only_record and record_key(candidate["system"], candidate["record_type"], candidate["record_id"]) != only_record:
             continue
         found = get_recipe(str(candidate.get("recipe_key") or ""))

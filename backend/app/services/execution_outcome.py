@@ -630,7 +630,7 @@ def _record_play_actioned_result(
     try:
         row = (
             client.table("workflow_runs")
-            .select("parameters")
+            .select("parameters,definition_snapshot")
             .eq("id", event.run_id)
             .eq("org_id", event.org_id)
             .limit(1)
@@ -639,6 +639,7 @@ def _record_play_actioned_result(
             or []
         )
         params = row[0].get("parameters") if row and isinstance(row[0].get("parameters"), dict) else {}
+        definition = row[0].get("definition_snapshot") if row else None
         play = params.get("play") if isinstance(params.get("play"), dict) else {}
         play_key = str(play.get("key") or "").strip()
         if not play_key:
@@ -681,6 +682,14 @@ def _record_play_actioned_result(
             entity_type = first.get("record_type") or (
                 event.verified_output.entity_type if event.verified_output and event.verified_output.entity_type else None
             )
+            receipt_meta: dict[str, Any] = {}
+            if play.get("objective_id"):
+                # Objective credit requires the durable receipt of this run's
+                # authorized write; dispatch alone is never an outcome.
+                from app.services.objective_outcome_receipts import objective_receipt_metadata
+
+                receipt_meta = objective_receipt_metadata(
+                    client, event.org_id, str(event.run_id), action_tool, candidates, definition)
             result = PlayBusinessResult(
                 org_id=event.org_id,
                 play_key=play_key,
@@ -709,6 +718,7 @@ def _record_play_actioned_result(
                         {record_key(c["system"], c["record_type"], c["record_id"]) for c in candidates}
                     ),
                     "objective_id": play.get("objective_id"),
+                    **receipt_meta,
                 },
             )
             record_play_business_result(client, result)
