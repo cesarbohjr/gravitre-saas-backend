@@ -28,7 +28,21 @@ trap '"$cli" stop --no-backup >/dev/null 2>&1 || true' EXIT
 touch "$d/start.log" "$d/migrate.log" "$d/test.log"
 chmod 600 "$d/start.log" "$d/migrate.log" "$d/test.log"
 echo 'Starting disposable issuer and database'
-"$cli" start >"$d/start.log" 2>&1
+if "$cli" start >"$d/start.log" 2>&1; then
+  :
+else
+  rc=$?
+  category=unclassified
+  if grep -Fqi 'no space left on device' "$d/start.log"; then
+    category=storage
+  elif grep -Eqi 'manifest unknown|pull access denied|toomanyrequests' "$d/start.log"; then
+    category=image-pull
+  elif grep -Eqi 'unhealthy|health check' "$d/start.log"; then
+    category=health-check
+  fi
+  printf 'Disposable stack startup failed (exit %d, category %s).\n' "$rc" "$category" >&2
+  exit "$rc"
+fi
 echo 'Applying repository migrations to local database'
 "$cli" db reset --local >"$d/migrate.log" 2>&1
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin mspfixture
