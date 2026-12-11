@@ -1,7 +1,7 @@
 "use client"
 
 import { saveFailureMessage } from "@/lib/write-outcome"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { toast } from "./overlays/toast"
@@ -59,6 +59,13 @@ export function TrustSafetyRoles() {
   const [drafts, setDrafts] = useState<RoleDraft[] | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  // Editing swaps the Edit roles button for the editor and back, so focus is handed over explicitly: into the
+  // editor when it opens, back to Edit roles when it closes (Discard or a confirmed save). Save stays focusable
+  // while a request is out; the ref, not the disabled state, stops a second save.
+  const editorRef = useRef<HTMLElement>(null)
+  const editButtonRef = useRef<HTMLButtonElement>(null)
+  const focusNext = useRef<"editor" | "edit-button" | null>(null)
+  const inFlight = useRef(false)
   const original = useMemo(() => (data ? draftsFromMatrix(data) : []), [data])
   const editing = drafts !== null
   const dirty = editing && !draftsEqual(drafts, original)
@@ -69,12 +76,14 @@ export function TrustSafetyRoles() {
   const cols = `minmax(0,1fr) ${Array.from({ length: colCount }, () => "110px").join(" ")}`
 
   function startEditing() {
+    focusNext.current = "editor"
     setDrafts(draftsFromMatrix(data!))
     setSaveError(null)
     setView("matrix")
   }
 
   function discard() {
+    focusNext.current = "edit-button"
     setDrafts(null)
     setSaveError(null)
   }
@@ -115,12 +124,14 @@ export function TrustSafetyRoles() {
   }
 
   async function save() {
-    if (!drafts || problem) return
+    if (!drafts || problem || inFlight.current) return
+    inFlight.current = true
     setSaving(true)
     setSaveError(null)
     try {
       const next = await saveRolePermissions(drafts)
       await mutate(next, { revalidate: false })
+      focusNext.current = "edit-button"
       setDrafts(null)
       toast.success("Role permissions saved", { description: "The server enforces the new permissions from the next request." })
     } catch (err) {
@@ -132,9 +143,17 @@ export function TrustSafetyRoles() {
         action: failure.uncertain ? undefined : { label: "Try again", onClick: () => void save() },
       })
     } finally {
+      inFlight.current = false
       setSaving(false)
     }
   }
+
+  useEffect(() => {
+    const next = focusNext.current
+    focusNext.current = null
+    if (next === "editor" && editing) editorRef.current?.focus()
+    else if (next === "edit-button" && !editing) editButtonRef.current?.focus()
+  }, [editing])
 
   const loading = !data && !error
   return (
@@ -153,7 +172,7 @@ export function TrustSafetyRoles() {
           <>
             {!editing ? <Segmented label="View" value={view} onChange={setView} options={[["matrix", "Compare roles"], ["role", "One role"]] as const} /> : null}
             {isAdmin && data && !editing ? (
-              <button type="button" className="ts-btn dark sm" onClick={startEditing}>
+              <button ref={editButtonRef} type="button" className="ts-btn dark sm" onClick={startEditing}>
                 <Icon name="key" size={14} />Edit roles
               </button>
             ) : null}
@@ -170,7 +189,13 @@ export function TrustSafetyRoles() {
       />
 
       {editing ? (
-        <section className="ts-card" aria-label="Edit roles" style={{ padding: 20, display: "grid", gap: 14 }}>
+        <section
+          ref={editorRef}
+          tabIndex={-1}
+          className="ts-card"
+          aria-label="Edit roles"
+          style={{ padding: 20, display: "grid", gap: 14, outline: "none" }}
+        >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div>
               <div style={{ fontWeight: 600, fontSize: 16 }}>Roles</div>
@@ -335,7 +360,13 @@ export function TrustSafetyRoles() {
             )}
           </div>
           <button type="button" className="ts-btn line sm" onClick={discard} disabled={saving}>Discard</button>
-          <button type="button" className="ts-btn green sm" onClick={() => void save()} disabled={!dirty || Boolean(problem) || saving}>
+          <button
+            type="button"
+            className="ts-btn green sm"
+            onClick={() => void save()}
+            disabled={!dirty || Boolean(problem)}
+            aria-disabled={saving || undefined}
+          >
             {saving ? "Saving" : "Save changes"}
           </button>
         </div>
