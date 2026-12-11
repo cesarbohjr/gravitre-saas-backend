@@ -37,6 +37,15 @@ jobs:
           mkdir -p "$out"
           printf 'commit=%s\ntree=%s\nscope=synthetic browser receiver; no physical latency or QA06 certification\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" | tee "$out/source.txt"
           env -i HOME="$HOME" PATH="$PATH" timeout 60s node browser-render.cjs ./node_modules/playwright-core | tee "$out/browser.log"
+      - name: Check retired PCM and delayed completion on the pinned receiver
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/voice-browser-evidence"
+          env -i HOME="$HOME" PATH="$PATH" GITHUB_SHA="$GITHUB_SHA" timeout 60s \
+            node pcm-render.cjs "$GITHUB_WORKSPACE" ./node_modules/playwright-core \
+            ./node_modules/@esbuild/linux-x64/bin/esbuild \
+            >"$out/pcm-render.json" 2>"$out/pcm-render.log" || { cat "$out/pcm-render.log" >&2; exit 1; }
+          cat "$out/pcm-render.json"
       - name: Retain exact-source browser trace
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -45,5 +54,7 @@ jobs:
           path: |
             ${{ runner.temp }}/voice-browser-evidence/source.txt
             ${{ runner.temp }}/voice-browser-evidence/browser.log
+            ${{ runner.temp }}/voice-browser-evidence/pcm-render.json
+            ${{ runner.temp }}/voice-browser-evidence/pcm-render.log
           if-no-files-found: warn
           retention-days: 7
