@@ -54,7 +54,10 @@
       "digestAlgorithm": "sha256",
       "certificateThumbprint": null,
       "nsis": {
-        "installerHooks": "windows/uninstall-hooks.nsh"
+        "installerHooks": "windows/uninstall-hooks.nsh",
+        "customLanguageFiles": {
+          "English": "windows/English.nsh"
+        }
       }
     },
     "linux": {

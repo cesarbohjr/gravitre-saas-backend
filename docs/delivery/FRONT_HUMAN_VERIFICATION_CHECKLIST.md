@@ -82,6 +82,7 @@ Runs only once the disposable runner reaches Auth with independent readback. Unt
 Fill in matrix rows 3–12 of `FRONT_006_DESKTOP_RUNBOOK.md` on Windows 10, Windows 11, macOS Apple silicon and macOS
 Intel. Row 9 covers the new uninstall behaviour:
 - Windows: the saved sign-in is gone after uninstall, whichever app-data choice was made.
+- Windows: the uninstall confirm page shows the checkbox "Also delete Gravitre settings and cached data" (unticked by default) on one line, not cut off, at 100% and 150% display scaling.
 - Windows: app-data folders are kept or deleted as chosen.
 - Windows: an update keeps the sign-in.
 - macOS: `--remove-saved-credentials` removes the Keychain item.
