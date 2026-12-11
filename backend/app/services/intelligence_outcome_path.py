@@ -238,9 +238,6 @@ def _build_path_for_scope(
     )
 
     outcome_event = _first_matching_event(scoped_events, OUTCOME_RESULT_EVENTS)
-    if not outcome_event:
-        # Fall back to any scoped outcome event so the chain can still cite work.
-        outcome_event = scoped_events[0] if scoped_events else None
     outcome = (
         _present_step(
             "outcome",
@@ -262,18 +259,10 @@ def _build_path_for_scope(
     else:
         impact = _unknown_step("business_impact")
 
-    learning_match = snapshot.learnings[0] if snapshot.learnings else None
-    learning = (
-        _present_step(
-            "learning",
-            label=learning_match.businessStatement[:160],
-            evidence=list(learning_match.evidence or [])[:_MAX_EVIDENCE]
-            or list(learning_match.learnedFrom or [])[:_MAX_EVIDENCE],
-            source_record_id=learning_match.id,
-        )
-        if learning_match
-        else _unknown_step("learning")
-    )
+    # Snapshot learnings currently carry promotion provenance, not a verified
+    # same-run outcome/receipt link. Do not infer attribution from proximity.
+    # Keep the separate snapshot learning feed intact.
+    learning = _unknown_step("learning")
 
     steps = [objective, signal, prediction, agent_step, action, outcome, impact, learning]
     present_count = sum(1 for step in steps if step.present)
