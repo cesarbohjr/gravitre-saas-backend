@@ -129,18 +129,20 @@ What a keep-data uninstall leaves in the app-data folder (the webview's storage)
 |---|---|---|---|
 | `gravitre.desktop.prefs` | Theme, zoom, notifications, quiet hours, microphone id, tray | No | Kept and used |
 | `gravitre.desktop.session` | Workspace id, environment, API and app origins, expiry, storage generation. Tokens are never written here | No | Cleared at first launch: with no credential entry, nobody is signed in |
-| `gravitre.desktop.agent:<workspace>:<env>` | Chosen agent id per workspace | No | Kept; used only if Core lists that agent for the workspace |
-| `gravitre.desktop.signin` | A pending six-character sign-in code and its start time | No (expires after 5 minutes) | Shown as timed out; can't be completed |
+| `gravitre.desktop.agent:<workspace>:<env>` | Chosen agent id per workspace | No | **Removed at first launch** when nobody is signed in (as at sign-out) |
+| `gravitre.desktop.unconfirmed:<workspace>:<env>[:jobs]` | Approvals and assignment decisions sent but not confirmed: ids and titles of the account's work | No, but account data | **Removed at first launch** when nobody is signed in (as at sign-out). Kept across an update, which stays signed in |
+| `gravitre.desktop.signin` | A pending six-character sign-in code and its start time | No (expires after 5 minutes, and only completes with the PKCE verifier held in the running app's memory) | Shown as timed out; can't be completed |
 
-Workspace ids are identifiers, not credentials; they stay in the folder until the next launch, or until the person
-deletes the app data. Ticking **Delete the application data** (NSIS) removes the folder.
+Until the first launch after reinstall, these entries stay in the folder; ticking the delete-data box removes them at
+uninstall. The earlier version of this table (at `3e156b8`) left out the unconfirmed-decision entries, which then
+survived a reinstall; fixed at the commit below. Ticking **Delete the application data** (NSIS) removes the folder.
 
 **Coverage, reported separately**
 
 | | Covered | How | Status |
 |---|---|---|---|
-| App logic, every platform | Only the keys above survive and none holds a token; reinstall signs nobody in and clears the session record; preferences kept; the other identity's entry and data untouched; an update keeps the sign-in; JS and Rust secret-name lists agree | `apps/desktop/src/__tests__/uninstall-keep-data.test.ts` (6 tests, synthetic data, two identities) | **PASS (local)** |
-| Credential removal logic | Flag parsing; every secret name removed for one identity only | `cargo test --lib secrets` | **PASS (local)** |
+| Production entry point, disposable store | `secrets::handle_removal_flag` (what `run()` calls for `--remove-saved-credentials`) on the store in `apps/desktop/tests/fixtures/keep-data-uninstall.json`: this identity removed, QA and unrelated entries kept, second run exit 0, update/normal launch removes nothing, unreachable store exits 1 | `cargo test --lib secrets` (9 tests) | **PASS (local)** |
+| App logic after uninstall, every platform | Reinstall from the entry point's result: nobody signed in; session record, unconfirmed decisions and agent choices removed by default; benign preferences kept; no token on disk; QA identity's credential and data untouched; an update keeps the sign-in and its data | `apps/desktop/src/__tests__/uninstall-keep-data.test.ts` (7 tests, synthetic data, two identities) | **PASS (local)** |
 | Linux, real binary | Disposable HOME, private D-Bus, throwaway keyring | Probe above | **PASS (local)**; not a launch target |
 | Windows NSIS installer | Hook wired, `/UPDATE` guard, independent of the delete-data checkbox | `tests/uninstall-hooks.test.mjs` (config only) | **PASS (offline)**; installed run **NOT RUN** (device + signing) |
 | Windows MSI installer | — | — | **OPEN**: no hook; D4 decision (drop or document) |

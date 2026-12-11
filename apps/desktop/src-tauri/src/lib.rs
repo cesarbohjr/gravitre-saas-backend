@@ -137,23 +137,16 @@ pub fn run() {
     let context = tauri::generate_context!();
     // `--remove-saved-credentials`: run by the Windows uninstaller (or by hand) to delete this app identity's saved
     // session from the OS credential store, then exit. No window, tray or single-instance hand-off starts.
-    if secrets::wants_credential_removal(std::env::args()) {
-        let identifier = context.config().identifier.clone();
-        let result = secrets::remove_saved_credentials(&identifier, |service, account| {
-            match keyring::Entry::new(service, account)?.delete_credential() {
-                Ok(()) => Ok(true),
-                Err(keyring::Error::NoEntry) => Ok(false),
-                Err(e) => Err(e),
-            }
-        });
-        match result {
-            Ok(n) => log(&format!("removed {n} saved credential(s) for {identifier}")),
-            Err(err) => {
-                log(&format!("could not remove saved credentials for {identifier}: {err}"));
-                std::process::exit(1);
-            }
+    let identifier = context.config().identifier.clone();
+    if let Some((code, line)) = secrets::handle_removal_flag(std::env::args(), &identifier, |service, account| {
+        match keyring::Entry::new(service, account)?.delete_credential() {
+            Ok(()) => Ok(true),
+            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(e) => Err(e),
         }
-        std::process::exit(0);
+    }) {
+        log(&line);
+        std::process::exit(code);
     }
     let quick = quick_ask_shortcut();
     let talk = talk_shortcut();

@@ -1,4 +1,6 @@
+import { clearAllAgentChoices } from "./agent-choice"
 import { BUILD_PROFILE, PRODUCTION_PROFILE, type DesktopProfile } from "./profile"
+import { clearAllUnconfirmed } from "./recovery"
 
 export type DesktopSession = {
   accessToken: string
@@ -93,6 +95,21 @@ function writeMeta(session: DesktopSession, storageGeneration: string) {
 export async function restoreSession(profile: DesktopProfile | { error: string } = BUILD_PROFILE): Promise<DesktopSession | null> {
   // A build without a usable profile restores nothing and touches no credential.
   if ("error" in profile) return null
+  const session = await restore(profile)
+  // Signed out at startup (after sign-out, or a reinstall whose saved credential the uninstaller removed): drop
+  // the account's data that sign-out drops, so a later sign-in is never told about this account's decisions. Not
+  // when a sign-in finished during the restore and already wrote its own record.
+  if (!session && inTauri() && localStorage.getItem(KEY) === null) forgetAccountData()
+  return session
+}
+
+/** What sign-out removes from this computer besides the session: unconfirmed decisions and agent choices. */
+export function forgetAccountData() {
+  clearAllUnconfirmed()
+  clearAllAgentChoices()
+}
+
+async function restore(profile: DesktopProfile): Promise<DesktopSession | null> {
   if (!inTauri()) {
     persistence = "browser"
     return loadSession(profile)

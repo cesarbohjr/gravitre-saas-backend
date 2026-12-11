@@ -1,0 +1,16 @@
+{
+ "_comment": "Disposable credential store for the keep-data uninstall regression. The Rust test runs the production entry point (secrets::handle_removal_flag, what `gravitre-desktop --remove-saved-credentials` runs) on store_before and must produce store_after_uninstall; the desktop vitest regression starts its reinstall from that result. Synthetic entries only.",
+ "identity": "app.gravitre.desktop",
+ "other_identity": "app.gravitre.desktop.qa",
+ "uninstall_args": ["gravitre-desktop", "--remove-saved-credentials"],
+ "update_args": ["gravitre-desktop"],
+ "store_before": [
+  {"service": "app.gravitre.desktop", "account": "session"},
+  {"service": "app.gravitre.desktop.qa", "account": "session"},
+  {"service": "unrelated.app", "account": "session"}
+ ],
+ "store_after_uninstall": [
+  {"service": "app.gravitre.desktop.qa", "account": "session"},
+  {"service": "unrelated.app", "account": "session"}
+ ]
+}

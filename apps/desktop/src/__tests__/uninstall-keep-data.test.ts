@@ -4,9 +4,10 @@
  *
  * Each identity has its own OS credential entry (service = identifier, account "session") and its own web
  * storage (the webview profile under that identifier's app-data folder). A keep-data uninstall of production
- * runs `--remove-saved-credentials` (secrets.rs, NSIS pre-uninstall hook) and leaves the app-data folder. An
- * update (/UPDATE) runs neither. The Rust deletion is covered by `cargo test --lib secrets` and the disposable
- * keyring probe; this covers what the app then finds on disk.
+ * runs `--remove-saved-credentials` (NSIS pre-uninstall hook) and leaves the app-data folder; an update (/UPDATE)
+ * doesn't run it. The credential store after uninstall is not modelled here: it is the result the production
+ * entry point (secrets::handle_removal_flag) produces on the disposable store in tests/fixtures/
+ * keep-data-uninstall.json, checked by `cargo test --lib secrets`. This test reinstalls from that result.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -26,6 +27,7 @@ const invoke = vi.fn(async (cmd: string, args: { name: string; value?: string })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 import rust from "../../src-tauri/src/secrets.rs?raw"
 import js from "../lib/session.ts?raw"
+import fixture from "../../tests/fixtures/keep-data-uninstall.json"
 
 const TOKENS = {
   [PROD]: { accessToken: "synthetic-prod-access", refreshToken: "synthetic-prod-refresh" },
@@ -38,7 +40,15 @@ const SESSIONS = {
 const QA_PROFILE = { name: "qa" as const, scheme: "gravitre-qa", apiBase: SESSIONS[QA].apiBase, appBase: SESSIONS[QA].appBase, releaseFeed: "https://qa.gravitre.app/desktop/latest.json" }
 
 /** Every key this build writes to web storage, and whether it may hold a credential. None may. */
-const ALLOWED_SURVIVORS = [/^gravitre\.desktop\.prefs$/, /^gravitre\.desktop\.session$/, /^gravitre\.desktop\.signin$/, /^gravitre\.desktop\.agent:/]
+const ALLOWED_SURVIVORS = [
+  /^gravitre\.desktop\.prefs$/,
+  /^gravitre\.desktop\.session$/,
+  /^gravitre\.desktop\.signin$/,
+  /^gravitre\.desktop\.agent:/,
+  /^gravitre\.desktop\.unconfirmed:/,
+]
+/** Account data a signed-out computer must not keep (sign-out clears the same). */
+const ACCOUNT_DATA = [/^gravitre\.desktop\.session$/, /^gravitre\.desktop\.agent:/, /^gravitre\.desktop\.unconfirmed:/]
 
 function snapshot(): Record<string, string> {
   const out: Record<string, string> = {}
@@ -66,24 +76,36 @@ async function modules() {
   const prefs = await import("../lib/prefs")
   const agent = await import("../lib/agent-choice")
   const profile = await import("../lib/profile")
-  return { session, prefs, agent, profile }
+  const recovery = await import("../lib/recovery")
+  return { session, prefs, agent, profile, recovery }
 }
 
 /** Sign in and use the app as a person would, with synthetic values only. */
 async function use(identity: typeof PROD | typeof QA) {
   mount(identity)
-  const { session, prefs, agent } = await modules()
+  const { session, prefs, agent, recovery } = await modules()
   session.saveSession(SESSIONS[identity])
   await vi.waitFor(() => expect(disks[identity].keychain.get("session")).toContain(TOKENS[identity].accessToken))
   prefs.savePrefs({ ...prefs.DEFAULT_PREFS, theme: "dark", zoom: 1.1, quietHours: true, micId: "synthetic-mic" })
   agent.saveAgentChoice(agent.agentChoiceKey(SESSIONS[identity].orgId, "production"), "agent_synthetic")
   session.savePendingSignIn("ABC234")
+  // An approval this computer sent but couldn't confirm: recovery data naming the account's work.
+  recovery.markUnconfirmed(recovery.scopeKey(SESSIONS[identity].orgId, "production"), { id: "apr_synthetic", title: "Synthetic refund approval" })
   unmount()
 }
 
-/** NSIS pre-uninstall hook, keep-data: the identity's credential entry goes, its app-data folder stays. */
+type Entry = { service: string; account: string }
+/**
+ * Keep-data uninstall: the app-data folder stays, and each identity's credential entries become what the production
+ * entry point left in the disposable store (fixture.store_after_uninstall, produced and checked by the Rust test).
+ */
 function uninstallKeepData(identity: string) {
-  for (const name of ["session"]) disks[identity].keychain.delete(name)
+  expect(identity).toBe(fixture.identity)
+  for (const id of [PROD, QA]) {
+    const kept = (fixture.store_after_uninstall as Entry[]).filter((e) => e.service === id).map((e) => e.account)
+    const before = (fixture.store_before as Entry[]).filter((e) => e.service === id).map((e) => e.account)
+    for (const account of before) if (!kept.includes(account)) disks[id].keychain.delete(account)
+  }
 }
 
 function everyStoredString(local: Record<string, string>): string {
@@ -117,16 +139,24 @@ describe("keep-data uninstall with synthetic app data", () => {
     expect(disks[PROD].keychain.size).toBe(0)
   })
 
-  it("on reinstall, signs nobody in, clears the leftover session record and keeps the preferences", async () => {
+  it("the fixture's store is the production entry point's contract: this identity removed, the other kept", () => {
+    expect(fixture.identity).toBe(PROD)
+    expect(fixture.other_identity).toBe(QA)
+    const after = (fixture.store_after_uninstall as Entry[]).map((e) => e.service)
+    expect(after).not.toContain(PROD)
+    expect(after).toContain(QA)
+  })
+
+  it("on reinstall, signs nobody in and removes the account's data by default, keeping a benign preference", async () => {
     await use(PROD)
+    expect(Object.keys(disks[PROD].local).some((k) => k.startsWith("gravitre.desktop.unconfirmed:"))).toBe(true)
     uninstallKeepData(PROD)
     mount(PROD)
-    const { session, prefs } = await modules()
-    expect(await session.restoreSession()).toBeNull()
-    expect(localStorage.getItem("gravitre.desktop.session")).toBeNull()
+    const { session, prefs, profile } = await modules()
+    expect(await session.restoreSession(profile.PRODUCTION_PROFILE)).toBeNull()
+    for (const key of Object.keys(snapshot())) expect(ACCOUNT_DATA.some((re) => re.test(key)), `${key} kept after reinstall`).toBe(false)
+    expect(everyStoredString(snapshot())).not.toContain("Synthetic refund approval")
     expect(prefs.loadPrefs()).toMatchObject({ theme: "dark", zoom: 1.1, quietHours: true, micId: "synthetic-mic" })
-    const pending = session.loadPendingSignIn()
-    expect(pending === null || pending.expired || pending.code === "ABC234").toBe(true)
   })
 
   it("an old sign-in code left behind has expired and can't be completed", async () => {
@@ -152,6 +182,7 @@ describe("keep-data uninstall with synthetic app data", () => {
     mount(QA)
     const { session } = await modules()
     expect(await session.restoreSession(QA_PROFILE)).toMatchObject({ accessToken: TOKENS[QA].accessToken, orgId: "org_synthetic_qa" })
+    expect(Object.keys(snapshot()).some((k) => k.startsWith("gravitre.desktop.unconfirmed:org_synthetic_qa"))).toBe(true)
   })
 
   it("an update (/UPDATE) keeps the sign-in", async () => {
@@ -164,5 +195,9 @@ describe("keep-data uninstall with synthetic app data", () => {
       refreshToken: TOKENS[PROD].refreshToken,
       orgId: "org_synthetic_prod",
     })
+    // Still signed in, so the unconfirmed decision and agent choice stay until Core settles them.
+    const keys = Object.keys(snapshot())
+    expect(keys.some((k) => k.startsWith("gravitre.desktop.unconfirmed:"))).toBe(true)
+    expect(keys.some((k) => k.startsWith("gravitre.desktop.agent:"))).toBe(true)
   })
 })
