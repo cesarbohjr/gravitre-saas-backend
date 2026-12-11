@@ -39,7 +39,8 @@ async function measure(page: Page) {
 
 test.describe("Top bar environment control at desktop widths", () => {
   test.beforeEach(({}, info) => {
-    test.skip(info.project.name !== "desktop-chromium", "viewport set per case; runs once")
+    // Desktop engines only (Chromium always; Firefox and WebKit when FJ_ENGINES=all): each case sets its own viewport.
+    test.skip(!info.project.name.startsWith("desktop-"), "viewport set per case; desktop engines only")
   })
 
   for (const env of ENVIRONMENTS) {
