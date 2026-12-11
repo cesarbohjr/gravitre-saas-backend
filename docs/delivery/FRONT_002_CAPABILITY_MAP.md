@@ -84,8 +84,8 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 | **Desktop** | Agent choice per workspace (inside Ask) |
 | **Roles and gates** | Create and edit require admin (`isOrgAdmin` checks); members read |
 | **UI states and claims** | List, detail, capabilities, knowledge, memory, chat. Training freezes creation during persistence. |
-| **Evidence** | U: 22 web unit files; desktop `agent-choice-per-workspace`. LR: `agent-tool-permissions-journey` on the agent detail Governance tab (a member sees the admin-only notice and no grants are read; a revoke or grant with no answer says Gravitre couldn't confirm it and reads the grants back, with one write; Core's refusal of a revoke shows its reason and says nothing changed), Chromium/Firefox/WebKit at desktop size and Chromium at phone size. AH: NOT RUN. |
-| **Status** | **Partial**: one rendered role journey (connector tool permissions); create, edit and training not yet rendered |
+| **Evidence** | U: 22 web unit files; desktop `agent-choice-per-workspace`. LR: `agent-tool-permissions-journey` on the agent detail Governance tab (a member sees the admin-only notice and no grants are read; a revoke or grant with no answer says Gravitre couldn't confirm it and reads the grants back, with one write; Core's refusal of a revoke shows its reason and says nothing changed), Chromium/Firefox/WebKit at desktop size and Chromium at phone size. LR: `agent-create-journey` on `/agents/new` (a member is told only admins add team members and gets no wizard; labelled name and purpose; a create with no answer says it couldn't be confirmed, reads the team back and holds Create, one POST; Core's refusal shows its reason and says nothing was created; Create keeps keyboard focus while working; on a phone the Ask Gravitre button clears the wizard footer), same engines. AH: NOT RUN. |
+| **Status** | **Partial**: rendered role journeys for connector tool permissions and create; edit and training not yet rendered |
 | **Owner** | Front (Claude): UI. Core (Codex): agent APIs and admin rule. |
 
 ### Plays and workflows
