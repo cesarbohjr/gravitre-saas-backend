@@ -8,7 +8,9 @@ const scope={environmentId:'isolated-env',serviceId:'isolated-service'};
 const now=1796952600123, slot=1796952600000,head='a'.repeat(40),tree='b'.repeat(40);
 const event={event:'agent4.safeguard',status:'pass',renewalExercised:true,duplicate:false,slot,development:head,tree};
 const shadow='process.stdout.write("test")';
-const env={RAILWAY_ENVIRONMENT_ID:scope.environmentId,RAILWAY_SERVICE_ID:scope.serviceId,RAILWAY_VOLUME_MOUNT_PATH:'/data/agent4',AUDITOR_SHADOW_ENTRY_B64:Buffer.from(shadow).toString('base64'),NOT_FOR_SHADOW:'fixture-value'};
+const manifestKey='AUDITOR_SHADOW_MANIFEST_B64';
+const manifest=Buffer.from('synthetic manifest bytes').toString('base64');
+const env={RAILWAY_ENVIRONMENT_ID:scope.environmentId,RAILWAY_SERVICE_ID:scope.serviceId,RAILWAY_VOLUME_MOUNT_PATH:'/data/agent4',AUDITOR_SHADOW_ENTRY_B64:Buffer.from(shadow).toString('base64'),[manifestKey]:manifest,NOT_FOR_SHADOW:'fixture-value'};
 const digest=createHash('sha256').update(shadow).digest('hex');
 const shell=(items,code=0)=>items.map(x=>"printf '%s\\n' '"+JSON.stringify(x)+"'").join(';')+';exit '+code;
 async function exercise(overrides={}) {
@@ -75,4 +77,42 @@ test('one bounded observation distinguishes a qualified record from legacy exit'
  assert.equal(x.calls.length,0);
  assert.match(x.output,/"stage":"primary_still_running","records":1,"qualified":true/);
  assert.match(x.output,/"stage":"primary_closed","exitCode":17/);
+});
+
+test('canonical legacy manifest takes precedence and shards do not reach child or logs',async()=>{
+ const first='not-valid!',second='synthetic-shard-value';
+ const x=await exercise({env:{...env,[manifestKey+'_PART_1']:first,[manifestKey+'_PART_2']:second}});
+ assert.equal(x.calls.length,1);
+ const forwarded=x.calls[0][2].env;
+ assert.equal(forwarded[manifestKey],manifest);
+ assert.equal(Object.hasOwn(forwarded,manifestKey+'_PART_1'),false);
+ assert.equal(Object.hasOwn(forwarded,manifestKey+'_PART_2'),false);
+ for(const value of [manifest,first,second,'fixture-value'])assert.equal(x.output.includes(value),false);
+});
+test('two bounded slices reconstruct one canonical manifest only for the shadow child',async()=>{
+ const { [manifestKey]:_,...base }=env;
+ const joined=Buffer.alloc(32588,173).toString('base64');
+ const first=joined.slice(0,21725),second=joined.slice(21725);
+ const x=await exercise({env:{...base,[manifestKey+'_PART_1']:first,[manifestKey+'_PART_2']:second}});
+ assert.equal(x.status,0);
+ assert.equal(x.calls.length,1);
+ const forwarded=x.calls[0][2].env;
+ assert.equal(forwarded[manifestKey],joined);
+ assert.equal(Object.hasOwn(forwarded,manifestKey+'_PART_1'),false);
+ assert.equal(Object.hasOwn(forwarded,manifestKey+'_PART_2'),false);
+ for(const value of [first,second,'fixture-value'])assert.equal(x.output.includes(value),false);
+});
+test('missing, oversized, malformed or noncanonical transport refuses a shadow without exposing data',async()=>{
+ const { [manifestKey]:_,...base }=env;
+ for(const [a,b,full] of [[undefined,undefined],[manifest.slice(0,5),undefined],['YQ==','YQ=='],['Y','R=='],['A'.repeat(24001),'AAA'],['AAAA','A'.repeat(24004)],['Y','Q==\n'],['Y','Q==','bad-alphabet!']]){
+   const split={...base,[manifestKey+'_PART_1']:a,[manifestKey+'_PART_2']:b};
+   if(full!==undefined)split[manifestKey]=full;
+   const x=await exercise({env:split});
+   assert.equal(x.status,0);
+   assert.equal(x.calls.length,0);
+   assert.match(x.output,/"reason":"manifest_unavailable"/);
+   assert.equal(x.output.includes('fixture-value'),false);
+   if(a?.length>4)assert.equal(x.output.includes(a),false);
+   if(b?.length>4)assert.equal(x.output.includes(b),false);
+ }
 });
