@@ -1,0 +1,115 @@
+"""Reviewer eligibility for governed Objective runs (decision time and point of use).
+
+An Objective run is opened by Core in ``pending_approval`` with a snapshot of
+the roles allowed to approve it (``workflow_runs.approver_roles``). This module
+enforces that snapshot, which the generic approve route records but never reads:
+
+* **Scoped reviewer selection** (decision time): the reviewer must be a current
+  member of the run's org, hold a role in the run's approver-role snapshot,
+  hold the ``approve_writes`` capability, and must not be the person who
+  requested the run (a distinct approval).
+* **Point-of-use eligibility** (immediately before the run is claimed for
+  dispatch): every recorded approval is re-evaluated against the same rules.
+  An approval whose reviewer has since left, been demoted or lost the
+  capability no longer counts, so the run stays pending.
+* **Stale authorization**: a prepared Objective run carries the exact plan
+  revision it was sealed for (``_core_objective_binding.scope``). If the
+  Objective's current revision is different at the point of use, the approvals
+  no longer apply and the run stays pending.
+
+Only Objective runs are affected; other workflow approvals keep their existing
+behaviour. Nothing here starts, dispatches or measures anything.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+OBJECTIVE_RUN_MARKER = "_core_objective_environment"
+DEFAULT_REVIEWER_ROLES = ("admin", "owner")
+
+REASON_MESSAGES = {
+    "requester": "The person who requested this Objective run cannot also approve it.",
+    "not_member": "The reviewer is not a current member of this workspace.",
+    "role_not_selected": "The reviewer's role is not one of the roles selected to approve this run.",
+    "capability": "The reviewer's role does not allow approving writes.",
+}
+
+
+def is_objective_run(run: dict[str, Any] | None) -> bool:
+    parameters = (run or {}).get("parameters")
+    return isinstance(parameters, dict) and bool(parameters.get(OBJECTIVE_RUN_MARKER))
+
+
+def selected_reviewer_roles(run: dict[str, Any]) -> frozenset[str]:
+    roles = run.get("approver_roles")
+    selected = {str(r).strip().lower() for r in roles if str(r).strip()} if isinstance(roles, list) else set()
+    return frozenset(selected or DEFAULT_REVIEWER_ROLES)
+
+
+def _current_role(client: Any, org_id: str, user_id: str) -> str | None:
+    rows = (
+        client.table("organization_members").select("role")
+        .eq("org_id", org_id).eq("user_id", user_id).limit(1).execute().data
+        or []
+    )
+    role = str((rows[0] or {}).get("role") or "").strip().lower() if rows else ""
+    return role or None
+
+
+def reviewer_ineligibility(client: Any, org_id: str, run: dict[str, Any], reviewer_id: str | None,
+                           *, has_capability) -> str | None:
+    """Return why ``reviewer_id`` may not approve ``run`` now, or None if eligible.
+
+    ``has_capability`` is the workspace role-permission check, passed in so the
+    route's own (patchable) reference is used.
+    """
+    reviewer = str(reviewer_id or "").strip()
+    if not reviewer:
+        return "not_member"
+    if reviewer == str(run.get("triggered_by") or "").strip():
+        return "requester"
+    if str(run.get("org_id") or org_id) != str(org_id):
+        return "not_member"
+    role = _current_role(client, org_id, reviewer)
+    if role is None:
+        return "not_member"
+    if role not in selected_reviewer_roles(run):
+        return "role_not_selected"
+    if not has_capability(client, org_id, role, "approve_writes"):
+        return "capability"
+    return None
+
+
+def eligible_approval_count(client: Any, org_id: str, run: dict[str, Any], *, has_capability) -> int:
+    """Count recorded approvals whose reviewers are still eligible right now."""
+    rows = (
+        client.table("run_approvals").select("approver_id,status")
+        .eq("run_id", str(run["id"])).execute().data
+        or []
+    )
+    reviewers = {str(r.get("approver_id")) for r in rows if r.get("status") == "approved" and r.get("approver_id")}
+    return sum(
+        1 for reviewer in reviewers
+        if reviewer_ineligibility(client, org_id, run, reviewer, has_capability=has_capability) is None
+    )
+
+
+def objective_revision_current(client: Any, org_id: str, run: dict[str, Any]) -> bool:
+    """False when a prepared Objective run was sealed for a revision that is no longer current."""
+    definition = run.get("definition_snapshot")
+    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+    if marker is None:
+        return True
+    scope = marker.get("scope") if isinstance(marker, dict) else None
+    if not isinstance(scope, dict) or str(scope.get("org_id")) != str(org_id):
+        return False
+    from app.services.objective_capability_composer import load_objective
+
+    objective = load_objective(client, org_id, str(scope.get("objective_id") or "")) or {}
+    plan = objective.get("plan") or {}
+    return bool(plan.get("id")) and str(plan.get("id")) == str(scope.get("revision_id"))
+
+
+def denied_detail(reason: str) -> dict[str, str]:
+    return {"code": "objective_reviewer_ineligible", "reason": reason,
+            "message": REASON_MESSAGES.get(reason, "The reviewer is not eligible to approve this Objective run.")}

@@ -293,3 +293,44 @@ def test_goal_binding(monkeypatch,tmp_path,mode):
             assert db.execute("SELECT count(*) FROM nexus_model_call_attestations").fetchone()==(0,)
         assert db.execute("SELECT count(*) FROM nexus_step_consent_pins").fetchone()==(0,)
         print(mode, "RPC verdicts", verdicts, "handoffs", len(rows), "pins", 0)
+        if mode == "valid":
+            _accept_observed_step(monkeypatch, db, client, target)
+
+
+def _accept_observed_step(monkeypatch, db, client, target):
+    """Acceptance rechecks the reviewer; the observed recommendation stays advisory until then."""
+    reviewer, member = str(uuid4()), str(uuid4())
+    db.execute("CREATE TABLE organization_members(org_id uuid, user_id uuid, role text)")
+    db.execute("CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text, UNIQUE(run_id,approver_id))")
+    for user, role in ((ACTOR, "admin"), (reviewer, "admin"), (member, "member")):
+        db.execute("INSERT INTO organization_members VALUES (%s,%s,%s)", (ORG, user, role))
+    noop = lambda *_a, **_k: None
+    for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started", "emit_execute_rejected"):
+        monkeypatch.setattr(workflows, name, noop)
+    monkeypatch.setattr(workflows, "has_capability", lambda _c, _o, role, cap: cap == "approve_writes" and role in {"admin", "member"})
+    monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
+    monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
+    claimed = []
+    monkeypatch.setattr(workflows, "execute_workflow_steps", lambda *a: claimed.append(a[3]) or ("completed", [], [], False))
+    app = FastAPI()
+    app.include_router(workflows.router)
+    current = {}
+    app.dependency_overrides.update({
+        workflows.get_current_user: lambda: dict(current), workflows.get_org_context: lambda: ORG,
+        workflows.get_environment_context: lambda: "synthetic",
+        workflows.get_settings: lambda: SimpleNamespace(disable_execute=False, disable_connectors=False),
+    })
+    http = TestClient(app)
+    state = lambda: db.execute("SELECT status,approval_status FROM workflow_runs WHERE id=%s", (target.run_id,)).fetchone()
+    for user, reason in ((ACTOR, "requester"), (member, "role_not_selected")):
+        current["user_id"] = user
+        response = http.post(f"/api/workflows/runs/{target.run_id}/approve", json={})
+        assert response.status_code == 403 and response.json()["detail"]["reason"] == reason, response.text
+        assert state() == ("pending_approval", "pending_approval") and not claimed
+    # The observation alone authorizes nothing: still one advisory handoff, no consent pin, no claim.
+    assert db.execute("SELECT count(*) FROM core_planner_step_handoffs").fetchone() == (1,)
+    assert db.execute("SELECT count(*) FROM nexus_step_consent_pins").fetchone() == (0,)
+    current["user_id"] = reviewer
+    response = http.post(f"/api/workflows/runs/{target.run_id}/approve", json={})
+    assert response.status_code == 200, response.text
+    assert state() == ("running", "approved") and claimed == [target.run_id]

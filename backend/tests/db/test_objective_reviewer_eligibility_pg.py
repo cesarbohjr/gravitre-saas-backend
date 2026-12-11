@@ -1,0 +1,192 @@
+"""Objective run approval: scoped reviewer selection and point-of-use eligibility.
+
+Synthetic only. A real Objective run row is opened with the registered
+repository writer (``create_execute_run`` with the Objective environment), then
+approved through the registered ``POST /api/workflows/runs/{id}/approve``
+handler over a disposable PostgreSQL. Only the step engine is replaced, by a
+recorder: reaching it means the run was claimed for dispatch, which is not an
+outcome and is never counted as one here.
+"""
+from types import SimpleNamespace
+from uuid import UUID
+
+import psycopg
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
+
+from app.routers import workflows
+from app.workflows import repository
+from tests.db.pg_harness import pg_cluster, requires_pg
+from tests.db.test_goal_environment_handoff_pg import DDL, Query, ACTOR, ENV, GOAL, ORG, PLAN, WF
+
+REVIEWER, SECOND, MEMBER, OUTSIDER, NEWER = (str(UUID(int=i)) for i in range(101, 106))
+SCHEMA = """
+CREATE TABLE organization_members(org_id uuid, user_id uuid, role text);
+CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text,
+    UNIQUE(run_id, approver_id));
+"""
+WRITE = {"id": "write-1", "name": "Write", "type": "invoke_tool",
+         "config": {"action": "freshservice.tickets.update_status"}}
+
+
+def _capability(_client, _org, role, capability):
+    # Synthetic matrix: members may approve writes in general, so only the
+    # run's approver-role snapshot can exclude them.
+    return capability == "approve_writes" and role in {"owner", "admin", "member"}
+
+
+@requires_pg
+@pytest.mark.parametrize("case", [
+    "eligible", "requester", "role_not_selected", "outsider", "withdrawn", "demoted",
+    "prepared_current", "prepared_stale",
+])
+def test_objective_approval_requires_eligible_distinct_reviewer(case, monkeypatch):
+    with pg_cluster(DDL, SCHEMA) as pg, psycopg.connect(
+            host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:
+        db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)", (ENV, ORG))
+        for user, role in ((ACTOR, "admin"), (REVIEWER, "admin"), (SECOND, "admin"), (MEMBER, "member")):
+            db.execute("INSERT INTO organization_members VALUES (%s,%s,%s)", (ORG, user, role))
+        # The outsider is an admin of a different workspace only.
+        db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')", (ENV, OUTSIDER))
+        db.execute("INSERT INTO goals VALUES (%s,%s,'objective',%s,'active')",
+                   (GOAL, ORG, Jsonb({"contract": {"environmentId": ENV}})))
+        db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps,created_at) "
+                   "VALUES (%s,%s,%s,%s,'[]','2026-12-10')", (PLAN, ORG, GOAL, Jsonb({"revision": 1, "environmentId": ENV})))
+
+        client = SimpleNamespace(table=lambda t: Query(db, t, lambda: None))
+        noop = lambda *_a, **_k: None
+        for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
+                     "emit_execute_rejected", "require_feature"):
+            monkeypatch.setattr(workflows, name, noop)
+        monkeypatch.setattr(workflows, "get_supabase_client", lambda _: client)
+        monkeypatch.setattr(workflows, "get_plan_for_org", lambda *_: {})
+        monkeypatch.setattr(workflows, "has_capability", _capability)
+        monkeypatch.setattr(repository, "mirror_legacy_run_to_contract", noop)
+        monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
+        monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
+        dispatched = []
+
+        def step_engine(_settings, org, actor, run_id, *_rest):
+            assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s",
+                              (run_id,)).fetchone() == ("running", "approved")
+            dispatched.append((org, actor, run_id))
+            return "completed", [], [], False
+        monkeypatch.setattr(workflows, "execute_workflow_steps", step_engine)
+
+        definition = {"name": "Synthetic", "steps": [WRITE]}
+        if case.startswith("prepared"):
+            definition["_core_objective_binding"] = {"version": 1, "scope": {
+                "org_id": ORG, "environment_id": ENV, "objective_id": GOAL, "revision_id": PLAN}}
+        required = 2 if case in ("withdrawn", "demoted") else 1
+        run = repository.create_execute_run(
+            client, ORG, WF, ACTOR, definition, {"_core_objective_environment": ENV}, "hash",
+            "pending_approval", "pending_approval", required, ["admin", "owner"],
+            environment_name="synthetic", objective_environment_id=ENV,
+        )
+        run_id = str(run["id"])
+
+        app = FastAPI()
+        app.include_router(workflows.router)
+        current = {"user_id": REVIEWER}
+        app.dependency_overrides.update({
+            workflows.get_current_user: lambda: dict(current),
+            workflows.get_org_context: lambda: ORG,
+            workflows.get_environment_context: lambda: "synthetic",
+            workflows.get_settings: lambda: SimpleNamespace(disable_execute=False, disable_connectors=False),
+        })
+        http = TestClient(app)
+
+        def approve(user):
+            current["user_id"] = user
+            return http.post(f"/api/workflows/runs/{run_id}/approve", json={})
+
+        def state():
+            return db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s", (run_id,)).fetchone()
+
+        def approvals():
+            return {r[0] for r in db.execute("SELECT approver_id::text FROM run_approvals WHERE run_id=%s", (run_id,))}
+
+        pending = ("pending_approval", "pending_approval")
+        if case in ("eligible", "prepared_current"):
+            response = approve(REVIEWER)
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == "completed" and response.json()["approvals_received"] == 1
+            assert dispatched == [(ORG, REVIEWER, run_id)] and state() == ("running", "approved")
+            return
+
+        if case in ("requester", "role_not_selected"):
+            user, reason = (ACTOR, "requester") if case == "requester" else (MEMBER, "role_not_selected")
+            response = approve(user)
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"]["code"] == "objective_reviewer_ineligible"
+            assert response.json()["detail"]["reason"] == reason
+            assert approvals() == set() and state() == pending and not dispatched
+            # A distinct, selected reviewer can still decide the same run.
+            assert approve(REVIEWER).status_code == 200 and dispatched == [(ORG, REVIEWER, run_id)]
+            return
+
+        if case == "outsider":
+            # Membership elsewhere does not authorize this workspace's run.
+            response = approve(OUTSIDER)
+            assert response.status_code in (403, 500), response.text
+            assert approvals() == set() and state() == pending and not dispatched
+            return
+
+        if case in ("withdrawn", "demoted"):
+            first = approve(REVIEWER)
+            assert first.status_code == 200 and first.json()["approvals_received"] == 1, first.text
+            if case == "withdrawn":
+                db.execute("DELETE FROM organization_members WHERE org_id=%s AND user_id=%s", (ORG, REVIEWER))
+            else:
+                db.execute("UPDATE organization_members SET role='member' WHERE org_id=%s AND user_id=%s", (ORG, REVIEWER))
+            second = approve(SECOND)
+            assert second.status_code == 200, second.text
+            # Two approvals are recorded, but only one reviewer is still eligible.
+            assert approvals() == {REVIEWER, SECOND}
+            assert second.json()["status"] == "pending_approval" and second.json()["approvals_received"] == 1
+            assert state() == pending and not dispatched
+            return
+
+        assert case == "prepared_stale"
+        db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps,created_at) "
+                   "VALUES (%s,%s,%s,%s,'[]','2026-12-11')", (NEWER, ORG, GOAL, Jsonb({"revision": 2, "environmentId": ENV})))
+        response = approve(REVIEWER)
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "pending_approval"
+        assert response.json()["reason"]["code"] == "objective_revision_changed"
+        assert state() == pending and not dispatched
+
+
+@requires_pg
+def test_non_objective_run_keeps_existing_approval_behaviour(monkeypatch):
+    """The generic approval path is unchanged: the requester may still approve a non-Objective run."""
+    with pg_cluster(DDL, SCHEMA) as pg, psycopg.connect(
+            host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:
+        db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)", (ENV, ORG))
+        db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')", (ORG, ACTOR))
+        client = SimpleNamespace(table=lambda t: Query(db, t, lambda: None))
+        noop = lambda *_a, **_k: None
+        for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started", "require_feature"):
+            monkeypatch.setattr(workflows, name, noop)
+        monkeypatch.setattr(workflows, "get_supabase_client", lambda _: client)
+        monkeypatch.setattr(workflows, "get_plan_for_org", lambda *_: {})
+        monkeypatch.setattr(workflows, "has_capability", _capability)
+        monkeypatch.setattr(repository, "mirror_legacy_run_to_contract", noop)
+        monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
+        monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
+        monkeypatch.setattr(workflows, "execute_workflow_steps", lambda *_a: ("completed", [], [], False))
+        run = repository.create_execute_run(
+            client, ORG, WF, ACTOR, {"steps": [WRITE]}, {}, "hash", "pending_approval", "pending_approval",
+            1, ["admin"], environment_name="synthetic")
+        app = FastAPI()
+        app.include_router(workflows.router)
+        app.dependency_overrides.update({
+            workflows.get_current_user: lambda: {"user_id": ACTOR},
+            workflows.get_org_context: lambda: ORG,
+            workflows.get_environment_context: lambda: "synthetic",
+            workflows.get_settings: lambda: SimpleNamespace(disable_execute=False, disable_connectors=False),
+        })
+        response = TestClient(app).post(f"/api/workflows/runs/{run['id']}/approve", json={})
+        assert response.status_code == 200 and response.json()["status"] == "completed", response.text

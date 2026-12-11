@@ -2963,6 +2963,16 @@ async def approve_run(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=capability_denied_detail("approve_writes"),
         )
+    from app.services import objective_review_eligibility as objective_review
+
+    objective_run = objective_review.is_objective_run(run)
+    if objective_run:
+        # Scoped reviewer selection: the run's approver-role snapshot, a current
+        # membership, and a reviewer distinct from the requester.
+        reason = objective_review.reviewer_ineligibility(
+            client, org_id, run, current_user["user_id"], has_capability=has_capability)
+        if reason is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=objective_review.denied_detail(reason))
     insert_run_approval(
         client=client,
         run_id=run_id_str,
@@ -2996,6 +3006,16 @@ async def approve_run(
         pass
     approved_count, has_rejected = get_approval_counts(client, run_id_str)
     required = run.get("required_approvals") or 1
+    hold_reason: dict[str, str] | None = None
+    if objective_run and not has_rejected:
+        # Point-of-use eligibility: only approvals whose reviewers are still
+        # eligible now count, and a prepared run must still match the current
+        # Objective revision. Otherwise the step stays pending.
+        approved_count = objective_review.eligible_approval_count(
+            client, org_id, run, has_capability=has_capability)
+        if approved_count >= required and not objective_review.objective_revision_current(client, org_id, run):
+            hold_reason = {"code": "objective_revision_changed",
+                           "message": "The Objective changed after this run was opened; its approvals no longer apply."}
     if has_rejected:
         from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
 
@@ -3028,7 +3048,7 @@ async def approve_run(
             "approvals_received": approved_count,
             "message": "Run rejected",
         }
-    if approved_count >= required:
+    if approved_count >= required and hold_reason is None:
         definition = run.get("definition_snapshot") or {}
         external_step_types = {"slack_post_message", "email_send", "webhook_post"}
         has_external = any((s.get("type") or "").strip() in external_step_types for s in (definition.get("steps") or []))
@@ -3087,7 +3107,7 @@ async def approve_run(
             "approvals_received": approved_count,
             "steps": [_step_to_out(s) for s in step_rows],
         }
-    return {
+    pending: dict[str, Any] = {
         "run_id": run_id_str,
         "status": RUN_STATUS_PENDING_APPROVAL,
         "approval_status": "pending_approval",
@@ -3095,6 +3115,9 @@ async def approve_run(
         "approvals_received": approved_count,
         "message": "Approval recorded",
     }
+    if hold_reason is not None:
+        pending["reason"] = hold_reason
+    return pending
 
 
 @router.post("/runs/{run_id}/reject")
