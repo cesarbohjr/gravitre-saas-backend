@@ -1,7 +1,7 @@
 import {readFile, mkdir, lstat, statfs} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createAuditorTokenIssuer} from './github_app_issuer.mjs';
+import {createAuditorTokenIssuer,diagnoseIssuerFailure} from './github_app_issuer.mjs';
 import {runScheduledReport,retrieveScheduledReport} from './scheduled_report.mjs';
 import {makeReport} from './report.mjs';
 import {projectRailwayReport,encodeRailwayReport} from './private_report_export.mjs';
@@ -16,15 +16,15 @@ export async function runShadow({
   scheduled=runScheduledReport, retrieve=retrieveScheduledReport
 }) {
   const slot=Number(env.AUDITOR_SHADOW_SLOT),head=env.AUDITOR_SHADOW_SHA,tree=env.AUDITOR_SHADOW_TREE;
-  const fail=(reason,tokenRenewed=false)=>{emit({event:'agent4.report_shadow',status:'fail',reason,slot,tokenRenewed});return false;};
+  const fail=(reason,tokenRenewed=false,issuerDiagnostic)=>{emit({event:'agent4.report_shadow',status:'fail',reason,slot,tokenRenewed,...(issuerDiagnostic?{issuerDiagnostic}:{})});return false;};
   if(!scope?.serviceId||!scope?.environmentId||env.RAILWAY_SERVICE_ID!==scope.serviceId||env.RAILWAY_ENVIRONMENT_ID!==scope.environmentId||
      env.RAILWAY_VOLUME_MOUNT_PATH!==mount||!Number.isSafeInteger(slot)||slot<=0||slot%600000!==0||
      !sha.test(head??'')||!sha.test(tree??'')) return fail('runtime_binding');
   if(!manifest||!sha.test(manifest.plan_ref??'')||!Array.isArray(manifest.items)||manifest.items.length>500)
     return fail('manifest_invalid');
-  let tokenRenewed=false,issue;
+  let tokenRenewed=false,issue,issuerDiagnostic;
   try{issue=tokenIssuer({env});}catch{return fail('issuer_configuration');}
-  const issueToken=async()=>{const t=await issue();tokenRenewed=true;return t;};
+  const issueToken=async()=>{try{const t=await issue();tokenRenewed=true;return t;}catch(e){issuerDiagnostic=diagnoseIssuerFailure(e);throw new Error('token_issuance_unavailable');}};
   const directory=join(volume,'reporting-v1');
   let phase='storage_preflight';
   try {
@@ -42,7 +42,7 @@ export async function runShadow({
     const refreshed={...manifest,development_sha:head};
     phase='scheduled_report';
     const r=await scheduled({directory,slot,manifest:refreshed,issueToken,reporter:check});
-    if(r.state!=='written')return fail(r.reason==='token_issuance_unavailable'?'token_unavailable':'report_not_written',tokenRenewed);
+    if(r.state!=='written')return r.reason==='token_issuance_unavailable'?fail('token_unavailable',tokenRenewed,issuerDiagnostic):fail('report_not_written',tokenRenewed);
     if(r.development_sha!==head||r.development_tree!==tree)return fail('persisted_source_mismatch',tokenRenewed);
     phase='independent_export';
     const stored=await retrieve({directory,slot,reportId:r.report_id});

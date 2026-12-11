@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {generateKeyPairSync,verify} from 'node:crypto';
-import {createAuditorTokenIssuer} from './github_app_issuer.mjs';
+import {createAuditorTokenIssuer,diagnoseIssuerFailure} from './github_app_issuer.mjs';
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const key=privateKey.export({type:'pkcs8',format:'pem'});
 const NOW=Date.parse('2026-12-11T00:00:00Z');
@@ -32,7 +32,7 @@ function withFetch({issued=defaults,members=[repo],postStatus=201,getStatus=200,
     }
     assert.equal(opt.method,'GET');assert.equal(u.pathname,'/installation/repositories');
     assert.equal(u.searchParams.get('per_page'),'2');assert(!Object.hasOwn(opt,'body'));
-    assert.equal(opt.headers.authorization,'Bearer '+token);
+    assert.equal(opt.headers.authorization,'Bearer '+issued.token);
     return {status:getStatus,json:async()=>({total_count:members.length,repositories:members})};
   };
   return {requests,issue:createAuditorTokenIssuer({env,fetchImpl,clock:()=>NOW})};
@@ -72,4 +72,25 @@ test('reject malformed, excessive-lifetime and expired minted tokens and wrong r
 test('HTTP or transport denial returns only a fixed error without upstream body or token',async()=>{
   for(const context of [{fail:true},{postStatus:403},{getStatus:404}])
     await assert.rejects(withFetch(context).issue(),/^Error: github_app_request_failed$/);
+});
+
+test('stateless installation bearer value is opaque and still undergoes repository readback',async()=>{
+  const dotted='ghs_12345_fixtureSegment.payloadSegment.signatureSegment', h=withFetch({issued:{...defaults,token:dotted}});
+  assert.equal(await h.issue(),dotted);assert.deepEqual(h.requests,['POST','GET']);
+});
+test('control characters and whitespace never reach repository readback',async()=>{
+  for(const suffix of ['\r','\n',' ','\r\nX-Test: x','\t']){
+    const h=withFetch({issued:{...defaults,token:token+suffix}});
+    await assert.rejects(h.issue(),e=>diagnoseIssuerFailure(e).stage==='token_format');
+    assert.deepEqual(h.requests,['POST']);
+  }
+});
+test('bounded trusted diagnostics do not echo remote responses',async()=>{
+  for(const [fixture,stage,http] of [[{postStatus:403},'mint','4xx'],[{getStatus:503},'repository_readback','5xx'],[{fail:true},'mint','transport']]){
+    await assert.rejects(withFetch(fixture).issue(),e=>{
+      assert.deepEqual(diagnoseIssuerFailure(e),{code:'github_app_request_failed',stage,http});
+      return true;
+    });
+  }
+  assert.deepEqual(diagnoseIssuerFailure(new Error(token)),{code:'unclassified',stage:'issuer'});
 });
