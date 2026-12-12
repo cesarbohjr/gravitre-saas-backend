@@ -387,3 +387,51 @@ describe("Goal route", () => {
     expect(text()).toContain("Plan milestones")
   })
 })
+
+describe("load failures read plainly (7658146021)", () => {
+  const DB_TEXT = "Cannot coerce the result to a single JSON object"
+  const retryButton = () => Array.from(host.querySelectorAll("button")).find((b) => /try again|retry/i.test(b.textContent ?? ""))
+
+  it("legacy Goal route: an ordinary not-found Goal gets a plain message, no database text, no retry", async () => {
+    const { ApiError } = await import("@/lib/fetcher")
+    mocks.legacy.mockRejectedValue(new ApiError(DB_TEXT, 404))
+    await render(<GoalDetailPage />)
+    expect(text()).toContain("Goal not found")
+    expect(text()).toContain("This goal isn't in the workspace you're using.")
+    expect(host.innerHTML).not.toContain(DB_TEXT)
+    expect(host.querySelector('[data-testid="goal-load-error"]')?.getAttribute("data-error-status")).toBe("404")
+    expect(retryButton()).toBeUndefined()
+    // The refusal stands: nothing about the goal is shown.
+    expect(text()).not.toContain("Plan milestones")
+    expect(mocks.progress).not.toHaveBeenCalled()
+  })
+
+  it("canonical Goal page: a not-found read is plain too, and the announcer says it could not load", async () => {
+    const { ApiError } = await import("@/lib/fetcher")
+    mocks.progress.mockRejectedValue(new ApiError(DB_TEXT, 404))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(text()).toContain("Goal not found")
+    expect(host.innerHTML).not.toContain(DB_TEXT)
+    expect(host.querySelector('[data-testid="goal-announcer"]')?.textContent).toBe("Could not load this goal.")
+    expect(retryButton()).toBeUndefined()
+    expect(host.querySelector("#ledger")).toBeNull()
+  })
+
+  it("a refused Goal (403) says there is no access, without the server's words", async () => {
+    const { ApiError } = await import("@/lib/fetcher")
+    mocks.legacy.mockRejectedValue(new ApiError("Not a member of the requested organization", 403))
+    await render(<GoalDetailPage />)
+    expect(text()).toContain("You don't have access to this goal in this workspace.")
+    expect(text()).not.toContain("Not a member of the requested organization")
+    expect(host.querySelector('[data-testid="goal-load-error"]')?.getAttribute("data-error-status")).toBe("403")
+  })
+
+  it("a server failure keeps Try again, with plain words", async () => {
+    const { ApiError } = await import("@/lib/fetcher")
+    mocks.progress.mockRejectedValue(new ApiError('relation "objective_progress" does not exist', 500))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(text()).toContain("Gravitre couldn't load this goal right now.")
+    expect(text()).not.toContain("relation")
+    expect(retryButton()).toBeDefined()
+  })
+})

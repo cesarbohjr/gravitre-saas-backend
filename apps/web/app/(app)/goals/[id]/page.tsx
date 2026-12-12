@@ -17,6 +17,7 @@ import { GoalProgressSummary, MilestoneTrack } from "@/components/goals/goal-pro
 import { GoalLinkedProgress } from "@/components/goals/goal-linked-progress"
 import { ObjectiveGoalPage } from "@/components/goals/objective-goal-page"
 import { fetcher } from "@/lib/fetcher"
+import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 
 /** Core `GOAL_CATEGORY`: a goal with a canonical, source-verified measure. */
@@ -42,6 +43,8 @@ export default function GoalDetailPage() {
   const reported = data?.completionPercentage
   const progress = typeof reported === "number" && Number.isFinite(reported) ? Math.min(100, Math.max(0, reported)) : null
   const milestones = data?.milestoneStatus
+  // Plain wording for a failed first load; Core's refusal itself is unchanged (see describeGoalLoadError).
+  const problem = error && !data ? describeGoalLoadError(error) : null
 
   // A canonical goal is measured by Core: show the verified ledger on the same Goal route.
   if (goalId && data?.goal?.category === CANONICAL_CATEGORY) return <ObjectiveGoalPage goalId={goalId} />
@@ -51,7 +54,7 @@ export default function GoalDetailPage() {
       <div className="mx-auto max-w-4xl space-y-6 pb-[calc(80px+env(safe-area-inset-bottom))]" data-composition="operate">
         <GravitrePageHeader
           eyebrow="Goals"
-          title={data?.goal?.objective ?? (isLoading ? "Loading…" : error ? "Could not load goal" : "Goal")}
+          title={data?.goal?.objective ?? (isLoading ? "Loading…" : problem ? problem.title : "Goal")}
           description={data?.goal?.department ? `Department: ${data.goal.department}` : undefined}
           icon={<Target className="h-5 w-5" />}
           actions={<div className="flex flex-wrap items-center gap-2"><AskGravitreSummonButton label="Review this goal" prompt="Review progress and reported milestones for this goal, and suggest the next useful action." /><Button variant="ghost" size="sm" asChild className="min-h-11 gap-2"><Link href="/goals"><ArrowLeft className="h-4 w-4" />Back to goals</Link></Button></div>}
@@ -63,7 +66,12 @@ export default function GoalDetailPage() {
         </GravitrePageHeader>
         <div className="space-y-6 px-[var(--np-page-pad-sm)] sm:px-[var(--np-page-pad)]">
           {error && !data ? <Illustration name="moment-error" width={160} /> : null}
-          {error ? <WorkSectionErrorCard title={data ? "Could not refresh goal" : "Could not load goal"} message={data ? "Showing the last retrieved goal. Retry for the current state." : error instanceof Error ? error.message : "Try again to retrieve this goal."} onRetry={() => void mutate()} /> : null}
+          {error && data ? <WorkSectionErrorCard title="Could not refresh goal" message="Showing the last retrieved goal. Retry for the current state." onRetry={() => void mutate()} /> : null}
+          {problem && !data ? (
+            <div data-testid="goal-load-error" data-error-status={problem.status ?? undefined}>
+              <WorkSectionErrorCard title={problem.title} message={problem.message} onRetry={problem.retry ? () => void mutate() : undefined} />
+            </div>
+          ) : null}
           {isLoading && !data ? <Skeleton className="h-48 w-full" /> : data ? <>
             <GoalProgressSummary progress={progress} milestones={milestones ?? null} />
             <section aria-labelledby="goal-milestones-heading">
