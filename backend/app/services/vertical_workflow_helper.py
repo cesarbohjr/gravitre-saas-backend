@@ -50,8 +50,13 @@ def ensure_active_workflow_version(
     *,
     environment_name: str = "production",
     actor_id: str | None = None,
+    demo_execute_policy: bool = True,
 ) -> str:
-    """Create and activate a workflow version so /execute can run vertical-pack defs."""
+    """Create and activate a workflow version so /execute can run vertical-pack defs.
+
+    ``demo_execute_policy=False`` leaves the workflow's approval policy alone, so the
+    org default or the safe default (one approval) governs execution.
+    """
     version_number = get_next_workflow_version_number(client, org_id, workflow_id, environment_name)
     version_row = create_workflow_version(
         client,
@@ -72,7 +77,8 @@ def ensure_active_workflow_version(
         version_id=version_id,
         updated_by=actor_id,
     )
-    ensure_demo_execute_policy(client, org_id, workflow_id, actor_id=actor_id)
+    if demo_execute_policy:
+        ensure_demo_execute_policy(client, org_id, workflow_id, actor_id=actor_id)
     return version_id
 
 
