@@ -1,0 +1,137 @@
+"""Spoken readback of the governed Goal progress read (Core's ``assistant_objective_progress``).
+
+Core's read keeps four things apart (``docs/delivery/goal-progress-read-contract.md``):
+
+* ``attributedToObjective``: verified in the source system and credited through a
+  same-run durable receipt -> said as verified and credited;
+* ``actionsAwaitingVerification``: approved or dispatched, not yet verified ->
+  "still being confirmed", never "done" or "improved";
+* ``verifiedWithoutReceipt``: real movement with no same-run receipt -> said as
+  not credited to this goal;
+* ``current``: the independently measured metric -> where it stands, not what
+  the goal caused; ``None`` is unknown, never zero.
+
+This module turns one tool output into one spoken line by those rules and
+nothing else: it never adds the states together and never speaks one as
+another. It speaks only a read made in this conversation, with a turn bound to
+it, as it arrives on this turn's tool stream; anything else (another
+conversation, no turn, a malformed payload) is silence, so an earlier turn's
+numbers are never replayed. A refusal is spoken from Core's own copy, which
+carries no numbers.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+GOAL_PROGRESS_TOOL_KEYS = frozenset({"assistantobjectiveprogress", "getobjectiveprogress", "objectiveprogress"})
+
+
+def is_goal_progress_tool(tool_name: str) -> bool:
+    return re.sub(r"[^a-z]", "", (tool_name or "").lower()) in GOAL_PROGRESS_TOOL_KEYS
+
+
+def _unwrap(output: Any) -> tuple[dict[str, Any] | None, bool]:
+    """The read's result and whether the envelope reported success."""
+    if not isinstance(output, dict):
+        return None, False
+    result = output.get("result")
+    if isinstance(result, dict):
+        return result, output.get("success") is True and not output.get("error")
+    # A bare result (no ToolRegistry envelope).
+    return output, not output.get("error")
+
+
+def _number(value: Any) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if float(value).is_integer():
+        return f"{int(value):,}"
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
+def _metric_words(metric_key: Any) -> str:
+    words = re.sub(r"[_\-]+", " ", str(metric_key or "")).strip()
+    words = re.sub(r"\bsla\b", "SLA", words, flags=re.IGNORECASE)
+    return words or "this metric"
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+def _is_bound_here(result: dict[str, Any], conversation_id: str | None) -> bool:
+    from app.services.objective_progress_read import progress_read_is_current
+
+    scope = result.get("scope") if isinstance(result.get("scope"), dict) else {}
+    turn = str(scope.get("turnId") or "").strip()
+    conversation = str(conversation_id or "").strip()
+    if not turn or not conversation:
+        return False
+    # The read arrived on this turn's own tool stream, so its turn is this
+    # turn; Core's check then binds it to this conversation as well.
+    return progress_read_is_current(result, conversation_id=conversation, turn_id=turn)
+
+
+def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | None:
+    """One spoken line for a Goal progress read, or ``None`` to stay silent."""
+    result, ok = _unwrap(output)
+    if result is None:
+        return None
+    if not ok or result.get("error"):
+        if result.get("refusal"):
+            message = str(result.get("error") or "").strip()
+            return message or "I can't read that goal's progress here."
+        return None
+    scope = result.get("scope") if isinstance(result.get("scope"), dict) else {}
+    if str(scope.get("conversationId") or "") != str(conversation_id or "") or not str(scope.get("turnId") or ""):
+        return None
+    if isinstance(result.get("objectives"), list):
+        names = [str(o.get("statement") or "").strip() for o in result["objectives"] if isinstance(o, dict)]
+        n = len(names)
+        if n == 0:
+            return "There are no goals I can read in this workspace."
+        named = [name for name in names if name]
+        line = f"There {_plural(n, 'is', 'are')} {n} {_plural(n, 'goal', 'goals')} I can read here"
+        if named and len(named) == n and n <= 3:
+            listed = named[0] if n == 1 else ", ".join(named[:-1]) + f" and {named[-1]}"
+            return f"{line}: {listed}."
+        return f"{line}."
+    if not _is_bound_here(result, conversation_id):
+        return None
+
+    metric = _metric_words(result.get("metricKey"))
+    parts: list[str] = []
+    credited = result.get("attributedToObjective") if isinstance(result.get("attributedToObjective"), dict) else {}
+    # Only the goal's own metric is said as its result. Other credited keys
+    # (a run also credits e.g. time-to-resolve) are not this goal's measure.
+    own = _number(credited.get(result.get("metricKey")))
+    if own is not None and credited.get(result.get("metricKey")):
+        parts.append(f"Verified and credited to this goal: {own} {metric}.")
+    elif any(_number(v) is not None and v for v in credited.values()):
+        parts.append(f"Verified results were credited to this goal, but none yet in {metric}.")
+    pending = result.get("actionsAwaitingVerification")
+    if isinstance(pending, int) and not isinstance(pending, bool) and pending > 0:
+        parts.append(
+            f"{pending} {_plural(pending, 'action is', 'actions are')} still being confirmed, "
+            f"so I'm not counting {_plural(pending, 'it', 'them')} yet."
+        )
+    uncredited = result.get("verifiedWithoutReceipt")
+    if isinstance(uncredited, int) and not isinstance(uncredited, bool) and uncredited > 0:
+        changes = _plural(uncredited, "change isn't", "changes aren't")
+        parts.append(
+            f"{uncredited} verified {changes} credited to this goal, "
+            f"because no receipt from this goal's run backs {_plural(uncredited, 'it', 'them')}."
+        )
+    if not parts:
+        parts.append("Nothing has been verified for this goal yet.")
+    current = _number(result.get("current"))
+    if current is None:
+        parts.append(f"I don't have an independent measurement of {metric} yet.")
+    else:
+        target = _number(result.get("target"))
+        against = f", against a target of {target}" if target is not None else ""
+        parts.append(f"Measured independently, {metric} stands at {current}{against}.")
+    statement = str(result.get("statement") or "").strip()
+    lead = f"On {statement.rstrip('.')}: " if statement else ""
+    return lead + " ".join(parts)

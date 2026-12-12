@@ -75,6 +75,7 @@ from app.services.pipecat_voice.voice_silence_guard import (
     with_ack_deadline,
     with_silence_ticks,
 )
+from app.services.pipecat_voice.voice_goal_readback import is_goal_progress_tool, render_goal_progress
 from app.services.pipecat_voice.voice_tool_narration import (
     narrate_tool_completed,
     narrate_tool_started,
@@ -1870,7 +1871,12 @@ class GravitreCognitiveLLMService(LLMService):
                         int((time.perf_counter() - started_at) * 1000),
                         int((time.perf_counter() - turn_start) * 1000),
                     )
-                narration = narrate_tool_completed(tool_name, payload.get("output"))
+                if is_goal_progress_tool(tool_name):
+                    # Governed Goal read: speak its states apart, and only a
+                    # read bound to this conversation (voice_goal_readback).
+                    narration = render_goal_progress(payload.get("output"), conversation_id=self._conversation_id)
+                else:
+                    narration = narrate_tool_completed(tool_name, payload.get("output"))
                 self._note_tool_result(call_id, tool_name, narration, payload.get("output"))
                 if narration and not skip_spoken_tool_progress(tool_name):
                     await self._flush_client_text(client_text_filter)

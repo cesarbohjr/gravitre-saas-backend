@@ -1,0 +1,179 @@
+"""Spoken Goal readback keeps Core's states apart (voice_goal_readback).
+
+Payloads have the exact shape ``assistant_objective_progress`` returns through
+``ToolRegistry`` (see tests/db/test_voice_goal_readback_pg.py for the same rules
+on reads from Core's disposable fixture).
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pytest
+
+from app.services.pipecat_voice.voice_goal_readback import is_goal_progress_tool, render_goal_progress
+
+CONV = "conv-1"
+
+
+def _read(**fields: Any) -> dict[str, Any]:
+    result = {
+        "objectiveId": "00000000-0000-0000-0000-000000000004",
+        "statement": None,
+        "status": "active",
+        "metricKey": "tickets_resolved_within_sla",
+        "target": None,
+        "period": "month",
+        "current": None,
+        "attributedToObjective": {},
+        "actionsAwaitingVerification": 0,
+        "verifiedWithoutReceipt": 0,
+        "scope": {"environment": "synthetic", "conversationId": CONV, "turnId": "turn-1", "cached": False},
+    }
+    result.update(fields)
+    return {"success": True, "tool": "assistant_objective_progress", "result": result}
+
+
+def _numbers(line: str) -> list[str]:
+    return re.findall(r"\d+(?:\.\d+)?", line)
+
+
+def test_the_tool_is_recognised_by_registry_and_display_names() -> None:
+    assert is_goal_progress_tool("assistant_objective_progress")
+    assert is_goal_progress_tool("getObjectiveProgress")
+    assert not is_goal_progress_tool("getWorkflowRuns")
+
+
+def test_pending_is_still_being_confirmed_never_done() -> None:
+    line = render_goal_progress(_read(actionsAwaitingVerification=1), conversation_id=CONV)
+    assert line is not None
+    assert "1 action is still being confirmed" in line
+    assert not re.search(r"\b(done|improved|credited)\b", line.lower())
+    assert "independent measurement of tickets resolved within SLA" in line
+
+
+def test_credited_is_spoken_as_verified_and_credited() -> None:
+    line = render_goal_progress(_read(attributedToObjective={"tickets_resolved_within_sla": 1.0}), conversation_id=CONV)
+    assert line is not None and line.startswith("Verified and credited to this goal: 1 tickets resolved within SLA.")
+
+
+def test_states_are_never_added_together() -> None:
+    line = render_goal_progress(
+        _read(attributedToObjective={"tickets_resolved_within_sla": 1}, actionsAwaitingVerification=2,
+              verifiedWithoutReceipt=3, current=40, target=50),
+        conversation_id=CONV,
+    )
+    assert line is not None
+    assert _numbers(line) == ["1", "2", "3", "40", "50"]
+    assert "3 verified changes aren't credited to this goal" in line
+    assert "Measured independently, tickets resolved within SLA stands at 40, against a target of 50." in line
+
+
+def test_unknown_current_is_never_zero() -> None:
+    line = render_goal_progress(_read(), conversation_id=CONV)
+    assert line == (
+        "Nothing has been verified for this goal yet. "
+        "I don't have an independent measurement of tickets resolved within SLA yet."
+    )
+    assert "0" not in line
+
+
+def test_a_measured_zero_is_said_as_zero() -> None:
+    line = render_goal_progress(_read(current=0), conversation_id=CONV)
+    assert line is not None and "stands at 0." in line
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {"conversationId": "another-conv", "turnId": "turn-1"},
+        {"conversationId": CONV, "turnId": None},
+        {"conversationId": CONV},
+        {},
+    ],
+)
+def test_a_read_not_bound_to_this_conversation_turn_is_silent(scope: dict[str, Any]) -> None:
+    assert render_goal_progress(_read(current=40, scope=scope), conversation_id=CONV) is None
+
+
+def test_no_conversation_is_silent() -> None:
+    assert render_goal_progress(_read(current=40), conversation_id=None) is None
+
+
+def test_a_refusal_is_spoken_from_cores_copy_without_numbers() -> None:
+    output = {
+        "success": False,
+        "tool": "assistant_objective_progress",
+        "error": "That Objective isn't available in this workspace.",
+        "error_code": "objective_not_found",
+        "result": {"error": "That Objective isn't available in this workspace.", "refusal": "objective_not_found",
+                   "scope": {"conversationId": CONV, "turnId": "turn-1"}},
+    }
+    line = render_goal_progress(output, conversation_id=CONV)
+    assert line == "That Objective isn't available in this workspace."
+    assert not _numbers(line)
+
+
+def test_listing_names_goals_without_numbers() -> None:
+    listing = {"success": True, "result": {
+        "objectives": [{"objectiveId": "a", "statement": "Faster SLA response", "status": "active"},
+                       {"objectiveId": "b", "statement": "Fewer reopened tickets", "status": "active"}],
+        "scope": {"conversationId": CONV, "turnId": "turn-1"}}}
+    assert render_goal_progress(listing, conversation_id=CONV) == (
+        "There are 2 goals I can read here: Faster SLA response and Fewer reopened tickets."
+    )
+    empty = {"success": True, "result": {"objectives": [], "scope": {"conversationId": CONV, "turnId": "t"}}}
+    assert render_goal_progress(empty, conversation_id=CONV) == "There are no goals I can read in this workspace."
+
+
+@pytest.mark.parametrize("output", [None, "text", {}, {"success": True, "result": "x"}])
+def test_malformed_output_is_silent(output: Any) -> None:
+    assert render_goal_progress(output, conversation_id=CONV) is None
+
+
+def test_only_the_goals_own_metric_is_said_as_its_result() -> None:
+    line = render_goal_progress(
+        _read(attributedToObjective={"mttr": 240.0, "tickets_rescued": 1.0, "tickets_resolved_within_sla": 1.0}),
+        conversation_id=CONV,
+    )
+    assert line is not None and line.startswith("Verified and credited to this goal: 1 tickets resolved within SLA.")
+    assert "240" not in line and "mttr" not in line
+    other = render_goal_progress(_read(attributedToObjective={"mttr": 240.0}), conversation_id=CONV)
+    assert other is not None and other.startswith(
+        "Verified results were credited to this goal, but none yet in tickets resolved within SLA.")
+    assert "240" not in other
+
+
+# ---- call site: the tool's real output reaches TTS as the governed line ------
+
+
+@pytest.mark.usefixtures("scripted_voice_external_sources")
+def test_cognitive_llm_speaks_the_governed_line_for_a_goal_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.pipecat_voice import cognitive_llm
+    from tests.services.pipecat_voice.test_cognitive_llm_tool_narration import _drive, _tool_output, _tool_start
+
+    seen: list[Any] = []
+
+    def _bound_here(output: Any, *, conversation_id: str | None) -> str | None:
+        # The service passes the real output and its own conversation id; the
+        # read is then rendered as if bound to this conversation.
+        seen.append((output, conversation_id))
+        return render_goal_progress(output, conversation_id=CONV)
+
+    monkeypatch.setattr(cognitive_llm, "render_goal_progress", _bound_here)
+    output = _read(actionsAwaitingVerification=1)
+    _, tts = _drive([_tool_start("g1", "getObjectiveProgress"), _tool_output("g1", output)])
+    assert seen == [(output, None)]
+    spoken = " ".join(tts)
+    assert "1 action is still being confirmed" in spoken
+    assert "done" not in spoken.lower()
+
+
+@pytest.mark.usefixtures("scripted_voice_external_sources")
+def test_cognitive_llm_stays_silent_on_a_goal_read_not_bound_to_its_conversation() -> None:
+    from tests.services.pipecat_voice.test_cognitive_llm_tool_narration import _drive, _tool_output, _tool_start
+
+    # The driven service has no conversation: the read is not bound to it.
+    output = _read(actionsAwaitingVerification=1, current=40)
+    _, tts = _drive([_tool_start("g1", "getObjectiveProgress"), _tool_output("g1", output)])
+    assert not any("being confirmed" in c or "40" in c for c in tts)
