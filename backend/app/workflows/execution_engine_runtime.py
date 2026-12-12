@@ -171,7 +171,18 @@ def _is_ambiguous_failure(exc: Exception) -> bool:
     code = str(getattr(exc, "code", "") or "").lower()
     if code in {"outcome_uncertain", "connector_timeout"}:
         return True
+    if _is_receipt_reconciliation(exc):
+        return True
     return isinstance(exc, (TimeoutError, ConnectionError))
+
+
+def _is_receipt_reconciliation(exc: Exception) -> bool:
+    """This run's own durable receipt is uncertain: reconcile it, never re-dispatch."""
+    from app.services.write_invoke_idempotency import WriteReconciliationRequired
+
+    details = getattr(exc, "details", None)
+    return (isinstance(exc, WriteReconciliationRequired) and isinstance(details, dict)
+            and bool(details.get("idempotency_key")) and bool(details.get("action")))
 
 
 def _recovery_decision_for_failure(
@@ -253,6 +264,7 @@ def _reconciled_step_output(ctx: Any, recon: Any, config: dict[str, Any], upstre
     receipt = settle_reconciled_run_write(
         ctx.client, org_id=ctx.org_id, run_id=getattr(ctx, "run_id", None),
         invoke_action=action, evidence=dict(recon.evidence or {}),
+        idempotency_key=str(details.get("idempotency_key") or "") or None,
     )
     output = {
         "reconciled": True,
@@ -878,10 +890,16 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                 continue
             if recovery.requires_reconciliation:
                 recon = _reconcile_step(ctx, step_type=step_type, config=config, exc=exc)
-                if recon.state == "applied":
+                receipt_only = _is_receipt_reconciliation(exc)
+                output = _reconciled_step_output(ctx, recon, config, upstream, exc) if recon.state == "applied" else None
+                if receipt_only and (output or {}).get("receipt_settlement") != "settled":
+                    # The blocked receipt succeeds only by settling it; anything
+                    # less leaves it uncertain and the step fails closed below.
+                    output = None
+                    recon = type(recon)("unknown", f"receipt_not_settled:{recon.state}")
+                if output is not None:
                     # The change is in the source of record: the step succeeded,
                     # and its durable receipt is settled from that read-back.
-                    output = _reconciled_step_output(ctx, recon, config, upstream, exc)
                     with ctx.lock:
                         ctx.node_outputs[node_id] = output
                     update_step(

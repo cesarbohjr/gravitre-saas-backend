@@ -237,6 +237,7 @@ def commit_run_write_dispatch(
 
 def settle_reconciled_run_write(
     client: Any, *, org_id: str, run_id: str | None, invoke_action: str, evidence: dict[str, Any] | None,
+    idempotency_key: str | None = None,
 ) -> str:
     """Settle a run's committed, uncertain write as completed after a positive source read-back.
 
@@ -244,7 +245,8 @@ def settle_reconciled_run_write(
     the source of record. Exactly one uncertain receipt of this org, run and
     action whose dispatch was committed in its own claim generation qualifies;
     anything else is left untouched (no guessing between receipts, and a write
-    that never crossed the dispatch fence is never promoted). The transition
+    that never crossed the dispatch fence is never promoted). With
+    ``idempotency_key``, only that receipt can qualify. The transition
     itself is the existing service-role ``reconcile_write_invoke_idempotency``,
     which only moves ``uncertain`` rows. Returns ``settled``, ``no_receipt`` or
     ``unconfirmed``. Never raises.
@@ -271,6 +273,7 @@ def settle_reconciled_run_write(
         and row.get("dispatch_claim_generation") == row.get("claim_generation")
         and str(row.get("org_id")) == str(org_id)
         and str(row.get("authority_run_id")) == str(run_id)
+        and (idempotency_key is None or row.get("idempotency_key") == idempotency_key)
     ]
     if len(matches) != 1:
         return "no_receipt"
@@ -400,3 +403,17 @@ def inject_provider_idempotency(params: dict[str, Any], idempotency_key: str) ->
 
 class WriteIdempotencyUnavailable(ToolError):
     code = "write_idempotency_unavailable"
+
+
+class WriteReconciliationRequired(WriteIdempotencyUnavailable):
+    """A run's own durable write receipt is ``uncertain``: dispatch stays blocked; reconcile it.
+
+    Raised only for the atomic run claim's ``blocked``/``reconciliation_required``
+    verdict on an ``uncertain`` receipt (an earlier attempt's dispatch may have
+    reached the provider). ``details`` carries the receipt's idempotency key, so
+    the workflow runtime's existing reconciliation can settle exactly that receipt
+    after an independent read-back. Every other refusal stays a plain
+    ``WriteIdempotencyUnavailable``.
+    """
+
+    code = "write_reconciliation_required"

@@ -5428,6 +5428,18 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             )
             return claim.replay
         if claim.outcome == "blocked":
+            if run_dispatch_required and claim.reason == "reconciliation_required" and claim.status == "uncertain":
+                # This run's own receipt: an earlier attempt may have reached the
+                # provider. Dispatch stays blocked; the runtime reconciles it.
+                from app.services.write_invoke_idempotency import (
+                    WriteReconciliationRequired,
+                )
+                raise WriteReconciliationRequired(
+                    "Write requires reconciliation before anything else is sent",
+                    details={"action": action, "params": dict(params) if isinstance(params, dict) else {},
+                             "requires_reconciliation": True,
+                             "idempotency_key": write_idempotency_key},
+                )
             raise WriteIdempotencyUnavailable(
                 f"Write already in progress or requires reconciliation ({claim.status or claim.reason})",
                 code="write_idempotency_blocked",
