@@ -97,8 +97,11 @@ export function GravitreInspector({
       <SheetContent
         side={side}
         data-gravitre-inspector={kind}
+        // Inspectors open on purpose, often from inside the Gravitre AI workspace (z-[85]); they must
+        // sit above it, or "Details" opens a panel nobody can see while focus moves into it.
+        overlayClassName="z-[90]"
         className={cn(
-          "gap-0 bg-[color:var(--g-surface-1)] p-0",
+          "z-[90] gap-0 bg-[color:var(--g-surface-1)] p-0",
           side === "right" ? cn("w-full", width) : "max-h-[85dvh] rounded-t-[var(--np-radius-lg)]",
         )}
         onOpenAutoFocus={() => {
