@@ -1,0 +1,266 @@
+{
+  "candidate": {
+    "commit": "b9e55f559810b5f19ef4a420e28ed6518b00d241",
+    "tree": "6797f94158d05d0542b75130acc0770ae9114d47",
+    "composition": "development 167ce8bab + Core claude/magical-lovelace-b9p1wg d84d8d19 (5 commits, cherry-picked -x; backend identical to d84d8d19) + Integration b67c441cb, 43edcfb83"
+  },
+  "case": "clean install",
+  "egress_attempts": 0,
+  "note": "Synthetic tenants on a disposable stack; Freshservice/Nango replaced by the repo stand-in (tests/e2e/nango_freshservice_fixture_server.py). Ids redacted.",
+  "steps": [
+    {
+      "step": "MSP owner's sign-up workspace",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "client owner's sign-up workspace",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "enroll MSP",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "MSP requests client link",
+      "status": 201,
+      "expected": true
+    },
+    {
+      "step": "client approves full access for the MSP owner",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "1b create objective (client owner)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "2 managed-auth session with subdomain (client owner)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "2b end user finishes Nango Connect (stand-in delivers signed webhook)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "2c connector list after webhook",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "3 pin workspace/client ids (PATCH config)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "4 Play readiness sla-rescue AVAILABLE",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "5 Marketplace install-check",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "5b Marketplace install SLA Rescue (client owner, Node)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "5c Play workflow bindings",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "5e stored workflow keeps $TICKET_ID/$TARGET_STATUS (GET workflow)",
+      "status": 200,
+      "expected": false,
+      "detail": "null"
+    },
+    {
+      "step": "5f builder graph keeps $TICKET_ID/$TARGET_STATUS (GET builder)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "5g active version keeps $TICKET_ID/$TARGET_STATUS (GET active)",
+      "status": 403,
+      "expected": false,
+      "detail": "{\"error\": \"Upgrade required\", \"code\": \"UNAUTHORIZED\", \"details\": {\"feature\": \"versioning\"}}"
+    },
+    {
+      "step": "5h canvas re-save of the installed Play, unchanged (client owner)",
+      "status": 400,
+      "expected": false,
+      "detail": "{\"message\": \"binding.dollar_unresolved: step '<uuid>' param 'ticket_id' references unresolved run/install parameter $TICKET_ID; binding.dollar_unresolved: step '<uuid>' param 'ticket_id' references unresolved run/install parameter $TICKET_ID; binding.dollar_unresolved: step '<uuid>' param 'status' references "
+    },
+    {
+      "step": "5d ACT WITH APPROVAL",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6 replan objective",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6a objective progress",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6b0 confirm with the stale pre-replan revision (expect refusal)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6b confirm Objective inputs with the current revision (client owner)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6b1 progress after confirmation",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6c0 execute without the prepared revision (expect no start)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6c1 execute with the stale pre-confirmation revision (expect 409)",
+      "status": 409,
+      "expected": true
+    },
+    {
+      "step": "6c execute objective with the prepared revision (client owner)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6d reviewer finds the run awaiting approval (runs list)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "6e no provider write before approval (stand-in)",
+      "status": 200,
+      "expected": true
+    },
+    {
+      "step": "7a requester approves own run (expect 403)",
+      "status": 403,
+      "expected": true
+    },
+    {
+      "step": "7b distinct reviewer approves",
+      "status": 200,
+      "expected": true,
+      "run": {
+        "status": "failed",
+        "approval_status": "approved",
+        "required_approvals": 1,
+        "steps": [
+          {
+            "index": 0,
+            "step": "sla-ticket-context",
+            "status": "completed",
+            "error": null
+          },
+          {
+            "index": 1,
+            "step": "sla-ticket-activities",
+            "status": "failed",
+            "error": "Step execution failed (validation_error)"
+          },
+          {
+            "index": 2,
+            "step": "sla-rescue-analyze",
+            "status": "pending",
+            "error": null
+          },
+          {
+            "index": 3,
+            "step": "sla-approved-status-update",
+            "status": "pending",
+            "error": null
+          }
+        ]
+      }
+    },
+    {
+      "step": "7c replay approval",
+      "status": 400,
+      "expected": true
+    },
+    {
+      "readback": {
+        "receipts": [
+          0,
+          null,
+          null,
+          null
+        ],
+        "run": [
+          "failed",
+          "approved"
+        ]
+      }
+    },
+    {
+      "stand_in": {
+        "writes": 0,
+        "reads": 2,
+        "routes_modeled": "GET|PUT /api/v2/tickets/{id} only; /tickets/{id}/activities -> 404 not_found"
+      }
+    }
+  ],
+  "reinstall_case": {
+    "egress_attempts": 0,
+    "result": "R1-R5 pass; same first break at step 1 sla-ticket-activities",
+    "steps": [
+      {
+        "step": "R1 one Play workflow after retry, identity reused from the interrupted attempt",
+        "pass": true
+      },
+      {
+        "step": "R2 effective approval requirement >= 1 (policy function execution uses)",
+        "pass": true
+      },
+      {
+        "step": "R3 Play link readable through the function execution uses",
+        "pass": true
+      },
+      {
+        "step": "R4 other workflows' effective policies unchanged",
+        "pass": true
+      },
+      {
+        "step": "R5 install wrote no approval policy row (diagnostic read)",
+        "pass": true
+      },
+      {
+        "step": "7b distinct reviewer approves",
+        "run_steps": [
+          [
+            "sla-ticket-context",
+            "completed"
+          ],
+          [
+            "sla-ticket-activities",
+            "failed"
+          ]
+        ]
+      }
+    ]
+  }
+}
