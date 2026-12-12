@@ -76,6 +76,29 @@ def _update_approved_enrichment(
     return {"id": asset_id, "slug": slug}
 
 
+class CatalogVersionChangeRequired(RuntimeError):
+    """The ordinary seed refused to redefine an existing catalog asset version in place."""
+
+    def __init__(self, slug: str, fields: tuple[str, ...], current_version: int) -> None:
+        self.slug, self.fields, self.current_version = slug, fields, current_version
+        super().__init__(
+            f"Catalog asset {slug!r} changed {', '.join(fields)} at version {current_version}; "
+            "the ordinary seed does not redefine an existing version. Publish a new version "
+            "through the versioned publish or approved enrichment path."
+        )
+
+
+def _versioned_value(key: str, value: Any) -> Any:
+    return value if value is not None else ({} if key == "config" else [])
+
+
+def _changed_versioned_fields(existing: dict[str, Any], row: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(
+        key for key in _VERSIONED_FIELDS
+        if _versioned_value(key, existing.get(key)) != _versioned_value(key, row.get(key))
+    )
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -182,15 +205,30 @@ def upsert_catalog_asset(
 
         if enrichment_for_slug(asset.slug) is not None or role_for_slug(asset.slug) is not None or operations_role_for_slug(asset.slug) is not None or software_role_for_slug(asset.slug) is not None:
             return _update_approved_enrichment(client, existing.data[0], row, slug=asset.slug)
-        asset_id = str(existing.data[0]["id"])
-        client.table("marketplace_assets").update(row).eq("id", asset_id).execute()
+        current = existing.data[0]
+        changed = _changed_versioned_fields(current, row)
+        if changed:
+            # An installed org keeps the version it installed; the ordinary seed
+            # must not redefine it in place. Revisions go through a versioned path.
+            raise CatalogVersionChangeRequired(
+                asset.slug, changed, int(current.get("current_version") or 1),
+            )
+        asset_id = str(current["id"])
+        version_number = max(1, int(current.get("current_version") or 1))
+        client.table("marketplace_assets").update(
+            {**row, "current_version": version_number},
+        ).eq("id", asset_id).execute()
+        # Unchanged content: create the current snapshot if it is missing, never rewrite one.
+        snapshot_conflict = {"on_conflict": "asset_id,version_number", "ignore_duplicates": True}
     else:
         inserted = client.table("marketplace_assets").insert(row).execute()
         asset_id = str((inserted.data or [row])[0]["id"])
+        version_number = 1
+        snapshot_conflict = {"on_conflict": "asset_id,version_number"}
 
     version_row = {
         "asset_id": asset_id,
-        "version_number": 1,
+        "version_number": version_number,
         "config": validated["config"],
         "required_connectors": validated["required_connectors"],
         "required_permissions": [],
@@ -198,10 +236,7 @@ def upsert_catalog_asset(
         "change_summary": "Starter catalog seed",
         "published_at": row["published_at"],
     }
-    client.table("marketplace_asset_versions").upsert(
-        version_row,
-        on_conflict="asset_id,version_number",
-    ).execute()
+    client.table("marketplace_asset_versions").upsert(version_row, **snapshot_conflict).execute()
     return {"id": asset_id, "slug": asset.slug}
 
 
