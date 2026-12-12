@@ -1160,8 +1160,8 @@ def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: s
         or [{}]
     )[0]
     goal_id = str(goal.get("id") or "")
-    _save_plan(client, org_id, goal_id, brief, revision=1, reason="initial")
-    return {"objectiveId": goal_id, **public_brief(brief)}
+    revision_id = _save_plan(client, org_id, goal_id, brief, revision=1, reason="initial")
+    return {"objectiveId": goal_id, **public_brief(brief), "revisionId": revision_id}
 
 
 def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) -> dict[str, Any]:
@@ -1184,11 +1184,27 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
 
 
 def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
-               revision: int, reason: str, promotion_root_id: str | None = None) -> None:
+               revision: int, reason: str, promotion_root_id: str | None = None) -> str | None:
+    """Insert one plan revision and return its id: the ``revisionId`` clients confirm against.
+
+    ``None`` when the store returned no row; callers then report the revision as
+    unknown rather than guessing it from a later read that may be another writer's.
+    """
     fields = objective_plan_fields(brief, revision=revision, reason=reason)
     if promotion_root_id:
         fields["estimated_impact"]["promotionRootId"] = promotion_root_id
-    client.table("goal_plans").insert({"org_id": org_id, "goal_id": goal_id, **fields}).execute()
+    rows = client.table("goal_plans").insert({"org_id": org_id, "goal_id": goal_id, **fields}).execute().data or []
+    return _revision_id(rows[0]) if rows else None
+
+
+def _revision_id(plan: Any) -> str | None:
+    """A plan row's id as the canonical UUID string ``inputs/confirm`` compares, else ``None``."""
+    from uuid import UUID
+
+    try:
+        return str(UUID(str((plan or {}).get("id"))))
+    except (AttributeError, TypeError, ValueError):
+        return None
 
 
 def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
@@ -1256,6 +1272,8 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "verifiedWithoutReceipt": credit["verifiedWithoutReceipt"],
         "plan": (goal.get("plan") or {}).get("proposed_steps") or [],
         "planHistory": goal.get("planHistory") or [],
+        # The current revision; inputs/confirm and a prepared execute require exactly this id.
+        "revisionId": _revision_id(goal.get("plan")),
         "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero.",
     }
 
@@ -1318,11 +1336,13 @@ def replan_objective(
             changes.append({"playKey": key, "change": "added"})
         elif before[key] != after[key]:
             changes.append({"playKey": key, "change": "providers", "before": before[key], "after": after[key]})
+    revision_id = _revision_id(goal.get("plan"))
     if changes or force:
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
-        _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
-                   promotion_root_id=promotion.get("revisionId"))
-    return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes, "revision": revision + (1 if changes or force else 0), **public_brief(brief)}
+        revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
+                                 promotion_root_id=promotion.get("revisionId"))
+    return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes,
+            "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id}
 
 
 def replan_due_objectives(
