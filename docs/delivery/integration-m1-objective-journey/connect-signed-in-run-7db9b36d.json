@@ -1,0 +1,52 @@
+{
+  "spec": "e2e/front-signed-in/freshservice-connect.signed-in.spec.ts, unmodified",
+  "code": {
+    "backend": "development 7db9b36d78b4e335428372edff9758b3c1c5a082 (tree 3badd92092b75684944126078f7bc8c3342ae1da), clean worktree",
+    "web_and_e2e": "identical to 7db9b36d"
+  },
+  "result": "PASS (1 passed, 16.0 s): functional steps plus unexpectedNetwork == [], credential leaks == [], consoleErrors == []",
+  "spec_evidence": {
+    "api": {
+      "status": {
+        "connected": true,
+        "attemptMatches": true
+      },
+      "provider": {
+        "connections": 1,
+        "writes": 0
+      },
+      "crossWorkspaceStatus": 404
+    },
+    "browser": {
+      "hubBefore": "empty (Add your first connector)",
+      "connect": "hosted window opened once; verified copy shown",
+      "hubAfter": "populated (Add connector)",
+      "readback": "Freshservice shown connected after navigation away and back",
+      "network": {
+        "hostedDocuments": 1,
+        "hostedOther": [],
+        "unexpected": [],
+        "failed_summary": {
+          "third_party": [],
+          "loopback_aborted_on_navigation": 26
+        }
+      },
+      "credentialInResponses": 0,
+      "apiResponsesInspected": 84
+    },
+    "native": "not exercised (browser lane)"
+  },
+  "connect_nango_dev_connection": {
+    "observed": "one socket attempt refused by the sandbox network",
+    "initiator": "Chromium preconnect (NetLog HTTP_STREAM_JOB_CONTROLLER is_preconnect=true) for https://connect.nango.dev/?apiURL=https%3A%2F%2Fapi.nango.dev&detectClosedAuthWindow=true, the Nango SDK hosted-window URL",
+    "http_requests_to_host": 0,
+    "method": "NetLog via wrapper chrome-netlog.sh (same Chromium, extra --log-net-log flag); spec and config unchanged",
+    "disposition": "egress still denied; nothing allowlisted"
+  },
+  "egress": {
+    "backend_and_web_via_deny_proxy": {
+      "fonts.googleapis.com:443": 4
+    }
+  },
+  "note": "first attempt failed at signup because the local Supabase containers had stopped; restarted, not counted"
+}
