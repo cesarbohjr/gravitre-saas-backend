@@ -188,6 +188,16 @@ PLAYWRIGHT_BROWSERS_PATH=<pinned browsers: chromium-1228, webkit-2311> npx playw
 
 This is not the packaged app, not Tauri and not a device: it does not replace the Windows and macOS rows below.
 
+## Linux QA package: labelling, update channel, CSP, zero-egress launch (Front, `72a0c59f`)
+
+Local evidence in [`front-006-qa-package/`](front-006-qa-package/result.json). This is not a Windows or macOS result, it is unsigned, and nothing was published.
+
+- **Package.** `Gravitre QA_0.4.1_amd64.deb`, package `gravitre-qa`, sha256 `7e59015649efcefc0419ac24a80b339a80e0a2c22efdcd62e75eac5b2fc1db80`. Window title and desktop entry read "Gravitre QA". It registers only `gravitre-qa://`. It shares no file with the production `gravitre` package, so the two install side by side. No updater artifacts were produced.
+- **Declared update channel.** `https://qa-web.gravitre.app/desktop/latest.json`, from the QA app origin baked in at build time. The app reads it only once signed in (the shell, and Settings → Check for updates). It is not contacted signed out, and this check never contacted it.
+- **Shipped CSP.** The binary carries the production `connect-src` unchanged. This confirms Integration's finding from the built package, and it is left as is: QA origins must sit under `*.gravitre.app` or `*.up.railway.app`.
+- **Launch.** `unshare -rn ./launch_zero_egress.sh <out> <binary>` starts the app signed out under Xvfb. Loopback is the only network, and a logging proxy answers 403. In three runs of 30 s each: 0 internet sockets, 0 DNS queries, 0 proxy requests. Data lands in `~/.local/share/app.gravitre.desktop.qa`. A stand-in binary run through the same harness shows that the harness does catch proxied and direct requests.
+- **Not run.** The signed-in update request needs a QA session (Integration's lane). Windows and macOS need the hosts, signing and devices in Prerequisites above.
+
 ## Results matrix (fill when run; everything NOT RUN today)
 
 | # | Case | Windows 10 | Windows 11 | macOS Apple silicon | macOS Intel |
