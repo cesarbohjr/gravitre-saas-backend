@@ -167,6 +167,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
     planKnown &&
     subStatus !== "canceled" &&
     subStatus !== "unknown" &&
+    subStatus !== "pending" &&
     !subscription?.cancel_at_period_end
   // Stripe's unit amount for the live Price on the subscription (grandfathered
   // prices stay put); the catalog list price only when Stripe gave no Price.

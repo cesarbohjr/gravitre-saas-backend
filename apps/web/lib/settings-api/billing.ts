@@ -235,6 +235,9 @@ export function billingStatusMeta(status: string, loading: boolean): { label: st
       return { label: "Trial", tone: "blue", live: true }
     case "past_due":
       return { label: "Past due", tone: "amber", live: false }
+    case "pending":
+      // Checkout started but Stripe hasn't confirmed payment (org_billing `pending`). Never shown as live or paid.
+      return { label: "Payment pending", tone: "amber", live: false }
     case "canceled":
       return { label: "Canceled", tone: "neutral", live: false }
     default:
@@ -244,7 +247,9 @@ export function billingStatusMeta(status: string, loading: boolean): { label: st
 
 /** Normalized subscription status: org_billing wins, "cancelled" spelled the Stripe way. */
 export function subscriptionStatus(overview: BillingOverview | undefined): string {
-  const raw = String(overview?.subscription?.status || overview?.billing_status || "unknown")
+  // org_billing.billing_status is Core's authoritative state; the subscription row (e.g. `inactive` for a Stripe
+  // `incomplete` checkout) is only a fallback when it is missing.
+  const raw = String(overview?.billing_status || overview?.subscription?.status || "unknown")
     .trim()
     .toLowerCase()
   return raw === "cancelled" ? "canceled" : raw || "unknown"
@@ -270,6 +275,7 @@ export function renewalLine(status: string, periodEnd: string | null | undefined
   if (!date) return null
   if (status === "canceled" || cancelAtPeriodEnd) return `Access ends ${date}`
   if (status === "trialing") return `Trial ends ${date}`
+  if (status === "pending") return null
   return `Renews ${date}`
 }
 
