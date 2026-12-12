@@ -49,6 +49,8 @@ _PASSTHROUGH_NODE_TYPES = frozenset({"source", "trigger"})
 
 from app.workflows.registry import StepContext, get_handler
 from app.workflows.repository import (
+    StepClaimConflict,
+    claim_pending_step,
     create_step,
     emit_execute_step_completed,
     emit_execute_step_failed,
@@ -70,6 +72,36 @@ class _NodeRunResult:
     halt: str | None = None  # failed | paused | cancelled | awaiting_approval
     error: str | None = None
     rate_limited: bool = False
+
+
+def _start_step_row(ctx: _GraphRunContext, *, step_id: str, step_index: int, step_name: str,
+                    step_type: str, started_at: str) -> str:
+    """The step row this node runs on: the run's pre-created pending row, else a new one.
+
+    Raises ``StepClaimConflict`` when another executor already claimed the
+    pre-created row; the caller must not run the step.
+    """
+    claimed = claim_pending_step(ctx.client, run_id=ctx.run_id, org_id=ctx.org_id, step_id=step_id,
+                                 step_type=step_type, started_at=started_at)
+    if claimed is not None:
+        return str(claimed["id"])
+    created = create_step(
+        client=ctx.client,
+        run_id=ctx.run_id,
+        org_id=ctx.org_id,
+        step_id=step_id,
+        step_index=step_index,
+        step_name=step_name,
+        step_type=step_type,
+    )
+    step_uuid = str(created["id"])
+    set_step_running(ctx.client, step_uuid, started_at)
+    return step_uuid
+
+
+def _claim_conflict(node_id: str, step_index: int, step_id: str, exc: StepClaimConflict) -> _NodeRunResult:
+    logger.warning("workflow_step_claim_conflict step_id=%s error=%s", step_id, str(exc))
+    return _NodeRunResult(node_id, step_index, halt="failed", error="step_claim_conflict")
 
 
 @dataclass
@@ -545,19 +577,16 @@ def _skip_untaken_branch_node(
     if step_def is None or _is_approval_node(node):
         return _NodeRunResult(node_id, step_index)
     step_id = str(step_def["id"])
-    created = create_step(
-        client=ctx.client,
-        run_id=ctx.run_id,
-        org_id=ctx.org_id,
-        step_id=step_id,
-        step_index=step_index,
-        step_name=str(step_def.get("name") or step_id),
-        step_type=str(step_def["type"]),
-    )
     now = datetime.now(timezone.utc).isoformat()
+    try:
+        step_uuid = _start_step_row(ctx, step_id=step_id, step_index=step_index,
+                                    step_name=str(step_def.get("name") or step_id),
+                                    step_type=str(step_def["type"]), started_at=now)
+    except StepClaimConflict as exc:
+        return _claim_conflict(node_id, step_index, step_id, exc)
     update_step(
         client=ctx.client,
-        step_uuid=str(created["id"]),
+        step_uuid=step_uuid,
         status=STEP_STATUS_SKIPPED,
         input_snapshot={},
         output_snapshot=untaken,
@@ -645,18 +674,12 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
         "skipped_nodes": list(ctx.skipped_nodes),
     }
 
-    created = create_step(
-        client=ctx.client,
-        run_id=ctx.run_id,
-        org_id=ctx.org_id,
-        step_id=step_id,
-        step_index=step_index,
-        step_name=step_name,
-        step_type=step_type,
-    )
-    step_uuid = str(created["id"])
     step_started = datetime.now(timezone.utc).isoformat()
-    set_step_running(ctx.client, step_uuid, step_started)
+    try:
+        step_uuid = _start_step_row(ctx, step_id=step_id, step_index=step_index, step_name=step_name,
+                                    step_type=step_type, started_at=step_started)
+    except StepClaimConflict as exc:
+        return _claim_conflict(node_id, step_index, step_id, exc)
 
     active_branch = resolve_active_branch(ctx.node_outputs)
     if should_skip_for_branch(config, active_branch):

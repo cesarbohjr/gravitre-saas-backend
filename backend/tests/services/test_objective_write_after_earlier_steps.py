@@ -64,8 +64,8 @@ class _Run:
         self.dispatched: list[tuple[str, dict, dict | None]] = []
         self.merged: dict[str, dict] = {}
         self.tamper = tamper
-        for name in ("create_step",):
-            monkeypatch.setattr(runtime, name, lambda **_k: {"id": "step-uuid"})
+        monkeypatch.setattr(runtime, "create_step", lambda **_k: {"id": "step-uuid"})
+        monkeypatch.setattr(runtime, "claim_pending_step", lambda *_a, **_k: None)  # no pre-created rows
         for name in ("set_step_running", "update_step", "emit_execute_step_completed", "enforce_interrupt"):
             monkeypatch.setattr(runtime, name, lambda *_a, **_k: None)
         monkeypatch.setattr(handlers, "_enforce_canvas_write_authority", lambda _ctx: None)

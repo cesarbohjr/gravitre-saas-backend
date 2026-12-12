@@ -69,6 +69,7 @@ def _patch_runtime(monkeypatch, handler_factory):
         f"{_RUNTIME}.create_step",
         lambda **kwargs: {"id": f"uuid-{kwargs['step_index']}-{kwargs['step_id']}"},
     )
+    monkeypatch.setattr(f"{_RUNTIME}.claim_pending_step", lambda *a, **k: None)  # no pre-created rows
     monkeypatch.setattr(f"{_RUNTIME}.set_step_running", lambda *a, **k: None)
     monkeypatch.setattr(f"{_RUNTIME}.update_step", lambda *a, **k: None)
     monkeypatch.setattr(f"{_RUNTIME}.emit_execute_step_completed", lambda *a, **k: None)
