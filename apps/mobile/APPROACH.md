@@ -117,9 +117,10 @@ Run: `cd apps/mobile && PLAYWRIGHT_BROWSERS_PATH=<pinned browsers> npx playwrigh
 |---|---|---|
 | iOS build, simulator or device | NOT RUN | No Xcode or macOS in this container |
 | Microphone and playback on a real phone (iOS prompt, Android `RECORD_AUDIO`, MediaRecorder format accepted by `/api/voice/stt`) | NOT RUN | Needs a device; Android also needs the generated project |
-| Android build, emulator or device | NOT RUN | No Android SDK or NDK |
+| Android build | PASS (build only) | QA debug APK for arm64 (`tauri android build --debug --apk --target aarch64 --config src-tauri/tauri.qa.conf.json`, SDK 34, NDK 27.2) builds. It is `app.gravitre.mobile.qa`, registers only the `gravitre-qa` scheme, contains no `qa/` harness code, and includes the secure-store plugin. Unsigned debug build, not distributed. |
+| Android emulator or device | NOT RUN | The cloud runner has no hardware acceleration (`/dev/kvm`), so the emulator can't boot. Needs a runner with KVM or a USB device. |
 | Keychain read-back on a real iPhone | NOT RUN | Needs a device or simulator |
-| Android secure storage | OPEN | keyring has no Android backend. The native commands refuse, so the app keeps the sign-in for one launch. A Keystore-backed store, via a Tauri plugin, is the next native slice. |
+| Android secure storage | BUILT, NOT RUN ON A DEVICE | `src-tauri/plugins/secure-store`: AES-256-GCM under a non-exportable Android Keystore key, ciphertext in app-private storage per app identity, bound to identity and name. A value that can't be decrypted is removed and reads as signed out. The plugin registers no page-facing commands; only `secret_*` calls it, after the identity and name checks (Rust unit tests). Not yet exercised on an emulator or device. |
 | `gravitre://` deep link registered by the OS | NOT RUN | Needs a device. Configured in `tauri.conf.json` under `plugins.deep-link.mobile` |
 | Signing, TestFlight, Play Console | NOT AUTHORIZED | No signing or distribution action is authorized |
 | Real sign-in against production | NOT AUTHORIZED | No live provider or customer data |
