@@ -41,3 +41,11 @@ The reviewer approval and the single claim of the same run were **not reached**.
 5. **Product/Core (plans):** Objective-claimed Play runs require an active workflow version. Creating a version requires the `versioning` feature, and the Node plan has `versioning: False`. So no Objective can start on a Node workspace through the customer path. Node is the sign-up trial plan and the plan used for linked clients. Either the gate, the default plan or the active-definition requirement needs a decision.
 
 A workspace the MSP creates (`POST /api/msp/program/clients`) has only the MSP owner as a member. Inviting a member needs email, and email is excluded from this stack. The full-access link is therefore the only product path to a distinct reviewer here.
+
+## M1 registered run (journey_m1.py), development `eb272826`
+
+Uses Core's provider-free Nango/Freshservice stand-in (`backend/tests/e2e/nango_freshservice_fixture_server.py`, contract `docs/delivery/m1-acceptance-fixture.md`). Run from `backend/` against a stack from `MSP_BOOTSTRAP_ONLY=1 scripts/ci/qualify-msp-first-client.sh`, with the Marketplace catalog seeded (platform setup).
+
+- First failing step: **2**. `POST /api/connectors/managed-auth/freshservice/session` returns 503 `INTERACTIVE_OAUTH_UNAVAILABLE`. Freshservice is a BASIC Nango provider; Core connectors owns this, plus a product decision.
+- Diagnostics D1–D5 (not the customer path) confirm fail-closed readiness: `EXTERNAL_CONNECTION_REQUIRED`, ACT WITH APPROVAL refused 409, Marketplace connector blocker only, nothing started, stand-in saw no connection, read or write.
+- Receipt: issue #638 comment 7647583238.
