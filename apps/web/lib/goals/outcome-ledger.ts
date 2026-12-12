@@ -276,9 +276,10 @@ export function nextAction(input: {
       kind: "wait",
       title:
         progress.actionsAwaitingVerification === 1
-          ? "1 action is waiting to be confirmed"
-          : `${progress.actionsAwaitingVerification} actions are waiting to be confirmed`,
-      detail: "They count only once the source system confirms the change. Nothing to do yet.",
+          ? "1 action is still being confirmed"
+          : `${progress.actionsAwaitingVerification} actions are still being confirmed`,
+      // Pending is per measurement (Core 3974b89f): a waiting action may already be credited on another measurement.
+      detail: "Each result counts once the source system confirms it. Nothing to do yet.",
     }
   return {
     kind: "start",

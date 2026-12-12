@@ -40,7 +40,8 @@ A refusal returns `success: false` with `error_code` set to the refusal and
 ```
 objectiveId, statement, status, metricKey, target, period,
 current, currentStatus, remaining, metrics,
-attributedToObjective, actionsAwaitingVerification, verifiedWithoutReceipt,
+attributedToObjective, actionsAwaitingVerification, measurementsAwaitingVerification,
+measurementsClosedWithoutCredit, verifiedWithoutReceipt,
 resultStates, truthRule,
 scope: {environment, conversationId, turnId, readAt, cached: false}
 ```
@@ -50,11 +51,39 @@ Keep these states apart. Never add them together or speak one as another:
 | Field | Meaning | How to say it |
 |---|---|---|
 | `attributedToObjective` | `{metricKey: amount}` re-read from the source system and credited through a same-run durable receipt | A verified result for this Objective |
-| `actionsAwaitingVerification` | Count of actions approved or dispatched but not yet verified | "Still being confirmed". Never "done" or "improved". |
+| `actionsAwaitingVerification` | Count of this Objective's actions with at least one required measurement not yet decided | "Still being confirmed". Never "done" or "improved". |
+| `measurementsAwaitingVerification` | Count of those still-due measurements | "N measurements still being confirmed". |
+| `measurementsClosedWithoutCredit` | Count of measurements decided with no credit: failed, inconclusive (window closed), or already claimed by another action | Final, not pending. Never "still being confirmed". |
 | `verifiedWithoutReceipt` | Count of verified movements with no same-run receipt | Real, but not credited to this Objective |
 | `current` | The independently measured business metric | Where the metric stands, not what this Objective caused. `null` means unknown, never zero. |
 
 `plan` and `planHistory` are left out of the assistant result.
+
+### Pending is per action and per measurement
+
+The outcome ledger only appends, so an action's `ACTIONED` row stays after its
+decisions are written. Each action owes one measurement per source record and
+per contribution of its verification recipe. The Freshservice ticket recipe owes
+five: `tickets_resolved`, `tickets_resolved_within_sla`, `tickets_rescued`,
+`mttr` and `mtta`.
+
+- A decision clears only its own measurement. A credited measurement never
+  clears another that is still due.
+- An action leaves "awaiting" only when every required measurement is decided:
+  verified, failed or inconclusive.
+- An action whose requirements can't be read (no candidates, unknown recipe)
+  stays awaiting.
+- A decision belongs to an action only through `verified_from_actioned_outcome_id`.
+  A copied Objective id or receipt earns nothing.
+- Credit needs the action's own receipt from the same run.
+
+So the same read can truthfully say "credited 1 ticket within SLA" and "1
+measurement still being confirmed" (for example `mtta`) about one action. They
+describe different measurements and are never added together. `attributedToObjective`
+includes every credited metric. The Goal's own metric is `metricKey`; which of
+the other credited metrics to speak is a presentation choice for Voice.
+
+Fixture: `backend/tests/db/test_objective_pending_per_measurement_pg.py`.
 
 ## Freshness
 

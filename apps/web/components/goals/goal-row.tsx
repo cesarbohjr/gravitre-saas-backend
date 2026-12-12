@@ -89,7 +89,8 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
       ) : null}
       <p className="go-sub2">
         {p.actionsAwaitingVerification > 0
-          ? `${p.actionsAwaitingVerification} awaiting confirmation, not counted`
+          ? // Pending is per measurement (Core 3974b89f): a waiting action may already be credited on another one.
+            `${p.actionsAwaitingVerification} ${p.actionsAwaitingVerification === 1 ? "action" : "actions"} still being confirmed`
           : typeof p.current === "number"
             ? "Verified in the source system"
             : "No verified value from the source system yet"}

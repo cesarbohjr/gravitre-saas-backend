@@ -232,9 +232,15 @@ def test_receipt_reference_copied_to_another_run_earns_nothing():
     from app.services.objective_outcome_receipts import credit_objective_results
 
     receipt = {"receiptId": RECEIPT, "runId": RUN, "action": ACTION}
+    action = {"id": "act-1", "workflow_run_id": RUN,
+              "metadata": {"objective_id": GOAL, "verification_state": "ACTIONED", "governed_receipt": receipt}}
     meta = {"objective_id": GOAL, "verification_state": "VERIFIED SUCCESS", "counted_in_total": True,
-            "metric_key": "tickets_rescued", "delta_value": 1, "governed_receipt": receipt}
-    own = credit_objective_results([{"workflow_run_id": RUN, "metadata": meta}], GOAL)
-    copied = credit_objective_results([{"workflow_run_id": OTHER_RUN, "metadata": meta}], GOAL)
+            "metric_key": "tickets_rescued", "delta_value": 1, "governed_receipt": receipt,
+            "verified_from_actioned_outcome_id": "act-1", "decision_key": "act-1|tickets_rescued"}
+    own = credit_objective_results([action, {"id": "v-1", "workflow_run_id": RUN, "metadata": meta}], GOAL)
+    copied = credit_objective_results([action, {"id": "v-2", "workflow_run_id": OTHER_RUN, "metadata": meta}], GOAL)
     assert own["attributedToObjective"] == {"tickets_rescued": 1.0}
     assert copied["attributedToObjective"] == {} and copied["verifiedWithoutReceipt"] == 1
+    # A verified row with no ACTIONED action of this Objective behind it earns nothing.
+    orphan = credit_objective_results([{"id": "v-3", "workflow_run_id": RUN, "metadata": meta}], GOAL)
+    assert orphan["attributedToObjective"] == {} and orphan["verifiedWithoutReceipt"] == 0

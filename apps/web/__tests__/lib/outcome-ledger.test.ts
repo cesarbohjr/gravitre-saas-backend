@@ -145,6 +145,10 @@ describe("next step", () => {
     expect(nextAction({ progress: progress({ remaining: 0, current: 40 }), runs: [] }).kind).toBe("reached")
     expect(nextAction({ progress: progress({ plan: [{ playKey: "p", name: "X", why: "", status: "blocked", movesPrimary: true }] }), runs: [] }).kind).toBe("connect")
     expect(nextAction({ progress: progress({ actionsAwaitingVerification: 2 }), runs: [] }).kind).toBe("wait")
+    // Core 3974b89f: pending is per measurement, so a waiting action may already be partly credited.
+    const wait = nextAction({ progress: progress({ actionsAwaitingVerification: 2 }), runs: [] })
+    expect(wait).toMatchObject({ title: "2 actions are still being confirmed" })
+    expect(wait.detail).toBe("Each result counts once the source system confirms it. Nothing to do yet.")
     expect(nextAction({ progress: progress(), runs: [] }).kind).toBe("start")
   })
 })

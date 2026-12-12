@@ -97,36 +97,95 @@ def objective_receipt_metadata(
     return {"governed_receipt": receipt, "objective_credit_basis": CREDIT_BASIS_RECEIPT}
 
 
+def _required_decisions(actioned_id: str, meta: dict[str, Any]) -> set[str] | None:
+    """Decision keys the measurement engine owes this ACTIONED result, or None if unknown.
+
+    One per (source record candidate x recipe contribution), the same key the
+    engine writes on every decision (``{actioned_id}|{claim_key}``).
+    """
+    from app.outcome_packs.registry import get_recipe
+    from app.services.play_outcome_measurement import claim_key
+
+    candidates = [c for c in (meta.get("source_record_candidates") or []) if isinstance(c, dict)]
+    if not candidates:
+        return None
+    keys: set[str] = set()
+    for candidate in candidates:
+        found = get_recipe(str(candidate.get("recipe_key") or ""))
+        if found is None:
+            return None
+        for contribution in found[1].contributions:
+            keys.add(f"{actioned_id}|{claim_key(contribution.metric_key, str(candidate.get('system')), str(candidate.get('record_type')), str(candidate.get('record_id')))}")
+    return keys or None
+
+
 def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> dict[str, Any]:
-    """Credit verified movement to an Objective only through same-run durable receipts."""
+    """Objective progress states, decided per original action and per required measurement.
+
+    The outcome ledger is append-only: an ACTIONED row stays after its decisions
+    are written. So pending is not "ACTIONED rows" but "required measurements of
+    this Objective's actions that have no decision yet". Every decision is tied to
+    its action by ``verified_from_actioned_outcome_id``, never by a copied field:
+
+    * credited: a counted VERIFIED SUCCESS whose receipt is the action's own
+      receipt and belongs to the same run;
+    * ``verifiedWithoutReceipt``: a counted VERIFIED SUCCESS without that receipt;
+    * closed without credit: VERIFIED FAILURE, INCONCLUSIVE, or a success already
+      claimed by another action (assisted). Terminal, never pending;
+    * awaiting: a required measurement with no decision. One measurement being
+      decided never clears another; an action with unknown requirements
+      (no candidates or recipe) stays awaiting.
+
+    Decisions for actions outside this Objective are ignored.
+    """
     from app.plays.impact import counts_in_total
+
+    actions: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        if str(meta.get("verification_state") or "") == "ACTIONED" and str(meta.get("objective_id") or "") == objective_id:
+            actions[str(row.get("id") or "")] = row
+    actions.pop("", None)
 
     attributed: dict[str, float] = {}
     credited: set[tuple[str, str]] = set()
-    pending = uncredited = 0
+    decided: dict[str, set[str]] = {}
+    uncredited = closed = 0
     for row in rows:
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-        if str(meta.get("objective_id") or "") != objective_id:
-            continue
         state = str(meta.get("verification_state") or "")
-        if state == "ACTIONED":
-            pending += 1
+        action = actions.get(str(meta.get("verified_from_actioned_outcome_id") or ""))
+        if action is None or state not in {"VERIFIED SUCCESS", "VERIFIED FAILURE", "INCONCLUSIVE"}:
             continue
+        decided.setdefault(str(action["id"]), set()).add(str(meta.get("decision_key") or row.get("id")))
         if state != "VERIFIED SUCCESS" or not counts_in_total(meta) or not isinstance(meta.get("delta_value"), (int, float)):
+            closed += 1
             continue
+        own = ((action.get("metadata") or {}).get("governed_receipt"))
         receipt = meta.get("governed_receipt") if isinstance(meta.get("governed_receipt"), dict) else None
         run_id = str(row.get("workflow_run_id") or "")
-        key = str(meta.get("metric_key") or "")
-        if not receipt or not receipt.get("receiptId") or not run_id or str(receipt.get("runId")) != run_id:
+        if (not receipt or not receipt.get("receiptId") or not run_id or str(receipt.get("runId")) != run_id
+                or receipt != own or str(action.get("workflow_run_id") or "") != run_id):
             uncredited += 1
             continue
+        key = str(meta.get("metric_key") or "")
         # The outcome ledger's claim index already allows one counted result
         # per metric and source record, so a replay cannot add credit here.
         credited.add((str(receipt["receiptId"]), key))
         attributed[key] = attributed.get(key, 0.0) + float(meta["delta_value"])
+
+    awaiting_actions = awaiting_measurements = 0
+    for action_id, row in actions.items():
+        required = _required_decisions(action_id, row.get("metadata") or {})
+        due = 1 if required is None else len(required - decided.get(action_id, set()))
+        if due:
+            awaiting_actions += 1
+            awaiting_measurements += due
     return {
         "attributedToObjective": attributed,
-        "actionsAwaitingVerification": pending,
+        "actionsAwaitingVerification": awaiting_actions,
+        "measurementsAwaitingVerification": awaiting_measurements,
+        "measurementsClosedWithoutCredit": closed,
         "verifiedWithoutReceipt": uncredited,
         "creditedReceipts": len({receipt for receipt, _ in credited}),
     }
