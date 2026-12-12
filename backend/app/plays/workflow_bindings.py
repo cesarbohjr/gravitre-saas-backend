@@ -47,6 +47,24 @@ def play_binding_for_workflow(
     return dict(play)
 
 
+def stored_play_binding(
+    client: Any,
+    org_id: str,
+    workflow_id: str,
+    *,
+    expected_play_key: str | None = None,
+) -> dict[str, Any] | None:
+    """The Play binding where ``bind_play_to_workflow`` writes it: ``workflow_defs.config``.
+
+    The ``workflows`` contract row is a best-effort mirror. Its config can lag
+    (a failed mirror is only logged) or never carry the binding (Marketplace
+    installs write it with ``{marketplaceAssetId}`` only), so it does not decide
+    whether a workflow may run as a Play. No workflow_defs row means no binding.
+    """
+    row = _legacy_workflow_row(client, org_id, workflow_id)
+    return play_binding_for_workflow(row, expected_play_key=expected_play_key) if row else None
+
+
 def list_all_play_workflow_bindings(client: Any, org_id: str) -> dict[str, list[dict[str, Any]]]:
     """Every Play's workflow bindings for the org, keyed by Play key, in one query."""
     rows = (
