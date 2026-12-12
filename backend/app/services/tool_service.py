@@ -5906,6 +5906,16 @@ def _resolve_param_source(
     return spec
 
 
+# Keys the workflow runtime merges into every step's parameters (StepContext
+# run context), not provider arguments a reviewer approved. An approved Objective
+# write drops them unless its reviewed step binds one explicitly, so the invoke
+# arguments compare equal to the sealed ones after earlier steps have run.
+# tests/services/test_objective_write_after_earlier_steps.py fails if the runtime
+# adds a key that is not listed here.
+RUNTIME_STEP_CONTEXT_KEYS = ("upstream_outputs", "skipped_nodes")
+_APPROVED_OBJECTIVE_WRITE_CONTEXT_KEYS = ("_core_objective_environment", "play", *RUNTIME_STEP_CONTEXT_KEYS)
+
+
 def params_for_step(
     step_type: str,
     config: dict[str, Any],
@@ -5938,7 +5948,7 @@ def params_for_step(
             and "_core_objective_environment" in parameters
             and invoke_action_requires_write_approval(str(cfg.get("action") or cfg.get("tool_action") or ""))
         ):
-            for context_key in ("_core_objective_environment", "play"):
+            for context_key in _APPROVED_OBJECTIVE_WRITE_CONTEXT_KEYS:
                 if context_key not in sources:
                     params.pop(context_key, None)
         for key, spec in sources.items():
