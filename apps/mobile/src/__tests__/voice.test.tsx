@@ -7,7 +7,7 @@ import { App } from "../App"
 import { createSessionKeeper } from "../lib/session-keeper"
 import type { SecureStore } from "../lib/secure-store"
 import { switchWorkspaceTo } from "./helpers/switch-workspace"
-import { Voice, voiceNotContinued, VOICE_MIC_BLOCKED, VOICE_NOT_PLAYED, VOICE_OFFLINE, VOICE_TOO_SHORT, VOICE_UNCONFIRMED } from "../screens/Voice"
+import { Voice, voiceNotContinued, VOICE_MIC_BLOCKED, VOICE_MIC_LOST, VOICE_NOT_PLAYED, VOICE_OFFLINE, VOICE_TOO_SHORT, VOICE_UNCONFIRMED } from "../screens/Voice"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -15,6 +15,14 @@ let recorded = 4000
 let played: string[]
 let micStopped: number
 let recorders: FakeRecorder[]
+let tracks: FakeTrack[]
+
+/** A microphone track the phone can take away: `end()` fires `ended` like the OS revoking it. */
+class FakeTrack extends EventTarget {
+  stopped = false
+  stop() { this.stopped = true; micStopped++ }
+  end() { this.dispatchEvent(new Event("ended")) }
+}
 
 class FakeRecorder {
   static isTypeSupported = (t: string) => t === "audio/mp4"
@@ -70,7 +78,12 @@ describe("Voice on the phone", () => {
     root = createRoot(host)
     vi.stubGlobal("MediaRecorder", FakeRecorder)
     vi.stubGlobal("Audio", FakeAudio)
-    getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: () => micStopped++ }] }))
+    tracks = []
+    getUserMedia = vi.fn(async () => {
+      const track = new FakeTrack()
+      tracks.push(track)
+      return { getTracks: () => [track] }
+    })
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } })
     URL.createObjectURL = () => "blob:answer"
     URL.revokeObjectURL = () => {}
@@ -178,12 +191,56 @@ describe("Voice on the phone", () => {
     expect(host.textContent).toContain(VOICE_OFFLINE)
   })
 
-  it("a blocked microphone says how to allow it", async () => {
+  it("a blocked microphone says how to allow it, records and sends nothing, and a later allowed tap listens", async () => {
     getUserMedia.mockRejectedValueOnce(Object.assign(new Error("denied"), { name: "NotAllowedError" }))
-    await render(fakeApi())
+    const api = fakeApi()
+    await render(api)
     await talk()
     expect(host.textContent).toContain(VOICE_MIC_BLOCKED)
+    expect(host.textContent).not.toContain("Listening")
+    expect(button("Send")).toBeUndefined()
     expect(button("Talk")).toBeDefined()
+    expect(recorders).toHaveLength(0)
+    expect(api.transcribe).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+
+    // Allowed now: the next tap opens the microphone and listens.
+    await talk()
+    expect(getUserMedia).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain("Listening")
+    expect(host.textContent).not.toContain(VOICE_MIC_BLOCKED)
+    expect(recorders).toHaveLength(1)
+    expect(recorders[0].state).toBe("recording")
+    expect(api.transcribe).not.toHaveBeenCalled()
+  })
+
+  it("the microphone taken away mid-recording: stops listening at once, sends nothing, and Talk works again; a late end from an older capture can't stop a newer one", async () => {
+    const api = fakeApi()
+    await render(api)
+    await talk()
+    expect(host.textContent).toContain("Listening")
+    await act(async () => tracks[0].end())
+    expect(host.textContent).not.toContain("Listening")
+    expect(host.textContent).toContain(VOICE_MIC_LOST)
+    expect(recorders[0].state).toBe("inactive")
+    expect(tracks[0].stopped).toBe(true)
+    expect(button("Send")).toBeUndefined()
+    await flush()
+    expect(api.transcribe).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(played).toEqual([])
+
+    // A new capture starts cleanly; the first capture's track ending again doesn't touch it.
+    await talk()
+    expect(host.textContent).toContain("Listening")
+    expect(host.textContent).not.toContain(VOICE_MIC_LOST)
+    await act(async () => tracks[0].end())
+    expect(host.textContent).toContain("Listening")
+    expect(recorders[1].state).toBe("recording")
+    expect(tracks[1].stopped).toBe(false)
+    await send()
+    expect(api.transcribe).toHaveBeenCalledTimes(1)
+    expect(api.chat).toHaveBeenCalledTimes(1)
   })
 
   it("no answer: says it may have arrived, never asks again, plays nothing", async () => {

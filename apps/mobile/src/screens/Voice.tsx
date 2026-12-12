@@ -15,6 +15,7 @@ export const VOICE_TOO_SHORT = "That was too short. Tap Talk, speak, then tap Se
 export const VOICE_NOT_HEARD = "Didn't catch that. Tap Talk and try again."
 export const VOICE_NOT_PLAYED = "Couldn't play the answer. It's written above."
 export const VOICE_MIC_BLOCKED = "Gravitre can't use the microphone. Allow it in your phone's settings."
+export const VOICE_MIC_LOST = "The microphone stopped, so nothing was sent. Tap Talk to try again."
 /** Continuing an Ask conversation by voice, but its messages couldn't be read: Talk won't add to it blind. */
 export const voiceNotContinued = (title: string) => `Couldn't load "${title}", so Talk will start a new conversation.`
 
@@ -215,6 +216,17 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
     try {
       const media = await navigator.mediaDevices.getUserMedia({ audio: true })
       stream.current = media
+      // If the phone takes the microphone away mid-recording, drop what was heard.
+      // Only this capture's own stream counts: a track from an earlier capture
+      // that ends late must not stop a newer one.
+      for (const track of media.getTracks()) {
+        track.addEventListener?.("ended", () => {
+          if (stream.current !== media || stateRef.current !== "listening") return
+          dropRecording()
+          setReason(VOICE_MIC_LOST)
+          setState("idle")
+        })
+      }
       const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t))
       const rec = new MediaRecorder(media, type ? { mimeType: type } : undefined)
       chunks.current = []
