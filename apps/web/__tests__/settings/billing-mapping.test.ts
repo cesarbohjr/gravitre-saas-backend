@@ -77,6 +77,17 @@ describe("Billing plan card", () => {
     expect(autoRenewLine(false, null)).toBe("Auto renew is off")
   })
 
+  it("auto renew copy: pending payment is not a cancellation; ends-copy only for a scheduled cancel", () => {
+    const end = "2026-11-17T12:00:00Z"
+    const pending = autoRenewLine(false, end, { status: "pending", cancelScheduled: false })
+    expect(pending).toBe("Auto renew starts once your payment is confirmed.")
+    expect(pending).not.toMatch(/ends|November|2026/)
+    expect(autoRenewLine(false, end, { status: "active", cancelScheduled: true })).toMatch(
+      /^Your plan ends on .+\. Turn this back on any time before then\.$/,
+    )
+    expect(autoRenewLine(false, end, { status: "past_due", cancelScheduled: false })).toBe("Auto renew is off")
+  })
+
   it("normalizes the cancelled spelling; org_billing's status wins over the subscription row", () => {
     expect(subscriptionStatus({ billing_status: "cancelled" } as never)).toBe("canceled")
     expect(subscriptionStatus(undefined)).toBe("unknown")

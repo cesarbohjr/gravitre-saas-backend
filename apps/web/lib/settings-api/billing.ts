@@ -279,8 +279,19 @@ export function renewalLine(status: string, periodEnd: string | null | undefined
   return `Renews ${date}`
 }
 
-export function autoRenewLine(on: boolean, periodEnd: string | null | undefined): string {
+/**
+ * Auto renew card copy. "Your plan ends on …" is cancellation copy, so it is shown only when a cancel at period end
+ * is actually scheduled (Stripe `cancel_at_period_end`). A payment still awaiting confirmation (status "pending") is
+ * not a cancellation and has no confirmed renewal date yet, so it names neither (Integration readback 7654802470).
+ */
+export function autoRenewLine(
+  on: boolean,
+  periodEnd: string | null | undefined,
+  context: { status?: string; cancelScheduled?: boolean } = {},
+): string {
   const date = longDate(periodEnd)
   if (on) return date ? `Renews automatically on ${date}` : "Renews automatically at the end of each period"
-  return date ? `Your plan ends on ${date}. Turn this back on any time before then.` : "Auto renew is off"
+  if (context.status === "pending") return "Auto renew starts once your payment is confirmed."
+  if (context.cancelScheduled && date) return `Your plan ends on ${date}. Turn this back on any time before then.`
+  return "Auto renew is off"
 }
