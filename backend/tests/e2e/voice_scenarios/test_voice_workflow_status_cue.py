@@ -26,7 +26,7 @@ from tests.e2e.voice_scenarios.bench_env import bench_module
 
 REGISTERED = "assistant_workflow_runs"
 DISPLAY = "getWorkflowRuns"
-NEUTRAL_CUE = "Let me check your workflow runs."
+NEUTRAL_CUE = "Let me check workflow runs."
 RAW_BASELINE = "Let me check assistant workflow runs."
 _EXECUTION_OR_ADVICE = re.compile(
     r"\b(done|ran|running it|executed?|executing|went through|updated?|updating|moved|sent|approved it|"
@@ -100,20 +100,20 @@ def _run(bench: dict[str, Any], cls: type) -> Any:
 
 # --- 1. neutral status cue ---------------------------------------------------
 
-def test_baseline_is_reproduced_for_the_registered_name():
+def test_the_raw_name_baseline_no_longer_applies_to_this_read():
     from app.services.pipecat_voice.voice_tool_narration import narrate_tool_started
 
-    line = narrate_tool_started(REGISTERED)
-    assert line in (RAW_BASELINE, NEUTRAL_CUE), line
+    # Pinned before the wording candidate: the registered name was spoken raw.
+    assert narrate_tool_started("assistant_unmapped_runs") == "Let me check assistant unmapped runs."
+    assert narrate_tool_started(REGISTERED) != RAW_BASELINE
 
 
-@pytest.mark.xfail(strict=True, reason="baseline speaks the raw registered tool name; wording candidate pending")
 def test_neutral_status_cue_names_the_read_in_customer_words(bench):
     from app.services.pipecat_voice.voice_tool_narration import narrate_tool_started, narrate_tool_still_running
 
     for name in (REGISTERED, DISPLAY):
         assert narrate_tool_started(name) == NEUTRAL_CUE, name
-        assert narrate_tool_still_running(name) == "Still checking your workflow runs.", name
+        assert narrate_tool_still_running(name) == "Still checking workflow runs.", name
     run = _run(bench, _status_scenario(bench["scenarios"], tool=REGISTERED, output=_runs_output("approved"),
                                        tool_s=0.8, scenario_id="W1"))
     assert NEUTRAL_CUE in _played_non_answer(run), _played_non_answer(run)

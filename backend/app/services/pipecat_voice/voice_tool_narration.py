@@ -95,6 +95,9 @@ _FRIENDLY_TOOL_NAMES: dict[str, str] = {
     "getconnectorstatus": "your connections",
     "searchcrmrecords": "your CRM",
     "getcalendarevents": "your calendar",
+    # Registered name of the workflow-status read; said like its display name
+    # getWorkflowRuns ("workflow runs"), never "assistant workflow runs".
+    "assistantworkflowruns": "workflow runs",
 }
 
 # Result-list keys checked, in order, when narrating a real tool output.
