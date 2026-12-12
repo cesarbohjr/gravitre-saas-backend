@@ -1,0 +1,24 @@
+{
+  "kind": "integration intake check (not an M1 run)",
+  "directive": "638#7659064930",
+  "inputs": {
+    "core_restart_settlement": {"sha": "ca3c0a851a32df7f6f22296796f3059603dd1cd5", "tree": "b77b5d2b7fca5a79a870dc94a8b8aef3fd40d1f5"},
+    "development": "a8c20970e1eda3c43bf9793d48a91cf3916088ba",
+    "marketplace_fixes_cherry_picked": ["5523e88e4", "898350f90"],
+    "nexus_reviewer_candidate": "not published as of this check",
+    "core_c1_binding": "not published as of this check"
+  },
+  "combined": {"head_local": "59e74b9798cb309010adfa813893b2ef0474e172", "tree": "e0cc316af3b0e62300160857bc8457d496142269", "merge_conflicts": 0, "includes_C2_1034d309": true, "includes_fix_e_028e4fcf7": true},
+  "pg": "PostgreSQL 16 disposable cluster via tests/db/pg_harness (no Supabase, no network)",
+  "results": {
+    "tests/db/test_step_claim_restart_pg.py + tests/db/test_write_invoke_idempotency_pg.py": "12 passed, 0 skipped",
+    "touched unit suites + objective_atomic_claim_pg + autonomous_full_dispatcher_pg": "138 passed, 3 failed",
+    "failures": "tests/db/test_nexus_portable_goal.py::test_goal_binding[valid|sibling|cancelled] - KeyError GRAVITRE_POSTGREST_BIN (environment prerequisite; same 3 listed as baseline in Core 7659018719)",
+    "ruff_changed_app_files": "14 files, 0 findings combined, 0 on development"
+  },
+  "not_run": [
+    "M1 clean/reinstall journeys: deliberately not repeated per 7659064930 (no unchanged repeat); still blocked on Nexus reviewer + Core C1",
+    "eec84389 interrupted-attempt readback test (test-only, on top of ca3c0a85; awaits Core option (a) result)"
+  ],
+  "writes": 0, "receipts": 0, "egress": 0
+}
