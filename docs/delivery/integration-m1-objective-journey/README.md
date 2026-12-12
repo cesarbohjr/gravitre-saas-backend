@@ -1,0 +1,43 @@
+# Integration M1: signed-in client Objective journey (disposable stack)
+
+Source `34712c298a3d114a2e3c469a483dd20921bc2e47`, tree `ff6dabf0013cf89f5d9f3579cea52ee544e6615e`.
+This is verification evidence, not a certification. Every tenant is synthetic.
+
+## How it ran
+
+- **Stack:** `scripts/ci/qualify-msp-first-client.sh` in bootstrap-only mode (`MSP_BOOTSTRAP_ONLY=1`). It ran locally in an isolated container with no deploy permissions. Local differences from CI:
+  - The GitHub-runner, ref and Docker-version assertions were skipped.
+  - The migration count was raised from 329 to 330 (see finding 1).
+  - The pinned `gotrue:v2.197.0` image was pulled from `ghcr.io` and re-tagged under its `public.ecr.aws` name (digest `sha256:1736a63078f5…`).
+- **Database:** full ledger 330/330, including `20261211090000_objective_atomic_reviewer_claim.sql`. It was applied only to the disposable database.
+- **Identities:** real GoTrue sign-up and password tokens. Each user's workspace comes from the sign-up trigger.
+- **Routes:** `journey.py` drives the real routers (organizations, MSP program, connectors, goals, plays, workflows) with those tokens. Nothing is mocked, and nothing is written to the database directly.
+- **Evidence:** `journey-redacted.json` keeps the step names, status codes and decisive fields.
+
+## Path and first breaks
+
+| # | Step | Result |
+|---|---|---|
+| 1 | Sign-up workspaces for an MSP owner and a client owner | 200, Node plan, trialing |
+| 2 | MSP enrolls, then requests a link to the client | 200, then 201 `pending_client_approval` |
+| 3 | Client approves `full` access for the MSP owner | 200. The MSP owner becomes a distinct admin of the client workspace. |
+| 4 | Objective plan, then save ("Reduce SLA breaches by 20% this quarter") | 200, verdict `blocked`, 0 runnable steps (no support-desk connection) |
+| 5 | Create a Freshservice connection with **no credentials** | 201. The connections list shows `status=error`, `authStatus=misconfigured`, `executable=false`. |
+| 6 | Play readiness `sla-rescue` | Freshservice **AVAILABLE**, Act-with-approval earned (**defect, finding 3**) |
+| 7 | Install `sla-rescue` in Act with approval mode, then replan | 200. Replan lists `connected: ["freshservice"]` and adds 6 Plays. |
+| 8 | `POST /api/workflows` | **500** `NameError: resolve_entitlements` (finding 4). The local patch gives 201. |
+| 9 | Bind the workflow to `sla-rescue` | 200 |
+| 10 | `POST /api/workflows/{id}/versions` | **403** `Upgrade required: versioning` (Node plan) |
+| 11 | Execute the Objective | 200, `started: []`. `sla-rescue` reports "Linked workflow has no active definition". **Hard stop.** |
+
+The reviewer approval and the single claim of the same run were **not reached**. This journey records no approval, claim, receipt or outcome result.
+
+## Findings (owner)
+
+1. **CI (Integration/MSP):** `qualify-msp-first-client.sh` asserts exactly 329 migrations, but `development` has 330. The MSP qualification and browser-journey bootstraps would fail at the current head. Their path filters don't watch `supabase/migrations/**`, so nothing re-ran them.
+2. **Core (workspaces):** `POST /api/organizations` (Create workspace) creates no `production` environment. Objective creation in that workspace returns 409 "Objective workspace is unavailable" until something calls `GET /api/environments`. In Web, only Settings → Trust & Safety → Environments does that. Sign-up workspaces and other membership paths do seed the environment.
+3. **Core (capabilities/readiness):** Play readiness and Objective planning count a connection by its stored row status. `POST /api/connectors` stores `healthy`, while the availability service reports `misconfigured`, not executable. The result is that Act with approval is earned on an unauthenticated connection, and planning counts it as connected. The authorized-connection step is therefore **not proven**, and readiness should fail closed here.
+4. **Core (workflows):** `create_workflow_route` calls `resolve_entitlements` but never imports it (ruff `F821`). The same code is on `main`, so `POST /api/workflows` (Workflows → New) should 500 for every caller.
+5. **Product/Core (plans):** Objective-claimed Play runs require an active workflow version. Creating a version requires the `versioning` feature, and the Node plan has `versioning: False`. So no Objective can start on a Node workspace through the customer path. Node is the sign-up trial plan and the plan used for linked clients. Either the gate, the default plan or the active-definition requirement needs a decision.
+
+A workspace the MSP creates (`POST /api/msp/program/clients`) has only the MSP owner as a member. Inviting a member needs email, and email is excluded from this stack. The full-access link is therefore the only product path to a distinct reviewer here.
