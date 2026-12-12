@@ -148,6 +148,7 @@ def build_pipecat_voice_task(
     stt_service: Any | None = None,
     stt_service_info: dict[str, Any] | None = None,
     tts_service: Any | None = None,
+    strict_injected_tts_generation: bool = False,
     dispatch_diagnostic_sink: Any | None = None,
 ) -> tuple[PipelineTask, dict[str, Any]]:
     """Construct a PipelineTask for one authenticated browser WebSocket session.
@@ -303,6 +304,12 @@ def build_pipecat_voice_task(
             else None
         ),
     )
+    # Injected synthetic adapters retain their explicit test contract.
+    strict_generation = tts_service is None or strict_injected_tts_generation
+    if strict_generation:
+        from app.services.pipecat_voice.tts_generation_binding import install_generation_binding
+        install_generation_binding(tts, voice_session)
+        serializer._strict_generation = True
     # Runtime updates must use the selected protocol's own settings type.
     llm._voice_tts_settings_type = getattr(tts, "Settings", ElevenLabsTTSService.Settings)
     polish_flags = resolve_conversational_polish_flags(settings)
@@ -427,7 +434,7 @@ def build_pipecat_voice_task(
             tts,
             # Binds each TTS context to the reply that generated it and drops
             # audio of a cut-off reply, so late frames never carry a new id.
-            ReplyAudioStampProcessor(voice_session=voice_session),
+            ReplyAudioStampProcessor(voice_session=voice_session, strict_generation=strict_generation),
             # Where each word starts in its reply's audio, in TTS output order
             # (maps the browser's played ms to heard text).
             GeneratedSpeechTapProcessor(playback_tracker, voice_session=voice_session),
@@ -520,6 +527,7 @@ def build_pipecat_voice_task(
         "barge_in": "elevenlabs_interrupt_report",
         "tts_context_cancel": "elevenlabs_close_context_keep_session",
         "media_transport": "websocket_pcm16_json",
+        "strict_audio_generation": strict_generation,
         "webrtc_eval_production": False,
         "speak_v2": False,
         "speak_v2_note": "N/A — live TTS uses the selected ElevenLabs model, not Deepgram Speak v2",

@@ -69,6 +69,13 @@ _current_origin: ContextVar[str] = ContextVar("gravitre_audio_origin", default=U
 _current_turn_state: ContextVar[str] = ContextVar("gravitre_turn_state", default=LISTENING)
 
 
+@dataclass(frozen=True)
+class ReplyRecoveryRecord:
+    reply_id: int
+    text: str
+    completed_at: float
+
+
 @dataclass
 class VoicePipelineSession:
     """Process-shared origin/turn state for one Pipecat websocket.
@@ -113,6 +120,40 @@ class VoicePipelineSession:
     # interruption event carry it, so the browser can drop the cancelled
     # reply's late frames by identity instead of by a timer.
     reply_id: int = 0
+    recovery_record: ReplyRecoveryRecord | None = None
+    recovery_settled: bool = False
+    recovery_pcm_seen: bool = False
+    recovery_attempted: bool = False
+    recovery_retired_contexts: set[str] = field(default_factory=set)
+
+    def remember_completed_reply(self, reply_id: int, text: str) -> None:
+        if (type(reply_id) is int and reply_id == self.reply_id
+                and not self.reply_audio_suppressed(reply_id)
+                and self.client_connected and 0 < len(text.strip()) <= 8192):
+            self.recovery_record = ReplyRecoveryRecord(reply_id, text, time.monotonic())
+
+    def recovery_dispatch_allowed(self, reply_id: int) -> bool:
+        return (self.recovery_attempted and reply_id == self.reply_id
+                and self.client_connected and not self.reply_audio_suppressed(reply_id)
+                and not self.user_speaking and not self.work_active)
+
+    def reserve_reply_recovery(self, reply_id: int, connection_token: str) -> str | None:
+        record = self.recovery_record
+        if (record is None or type(reply_id) is not int
+                or reply_id != record.reply_id or reply_id != self.reply_id
+                or connection_token != self.connection_token
+                or not self.client_connected or self.reply_audio_suppressed(reply_id)
+                or self.user_speaking or self.work_active or not self.recovery_settled
+                or self.recovery_pcm_seen or self.recovery_attempted
+                or time.monotonic() - record.completed_at > 30):
+            return None
+        self.recovery_attempted = True
+        self.recovery_record = None
+        self.recovery_retired_contexts = {
+            key for key, value in self.audio_context_replies.items() if value == reply_id
+        }
+        return record.text
+
     # Audio identity is bound when the audio is generated, never read from
     # ``reply_id`` at send time: the TTS context that produced a frame maps to
     # the reply that opened it, so a late frame of a cancelled reply keeps its
@@ -167,6 +208,9 @@ class VoicePipelineSession:
     def note_user_turn_start(self) -> None:
         self.user_turn_starts += 1
         self.user_speaking = True
+        self.recovery_record = None
+        if self.recovery_attempted:
+            self.cancel_reply_audio(self.reply_id)
 
     def note_user_turn_stop(self) -> None:
         self.user_speaking = False
@@ -226,6 +270,13 @@ class VoicePipelineSession:
         return at is None or self.user_turn_starts > at
 
     def begin_reply(self) -> int:
+        if self.recovery_attempted:
+            self.cancel_reply_audio(self.reply_id)
+        self.recovery_record = None
+        self.recovery_settled = False
+        self.recovery_pcm_seen = False
+        self.recovery_attempted = False
+        self.recovery_retired_contexts.clear()
         self.reply_id += 1
         return self.reply_id
 
@@ -246,11 +297,15 @@ class VoicePipelineSession:
     def cancel_reply_audio(self, reply_id: int | None = None) -> int:
         """A barge-in cut off ``reply_id`` (default: the latest reply) and everything before it."""
         through = self.reply_id if reply_id is None else int(reply_id)
+        if through >= self.reply_id:
+            self.recovery_record = None
         self.cancelled_through_reply_id = max(self.cancelled_through_reply_id, through)
         return self.cancelled_through_reply_id
 
     def mute_reply(self, reply_id: int | None = None) -> int:
         rid = self.reply_id if reply_id is None else int(reply_id)
+        if rid == self.reply_id:
+            self.recovery_record = None
         self.muted_reply_ids.add(rid)
         self.muted_at_turn_starts.setdefault(rid, self.user_turn_starts)
         if len(self.muted_at_turn_starts) > 16:
