@@ -77,3 +77,56 @@ def test_agent_binding_errors_still_block_without_connectors():
     result = merge_install_ready(connector_can_install=False, asset=asset)
     assert not result["installReady"]
     assert result["bindingBlockers"]
+
+
+@pytest.mark.parametrize(
+    "asset",
+    [a for a in catalog_assets_by_slug().values() if a.asset_type == "play"],
+    ids=lambda a: a.slug,
+)
+def test_published_play_runtime_inputs_do_not_block_install(asset):
+    """Install must accept the bindings publish accepted: a Play's runtime inputs are per-run."""
+    row = {"slug": asset.slug, "asset_type": "play", "config": asset.config, "install_variables": asset.install_variables}
+    binding = evaluate_binding_install_ready(row)
+    assert binding["installReady"] is True, binding["installReadyErrors"]
+
+
+def test_undeclared_play_alias_still_refused():
+    row = {
+        "asset_type": "play",
+        "config": {
+            "runtime_inputs": ["TICKET_ID"],
+            "workflow_steps": [
+                {
+                    "id": "s",
+                    "name": "S",
+                    "type": "invoke_tool",
+                    "config": {"action": "freshservice.tickets.get", "param_sources": {"ticket_id": "$OTHER_ID"}},
+                }
+            ],
+        },
+        "install_variables": [],
+    }
+    binding = evaluate_binding_install_ready(row)
+    assert binding["installReady"] is False
+    assert any("$OTHER_ID" in e["message"] for e in binding["installReadyErrors"])
+
+
+def test_runtime_inputs_not_declared_for_non_play_assets():
+    row = {
+        "asset_type": "workflow",
+        "config": {
+            "schema_version": "2025.1",
+            "runtime_inputs": ["TICKET_ID"],
+            "steps": [
+                {
+                    "id": "s",
+                    "name": "S",
+                    "type": "invoke_tool",
+                    "config": {"action": "freshservice.tickets.get", "param_sources": {"ticket_id": "$TICKET_ID"}},
+                }
+            ],
+        },
+        "install_variables": [],
+    }
+    assert evaluate_binding_install_ready(row)["installReady"] is False
