@@ -137,6 +137,7 @@ FRONT-002 mobile rows:
 | Activity | Activity tab | Local PASS |
 | Nexus (Ask) | Ask tab | Local PASS |
 | Voice (Talk) | Ask tab → Talk | Local PASS; microphone on a device NOT RUN |
+| Links into an approval or assignment (crossref "What Front can still do now" item 2): `gravitre://open?view=appr\|assign&select=<id>&org=<orgId>` (`gravitre-qa://` in QA), the desktop's own format and parser, opens that item's detail. Never decides anything or switches workspace by itself: another of the person's workspaces is asked first (Switch / Stay here), others refused; an item not in Core's list is said so; a link that arrives signed out waits for sign-in and is dropped on sign-out. Scheme already registered for iOS and Android. Local only: no device run (checklist F5) | `51b40e03` | phone vitest 269 (link tests 9), tsc clean; 4 mutations caught |
 
 ## Interface requests (routed through Algo; Front does not change Core)
 
