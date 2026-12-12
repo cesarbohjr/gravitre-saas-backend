@@ -100,7 +100,7 @@ Move provider state after approval with `POST /_fixture/mutate`. In every case: 
 2. **Readiness cache.** `connection_health` caches auth status for 20 s per process, and the webhook doesn't invalidate it. A readiness read within 20 s of connecting, on the same process, can still say not executable (fails closed).
 3. **Provider fields not re-verified here:**
    - Freshservice ticket `client_id`.
-   - The ticket-activities envelope (`activities[]` with `actor`, `content`, `sub_contents`, `created_at`). Gravitre passes it through and reads no field of it.
+   - The ticket-activities envelope (`activities[]` with `actor {id, name}`, `content`, `sub_contents`, `created_at`). It matches two published clients (tap-freshservice 0.12.0, mcp-freshservice 2.1.0), not Freshservice's own docs. The type of `sub_contents` is unverified (the tap types it as a string, the fixture uses a list of strings). Gravitre passes the envelope through and reads no field of it.
    - Nango connect-session response fields beyond `data.token` and `expires_at`.
    - Nango auth-webhook fields beyond those the handler reads (`type`, `operation`, `success`, `connectionId`, `providerConfigKey`, `tags`).
    - The stand-in's error bodies, which are not modeled.
