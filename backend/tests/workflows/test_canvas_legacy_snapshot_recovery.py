@@ -22,6 +22,7 @@ Observed:
 from __future__ import annotations
 
 import copy
+import uuid
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -60,19 +61,25 @@ class _WritableQuery(_Query):
         self.mode = None
 
     def insert(self, payload, *_a, **_k):
+        if self.table == "marketplace_assets" and "id" not in payload:
+            payload = {**payload, "id": str(uuid.uuid4())}  # the column default
         self.mode, self.payload = "insert", payload
         return self
 
     def upsert(self, payload, *_a, on_conflict=None, ignore_duplicates=False, **_k):
         self.mode, self.payload, self.on_conflict = "upsert", payload, on_conflict
+        self.ignore_duplicates = ignore_duplicates
         return self
 
     def execute(self):
         if self.mode is None:
-            if self.payload is not None:  # update(...).eq(...)
-                for row in self.db.get(self.table, []):
-                    if all(str(row.get(c)) == v for c, v in self.filters):
-                        row.update(self.payload)
+            if self.payload is not None:  # update(...).eq(...): match first, then apply, return matched
+                matched = [r for r in self.db.get(self.table, [])
+                           if all(str(r.get(c)) == v for c, v in self.filters)]
+                for row in matched:
+                    row.update(self.payload)
+                self.db.setdefault("updates", []).append((self.table, self.payload))
+                return type("R", (), {"data": [dict(r) for r in matched]})()
             return super().execute()
         rows = self.db.setdefault(self.table, [])
         self.db.setdefault("writes", []).append((self.table, self.mode))
@@ -80,7 +87,8 @@ class _WritableQuery(_Query):
             keys = [k.strip() for k in self.on_conflict.split(",")]
             for row in rows:
                 if all(str(row.get(k)) == str(self.payload.get(k)) for k in keys):
-                    row.update(self.payload)
+                    if not self.ignore_duplicates:
+                        row.update(self.payload)
                     return type("R", (), {"data": [dict(row)]})()
         rows.append(dict(self.payload))
         return type("R", (), {"data": [dict(self.payload)]})()
