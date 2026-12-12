@@ -184,12 +184,16 @@ def test_marketplace_materialization_passes_the_install_declared_set(monkeypatch
     assert seen["declared_parameters"] is None
 
 
-def test_canvas_save_route_does_not_declare_inputs():
-    """The user-facing builder save keeps the default (no declared $ inputs)."""
+def test_canvas_save_route_declares_only_the_bound_plays_inputs():
+    """The user-facing builder save declares only what stored state says the bound
+    Play publishes (``bound_play_runtime_inputs``); assistant/Meson edits declare none.
+    Route behaviour: tests/workflows/test_canvas_save_play_declared_inputs.py."""
     import inspect
 
     from app.routers import workflows
     from app.services import meson_canvas_edit
 
-    for module in (workflows, meson_canvas_edit):
-        assert "declared_parameters" not in inspect.getsource(module)
+    route = inspect.getsource(workflows.save_workflow_builder)
+    assert "declared_parameters=bound_play_runtime_inputs(client, org_id, str(workflow_id))" in route
+    assert inspect.getsource(workflows).count("declared_parameters") == 1
+    assert "declared_parameters" not in inspect.getsource(meson_canvas_edit)
