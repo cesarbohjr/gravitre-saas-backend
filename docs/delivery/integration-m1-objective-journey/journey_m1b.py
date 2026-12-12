@@ -143,8 +143,71 @@ if r.json()["readiness"]["dependency_status"] != "AVAILABLE":
 step("4 Play readiness sla-rescue AVAILABLE", r, ok=lambda x: x.json()["readiness"]["dependency_status"] == "AVAILABLE")
 step("5 Marketplace install-check", http.get("/api/marketplace/assets/msp3-play-sla-rescue/install-check",
      headers=client_auth), ok=lambda x: x.is_success and x.json()["canInstall"])
-inst = step("5b Marketplace install SLA Rescue (client owner, Node)", http.post(
-    "/api/marketplace/assets/msp3-play-sla-rescue/install", headers=client_auth, json={}))
+REINSTALL = os.environ.get("REINSTALL_CASE") == "1"
+from supabase import create_client as _sb  # noqa: E402
+from app.workflows.policy import resolve_policy  # noqa: E402
+from app.workflows.repository import get_workflow_def  # noqa: E402
+from app.plays.workflow_bindings import play_binding_for_workflow  # noqa: E402
+svc = _sb(base, config["SERVICE_ROLE_KEY"])
+
+
+def execution_view(org):
+    """Policy and Play link exactly as Play execution reads them (repository + policy functions)."""
+    out = {}
+    for row in svc.table("workflow_defs").select("id,name").eq("org_id", org).execute().data or []:
+        wf = get_workflow_def(svc, org, row["id"])
+        out[row["id"]] = {"name": row["name"], "required_approvals": resolve_policy(svc, org, row["id"], "execute")[0],
+                          "play_link": (play_binding_for_workflow(wf or {}, expected_play_key="sla-rescue") or {}).get("key")}
+    return out
+
+
+if REINSTALL:
+    import app.marketplace.service as _mkt  # noqa: E402
+    _real_record = _mkt._record_install
+    def _interrupt(*a, **k):  # fault injection (fixture): the install stops after the workflow and Play link are written
+        raise RuntimeError("fixture: install interrupted before the install record")
+    step("5a0 customer creates an unrelated workflow (canvas route)", http.post(
+        "/api/workflows", headers=client_auth, json={"name": "Unrelated intake triage"}))
+    policy_rows = lambda: svc.table("approval_policies").select("workflow_id,required_approvals,run_types").eq(
+        "org_id", client_org).execute().data or []
+    before = execution_view(client_org)
+    before_rows = policy_rows()
+    _mkt._record_install = _interrupt
+    step("5a interrupted install (fault injected before the install record)", http.post(
+        "/api/marketplace/assets/msp3-play-sla-rescue/install", headers=client_auth, json={}),
+        ok=lambda r: r.status_code >= 400, stop=False)
+    _mkt._record_install = _real_record
+    mid_bind = http.get("/api/plays/sla-rescue/workflow-bindings", headers=client_auth).json()
+    mid = execution_view(client_org)
+    log.append({"after_interrupt": {"bindings": [b["workflowId"] for b in mid_bind.get("workflowBindings", [])], "execution_view": mid}})
+    print("AFTER_INTERRUPT", log[-1]["after_interrupt"])
+inst = step("5b Marketplace install SLA Rescue (client owner, Node)" + (" — retry after interruption" if REINSTALL else ""),
+            http.post("/api/marketplace/assets/msp3-play-sla-rescue/install", headers=client_auth, json={}))
+if REINSTALL:
+    post_bind = http.get("/api/plays/sla-rescue/workflow-bindings", headers=client_auth).json()
+    ids = [b["workflowId"] for b in post_bind.get("workflowBindings", [])]
+    after = execution_view(client_org)
+    mid_ids = log[-2]["after_interrupt"]["bindings"] if "after_interrupt" in log[-2] else []
+    log.append({"after_retry": {"bindings": ids, "execution_view": after, "before": before}})
+    print("AFTER_RETRY", log[-1]["after_retry"])
+    def gate(name, ok, detail):
+        log.append({"step": name, "status": None, "expected": bool(ok), "body": detail})
+        print(("PASS " if ok else "FAIL ") + name, json.dumps(detail, default=str)[:400])
+    gate("R1 one Play workflow after retry, identity reused from the interrupted attempt",
+         len(ids) == 1 and ids == mid_ids, {"interrupted": mid_ids, "retry": ids})
+    wid_r = ids[0] if ids else None
+    gate("R2 effective approval requirement >= 1 (policy function execution uses)",
+         wid_r and after.get(wid_r, {}).get("required_approvals", 0) >= 1,
+         {"after_interrupt": mid.get(wid_r, {}).get("required_approvals"), "after_retry": after.get(wid_r, {}).get("required_approvals")})
+    gate("R3 Play link readable through the repository execution uses (get_workflow_def)",
+         wid_r and after.get(wid_r, {}).get("play_link") == "sla-rescue", {"play_link": after.get(wid_r, {}).get("play_link")})
+    gate("R4 other workflows' effective policies unchanged",
+         bool(before) and all(after.get(k, {}).get("required_approvals") == v["required_approvals"] for k, v in before.items()),
+         {"before": {k: v["required_approvals"] for k, v in before.items()},
+          "after": {k: after.get(k, {}).get("required_approvals") for k in before}})
+    rows_after = policy_rows()
+    gate("R5 install wrote no approval policy row (diagnostic read)",
+         sorted(map(str, rows_after)) == sorted(map(str, before_rows)), {"before": before_rows, "after": rows_after})
 step("5c Play workflow bindings", http.get("/api/plays/sla-rescue/workflow-bindings", headers=client_auth),
      ok=lambda x: x.is_success and x.json()["count"] >= 1)
 bindings = log[-1]["body"]["workflowBindings"]
