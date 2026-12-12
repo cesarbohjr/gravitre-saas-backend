@@ -25,6 +25,7 @@ import { confirmWithLock, NO_DEVICE_LOCK, readLockPreference, writeLockPreferenc
 import { readTheme, saveTheme, type ThemeChoice } from "./lib/theme"
 import { currentPlatform } from "./lib/platform"
 import { initials } from "@companion/model"
+import { decidePhoneOpenLink, parsePhoneOpenLink, type PhoneOpenLink, type PhoneTarget } from "./lib/open-link"
 
 type Tab = "approvals" | "assignments" | "activity" | "ask"
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
@@ -71,6 +72,11 @@ export function App(props: {
   const [lockOn, setLockOn] = useState(readLockPreference)
   const [lockStatus, setLockStatus] = useState<LockStatus | null>(null)
   const [theme, setTheme] = useState<ThemeChoice>(readTheme)
+  // Links into an approval or assignment (lib/open-link.ts): waiting ones, the item to open, and the
+  // question asked before a link may move the phone to another workspace. Each is tied to a scope.
+  const [links, setLinks] = useState<PhoneOpenLink[]>([])
+  const [openTarget, setOpenTarget] = useState<(PhoneTarget & { scope: string }) | null>(null)
+  const [linkPrompt, setLinkPrompt] = useState<{ orgId: string; name: string; target: PhoneTarget; scope: string } | null>(null)
   useEffect(() => {
     let live = true
     void lock.status().then((s) => { if (live) setLockStatus(s) }).catch(() => {})
@@ -105,6 +111,11 @@ export function App(props: {
 
   const { listenForLinks } = props
   useEffect(() => listenForLinks((url) => {
+    const open = parsePhoneOpenLink(url, profile)
+    if (open) {
+      setLinks((q) => [...q, open])
+      return
+    }
     void completeSignIn(url, vault, profile).then((outcome) => {
       if (outcome.kind !== "signed_in") {
         setNotice(outcome.message)
@@ -113,6 +124,34 @@ export function App(props: {
       void keeper.save(outcome.session).then((p) => setNotice(p === "secure" ? null : NOT_REMEMBERED))
     })
   }), [keeper, listenForLinks, profile, vault])
+
+  const showTarget = useCallback((target: PhoneTarget, scope: string) => {
+    setPage(null); setAskAt(null); setTalk(false); setAccount(false)
+    setTab(target.tab)
+    setOpenTarget({ ...target, scope })
+  }, [])
+
+  // A link waits until the phone is signed in and, for another workspace, until Core has said which
+  // workspaces this person is in. It then opens, asks first, or is refused; it never acts by itself.
+  const linkOrg = session?.orgId ?? null
+  const linkEnv = session?.environment ?? null
+  useEffect(() => {
+    if (!links.length || !linkOrg || !linkEnv) return
+    const here = scopeKey(linkOrg, linkEnv)
+    const waiting: PhoneOpenLink[] = []
+    for (const open of links) {
+      const d = decidePhoneOpenLink(open, linkOrg, me ? workspaceChoices(me) : null)
+      if (d.kind === "wait") waiting.push(open)
+      else if (d.kind === "go") showTarget(d.target, here)
+      else if (d.kind === "confirm-switch") setLinkPrompt({ orgId: d.orgId, name: d.name, target: d.target, scope: here })
+      else setNotice(d.reason)
+    }
+    if (waiting.length !== links.length) setLinks(waiting)
+  }, [links, linkOrg, linkEnv, me, showTarget])
+  // The question takes focus so it's heard and answered before anything else.
+  useEffect(() => {
+    if (linkPrompt) (document.querySelector(".link-prompt button") as HTMLButtonElement | null)?.focus()
+  }, [linkPrompt])
 
   // Core's account answer decides which workspaces can be offered. It is read again after every
   // sign-in and workspace switch; a different account always passes through sign-out (null) first.
@@ -154,6 +193,20 @@ export function App(props: {
   if (page && page.scope !== scope) setPage(null)
   const shown = page && page.scope === scope ? page.id : null
   const jobScope = jobScopeKey(pinned.orgId, pinned.environment)
+  // A link's item or question belongs to the workspace it was decided in, never the next one.
+  if (openTarget && openTarget.scope !== scope) setOpenTarget(null)
+  if (linkPrompt && linkPrompt.scope !== scope) setLinkPrompt(null)
+  const linked = openTarget && openTarget.scope === scope ? openTarget : null
+  const prompt = linkPrompt && linkPrompt.scope === scope ? linkPrompt : null
+  const switchForLink = (p: NonNullable<typeof prompt>) => {
+    setLinkPrompt(null)
+    void switchWorkspace(keeper, me, p.orgId).then((r) => {
+      if (r.kind === "refused") return setNotice(r.message)
+      if (r.kind === "switched") setNotice(`Now in ${r.name}.${r.persistence === "secure" ? "" : ` ${NOT_REMEMBERED}`}`)
+      const now = keeper.get()
+      if (now?.orgId === p.orgId) showTarget(p.target, scopeKey(now.orgId, now.environment))
+    })
+  }
   const openWeb = (path: string) => void props.openWeb(`${pinned.appBase}${path}`)
   return (
     <>
@@ -174,6 +227,13 @@ export function App(props: {
         />
       </header>
       {notice ? <p role="status" className="note banner">{notice}</p> : null}
+      {prompt ? (
+        <div className="note banner link-prompt" role="alertdialog" aria-labelledby="link-prompt-text">
+          <p id="link-prompt-text">This link opens an item in {prompt.name}, not the workspace you're in. Nothing changes unless you switch.</p>
+          <button className="btn" onClick={() => switchForLink(prompt)}>Switch to {prompt.name}</button>
+          <button className="btn secondary" onClick={() => setLinkPrompt(null)}>Stay here</button>
+        </div>
+      ) : null}
       {shown === "today" ? (
         <Today key={scope} api={api} name={me?.name ?? null} stillCurrent={stillCurrent} onTab={(t) => (setPage(null), setAskAt(null), setTab(t))} onBack={() => setPage(null)} />
       ) : shown === "agents" ? (
@@ -197,9 +257,9 @@ export function App(props: {
           onBack={() => setPage(null)}
         />
       ) : tab === "approvals" ? (
-        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} onCount={(count) => setWaiting({ scope, count })} />
+        <Approvals key={scope} api={api} scope={scope} environment={pinned.environment} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} onCount={(count) => setWaiting({ scope, count })} openFirst={linked?.tab === "approvals" ? linked.select : null} onOpened={() => setOpenTarget(null)} />
       ) : tab === "assignments" ? (
-        <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} />
+        <Assignments key={jobScope} api={api} jobScope={jobScope} openWeb={openWeb} stillCurrent={stillCurrent} confirmApprove={confirmApprove} openFirst={linked?.tab === "assignments" ? linked.select : null} onOpened={() => setOpenTarget(null)} />
       ) : tab === "ask" ? (
         talk ? (
           <Voice
@@ -265,6 +325,7 @@ export function App(props: {
             const ending = keeper.get()
             setAccount(false)
             clearAllUnconfirmed(); clearPendingSignIn(); void vault.clear(); setNotice(null)
+            setLinks([]); setOpenTarget(null); setLinkPrompt(null)
             void keeper.clear().then(() => { if (ending) void revokeOnCore(ending) })
           }}
         />
