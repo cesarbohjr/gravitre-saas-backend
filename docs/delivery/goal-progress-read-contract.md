@@ -124,3 +124,80 @@ that is a routing decision for whoever owns turn routing and the mode lists. It
 could be a goal-progress escalation like the existing run-history and schedules
 escalations in `agent_intelligence.py`, or adding the tool to `fast` mode. Core
 has not made that change.
+
+## Consumer example (signed-in client and assistant)
+
+The values below come from one Freshservice ticket action of one Objective.
+That action owes five measurements. "Before" is development before
+`3974b89fe`; "after" is from `3974b89fe` onward.
+`backend/tests/services/test_goal_progress_consumer_example.py` pins every
+"after" block, so the example can't drift from the code.
+
+### What changed
+
+| Field | Status | Signed-in route | Assistant (chat/Voice) |
+|---|---|---|---|
+| `measurementsAwaitingVerification` | **new** | yes | yes |
+| `measurementsClosedWithoutCredit` | **new** | yes | yes |
+| `actionsAwaitingVerification` | same name, **new meaning**: actions that still owe at least one measurement (previously every `ACTIONED` row, even after credit) | yes | yes |
+| `attributedToObjective`, `verifiedWithoutReceipt`, `current`, `target`, `remaining`, `metrics` | unchanged | yes | yes |
+| `revisionId` | signed-in only, from Core's revision commit (branch `claude/magical-lovelace-b9p1wg`, not yet on development) | yes, once landed | **never** |
+| `plan`, `planHistory` | unchanged | yes | **never** |
+| `scope`, `resultStates` | unchanged shape; `resultStates` gains the two new keys | no | yes |
+
+### 1. Partial measurement
+
+Four of five measurements are verified; `mtta` has no decision yet.
+
+```
+before: attributedToObjective {tickets_resolved: 1, tickets_resolved_within_sla: 1, tickets_rescued: 1, mttr: 240}
+        actionsAwaitingVerification 1, verifiedWithoutReceipt 0
+after:  attributedToObjective {tickets_resolved: 1, tickets_resolved_within_sla: 1, tickets_rescued: 1, mttr: 240}
+        actionsAwaitingVerification 1, measurementsAwaitingVerification 1,
+        measurementsClosedWithoutCredit 0, verifiedWithoutReceipt 0
+```
+
+The action's number didn't change, but its meaning did. Before, the `1` was
+the `ACTIONED` row itself. Now it is "one action still owes one measurement".
+Say it as: credited results, plus "1 measurement still being confirmed". It is
+one action, not two.
+
+### 2. Terminal no-credit
+
+The window has closed. `mtta` is INCONCLUSIVE and within-SLA is VERIFIED FAILURE.
+
+```
+before: attributedToObjective {tickets_resolved: 1, tickets_rescued: 1, mttr: 240}
+        actionsAwaitingVerification 1, verifiedWithoutReceipt 0
+after:  attributedToObjective {tickets_resolved: 1, tickets_rescued: 1, mttr: 240}
+        actionsAwaitingVerification 0, measurementsAwaitingVerification 0,
+        measurementsClosedWithoutCredit 2, verifiedWithoutReceipt 0
+```
+
+Before, this finished action still read as pending forever. Now nothing is
+pending, and the two no-credit measurements are final. Never say "still being
+confirmed" for them.
+
+### 3. Fully credited
+
+All five measurements are verified and credited.
+
+```
+before: attributedToObjective {tickets_resolved: 1, tickets_resolved_within_sla: 1, tickets_rescued: 1, mttr: 240, mtta: 15}
+        actionsAwaitingVerification 1, verifiedWithoutReceipt 0
+after:  attributedToObjective {tickets_resolved: 1, tickets_resolved_within_sla: 1, tickets_rescued: 1, mttr: 240, mtta: 15}
+        actionsAwaitingVerification 0, measurementsAwaitingVerification 0,
+        measurementsClosedWithoutCredit 0, verifiedWithoutReceipt 0
+```
+
+This is Voice's original finding: "credited" and "1 action still being
+confirmed" for the same action. That reading is gone.
+
+### Consumer rules
+
+- Show or speak the three states separately and never add them together.
+- If the UI shows a pending number, `measurementsAwaitingVerification` is the
+  precise one. `actionsAwaitingVerification` is the per-action rollup.
+- `attributedToObjective` holds every credited metric. The Goal's own metric is
+  `metricKey`; showing only that one is a valid presentation choice.
+- Assistant results are valid only for their turn (`progress_read_is_current`).
