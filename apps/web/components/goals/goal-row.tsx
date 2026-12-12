@@ -8,6 +8,7 @@ import type { GoalRecord, GoalStatus } from "@/lib/goals-list"
 import { GOAL_STATUS_TABS, cadenceLabel, capitalize, departmentLabel, goalMeasure, goalMetrics, goalStatusOf, relatedWorkSummary } from "@/lib/goal-insights"
 import { formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 import { currentShare } from "@/lib/goals/outcome-ledger"
+import { closedLine, measurementStatus, pendingLine } from "@/lib/goals/measurement-status"
 import { canPromote, isMeasured, lifecycleAllowed, rowNext, type ProgressRead } from "@/lib/goals/goals-overview"
 import {
   DropdownMenu,
@@ -62,6 +63,7 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
     )
   }
   const p = read.progress
+  const measures = measurementStatus(p)
   const primary = p.metrics.find((m) => m.metricKey === p.metricKey) ?? null
   const share = currentShare(p)
   const value = (v: number) => formatBusinessValue(v, primary?.unit, primary?.currency)
@@ -88,12 +90,9 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
         </div>
       ) : null}
       <p className="go-sub2">
-        {p.actionsAwaitingVerification > 0
-          ? // Pending is per measurement (Core 3974b89f): a waiting action may already be credited on another one.
-            `${p.actionsAwaitingVerification} ${p.actionsAwaitingVerification === 1 ? "action" : "actions"} still being confirmed`
-          : typeof p.current === "number"
-            ? "Verified in the source system"
-            : "No verified value from the source system yet"}
+        {/* Pending and closed-without-credit are separate states (Core 907b6b3c1): shown apart, never summed. */}
+        {[pendingLine(measures), closedLine(measures)].filter(Boolean).join(" · ") ||
+          (typeof p.current === "number" ? "Verified in the source system" : "No verified value from the source system yet")}
       </p>
     </div>
   )

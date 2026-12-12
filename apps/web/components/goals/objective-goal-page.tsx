@@ -30,6 +30,7 @@ import {
   type RunKind,
 } from "@/lib/goals/outcome-ledger"
 import { lastVerifiedLine, runTrace } from "@/lib/goals/outcome-trace"
+import { measurementStatus } from "@/lib/goals/measurement-status"
 import "@/components/goals/goal-ledger.css"
 
 /** Core measures over a rolling window (PERIOD_RANGE), not a calendar period. */
@@ -333,11 +334,22 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
   const action = data ? nextAction({ progress: data, runs }) : null
   const share = data ? currentShare(data) : null
   const confirmed = data ? attributedValue(data, data.metricKey) : null
+  const measures = data ? measurementStatus(data) : null
   const goToPlan = () => document.getElementById("plan-actions")?.scrollIntoView({ behavior: "smooth", block: "center" })
   const unit = primary?.unit
   const currency = primary?.currency
   const windowLabel = data ? (PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
   const statusNote = data ? objectiveStatusNote(data.status) : null
+  // One persistent polite region: it stays mounted from loading to the outcome, so the change is announced
+  // (a region that is removed announces nothing). Text only; focus never moves.
+  const announcement = error && !data
+    ? "Could not load this goal."
+    : !data
+      ? "Loading goal progress"
+      : [
+          `Goal progress loaded: ${display.value}${typeof data.target === "number" ? ` of ${formatBusinessValue(data.target, unit, currency)}` : ""}.`,
+          action ? `Next step: ${action.title}.` : "",
+        ].filter(Boolean).join(" ")
 
   return (
     <AppShell title={data?.statement ?? "Goal"}>
@@ -350,6 +362,9 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
           </nav>
           <h1 className="gl-title">{data?.statement ?? "Goal"}</h1>
           {statusNote ? <p className="gl-status">{statusNote}</p> : null}
+          <p role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-testid="goal-announcer">
+            {announcement}
+          </p>
 
           {error && !data ? (
             <div className="gl-grid">
@@ -359,7 +374,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
               </div>
             </div>
           ) : !data ? (
-            <div role="status" aria-label="Loading goal progress" className="gl-grid">
+            <div aria-busy="true" aria-label="Loading goal progress" className="gl-grid">
               <div className="gl-main">
                 <div className="gv-card gl-hero">
                   <Skeleton className="h-14 w-40" />
@@ -404,10 +419,17 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                         <dt>Confirmed from this goal&rsquo;s Plays</dt>
                         <dd>{confirmed ? confirmedText(confirmed, unit, currency) : "Unknown"}</dd>
                       </div>
+                      {/* Separate states (Core 907b6b3c1): never added together. */}
                       <div>
-                        <dt>Done, awaiting confirmation</dt>
-                        <dd>{data.actionsAwaitingVerification}</dd>
+                        <dt>{measures?.pendingUnit === "measurement" ? "Measurements still being confirmed" : "Done, awaiting confirmation"}</dt>
+                        <dd>{measures?.pending ?? 0}</dd>
                       </div>
+                      {measures?.closedWithoutCredit != null ? (
+                        <div>
+                          <dt>Closed without credit</dt>
+                          <dd>{measures.closedWithoutCredit}</dd>
+                        </div>
+                      ) : null}
                     </dl>
                   </div>
                   {share !== null && typeof data.target === "number" ? (

@@ -19,6 +19,7 @@ import type {
   ObjectiveProgress,
   ObjectiveVerifiedEffect,
 } from "@/lib/api"
+import { measurementStatus } from "@/lib/goals/measurement-status"
 
 export type RunKind =
   | "approval" // a decision is waiting on a person
@@ -251,7 +252,8 @@ export type NextAction =
 
 /** The single most useful next step, from what Core reports. Never invents work. */
 export function nextAction(input: {
-  progress: Pick<ObjectiveProgress, "target" | "current" | "remaining" | "plan" | "actionsAwaitingVerification">
+  progress: Pick<ObjectiveProgress, "target" | "current" | "remaining" | "plan" | "actionsAwaitingVerification"> &
+    Partial<Pick<ObjectiveProgress, "measurementsAwaitingVerification" | "measurementsClosedWithoutCredit">>
   runs: LedgerRun[]
 }): NextAction {
   const { progress, runs } = input
@@ -305,14 +307,12 @@ export function nextAction(input: {
       href: "/connectors",
       cta: "Open connectors",
     }
-  if (progress.actionsAwaitingVerification > 0)
+  // Pending is per measurement (Core 3974b89fe). Closed-without-credit is final, so it never makes this a wait.
+  const measures = measurementStatus(progress)
+  if (measures.pending > 0)
     return {
       kind: "wait",
-      title:
-        progress.actionsAwaitingVerification === 1
-          ? "1 action is still being confirmed"
-          : `${progress.actionsAwaitingVerification} actions are still being confirmed`,
-      // Pending is per measurement (Core 3974b89f): a waiting action may already be credited on another measurement.
+      title: `${measures.pending} ${measures.pendingUnit}${measures.pending === 1 ? " is" : "s are"} still being confirmed`,
       detail: "Each result counts once the source system confirms it. Nothing to do yet.",
     }
   return {

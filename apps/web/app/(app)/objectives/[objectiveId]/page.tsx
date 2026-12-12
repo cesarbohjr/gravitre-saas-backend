@@ -10,6 +10,7 @@ import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-c
 import { Illustration } from "@/components/gravitre/illustration"
 import { TYPE } from "@/lib/design-system"
 import { objectivesApi } from "@/lib/api"
+import { closedLine, measurementStatus, pendingLine } from "@/lib/goals/measurement-status"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 
@@ -58,7 +59,9 @@ export default function ObjectiveProgressPage() {
                   <p className="text-3xl font-semibold tabular-nums">
                     {typeof data.remaining === "number" ? formatBusinessValue(data.remaining, primary?.unit) : "Unknown"}
                   </p>
-                  <p className={TYPE.bodyMuted}>{data.actionsAwaitingVerification} actions waiting for the source system to confirm.</p>
+                  <p className={TYPE.bodyMuted}>
+                    {[pendingLine(measurementStatus(data)), closedLine(measurementStatus(data))].filter(Boolean).join(" · ") || "Nothing is waiting on the source system."}
+                  </p>
                 </div>
               </section>
               <section>

@@ -2863,7 +2863,12 @@ export type ObjectiveProgress = {
   remaining: number | null
   metrics: BusinessMetricValue[]
   attributedToObjective: Record<string, number>
+  /** Actions that still owe at least one required measurement (Core 3974b89fe). A per-action rollup. */
   actionsAwaitingVerification: number
+  /** Core 3974b89fe: required measurements with no decision yet. Missing on an older Core. */
+  measurementsAwaitingVerification?: number
+  /** Core 3974b89fe: measurements whose window closed with no credit. Final. Missing on an older Core. */
+  measurementsClosedWithoutCredit?: number
   plan: Array<{ playKey: string; name: string; why: string; status: string; movesPrimary: boolean }>
   planHistory: Array<{ revision: number | null; reason: string | null }>
   truthRule: string
