@@ -32,11 +32,11 @@ from app.routers import workflows
 from app.services import execution_outcome as eo
 from app.services import objective_capability_composer as composer
 from app.services import play_outcome_measurement as measurement
-from app.services.execution_outcome import ExecutionOutcomeEvent
 from app.services.connector_output_refs import collect_connector_output_refs, enrich_invoke_tool_snapshot
 from app.services.objective_outcome_receipts import committed_run_receipt
 from app.services.tool_types import ToolOutcomeUncertainError
 from app.workflows import execution_engine_runtime as runtime
+from app.workflows.step_outcome import step_outcome_rollup
 from app.workflows import repository
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
@@ -130,11 +130,17 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
 
         handled = []
 
+        def handler_snapshot(context, result, params):
+            # The step snapshot exactly as InvokeToolHandler stores it, read-back verification included.
+            from app.workflows.handlers import _attach_step_verification, _truncate_output_snapshot
+            snapshot = enrich_invoke_tool_snapshot(action=ACTION, data=result.to_step_output(), success=True, params=params)
+            handled.append(_truncate_output_snapshot(_attach_step_verification(context, ACTION, params, result, snapshot)))
+
         def run_worker():
             try:
                 return worker.child_worker(pg.host, pg.port, "", "lineage", "", lineage=True,
                                            local_executor=freshservice, write_params=dict(WRITE),
-                                           check_result=lambda _step, result, params: handled.append((result, params)))
+                                           check_result=handler_snapshot)
             except AssertionError:
                 return None  # the handler saw an unsuccessful write; the ledger says why
 
@@ -227,22 +233,25 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             assert output["receipt_settlement"] == "settled"
             assert db.execute("SELECT id::text, status, result->>'settlement' FROM write_invoke_idempotency").fetchall() == [
                 (receipt_id, "completed", "reconciliation")]
-            step_row = {"status": "completed", "step_name": "Write", "output_snapshot": output}
+            step_row = {"status": "completed", "step_name": "Write", "step_type": "invoke_tool", "output_snapshot": output}
         else:
             assert approved.json()["status"] == "completed" and status == "completed"
-            (result, params), = handled
-            # The worker's own step snapshot, as the handler would store it.
-            step_row = {"status": "completed", "step_name": "Write", "output_snapshot": enrich_invoke_tool_snapshot(
-                action=ACTION, data=result.to_step_output(), success=True, params=params)}
+            snapshot, = handled
+            assert snapshot["outcome_verified"] is True
+            step_row = {"status": "completed", "step_name": "Write", "step_type": "invoke_tool", "output_snapshot": snapshot}
 
-        # The outcome finalizer's own reference collection over the step rows.
+        # The outcome metadata execute_workflow_steps builds from its step rows, then the real finalizer.
         refs = collect_connector_output_refs([step_row])
         assert [r["invoke_action"] for r in refs] == [ACTION]
-        event = ExecutionOutcomeEvent(org_id=ORG, status="completed", source="api", run_id=RUN, workflow_id=WF,
-                                      metadata={"connector_output_refs": refs})
+        rollup = step_outcome_rollup([step_row])
 
         def actioned():
-            assert eo._record_play_actioned_result(client, event, "completed", "2026-12-08T10:00:01Z") is True
+            final = eo.finalize_execution_outcome(
+                client, org_id=ORG, status="completed", source="api", run_id=RUN, workflow_id=WF, persist_run=False,
+                metadata={"path": "execute_workflow_steps", "environment": "acceptance", "step_results": refs,
+                          "connector_output_refs": refs, "outcome_rollup": rollup.as_dict(),
+                          "requires_outcome_verification": rollup.consequential > 0})
+            assert final.status == "completed" and final.fanout["play_actioned_recorded"] is True, final
             return [r[0] for r in db.execute("""SELECT to_jsonb(e.*) FROM intelligence_outcome_events e
                 WHERE metadata->>'verification_state'='ACTIONED' ORDER BY created_at""").fetchall()]
 
