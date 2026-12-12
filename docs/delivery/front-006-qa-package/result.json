@@ -73,5 +73,31 @@
     "windows": "NOT RUN: needs a Windows 10/11 x64 build host and devices, Authenticode signing (release owner); see FRONT_006_DESKTOP_RUNBOOK.md Prerequisites",
     "macos": "NOT RUN: needs a macOS 13+ host with Xcode, Developer ID signing and notarization credentials, Apple silicon + Intel devices",
     "linux_note": "This Linux result is not Windows or macOS sign-off"
+  },
+  "uninstall_flag": {
+    "script": "uninstall_flag_check.sh (run as: unshare -rn bash -c 'ip link set lo up; dbus-run-session -- ./uninstall_flag_check.sh <out> <binary>')",
+    "store": "throwaway gnome-keyring (Secret Service), synthetic secrets, no display, no network",
+    "seeded": [
+      "service app.gravitre.desktop.qa / session",
+      "service app.gravitre.desktop / session"
+    ],
+    "run1": {
+      "exit": 0,
+      "log": "removed 1 saved credential(s) for app.gravitre.desktop.qa",
+      "qa_entry": "absent",
+      "production_entry": "present"
+    },
+    "run2": {
+      "exit": 0,
+      "log": "removed 0 saved credential(s) for app.gravitre.desktop.qa",
+      "production_entry": "present"
+    },
+    "marker": "~/.local/share/app.gravitre.desktop.qa/uninstalled-keep-data",
+    "store_unreachable": {
+      "exit": 1,
+      "log": "could not remove saved credentials for app.gravitre.desktop.qa: Platform secure storage failure: DBus error ...",
+      "marker_written": true
+    },
+    "not": "Linux only; not the Windows NSIS hook, not macOS"
   }
 }
