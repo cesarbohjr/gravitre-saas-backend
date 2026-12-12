@@ -24,7 +24,15 @@ serde_json = "1"
 tauri-plugin-gravitre-secure-store = { path = "plugins/secure-store" }
 # Driving mode's audio session: car/Bluetooth routing, interruptions, route changes (D4, D5; behind the gate).
 tauri-plugin-gravitre-audio-session = { path = "plugins/audio-session" }
+# Driving mode's socket to Voice with the bearer token in a header (src/voice_socket.rs).
+tokio = { version = "1", features = ["sync", "macros"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 # Session tokens live in the iOS Keychain; on Android, in plugins/secure-store (Android Keystore).
 [target.'cfg(target_os = "ios")'.dependencies]
 keyring = { version = "3.6", features = ["apple-native"] }
+
+[dev-dependencies]
+# A local WebSocket server for the voice_socket tests.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync", "time"] }
