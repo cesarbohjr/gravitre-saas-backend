@@ -13,6 +13,7 @@ on:
       - 'backend/tests/test_phase3_intelligence_coverage.py'
       - 'backend/tests/services/test_phase3*.py'
       - 'backend/tests/services/test_play_measurement_environment.py'
+      - 'backend/tests/db/test_measurement_default_reader_pg.py'
       - 'backend/tests/test_play_source_verification.py'
       - 'backend/tests/test_play_business_results.py'
       - 'backend/tests/e2e/test_intelligence*.py'
@@ -78,6 +79,15 @@ jobs:
         working-directory: backend
         run: |
           python -m pytest -q -p tests.offline_network_guard --junitxml=../phase3-evidence/m1-measurement.xml tests/services/test_play_measurement_environment.py tests/test_play_source_verification.py tests/test_play_business_results.py
+      - name: M1 disposable PostgreSQL default-reader validation
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          python -c "from tests.db.pg_harness import PG_BIN; assert PG_BIN is not None"
+          python -m pytest -q --junitxml=../phase3-evidence/m1-measurement-pg.xml tests/db/test_measurement_default_reader_pg.py
+          python -c "import xml.etree.ElementTree as E; r=E.parse('../phase3-evidence/m1-measurement-pg.xml'); s=r.findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)==5 and sum(int(x.get('skipped',0)) for x in s)==0"
       - name: Run three offline business-domain contract bundles
         run: |
           cd backend
