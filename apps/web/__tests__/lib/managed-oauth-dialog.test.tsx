@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { ManagedOAuthDialog } from "@/lib/managed-oauth-dialog"
+import { ManagedOAuthDialog, invalidField } from "@/lib/managed-oauth-dialog"
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -52,4 +52,63 @@ it("closing provider sign-in cancels without success", async () => {
     authorize:vi.fn().mockRejectedValue({type:"window_closed"})})
   await click("Sign in with provider")
   expect(finish).toHaveBeenCalledWith(false)
+})
+
+const fsField = {key:"subdomain",label:"Freshservice subdomain",required:true,pattern:"^[a-z0-9_-]+$",example:"subdomain"}
+
+it("checks Core's declared pattern itself (the browser's pattern attribute rejects this one and skips the check)", () => {
+  expect(() => new RegExp(fsField.pattern, "v")).toThrow()
+  expect(invalidField([fsField], {subdomain:"acme-it_2"})).toBeUndefined()
+  for (const bad of ["", "Acme", "acme.freshservice.com", "https://acme", "acme space"]) {
+    expect(invalidField([fsField], {subdomain:bad})).toBe(fsField)
+  }
+  expect(invalidField([{...fsField,required:false}], {})).toBeUndefined()
+})
+
+async function type(value: string) {
+  const input = document.querySelector<HTMLInputElement>("#oauth-subdomain")!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value)
+    input.dispatchEvent(new Event("input",{bubbles:true}))
+  })
+}
+
+it("Freshservice: an invalid subdomain is refused in Gravitre, no session is prepared, and no pattern attribute is set", async () => {
+  const prepare = vi.fn().mockResolvedValue(session)
+  await renderDialog({name:"Freshservice",fields:[fsField],prepare,authorize:vi.fn(),finish:vi.fn(),hostedCredentialEntry:true})
+  expect(document.querySelector("#oauth-subdomain")!.hasAttribute("pattern")).toBe(false)
+  await type("acme.freshservice.com")
+  await click("Continue")
+  expect(prepare).not.toHaveBeenCalled()
+  expect(document.querySelector('[role="alert"]')!.textContent).toBe("Check the freshservice subdomain. For example: subdomain")
+})
+
+it("Freshservice: says the key is entered in Nango's window, never in Gravitre, and has no credential field of its own", async () => {
+  const prepare = vi.fn().mockResolvedValue({...session,integrationId:"freshservice"})
+  const authorize = vi.fn().mockResolvedValue(undefined)
+  const finish = vi.fn()
+  // The customer's connector name is not the provider: the copy names Freshservice's key.
+  await renderDialog({name:"freshservice-production",providerName:"Freshservice",fields:[fsField],prepare,authorize,finish,hostedCredentialEntry:true})
+  expect(document.body.textContent).toContain("You’ll enter your Freshservice API key in Nango’s secure window. Gravitre never sees or stores the key. This connector stays linked to the account you connect; it can’t be switched later.")
+  expect(document.body.textContent).not.toContain("freshservice-production API key")
+  expect(document.querySelector('input[type="password"]')).toBeNull()
+  expect(document.querySelectorAll("input")).toHaveLength(1)
+  await type(" acme ")
+  await click("Continue")
+  expect(prepare).toHaveBeenCalledWith({subdomain:"acme"})
+  await click("Enter API key securely")
+  expect(authorize).toHaveBeenCalledOnce()
+  expect(finish).toHaveBeenCalledWith(true)
+})
+
+it("Freshservice: a failure in the hosted window says nothing was connected and offers no false success", async () => {
+  const prepare = vi.fn().mockResolvedValue(session)
+  const authorize = vi.fn().mockRejectedValue({type:"hosted_entry_failed"})
+  const finish = vi.fn()
+  await renderDialog({name:"Freshservice",fields:[fsField],prepare,authorize,finish,hostedCredentialEntry:true})
+  await type("acme")
+  await click("Continue")
+  await click("Enter API key securely")
+  expect(finish).not.toHaveBeenCalled()
+  expect(document.querySelector('[role="alert"]')!.textContent).toBe("The provider didn’t accept those details. Nothing was connected. Close this window and try again.")
 })
