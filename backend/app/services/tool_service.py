@@ -5330,6 +5330,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     _write_tool_audit(ctx, action, cid, "tool.invoke.requested")
 
     prepared_lineage_required = False
+    prepared_binding: dict[str, Any] | None = None
     if _is_write_invoke(action) and ctx.run_id and ctx.client:
         from app.services.canvas_write_gate import load_run_for_write_gate
         from app.services.workflow_approval_scope import block_invoke_by_approval_scope
@@ -5338,6 +5339,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         if run_row is not None:
             definition = run_row.get("definition_snapshot") or run_row.get("definition")
             prepared_lineage_required = isinstance(definition, dict) and "_core_objective_binding" in definition
+            if prepared_lineage_required:
+                marker = definition.get("_core_objective_binding")
+                prepared_binding = marker if isinstance(marker, dict) else {}
             params_raw = run_row.get("parameters") if isinstance(run_row.get("parameters"), dict) else {}
             scope_block = block_invoke_by_approval_scope(
                 invoke_action=action,
@@ -5492,6 +5496,18 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     client=ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
                     authority_ref=declared_authority.ref,
                 )
+                if prepared_binding is not None:
+                    # A sealed Objective write is re-verified against the provider
+                    # before dispatch commits: a refusal here sends nothing.
+                    from app.services.managed_service_desk_tools import (
+                        FRESHSERVICE_STATUS_WRITE,
+                        verify_freshservice_write_binding,
+                    )
+
+                    if action != FRESHSERVICE_STATUS_WRITE or prepared_binding.get("action") != action:
+                        raise ToolValidationError("This write is not the sealed Objective write",
+                                                  code="prepared_binding_action_mismatch")
+                    verify_freshservice_write_binding(ctx, params, prepared_binding)
                 from app.services.write_invoke_idempotency import commit_run_write_dispatch
 
                 dispatch = commit_run_write_dispatch(

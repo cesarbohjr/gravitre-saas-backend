@@ -37,7 +37,7 @@ def test_confirm_source_ticket_and_deadline(monkeypatch):
         db.execute("INSERT INTO environments(id,org_id,name,is_active) VALUES (%s,%s,'synthetic',true)",(ENV,ORG))
         db.execute("INSERT INTO goals VALUES (%s,%s,'objective',%s,'planned')",(GOAL,ORG,Jsonb({"contract":{"environmentId":ENV}})))
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",(PLAN,ORG,GOAL,Jsonb({"revision":1,"environmentId":ENV}),Jsonb([{"playKey":"sla-rescue","capabilityActions":{"status":"freshservice.tickets.update_status"},"capabilityVendors":{"status":"freshservice"}}])))
-        db.execute("INSERT INTO connectors(id,org_id,environment,type,status,config) VALUES (%s,%s,'synthetic','freshservice','active',%s)",(connector,ORG,Jsonb({"auth_provider":"managed","freshservice_workspace_id":7,"freshservice_client_id":9})))
+        db.execute("INSERT INTO connectors(id,org_id,environment,type,status,config) VALUES (%s,%s,'synthetic','freshservice','active',%s)",(connector,ORG,Jsonb({"auth_provider":"managed","freshservice_workspace_id":7,"freshservice_client_id":9,"freshservice_subdomain":"acme-msp"})))
         db.execute("SET ROLE service_role")
         class Table(Query):
             def is_(self, key, value):
@@ -83,6 +83,14 @@ def test_confirm_source_ticket_and_deadline(monkeypatch):
             assert confirm()["status"]=="clarification_required"
             assert db.execute("SELECT count(*) FROM goal_plans").fetchone()==(1,)
             ticket[key]=original
+        # A connection not pinned to its original Freshservice account can't be bound.
+        for pin in (None, "acme-msp.evil.com"):
+            db.execute("UPDATE connectors SET config = jsonb_set(config,'{freshservice_subdomain}',%s) WHERE id=%s",
+                       (Jsonb(pin), connector))
+            assert confirm()["status"]=="clarification_required"
+            assert db.execute("SELECT count(*) FROM goal_plans").fetchone()==(1,)
+        db.execute("UPDATE connectors SET config = jsonb_set(config,'{freshservice_subdomain}','\"acme-msp\"') WHERE id=%s",
+                   (connector,))
         result=confirm()
         assert result["status"]=="prepared" and result["dispatchable"] is False,result
         seal=db.execute("SELECT estimated_impact->'capabilityInputBinding' FROM goal_plans WHERE id=%s",(result["revisionId"],)).fetchone()[0]

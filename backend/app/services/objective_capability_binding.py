@@ -14,7 +14,7 @@ from uuid import UUID
 from app.connectors.freshservice_webhooks import STATUS_NAMES
 from app.connectors.repository import ACTIVE_CONNECTOR_STATUSES, get_connector
 from app.services.approval_action_binding import digest_plan_args
-from app.services.managed_service_desk_tools import _freshservice_tickets_get
+from app.services.managed_service_desk_tools import _freshservice_tickets_get, freshservice_account
 from app.services.objective_capability_composer import load_objective
 from app.services.objective_execution_scope import objective_environment_id
 from app.services.tool_types import ToolContext, ToolError
@@ -88,6 +88,7 @@ class _ConnectorScope:
     revision: str
     workspace_id: int
     client_id: int | None
+    account: str = ""
 
 
 def _uuid(value: Any) -> str:
@@ -161,7 +162,13 @@ def _scope_for_freshservice(client: Any, scope: BindingScope, connector_id: str)
     revision = _stamp(connector.get("updated_at")).isoformat()
     workspace_id = _provider_id(config.get("freshservice_workspace_id"))
     client_id = _provider_id(config.get("freshservice_client_id"))
-    return _ConnectorScope(revision, workspace_id, client_id)
+    # The original Freshservice account. The ticket read below goes through the
+    # shared connector contract, which refuses if Nango reports another account;
+    # the connector revision pins this value from here to the pre-write check.
+    account = freshservice_account(config.get("freshservice_subdomain"))
+    if account is None:
+        raise CapabilityBindingRequired("Select a Freshservice connection pinned to its original account")
+    return _ConnectorScope(revision, workspace_id, client_id, account)
 
 
 def bind_freshservice_ticket_input(
