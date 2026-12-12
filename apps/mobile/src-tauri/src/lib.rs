@@ -149,6 +149,7 @@ pub fn run() {
         .plugin(tauri_plugin_biometric::init())
         // Android Keystore-backed store for the session (no page-facing commands; see secret_*).
         .plugin(tauri_plugin_gravitre_secure_store::init())
+        .plugin(tauri_plugin_gravitre_audio_session::init())
         .invoke_handler(tauri::generate_handler![secret_get, secret_set, secret_delete])
         .run(tauri::generate_context!())
         .expect("error while running Gravitre");

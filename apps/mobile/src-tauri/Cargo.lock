@@ -1347,6 +1347,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-biometric",
  "tauri-plugin-deep-link",
+ "tauri-plugin-gravitre-audio-session",
  "tauri-plugin-gravitre-secure-store",
  "tauri-plugin-opener",
 ]
@@ -3610,6 +3611,14 @@ dependencies = [
  "url",
  "windows-registry",
  "windows-result",
+]
+
+[[package]]
+name = "tauri-plugin-gravitre-audio-session"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

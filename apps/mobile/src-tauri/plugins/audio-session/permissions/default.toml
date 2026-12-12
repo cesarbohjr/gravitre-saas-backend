@@ -1,0 +1,4 @@
+"$schema" = "schemas/schema.json"
+[default]
+description = "Hold and release the phone's audio session for Driving mode, and receive its interruption and route events."
+permissions = ["allow-activate", "allow-deactivate"]

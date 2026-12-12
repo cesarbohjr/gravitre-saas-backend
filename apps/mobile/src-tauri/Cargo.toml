@@ -22,6 +22,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Android Keystore-backed session storage (Front-owned, local; no page-facing commands).
 tauri-plugin-gravitre-secure-store = { path = "plugins/secure-store" }
+# Driving mode's audio session: car/Bluetooth routing, interruptions, route changes (D4, D5; behind the gate).
+tauri-plugin-gravitre-audio-session = { path = "plugins/audio-session" }
 
 # Session tokens live in the iOS Keychain; on Android, in plugins/secure-store (Android Keystore).
 [target.'cfg(target_os = "ios")'.dependencies]
