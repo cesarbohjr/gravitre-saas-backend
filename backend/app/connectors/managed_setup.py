@@ -36,11 +36,19 @@ def integration_inventory(settings: Any, *, force_refresh: bool = False) -> list
     return rows
 
 
+# Providers whose credential is entered by the account owner in Nango's hosted Connect
+# UI (never a Gravitre form). Freshservice: BASIC with the API key as the username
+# (Nango providers.yaml); the account subdomain is a declared, validated input.
+HOSTED_CREDENTIAL_ENTRY = frozenset({"freshservice"})
+
+
 def provider_readiness(spec: Any, inventory: list[dict[str, Any]]) -> tuple[bool, str | None]:
     if not spec.provider:
         return False, "provider_not_supported"
-    # Interactive account consent only: client-credentials is not user OAuth.
-    if spec.auth_mode not in {"OAUTH1", "OAUTH2", "API_KEY"}:
+    # Interactive account consent only: client-credentials is not user OAuth. A
+    # credential provider is admitted only when listed below: the account owner enters
+    # the credential in Nango's hosted Connect UI, so it never reaches Gravitre.
+    if spec.auth_mode not in {"OAUTH1", "OAUTH2", "API_KEY"} and spec.vendor not in HOSTED_CREDENTIAL_ENTRY:
         return False, "interactive_oauth_unavailable"
     integration = next((r for r in inventory if r["key"] == spec.integration_id), None)
     if not integration:

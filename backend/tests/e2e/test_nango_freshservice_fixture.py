@@ -4,11 +4,10 @@ Everything crosses real HTTP on 127.0.0.1: the managed-auth router served by
 uvicorn, the fixture server, ``nango_client`` and the managed Freshservice
 executor. Only the connectors table is an in-memory stand-in.
 
-It pins one blocker for the integrated journey (see
-``docs/delivery/m1-acceptance-fixture.md``): the supported managed-auth session
-route refuses Freshservice, a BASIC-auth Nango provider. The connector row that
-route would have created is therefore placed directly here, and labeled as such;
-the integrated journey must not do that.
+The connector is created by the supported session route (Freshservice is
+admitted through Nango's hosted credential entry; the API key never reaches
+Gravitre), bound by the signed webhook, and pinned to the subdomain the owner
+entered. Contract: ``docs/delivery/m1-acceptance-fixture.md``.
 """
 from __future__ import annotations
 
@@ -37,7 +36,7 @@ from app.services.tool_types import ToolValidationError
 from tests.e2e import nango_freshservice_fixture_server as fixture
 from tests.routers.test_managed_connector_flow import Query
 
-ORG, ENV, CONNECTOR = "org-m1", "acceptance", "33333333-3333-4333-8333-333333333333"
+ORG, ENV = "org-m1", "acceptance"
 REVISION = "2026-12-12T07:00:00+00:00"
 SECRET, SIGNING = "disposable-nango-secret", "disposable-webhook-signing"
 
@@ -102,31 +101,30 @@ def _binding(connector_id: str) -> dict:
     }
 
 
-def test_supported_session_route_refuses_freshservice_today(stack):
-    """The blocker, pinned: a customer cannot start a managed Freshservice connection."""
-    response = httpx.post(f"{stack.api}/api/connectors/managed-auth/freshservice/session",
-                          json={"name": "Service desk"}, timeout=30)
-    assert response.status_code == 503
-    assert response.json()["detail"]["code"] == "INTERACTIVE_OAUTH_UNAVAILABLE"
-    assert stack.store == []  # refused before any connector row exists
-    assert stack.state.snapshot()["connections"] == []
+def test_session_route_admits_only_freshservice_with_a_valid_subdomain(stack):
+    url = f"{stack.api}/api/connectors/managed-auth/{{}}/session"
+    for body in ({"name": "Service desk"}, {"name": "Service desk", "connectionConfig": {"subdomain": "a.b"}},
+                 {"name": "Service desk", "connectionConfig": {"subdomain": "acme", "api_key": "secret"}}):
+        assert httpx.post(url.format("freshservice"), json=body, timeout=30).status_code == 400
+    # Other BASIC-auth providers stay refused before any row exists.
+    refused = httpx.post(url.format("gong"), json={"name": "Calls"}, timeout=30)
+    assert refused.status_code == 503 and refused.json()["detail"]["code"] == "INTERACTIVE_OAUTH_UNAVAILABLE"
+    assert stack.store == [] and stack.state.snapshot()["connections"] == []
 
 
 def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch):
-    # LABELED SUBSTITUTE for the refused session route: the pending managed row and a
-    # connect session it would have created. Not a customer step; see the module docstring.
-    attempt = "attempt-1"
-    stack.store.append({
-        "id": CONNECTOR, "org_id": ORG, "vendor": "freshservice", "type": "freshservice", "name": "Service desk",
-        "environment": ENV, "status": "pending_auth", "deleted_at": None, "updated_at": REVISION,
-        "config": {"auth_provider": "managed", "auth_type": "oauth", "managed_auth_pending": True,
-                   "managed_integration_id": "freshservice", "managed_auth_attempt_id": attempt},
-    })
-    from app.connectors.nango_client import create_connect_session
-    session = create_connect_session(stack.settings, end_user_id="owner-1", end_user_email=None,
-                                     organization_id=ORG, organization_name=None,
-                                     integration_ids=["freshservice"], connector_id=CONNECTOR,
-                                     attempt_id=attempt)
+    # The owner starts a managed Freshservice connection through the supported route.
+    started = httpx.post(f"{stack.api}/api/connectors/managed-auth/freshservice/session", timeout=30,
+                         json={"name": "Service desk", "connectionConfig": {"subdomain": "acme-msp"}})
+    assert started.status_code == 200, started.text
+    session = started.json()
+    assert session["connectionConfig"] == {"subdomain": "acme-msp"} and session["reconnect"] is False
+    connector_id = session["connectorId"]
+    row = stack.store[0]
+    assert (row["id"], row["status"]) == (connector_id, "pending_auth")
+    assert row["config"]["freshservice_subdomain"] == "acme-msp"
+    assert row["config"]["managed_auth_pending"] is True
+    row["updated_at"] = REVISION  # what the connectors_set_updated_at trigger maintains
 
     # A config-only connector is not executable before authorization.
     pending = evaluate_connector_availability(stack.client, ORG, deepcopy(stack.store[0]), stack.settings,
@@ -135,12 +133,13 @@ def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch
 
     # The end user finishes Nango Connect: the fixture delivers the signed auth webhook
     # over HTTP to the real handler, which binds the opaque connection id.
-    authorized = _operator(stack.nango, "/_fixture/authorize", {"token": session["token"]})
+    authorized = _operator(stack.nango, "/_fixture/authorize", {"token": session["sessionToken"]})
     assert authorized["delivered"] == 200, authorized
     row = stack.store[0]
     assert row["status"] == "active"
     assert row["config"]["managed_connection_id"] == authorized["connection_id"]
     assert row["config"]["managed_auth_pending"] is False
+    assert row["config"]["managed_auth_confirmed_attempt_id"] == session["attemptId"]
 
     # A forged or stale webhook is refused.
     forged = httpx.post(f"{stack.api}/api/connectors/managed-auth/webhook/nango",
@@ -148,11 +147,12 @@ def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch
                         headers={"X-Nango-Hmac-Sha256": "0" * 64}, timeout=30)
     assert forged.status_code == 401
 
-    # Account pins: customer-editable config (the registered PATCH /api/connectors/{id}
-    # merges through customer_connector_config), checked later against the provider.
-    pins = {"freshservice_subdomain": "acme-msp", "freshservice_workspace_id": 7, "freshservice_client_id": 9,
+    # The subdomain pin came from the session; the workspace and client ids are
+    # customer-editable config (the registered PATCH /api/connectors/{id} merges through
+    # customer_connector_config), and every pin is checked against the provider.
+    pins = {"freshservice_workspace_id": 7, "freshservice_client_id": 9,
             "managed_connection_id": "spoofed", "auth_provider": "native"}
-    assert customer_connector_config(pins) == {k: pins[k] for k in list(pins)[:3]}
+    assert customer_connector_config(pins) == {k: pins[k] for k in list(pins)[:2]}
     row["config"] = {**row["config"], **customer_connector_config(pins)}
     row["updated_at"] = REVISION
 
@@ -167,13 +167,13 @@ def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch
 
     # The shared connector contract, unpatched below the connectors table.
     monkeypatch.setattr(desk, "get_connector", lambda _c, org, cid, environment_name=None: (
-        deepcopy(row) if (org, cid) == (ORG, CONNECTOR) else None))
+        deepcopy(row) if (org, cid) == (ORG, connector_id) else None))
     monkeypatch.setattr(desk, "enforce_rate_limit", lambda *_a, **_k: None)
     ctx = SimpleNamespace(client=stack.client, org_id=ORG, environment_name=ENV, connector_id=None,
                           settings=stack.settings, run_id="run-m1", actor_id="owner-1")
-    params = {"connector_id": CONNECTOR, "ticket_id": 4242, "status": 4}
-    verified = desk.verify_freshservice_write_binding(ctx, dict(params), _binding(CONNECTOR))
-    assert (verified["connector_id"], verified["account"]) == (CONNECTOR, "acme-msp")
+    params = {"connector_id": connector_id, "ticket_id": 4242, "status": 4}
+    verified = desk.verify_freshservice_write_binding(ctx, dict(params), _binding(connector_id))
+    assert (verified["connector_id"], verified["account"]) == (connector_id, "acme-msp")
     assert [str(verified[k]) for k in ("ticket_id", "workspace_id", "client_id")] == ["4242", "7", "9"]
     assert [r["ticket_id"] for r in stack.state.snapshot()["reads"]] == [4242]
     result = desk._freshservice_ticket_update_status(ctx, dict(params))
@@ -185,11 +185,11 @@ def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch
     # Provider state moved after approval: the next sealed write is refused before any PUT.
     _operator(stack.nango, "/_fixture/mutate", {"subdomain": "other-msp"})
     with pytest.raises(ToolValidationError) as refused:
-        desk.verify_freshservice_write_binding(ctx, dict(params), _binding(CONNECTOR))
+        desk.verify_freshservice_write_binding(ctx, dict(params), _binding(connector_id))
     assert refused.value.code == "freshservice_binding_account"
     _operator(stack.nango, "/_fixture/mutate", {"subdomain": "acme-msp", "ticket": {"workspace_id": 8}})
     with pytest.raises(ToolValidationError) as refused:
-        desk.verify_freshservice_write_binding(ctx, dict(params), _binding(CONNECTOR))
+        desk.verify_freshservice_write_binding(ctx, dict(params), _binding(connector_id))
     assert refused.value.code == "freshservice_binding_ticket"
     assert len(stack.state.snapshot()["writes"]) == 1
 
@@ -201,3 +201,15 @@ def test_fixture_requires_the_disposable_secret_and_known_connection(stack):
         "Authorization": f"Bearer {SECRET}", "Connection-Id": "nope", "Provider-Config-Key": "freshservice"})
     assert unknown.status_code == 404
     assert stack.state.snapshot()["writes"] == []
+
+
+def test_reconnect_never_replaces_the_original_account_pin(stack):
+    url = f"{stack.api}/api/connectors/managed-auth/freshservice/session"
+    first = httpx.post(url, json={"name": "Service desk", "connectionConfig": {"subdomain": "acme-msp"}}, timeout=30)
+    assert first.status_code == 200, first.text
+    connector_id = first.json()["connectorId"]
+    again = httpx.post(url, timeout=30, json={"name": "Service desk", "connectorId": connector_id,
+                                              "connectionConfig": {"subdomain": "other-msp"}})
+    assert again.status_code == 200, again.text
+    assert len(stack.store) == 1
+    assert stack.store[0]["config"]["freshservice_subdomain"] == "acme-msp"

@@ -31,10 +31,10 @@ The stand-in binds to 127.0.0.1, refuses a wrong bearer key (401) and an unknown
 | # | Step | Route or mechanism | Status |
 |---|---|---|---|
 | 1 | MSP client workspace, owner, environment | Integration's existing signed-in setup | Core parts 1–2 landed |
-| 2 | Connect Freshservice | `POST /api/connectors/managed-auth/freshservice/session`, then the user finishes Nango Connect (`POST /_fixture/authorize {token}` on the stand-in), then the signed webhook | **BLOCKED**. See blocker 1. |
-| 3 | Pin the original account | `PATCH /api/connectors/{id}` with `config: {freshservice_subdomain, freshservice_workspace_id, freshservice_client_id}` | Supported. These keys survive `customer_connector_config`; `managed_*` and `auth_provider` are stripped. The pins are customer-asserted and checked against the provider before every write. |
+| 2 | Connect Freshservice | `POST /api/connectors/managed-auth/freshservice/session` with `connectionConfig: {subdomain}`, then the user finishes Nango Connect (`POST /_fixture/authorize {token}` on the stand-in), then the signed webhook | Supported. Freshservice is admitted through Nango's hosted credential entry; the API key is entered in Nango, never in Gravitre. The new connector is pinned to the entered subdomain (`freshservice_subdomain`), and a reconnect never replaces that pin. Other BASIC providers stay refused. |
+| 3 | Pin workspace and client | `PATCH /api/connectors/{id}` with `config: {freshservice_workspace_id, freshservice_client_id}` (the subdomain pin was set in step 2) | Supported. These keys survive `customer_connector_config`; `managed_*` and `auth_provider` are stripped. The pins are customer-asserted and checked against the provider before every write. |
 | 4 | Readiness | Play readiness / install-check through `connected_vendors` → `connector_availability_service` | Requires a bound managed connection. A config-only row is not executable. Readiness is cached for 20 s per process; see note 2. |
-| 5 | Active definition | Marketplace install of `msp3-play-sla-rescue` (system-managed version) | Needs no `versioning` entitlement, so Node plan policy is unchanged. Gated by step 2 (install-check needs executable Freshservice). |
+| 5 | Active definition | Marketplace install of `msp3-play-sla-rescue` (system-managed version) | Needs no `versioning` entitlement, so Node plan policy is unchanged. Install-check needs the executable Freshservice connection from step 2. |
 | 6 | Objective confirmation | Objective confirm → `_core_objective_binding` sealed on the prepared run | Refused (`clarification_required`) without a valid `freshservice_subdomain` pin. |
 | 7 | Separate review | `POST /api/workflows/runs/{id}/approve` | The requester gets 403 `reason=requester`; a distinct eligible reviewer gets 200. |
 | 8 | Governed write | Worker → `invoke_tool` | Stand-in sees `GET /api/v2/tickets/{id}` then exactly one `PUT`. |
@@ -73,11 +73,10 @@ Move provider state after approval with `POST /_fixture/mutate`. In every case: 
 
 ## Labeled gaps (not invented, not worked around)
 
-1. **Blocker: no supported route connects Freshservice.**
-   - `managed_setup.provider_readiness` admits only `OAUTH1`, `OAUTH2` and `API_KEY` providers. Freshservice is `BASIC` in `nango_registry`, so the session route returns 503 `INTERACTIVE_OAUTH_UNAVAILABLE` before any connector exists. The self-test pins this.
-   - `managed_oauth_inputs` has no Freshservice account fields (subdomain).
-   - Other connector routes cannot set `auth_provider=managed`.
-   - Owner: Core connectors, plus a product decision. Admitting BASIC providers to Nango Connect affects every BASIC provider in the registry.
+1. **Freshservice connect (resolved on the API, Web pending).**
+   - `managed_setup.HOSTED_CREDENTIAL_ENTRY = {"freshservice"}` admits Freshservice, a `BASIC` Nango provider, through Nango's hosted credential entry. Every other non-interactive provider stays refused, and the per-integration setup checks still apply.
+   - `managed_oauth_inputs` declares `subdomain`, matching Nango's `providers.yaml` (`^[a-z0-9_-]+$`).
+   - The Web client still refuses BASIC providers by design (`apps/web/lib/managed-connector-auth.ts`, Front's lane). Opening Nango's hosted Connect UI for Freshservice there is handed to Front. The disposable API journey does not need it.
    - Integration must not mark a config-only row ready or write `managed_connection_id` directly.
 2. **Readiness cache.** `connection_health` caches auth status for 20 s per process, and the webhook doesn't invalidate it. A readiness read within 20 s of connecting, on the same process, can still say not executable (fails closed).
 3. **Provider fields not re-verified here:**
