@@ -1,0 +1,89 @@
+# M1 acceptance fixture and contract (Core → Platform Integration)
+
+Provider-free. For the disposable stack only. Fixture results are not a certification.
+
+## What Core hands over
+
+| Piece | Path | What it is |
+|---|---|---|
+| Nango + Freshservice stand-in | `backend/tests/e2e/nango_freshservice_fixture_server.py` | Loopback HTTP server. The backend reaches it through the existing `NANGO_API_BASE_URL` setting. No product flag. |
+| Provider response fixtures | `backend/tests/services/fixtures/freshservice/{ticket_view,nango_connection}.json` | Documented-shape bodies, values synthetic. Each file's `_source` says what was and wasn't verified. |
+| Self-test of the stand-in | `backend/tests/e2e/test_nango_freshservice_fixture.py` | Real managed-auth router (uvicorn), signed webhook, availability, pre-write binding and executor over HTTP. |
+| Pre-write binding on the write spine | `backend/tests/db/test_freshservice_prewrite_binding_pg.py` | Verified, account moved, ticket moved, tenant moved. |
+| Receipt and restart contract | `backend/tests/db/test_receipt_finalization_restart_pg.py` | A lost or late settle, restart, reconciliation and replay. |
+| Receipt to independent credit | `backend/tests/db/test_objective_freshservice_receipt_pg.py` | One receipt, then credit only after measurement, stable after replay. |
+
+## Disposable configuration
+
+Start the stand-in, then the backend, with disposable keys only:
+
+```
+python backend/tests/e2e/nango_freshservice_fixture_server.py --port 18555 \
+  --secret "$NANGO_SECRET_KEY" --signing-key "$NANGO_WEBHOOK_SIGNING_KEY" \
+  --webhook-url http://127.0.0.1:<api-port>/api/connectors/managed-auth/webhook/nango
+NANGO_API_BASE_URL=http://127.0.0.1:18555 NANGO_SECRET_KEY=... NANGO_WEBHOOK_SIGNING_KEY=... <backend>
+```
+
+The stand-in binds to 127.0.0.1, refuses a wrong bearer key (401) and an unknown connection (404), and never sees a provider credential.
+
+## Journey, mapped to registered routes
+
+| # | Step | Route or mechanism | Status |
+|---|---|---|---|
+| 1 | MSP client workspace, owner, environment | Integration's existing signed-in setup | Core parts 1–2 landed |
+| 2 | Connect Freshservice | `POST /api/connectors/managed-auth/freshservice/session`, then the user finishes Nango Connect (`POST /_fixture/authorize {token}` on the stand-in), then the signed webhook | **BLOCKED**. See blocker 1. |
+| 3 | Pin the original account | `PATCH /api/connectors/{id}` with `config: {freshservice_subdomain, freshservice_workspace_id, freshservice_client_id}` | Supported. These keys survive `customer_connector_config`; `managed_*` and `auth_provider` are stripped. The pins are customer-asserted and checked against the provider before every write. |
+| 4 | Readiness | Play readiness / install-check through `connected_vendors` → `connector_availability_service` | Requires a bound managed connection. A config-only row is not executable. Readiness is cached for 20 s per process; see note 2. |
+| 5 | Active definition | Marketplace install of `msp3-play-sla-rescue` (system-managed version) | Needs no `versioning` entitlement, so Node plan policy is unchanged. Gated by step 2 (install-check needs executable Freshservice). |
+| 6 | Objective confirmation | Objective confirm → `_core_objective_binding` sealed on the prepared run | Refused (`clarification_required`) without a valid `freshservice_subdomain` pin. |
+| 7 | Separate review | `POST /api/workflows/runs/{id}/approve` | The requester gets 403 `reason=requester`; a distinct eligible reviewer gets 200. |
+| 8 | Governed write | Worker → `invoke_tool` | Stand-in sees `GET /api/v2/tickets/{id}` then exactly one `PUT`. |
+| 9 | Independent outcome | ACTIONED → Outcome Pack measurement | The measurement reader is owned by #643. Core's evidence uses a fixture SLA reader. |
+
+## Expected readback after step 8 (one run `RUN`)
+
+```sql
+-- exactly one durable receipt for the run
+SELECT count(*), min(status), bool_and(dispatch_committed_at IS NOT NULL),
+       bool_and(dispatch_claim_generation = claim_generation)
+FROM write_invoke_idempotency WHERE authority_run_id = :RUN;
+-- → 1, 'completed', true, true
+```
+
+- Stand-in: `GET /_fixture/state` → `writes` has exactly one `{ticket_id, body: {"status": <sealed status>}}` on the bound `connection_id`. `reads` has the pre-write ticket read.
+- Before measurement: no `VERIFIED SUCCESS` row and no Objective credit. The ACTIONED row has `metadata.objective_credit_basis = 'durable_receipt'` and `metadata.governed_receipt.receiptId` equal to the receipt `id`.
+- After measurement: one credit for `tickets_resolved_within_sla` on the same run.
+
+## Restart invariant (part 5)
+
+- Restarting the worker for the same run gets `claim_approved_autonomous_write → replay`. The stand-in's `writes` count is unchanged, and the receipt `id` and the credit are unchanged.
+- If the provider applied the write but the receipt wasn't settled, the first worker reports failure. A restart is then blocked (while the lease is live, and as `uncertain` after it lapses), with no second write.
+  - Runtime reconciliation reads the ticket back and settles the same receipt as `completed` with `result.settlement = 'reconciliation'`. Settlement is final.
+  - After #644 lands, an unsettled receipt stays `in_progress` until its lease lapses (default 300 s) before a restart marks it `uncertain`. Expect that delay; it is not a duplicate.
+
+## Refusal cases
+
+Move provider state after approval with `POST /_fixture/mutate`. In every case: no `PUT` and no `commit_run_write_dispatch`; the receipt is `failed`, not `uncertain`.
+
+| Change | Expected refusal |
+|---|---|
+| `{"subdomain": "other-msp"}` | `freshservice_binding_account` |
+| `{"ticket": {"workspace_id": 8}}` | `freshservice_binding_ticket` |
+| `{"tags": {"connector_id": "<other>"}}` | `freshservice_binding_tenant` |
+
+## Labeled gaps (not invented, not worked around)
+
+1. **Blocker: no supported route connects Freshservice.**
+   - `managed_setup.provider_readiness` admits only `OAUTH1`, `OAUTH2` and `API_KEY` providers. Freshservice is `BASIC` in `nango_registry`, so the session route returns 503 `INTERACTIVE_OAUTH_UNAVAILABLE` before any connector exists. The self-test pins this.
+   - `managed_oauth_inputs` has no Freshservice account fields (subdomain).
+   - Other connector routes cannot set `auth_provider=managed`.
+   - Owner: Core connectors, plus a product decision. Admitting BASIC providers to Nango Connect affects every BASIC provider in the registry.
+   - Integration must not mark a config-only row ready or write `managed_connection_id` directly.
+2. **Readiness cache.** `connection_health` caches auth status for 20 s per process, and the webhook doesn't invalidate it. A readiness read within 20 s of connecting, on the same process, can still say not executable (fails closed).
+3. **Provider fields not re-verified here:**
+   - Freshservice ticket `client_id`.
+   - Nango connect-session response fields beyond `data.token` and `expires_at`.
+   - Nango auth-webhook fields beyond those the handler reads (`type`, `operation`, `success`, `connectionId`, `providerConfigKey`, `tags`).
+   - The stand-in's error bodies, which are not modeled.
+4. **Node plan.** User-authored workflow versions stay 403 on Node by policy. This contract uses the system-managed Marketplace version, not an entitlement change.
+5. **Live acceptance.** Nothing here touches a real Nango or Freshservice account. Live provider acceptance is separate.
