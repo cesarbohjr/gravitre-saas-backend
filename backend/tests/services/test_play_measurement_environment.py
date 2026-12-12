@@ -138,3 +138,18 @@ def test_unscoped_observations_cannot_reach_measurement_writer(monkeypatch):
     assert summary.exceptions[0]["kind"] == "evidence_gap"
     observations.assert_not_called()
     writer.assert_not_called()
+
+
+def test_substituted_baseline_invalidates_current_measurement(monkeypatch):
+    from app.services import tool_service
+    invoke = Mock(side_effect=[
+        SimpleNamespace(connector_id="c2", success=True, data={"value": 7}),
+        SimpleNamespace(connector_id="foreign", success=True, data={"value": 9}),
+    ])
+    monkeypatch.setattr(tool_service, "invoke_tool", invoke)
+    monkeypatch.setattr(m, "read_params", lambda *a, **k: {})
+    reader = m.tool_reader(client(), "o1", object(), environment_name="qa", connector_id="c2")
+    assert reader(SimpleNamespace(read_action="fixture.read", baseline_read=True), "record", {}) == {
+        "current": None, "baseline": None,
+    }
+    assert invoke.call_count == 2
