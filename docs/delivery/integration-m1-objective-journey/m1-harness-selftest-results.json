@@ -1,0 +1,38 @@
+{
+  "kind": "HARNESS SELF-TEST, NOT M1 ACCEPTANCE",
+  "combined_tree": {"head_local": "59e74b9798cb309010adfa813893b2ef0474e172", "tree": "e0cc316af3b0e62300160857bc8457d496142269",
+                    "parts": ["Core ca3c0a851a32df7f6f22296796f3059603dd1cd5", "development a8c20970e1eda3c43bf9793d48a91cf3916088ba", "5523e88e4", "898350f90"]},
+  "harness": "journey_m1b.py + m1_child.py + run_m1_selftests.sh (this folder)",
+  "write_spine_flags": {"WRITE_AUTHORITY_MODE": "enforce", "WRITE_INVOKE_IDEMPOTENCY_ENABLED": "true", "NEXUS_DURABLE_CORE_HANDOFF_ENABLED": "true",
+                        "note": "defaults are off; earlier Integration M1 runs never set them, so their 'requires observed step lineage' stop was the flag gate (tool_service.py:5376-5378)"},
+  "real_first_break_without_selftest_switches": {
+    "stop": "write step: WriteIdempotencyUnavailable 'Prepared Objective has no observed step lineage' (tool_service.py:5403)",
+    "provider_writes": 0, "receipts": 0,
+    "prerequisite": "Nexus reviewer: register_nexus_observed_handoff for the selected write row"
+  },
+  "selftest_switches": {
+    "JOURNEY_SELFTEST_ATTESTOR": "Core's test-only attestor + register_nexus_observed_handoff in place of Nexus (verdict 'unconsented')",
+    "JOURNEY_SELFTEST_RATELIMIT": "Freshservice connector bucket 10/5s instead of 1/1s",
+    "JOURNEY_SELFTEST_WORKER_RUN_LOOKUP": "worker loads the run in its own environment",
+    "JOURNEY_SELFTEST_ACTIONED": "ACTIONED recorded for a verification_inconclusive run",
+    "JOURNEY_SELFTEST_MEASURE_PREFLIGHT": "measurement reader binds the read preflight",
+    "fixture_only": "stand-in holds the PUT response so the approving process can be SIGKILLed after the effect; ticket due_by +6h; stats.resolved_at set as Freshservice derives it; measurement clock +61 min / +15 d"
+  },
+  "results": {
+    "clean (sufficient)": "REACHED 9b exit 0: 1 provider write, 1 receipt completed via normal_dispatch_commit, replay approval+execute inert, 9a no early credit (5 measurements pending), 9b 5 VERIFIED SUCCESS counted, creditedReceipts 1, repeat tick +0, credit traced to the run's one handoff recommendation",
+    "clean-insufficient": "UNCERTAIN exit 3: +61 min 5 pending; +15 d 5 INCONCLUSIVE; closed without credit 5; creditedReceipts 0",
+    "kill-full": "REACHED 9b exit 0: approving process SIGKILLed with 1 write applied, claim in_progress (lease 300 s, waited for real lapse, no DB write), worker delivery 1 settled the original receipt (settlement=reconciliation -> worker_restart_reconciliation), deliveries 2-3 no new effect or receipt, 9b credited once",
+    "kill-incomplete": "UNCERTAIN exit 3: provider read-back without status after the kill; receipt stays uncertain; recorded as uncertain, not success",
+    "reinstall": "REACHED 9b exit 0 (interrupted install, then reinstall)"
+  },
+  "product_findings_for_core": [
+    "F1 rate limit after dispatch commit: Freshservice bucket capacity 1, refill 1/s (connectors/dispatch.py connector_capacity). The Play's preflight read takes the token; the write's enforce_rate_limit (managed_service_desk_tools.py:100) raises after the dispatch is committed, and tool_service.py:5655-5665 maps it to outcome_uncertain. Result: 0 provider writes, receipt 'uncertain', reconciliation required for a write that never left Gravitre.",
+    "F2 no write verification on the workflow path: write_success_verification is only scheduled from chat_connector_execution_service.py:3607. A confirmed workflow write rolls up as verification_inconclusive (step_outcome.py:66), and _record_play_actioned_result records ACTIONED only for completed/partial_success/flagged_for_review (execution_outcome.py:646). No ACTIONED row -> nothing can be measured or credited.",
+    "F3 worker redelivery cannot load a non-default-environment run: process_workflow_run_job calls get_run_with_steps(client, org, run) (workflow_worker.py:32), which filters environment='default' (repository.py:591). The M1 run is 'production': redelivery logs workflow_worker_run_missing, returns processed=true, and the run stays running with the receipt in_progress. Core's restart test mocks get_run_with_steps, so it does not exercise this.",
+    "F4 redelivery re-executes terminal runs: workflow_worker.py:42 treats only completed/failed/cancelled/rejected as terminal. After settlement the run is verification_inconclusive; deliveries 2 and 3 re-ran all four steps (16 step rows, extra provider reads, a failed write step each pass). No duplicate effect (receipt replay holds).",
+    "F5 measurement reader skips the read preflight: play_outcome_measurement.tool_reader calls invoke_tool directly (lines 163-167); F1 reads require a bound proof, so every re-read fails PREFLIGHT_REQUIRED and no result is ever verified. sealed_read_execution.bind_read_preflight documents outcome read-backs as its caller.",
+    "O1 ledger rows (ACTIONED, VERIFIED, learning) carry recommendation_id null; attribution to the recommendation is only via run -> core_planner_step_handoffs.observed_recommendation_id."
+  ],
+  "egress": 0,
+  "not_done": ["signed-in browser variant", "real Nexus reviewer", "Core C1", "any product change"]
+}
