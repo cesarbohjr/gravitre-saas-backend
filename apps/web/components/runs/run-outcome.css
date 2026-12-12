@@ -1,0 +1,99 @@
+/*
+ * Run outcome page (/runs/[id]), on the Activity / Workflows redesign tokens
+ * (ops-v4.css + automate-v1.css). Scoped under .gv-ws .ro-page.
+ */
+.gv-ws .ro-page .ov-hero { min-height: 0; }
+.gv-ws .ro-page .ov-hero-art { min-height: 280px; max-width: 460px; }
+.gv-ws .ro-page .ov-hero h1 { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.gv-ws .ro-page .ov-lead { max-width: 720px; }
+.gv-ws .ro-back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ov-muted); text-decoration: none; }
+.gv-ws .ro-page a.ro-back { color: var(--ov-muted); }
+.gv-ws .ro-page a.ro-back:hover { color: var(--ov-ink); }
+.gv-ws .ro-eb-l { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.gv-ws .ro-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--ov-muted); }
+.gv-ws .ro-meta .ov-pill { font-size: 12px; padding: 3px 10px; }
+.gv-ws .ro-meta code { font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 12px; color: var(--ov-muted); }
+.gv-ws .ro-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.gv-ws .ov-pill.neutral { background: var(--ov-chip); color: var(--ov-chip-ink); }
+
+.gv-ws .ro-page .ov-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.gv-ws .ro-page .ov-stat .v { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; }
+.gv-ws .ro-page .ov-stat .v small { font-size: 13px; }
+.gv-ws .ro-page .ov-stat.red .v { color: var(--ov-red-ink); }
+
+/* Attention panels (approval, failure, pause) sit right under the hero. */
+.gv-ws .ro-attn .ov-band.amber { background: var(--ov-amber-soft); border-bottom-color: var(--ov-amber-border); }
+.gv-ws .ro-attn .ov-band.amber h2 { color: var(--ov-amber-deep); }
+.gv-ws .ro-attn .ov-band.amber .ov-dots i { background: var(--ov-amber); }
+.gv-ws .ro-attn-body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+.gv-ws .ro-attn-body p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ov-ink-2); }
+.gv-ws .ro-attn-body p.m { color: var(--ov-muted); }
+.gv-ws .ro-attn-body .err { color: var(--ov-red-ink); }
+.gv-ws .ro-wait { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ov-muted); }
+
+/* Two-up: what happened (execution) and outcome check (verification). */
+.gv-ws .ro-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 1100px) { .gv-ws .ro-grid { grid-template-columns: minmax(0, 1fr); } }
+.gv-ws .ro-sec-sub { margin: 0; padding: 14px 20px 0; font-size: 13px; line-height: 1.5; color: var(--ov-muted); }
+.gv-ws .ro-progress { padding: 14px 20px 0; display: flex; flex-direction: column; gap: 8px; }
+.gv-ws .ro-progress .row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--ov-muted); }
+.gv-ws .ro-progress .row b { font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-weight: 500; color: var(--ov-ink); }
+.gv-ws .ro-track { height: 6px; border-radius: 3px; background: var(--ov-seg); overflow: hidden; }
+.gv-ws .ro-track i { display: block; height: 100%; border-radius: 3px; background: var(--ov-green); transition: width 0.4s ease; }
+.gv-ws .ro-track.amber i { background: var(--ov-amber); }
+.gv-ws .ro-track.red i { background: var(--ov-red); }
+.gv-ws .ro-track.neutral i { background: #8a8b85; }
+@media (prefers-reduced-motion: reduce) { .gv-ws .ro-track i { transition: none; } }
+
+.gv-ws .ro-steps { list-style: none; margin: 0; padding: 14px 20px 20px; display: flex; flex-direction: column; }
+.gv-ws .ro-step { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 0; border-top: 1px solid var(--ov-line); align-items: start; }
+.gv-ws .ro-step:first-child { border-top: 0; padding-top: 4px; }
+.gv-ws .ro-num { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--ov-chip); color: var(--ov-muted); }
+.gv-ws .ro-num.green { background: var(--ov-green-bg); color: var(--ov-green-ink); box-shadow: inset 0 0 0 1px var(--ov-green-ring); }
+.gv-ws .ro-num.amber { background: var(--ov-amber-bg); color: var(--ov-amber-ink); }
+.gv-ws .ro-num.red { background: var(--ov-red-bg); color: var(--ov-red-ink); }
+.gv-ws .ro-step .body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.gv-ws .ro-step .name { font-size: 14.5px; font-weight: 600; color: var(--ov-title); overflow-wrap: anywhere; }
+.gv-ws .ro-step .kind { font-size: 12px; color: var(--ov-muted); }
+.gv-ws .ro-step .sum { margin: 2px 0 0; font-size: 13px; line-height: 1.5; color: var(--ov-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.gv-ws .ro-step .act { font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace; font-size: 11.5px; color: var(--ov-muted); overflow-wrap: anywhere; }
+.gv-ws .ro-step .warn { font-size: 12px; font-weight: 500; color: var(--ov-amber-ink); }
+.gv-ws .ro-step .side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.gv-ws .ro-step .ov-pill { font-size: 12px; padding: 3px 10px; white-space: nowrap; }
+.gv-ws .ro-facts { display: grid; grid-template-columns: minmax(0, 7rem) minmax(0, 1fr); gap: 6px 16px; margin: 0; padding: 14px 20px; border-top: 1px solid var(--ov-line); background: var(--ov-band); font-size: 13px; }
+.gv-ws .ro-facts dt { color: var(--ov-muted); }
+.gv-ws .ro-facts dd { margin: 0; color: var(--ov-ink); overflow-wrap: anywhere; }
+
+.gv-ws .ro-check { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+.gv-ws .ro-card { border: 1px solid var(--ov-border); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; background: var(--ov-card); }
+.gv-ws .ro-card.green { background: var(--ov-green-bg); border-color: var(--ov-green-ring); }
+.gv-ws .ro-card.red { background: var(--ov-red-sel); border-color: var(--ov-red-line); }
+.gv-ws .ro-card .hd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.gv-ws .ro-card .hd b { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--ov-title); }
+.gv-ws .ro-card .ov-pill { font-size: 12px; padding: 3px 10px; }
+.gv-ws .ro-card .t { font-size: 15px; font-weight: 600; color: var(--ov-ink); }
+.gv-ws .ro-card p { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--ov-ink-2); }
+.gv-ws .ro-card p.m { font-size: 12.5px; color: var(--ov-muted); }
+.gv-ws .ro-card ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; color: var(--ov-ink-2); }
+.gv-ws .ro-card .ic-ok { color: var(--ov-green-ink); }
+.gv-ws .ro-card .ic-bad { color: var(--ov-red-ink); }
+.gv-ws .ro-card details summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ov-ink-2); }
+.gv-ws .ro-card details[open] summary { margin-bottom: 10px; }
+.gv-ws .ro-none { display: flex; gap: 12px; align-items: flex-start; }
+.gv-ws .ro-none .ic { width: 36px; height: 36px; border-radius: 10px; background: var(--ov-chip); color: var(--ov-muted); display: grid; place-items: center; flex: none; }
+.gv-ws .ro-none b { display: block; font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.gv-ws .ro-none p { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--ov-muted); }
+.gv-ws .ro-note { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ov-muted); }
+
+/* Collapsible trace and recovery panels */
+.gv-ws .ro-disc > summary { list-style: none; cursor: pointer; }
+.gv-ws .ro-disc > summary::-webkit-details-marker { display: none; }
+.gv-ws .ro-disc > summary .ov-band { border-bottom: 0; }
+.gv-ws .ro-disc[open] > summary .ov-band { border-bottom: 1px solid var(--ov-line); }
+.gv-ws .ro-disc > summary .chev { transition: transform 0.2s ease; color: var(--ov-muted); }
+.gv-ws .ro-disc[open] > summary .chev { transform: rotate(90deg); }
+.gv-ws .ro-disc > summary .note { font-size: 13px; color: var(--ov-muted); }
+.gv-ws .ro-disc-body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+.gv-ws .ro-recover { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; padding: 16px 20px 20px; }
+.gv-ws .ro-recover .ro-card { gap: 10px; }
+.gv-ws .ro-recover .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

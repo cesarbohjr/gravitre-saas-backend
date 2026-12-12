@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest"
+import {
+  noOutcomeDetail,
+  outcomeCheck,
+  runArtKind,
+  runExecutionLead,
+  runReachedOutcome,
+  runStatusLabel,
+  runStatusTone,
+} from "@/lib/runs/run-outcome-story"
+
+const steps = (...statuses: string[]) => statuses.map((status, i) => ({ name: `Step ${i + 1}`, status }))
+
+describe("run outcome story", () => {
+  it("labels and tones run statuses in plain language", () => {
+    expect(runStatusLabel("awaiting_approval")).toBe("Waiting for approval")
+    expect(runStatusLabel("some_new_state")).toBe("Some new state")
+    expect(runStatusTone("completed")).toBe("green")
+    expect(runStatusTone("rejected")).toBe("red")
+    expect(runStatusTone("awaiting_approval")).toBe("amber")
+  })
+
+  it("describes execution without claiming the outcome", () => {
+    expect(runExecutionLead("completed", steps("completed", "completed"))).toBe("All 2 steps finished.")
+    expect(runExecutionLead("awaiting_approval", steps("awaiting_approval", "pending"))).toContain("Paused at “Step 1”")
+    expect(runExecutionLead("rejected", steps("pending", "skipped"))).toBe(
+      "The approval was rejected, so the run stopped. 1 later step was skipped.",
+    )
+    // Skipped steps do not count as finished work.
+    expect(runExecutionLead("failed", steps("completed", "failed", "skipped"))).toBe(
+      "Stopped when “Step 2” failed. 1 of 3 steps finished before that.",
+    )
+    for (const status of ["completed", "awaiting_approval", "rejected"]) {
+      expect(runExecutionLead(status, steps("completed"))).not.toMatch(/verif/i)
+    }
+  })
+
+  it("only reports Verified from independent effects, never from the projection", () => {
+    expect(outcomeCheck({ loading: false, error: false, effects: [], hasProjection: true }).value).toBe("Not checked")
+    expect(outcomeCheck({ loading: false, error: false, effects: [{ result: "success" }], hasProjection: true }).value).toBe("Verified")
+    expect(outcomeCheck({ loading: false, error: false, effects: [{ result: "success" }, { result: "failure" }], hasProjection: false })).toMatchObject({
+      value: "Target missed",
+      tone: "red",
+    })
+    expect(outcomeCheck({ loading: false, error: true, effects: [], hasProjection: true }).value).toBe("Unavailable")
+    expect(outcomeCheck({ loading: false, error: false, effects: [], hasProjection: false }).value).toBe("None reported")
+  })
+
+  it("explains a missing outcome by run state", () => {
+    expect(noOutcomeDetail("awaiting_approval")).toMatch(/remaining steps/)
+    expect(noOutcomeDetail("rejected")).toMatch(/stopped before finishing/)
+    expect(noOutcomeDetail("completed")).toMatch(/did not report a business result/)
+    expect(runReachedOutcome("completed")).toBe(true)
+    expect(runReachedOutcome("rejected")).toBe(false)
+  })
+
+  it("picks hero art that matches the state", () => {
+    expect(runArtKind("failed")).toBe("timeline-failed")
+    expect(runArtKind("awaiting_approval")).toBe("decision-waiting")
+    expect(runArtKind("rejected")).toBe("decision-done")
+    expect(runArtKind("completed")).toBe("timeline")
+  })
+})

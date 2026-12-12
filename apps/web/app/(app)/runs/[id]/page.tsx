@@ -8,18 +8,13 @@ import { toast } from "@/components/agents/overlays/toast"
 import { approvalDecisionReceipt } from "@/lib/approvals/approval-receipt"
 import { UNCONFIRMED_DECISION_NOTICE, useUnconfirmedDecisions } from "@/lib/approvals/unconfirmed-decisions"
 import { AppShell } from "@/components/gravitre/app-shell"
-import { StatusBadge } from "@/components/gravitre/status-badge"
 import { PulseDot } from "@/components/gravitre/visual"
-import { EnvironmentBadge } from "@/components/gravitre/environment-badge"
-import {
-  GravitreMetric,
-  GravitrePageHeader,
-  GravitreSurface,
-} from "@/components/gravitre/nodus-product"
+import { GravitreSurface } from "@/components/gravitre/nodus-product"
+import { WsPage } from "@/components/workspace/ws-page"
+import { ActivityArt, ApprovalsArt, HeroArt } from "@/components/agents/art/agents-art"
+import { AskGravitreSummonButton } from "@/components/intelligence/ask-gravitre-summon-button"
 import { DataFreshness } from "@/components/gravitre/data-freshness"
 import { Illustration } from "@/components/gravitre/illustration"
-import { NucleoWorkflow } from "@/components/icons/nucleo/semantic"
-import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import {
   ArrowLeft,
@@ -33,6 +28,11 @@ import {
   RotateCcw,
   AlertTriangle,
   Loader2,
+  ChevronRight,
+  CircleDashed,
+  Copy,
+  ExternalLink,
+  ShieldCheck,
 } from "lucide-react"
 import { fetcher } from "@/lib/fetcher"
 import { approvalsApi, runsApi, workflowsApi } from "@/lib/api"
@@ -55,7 +55,6 @@ import {
 } from "@/components/gravitre/business-outcome/business-outcome-view"
 import { summarizeStepError, humanizeLogLine, normalizeStepLogs } from "@/lib/runs/step-summary"
 import {
-  collectRunActions,
   collectRunSystems,
   lastCompletedStepSummary,
   runDetailRefreshInterval,
@@ -69,9 +68,21 @@ import {
   runProgressPresentation,
   refreshRunEvidence,
 } from "@/lib/runs/run-outcome-display"
-import { TYPE } from "@/lib/design-system"
+import {
+  isApprovalWait,
+  noOutcomeDetail,
+  outcomeCheck,
+  runArtKind,
+  runExecutionLead,
+  runReachedOutcome,
+  runStatusLabel,
+  runStatusTone,
+} from "@/lib/runs/run-outcome-story"
 import { EvidenceChip, grammarToneForStepStatus } from "@/components/gravitre/creative-grammar"
 import type { ApprovalBatchView, RunCompensationSummary, RunDetailResponse, RunStatus } from "@/types/api"
+import "@/components/workspace/ops-v4.css"
+import "@/components/workspace/automate-v1.css"
+import "@/components/runs/run-outcome.css"
 
 type StepStatus = ExecutionStepView["status"]
 
@@ -206,25 +217,6 @@ const stepStatusColors: Record<StepStatus, string> = {
   awaiting_approval: "text-warning",
 }
 
-const statusVariants: Record<string, "success" | "error" | "warning" | "info"> = {
-  completed: "success",
-  partial_success: "warning",
-  verification_inconclusive: "warning",
-  failed: "error",
-  running: "info",
-  verifying: "info",
-  queued: "info",
-  needs_approval: "warning",
-  flagged_for_review: "warning",
-  pending: "warning",
-  paused: "warning",
-  cancelled: "error",
-  rejected: "error",
-  pending_approval: "warning",
-  awaiting_approval: "warning",
-  approved: "info",
-}
-
 export default function RunDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const { identity, loading } = useApprovalWorkspace()
@@ -260,6 +252,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const { loading: authLoading } = useAuth()
   const { isAdmin } = useOrgAdmin()
   const [traceOpen, setTraceOpen] = useState(false)
+  const traceRef = useRef<HTMLDetailsElement | null>(null)
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -396,7 +389,6 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     lastCompletedSummary: lastCompletedStepSummary(steps),
   })
   const recordedSystems = collectRunSystems(steps)
-  const recordedActions = collectRunActions(steps)
   const recordedOutput = lastCompletedStepSummary(steps)
 
   const mutationLock = useRef(false)
@@ -684,752 +676,825 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     run.isChatOrchestration
       ? run.goal || "Chat orchestration"
       : run.workflowName || run.workflowId || "Workflow run"
+  const headline = outcomeHeadline ?? headerTitle
+  // The workflow name is only worth repeating when the headline is an outcome, not the workflow itself.
+  const showWorkflowName = headline.trim().toLowerCase() !== headerTitle.trim().toLowerCase()
 
-  const headerDescription = run.isChatOrchestration
-    ? `Triggered by ${run.triggeredBy}`
-    : `Workflow run · Triggered by ${run.triggeredBy}`
+  const statusTone = runStatusTone(run.status)
+  const storySteps = steps.map((step) => ({ name: step.name, status: step.status }))
+  const check = outcomeCheck({
+    loading: outcomeLoading,
+    error: Boolean(businessOutcomeError),
+    effects: durableEffects,
+    hasProjection: Boolean(displayedOutcome),
+  })
+  const heroLead = [
+    runExecutionLead(run.status, storySteps),
+    runReachedOutcome(run.status) || durableEffects.length > 0 || displayedOutcome ? check.sentence : "",
+  ].filter(Boolean).join(" ")
+  const artKind = runArtKind(run.status)
+  const awaitingStep = steps.find((step) => step.status === "awaiting_approval")
+  const approvalWaiting = isApprovalWait(run.status)
+  // Display counts only steps that actually ran; skipped steps are called out on their own.
+  const stepsDone = steps.filter((step) => step.status === "completed").length
+  const stepsSkipped = steps.filter((step) => step.status === "skipped").length
+  const progressPct = Math.min(100, Math.round((stepsDone / Math.max(run.stepsTotal, 1)) * 100))
+  const checkValue = check.value !== "None reported" || runReachedOutcome(run.status)
+    ? check.value
+    : ["rejected", "cancelled", "failed"].includes(run.status) ? "None" : "Not yet"
+  const progressTone =
+    progress.tone === "failed" ? "red" : progress.tone === "warning" ? "amber" : progress.tone === "neutral" && run.status !== "completed" ? "neutral" : undefined
+  const startedRelative = data?.run ? relativeStart(data.run.startedAt ?? data.run.started_at ?? data.run.created_at) : null
 
-  const runActions = (
-    <div className="flex flex-wrap items-center gap-2">
-      <DataFreshness
-        updatedAt={data ? Date.now() : null}
-        isRefreshing={isValidating || isValidatingBusinessOutcome}
-        onRefresh={() => void refreshRunEvidence(mutate, refreshOutcome)}
-      />
+  const heroArt = (
+    <HeroArt
+      art={
+        artKind === "decision-waiting" ? <ApprovalsArt waiting={1} />
+          : artKind === "decision-done" ? <ApprovalsArt waiting={0} />
+            : <ActivityArt failed={artKind === "timeline-failed"} />
+      }
+      status={`${runStatusLabel(run.status)} · ${stepsDone} of ${run.stepsTotal} steps done`}
+      tone={statusTone === "neutral" ? undefined : statusTone}
+      action={{ label: traceOpen ? "Hide trace" : "Open trace", onClick: () => openTrace(!traceOpen) }}
+    />
+  )
+
+  function openTrace(open: boolean) {
+    setTraceOpen(open)
+    if (open) requestAnimationFrame(() => traceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }))
+  }
+
+  const heroActions = (
+    <div className="ov-actions">
       {canResumePaused && (
-        <Button
-          size="sm"
-          className="h-8 gap-2"
-          onClick={handleResumePaused}
-          disabled={!isAdmin || isResuming}
-        >
-          {isResuming ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Play className="h-3.5 w-3.5" />
-          )}
+        <button type="button" className="ov-btn sm dark" onClick={handleResumePaused} disabled={!isAdmin || isResuming}>
+          {isResuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
           Resume
-        </Button>
+        </button>
       )}
       {canPause && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-2"
-          onClick={handlePause}
-          disabled={!isAdmin || isPausing}
-        >
-          {isPausing ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Pause className="h-3.5 w-3.5" />
-          )}
+        <button type="button" className="ov-btn sm" onClick={handlePause} disabled={!isAdmin || isPausing}>
+          {isPausing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pause className="h-4 w-4" />}
           Pause
-        </Button>
+        </button>
       )}
       {canCancel && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-2"
-          onClick={handleCancel}
-          disabled={!isAdmin || isCancelling}
-        >
-          {isCancelling ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <XCircle className="h-3.5 w-3.5" />
-          )}
-          Cancel
-        </Button>
+        <button type="button" className="ov-btn sm" onClick={handleCancel} disabled={!isAdmin || isCancelling}>
+          {isCancelling ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
+          Cancel run
+        </button>
       )}
       {canRetry && (
-        <Button size="sm" className="h-8 gap-2" onClick={handleRetry} disabled={isRetryingStep}>
-          {isRetryingStep ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <RefreshCw className="h-3.5 w-3.5" />
-          )}
-          {retry}
-        </Button>
+        <button
+          type="button"
+          className={cn("ov-btn sm", ["failed", "rejected", "cancelled"].includes(run.status) && "dark")}
+          onClick={handleRetry}
+          disabled={isRetryingStep}
+        >
+          {isRetryingStep ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+          {retry === "Retry" ? "Run again" : retry}
+        </button>
       )}
+      {run.conversationId ? (
+        <Link className="ov-btn sm" href={`/ai?c=${encodeURIComponent(run.conversationId)}`}>
+          Open conversation
+        </Link>
+      ) : null}
+      <AskGravitreSummonButton
+        className="au-ask"
+        label="Ask Gravitre about this run"
+        prompt={`Explain run ${id} (${headerTitle}): what it did, whether its outcome was verified, and what I should do next.`}
+      />
     </div>
   )
 
   if (!data) {
     return (
       <AppShell title={`Run ${id}`}>
-        <div className="flex h-full min-h-0 w-full flex-col bg-[color:var(--g-canvas)]" data-composition="operate">
-          <GravitrePageHeader
-            eyebrow="Execution"
-            title="Run detail"
-            icon={<NucleoWorkflow className="h-5 w-5" />}
-            description={isLoading ? "Loading run…" : "Run details are unavailable in this workspace."}
-          />
-          <div className="flex flex-1 items-center justify-center px-[var(--np-page-pad)] py-8">
-            {isLoading ? <Spinner size="lg" /> : (
-              <Button variant="outline" onClick={() => void mutate()}>Retry</Button>
-            )}
+        <WsPage wide={false}>
+          <div className="ov-page ro-page" data-composition="operate">
+            <section className="ov-panel">
+              <div className="ov-band">
+                <div className="ov-band-l">
+                  <span className="ov-dots" aria-hidden><i /><i /><i /></span>
+                  <h2>Run outcome</h2>
+                </div>
+                <Link href={APP_ROUTES.activity} className="ro-back">
+                  <ArrowLeft className="h-4 w-4" aria-hidden />
+                  Back to activity
+                </Link>
+              </div>
+              <div className="ov-empty" aria-busy={isLoading}>
+                {isLoading ? (
+                  <>
+                    <Spinner size="lg" />
+                    <span>Loading run…</span>
+                  </>
+                ) : (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element -- static library scene */}
+                    <img src="/illustrations/moment-error.svg" alt="" width={160} />
+                    <b>Run details are unavailable</b>
+                    <span>This run could not be loaded in this workspace. Check that the right workspace is selected.</span>
+                    <button type="button" className="ov-btn sm" onClick={() => void mutate()}>Try again</button>
+                  </>
+                )}
+              </div>
+            </section>
           </div>
-        </div>
+        </WsPage>
       </AppShell>
     )
   }
 
   return (
     <AppShell title={`Run ${id}`}>
-      <div className="flex h-full min-h-0 w-full flex-col bg-[color:var(--g-canvas)]" data-composition="operate">
-        <GravitrePageHeader
-          className="shrink-0"
-          eyebrow="Outcome"
-          title={outcomeHeadline ?? headerTitle}
-          description="Workflow execution and business outcome verification are reported separately."
-          icon={<NucleoWorkflow className="h-5 w-5" />}
-          actions={runActions}
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href={APP_ROUTES.activity}
-              className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground md:min-h-0"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Back to activity
-            </Link>
-            <span className="text-border">·</span>
-            <code className="font-mono text-xs text-muted-foreground">{id}</code>
-            <StatusBadge variant={statusVariants[run.status] ?? "error"} dot>
-              {run.status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
-            </StatusBadge>
-            {["production", "staging"].includes(run.environment) ? <EnvironmentBadge environment={run.environment === "production" ? "production" : "staging"} /> : <span className="text-xs text-muted-foreground">Environment not reported</span>}
-            <span className="text-xs text-muted-foreground">{headerTitle}</span>
-          </div>
-        </GravitrePageHeader>
-
-        <div className="flex min-h-0 flex-1 flex-col gap-[var(--np-kpi-gap)] overflow-auto px-[var(--np-page-pad-sm)] py-3 sm:px-[var(--np-page-pad)] sm:py-3.5">
-          {canInterrupt && !isAdmin && (
-            <div className="flex items-center gap-2 rounded-[var(--np-radius-lg)] border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              Pause and cancel require admin access.
-            </div>
-          )}
-
-          <section data-review-surface="run-outcome" className="space-y-2 border-b border-divide pb-4">
-            <p className={TYPE.eyebrow}>Evidence</p>
-            <p className={cn(TYPE.meta)}>{headerDescription}</p>
-            <dl className="mt-3 grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-              {(
-                [
-                  ["Run status", run.status.replace(/_/g, " ")],
-                  ["Systems", recordedSystems.length ? recordedSystems.join(", ") : null],
-                  ["Actions", recordedActions.length ? recordedActions.join(" → ") : null],
-                  ["Output", recordedOutput ?? null],
-                  [
-                    "Recoveries",
-                    compensationSummary
-                      ? `${compensationSummary.compensated} compensated · ${compensationSummary.failed} failed`
-                      : null,
-                  ],
-                ] as Array<[string, string | null]>
-              ).map(([label, value]) => (
-                <div key={label} className="contents">
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd
-                    className={cn(
-                      "min-w-0 text-pretty first-letter:uppercase",
-                      value ? "text-foreground" : "text-muted-foreground",
-                    )}
-                  >
-                    {value ?? "None recorded"}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-
-          {businessOutcomeError && (
-            <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
-              <span>Could not refresh outcome evidence. Verification status is unavailable.</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7"
-                disabled={isValidatingBusinessOutcome}
-                onClick={() => void refreshOutcome().catch(() => undefined)}
-              >
-                Retry outcome evidence
-              </Button>
-            </div>
-          )}
-
-          {durableEffects.length > 0 && (
-            <section aria-label="Independently verified business effects" className="space-y-2">
-              <p className={TYPE.eyebrow}>Independently verified business effects</p>
-              <p className={TYPE.meta}>These are measured effects, not a verdict on the whole workflow.</p>
-              <ul className="space-y-1">
-                {durableEffects.map((effect) => (
-                  <li key={effect.outcomeId} className={TYPE.meta}>
-                    {effect.result === "success" ? "Measured target met" : "Measured target not met"}
-                    {" · "}<time dateTime={effect.verifiedAt}>{new Date(effect.verifiedAt).toLocaleString()}</time>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {displayedOutcome ? (
-            <section aria-label="Core outcome projection" className="space-y-2">
-              <p className={TYPE.eyebrow}>Core outcome projection</p>
-              <p className={TYPE.meta}>This summary reflects the workflow run. It is not independent verification of the outcome.</p>
-              <BusinessOutcomeView outcome={displayedOutcome} density="timeline" />
-              {projectionExport === null ? (
-                <p className={TYPE.meta}>Export unavailable: the source summary reports verification without an independent record.</p>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8"
-                  onClick={async () => {
-                    try {
-                      if (!scope.isCurrent?.()) return
-                      await navigator.clipboard.writeText(projectionExport)
-                      if (!scope.isCurrent?.()) return
-                      toast.success("Core outcome projection copied")
-                    } catch (err) {
-                      if (!scope.isCurrent?.()) return
-                      toast.error("Export failed", {
-                        description: err instanceof Error ? err.message : "Please try again.",
-                      })
-                    }
-                  }}
-                >
-                  Copy projection export
-                </Button>
-              )}
-            </section>
-          ) : (
-            <p className={TYPE.meta}>
-              {outcomeLoading ? "Loading Core outcome projection…" : "No Core outcome projection available for this run."}
-            </p>
-          )}
-
-          {run.stepsTotal > 0 ? (
-            <GravitreSurface className="p-4" padded={false}>
-              <div className="mb-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                <span>
-                  {progress.label}
-                </span>
-                <span className="font-mono text-foreground">
-                  {run.stepsCompleted}/{run.stepsTotal} steps
-                </span>
-              </div>
-              <div
-                className="h-2 overflow-hidden rounded-full bg-[color:var(--g-surface-2)]"
-                role="progressbar"
-                aria-label="Execution step progress, not outcome verification"
-                aria-valuemin={0}
-                aria-valuemax={run.stepsTotal}
-                aria-valuenow={Math.min(run.stepsCompleted, run.stepsTotal)}
-              >
-                <div
-                  className={cn(
-                    "h-full rounded-full transition-all motion-reduce:transition-none",
-                    progress.tone === "failed" && "bg-[color:var(--status-failed)]",
-                    progress.tone === "warning" && "bg-warning",
-                    progress.tone === "active" && "bg-[color:var(--status-running)]",
-                    progress.tone === "neutral" && "bg-muted-foreground",
-                  )}
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round((run.stepsCompleted / Math.max(run.stepsTotal, 1)) * 100),
-                    )}%`,
-                  }}
-                />
-              </div>
-              {run.status === "running" && run.stepsCompleted === 0 ? (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  Waiting for the first step to finish. Cancellation may take effect before the next step; check the returned run status before retrying.
-                </p>
-              ) : null}
-            </GravitreSurface>
-          ) : null}
-
-          <details>
-            <summary className="g-disclosure cursor-pointer border-b border-divide py-2">
-              <p className={TYPE.eyebrow}>Run metrics</p>
-              <p className={cn(TYPE.meta, "mt-0.5")}>Duration and counts for this run.</p>
-            </summary>
-          <section className="grid grid-cols-2 gap-[var(--np-kpi-gap)] py-4 lg:grid-cols-4">
-            <GravitreMetric label="Duration" value={run.duration} icon={<Clock className="h-4 w-4" />} />
-            <GravitreMetric
-              label="Records processed"
-              value={run.recordsProcessed?.toLocaleString() ?? "Not reported"}
-              icon={<CheckCircle className="h-4 w-4" />}
-            />
-            <GravitreMetric
-              label="Steps completed"
-              value={`${run.stepsCompleted} / ${run.stepsTotal}`}
-              icon={<Play className="h-4 w-4" />}
-            />
-            <GravitreMetric label="Started" value={run.startedAt} icon={<Clock className="h-4 w-4" />} />
-          </section>
-          </details>
-
-          <GravitreSurface className="p-4" padded={false}>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-foreground">Step results</h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  What each step wrote to connected tools, including steps that failed or were
-                  skipped. Open an item in its source system when a link is available.
-                </p>
-              </div>
-              {run.conversationId ? (
-                <Button asChild size="sm" variant="outline" className="h-8">
-                  <Link href={`/ai?c=${encodeURIComponent(run.conversationId)}`}>
-                    Open conversation
+      <WsPage wide={false}>
+        <div className="ov-page ro-page" data-composition="operate">
+          <section aria-labelledby="run-outcome-title" className="ov-hero" data-review-surface="run-outcome">
+            {heroArt}
+            <div className="ov-hero-copy">
+              <div className="ov-hero-eb">
+                <span className="ro-eb-l">
+                  <Link href={APP_ROUTES.activity} className="ro-back">
+                    <ArrowLeft className="h-4 w-4" aria-hidden />
+                    Activity
                   </Link>
-                </Button>
-              ) : null}
-            </div>
-            {run.isChatOrchestration && run.goal ? (
-              <p className="mb-3 text-sm text-foreground">
-                <span className="text-muted-foreground">Goal: </span>
-                {run.goal}
-              </p>
-            ) : null}
-            {steps.length === 0 ? (
-              <div className="flex flex-col items-center py-2 text-center">
-              <Illustration name="moment-focus-time" width={140} className="mx-auto mb-3" />
-              <p className="max-w-xl text-sm text-muted-foreground">
-                No step outputs recorded yet. If this run shows completed with empty work, the tools
-                may not have written durable records — check connector connection and approval queue.
-              </p>
-              </div>
-            ) : (
-              <ol className="space-y-2">
-                {steps.map((step, index) => {
-                  const snap = step.outputSnapshot || {}
-                  const summary =
-                    typeof snap.summary === "string"
-                      ? snap.summary
-                      : typeof snap.message === "string"
-                        ? snap.message
-                        : step.errorMessage || null
-                  const external =
-                    typeof snap.external_url === "string"
-                      ? snap.external_url
-                      : typeof snap.result_url === "string" &&
-                          String(snap.result_url).startsWith("http")
-                        ? String(snap.result_url)
-                        : null
-                  const effect =
-                    typeof snap.outcome_effect === "string" ? snap.outcome_effect : null
-                  const alreadyExisted = snap.already_existed === true
-                  const action =
-                    typeof snap.invoke_action === "string"
-                      ? snap.invoke_action
-                      : typeof snap.action === "string"
-                        ? snap.action
-                        : null
-                  const portalOk =
-                    !external ||
-                    !external.includes("app.hubspot.com") ||
-                    /^https:\/\/app\.hubspot\.com\/contacts\/\d+\//.test(external)
-                  const honesty =
-                    alreadyExisted || effect === "already_existed"
-                      ? "Existing record — no new create proven"
-                      : effect === "unknown"
-                        ? "Write returned without durable proof"
-                        : effect === "noop"
-                          ? "No-op — vendor reported no change"
-                          : effect === "accepted_async"
-                            ? "Accepted asynchronously — completion not proven"
-                            : null
-                  return (
-                    <li
-                      key={step.id}
-                      className="flex flex-wrap items-start justify-between gap-2 rounded-[var(--np-radius-md)] border border-divide bg-[color:var(--g-surface-2)] px-3 py-2 text-sm"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium text-foreground">
-                          {index + 1}. {step.name}
-                          <span className="ml-2 text-xs font-normal capitalize text-muted-foreground">
-                            {step.status.replace(/_/g, " ")}
-                          </span>
-                        </p>
-                        {action ? (
-                          <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                            {action}
-                          </p>
-                        ) : null}
-                        {summary ? (
-                          <p className="mt-0.5 whitespace-pre-wrap text-xs text-muted-foreground">
-                            {summary}
-                          </p>
-                        ) : null}
-                        {honesty ? (
-                          <p className="mt-1 text-[11px] font-medium text-warning">{honesty}</p>
-                        ) : null}
-                      </div>
-                      {external && portalOk ? (
-                        <Button asChild size="sm" variant="outline" className="h-7 shrink-0 text-xs">
-                          <a href={external} target="_blank" rel="noopener noreferrer">
-                            Open in source
-                          </a>
-                        </Button>
-                      ) : null}
-                    </li>
-                  )
-                })}
-              </ol>
-            )}
-          </GravitreSurface>
-
-          {runErrorSummary ? (
-            <div className="flex items-center gap-4 rounded-[var(--np-radius-lg)] border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-              <Illustration name="moment-error" width={120} className="hidden shrink-0 sm:block" />
-              <div className="min-w-0">
-                <p className="font-medium">{runErrorSummary.title}</p>
-                {runErrorSummary.fix ? (
-                  <p className="mt-2 text-xs text-destructive/90">{runErrorSummary.fix}</p>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          {canResumePaused && (
-            <div className="rounded-[var(--np-radius-lg)] border border-warning/30 bg-warning/10 p-4">
-              <div className="mb-3 flex items-center gap-2">
-                <Pause className="h-4 w-4 text-warning" />
-                <h2 className="text-sm font-semibold text-foreground">Run paused</h2>
-              </div>
-              <p className="mb-4 text-sm text-muted-foreground">
-                This run was paused by an operator. Resume to continue from the saved checkpoint.
-              </p>
-              <Button
-                size="sm"
-                className="h-8 gap-2"
-                disabled={!isAdmin || isResuming}
-                onClick={handleResumePaused}
-              >
-                {isResuming ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Play className="h-3.5 w-3.5" />
-                )}
-                Resume run
-              </Button>
-            </div>
-          )}
-
-          {(canResolveGraphApproval || canResolveExecuteApproval) && (
-            <div className="rounded-[var(--np-radius-lg)] border border-warning/30 bg-warning/10 p-4">
-              <div className="mb-3 flex items-center gap-2">
-                <PulseDot tone="approval" size="md" label="Approval required" />
-                <h2 className="text-sm font-semibold text-foreground">
-                  {canResolveGraphApproval
-                    ? "In-graph approval required"
-                    : "Execute approval required"}
-                </h2>
-              </div>
-              <p className="mb-4 text-sm text-muted-foreground">
-                {canResolveGraphApproval
-                  ? approvalBatch
-                    ? "Review each deliverable below. Approved items continue; rejected items can re-enter upstream agents."
-                    : approvalMode === "single"
-                      ? "This run paused at an approval node in the workflow graph. Approve to continue execution or reject to stop."
-                      : "Checking how this run must be approved."
-                  : "This run is waiting for admin approval before it can execute."}
-              </p>
-              {decisionUnconfirmed ? (
-                <p
-                  ref={unconfirmedNoticeRef}
-                  tabIndex={-1}
-                  role="status"
-                  className="mb-4 flex items-start gap-2 text-sm font-medium text-foreground"
-                >
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-                  {UNCONFIRMED_DECISION_NOTICE}
-                </p>
-              ) : null}
-              {approvalBatch ? (
-                <ApprovalBatchPanel
-                  batch={approvalBatch}
-                  disabled={!isAdmin || authLoading || decisionUnconfirmed}
-                  isSubmitting={isResolvingApproval}
-                  onSubmit={handleBatchApproval}
+                  <span className="ov-eyebrow">Run outcome</span>
+                </span>
+                <DataFreshness
+                  updatedAt={data ? Date.now() : null}
+                  isRefreshing={isValidating || isValidatingBusinessOutcome}
+                  onRefresh={() => void refreshRunEvidence(mutate, refreshOutcome)}
                 />
-              ) : null}
-              {canResolveGraphApproval && approvalMode === "unavailable" && (
-                <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
-                  Approval actions are unavailable until the details load.
-                  <Button size="sm" variant="ghost" onClick={() => void mutateApprovalBatch().catch(() => undefined)}>
-                    Retry approval details
-                  </Button>
+              </div>
+              <h1 id="run-outcome-title">{headline}</h1>
+              <div className="ro-meta">
+                <span className={cn("ov-pill", statusTone)}>
+                  <span className="ro-dot" aria-hidden />
+                  {runStatusLabel(run.status)}
+                </span>
+                {["production", "staging"].includes(run.environment)
+                  ? <span className="au-tag">{run.environment === "production" ? "Production" : "Staging"}</span>
+                  : <span className="au-tag">Environment not reported</span>}
+                {showWorkflowName ? <span className="au-tag">{headerTitle}</span> : null}
+                <span>{run.isChatOrchestration ? "Started from chat" : `Triggered by ${run.triggeredBy}`}</span>
+                <span aria-hidden>·</span>
+                <code>{id}</code>
+              </div>
+              <p className="ov-lead">{heroLead}</p>
+              <div className="ov-stats">
+                <div className={cn("ov-stat", progressTone === "red" ? "red" : progressTone === "amber" ? "amber" : run.status === "completed" ? "green" : undefined)}>
+                  <span className="v">
+                    {stepsDone}<small>/ {run.stepsTotal}</small>
+                  </span>
+                  <span className="k">{stepsSkipped ? `Steps done · ${stepsSkipped} skipped` : "Steps done"}</span>
                 </div>
-              )}
-              {(canResolveExecuteApproval || approvalMode === "single") && (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    className="h-8 gap-2"
-                    disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
-                    onClick={() =>
-                      canResolveGraphApproval
-                        ? handleGraphApproval("approved")
-                        : handleExecuteApproval("approved")
-                    }
-                  >
-                    {isResolvingApproval ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle className="h-3.5 w-3.5" />
-                    )}
-                    Approve
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-2"
-                    disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
-                    onClick={() =>
-                      canResolveGraphApproval
-                        ? handleGraphApproval("rejected")
-                        : handleExecuteApproval("rejected")
-                    }
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    Reject
-                  </Button>
+                <div className={cn("ov-stat", check.tone === "neutral" ? undefined : check.tone)}>
+                  <span className="v">{checkValue}</span>
+                  <span className="k">Outcome check</span>
                 </div>
-              )}
-            </div>
-          )}
-
-          <details
-            open={traceOpen}
-            onToggle={(event) => setTraceOpen((event.target as HTMLDetailsElement).open)}
-            data-review-surface="run-trace"
-          >
-            <summary className="g-disclosure cursor-pointer border-b border-divide py-2">
-              <p className={TYPE.eyebrow}>Trace</p>
-              <p className={cn(TYPE.meta, "mt-0.5")}>
-                Drill-down into this run’s recorded steps. No invented waterfall.
-              </p>
-            </summary>
-            <div className="space-y-4 pt-4">
-          <GravitreSurface padded={false}>
-            <div className="border-b border-divide p-4">
-              <h2 className="text-sm font-semibold text-foreground">Execution flow</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Steps in execution order with status
-              </p>
-            </div>
-            <div className="p-4">
-              {steps.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No steps recorded yet.</p>
-              ) : (
-                <div className="flex items-center gap-2 overflow-x-auto pb-2" data-creative-grammar="1">
-                  {steps.map((step, index) => {
-                    const StatusIcon = stepStatusIcons[step.status]
-                    const grammarKey = grammarToneForStepStatus(step.status)
-                    return (
-                      <div key={step.id} className="flex items-center gap-2">
-                        <div
-                          className={cn(
-                            "flex items-center gap-2 rounded-[var(--np-radius-md)] border bg-[color:var(--g-surface-2)] px-3 py-2",
-                            grammarKey === "failed" && "border-destructive/50",
-                            grammarKey === "waiting" && "border-warning/50",
-                            ["completed", "approved", "verified"].includes(grammarKey) && "border-[color:var(--g-brand-border)]",
-                            grammarKey === "running" && "border-info/40",
-                            grammarKey === "pending" && "border-divide",
-                          )}
-                          data-grammar-tone={grammarKey}
-                        >
-                          <StatusIcon className={`h-3.5 w-3.5 ${stepStatusColors[step.status]}`} />
-                          <span className="whitespace-nowrap text-xs font-medium text-foreground">
-                            {step.name}
-                          </span>
-                          {grammarKey === "waiting" ? (
-                            <EvidenceChip label="Needs approval" tone="waiting" />
-                          ) : grammarKey === "verified" ? (
-                            <EvidenceChip label="Verified" tone="evidence" />
-                          ) : grammarKey === "failed" ? (
-                            <EvidenceChip label="Failed" tone="error" />
-                          ) : (
-                            <span className="rounded-[var(--np-radius-md)] bg-[color:var(--g-surface-1)] px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                              {step.status}
-                            </span>
-                          )}
-                        </div>
-                        {index < steps.length - 1 && (
-                          <div
-                            className={cn(
-                              "h-px w-4 shrink-0",
-                              grammarKey === "verified"
-                                ? "bg-[color:var(--g-brand)]"
-                                : "bg-[color:var(--g-border-default)]",
-                            )}
-                          />
-                        )}
-                      </div>
-                    )
-                  })}
+                <div className="ov-stat">
+                  <span className="v">{run.duration === "Not reported" ? "—" : run.duration}</span>
+                  <span className="k">{run.duration === "Not reported" ? "Duration not reported" : "Duration"}</span>
                 </div>
-              )}
-            </div>
-          </GravitreSurface>
-
-          <RunObservabilityConsole runId={id} />
-
-          <GravitreSurface padded={false}>
-            <div className="border-b border-divide p-4">
-              <h2 className="text-sm font-semibold text-foreground">Execution timeline</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Full step trace with payloads, logs, and connector details. Expand steps for raw
-                data.
-              </p>
-            </div>
-            <ExecutionTimeline
-              steps={steps}
-              onRetryStep={canRetryStep ? handleRetryStep : undefined}
-              isRetrying={isRetryingStep}
-            />
-          </GravitreSurface>
-            </div>
-          </details>
-
-          {canCompensate && (
-            <GravitreSurface padded={false}>
-              <div className="border-b border-divide px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <RotateCcw className="h-4 w-4 text-muted-foreground" />
-                  <h2 className="text-sm font-semibold text-foreground">Compensation</h2>
+                <div className="ov-stat" title={run.startedAt}>
+                  <span className="v">{startedRelative ?? "—"}</span>
+                  <span className="k">{startedRelative ? "Started" : "Start not reported"}</span>
                 </div>
               </div>
-              <div className="p-4">
-                <p className="mb-4 text-sm text-muted-foreground">
-                  Run compensating actions for side effects recorded during this failed run.
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-2"
-                  onClick={handleCompensate}
-                  disabled={!isAdmin || isCompensating}
-                >
-                  {isCompensating ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  )}
-                  {isAdmin ? "Run compensation" : "Compensation (Admin only)"}
-                </Button>
-                {compensationSummary && (
-                  <div className="mt-4 rounded-[var(--np-radius-md)] border border-divide bg-[color:var(--g-surface-2)] p-3 text-sm">
-                    <p className="mb-2 font-medium text-foreground">
-                      {compensationSummary.compensated} compensated · {compensationSummary.failed}{" "}
-                      failed · {compensationSummary.skipped} skipped
+              {heroActions}
+            </div>
+          </section>
+
+          {canInterrupt && !isAdmin && !approvalWaiting && (
+            <p className="ro-note" role="note">Pausing or cancelling a run needs admin access.</p>
+          )}
+
+          {approvalWaiting && (
+            <section className="ov-panel ro-attn" aria-labelledby="run-approval-title">
+              <div className="ov-band amber">
+                <div className="ov-band-l">
+                  <PulseDot tone="approval" size="md" label="Approval required" />
+                  <h2 id="run-approval-title">
+                    {canResolveGraphApproval || canResolveExecuteApproval ? "Your approval is needed" : "Waiting for an admin to approve"}
+                  </h2>
+                </div>
+                {awaitingStep ? <span className="note">Step: {awaitingStep.name}</span> : null}
+              </div>
+              <div className="ro-attn-body">
+                {!(canResolveGraphApproval || canResolveExecuteApproval) ? (
+                  <p className="m">
+                    Only workspace admins can approve or reject this run. It continues automatically once one of them decides.
+                  </p>
+                ) : canResolveGraphApproval ? (
+                  approvalBatch ? (
+                    <p>Review each item below. Approved items continue; rejected items can go back to the agents that made them.</p>
+                  ) : approvalMode === "single" ? (
+                    <p>
+                      {awaitingStep ? <>The run stopped at <strong>{awaitingStep.name}</strong>. </> : null}
+                      Approve to let the remaining steps run, or reject to stop the run here.
                     </p>
-                    {compensationSummary.results.length > 0 && (
-                      <ul className="space-y-1 font-mono text-xs text-muted-foreground">
-                        {compensationSummary.results.map((result) => (
-                          <li key={result.recordId}>
-                            {result.action}: {result.status}
-                            {result.error ? ` — ${result.error}` : ""}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                  ) : approvalMode === "checking" ? (
+                    <span className="ro-wait" role="status">
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                      Loading the approval details…
+                    </span>
+                  ) : null
+                ) : (
+                  <p>This run needs an admin&apos;s approval before it can start. Approve to run it now, or reject to stop it.</p>
+                )}
+                {decisionUnconfirmed ? (
+                  <p
+                    ref={unconfirmedNoticeRef}
+                    tabIndex={-1}
+                    role="status"
+                    className="flex items-start gap-2 font-medium"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+                    {UNCONFIRMED_DECISION_NOTICE}
+                  </p>
+                ) : null}
+                {approvalBatch ? (
+                  <ApprovalBatchPanel
+                    batch={approvalBatch}
+                    disabled={!isAdmin || authLoading || decisionUnconfirmed}
+                    isSubmitting={isResolvingApproval}
+                    onSubmit={handleBatchApproval}
+                  />
+                ) : null}
+                {canResolveGraphApproval && approvalMode === "unavailable" && (
+                  <div role="alert" className="flex flex-wrap items-center gap-3">
+                    <p className="err">The approval details didn&apos;t load, so approving is paused for now.</p>
+                    <button type="button" className="ov-btn sm" onClick={() => void mutateApprovalBatch().catch(() => undefined)}>
+                      Try again
+                    </button>
+                  </div>
+                )}
+                {(canResolveExecuteApproval || (canResolveGraphApproval && approvalMode === "single")) && (
+                  <div className="ov-actions">
+                    <button
+                      type="button"
+                      className="ov-btn sm dark"
+                      data-review-cta="approve"
+                      disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
+                      onClick={() => canResolveGraphApproval ? handleGraphApproval("approved") : handleExecuteApproval("approved")}
+                    >
+                      {isResolvingApproval ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
+                      Approve and continue
+                    </button>
+                    <button
+                      type="button"
+                      className="ov-btn sm danger"
+                      disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
+                      onClick={() => canResolveGraphApproval ? handleGraphApproval("rejected") : handleExecuteApproval("rejected")}
+                    >
+                      <XCircle className="h-4 w-4" />
+                      Reject
+                    </button>
                   </div>
                 )}
               </div>
-            </GravitreSurface>
+            </section>
           )}
 
-          <GravitreSurface padded={false}>
-            <div className="border-b border-divide px-4 py-3">
-              <div className="flex items-center gap-2">
-                <RotateCcw className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-sm font-semibold text-foreground">Rollback</h2>
-              </div>
-            </div>
-            <div className="p-4">
-              <div className="mb-4 flex items-start gap-2 rounded-[var(--np-radius-md)] border border-warning/20 bg-warning/10 px-3 py-2">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                <p className="text-xs text-warning">
-                  Rollback requests a separate execution that may require approval. Check its outcome before assuming changes were reversed.
-                </p>
-              </div>
-
-              {rollbackError && (
-                <div className="mb-4 flex items-center gap-2 text-sm text-destructive">
-                  <AlertCircle className="h-4 w-4" />
-                  {rollbackError}
+          {runErrorSummary ? (
+            <section className="ov-panel ro-attn" aria-labelledby="run-error-title">
+              <div className="ov-band red">
+                <div className="ov-band-l">
+                  <span className="ov-dots" aria-hidden><i /><i /><i /></span>
+                  <h2 id="run-error-title">What went wrong</h2>
                 </div>
-              )}
+              </div>
+              <div className="ro-attn-body">
+                <p className="err">{runErrorSummary.title}</p>
+                {runErrorSummary.fix ? <p className="m">{runErrorSummary.fix}</p> : null}
+              </div>
+            </section>
+          ) : null}
 
-              {rollbackReceipt ? (
-                <div role="status" className="space-y-2 text-sm text-muted-foreground">
-                  {rollbackReceipt.href ? (
+          {canResumePaused && (
+            <section className="ov-panel ro-attn" aria-labelledby="run-paused-title">
+              <div className="ov-band amber">
+                <div className="ov-band-l">
+                  <Pause className="h-4 w-4" aria-hidden />
+                  <h2 id="run-paused-title">Run paused</h2>
+                </div>
+              </div>
+              <div className="ro-attn-body">
+                <p>This run was paused by an operator. Resume to continue from the saved checkpoint.</p>
+                <div className="ov-actions">
+                  <button type="button" className="ov-btn sm dark" disabled={!isAdmin || isResuming} onClick={handleResumePaused}>
+                    {isResuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                    Resume run
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          <div className="ro-grid">
+            <section className="ov-panel" aria-labelledby="run-steps-title">
+              <div className="ov-band">
+                <div className="ov-band-l">
+                  <span className="ov-dots" aria-hidden><i /><i /><i /></span>
+                  <h2 id="run-steps-title">
+                    What happened <span className="n">· execution</span>
+                  </h2>
+                </div>
+                {run.stepsTotal > 0 ? <span className="note">{progress.label}</span> : null}
+              </div>
+              {run.stepsTotal > 0 ? (
+                <div className="ro-progress">
+                  <div className="row">
+                    <span>{stepsSkipped ? `Steps done (${stepsSkipped} skipped)` : "Steps done"}</span>
+                    <b>{stepsDone} of {run.stepsTotal}</b>
+                  </div>
+                  <div
+                    className={cn("ro-track", progressTone)}
+                    role="progressbar"
+                    aria-label="Execution step progress, not outcome verification"
+                    aria-valuemin={0}
+                    aria-valuemax={run.stepsTotal}
+                    aria-valuenow={Math.min(stepsDone, run.stepsTotal)}
+                  >
+                    <i style={{ width: `${progressPct}%` }} />
+                  </div>
+                  {run.status === "running" && run.stepsCompleted === 0 ? (
+                    <p className="ro-note">
+                      Waiting for the first step to finish. Cancelling may take effect before the next step; check the run status before retrying.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              {run.isChatOrchestration && run.goal ? (
+                <p className="ro-sec-sub">
+                  <strong>Goal:</strong> {run.goal}
+                </p>
+              ) : null}
+              {steps.length === 0 ? (
+                <div className="ov-empty">
+                  <Illustration name="moment-focus-time" width={140} className="mx-auto" />
+                  <b>No steps recorded yet</b>
+                  <span>
+                    If this run shows completed with no work, its tools may not have written records. Check the connector and the approval queue.
+                  </span>
+                </div>
+              ) : (
+                <ol className="ro-steps">
+                  {steps.map((step, index) => {
+                    const detail = stepResultDetail(step)
+                    // Core leaves the approval step unresolved on a rejected run; that step is where it was rejected.
+                    const rejectedHere = run.status === "rejected" && step.stepType?.toLowerCase() === "approval" &&
+                      ["pending", "awaiting_approval"].includes(step.status)
+                    const tone = rejectedHere ? "red" : stepTone(step.status)
+                    return (
+                      <li key={step.id} className="ro-step">
+                        <span className={cn("ro-num", tone)} aria-hidden>
+                          {step.status === "completed" ? <CheckCircle className="h-4 w-4" /> : index + 1}
+                        </span>
+                        <div className="body">
+                          <span className="name">
+                            <span className="sr-only">Step {index + 1}: </span>
+                            {step.name}
+                          </span>
+                          {step.stepType ? <span className="kind">{stepKindLabel(step.stepType)}</span> : null}
+                          {detail.action ? <span className="act">{detail.action}</span> : null}
+                          {detail.summary ? <p className="sum">{detail.summary}</p> : null}
+                          {detail.honesty ? <span className="warn">{detail.honesty}</span> : null}
+                        </div>
+                        <div className="side">
+                          <span className={cn("ov-pill", tone)}>{rejectedHere ? "Rejected" : STEP_STATUS_LABELS[step.status]}</span>
+                          {detail.external ? (
+                            <a className="ov-btn sm quiet" href={detail.external} target="_blank" rel="noopener noreferrer">
+                              Open in source
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                            </a>
+                          ) : null}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ol>
+              )}
+              {recordedSystems.length > 0 || recordedOutput || compensationSummary ? (
+                <dl className="ro-facts">
+                  {recordedSystems.length > 0 ? (
                     <>
-                      <p>Rollback requested. Track approval, execution, and verification in the rollback run.</p>
-                      <Link href={rollbackReceipt.href} className="font-medium text-foreground underline">
-                        Open rollback run
-                      </Link>
+                      <dt>Systems</dt>
+                      <dd>{recordedSystems.join(", ")}</dd>
                     </>
+                  ) : null}
+                  {recordedOutput ? (
+                    <>
+                      <dt>Last output</dt>
+                      <dd>{recordedOutput}</dd>
+                    </>
+                  ) : null}
+                  {compensationSummary ? (
+                    <>
+                      <dt>Recoveries</dt>
+                      <dd>{compensationSummary.compensated} compensated · {compensationSummary.failed} failed</dd>
+                    </>
+                  ) : null}
+                </dl>
+              ) : null}
+            </section>
+
+            <section className="ov-panel" aria-labelledby="run-check-title">
+              <div className="ov-band">
+                <div className="ov-band-l">
+                  <span className="ov-dots" aria-hidden><i /><i /><i /></span>
+                  <h2 id="run-check-title">
+                    Outcome check <span className="n">· verification</span>
+                  </h2>
+                </div>
+              </div>
+              <p className="ro-sec-sub">
+                Finishing the steps and proving the business result are checked separately. A run can finish while its result is still unchecked.
+              </p>
+              <div className="ro-check">
+                {businessOutcomeError ? (
+                  <div role="alert" className="ro-card red">
+                    <div className="hd">
+                      <b>
+                        <AlertCircle className="h-4 w-4 ic-bad" aria-hidden />
+                        Couldn&apos;t load the outcome check
+                      </b>
+                    </div>
+                    <p>We don&apos;t know yet whether this run&apos;s result was verified.</p>
+                    <div>
+                      <button
+                        type="button"
+                        className="ov-btn sm"
+                        disabled={isValidatingBusinessOutcome}
+                        onClick={() => void refreshOutcome().catch(() => undefined)}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {durableEffects.length > 0 ? (
+                  <section
+                    aria-label="Independently verified business effects"
+                    className={cn("ro-card", durableEffects.some((e) => e.result === "failure") ? "red" : "green")}
+                  >
+                    <div className="hd">
+                      <b>
+                        <ShieldCheck className="h-4 w-4 ic-ok" aria-hidden />
+                        Independently measured
+                      </b>
+                      <span className={cn("ov-pill", durableEffects.some((e) => e.result === "failure") ? "red" : "green")}>
+                        {check.value}
+                      </span>
+                    </div>
+                    <ul>
+                      {durableEffects.map((effect) => (
+                        <li key={effect.outcomeId}>
+                          {effect.result === "success" ? "Measured target met" : "Measured target not met"}
+                          {" · "}
+                          <time dateTime={effect.verifiedAt}>{formatCheckTime(effect.verifiedAt)}</time>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="m">These are measured effects in your systems, not a verdict on the whole workflow.</p>
+                  </section>
+                ) : null}
+
+                {displayedOutcome ? (
+                  <section aria-label="Core outcome projection" className="ro-card">
+                    <div className="hd">
+                      <b>Reported by the run</b>
+                      <span className="ov-pill amber">Not independently checked</span>
+                    </div>
+                    {displayedOutcome.title && displayedOutcome.title !== headline ? (
+                      <span className="t">{displayedOutcome.title}</span>
+                    ) : null}
+                    {displayedOutcome.sections?.summary ? <p>{displayedOutcome.sections.summary}</p> : null}
+                    <p className="m">
+                      This is the workflow&apos;s own summary of what it did. It is not independent proof of the result.
+                    </p>
+                    <details>
+                      <summary>Full outcome record</summary>
+                      <BusinessOutcomeView outcome={displayedOutcome} density="timeline" />
+                    </details>
+                    {projectionExport === null ? (
+                      <p className="m">
+                        This summary can&apos;t be copied: it claims a verification that has no independent record behind it.
+                      </p>
+                    ) : (
+                      <div>
+                        <button
+                          type="button"
+                          className="ov-btn sm"
+                          onClick={async () => {
+                            try {
+                              if (!scope.isCurrent?.()) return
+                              await navigator.clipboard.writeText(projectionExport)
+                              if (!scope.isCurrent?.()) return
+                              toast.success("Core outcome projection copied")
+                            } catch (err) {
+                              if (!scope.isCurrent?.()) return
+                              toast.error("Export failed", {
+                                description: err instanceof Error ? err.message : "Please try again.",
+                              })
+                            }
+                          }}
+                        >
+                          <Copy className="h-4 w-4" aria-hidden />
+                          Copy summary
+                        </button>
+                      </div>
+                    )}
+                  </section>
+                ) : null}
+
+                {!businessOutcomeError && durableEffects.length === 0 && !displayedOutcome ? (
+                  outcomeLoading ? (
+                    <span className="ro-wait" role="status">
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                      Loading the outcome check…
+                    </span>
                   ) : (
-                    <p>The rollback response did not identify a separate run. Check Activity before requesting another rollback.</p>
+                    <div className="ro-none">
+                      <span className="ic" aria-hidden><CircleDashed className="h-4 w-4" /></span>
+                      <div>
+                        <b>No outcome reported</b>
+                        <p>{noOutcomeDetail(run.status)}</p>
+                      </div>
+                    </div>
+                  )
+                ) : null}
+              </div>
+            </section>
+          </div>
+
+          <details
+            ref={traceRef}
+            open={traceOpen}
+            onToggle={(event) => setTraceOpen((event.target as HTMLDetailsElement).open)}
+            className="ov-panel ro-disc"
+            data-review-surface="run-trace"
+          >
+            <summary>
+              <div className="ov-band">
+                <div className="ov-band-l">
+                  <ChevronRight className="chev h-4 w-4" aria-hidden />
+                  <h2>Trace and logs</h2>
+                </div>
+                <span className="note">Drill-down into this run’s recorded steps, payloads and logs. No invented waterfall.</span>
+              </div>
+            </summary>
+            <div className="ro-disc-body">
+              <GravitreSurface padded={false}>
+                <div className="border-b border-divide p-4">
+                  <h3 className="text-sm font-semibold text-foreground">Execution flow</h3>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Steps in execution order with status</p>
+                </div>
+                <div className="p-4">
+                  {steps.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No steps recorded yet.</p>
+                  ) : (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-2" data-creative-grammar="1">
+                      {steps.map((step, index) => {
+                        const StatusIcon = stepStatusIcons[step.status]
+                        const grammarKey = grammarToneForStepStatus(step.status)
+                        return (
+                          <div key={step.id} className="flex items-center gap-2">
+                            <div
+                              className={cn(
+                                "flex items-center gap-2 rounded-[var(--np-radius-md)] border bg-[color:var(--g-surface-2)] px-3 py-2",
+                                grammarKey === "failed" && "border-destructive/50",
+                                grammarKey === "waiting" && "border-warning/50",
+                                ["completed", "approved", "verified"].includes(grammarKey) && "border-[color:var(--g-brand-border)]",
+                                grammarKey === "running" && "border-info/40",
+                                grammarKey === "pending" && "border-divide",
+                              )}
+                              data-grammar-tone={grammarKey}
+                            >
+                              <StatusIcon className={`h-3.5 w-3.5 ${stepStatusColors[step.status]}`} />
+                              <span className="whitespace-nowrap text-xs font-medium text-foreground">{step.name}</span>
+                              {grammarKey === "waiting" ? (
+                                <EvidenceChip label="Needs approval" tone="waiting" />
+                              ) : grammarKey === "verified" ? (
+                                <EvidenceChip label="Verified" tone="evidence" />
+                              ) : grammarKey === "failed" ? (
+                                <EvidenceChip label="Failed" tone="error" />
+                              ) : (
+                                <span className="rounded-[var(--np-radius-md)] bg-[color:var(--g-surface-1)] px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                  {STEP_STATUS_LABELS[step.status]}
+                                </span>
+                              )}
+                            </div>
+                            {index < steps.length - 1 && (
+                              <div
+                                className={cn(
+                                  "h-px w-4 shrink-0",
+                                  grammarKey === "verified" ? "bg-[color:var(--g-brand)]" : "bg-[color:var(--g-border-default)]",
+                                )}
+                              />
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
                   )}
                 </div>
-              ) : !showRollbackConfirm ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-2"
-                  onClick={handleRequestRollback}
-                  disabled={!isAdmin}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  {isAdmin ? "Request rollback" : "Rollback (Admin only)"}
-                </Button>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm text-muted-foreground">
-                    Are you sure you want to rollback this run?
-                  </span>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    className="h-8"
-                    onClick={handleConfirmRollback}
-                    disabled={isRollingBack}
-                  >
-                    {isRollingBack ? (
+              </GravitreSurface>
+
+              <RunObservabilityConsole runId={id} />
+
+              <GravitreSurface padded={false}>
+                <div className="border-b border-divide p-4">
+                  <h3 className="text-sm font-semibold text-foreground">Execution timeline</h3>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Full step trace with payloads, logs, and connector details. Expand steps for raw data.
+                  </p>
+                </div>
+                <ExecutionTimeline
+                  steps={steps}
+                  onRetryStep={canRetryStep ? handleRetryStep : undefined}
+                  isRetrying={isRetryingStep}
+                />
+              </GravitreSurface>
+            </div>
+          </details>
+
+          <section className="ov-panel" aria-labelledby="run-recover-title">
+            <div className="ov-band">
+              <div className="ov-band-l">
+                <RotateCcw className="h-4 w-4" aria-hidden />
+                <h2 id="run-recover-title">Undo or repair</h2>
+              </div>
+              {!isAdmin ? <span className="note">Admins only</span> : null}
+            </div>
+            <div className="ro-recover">
+              <div className="ro-card">
+                <div className="hd">
+                  <b>Roll back this run</b>
+                </div>
+                <p>
+                  Starts a separate run that reverses this run&apos;s changes. It may need approval, so check that run&apos;s outcome before assuming anything was reversed.
+                </p>
+                {rollbackError && (
+                  <p className="flex items-center gap-2 text-destructive" role="alert">
+                    <AlertCircle className="h-4 w-4" aria-hidden />
+                    {rollbackError}
+                  </p>
+                )}
+                {rollbackReceipt ? (
+                  <div role="status" className="space-y-2">
+                    {rollbackReceipt.href ? (
                       <>
-                        <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                        Rolling back...
+                        <p>Rollback requested. Track its approval, execution and verification in the rollback run.</p>
+                        <Link href={rollbackReceipt.href} className="ov-btn sm">
+                          Open rollback run
+                        </Link>
                       </>
                     ) : (
-                      "Confirm"
+                      <p>The rollback response did not identify a separate run. Check Activity before requesting another rollback.</p>
                     )}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8"
-                    onClick={handleCancelRollback}
-                    disabled={isRollingBack}
-                  >
-                    Dismiss
-                  </Button>
+                  </div>
+                ) : !showRollbackConfirm ? (
+                  <div className="acts">
+                    <button type="button" className="ov-btn sm" onClick={handleRequestRollback} disabled={!isAdmin}>
+                      <RotateCcw className="h-4 w-4" aria-hidden />
+                      Request rollback
+                    </button>
+                  </div>
+                ) : (
+                  <div className="acts">
+                    <span className="text-sm">Start a rollback run for this run?</span>
+                    <button type="button" className="ov-btn sm danger" onClick={handleConfirmRollback} disabled={isRollingBack}>
+                      {isRollingBack ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
+                      {isRollingBack ? "Requesting…" : "Yes, request rollback"}
+                    </button>
+                    <button type="button" className="ov-btn sm quiet" onClick={handleCancelRollback} disabled={isRollingBack}>
+                      Keep as is
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {canCompensate && (
+                <div className="ro-card">
+                  <div className="hd">
+                    <b>Run compensation</b>
+                  </div>
+                  <p>Runs compensating actions for the side effects this failed run recorded.</p>
+                  <div className="acts">
+                    <button type="button" className="ov-btn sm" onClick={handleCompensate} disabled={!isAdmin || isCompensating}>
+                      {isCompensating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <RotateCcw className="h-4 w-4" aria-hidden />}
+                      Run compensation
+                    </button>
+                  </div>
+                  {compensationSummary && (
+                    <div className="space-y-2">
+                      <p className="font-medium">
+                        {compensationSummary.compensated} compensated · {compensationSummary.failed} failed · {compensationSummary.skipped} skipped
+                      </p>
+                      {compensationSummary.results.length > 0 && (
+                        <ul className="font-mono text-xs">
+                          {compensationSummary.results.map((result) => (
+                            <li key={result.recordId}>
+                              {result.action}: {result.status}
+                              {result.error ? ` — ${result.error}` : ""}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          </GravitreSurface>
+          </section>
         </div>
-      </div>
+      </WsPage>
     </AppShell>
   )
+}
+
+const STEP_STATUS_LABELS: Record<StepStatus, string> = {
+  completed: "Done",
+  running: "Running",
+  failed: "Failed",
+  pending: "Not started",
+  skipped: "Skipped",
+  awaiting_approval: "Needs approval",
+}
+
+function stepTone(status: StepStatus): "green" | "amber" | "red" | "neutral" {
+  if (status === "completed") return "green"
+  if (status === "failed") return "red"
+  if (status === "awaiting_approval" || status === "running") return "amber"
+  return "neutral"
+}
+
+const STEP_KIND_LABELS: Record<string, string> = {
+  approval: "Approval",
+  connector: "Writes to a connected app",
+  agent: "Agent step",
+  source: "Reads data",
+  task: "Task",
+}
+
+function stepKindLabel(stepType: string): string {
+  return STEP_KIND_LABELS[stepType.toLowerCase()] ?? stepType.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())
+}
+
+/** What a step wrote, and anything that stops its write being taken as proof. */
+function stepResultDetail(step: ExecutionStepView) {
+  const snap = step.outputSnapshot || {}
+  const summary =
+    typeof snap.summary === "string"
+      ? snap.summary
+      : typeof snap.message === "string"
+        ? snap.message
+        : step.errorMessage || null
+  const rawExternal =
+    typeof snap.external_url === "string"
+      ? snap.external_url
+      : typeof snap.result_url === "string" && String(snap.result_url).startsWith("http")
+        ? String(snap.result_url)
+        : null
+  const effect = typeof snap.outcome_effect === "string" ? snap.outcome_effect : null
+  const alreadyExisted = snap.already_existed === true
+  const action =
+    typeof snap.invoke_action === "string"
+      ? snap.invoke_action
+      : typeof snap.action === "string"
+        ? snap.action
+        : null
+  const portalOk =
+    !rawExternal ||
+    !rawExternal.includes("app.hubspot.com") ||
+    /^https:\/\/app\.hubspot\.com\/contacts\/\d+\//.test(rawExternal)
+  const honesty =
+    alreadyExisted || effect === "already_existed"
+      ? "Existing record — no new create proven"
+      : effect === "unknown"
+        ? "Write returned without durable proof"
+        : effect === "noop"
+          ? "No-op — vendor reported no change"
+          : effect === "accepted_async"
+            ? "Accepted asynchronously — completion not proven"
+            : null
+  return { summary, action, honesty, external: rawExternal && portalOk ? rawExternal : null }
+}
+
+function relativeStart(value: string | null | undefined): string | null {
+  if (!value || !Number.isFinite(Date.parse(value))) return null
+  const minutes = Math.round((Date.now() - Date.parse(value)) / 60000)
+  if (minutes < 1) return "Just now"
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+}
+
+function formatCheckTime(value: string): string {
+  return new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 }

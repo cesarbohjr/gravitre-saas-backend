@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from app.core.safe_dict import safe_normalize_stored_dict
 
+import re
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -24,11 +26,39 @@ from app.services.tool_types import (
 )
 
 
+# Nango's published Freshservice provider: the account is the connection's
+# ``connection_config.subdomain`` (proxy base ``https://{subdomain}.freshservice.com``).
+_FRESHSERVICE_SUBDOMAIN = re.compile(r"[a-z0-9_-]+")
+FRESHSERVICE_STATUS_WRITE = "freshservice.tickets.update_status"
+
+
+def freshservice_account(value: Any) -> str | None:
+    """A well-formed Freshservice account subdomain, or None."""
+    return value if isinstance(value, str) and _FRESHSERVICE_SUBDOMAIN.fullmatch(value) else None
+
+
+def _reported_account(remote: Any) -> str | None:
+    config = remote.get("connection_config") if isinstance(remote, dict) else None
+    return freshservice_account(config.get("subdomain")) if isinstance(config, dict) else None
+
+
 def _managed_connector(
     ctx: ToolContext,
     vendor: str,
     params: dict[str, Any],
 ) -> tuple[str, str, str]:
+    conn, connection_id, integration_id, _remote = _managed_connection(ctx, vendor, params)
+    return str(conn["id"]), connection_id, integration_id
+
+
+def _managed_connection(
+    ctx: ToolContext,
+    vendor: str,
+    params: dict[str, Any],
+    *,
+    check_account: bool = True,
+) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
+    """The tenant-verified connector row, managed connection ids and Nango's connection body."""
     connector_id = params.get("connector_id") or params.get("connectorId") or ctx.connector_id
     conn = None
     if connector_id:
@@ -75,7 +105,13 @@ def _managed_connector(
             raise ValueError("Invalid managed credentials")
     except (httpx.HTTPError, ValueError) as exc:
         raise ToolAuthExpiredError("Managed account ownership or authorization could not be verified") from exc
-    return cid, connection_id, integration_id
+    pinned = config.get("freshservice_subdomain") if vendor == "freshservice" else None
+    if check_account and pinned is not None and (
+            freshservice_account(pinned) is None or _reported_account(remote) != pinned):
+        # The connector was pinned to one Freshservice account; Nango now reports another.
+        raise ToolValidationError("Freshservice connection now points at a different account",
+                                  code="freshservice_account_mismatch")
+    return {**conn, "config": config}, connection_id, integration_id, remote if isinstance(remote, dict) else {}
 
 
 def _request(
@@ -89,6 +125,21 @@ def _request(
     body: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     cid, connection_id, integration_id = _managed_connector(ctx, vendor, params)
+    return cid, _proxy_json(ctx, vendor=vendor, connection_id=connection_id, integration_id=integration_id,
+                            method=method, endpoint=endpoint, query=query, body=body)
+
+
+def _proxy_json(
+    ctx: ToolContext,
+    *,
+    vendor: str,
+    connection_id: str,
+    integration_id: str,
+    method: str,
+    endpoint: str,
+    query: dict[str, Any] | None = None,
+    body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     try:
         response = proxy_request(
             ctx.settings,
@@ -120,7 +171,7 @@ def _request(
         data = {"raw": response.text[:2000]}
     if not isinstance(data, dict):
         data = {"result": data}
-    return cid, data
+    return data
 
 
 def _ticket_id(value: Any) -> str:
@@ -225,6 +276,97 @@ def _freshservice_ticket_update_status(ctx: ToolContext, params: dict[str, Any])
             "outcome_effect": "updated",
         },
     )
+
+
+def _refuse(scope: str, message: str) -> ToolValidationError:
+    return ToolValidationError(message, code=f"freshservice_binding_{scope}")
+
+
+def _same_id(observed: Any, bound: Any) -> bool:
+    """Provider ids compare as positive integers; booleans and blanks never match."""
+    def norm(value: Any) -> int | None:
+        if type(value) is int and value > 0:
+            return value
+        if isinstance(value, str) and value.isascii() and value.isdigit() and int(value) > 0:
+            return int(value)
+        return None
+    return norm(observed) is not None and norm(observed) == norm(bound)
+
+
+def _same_instant(observed: Any, bound: Any) -> bool:
+    try:
+        left = datetime.fromisoformat(str(observed).replace("Z", "+00:00"))
+        right = datetime.fromisoformat(str(bound).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return left.utcoffset() is not None and right.utcoffset() is not None and left == right
+
+
+def verify_freshservice_write_binding(
+    ctx: ToolContext, params: dict[str, Any], binding: dict[str, Any],
+) -> dict[str, Any]:
+    """Re-verify a sealed Freshservice write against the provider just before dispatch.
+
+    Three separate checks, each with its own refusal code, so a refusal says
+    which scope moved since the reviewer approved:
+
+    * ``freshservice_binding_tenant``: the same connector, organization and
+      environment the write was sealed for, with Nango confirming the managed
+      connection still belongs to that organization and connector;
+    * ``freshservice_binding_account``: the connector revision is unchanged and
+      Nango reports the same Freshservice account (subdomain) the connector was
+      pinned to, with the same pinned workspace and client;
+    * ``freshservice_binding_ticket``: the request writes exactly the sealed
+      ticket and status, and Freshservice reports that ticket in the sealed
+      workspace and client.
+
+    Raises a validation refusal (nothing has been sent) or returns the verified scope.
+    """
+    args = binding.get("arguments") if isinstance(binding, dict) else None
+    scope = binding.get("scope") if isinstance(binding, dict) else None
+    if (not isinstance(args, dict) or not isinstance(scope, dict)
+            or binding.get("action") != FRESHSERVICE_STATUS_WRITE):
+        raise _refuse("tenant", "The sealed Freshservice write is incomplete")
+
+    # 1. Tenant: organization, environment and connector, then Nango ownership tags.
+    connector_id = str(args.get("connector_id") or "")
+    if (not connector_id or str(params.get("connector_id") or "") != connector_id
+            or scope.get("org_id") != ctx.org_id or scope.get("environment_name") != ctx.environment_name):
+        raise _refuse("tenant", "This write is not for the organization, environment or connector that was approved")
+    try:
+        conn, connection_id, integration_id, remote = _managed_connection(
+            ctx, "freshservice", {"connector_id": connector_id}, check_account=False)
+    except ToolError as exc:
+        raise _refuse("tenant", "The approved Freshservice connection could not be confirmed for this organization") from exc
+    if conn.get("id") != connector_id or conn.get("org_id") != ctx.org_id:
+        raise _refuse("tenant", "The approved Freshservice connection belongs to another organization")
+
+    # 2. Original account: unchanged connector revision, and the provider reports the pinned account.
+    config = conn.get("config") if isinstance(conn.get("config"), dict) else {}
+    pinned = freshservice_account(config.get("freshservice_subdomain"))
+    if (not _same_instant(conn.get("updated_at"), binding.get("connectorRevision"))
+            or pinned is None or _reported_account(remote) != pinned
+            or not _same_id(config.get("freshservice_workspace_id"), binding.get("providerWorkspaceId"))
+            or not _same_id(config.get("freshservice_client_id"), binding.get("providerClientId"))):
+        raise _refuse("account", "The Freshservice account changed after approval")
+
+    # 3. Ticket scope: the exact sealed ticket and status, in the sealed workspace and client.
+    if (not _same_id(params.get("ticket_id"), args.get("ticket_id"))
+            or params.get("status") != args.get("status") or type(args.get("status")) is not int):
+        raise _refuse("ticket", "This write is not the ticket change that was approved")
+    ticket_id = _ticket_id(args["ticket_id"])
+    try:
+        data = _proxy_json(ctx, vendor="freshservice", connection_id=connection_id, integration_id=integration_id,
+                           method="GET", endpoint=f"/api/v2/tickets/{ticket_id}")
+    except ToolError as exc:
+        raise _refuse("ticket", "Freshservice did not confirm the approved ticket before the write") from exc
+    ticket = data.get("ticket") if isinstance(data.get("ticket"), dict) else None
+    if (ticket is None or not _same_id(ticket.get("id"), args["ticket_id"])
+            or not _same_id(ticket.get("workspace_id"), binding.get("providerWorkspaceId"))
+            or not _same_id(ticket.get("client_id"), binding.get("providerClientId"))):
+        raise _refuse("ticket", "The approved ticket moved to another workspace or client")
+    return {"connector_id": connector_id, "account": pinned, "ticket_id": int(ticket_id),
+            "workspace_id": int(ticket["workspace_id"]), "client_id": int(ticket["client_id"])}
 
 
 MANAGED_SERVICE_DESK_TOOL_EXECUTORS = {

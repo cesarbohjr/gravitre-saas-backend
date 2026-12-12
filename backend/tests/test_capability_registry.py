@@ -109,16 +109,21 @@ def test_resolve_dependencies_reports_approval_and_verification():
     assert read["access"] == "read" and read["verification_mode"] is None
 
 
-def test_connected_vendors_filters_unusable_status():
-    rows = [
-        {"vendor": "hubspot", "status": "connected"},
-        {"type": "Stripe", "status": "active"},
-        {"vendor": "zendesk", "status": "error"},
-        {"vendor": "", "type": "", "status": "connected"},
+def test_connected_vendors_requires_verified_executable_availability():
+    """Stored status alone never counts; the canonical availability verdict decides."""
+    verdicts = [
+        {"vendor": "hubspot", "raw_status": "connected", "execution_available": True},
+        {"vendor": "Stripe", "raw_status": "active", "execution_available": True},
+        {"vendor": "freshservice", "raw_status": "active", "execution_available": False},
+        {"vendor": "zendesk", "raw_status": "error", "execution_available": True},
+        {"vendor": "", "raw_status": "connected", "execution_available": True},
     ]
-    with patch("app.connectors.repository.list_connectors", return_value=rows) as lc:
-        assert registry.connected_vendors(object(), "org-1") == {"hubspot", "stripe"}
-        assert lc.call_args.args[1] == "org-1"
+    with patch(
+        "app.connectors.connector_availability_service.list_connector_availability", return_value=verdicts
+    ) as lca:
+        assert registry.connected_vendors(object(), "org-1", settings=object()) == {"hubspot", "stripe"}
+    assert lca.call_args.args[1] == "org-1"
+    assert lca.call_args.kwargs == {"environment_name": "production", "force_live": False}
 
 
 def test_list_agents_is_org_scoped():
