@@ -266,7 +266,14 @@ class ToneTTS(TTSService):
     correlation alone. The default path keeps one tone.
     """
 
-    def __init__(self, *, distinct_reply_tones: bool = False, **kwargs: Any) -> None:
+    def __init__(self, *, distinct_reply_tones: bool = False, recovery_fault: bool = False, **kwargs: Any) -> None:
+        # recovery_fault (test-only): drop the original reply's PCM, then on the
+        # recovery synthesis inject provider-late frames under the original and
+        # (after cancellation) the recovery context. None may reach the socket.
+        self.recovery_fault = recovery_fault
+        self.recovery_context: str | None = None
+        self.original_contexts: set[str] = set()
+        self.session: Any = None
         from pipecat.services.settings import TTSSettings
 
         self.distinct_reply_tones = distinct_reply_tones
@@ -280,9 +287,23 @@ class ToneTTS(TTSService):
         )
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
+        if self.recovery_fault:
+            if not self.session.recovery_attempted:
+                self.original_contexts.add(context_id)
+                STATE["recovery_original_calls"] += 1
+                return
+            STATE["recovery_synthesis_calls"] += 1
+            self.recovery_context = context_id
+            # Real 0x7f bytes, so the browser's late-frame probe can detect a leak.
+            for old in self.original_contexts:
+                await self.push_frame(TTSAudioRawFrame(b"\x7f\x7f" * 240, 24000, 1, context_id=old))
+                STATE["recovery_late_frames"] += 1
+            self.original_contexts.clear()
         rate = self.sample_rate or 24000
         STATE.setdefault("tts_events", []).append({"t_ms": _now_ms(), "text": text})
         samples = max(1, len(text.split())) * rate // 25
+        if self.recovery_fault:
+            samples = max(samples, rate * 3)
         if self.distinct_reply_tones:
             # Same source shape as the #610 attribution fixtures: a chirp with
             # 10 ms fades, so every window has a unique, unclipped waveform.
@@ -301,6 +322,8 @@ class ToneTTS(TTSService):
         await self.stop_ttfb_metrics()
         chunk = rate // 10 * 2
         for offset in range(0, len(pcm), chunk):
+            if self.recovery_fault:
+                await asyncio.sleep(0.08)
             yield TTSAudioRawFrame(pcm[offset : offset + chunk], rate, 1, context_id=context_id)
 
 
@@ -676,6 +699,11 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
         conversation_id = websocket.query_params.get("conversation_id") or _seed()
         STATE["seeded_conversation_id"] = conversation_id
         STATE["dispatch_events"] = []
+        recovery_fault = websocket.query_params.get("recovery_fault") == "1"
+        if recovery_fault:
+            STATE.update(recovery_original_calls=0, recovery_synthesis_calls=0, recovery_late_frames=0,
+                         recovery_cancelled_reply=None, recovery_post_cancel_injected=0)
+        tts = ToneTTS(sample_rate=24000, recovery_fault=recovery_fault, distinct_reply_tones=scripted_render_smoke)
 
         def record_dispatch(stage: str, meta: dict[str, Any]) -> None:
             STATE["dispatch_events"].append({"stage": stage, **meta})
@@ -694,13 +722,34 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             conversation_id=conversation_id,
             stt_service=ScriptedFluxSTT(explicit_transcript=scripted_render_smoke, script=script),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
-            tts_service=ToneTTS(sample_rate=24000, distinct_reply_tones=scripted_render_smoke),
+            tts_service=tts,
+            strict_injected_tts_generation=recovery_fault,
             dispatch_diagnostic_sink=record_dispatch,
         )
+        if recovery_fault:
+            tts.session = task.gravitre_voice_session
         STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
+
+        async def probe_cancelled_recovery() -> None:
+            # Push a deliberately late provider frame (real 0x55 bytes) AFTER the
+            # authoritative cancellation fence, independent of generator cancellation.
+            while True:
+                rid = tts.session.reply_id
+                if tts.recovery_context and tts.session.cancelled_through_reply_id >= rid:
+                    STATE["recovery_cancelled_reply"] = rid
+                    await tts.push_frame(TTSAudioRawFrame(
+                        b"\x55\x55" * 240, 24000, 1, context_id=tts.recovery_context))
+                    STATE["recovery_post_cancel_injected"] += 1
+                    return
+                await asyncio.sleep(0.01)
+
+        probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
         try:
             await PipelineRunner(handle_sigint=False).run(task)
         finally:
+            if probe is not None:
+                probe.cancel()
+                await asyncio.gather(probe, return_exceptions=True)
             if native_peer is not None:
                 await native_peer.close()
             # A closed session cannot supply a reference afterwards.
