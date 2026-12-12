@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createApi, type Me } from "@companion/api"
 import { scopeKey, jobScopeKey, clearAllUnconfirmed } from "@companion/recovery"
 import { clearPendingSignIn, revokeOnCore } from "@companion/session"
@@ -26,6 +26,8 @@ import { readTheme, saveTheme, type ThemeChoice } from "./lib/theme"
 import { currentPlatform } from "./lib/platform"
 import { initials } from "@companion/model"
 import { decidePhoneOpenLink, parsePhoneOpenLink, type PhoneOpenLink, type PhoneTarget } from "./lib/open-link"
+
+type HeldLink = PhoneOpenLink & { owner: string | null }
 
 type Tab = "approvals" | "assignments" | "activity" | "ask"
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
@@ -74,7 +76,10 @@ export function App(props: {
   const [theme, setTheme] = useState<ThemeChoice>(readTheme)
   // Links into an approval or assignment (lib/open-link.ts): waiting ones, the item to open, and the
   // question asked before a link may move the phone to another workspace. Each is tied to a scope.
-  const [links, setLinks] = useState<PhoneOpenLink[]>([])
+  // A link that waits after Core ended the session (not a sign-out) remembers whose session that was:
+  // it opens only for that same person signing back in, never for another account on this phone.
+  const [links, setLinks] = useState<HeldLink[]>([])
+  const lastAccount = useRef<string | null>(null)
   const [openTarget, setOpenTarget] = useState<(PhoneTarget & { scope: string }) | null>(null)
   const [linkPrompt, setLinkPrompt] = useState<{ orgId: string; name: string; target: PhoneTarget; scope: string } | null>(null)
   useEffect(() => {
@@ -113,7 +118,8 @@ export function App(props: {
   useEffect(() => listenForLinks((url) => {
     const open = parsePhoneOpenLink(url, profile)
     if (open) {
-      setLinks((q) => [...q, open])
+      const owner = !keeper.get() && keeper.ended() ? lastAccount.current : null
+      setLinks((q) => [...q, { ...open, owner }])
       return
     }
     void completeSignIn(url, vault, profile).then((outcome) => {
@@ -138,8 +144,12 @@ export function App(props: {
   useEffect(() => {
     if (!links.length || !linkOrg || !linkEnv) return
     const here = scopeKey(linkOrg, linkEnv)
-    const waiting: PhoneOpenLink[] = []
+    const waiting: HeldLink[] = []
     for (const open of links) {
+      if (open.owner) {
+        if (!me) { waiting.push(open); continue }
+        if (me.userId !== open.owner) continue // held for another account's session: dropped, nothing opens
+      }
       const d = decidePhoneOpenLink(open, linkOrg, me ? workspaceChoices(me) : null)
       if (d.kind === "wait") waiting.push(open)
       else if (d.kind === "go") showTarget(d.target, here)
@@ -160,9 +170,13 @@ export function App(props: {
     setMe(null)
     if (!userKey) return
     let live = true
-    void api.me().then((m) => { if (live) setMe(m) }).catch(() => {})
+    void api.me().then((m) => { if (live) { setMe(m); lastAccount.current = m.userId || null } }).catch(() => {})
     return () => { live = false }
   }, [api, userKey])
+  // Links still waiting when Core ends the session belong to that session's account too.
+  useEffect(() => {
+    if (!session && keeper.ended()) setLinks((q) => (q.some((l) => !l.owner) ? q.map((l) => (l.owner ? l : { ...l, owner: lastAccount.current })) : q))
+  }, [session, keeper])
 
   const sheetScope = session ? scopeKey(session.orgId, session.environment) : null
   useEffect(() => {
@@ -325,7 +339,7 @@ export function App(props: {
             const ending = keeper.get()
             setAccount(false)
             clearAllUnconfirmed(); clearPendingSignIn(); void vault.clear(); setNotice(null)
-            setLinks([]); setOpenTarget(null); setLinkPrompt(null)
+            setLinks([]); setOpenTarget(null); setLinkPrompt(null); lastAccount.current = null
             void keeper.clear().then(() => { if (ending) void revokeOnCore(ending) })
           }}
         />

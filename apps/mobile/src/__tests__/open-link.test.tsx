@@ -49,10 +49,11 @@ const session = {
   accessToken: "access", refreshToken: "refresh", expiresAt: null,
   orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
 }
-const me = {
+let me = {
   user_id: "u-1", email: "op@example.com", org_id: "org-a",
   organizations: [{ id: "org-a", name: "Acme", role: "admin" }, { id: "org-b", name: "Beta Client", role: "admin" }],
 }
+const ME_A = { ...me }
 const job = (id: string, title: string) => ({ jobId: id, kind: "agent_run", status: "awaiting_approval", result: { action_title: title }, error: null, createdAt: "2026-12-09T10:00:00Z", finishedAt: null })
 
 function nativeStore(initial?: object): SecureStore {
@@ -70,6 +71,7 @@ describe("phone links into an approval or assignment: in the app", () => {
     document.body.append(host)
     root = createRoot(host)
     seen = []
+    me = { ...ME_A }
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
       const u = new URL(url)
       const org = new Headers(init.headers).get("x-org-id")
@@ -178,5 +180,39 @@ describe("phone links into an approval or assignment: in the app", () => {
     await flush(); await flush()
     expect(host.querySelector('[role="alertdialog"]')).toBeNull()
     expect(keeper.get()!.orgId).toBe("org-a")
+  })
+
+  // Core ending the session (a refused refresh or a 401) is not a sign-out: the person who held it
+  // can sign back in and still reach the item a link pointed at. Nobody else inherits that link.
+  it("a link held after Core ends the session opens when the same person signs back in", async () => {
+    const keeper = await start()
+    await act(async () => keeper.set(null))
+    await flush()
+    await open(link({ view: "appr", select: "ap-a2", org: "org-a" }))
+    expect(host.querySelector("#approval-heading")).toBeNull()
+    await act(async () => { await keeper.save(session) })
+    await flush(); await flush()
+    expect(heading("approval-heading")).toContain("Acme credit")
+    expect(writes()).toEqual([])
+  })
+
+  it("a link held after Core ends the session is dropped when a different account signs in", async () => {
+    const keeper = await start()
+    await act(async () => keeper.set(null))
+    await flush()
+    await open(link({ view: "appr", select: "ap-a2", org: "org-a" }))
+    await open(link({ view: "appr", select: "ap-b", org: "org-b" }))
+    // Someone else signs in on this phone, with access to both workspaces the links named.
+    me = { ...ME_A, user_id: "u-2", email: "other@example.com" }
+    await act(async () => { await keeper.save(session) })
+    await flush(); await flush()
+    expect(host.querySelector("#approval-heading")).toBeNull()
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(keeper.get()!.orgId).toBe("org-a")
+    expect(seen.some((s) => s.org === "org-b")).toBe(false)
+    expect(writes()).toEqual([])
+    // That account's own links still open as usual.
+    await open(link({ view: "appr", select: "ap-a2", org: "org-a" }))
+    expect(heading("approval-heading")).toContain("Acme credit")
   })
 })
