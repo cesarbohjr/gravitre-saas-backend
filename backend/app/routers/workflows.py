@@ -109,7 +109,7 @@ from app.connectors.repository import get_connector
 from app.operators.repository import get_operator
 from app.rag.ingest import get_source
 from app.services.goal_service import GoalService, get_goal_service
-from app.plays.workflow_bindings import play_binding_for_workflow
+from app.plays.workflow_bindings import stored_play_binding
 from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
 from app.workflows.builder_sync import (
     definition_to_builder_nodes,
@@ -1736,8 +1736,12 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
 
     play_binding = None
     if body.play_key:
-        play_binding = play_binding_for_workflow(
-            wf,
+        # Read the binding where it is written (workflow_defs.config). ``wf`` may
+        # be the contract row, whose config never carries a Marketplace Play's binding.
+        play_binding = stored_play_binding(
+            client,
+            org_id,
+            workflow_id,
             expected_play_key=body.play_key,
         )
         if play_binding is None:
