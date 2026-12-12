@@ -1,0 +1,24 @@
+{
+  "label": "QA01 evidence item (one job), not QA01 certification",
+  "directive": "7658580353",
+  "source": {
+    "sha": "f37b0280d515c78ff9c422da2927c358a87fbba5",
+    "tree": "a0dc9241cbeecfe38ce2cd74ac1564b5fed4495c"
+  },
+  "job": "Write invoke idempotency Postgres acceptance (must not skip): python -m pytest tests/db/test_write_invoke_idempotency_pg.py -q --no-header, APP_ENV=dev, GRAVITRE_REQUIRE_PG=1",
+  "postgres": "16.15 (Ubuntu 16.15-0ubuntu0.24.04.1), disposable cluster from tests/db/pg_harness.py",
+  "python": "3.12.3",
+  "result": "9 passed, 0 skipped, 0 failed (3.61s)",
+  "tests": [
+    "test_concurrent_claims_single_winner",
+    "test_org_boundary_same_key",
+    "test_completed_replay",
+    "test_uncertain_blocks_retry",
+    "test_expired_lease_requires_reconciliation_not_reclaim",
+    "test_stale_claim_token_rejected_on_finalize",
+    "test_reconcile_after_expired_lease_allows_failed_retry",
+    "test_authenticated_cannot_insert",
+    "test_authenticated_cannot_call_claim_rpc"
+  ],
+  "finding": "First attempt as root with a PATH lacking /usr/sbin: all 9 SKIPPED ('running as root without runuser') with GRAVITRE_REQUIRE_PG=1 set and exit 0. The guard only fails on missing binaries (test file line 18); the harness skip at pg_harness.py:109-110 escapes it, and this CI step has no skip check (the PR605 step uses -rs plus an assert). GitHub runners are non-root, so CI is not affected today."
+}

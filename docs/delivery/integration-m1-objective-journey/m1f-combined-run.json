@@ -1,0 +1,269 @@
+{
+  "label": "Registered M1 journey on the combined candidate, no diagnostic patches (JOURNEY_DIAG off). Not an M1 pass.",
+  "directives": [
+    "7658146170",
+    "7658201223"
+  ],
+  "candidate": {
+    "combinedSha": "898350f904e18a6a52403bef1e4121faffa92f82",
+    "combinedTree": "9dca4e631395f8377fb0b384d2a309ca990b18f5",
+    "parts": {
+      "core": "1034d3094ef284b343b76ce948ed67cc0ed1510c (tree 5395a4923e01; fix (e) 028e4fcf + C2)",
+      "development": "f37b0280d515c78ff9c422da2927c358a87fbba5 (tree a0dc9241)",
+      "integration": "b3c047d08, 1562cc778 cherry-picked"
+    },
+    "nexusReviewerCandidate": "absent: not published on #638 at run time",
+    "newMigrations": "none; disposable DB already has 20261210004000 and 20261210005000",
+    "flags": "defaults unchanged; nexus_durable_core_handoff_enabled off; AI off"
+  },
+  "cases": {
+    "clean": {
+      "runId": "b67ffbb3-8f73-43fb-ab74-9fe2194d82e1",
+      "steps": [
+        {
+          "step": "MSP owner's sign-up workspace",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "client owner's sign-up workspace",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "enroll MSP",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "MSP requests client link",
+          "status": 201,
+          "expected": true
+        },
+        {
+          "step": "client approves full access for the MSP owner",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "2 managed-auth session with subdomain (client owner)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "2b end user finishes Nango Connect (stand-in delivers signed webhook)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "5 Marketplace install-check",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "5c Play workflow bindings",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "5g active version keeps $TICKET_ID/$TARGET_STATUS (GET active)",
+          "status": 403,
+          "expected": false
+        },
+        {
+          "step": "5h canvas re-save of the installed Play, unchanged (client owner)",
+          "status": 400,
+          "expected": false
+        },
+        {
+          "step": "5d ACT WITH APPROVAL",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6b0 confirm with the stale pre-replan revision (expect refusal)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6b confirm Objective inputs with the current revision (client owner)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6c0 execute without the prepared revision (expect no start)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6c1 execute with the stale pre-confirmation revision (expect 409)",
+          "status": 409,
+          "expected": true
+        },
+        {
+          "step": "6d reviewer finds the run awaiting approval (runs list)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6e no provider write before approval (stand-in)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "7a requester approves own run (expect 403)",
+          "status": 403,
+          "expected": true
+        },
+        {
+          "step": "7c replay approval",
+          "status": 400,
+          "expected": true
+        }
+      ],
+      "firstBreak": "FIRST_BREAK: 8 approved run ended ('partial_success', 'approved') with 0 write receipts; stand-in writes=0",
+      "writeStep": {
+        "status": "failed",
+        "refusal": "Prepared Objective requires observed step lineage (from the run's intelligence_outcome_events, diagnostic DB read)"
+      },
+      "approvalScopeArgsMismatch": 0,
+      "stepRows": "4 rows for 4 steps, no duplicates (diagnostic DB read)",
+      "providerWrites": 0,
+      "receipts": 0,
+      "egressProxyConnects": 0
+    },
+    "interruptedReinstall": {
+      "runId": "c2a936c5-580c-44e5-b1f8-7fc9466eed84",
+      "steps": [
+        {
+          "step": "MSP owner's sign-up workspace",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "client owner's sign-up workspace",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "enroll MSP",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "MSP requests client link",
+          "status": 201,
+          "expected": true
+        },
+        {
+          "step": "client approves full access for the MSP owner",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "2 managed-auth session with subdomain (client owner)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "2b end user finishes Nango Connect (stand-in delivers signed webhook)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "5 Marketplace install-check",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "5a0 customer creates an unrelated workflow (canvas route)",
+          "status": 201,
+          "expected": true
+        },
+        {
+          "step": "5a interrupted install (fault injected before the install record)",
+          "status": 400,
+          "expected": true
+        },
+        {
+          "step": "5c Play workflow bindings",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "5g active version keeps $TICKET_ID/$TARGET_STATUS (GET active)",
+          "status": 403,
+          "expected": false
+        },
+        {
+          "step": "5h canvas re-save of the installed Play, unchanged (client owner)",
+          "status": 400,
+          "expected": false
+        },
+        {
+          "step": "5d ACT WITH APPROVAL",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6b0 confirm with the stale pre-replan revision (expect refusal)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6b confirm Objective inputs with the current revision (client owner)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6c0 execute without the prepared revision (expect no start)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6c1 execute with the stale pre-confirmation revision (expect 409)",
+          "status": 409,
+          "expected": true
+        },
+        {
+          "step": "6d reviewer finds the run awaiting approval (runs list)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "6e no provider write before approval (stand-in)",
+          "status": 200,
+          "expected": true
+        },
+        {
+          "step": "7a requester approves own run (expect 403)",
+          "status": 403,
+          "expected": true
+        },
+        {
+          "step": "7c replay approval",
+          "status": 400,
+          "expected": true
+        }
+      ],
+      "firstBreak": "FIRST_BREAK: 8 approved run ended ('partial_success', 'approved') with 0 write receipts; stand-in writes=0",
+      "writeStep": {
+        "status": "failed",
+        "refusal": "Prepared Objective requires observed step lineage (from the run's intelligence_outcome_events, diagnostic DB read)"
+      },
+      "approvalScopeArgsMismatch": 0,
+      "stepRows": "4 rows for 4 steps, no duplicates (diagnostic DB read)",
+      "providerWrites": 0,
+      "receipts": 0,
+      "egressProxyConnects": 0
+    }
+  },
+  "notReached": [
+    "governed effect",
+    "durable receipt",
+    "worker replay/restart",
+    "independent measurement",
+    "original recommendation credit"
+  ],
+  "sideProbe": "5h canvas re-save of the installed Play: 400 binding.dollar_unresolved $TICKET_ID (expected false; canvas fix not in this tree)"
+}
