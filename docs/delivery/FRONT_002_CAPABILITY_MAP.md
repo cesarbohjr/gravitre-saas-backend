@@ -61,7 +61,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 | **Roles and gates** | All signed-in roles, scoped to the selected workspace. A 402 shows the billing state. Writes go through approvals. |
 | **UI states and claims** | Streaming, then pending task, then approval, then verified or uncertain. An answer for another workspace or a late answer is dropped. An unconfirmed Approve is held and never retried. Execution language says "sent" only on Core's receipt. |
 | **Evidence** | U: 18 web unit files; desktop `ask-stops-with-its-workspace`. LR: `chat-send-journey` on the assistant (a member sends by keyboard and Gravitre refuses: signed out, usage limit, assistant unavailable; the status line keeps Gravitre's reason instead of "See the details below", keyboard focus returns to the composer, one send; the Details panel says the message wasn't answered rather than that a reply connection dropped, and opens above the full-screen assistant instead of underneath it), Chromium/Firefox/WebKit at desktop size and Chromium at phone size; otherwise only within the governed-outcome journey. J: NOT RUN. AH: NOT RUN. |
-| **Status** | **Partial**: no dedicated rendered Chat journey and no hosted run |
+| **Status** | **Partial**: one rendered Chat journey (refused sends); streaming, tool-call and approval-in-chat paths not journeyed; no hosted run |
 | **Owner** | Front (Claude): UI states and copy. Core (Codex): assistant, approval and lifecycle contract. |
 
 ### Voice
