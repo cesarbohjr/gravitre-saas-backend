@@ -1,0 +1,3 @@
+<resources>
+    <!-- app_name and main_activity_title come from app/build.gradle.kts, per app identity. -->
+</resources>
