@@ -1,0 +1,184 @@
+"""Governed Objective progress read shared by the Goals route and the assistant tool.
+
+One authorization gate serves both callers, so chat, Voice and the Goals page
+can't disagree about which Objectives a workspace may read.
+
+The assistant result is bound to the turn that read it. It is never cached,
+and ``progress_read_is_current`` rejects it in any other turn or conversation,
+so a spoken answer can't reuse an earlier turn's numbers. The three result
+states stay separate and are never summed:
+
+* ``attributedToObjective``: verified in the source system and credited
+  through a same-run durable receipt;
+* ``actionsAwaitingVerification``: approved or dispatched, not yet verified;
+* ``verifiedWithoutReceipt``: verified movement without a same-run receipt,
+  never credited to this Objective.
+
+``current`` is the independently measured business metric, which is not
+attributed to the Objective.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
+
+NOT_FOUND = "objective_not_found"
+MEASUREMENT_UNAVAILABLE = "measurement_unavailable"
+ACTOR_NOT_AUTHORIZED = "actor_not_authorized"
+NO_CURRENT_TURN = "no_current_turn"
+
+_REFUSALS = {
+    NOT_FOUND: "That Objective isn't available in this workspace.",
+    MEASUREMENT_UNAVAILABLE: "Progress for a promoted Objective can't be measured yet.",
+    ACTOR_NOT_AUTHORIZED: "Objective progress needs a signed-in member of this organization.",
+    NO_CURRENT_TURN: "Objective progress can only be read inside the current conversation turn.",
+}
+
+RESULT_STATES = {
+    "attributedToObjective": "Verified in the source system and credited to this Objective by a same-run receipt.",
+    "actionsAwaitingVerification": "Approved or dispatched, not yet verified. Not a result.",
+    "verifiedWithoutReceipt": "Verified movement without a same-run receipt. Not credited to this Objective.",
+    "current": "Independently measured business metric. Not attributed to this Objective.",
+}
+
+_LIST_LIMIT = 10
+
+
+class ObjectiveReadRefused(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _uuid(value: Any) -> str | None:
+    try:
+        return str(UUID(str(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def authorize_objective_read(
+    client: Any, org_id: str, environment_name: str, objective_id: str,
+) -> dict[str, Any]:
+    """Return the Objective if this workspace may read its progress; otherwise raise."""
+    from app.services.objective_capability_composer import load_objective
+    from app.services.objective_execution_scope import objective_environment_id
+
+    goal = load_objective(client, org_id, objective_id)
+    metrics = (goal or {}).get("success_metrics") or {}
+    if not goal or (
+        ((metrics.get("contract") or {}).get("environmentId") or metrics.get("promotion"))
+        and not objective_environment_id(client, org_id, environment_name, goal)
+    ):
+        raise ObjectiveReadRefused(NOT_FOUND)
+    if isinstance(metrics.get("promotion"), dict):
+        raise ObjectiveReadRefused(MEASUREMENT_UNAVAILABLE)
+    return goal
+
+
+def read_objective_progress(
+    client: Any, org_id: str, environment_name: str, objective_id: str,
+) -> dict[str, Any]:
+    from app.services.objective_capability_composer import objective_progress
+
+    authorize_objective_read(client, org_id, environment_name, objective_id)
+    progress = objective_progress(client, org_id, objective_id)
+    if progress is None:
+        raise ObjectiveReadRefused(NOT_FOUND)
+    return progress
+
+
+def _require_member(client: Any, org_id: str, actor_id: str | None) -> None:
+    if not _uuid(actor_id):
+        raise ObjectiveReadRefused(ACTOR_NOT_AUTHORIZED)
+    rows = (
+        client.table("organization_members").select("user_id").eq("org_id", org_id)
+        .eq("user_id", str(actor_id)).limit(1).execute().data
+        or []
+    )
+    if not rows:
+        raise ObjectiveReadRefused(ACTOR_NOT_AUTHORIZED)
+
+
+def _readable_objectives(client: Any, org_id: str, environment_name: str) -> list[dict[str, Any]]:
+    from app.services.objective_capability_composer import GOAL_CATEGORY
+
+    rows = (
+        client.table("goals").select("id,objective,status").eq("org_id", org_id)
+        .eq("category", GOAL_CATEGORY).order("created_at", desc=True).limit(_LIST_LIMIT * 3).execute().data
+        or []
+    )
+    listed: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            authorize_objective_read(client, org_id, environment_name, str(row.get("id")))
+        except ObjectiveReadRefused:
+            continue
+        listed.append({"objectiveId": row.get("id"), "statement": row.get("objective"), "status": row.get("status")})
+        if len(listed) == _LIST_LIMIT:
+            break
+    return listed
+
+
+def assistant_objective_progress(
+    client: Any,
+    *,
+    org_id: str,
+    environment_name: str,
+    actor_id: str | None,
+    conversation_id: str | None,
+    turn_id: str | None,
+    objective_id: str | None,
+) -> dict[str, Any]:
+    """Read-only assistant tool body. Refusals come back as ``{"error", "refusal"}``."""
+    turn = str(turn_id or "").strip()
+    scope = {
+        "environment": environment_name,
+        "conversationId": str(conversation_id or "") or None,
+        "turnId": turn or None,
+        "readAt": datetime.now(timezone.utc).isoformat(),
+        "cached": False,
+    }
+    try:
+        if not turn:
+            raise ObjectiveReadRefused(NO_CURRENT_TURN)
+        _require_member(client, org_id, actor_id)
+        objective = str(objective_id or "").strip()
+        if not objective:
+            return {"objectives": _readable_objectives(client, org_id, environment_name), "scope": scope}
+        if not _uuid(objective):
+            # Model-supplied text never reaches the query as an id.
+            raise ObjectiveReadRefused(NOT_FOUND)
+        progress = read_objective_progress(client, org_id, environment_name, objective)
+    except ObjectiveReadRefused as refused:
+        return {"error": _REFUSALS[refused.code], "refusal": refused.code, "scope": scope}
+    return {
+        "objectiveId": progress["objectiveId"],
+        "statement": progress["statement"],
+        "status": progress["status"],
+        "metricKey": progress["metricKey"],
+        "target": progress["target"],
+        "period": progress["period"],
+        "current": progress["current"],
+        "currentStatus": progress["currentStatus"],
+        "remaining": progress["remaining"],
+        "metrics": progress["metrics"],
+        "attributedToObjective": progress["attributedToObjective"],
+        "actionsAwaitingVerification": progress["actionsAwaitingVerification"],
+        "verifiedWithoutReceipt": progress["verifiedWithoutReceipt"],
+        "resultStates": RESULT_STATES,
+        "truthRule": progress["truthRule"],
+        "scope": scope,
+    }
+
+
+def progress_read_is_current(
+    result: Any, *, conversation_id: str | None, turn_id: str | None,
+) -> bool:
+    """True only for a successful read made in exactly this conversation turn."""
+    if not isinstance(result, dict) or result.get("error") or "objectiveId" not in result:
+        return False
+    scope = result.get("scope") if isinstance(result.get("scope"), dict) else {}
+    turn = str(turn_id or "").strip()
+    return bool(turn) and scope.get("turnId") == turn and scope.get("conversationId") == (str(conversation_id or "") or None)
