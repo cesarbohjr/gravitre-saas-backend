@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import math
 import os
+import re
 import struct
 import sys
 import uuid
@@ -90,8 +92,10 @@ STATE: dict[str, Any] = {"pcm_bytes_in": 0, "llm_queries": [], "durable_history_
 class ScriptedFluxSTT(FrameProcessor):
     """Emits Deepgram Flux's turn frames once enough real browser PCM has arrived."""
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, *, explicit_transcript: bool = False, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        # Render smoke: the turn comes from submitFinal() text, never from PCM.
+        self.explicit_transcript = explicit_transcript
         self._bytes = 0
         self._phase = "idle"
 
@@ -102,6 +106,8 @@ class ScriptedFluxSTT(FrameProcessor):
             return
         self._bytes += len(frame.audio)
         STATE["pcm_bytes_in"] = self._bytes
+        if self.explicit_transcript:
+            return
         if self._phase == "idle" and self._bytes >= START_AFTER_BYTES:
             self._phase = "speaking"
             await self.broadcast_frame(ProposedUserStartedSpeakingFrame)
@@ -329,7 +335,87 @@ def _install_egress_guard() -> None:
     sys.addaudithook(guard)
 
 
-def build_app() -> FastAPI:
+class NativePlaybackSocket:
+    """Test-only RTP egress: same Pipecat input/control socket, audio on a WebRTC track."""
+
+    def __init__(self, socket: Any, track: Any) -> None:
+        self.socket = socket
+        self.track = track
+
+    def __getattr__(self, key: str) -> Any:
+        return getattr(self.socket, key)
+
+    async def send_text(self, data: str) -> None:
+        import base64
+
+        message = json.loads(data)
+        if message.get("type") != "audio":
+            await self.socket.send_text(data)
+            return
+        reply = message.get("reply_id")
+        if message.get("sample_rate") != 24000 or type(reply) is not int or reply < 0 or message.get("num_channels", 1) != 1:
+            raise RuntimeError("unexpected native playback PCM format or reply identity")
+        pcm = base64.b64decode(message["pcm16_b64"], validate=True)
+        if not pcm or len(pcm) % 2:
+            raise RuntimeError("invalid native playback PCM")
+        self.track.enqueue(pcm)
+
+
+async def open_native_playback(socket: Any) -> tuple[Any, NativePlaybackSocket]:
+    """Negotiate a loopback-only native audio track over the harness socket (needs aiortc)."""
+    import time
+    from fractions import Fraction
+
+    from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+    from av import AudioFrame
+
+    class PlaybackTrack(MediaStreamTrack):
+        kind = "audio"
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.pending = bytearray()
+            self.start: float | None = None
+            self.pts = 0
+
+        def enqueue(self, pcm: bytes) -> None:
+            if len(self.pending) + len(pcm) > 24000 * 2 * 2:
+                raise RuntimeError("native playback queue exceeded two seconds")
+            self.pending.extend(pcm)
+
+        async def recv(self) -> Any:
+            if self.start is None:
+                self.start = time.monotonic()
+            await asyncio.sleep(max(0, self.start + self.pts / 24000 - time.monotonic()))
+            size = 960  # 20 ms of mono 24 kHz PCM16
+            pcm = bytes(self.pending[:size])
+            del self.pending[:size]
+            frame = AudioFrame(format="s16", layout="mono", samples=480)
+            frame.planes[0].update(pcm.ljust(size, b"\0"))
+            frame.sample_rate = 24000
+            frame.pts = self.pts
+            frame.time_base = Fraction(1, 24000)
+            self.pts += 480
+            return frame
+
+    # No ICE servers: never attempt public STUN discovery.
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    track = PlaybackTrack()
+    pc.addTrack(track)
+    try:
+        msg = await asyncio.wait_for(socket.receive_json(), timeout=15)
+        if msg.get("type") != "native.offer" or not isinstance(msg.get("sdp"), str):
+            raise ValueError("native playback offer required")
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="offer"))
+        await pc.setLocalDescription(await pc.createAnswer())
+        await socket.send_json({"type": "native.answer", "sdp": pc.localDescription.sdp})
+        return pc, NativePlaybackSocket(socket, track)
+    except BaseException:
+        await pc.close()
+        raise
+
+
+def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
     _install_fakes()
     _install_egress_guard()
     app = FastAPI()
@@ -337,7 +423,8 @@ def build_app() -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"ok": "true"}
+        return {"ok": "true", "mode": "synthetic", "stt": "scripted_flux",
+                **({"scripted_render_smoke": "true"} if scripted_render_smoke else {})}
 
     @app.get("/harness/state")
     async def state() -> dict[str, Any]:
@@ -363,6 +450,14 @@ def build_app() -> FastAPI:
         from app.services.pipecat_voice.stt_factory import STT_FLUX
 
         await websocket.accept()
+        playback = websocket.query_params.get("playback", "pcm")
+        if playback not in {"pcm", "native"} or (playback == "native" and not scripted_render_smoke):
+            await websocket.close(code=1008, reason="unsupported playback arm")
+            return
+        capture_id = websocket.query_params.get("reply_reference")
+        if capture_id is not None and (not scripted_render_smoke or not re.fullmatch(r"[a-f0-9]{32}", capture_id)):
+            await websocket.close(code=1008, reason="invalid reply reference request")
+            return
         # Each socket resumes its own freshly seeded conversation, so durable
         # history and persistence can be asserted per session.
         conversation_id = websocket.query_params.get("conversation_id") or _seed()
@@ -377,13 +472,17 @@ def build_app() -> FastAPI:
         def record_dispatch(stage: str, meta: dict[str, Any]) -> None:
             STATE["dispatch_events"].append({"stage": stage, **meta})
 
+        native_peer = None
+        pipeline_socket: Any = websocket
+        if playback == "native":
+            native_peer, pipeline_socket = await open_native_playback(websocket)
         task, _meta = build_pipecat_voice_task(
-            websocket=websocket,
+            websocket=pipeline_socket,
             settings=get_settings(),
             org_id=ORG_ID,
             user_id=USER_ID,
             conversation_id=conversation_id,
-            stt_service=ScriptedFluxSTT(),
+            stt_service=ScriptedFluxSTT(explicit_transcript=scripted_render_smoke),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
             tts_service=tts,
             strict_injected_tts_generation=recovery_fault,
@@ -413,6 +512,8 @@ def build_app() -> FastAPI:
             if probe is not None:
                 probe.cancel()
                 await asyncio.gather(probe, return_exceptions=True)
+            if native_peer is not None:
+                await native_peer.close()
 
     return app
 
@@ -422,11 +523,12 @@ def main() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8799)
+    parser.add_argument("--scripted-render-smoke", action="store_true")
     args = parser.parse_args()
     # The spec reads /harness/state before and after a turn on one pooled
     # connection. Uvicorn closes idle keep-alive sockets after 5 s, so a turn
     # that takes about 5 s races the close and the second read gets ECONNRESET.
-    uvicorn.run(build_app(), host="127.0.0.1", port=args.port, log_level="info", timeout_keep_alive=120)
+    uvicorn.run(build_app(scripted_render_smoke=args.scripted_render_smoke), host="127.0.0.1", port=args.port, log_level="info", timeout_keep_alive=120)
 
 
 if __name__ == "__main__":
