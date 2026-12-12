@@ -2,19 +2,38 @@
   "deliveries": [
     {
       "k": "pending",
-      "status": 200
+      "v": {
+        "status": 200,
+        "body": "{\"received\":true}"
+      }
     },
     {
       "k": "active",
-      "status": 200
+      "v": {
+        "status": 200,
+        "body": "{\"received\":true}"
+      }
     },
     {
       "k": "invoice.paid",
-      "status": 200
+      "v": {
+        "status": 200,
+        "body": "{\"received\":true}"
+      }
+    },
+    {
+      "k": "cancel-scheduled",
+      "v": {
+        "status": 200,
+        "body": "{\"received\":true}"
+      }
     },
     {
       "k": "late-incomplete",
-      "status": 200
+      "v": {
+        "status": 200,
+        "body": "{\"received\":true}"
+      }
     }
   ],
   "initial": {
@@ -27,6 +46,9 @@
     "renews": true,
     "noInvoices": 1,
     "trialBanner": 1,
+    "planEnds": false,
+    "autoRenewPending": false,
+    "renewsAutomatically": true,
     "planHeading": "Billing and plan"
   },
   "pending": {
@@ -39,6 +61,9 @@
     "renews": false,
     "noInvoices": 1,
     "trialBanner": 0,
+    "planEnds": false,
+    "autoRenewPending": true,
+    "renewsAutomatically": false,
     "planHeading": "Billing and plan"
   },
   "confirmed": {
@@ -51,6 +76,24 @@
     "renews": true,
     "noInvoices": 1,
     "trialBanner": 0,
+    "planEnds": false,
+    "autoRenewPending": false,
+    "renewsAutomatically": true,
+    "planHeading": "Billing and plan"
+  },
+  "cancelScheduled": {
+    "label": "2b-cancel-scheduled",
+    "paymentPending": 0,
+    "active": 1,
+    "trial": 0,
+    "unavailable": 0,
+    "paid": 0,
+    "renews": false,
+    "noInvoices": 1,
+    "trialBanner": 0,
+    "planEnds": true,
+    "autoRenewPending": false,
+    "renewsAutomatically": false,
     "planHeading": "Billing and plan"
   },
   "late": {
@@ -63,10 +106,21 @@
     "renews": false,
     "noInvoices": 1,
     "trialBanner": 0,
+    "planEnds": false,
+    "autoRenewPending": true,
+    "renewsAutomatically": false,
     "planHeading": "Billing and plan"
   },
   "consoleErrors": [
     "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector"
   ],
-  "consoleErrorsOther": []
+  "consoleErrorsOther": [],
+  "run": {
+    "code_commit": "2a63bcf7d (development 5f5a91f90 merged) + spec d3fff4f8a",
+    "stack": "disposable local Supabase + backend + next dev, fixture Stripe events signed with a disposable secret",
+    "backend_web_egress_attempts": 0,
+    "stripe_calls": 0,
+    "browser": "non-loopback requests aborted",
+    "result": "PASS"
+  }
 }
