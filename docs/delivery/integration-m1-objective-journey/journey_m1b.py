@@ -370,4 +370,56 @@ print("READBACK", receipts, run_row)
 if run_row and run_row[0] != "completed" or not receipts or receipts[0] == 0:
     finish(f"FIRST_BREAK: 8 approved run ended {run_row} with {receipts[0] if receipts else 0} write receipts; "
            f"stand-in writes={len(nango_state.snapshot()['writes'])}", 2)
-finish("REACHED 8 (governed write); see readback and fixture writes", 0)
+# ---- 8+ checkpoints (7658201223 / 7659064930). All reads are labeled diagnostic; gates use them only to report.
+def _receipts():
+    with psycopg.connect(config["DB_URL"], autocommit=True) as db:
+        return [dict(zip(("id", "key", "status", "action", "settlement", "committed"), r)) for r in db.execute(
+            """SELECT id::text, idempotency_key, status, invoke_action, result->>'settlement',
+                      dispatch_committed_at IS NOT NULL FROM write_invoke_idempotency
+               WHERE authority_run_id = %s ORDER BY created_at""", (run_id,)).fetchall()]
+def _writes():
+    return [w for w in nango_state.snapshot()["writes"]]
+r8, w8 = _receipts(), _writes()
+log.append({"checkpoint_8": {"receipts": r8, "standin_writes": len(w8)}})
+print("CHECKPOINT_8", r8, len(w8))
+if len(w8) != 1 or len(r8) != 1:
+    finish(f"FIRST_BREAK: 8a expected exactly one governed effect and one receipt; writes={len(w8)} receipts={len(r8)}", 2)
+rc = r8[0]
+settlement = "manual_or_restart_reconciliation" if rc["settlement"] == "reconciliation" else "normal_worker_commit"
+log.append({"settlement_path": settlement})
+if rc["status"] == "uncertain":
+    finish("UNCERTAIN: 8b receipt is uncertain (insufficient readback); recorded as uncertain, not success", 3)
+if rc["status"] != "completed" or not rc["committed"]:
+    finish(f"FIRST_BREAK: 8b receipt status={rc['status']} committed={rc['committed']}", 2)
+# 8c replay: same approval and same execute idempotency key again; nothing new may happen
+step("8c replay approval after write", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer_auth,
+     json={}), ok=lambda x: True, stop=False)
+step("8c replay execute with the same Idempotency-Key", http.post(
+     f"/api/goals/objectives/{oid}/execute", headers={**client_auth, "Idempotency-Key": "m1-" + oid},
+     json={"revisionId": conf["revisionId"]}), ok=lambda x: True, stop=False)
+r8c, w8c = _receipts(), _writes()
+log.append({"checkpoint_8c": {"receipts": r8c, "standin_writes": len(w8c)}})
+if len(w8c) != 1 or [x["id"] for x in r8c] != [rc["id"]]:
+    finish(f"FIRST_BREAK: 8c replay added effects/receipts; writes={len(w8c)} receipts={len(r8c)}", 2)
+# 9 measurement: dispatch alone earns nothing; credit only after an independent measurement
+p9 = step("9a progress after the write", http.get(f"/api/goals/objectives/{oid}/progress", headers=client_auth))
+credit_keys = ("creditedReceipts", "measurementsAwaitingVerification", "measurementsClosedWithoutCredit",
+               "verifiedWithoutReceipt", "attributedToObjective")
+def _find(o):
+    if isinstance(o, dict):
+        if "creditedReceipts" in o:
+            return {k: o.get(k) for k in credit_keys}
+        for v in o.values():
+            f = _find(v)
+            if f: return f
+    if isinstance(o, list):
+        for v in o:
+            f = _find(v)
+            if f: return f
+    return None
+c9 = _find(p9)
+log.append({"checkpoint_9a_credit": c9})
+if not c9 or c9["creditedReceipts"] != 0 or not c9["measurementsAwaitingVerification"]:
+    finish(f"FIRST_BREAK: 9a credit before independent measurement or no pending measurement: {c9}", 2)
+finish(f"REACHED 9a: one effect, one receipt ({settlement}), replay inert, measurement pending; "
+       "independent measurement (9b) is a separate owner-run step", 0)
