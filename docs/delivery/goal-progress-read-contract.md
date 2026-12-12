@@ -95,3 +95,30 @@ that is a routing decision for whoever owns turn routing and the mode lists. It
 could be a goal-progress escalation like the existing run-history and schedules
 escalations in `agent_intelligence.py`, or adding the tool to `fast` mode. Core
 has not made that change.
+
+## Current revision for the signed-in client (`revisionId`)
+
+`POST /api/goals/objectives/{id}/inputs/confirm` and a prepared
+`POST /api/goals/objectives/{id}/execute` need `revisionId` to equal the
+Objective's current plan revision. These responses return it:
+
+| Response | `revisionId` |
+|---|---|
+| `POST /api/goals/objectives` | The revision just stored. |
+| `POST /api/goals/objectives/{id}/replan` | The new revision. A replan that saved nothing returns the current one. |
+| `GET /api/goals/objectives/{id}/progress` | The current revision. After a confirmation, this is the prepared revision that confirmation returned. |
+
+- `inputs/confirm` also returns `revisionId` for the prepared revision it
+  stored; that behaviour is unchanged.
+- The value is a UUID string, or `null` when the store returned no row. The
+  backend never guesses it from a later read.
+- A superseded revision is refused. Confirmation answers
+  `clarification_required` and stores nothing; a prepared execute answers 409.
+  Re-read progress or replan, then retry.
+- The chat and Voice tool keeps its fixed field list and doesn't carry
+  `revisionId`. Confirming inputs is an admin action in the signed-in client.
+- No authorization, storage or migration change: the routes keep their
+  dependencies, and the id is the existing `goal_plans.id`.
+- Tests: `tests/db/test_objective_revision_handoff_pg.py` (disposable
+  PostgreSQL; registered create → progress → replan → stale refusal → confirm →
+  progress → stale execute) and `tests/services/test_objective_revision_contract.py`.
