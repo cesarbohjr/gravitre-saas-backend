@@ -1,0 +1,112 @@
+name: Voice render startup (candidate, provider-free)
+
+# CANDIDATE: awaiting workflow-owner approval (issue #638, QA06). Not enabled:
+# the only trigger is workflow_dispatch, which GitHub offers only once this file
+# is on the default branch. No push / pull_request / schedule trigger.
+#
+# Runs only the three "provider-free matched render startup" browser cases
+# (e2e/voice-duplex-browser.spec.ts) against the scripted Pipecat harness with
+# --scripted-render-smoke: scripted STT, tone TTS, in-memory Supabase, and the
+# harness egress guard. No repository secrets, no deploy, no live provider, no
+# network credential. The existing voice-duplex-guard.yml is left unchanged.
+#
+# All three cases must pass; a skip counts as a failure so a silently skipped
+# case cannot read as green.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voice-render-startup-candidate
+  cancel-in-progress: false
+
+jobs:
+  render-startup:
+    name: Provider-free render startup (3 cases)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VOICE_BROWSER_LIVE_PROVIDER: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Reclaim unused runner toolchains before Python installation
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install backend dependencies (Pipecat harness + pinned native RTP arm)
+        env:
+          PIP_NO_CACHE_DIR: "1"
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir -r requirements.txt
+          python -m pip install --no-cache-dir -r tests/e2e/native-rtp-constraints.txt
+
+      - name: Harness unit check (scripted render mode, subprocess)
+        working-directory: backend
+        run: python -m pytest -q -p no:cacheprovider tests/e2e/test_scripted_render_harness.py
+
+      - name: Install root + web dependencies
+        run: |
+          npm install
+          cd apps/web && pnpm install --frozen-lockfile
+
+      # Chromium version is pinned by the lockfile's @playwright/test.
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run the three render startup cases
+        run: >-
+          npx playwright test --config=playwright.voice.config.ts
+          -g "matched render startup"
+          --reporter=list,json
+        env:
+          CI: "true"
+          PLAYWRIGHT_JSON_OUTPUT_NAME: render-results.json
+          PLAYWRIGHT_BASE_URL: http://localhost:3021
+          NEXT_PUBLIC_PLAYWRIGHT_E2E: "1"
+          PLAYWRIGHT_E2E: "1"
+          PIPECAT_HARNESS_URL: http://127.0.0.1:8799
+          PIPECAT_HARNESS_PYTHON: python
+          VOICE_SCRIPTED_RENDER_SMOKE: "1"
+
+      - name: Count render cases (expect 3 passed, 0 skipped, 0 failed)
+        if: always()
+        run: |
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("render-results.json", "utf8"));
+            const s = r.stats || {};
+            const line = `expected=${s.expected ?? 0} skipped=${s.skipped ?? 0} unexpected=${s.unexpected ?? 0} flaky=${s.flaky ?? 0}`;
+            console.log(line);
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, `render startup: ${line}\n`);
+            if ((s.expected ?? 0) !== 3 || (s.skipped ?? 0) !== 0 || (s.unexpected ?? 0) !== 0 || (s.flaky ?? 0) !== 0) process.exit(1);
+          '
+
+      - name: Upload Playwright artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-render-startup-candidate
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            render-results.json
+            test-results/
