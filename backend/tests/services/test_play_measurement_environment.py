@@ -106,3 +106,35 @@ def test_reader_checks_returned_connector(monkeypatch, returned):
     assert invoke.call_args.args[0].connector_id == "c2"
     assert invoke.call_args.args[0].environment_name == "qa"
     assert result["current"] == ({"value": 7} if returned == "c2" else None)
+
+
+def test_unscoped_observations_cannot_reach_measurement_writer(monkeypatch):
+    from datetime import datetime, timezone
+    from app.outcome_packs import observation_operands as operands, registry
+    from app.services import tool_service
+
+    monkeypatch.setattr(tool_service, "invoke_tool", Mock(return_value=SimpleNamespace(
+        connector_id="c2", success=True, data={"value": 7})))
+    monkeypatch.setattr(m, "read_params", lambda *a, **k: {})
+    monkeypatch.setattr(m, "_existing_decisions", lambda *a: set())
+    recipe = SimpleNamespace(read_action="fixture.read", baseline_read=False,
+                             contributions=[SimpleNamespace(metric_key="metric")],
+                             measure_after_hours=0, measure_window_days=30)
+    monkeypatch.setattr(registry, "get_recipe", lambda _: (None, recipe))
+    monkeypatch.setattr(operands, "recipe_uses_observations", lambda _: True)
+    observations = Mock(side_effect=AssertionError("unscoped observation read"))
+    monkeypatch.setattr(operands, "observation_operands", observations)
+    writer = Mock()
+    monkeypatch.setattr(m, "_write_decision", writer)
+    reader = m.tool_reader(client(), "o1", object(), environment_name="qa", connector_id="c2")
+    summary = m.measure_actioned_row(client(), "o1", {
+        "id": "outcome", "created_at": "2026-12-01T00:00:00+00:00",
+        "metadata": {"verification_state": "ACTIONED", "source_record_candidates": [
+            {"system": "fixture", "record_type": "ticket", "record_id": "1", "recipe_key": "recipe"}
+        ]},
+    }, reader=reader, now=datetime(2026, 12, 2, tzinfo=timezone.utc))
+    assert summary.pending == 1
+    assert summary.verified == summary.failed == 0
+    assert summary.exceptions[0]["kind"] == "evidence_gap"
+    observations.assert_not_called()
+    writer.assert_not_called()
