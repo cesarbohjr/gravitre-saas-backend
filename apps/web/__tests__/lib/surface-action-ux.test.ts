@@ -14,7 +14,9 @@ describe("surface action UX regressions", () => {
   it("makes custom capability persistence state explicit", () => {
     const editor = readFileSync(resolve(webRoot, "components/gravitre/agent-profile-editors.tsx"), "utf8")
     expect(editor).toMatch(/Save capabilities/)
-    expect(editor).toMatch(/disabled=\{saving \|\| !dirty\}/)
+    // Unavailable with nothing to save; while saving it stays focusable but busy (aria-disabled).
+    expect(editor).toMatch(/disabled=\{!saving && !dirty\}/)
+    expect(editor).toMatch(/aria-disabled=\{saving \|\| undefined\}/)
   })
 
   it("uses intent-based Model Studio destinations instead of workspace jargon", () => {
