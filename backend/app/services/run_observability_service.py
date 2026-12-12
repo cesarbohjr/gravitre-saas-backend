@@ -258,6 +258,9 @@ def build_run_observability(
 
     # Replay path: ordered public actions without private CoT.
     replay: list[dict[str, Any]] = []
+    from app.workflows.step_attempts import attempt_fields, interrupted_attempts
+
+    interrupted = interrupted_attempts(final_status, steps)
     for step in sorted(steps, key=lambda s: int(s.get("order_index") or s.get("step_index") or 0)):
         replay.append(
             {
@@ -268,6 +271,7 @@ def build_run_observability(
                 "status": step.get("status"),
                 "startedAt": step.get("started_at") or step.get("startedAt"),
                 "completedAt": step.get("completed_at") or step.get("completedAt"),
+                **attempt_fields(step.get("id"), interrupted),
             }
         )
     for tool in _tool_calls_from_audit(audit_events):

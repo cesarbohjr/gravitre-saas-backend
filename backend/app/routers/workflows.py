@@ -576,7 +576,9 @@ def _workflow_names_for_ids(client, org_id: str, workflow_ids: list[str]) -> dic
     return names
 
 
-def _run_step_out(s: dict) -> dict:
+def _run_step_out(s: dict, interrupted: dict[str, str] | None = None) -> dict:
+    from app.workflows.step_attempts import attempt_fields
+
     return {
         "id": str(s["id"]),
         "nodeId": str(s.get("node_id")) if s.get("node_id") else None,
@@ -591,6 +593,8 @@ def _run_step_out(s: dict) -> dict:
         "inputSnapshot": s.get("input_snapshot"),
         "outputSnapshot": s.get("output_snapshot"),
         "isRetryable": bool(s.get("is_retryable")),
+        # Additive, read-only: an earlier attempt a later one replaced (status stays as stored).
+        **attempt_fields(s.get("id"), interrupted or {}),
     }
 
 
@@ -4488,7 +4492,10 @@ async def get_run(
         "parameters": params,
         "definitionSnapshot": snapshot,
     }
-    return {"run": run_out, "steps": [_run_step_out(s) for s in steps]}
+    from app.workflows.step_attempts import interrupted_attempts
+
+    interrupted = interrupted_attempts(run.get("status"), steps)
+    return {"run": run_out, "steps": [_run_step_out(s, interrupted) for s in steps]}
 
 
 @runs_router.get("")

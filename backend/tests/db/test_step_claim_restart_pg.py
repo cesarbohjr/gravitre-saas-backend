@@ -350,13 +350,14 @@ def test_generic_refusal_neither_reconciles_nor_dispatches(tmp_path):
 
 
 def test_settled_restart_readback_status_and_operations(tmp_path):
-    """Exact consumer readback after the restart settles: run-level status vs. the interrupted row.
+    """Customer readback after the restart settles: the interrupted attempt is told apart, read-only.
 
     Runs the real execution-outcome finalizer, then reads the supported customer paths: run
     detail (``GET /api/workflows/runs/{id}``), the run observability console
-    (``GET /api/runs/{id}/observability``) and the stale-run sweep's decision. Records today's
-    result: the run reads completed and verified everywhere, but the step readbacks still list
-    the interrupted claim's row as ``running`` beside the settled one.
+    (``GET /api/runs/{id}/observability``) and the stale-run sweep's decision. The run reads
+    completed and verified everywhere. The interrupted claim's row keeps its stored
+    ``running`` status (staging matches it on redelivery) and gains the additive
+    ``attemptDisposition='interrupted'`` with ``supersededBy`` naming the settled attempt.
     """
     from datetime import datetime, timedelta
 
@@ -371,8 +372,11 @@ def test_settled_restart_readback_status_and_operations(tmp_path):
         db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
         trace = tmp_path / "worker2.jsonl"
         run_worker(pg.host, str(pg.port), "restart", "", str(trace), "full", "real")
-        assert [t[0] for t in _trace(trace)][-1] == "reconcile_write_invoke_idempotency"
+        assert [tuple(t) for t in _trace(trace)] == [
+            STAGE_DUPLICATE, CLAIM_RECONCILE, (*READ_BACK, "full"),
+            ("reconcile_write_invoke_idempotency", "completed", "reconciled", None)]
         assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
+        stored = db.execute("SELECT id::text, status FROM workflow_steps ORDER BY started_at").fetchall()
 
         app = FastAPI()
         app.include_router(workflows.router)
@@ -382,17 +386,33 @@ def test_settled_restart_readback_status_and_operations(tmp_path):
             workflows.get_org_context: lambda: ORG, workflows.get_environment_context: lambda: "acceptance",
             workflows.get_settings: lambda: SimpleNamespace()})
         client = SimpleNamespace(table=lambda name: Query(db, name, lambda: None))
-        with patch.object(workflows, "get_supabase_client", lambda _: client), \
-                patch.object(workflows, "_workflow_names_for_ids", lambda *_a: {}):  # no workflows table here
-            http = TestClient(app)
-            detail = http.get(f"/api/workflows/runs/{RUN}")
-            console = http.get(f"/api/runs/{RUN}/observability")
-        assert detail.status_code == console.status_code == 200
 
-        # Run level: completed, verified, no error, nothing in flight.
-        run = detail.json()["run"]
-        assert (run["status"], run["errorMessage"]) == ("completed", None) and run["completedAt"]
-        assert console.json()["finalResult"]["status"] == "completed"
+        def read():
+            with patch.object(workflows, "get_supabase_client", lambda _: client), \
+                    patch.object(workflows, "_workflow_names_for_ids", lambda *_a: {}):  # no workflows table here
+                http = TestClient(app)
+                detail = http.get(f"/api/workflows/runs/{RUN}")
+                console = http.get(f"/api/runs/{RUN}/observability")
+            assert detail.status_code == console.status_code == 200
+            return detail.json(), console.json()
+
+        def check(detail, console):
+            # Run level: completed, verified, no error, nothing in flight.
+            run = detail["run"]
+            assert (run["status"], run["errorMessage"]) == ("completed", None) and run["completedAt"]
+            assert console["finalResult"]["status"] == "completed"
+            # Step level: stored statuses unchanged; only the replaced attempt carries a disposition.
+            (settled_id, _),  = [r for r in stored if r[0] != registered]
+            steps = {s["id"]: s for s in detail["steps"]}
+            assert {k: (v["status"], v["attemptDisposition"], v["supersededBy"]) for k, v in steps.items()} == {
+                registered: ("running", "interrupted", settled_id), settled_id: ("completed", None, None)}
+            assert steps[registered]["completedAt"] is None and steps[settled_id]["completedAt"]
+            replay = {r["id"]: (r["status"], r["attemptDisposition"], r["supersededBy"])
+                      for r in console["replay"] if r["kind"] == "step"}
+            assert replay == {registered: ("running", "interrupted", settled_id),
+                              settled_id: ("completed", None, None)}
+
+        check(*read())
         rollup, = db.execute("SELECT metadata->'outcome_rollup' FROM intelligence_outcome_events "
                              "WHERE outcome_event='workflow_executed'").fetchone()
         assert {k: rollup[k] for k in ("consequential", "verified", "unverified", "status")} == {
@@ -403,15 +423,12 @@ def test_settled_restart_readback_status_and_operations(tmp_path):
                                          threshold=timedelta(minutes=30),
                                          verifying_threshold=timedelta(minutes=30)) is None
 
-        # Step level, recorded as found: the interrupted row reads as an active step of a completed run,
-        # with nothing marking it as the earlier, interrupted attempt. (It is also what staging matches
-        # on redelivery, so it cannot simply be moved off ``running``.)
-        steps = {s["id"]: s for s in detail.json()["steps"]}
-        assert set(steps) == {registered, *(r for r, *_ in db.execute(
-            "SELECT id::text FROM workflow_steps WHERE id<>%s", (registered,)).fetchall())} and len(steps) == 2
-        interrupted = steps.pop(registered)
-        settled, = steps.values()
-        assert (interrupted["status"], interrupted["completedAt"], interrupted["errorMessage"]) == ("running", None, None)
-        assert (settled["status"], settled["name"]) == ("completed", STEP) and settled["completedAt"]
-        replay = {r["id"]: r["status"] for r in console.json()["replay"] if r["kind"] == "step"}
-        assert replay == {registered: "running", settled["id"]: "completed"}
+        # Repeat delivery of the finished run: the worker's terminal guard repeats nothing, and the readback
+        # (and every stored row) is unchanged; the readback itself wrote nothing.
+        for name in ("worker3", "worker4"):
+            assert _restart(pg, tmp_path, name) == []
+        assert db.execute("SELECT status, writes FROM fixture_tickets").fetchone() == (4, 1)
+        assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
+        assert _links(db) == [(registered,)]
+        check(*read())
+        assert db.execute("SELECT id::text, status FROM workflow_steps ORDER BY started_at").fetchall() == stored
