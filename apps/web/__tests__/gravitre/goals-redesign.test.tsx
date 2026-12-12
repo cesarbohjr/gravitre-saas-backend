@@ -282,7 +282,10 @@ describe("Goals page", () => {
     expect(host.querySelector('a[href="/goals/new"]')).toBeNull()
     const row = host.querySelector(".go-row")!
     expect(row.textContent).toContain("19of 34")
-    expect(row.textContent).toContain("4 awaiting confirmation, not counted")
+    // Core 3974b89f: an action can be credited on one measurement and still owe another, so "awaiting" never
+    // claims the action is uncounted (goal-progress-read-contract: "Still being confirmed").
+    expect(row.textContent).toContain("4 actions still being confirmed")
+    expect(row.textContent).not.toContain("awaiting confirmation, not counted")
     expect(row.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("56")
     // Core has no lifecycle route for these goals: no pause, complete, cancel or edit.
     const items = [...row.querySelectorAll("[data-menu-item]")].map((b) => b.textContent)

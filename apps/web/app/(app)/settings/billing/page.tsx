@@ -167,6 +167,7 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
     planKnown &&
     subStatus !== "canceled" &&
     subStatus !== "unknown" &&
+    subStatus !== "pending" &&
     !subscription?.cancel_at_period_end
   // Stripe's unit amount for the live Price on the subscription (grandfathered
   // prices stay put); the catalog list price only when Stripe gave no Price.
@@ -445,8 +446,12 @@ function BillingPageInner({ isAdmin, adminChecking = false }: { isAdmin: boolean
         price={price}
         showAutoRenew={planKnown && subStatus !== "canceled"}
         autoRenewOn={autoRenewEnabled}
-        autoRenewText={autoRenewLine(autoRenewEnabled, subscription?.current_period_end)}
-        autoRenewDisabled={isProcessing || overviewLoading || !isAdmin}
+        autoRenewText={autoRenewLine(autoRenewEnabled, subscription?.current_period_end, {
+          status: subStatus,
+          cancelScheduled: Boolean(subscription?.cancel_at_period_end),
+        })}
+        // Nothing to renew or cancel until the payment is confirmed; the switch stays off and inert while pending.
+        autoRenewDisabled={isProcessing || overviewLoading || !isAdmin || subStatus === "pending"}
         autoRenewHint={!isAdmin && !adminChecking ? "Admin access is required to change auto renew." : null}
         onAutoRenew={(checked) => void handleAutoRenewToggle(checked)}
         canUpgrade={planKnown}

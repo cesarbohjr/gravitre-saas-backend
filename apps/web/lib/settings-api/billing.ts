@@ -235,6 +235,9 @@ export function billingStatusMeta(status: string, loading: boolean): { label: st
       return { label: "Trial", tone: "blue", live: true }
     case "past_due":
       return { label: "Past due", tone: "amber", live: false }
+    case "pending":
+      // Checkout started but Stripe hasn't confirmed payment (org_billing `pending`). Never shown as live or paid.
+      return { label: "Payment pending", tone: "amber", live: false }
     case "canceled":
       return { label: "Canceled", tone: "neutral", live: false }
     default:
@@ -244,7 +247,9 @@ export function billingStatusMeta(status: string, loading: boolean): { label: st
 
 /** Normalized subscription status: org_billing wins, "cancelled" spelled the Stripe way. */
 export function subscriptionStatus(overview: BillingOverview | undefined): string {
-  const raw = String(overview?.subscription?.status || overview?.billing_status || "unknown")
+  // org_billing.billing_status is Core's authoritative state; the subscription row (e.g. `inactive` for a Stripe
+  // `incomplete` checkout) is only a fallback when it is missing.
+  const raw = String(overview?.billing_status || overview?.subscription?.status || "unknown")
     .trim()
     .toLowerCase()
   return raw === "cancelled" ? "canceled" : raw || "unknown"
@@ -270,11 +275,23 @@ export function renewalLine(status: string, periodEnd: string | null | undefined
   if (!date) return null
   if (status === "canceled" || cancelAtPeriodEnd) return `Access ends ${date}`
   if (status === "trialing") return `Trial ends ${date}`
+  if (status === "pending") return null
   return `Renews ${date}`
 }
 
-export function autoRenewLine(on: boolean, periodEnd: string | null | undefined): string {
+/**
+ * Auto renew card copy. "Your plan ends on …" is cancellation copy, so it is shown only when a cancel at period end
+ * is actually scheduled (Stripe `cancel_at_period_end`). A payment still awaiting confirmation (status "pending") is
+ * not a cancellation and has no confirmed renewal date yet, so it names neither (Integration readback 7654802470).
+ */
+export function autoRenewLine(
+  on: boolean,
+  periodEnd: string | null | undefined,
+  context: { status?: string; cancelScheduled?: boolean } = {},
+): string {
   const date = longDate(periodEnd)
   if (on) return date ? `Renews automatically on ${date}` : "Renews automatically at the end of each period"
-  return date ? `Your plan ends on ${date}. Turn this back on any time before then.` : "Auto renew is off"
+  if (context.status === "pending") return "Auto renew starts once your payment is confirmed."
+  if (context.cancelScheduled && date) return `Your plan ends on ${date}. Turn this back on any time before then.`
+  return "Auto renew is off"
 }

@@ -5,12 +5,14 @@ can't disagree about which Objectives a workspace may read.
 
 The assistant result is bound to the turn that read it. It is never cached,
 and ``progress_read_is_current`` rejects it in any other turn or conversation,
-so a spoken answer can't reuse an earlier turn's numbers. The three result
+so a spoken answer can't reuse an earlier turn's numbers. These result
 states stay separate and are never summed:
 
 * ``attributedToObjective``: verified in the source system and credited
   through a same-run durable receipt;
-* ``actionsAwaitingVerification``: approved or dispatched, not yet verified;
+* ``actionsAwaitingVerification``: actions with a required measurement still due
+  (``measurementsAwaitingVerification`` counts those measurements);
+* ``measurementsClosedWithoutCredit``: decided with no credit, final;
 * ``verifiedWithoutReceipt``: verified movement without a same-run receipt,
   never credited to this Objective.
 
@@ -37,7 +39,9 @@ _REFUSALS = {
 
 RESULT_STATES = {
     "attributedToObjective": "Verified in the source system and credited to this Objective by a same-run receipt.",
-    "actionsAwaitingVerification": "Approved or dispatched, not yet verified. Not a result.",
+    "actionsAwaitingVerification": "Actions with at least one required measurement not decided yet. Not a result.",
+    "measurementsAwaitingVerification": "Required measurements of those actions not decided yet.",
+    "measurementsClosedWithoutCredit": "Measurements decided with no credit: failed, inconclusive, or already claimed by another action. Final, not pending.",
     "verifiedWithoutReceipt": "Verified movement without a same-run receipt. Not credited to this Objective.",
     "current": "Independently measured business metric. Not attributed to this Objective.",
 }
@@ -166,6 +170,8 @@ def assistant_objective_progress(
         "metrics": progress["metrics"],
         "attributedToObjective": progress["attributedToObjective"],
         "actionsAwaitingVerification": progress["actionsAwaitingVerification"],
+        "measurementsAwaitingVerification": progress["measurementsAwaitingVerification"],
+        "measurementsClosedWithoutCredit": progress["measurementsClosedWithoutCredit"],
         "verifiedWithoutReceipt": progress["verifiedWithoutReceipt"],
         "resultStates": RESULT_STATES,
         "truthRule": progress["truthRule"],

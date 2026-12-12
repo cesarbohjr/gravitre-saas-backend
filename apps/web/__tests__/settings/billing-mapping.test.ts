@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { BillingUsageResponse } from "@/types/api"
 import {
   autoRenewLine,
+  billingStatusMeta,
   cardExpiry,
   cardTitle,
   defaultPaymentMethod,
@@ -76,9 +77,31 @@ describe("Billing plan card", () => {
     expect(autoRenewLine(false, null)).toBe("Auto renew is off")
   })
 
-  it("normalizes the cancelled spelling and prefers the subscription status", () => {
+  it("auto renew copy: pending payment is not a cancellation; ends-copy only for a scheduled cancel", () => {
+    const end = "2026-11-17T12:00:00Z"
+    const pending = autoRenewLine(false, end, { status: "pending", cancelScheduled: false })
+    expect(pending).toBe("Auto renew starts once your payment is confirmed.")
+    expect(pending).not.toMatch(/ends|November|2026/)
+    expect(autoRenewLine(false, end, { status: "active", cancelScheduled: true })).toMatch(
+      /^Your plan ends on .+\. Turn this back on any time before then\.$/,
+    )
+    expect(autoRenewLine(false, end, { status: "past_due", cancelScheduled: false })).toBe("Auto renew is off")
+  })
+
+  it("normalizes the cancelled spelling; org_billing's status wins over the subscription row", () => {
     expect(subscriptionStatus({ billing_status: "cancelled" } as never)).toBe("canceled")
     expect(subscriptionStatus(undefined)).toBe("unknown")
+    // Integration's offline billing probe (7653972049): a Stripe `incomplete` subscription leaves the row `inactive`
+    // while org_billing says `pending`. The page must say payment is pending, not "Unavailable".
+    expect(subscriptionStatus({ billing_status: "pending", subscription: { status: "inactive" } } as never)).toBe("pending")
+    expect(subscriptionStatus({ billing_status: "active", subscription: { status: "inactive" } } as never)).toBe("active")
+    expect(subscriptionStatus({ subscription: { status: "past_due" } } as never)).toBe("past_due")
+  })
+
+  it("labels a pending payment honestly: not live, no renewal promised", () => {
+    expect(billingStatusMeta("pending", false)).toEqual({ label: "Payment pending", tone: "amber", live: false })
+    expect(renewalLine("pending", "2026-11-17T12:00:00Z", false)).toBeNull()
+    expect(billingStatusMeta("inactive", false).label).toBe("Unavailable")
   })
 })
 
