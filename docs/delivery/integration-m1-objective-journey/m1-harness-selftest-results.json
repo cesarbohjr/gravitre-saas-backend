@@ -1,13 +1,26 @@
 {
   "kind": "HARNESS SELF-TEST, NOT M1 ACCEPTANCE",
-  "combined_tree": {"head_local": "59e74b9798cb309010adfa813893b2ef0474e172", "tree": "e0cc316af3b0e62300160857bc8457d496142269",
-                    "parts": ["Core ca3c0a851a32df7f6f22296796f3059603dd1cd5", "development a8c20970e1eda3c43bf9793d48a91cf3916088ba", "5523e88e4", "898350f90"]},
+  "combined_tree": {
+    "head_local": "59e74b9798cb309010adfa813893b2ef0474e172",
+    "tree": "e0cc316af3b0e62300160857bc8457d496142269",
+    "parts": [
+      "Core ca3c0a851a32df7f6f22296796f3059603dd1cd5",
+      "development a8c20970e1eda3c43bf9793d48a91cf3916088ba",
+      "5523e88e4",
+      "898350f90"
+    ]
+  },
   "harness": "journey_m1b.py + m1_child.py + run_m1_selftests.sh (this folder)",
-  "write_spine_flags": {"WRITE_AUTHORITY_MODE": "enforce", "WRITE_INVOKE_IDEMPOTENCY_ENABLED": "true", "NEXUS_DURABLE_CORE_HANDOFF_ENABLED": "true",
-                        "note": "defaults are off; earlier Integration M1 runs never set them, so their 'requires observed step lineage' stop was the flag gate (tool_service.py:5376-5378)"},
+  "write_spine_flags": {
+    "WRITE_AUTHORITY_MODE": "enforce",
+    "WRITE_INVOKE_IDEMPOTENCY_ENABLED": "true",
+    "NEXUS_DURABLE_CORE_HANDOFF_ENABLED": "true",
+    "note": "defaults are off; earlier Integration M1 runs never set them, so their 'requires observed step lineage' stop was the flag gate (tool_service.py:5376-5378)"
+  },
   "real_first_break_without_selftest_switches": {
     "stop": "write step: WriteIdempotencyUnavailable 'Prepared Objective has no observed step lineage' (tool_service.py:5403)",
-    "provider_writes": 0, "receipts": 0,
+    "provider_writes": 0,
+    "receipts": 0,
     "prerequisite": "Nexus reviewer: register_nexus_observed_handoff for the selected write row"
   },
   "selftest_switches": {
@@ -34,5 +47,57 @@
     "O1 ledger rows (ACTIONED, VERIFIED, learning) carry recommendation_id null; attribution to the recommendation is only via run -> core_planner_step_handoffs.observed_recommendation_id."
   ],
   "egress": 0,
-  "not_done": ["signed-in browser variant", "real Nexus reviewer", "Core C1", "any product change"]
+  "not_done": [
+    "signed-in browser variant",
+    "real Nexus reviewer",
+    "Core C1",
+    "any product change"
+  ],
+  "corrected_distinction": {
+    "feature_gate_refusal": "With WRITE_AUTHORITY_MODE / WRITE_INVOKE_IDEMPOTENCY_ENABLED / NEXUS_DURABLE_CORE_HANDOFF_ENABLED at their defaults (off), the write step stops at the flag gate (tool_service.py:5376-5378). Earlier Integration M1 runs reported this as 'requires observed step lineage'; it was the gate, not missing lineage.",
+    "missing_reviewer_lineage": "With the three flags on and no self-test switch, the first real break is tool_service.py:5403 WriteIdempotencyUnavailable 'Prepared Objective has no observed step lineage': no Nexus register_nexus_observed_handoff for the selected write row. 0 provider writes, 0 receipts.",
+    "consequence": "Earlier 'lineage' first-break reports are superseded by this split; only the second is a Nexus prerequisite."
+  },
+  "diagnostic_substitutes": {
+    "JOURNEY_SELFTEST_ATTESTOR": "reviewer",
+    "JOURNEY_SELFTEST_RATELIMIT": "dispatch",
+    "JOURNEY_SELFTEST_WORKER_RUN_LOOKUP": "dispatch (worker)",
+    "JOURNEY_SELFTEST_ACTIONED": "verification",
+    "JOURNEY_SELFTEST_MEASURE_PREFLIGHT": "measurement",
+    "acceptance_mode": "m1_acceptance.evaluate refuses every one, declared or visible in rows (candidate 6c5badf02)"
+  },
+  "findings_tracking": {
+    "F1": {
+      "owner": "Core connector/dispatch",
+      "status": "claimed 7660802822 (branch claude/exciting-tesla-w9v7jy)"
+    },
+    "F2": {
+      "owner": "unassigned (Core)",
+      "status": "recorded, not claimed; blocks A1 on real rows"
+    },
+    "F3": {
+      "owner": "Core worker recovery",
+      "status": "claimed 7660725102 (branch claude/magical-lovelace-b9p1wg)"
+    },
+    "F4": {
+      "owner": "Core worker recovery",
+      "status": "claimed 7660725102 (branch claude/magical-lovelace-b9p1wg)"
+    },
+    "F5": {
+      "owner": "unassigned (Core, play_outcome_measurement.py)",
+      "status": "recorded, not claimed"
+    },
+    "O1": {
+      "owner": "unassigned (Core or Nexus)",
+      "status": "recorded, not claimed; A4 accepts the run's single handoff recommendation meanwhile"
+    },
+    "integration_does_not_implement": true
+  },
+  "outcomes_kept_separate": [
+    "clean (sufficient)",
+    "clean-insufficient (negative measurement)",
+    "kill-full (interrupted)",
+    "kill-incomplete (interrupted, uncertain)",
+    "reinstall"
+  ]
 }

@@ -54,9 +54,9 @@ Uses Core's provider-free Nango/Freshservice stand-in (`backend/tests/e2e/nango_
 
 FIXTURE: these qualify the assertions. They are not M1 acceptance.
 
-- **Candidate:** `bae00423d` / tree `3d76e7adc`, which is development `090b1c62` plus two test-only files and no product change.
-- **Verdict:** `m1_acceptance.evaluate(readback)` decides A1–A8 from raw rows and does not import the product. It returns `assertions_pass` and `m1_accepted` separately. Only a registered readback, with no `JOURNEY_SELFTEST_*` switch and a candidate SHA and tree, can be accepted.
-- **Tests:** `test_m1_acceptance_assertions.py` has 42 cases:
+- **Candidate:** `6c5badf02` / tree `84525b60e`, which is development `090b1c62` plus two test-only files (commits `bae00423d` and `6c5badf02`) and no product change.
+- **Verdict:** `m1_acceptance.evaluate(readback)` decides A1–A8 from raw rows and does not import the product. It returns `assertions_pass` and `m1_accepted` separately. Only a registered readback with a candidate SHA and tree and no diagnostic substitute can be accepted. A substitute counts whether it is declared as a `JOURNEY_SELFTEST_*` switch or visible in the rows (self-test attestor handoff, ACTIONED on a run that did not complete).
+- **Tests:** `test_m1_acceptance_assertions.py` has 50 cases:
   - the positive case;
   - the directive's three negatives: approval without a receipt, missing independent measurement, duplicate credit;
   - replay drift;

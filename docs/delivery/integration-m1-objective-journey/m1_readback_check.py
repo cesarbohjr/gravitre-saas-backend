@@ -31,5 +31,5 @@ with psycopg.connect("postgresql://postgres:postgres@127.0.0.1:54322/postgres") 
           "handoffs": rows("select h.run_id::text, h.step_key, h.observed_recommendation_id from core_planner_step_handoffs h where h.run_id=%s", RUN),
           "provider_writes": json.loads(sys.argv[3]), **first, "replay": {"provider_writes": json.loads(sys.argv[3]), **read()}}
     v = evaluate(rb)
-    print(json.dumps({k: v[k] for k in ("label", "failed", "recommendation_binding", "evidence_class")}, indent=1))
+    print(json.dumps({k: v[k] for k in ("label", "failed", "recommendation_binding", "evidence_class", "diagnostic_substitutes")}, indent=1))
     for k, c in v["assertions"].items(): print(k, c)
