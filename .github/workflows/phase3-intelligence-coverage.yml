@@ -12,6 +12,10 @@ on:
       - 'backend/scripts/phase3_intelligence_scenario_bundles.py'
       - 'backend/tests/test_phase3_intelligence_coverage.py'
       - 'backend/tests/services/test_phase3*.py'
+      - 'backend/tests/services/test_play_measurement_environment.py'
+      - 'backend/tests/db/test_measurement_default_reader_pg.py'
+      - 'backend/tests/test_play_source_verification.py'
+      - 'backend/tests/test_play_business_results.py'
       - 'backend/tests/e2e/test_intelligence*.py'
       - 'backend/tests/e2e/test_phase3*.py'
       - 'docs/testing/PHASE3_SEVEN_LAYER_CERTIFICATION.md'
@@ -71,6 +75,19 @@ jobs:
         run: |
           python -m pytest -q -p tests.offline_network_guard -o junit_family=xunit1 --junitxml=../phase3-evidence/shared-runtime.xml tests/services/test_phase3_one_brain_contract.py tests/services/test_phase3_read_execution_integrity.py tests/services/test_phase3_measured_feedback.py tests/services/test_execution_intelligence_context.py tests/test_msp_delegation_policy.py tests/test_msp_delegation_preflight.py tests/services/test_agent_tool_permissions.py tests/services/pipecat_voice/test_phase3_provider_commit_gate.py tests/services/test_outcome_ownership_learning_contamination.py tests/services/test_react_write_gate_catalog_authority.py tests/services/test_write_invoke_idempotency.py tests/services/test_compensation_service.py tests/e2e/test_phase3_required_play_routing.py tests/e2e/test_intelligence_evidence_play_handoff.py tests/e2e/test_intelligence_recommendation_full_lifecycle.py tests/e2e/test_intelligence_tenant_recovery_regression.py
           python scripts/phase3_intelligence_coverage.py --junit ../phase3-evidence/shared-runtime.xml --require-offline --output ../phase3-evidence/shared-runtime-coverage.json
+      - name: M1 focused measurement regression (offline)
+        working-directory: backend
+        run: |
+          python -m pytest -q -p tests.offline_network_guard --junitxml=../phase3-evidence/m1-measurement.xml tests/services/test_play_measurement_environment.py tests/test_play_source_verification.py tests/test_play_business_results.py
+      - name: M1 disposable PostgreSQL default-reader validation
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          python -c "from tests.db.pg_harness import PG_BIN; assert PG_BIN is not None"
+          python -m pytest -q --junitxml=../phase3-evidence/m1-measurement-pg.xml tests/db/test_measurement_default_reader_pg.py
+          python -c "import xml.etree.ElementTree as E; r=E.parse('../phase3-evidence/m1-measurement-pg.xml'); s=r.findall('.//testsuite'); assert sum(int(x.get('tests',0)) for x in s)==5 and sum(int(x.get('skipped',0)) for x in s)==0"
       - name: Run three offline business-domain contract bundles
         run: |
           cd backend
