@@ -1,0 +1,291 @@
+"""Qualify the M1 acceptance assertions on synthetic records (FIXTURE, NOT M1 ACCEPTANCE).
+
+Every record is synthetic, shaped like the real rows (write_invoke_idempotency,
+run_approvals, core_planner_step_handoffs, intelligence_outcome_events) and the
+Nango/Freshservice stand-in's writes. Passing here proves the assertions catch what
+they claim to catch. It never proves M1: only a registered readback can.
+
+Run: python -m pytest docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py -q
+The product cross-check (last test) also needs backend/ on sys.path; it is added below.
+"""
+from __future__ import annotations
+
+import copy
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from m1_acceptance import evaluate
+
+ORG, OBJ, RUN, OTHER_RUN = "org-1", "obj-1", "run-1", "run-2"
+REQUESTER, REVIEWER = "user-requester", "user-reviewer"
+RECEIPT, ACTIONED = "rcpt-1", "act-1"
+REC = "rec-1"
+ACTION = "freshservice.tickets.update_status"
+COMMITTED = "2026-12-12T21:56:35.782451+00:00"
+
+
+def _receipt(**over):
+    row = {"id": RECEIPT, "org_id": ORG, "authority_run_id": RUN, "invoke_action": ACTION, "status": "completed",
+           "claim_generation": 1, "dispatch_claim_generation": 1, "dispatch_committed_at": COMMITTED,
+           "result": {"settlement": "dispatch"}}
+    row.update(over)
+    return row
+
+
+def _gr(receipt=RECEIPT, run=RUN):
+    return {"runId": run, "action": ACTION, "receiptId": receipt, "committedAt": COMMITTED, "dispatchGeneration": 1}
+
+
+def _actioned(**meta):
+    m = {"verification_state": "ACTIONED", "objective_id": OBJ, "objective_credit_basis": "durable_receipt",
+         "governed_receipt": _gr()}
+    m.update(meta)
+    return {"id": ACTIONED, "outcome_event": "play_business_result", "recommendation_id": None,
+            "workflow_run_id": RUN, "metadata": m}
+
+
+def _decision(metric, *, rid=None, state="VERIFIED SUCCESS", receipt=RECEIPT, run=RUN, counted=True, **meta):
+    m = {"verification_state": state, "objective_id": OBJ, "metric_key": metric, "delta_value": 6117.6,
+         "counted_in_total": counted, "claim_key": f"{metric}|freshservice|ticket|4242",
+         "decision_key": f"{ACTIONED}|{metric}|freshservice|ticket|4242", "governed_receipt": _gr(receipt, run),
+         "verified_from_actioned_outcome_id": ACTIONED, "verification_method": "service_desk_ticket_reread",
+         "source_of_record_verified": True, "provider_acceptance_is_business_verification": False,
+         "evidence_ids": ["ev-1"], "recorded_at": "2026-12-12T21:56:36.84+00:00"}
+    m.update(meta)
+    return {"id": rid or f"dec-{metric}", "outcome_event": "play_business_result", "recommendation_id": None,
+            "workflow_run_id": run, "metadata": m}
+
+
+def positive(source="fixture"):
+    ledger = [_actioned(), _decision("mttr"), _decision("mtta")]
+    writes = [{"ticket_id": "4242", "connection_id": "conn-1", "body": {"status": 4}}]
+    rb = {
+        "source": source, "selftest_switches": [],
+        "candidate": {"sha": "090b1c627cae700605d64391f2909b56f7b7468a", "tree": "d690daac27e8db4e6391da72883aeb5d03bcac71"},
+        "run": {"id": RUN, "org_id": ORG, "objective_id": OBJ, "requested_by": REQUESTER, "status": "completed"},
+        "approvals": [{"run_id": RUN, "approver_id": REVIEWER, "status": "approved"}],
+        "handoffs": [{"run_id": RUN, "step_key": "sla-approved-status-update", "observed_recommendation_id": REC}],
+        "provider_writes": writes, "receipts": [_receipt()], "ledger": ledger,
+    }
+    rb["replay"] = {"provider_writes": copy.deepcopy(writes), "receipts": [_receipt()], "ledger": copy.deepcopy(ledger)}
+    return rb
+
+
+def _failed(rb):
+    return evaluate(rb)["failed"]
+
+
+# --- positive case and the fixture/registered split -------------------------------------------
+
+def test_positive_fixture_qualifies_assertions_but_is_not_m1():
+    v = evaluate(positive())
+    assert v["assertions_pass"] is True and v["failed"] == []
+    assert v["m1_accepted"] is False and v["evidence_class"] == "fixture"
+    assert v["label"] == "FIXTURE: assertions qualified, not M1 acceptance"
+    assert v["recommendation_binding"] == "run_handoff"
+
+
+def test_same_records_labelled_registered_are_accepted():
+    v = evaluate(positive("registered"))
+    assert v["m1_accepted"] is True and v["label"] == "M1 ACCEPTED"
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda rb: rb.update(selftest_switches=["JOURNEY_SELFTEST_ATTESTOR"]),
+    lambda rb: rb.update(candidate={"sha": "", "tree": ""}),
+    lambda rb: rb.update(source="fixture"),
+], ids=["selftest-switch", "no-candidate", "fixture-source"])
+def test_registered_verdict_needs_clean_registered_evidence(mutate):
+    rb = positive("registered")
+    mutate(rb)
+    v = evaluate(rb)
+    assert v["assertions_pass"] is True and v["m1_accepted"] is False
+
+
+def test_direct_recommendation_binding_is_recognized():
+    rb = positive("registered")
+    rb["ledger"][0]["recommendation_id"] = REC
+    rb["replay"]["ledger"][0]["recommendation_id"] = REC
+    v = evaluate(rb)
+    assert v["m1_accepted"] is True and v["recommendation_binding"] == "direct"
+
+
+# --- negatives the directive names --------------------------------------------------------------
+
+def test_approval_without_receipt_is_not_acceptance():
+    rb = positive("registered")
+    rb["receipts"] = rb["replay"]["receipts"] = []
+    v = evaluate(rb)
+    assert v["m1_accepted"] is False
+    assert {"A3_one_durable_receipt", "A4_actioned_bound_to_receipt_action_recommendation",
+            "A5_independent_measurement_bound"} <= set(v["failed"])
+
+
+def test_missing_independent_measurement_is_not_acceptance():
+    rb = positive("registered")
+    rb["ledger"] = [_actioned()]
+    rb["replay"]["ledger"] = [_actioned()]
+    assert {"A5_independent_measurement_bound", "A6_no_duplicate_credit"} <= set(_failed(rb))
+
+
+def test_duplicate_credit_is_not_acceptance():
+    rb = positive("registered")
+    dup = _decision("mttr", rid="dec-mttr-again")
+    rb["ledger"].append(dup)
+    rb["replay"]["ledger"].append(copy.deepcopy(dup))
+    assert _failed(rb) == ["A6_no_duplicate_credit"]
+
+
+def test_replay_that_adds_credit_is_not_acceptance():
+    rb = positive("registered")
+    rb["replay"]["ledger"].append(_decision("first_response", rid="dec-new"))
+    assert _failed(rb) == ["A8_replay_identical"]
+
+
+def test_replay_that_changes_measurement_identity_is_not_acceptance():
+    rb = positive("registered")
+    rb["replay"]["ledger"][1]["id"] = "dec-mttr-rewritten"
+    assert _failed(rb) == ["A8_replay_identical"]
+
+
+def test_replay_that_writes_again_or_mints_a_receipt_is_not_acceptance():
+    rb = positive("registered")
+    rb["replay"]["provider_writes"].append(copy.deepcopy(rb["provider_writes"][0]))
+    assert _failed(rb) == ["A8_replay_identical"]
+    rb = positive("registered")
+    rb["replay"]["receipts"] = [_receipt(id="rcpt-2")]
+    assert _failed(rb) == ["A8_replay_identical"]
+
+
+def test_missing_replay_readback_is_not_acceptance():
+    rb = positive("registered")
+    del rb["replay"]
+    assert _failed(rb) == ["A8_replay_identical"]
+
+
+# --- further negatives on each binding ----------------------------------------------------------
+
+@pytest.mark.parametrize("mutate,expected", [
+    (lambda rb: rb.update(approvals=[]), "A1_one_run_separately_approved"),
+    (lambda rb: rb.update(approvals=[{"run_id": RUN, "approver_id": REQUESTER, "status": "approved"}]),
+     "A1_one_run_separately_approved"),
+    (lambda rb: rb["run"].update(status="verification_inconclusive"), "A1_one_run_separately_approved"),
+    (lambda rb: rb.update(provider_writes=[]), "A2_one_confirmed_effect"),
+    (lambda rb: rb.update(provider_writes=rb["provider_writes"] * 2), "A2_one_confirmed_effect"),
+], ids=["no-approval", "self-approval", "run-not-completed", "no-effect", "two-effects"])
+def test_run_and_effect_negatives(mutate, expected):
+    rb = positive("registered")
+    mutate(rb)
+    assert expected in _failed(rb)
+
+
+@pytest.mark.parametrize("status", ["uncertain", "in_progress", "failed"])
+def test_unsettled_receipt_is_not_acceptance(status):
+    rb = positive("registered")
+    rb["receipts"] = [_receipt(status=status)]
+    assert "A3_one_durable_receipt" in _failed(rb)
+
+
+def test_receipt_without_dispatch_commit_or_from_a_stale_claim_is_not_acceptance():
+    for over in ({"dispatch_committed_at": None}, {"dispatch_claim_generation": 0}):
+        rb = positive("registered")
+        rb["receipts"] = [_receipt(**over)]
+        assert "A3_one_durable_receipt" in _failed(rb)
+
+
+def test_two_receipts_for_the_run_is_not_acceptance():
+    rb = positive("registered")
+    rb["receipts"].append(_receipt(id="rcpt-2"))
+    assert "A3_one_durable_receipt" in _failed(rb)
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda rb: rb["ledger"][0]["metadata"].update(governed_receipt=_gr(receipt="rcpt-other")),
+    lambda rb: rb["ledger"][0]["metadata"]["governed_receipt"].update(action="freshservice.tickets.close"),
+    lambda rb: rb["ledger"][0]["metadata"].update(objective_credit_basis="provider_acceptance"),
+    lambda rb: rb.update(handoffs=[]),
+    lambda rb: rb["handoffs"].append({"run_id": RUN, "step_key": "x", "observed_recommendation_id": "rec-2"}),
+    lambda rb: rb["ledger"][0].update(recommendation_id="rec-2"),
+    lambda rb: rb["ledger"].append(_actioned() | {"id": "act-2"}),
+], ids=["other-receipt", "other-action", "credit-basis", "no-recommendation", "ambiguous-recommendation",
+        "wrong-recommendation", "two-actioned"])
+def test_actioned_binding_negatives(mutate):
+    rb = positive("registered")
+    mutate(rb)
+    v = evaluate(rb)
+    assert "A4_actioned_bound_to_receipt_action_recommendation" in v["failed"] and v["m1_accepted"] is False
+
+
+@pytest.mark.parametrize("meta", [
+    {"provider_acceptance_is_business_verification": True},
+    {"source_of_record_verified": False},
+    {"evidence_ids": []},
+    {"verification_method": ""},
+    {"recorded_at": "2026-12-12T21:56:30+00:00"},   # measured before the receipt committed
+    {"recommendation_id": "rec-2"},
+], ids=["provider-ack-as-verification", "not-source-of-record", "no-evidence", "no-method",
+        "measured-before-commit", "other-recommendation"])
+def test_measurement_that_is_not_independent_is_not_acceptance(meta):
+    rb = positive("registered")
+    for ledger in (rb["ledger"], rb["replay"]["ledger"]):
+        ledger[1]["metadata"].update(meta)
+    assert "A5_independent_measurement_bound" in _failed(rb)
+
+
+def test_verified_without_receipt_is_stray_credit():
+    rb = positive("registered")
+    stray = _decision("csat", rid="dec-stray", receipt="rcpt-other")
+    rb["ledger"].append(stray)
+    rb["replay"]["ledger"].append(copy.deepcopy(stray))
+    assert _failed(rb) == ["A7_no_unbound_credit"]
+
+
+def test_credit_from_another_run_is_stray_credit():
+    rb = positive("registered")
+    stray = _decision("csat", rid="dec-other-run", run=OTHER_RUN)
+    rb["ledger"].append(stray)
+    rb["replay"]["ledger"].append(copy.deepcopy(stray))
+    assert _failed(rb) == ["A7_no_unbound_credit"]
+
+
+@pytest.mark.parametrize("state", ["VERIFIED FAILURE", "INCONCLUSIVE"])
+def test_only_inconclusive_or_failed_decisions_are_not_acceptance(state):
+    rb = positive("registered")
+    rb["ledger"] = [_actioned(), _decision("mttr", state=state), _decision("mtta", state=state)]
+    rb["replay"]["ledger"] = copy.deepcopy(rb["ledger"])
+    assert "A5_independent_measurement_bound" in _failed(rb)
+
+
+def test_uncounted_success_is_not_credit():
+    rb = positive("registered")
+    rb["ledger"] = [_actioned(), _decision("mttr", counted=False)]
+    rb["replay"]["ledger"] = copy.deepcopy(rb["ledger"])
+    assert "A5_independent_measurement_bound" in _failed(rb)
+
+
+# --- cross-check against the product's own credit decision ---------------------------------------
+
+def test_product_credit_agrees_on_the_synthetic_records():
+    """Where both decide, the oracle and the product's credit_objective_results must agree.
+
+    The oracle is stricter on purpose: duplicates the product's claim index would refuse
+    at write time are refused here too, and binding to the run's recommendation and to
+    a provider re-read is checked here and not by the product.
+    """
+    backend = HERE.parents[2] / "backend"
+    sys.path.insert(0, str(backend))
+    # An import error fails this test; it is never skipped.
+    from app.services.objective_outcome_receipts import credit_objective_results
+
+    good = positive("registered")
+    product = credit_objective_results(good["ledger"], OBJ)
+    assert product["creditedReceipts"] == 1 and set(product["attributedToObjective"]) == {"mttr", "mtta"}
+    assert evaluate(good)["m1_accepted"] is True
+    no_measure = credit_objective_results([_actioned()], OBJ)
+    assert no_measure["creditedReceipts"] == 0 and no_measure["attributedToObjective"] == {}
+    stray = credit_objective_results([_actioned(), _decision("mttr", receipt="rcpt-other")], OBJ)
+    assert stray["creditedReceipts"] == 0 and stray["verifiedWithoutReceipt"] == 1
