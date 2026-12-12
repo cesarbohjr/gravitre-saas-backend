@@ -1,0 +1,48 @@
+{
+  "spec": "e2e/front-signed-in/freshservice-connect.signed-in.spec.ts at development 44802e2a (Front)",
+  "code": {
+    "backend": "development 44802e2a098e13c202881f4e244ffefb9a6494f7 (tree 5e8c61cd9ac8044163a3e45f23d6c4807fb40d78), clean worktree",
+    "web_and_e2e": "identical to development 44802e2a"
+  },
+  "result": "FAIL on one unexpected third-party request only",
+  "spec_evidence": {
+    "api": {
+      "status": {
+        "connected": true,
+        "attemptMatches": true
+      },
+      "provider": {
+        "connections": 1,
+        "writes": 0
+      },
+      "crossWorkspaceStatus": 404
+    },
+    "browser": {
+      "hubBefore": "empty (Add your first connector)",
+      "connect": "hosted window opened once; verified copy shown",
+      "hubAfter": "populated (Add connector)",
+      "readback": "Freshservice shown connected after navigation away and back",
+      "network": {
+        "hostedDocuments": 1,
+        "hostedOther": [],
+        "unexpected": [
+          "script https://www.googletagmanager.com/gtm.js"
+        ],
+        "failed_summary": {
+          "third_party": [
+            "script https://www.googletagmanager.com/gtm.js net::ERR_BLOCKED_BY_CLIENT.Inspector"
+          ],
+          "loopback_aborted_on_navigation": 30
+        }
+      }
+    },
+    "native": "not exercised (browser lane)"
+  },
+  "cause": "GoogleTagManager in app/(marketing)/layout.tsx loads https://www.googletagmanager.com/gtm.js unconditionally (no E2E/local gate); the browser passes the marketing layout during sign-in",
+  "egress": {
+    "backend_and_web_via_deny_proxy": {
+      "fonts.googleapis.com:443": 4
+    },
+    "browser": "gtm.js blocked; one connect.nango.dev connection attempt refused by the sandbox network while hostedOther stayed [] (likely a non-interceptable preconnect; not confirmed)"
+  }
+}
