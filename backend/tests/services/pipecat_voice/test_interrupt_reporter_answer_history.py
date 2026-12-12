@@ -450,3 +450,70 @@ async def test_a_barge_in_during_an_aside_never_stores_the_aside_as_the_task_ans
     assert db.rows("conversation_messages", role="assistant") == []
     assert db.rows("conversation_messages", role="user") == []
     assert rewrites == []
+
+
+# ---- "hold on", then a new request: the paused reply is abandoned ------------
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_pause_rewrites_the_stored_reply_to_what_was_heard(db: FakeSupabase) -> None:
+    conv = db.seed_conversation(org_id=ORG, user_id=USER)
+    env = await _setup(conv, grounded=True)
+    await _completed_turn(env, db, conv, words=SPOKEN)
+    reply_id = env["session"].reply_id
+    # "Hold on" landed after "was" played (2000-2200 ms).
+    env["tracker"].note_client_report({"type": "playback.progress", "reply_id": reply_id, "played_ms": 2300})
+    meta = env["reporter"].reconcile_abandoned_pause(reply_id)
+    await _finish(env["reporter"])
+
+    assert meta is not None and meta["action"] == "rewritten" and meta["heard_source"] == "client_playback"
+    stored = [row["content"] for row in db.rows("conversation_messages", role="assistant")]
+    assert stored == [f"Revenue was {TRUNCATION_MARKER}"]
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_pause_heard_in_full_changes_nothing(db: FakeSupabase) -> None:
+    conv = db.seed_conversation(org_id=ORG, user_id=USER)
+    env = await _setup(conv, grounded=True)
+    await _completed_turn(env, db, conv, words=(FILLER_TEXT + PROGRESS_TEXT + ANSWER_TEXT).split())
+    reply_id = env["session"].reply_id
+    reply = env["tracker"].reply(reply_id, create=False)
+    env["tracker"].note_client_report(
+        {"type": "playback.progress", "reply_id": reply_id, "played_ms": reply.sent_audio_ms}
+    )
+    meta = env["reporter"].reconcile_abandoned_pause(reply_id)
+    await _finish(env["reporter"])
+
+    assert meta is not None and meta["action"] == "heard_in_full"
+    stored = [row["content"] for row in db.rows("conversation_messages", role="assistant")]
+    assert stored == [ANSWER_TEXT]
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_pause_before_the_row_is_stored_cuts_it_once_stored(db: FakeSupabase) -> None:
+    conv = db.seed_conversation(org_id=ORG, user_id=USER)
+    env = await _setup(conv, grounded=True)
+    reporter = env["reporter"]
+    reporter.begin_turn("How did revenue do?")
+    await _speak(env, words=SPOKEN[:12])
+    meta = reporter.reconcile_abandoned_pause(env["session"].reply_id)
+    assert meta is not None and meta["action"] == "pending_until_persisted"
+    _completed_row(db, conv)
+    reporter.mark_turn_persisted(conversation_id=conv, assistant_message_id=ASSISTANT_ID)
+    await _finish(reporter)
+    stored = [row["content"] for row in db.rows("conversation_messages", role="assistant")]
+    assert stored == [f"Revenue was {UNCONFIRMED_MARKER}"]
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_pause_with_the_flag_off_or_no_reply_is_a_no_op(db: FakeSupabase) -> None:
+    conv = db.seed_conversation(org_id=ORG, user_id=USER)
+    env = await _setup(conv, grounded=False)
+    await _completed_turn(env, db, conv, words=SPOKEN)
+    assert env["reporter"].reconcile_abandoned_pause(env["session"].reply_id) is None
+    on = await _setup(conv, grounded=True)
+    assert on["reporter"].reconcile_abandoned_pause(None) is None
+    assert on["reporter"].reconcile_abandoned_pause(999) is None
+    await _finish(env["reporter"])
+    stored = [row["content"] for row in db.rows("conversation_messages", role="assistant")]
+    assert stored == [ANSWER_TEXT]

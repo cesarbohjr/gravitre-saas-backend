@@ -322,14 +322,76 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         """
         if not self._playback_grounded or self._playback_tracker is None:
             return None
+        cut = self._heard_cut_for(self._playback_tracker.audio_reply_id())
+        if cut is None or "action" in cut[1]:
+            return cut[1] if cut is not None else None
+        text, meta = cut
+        turn = self._snapshot_turn()
+        if not turn.assistant_message_id:
+            # Not stored yet (still generating): cut it when it is.
+            self._pending_disconnect_cut = text
+            meta["action"] = "pending_until_persisted"
+        else:
+            await self._persist_interrupted_assistant_text(text, turn)
+            meta["action"] = "rewritten"
+        logger.info(
+            "pipecat_disconnect_heard_resolved reply_id=%s source=%s action=%s chars=%s",
+            meta.get("reply_id"),
+            meta.get("heard_source"),
+            meta.get("action"),
+            len(text),
+        )
+        return meta
+
+    def reconcile_abandoned_pause(self, reply_id: int | None) -> dict[str, Any] | None:
+        """voice_playback_grounded_history_v1: a paused reply the user moved on from keeps only what was heard.
+
+        "Hold on" silences a reply but keeps its text, so "go on" can resume
+        it; the full reply is (or is about to be) stored. When the next turn
+        is not a resume, that reply will never be heard: cut its stored row to
+        the answer text heard, as a barge-in or a dropped socket does. Call it
+        before the next turn begins, so the snapshot names the paused reply's
+        row; the write itself runs in the background. Returns what was decided.
+        """
+        if not self._playback_grounded or self._playback_tracker is None:
+            return None
+        cut = self._heard_cut_for(reply_id)
+        if cut is None or "action" in cut[1]:
+            return cut[1] if cut is not None else None
+        text, meta = cut
+        turn = self._snapshot_turn()
+        if not turn.assistant_message_id:
+            self._pending_disconnect_cut = text
+            meta["action"] = "pending_until_persisted"
+        else:
+            task = self.create_task(self._persist_interrupted_assistant_text(text, turn))
+            self._post_interrupt_tasks.add(task)
+            task.add_done_callback(self._post_interrupt_tasks.discard)
+            meta["action"] = "rewritten"
+        logger.info(
+            "pipecat_abandoned_pause_heard_resolved reply_id=%s source=%s action=%s chars=%s",
+            meta.get("reply_id"),
+            meta.get("heard_source"),
+            meta.get("action"),
+            len(text),
+        )
+        return meta
+
+    def _heard_cut_for(self, reply_id: int | None) -> tuple[str, dict[str, Any]] | None:
+        """Heard answer text of ``reply_id`` and how it was found.
+
+        ``meta`` carries an ``action`` when there is nothing to cut (an aside,
+        or a reply heard in full); otherwise the caller stores ``text``.
+        """
         tracker = self._playback_tracker
-        reply_id = tracker.audio_reply_id()
-        reply = tracker.reply(reply_id, create=False) if reply_id is not None else None
+        if tracker is None or reply_id is None:
+            return None
+        reply = tracker.reply(reply_id, create=False)
         if reply is None or not reply.segments:
             return None
         if reply_id in self._aside_reply_ids:
-            # The last audio was an aside: it is not the task's answer to cut.
-            return {"reply_id": reply_id, "action": "aside_left_alone"}
+            # An aside is not the task's answer to cut.
+            return "", {"reply_id": reply_id, "action": "aside_left_alone"}
         offset, meta = disconnect_heard_offset(reply)
         # Only the newest reply can still be generating; an older reply whose
         # audio was the last to play is complete.
@@ -349,23 +411,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         meta["reply_id"] = reply_id
         if not resolved.get("answer_truncated") and not exposure_unknown:
             meta["action"] = "heard_in_full"
-            return meta
-        turn = self._snapshot_turn()
-        if not turn.assistant_message_id:
-            # Not stored yet (still generating): cut it when it is.
-            self._pending_disconnect_cut = text
-            meta["action"] = "pending_until_persisted"
-        else:
-            await self._persist_interrupted_assistant_text(text, turn)
-            meta["action"] = "rewritten"
-        logger.info(
-            "pipecat_disconnect_heard_resolved reply_id=%s source=%s action=%s chars=%s",
-            reply_id,
-            meta.get("heard_source"),
-            meta.get("action"),
-            len(text),
-        )
-        return meta
+        return text, meta
 
     def _snapshot_turn(self) -> _InterruptedTurn:
         return _InterruptedTurn(

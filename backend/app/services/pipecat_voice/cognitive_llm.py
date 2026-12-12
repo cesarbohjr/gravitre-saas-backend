@@ -1145,8 +1145,16 @@ class GravitreCognitiveLLMService(LLMService):
             return
         if intent is InterruptIntent.EXPLAIN:
             return
+        paused = session.paused_reply
         session.paused_reply = None
         voice_pause_gate.end_pause(self._org_id, self._conversation_id)
+        reporter = self._interrupt_reporter
+        if reporter is not None and isinstance(paused, dict):
+            # The paused reply will not resume: keep only what was heard of it.
+            try:
+                reporter.reconcile_abandoned_pause(paused.get("reply_id"))
+            except Exception:  # noqa: BLE001
+                logger.debug("pipecat_abandoned_pause_reconcile_failed", exc_info=True)
 
     async def prepare_connection_recovery(self) -> None:
         """On connect: what did earlier work on this conversation do while the user was away?

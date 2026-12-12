@@ -13,7 +13,6 @@ Conventions (all times in milliseconds from a scenario mark):
 """
 from __future__ import annotations
 
-import difflib
 import math
 from collections import Counter
 from typing import Any
@@ -21,6 +20,7 @@ from typing import Any
 from app.services.pipecat_voice.voice_reply_playback import (
     NOTHING_HEARD_MARKER,
     TRUNCATION_MARKER,
+    UNCONFIRMED_MARKER,
 )
 from tests.e2e.voice_scenarios.fakes import BrowserPlaybackModel, norm_words
 
@@ -28,7 +28,7 @@ from tests.e2e.voice_scenarios.fakes import BrowserPlaybackModel, norm_words
 def _stored_words(content: str) -> list[str]:
     """Words of a stored assistant message, without the cut markers
     (voice_playback_grounded_history_v1), which are notes to the model, not speech."""
-    for marker in (TRUNCATION_MARKER, NOTHING_HEARD_MARKER):
+    for marker in (TRUNCATION_MARKER, NOTHING_HEARD_MARKER, UNCONFIRMED_MARKER):
         content = content.replace(marker, " ")
     return norm_words(content)
 
@@ -102,7 +102,21 @@ def _duplicate_lines(run: Any, chunks: list[dict[str, Any]]) -> int:
 
 
 def _matched(a: list[str], b: list[str]) -> int:
-    return sum(block.size for block in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_matching_blocks())
+    """Words of ``a`` found in ``b`` in order: the longest common subsequence.
+
+    Not difflib's matching blocks: those take the longest block first, so a
+    reply spoken twice can pair with the wrong copy and drop shorter heard
+    lines around it (a repeated answer is common after interruptions).
+    """
+    if not a or not b:
+        return 0
+    prev = [0] * (len(b) + 1)
+    for x in a:
+        cur = [0]
+        for j, y in enumerate(b, 1):
+            cur.append(prev[j - 1] + 1 if x == y else max(prev[j], cur[j - 1]))
+        prev = cur
+    return prev[-1]
 
 
 def _duck_metrics(run: Any, played: list[dict[str, Any]], m: dict[str, Any]) -> None:

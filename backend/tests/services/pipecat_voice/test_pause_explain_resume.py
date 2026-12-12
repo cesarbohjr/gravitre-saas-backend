@@ -375,3 +375,22 @@ async def test_a_bare_stop_waits_only_briefly_for_more_words() -> None:
     assert rec.started and rec.started[-1].enable_interruptions is True
     assert waited < SPEECH_STOP_CONTINUATION_WAIT_S + 0.4, waited
     await strategy.cleanup()
+
+
+@pytest.mark.parametrize(
+    ("text", "expect_reconcile"),
+    [("what's on my calendar", True), ("why?", False), ("go on", False)],
+)
+def test_only_a_turn_that_abandons_the_pause_trims_the_paused_reply(text: str, expect_reconcile: bool) -> None:
+    h = _Harness(True, conversation_id=CONV)
+    seen: list[Any] = []
+    h.reporter.reconcile_abandoned_pause = lambda reply_id: seen.append(reply_id)  # type: ignore[method-assign]
+    h.reporter._draft_client = "Your total is 1,250 dollars. It is due Friday."
+
+    async def _script() -> None:
+        h.session.paused_reply = {"reply_id": 7, "heard_chars": 5}
+        voice_pause_gate.pause(ORG, CONV)
+        await h.turn(text)
+
+    h.run(_script)
+    assert seen == ([7] if expect_reconcile else [])
