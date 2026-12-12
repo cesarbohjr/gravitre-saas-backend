@@ -72,8 +72,8 @@
       "status": "claimed 7660802822 (branch claude/exciting-tesla-w9v7jy)"
     },
     "F2": {
-      "owner": "unassigned (Core)",
-      "status": "recorded, not claimed; blocks A1 on real rows"
+      "owner": "Platform Integration (user direction, claim 7660945945)",
+      "status": "fixed on candidate 97bfe2763; root cause corrected (read-only agent step counted as unverified change)"
     },
     "F3": {
       "owner": "Core worker recovery",
@@ -84,12 +84,12 @@
       "status": "claimed 7660725102 (branch claude/magical-lovelace-b9p1wg)"
     },
     "F5": {
-      "owner": "unassigned (Core, play_outcome_measurement.py)",
-      "status": "recorded, not claimed"
+      "owner": "Platform Integration (user direction, claim 7660945945)",
+      "status": "fixed on candidate 97bfe2763"
     },
     "O1": {
       "owner": "unassigned (Core or Nexus)",
-      "status": "recorded, not claimed; A4 accepts the run's single handoff recommendation meanwhile"
+      "status": "needs a lineage-schema migration (handoff table revoked from service_role); not done"
     },
     "integration_does_not_implement": true
   },

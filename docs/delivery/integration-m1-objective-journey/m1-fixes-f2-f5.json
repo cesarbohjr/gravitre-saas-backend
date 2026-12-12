@@ -1,0 +1,42 @@
+{
+  "kind": "Product fixes for M1 findings F2 and F5 (Integration, at the user's direction; claim 7660945945)",
+  "candidate": {
+    "sha": "97bfe27639791bca590ea791e9a9c1b834724866",
+    "tree": "d58168f7eaf41860e3c61c3b8e65278caa4e1340",
+    "base": "development 60eeb1591",
+    "commits": {
+      "F2": "adf6f6f53",
+      "F5": "97bfe2763"
+    }
+  },
+  "F2": {
+    "corrected_root_cause": "Not missing write verification: handlers._attach_step_verification verifies inline and the write step carried verification.verified=true. step_outcome_rollup counted the Play's read-only 'agent' step (0 tool calls, own outcome.consequential 0) as an unverified change: rollup consequential=2, verified=1, unverified=1 -> verification_inconclusive.",
+    "fix": "app/workflows/step_outcome.py: an agent step drops out of the run rollup only when every recorded agent run (step, or both handoff sides) lists its tool calls, none is a write or ambiguous, and its own rollup (if present) reports 0 changes. Anything else still counts; council unchanged.",
+    "tests": "tests/workflows/test_agent_step_without_writes_rollup.py 22 passed (recorded run shape returns verification_inconclusive before the fix); 6/6 mutants caught",
+    "regression": "tests/workflows 171 passed; 27 non-DB files touching verification 1847 passed 1 skipped; DB receipt/credit suites 6 passed"
+  },
+  "F5": {
+    "fix": "app/services/play_outcome_measurement.py: tool_reader reads through sealed_read_execution.invoke_compiled_read (compile + seal the F1 read proof), same read action and params; a blocked compile is a failed read with no provider call.",
+    "tests": "tests/services/test_play_outcome_reader_preflight.py 3 passed (2 fail before the fix: PREFLIGHT_REQUIRED); the proof check is the product's verify_bound_preflight",
+    "regression": "measurement/objective suites 36 passed"
+  },
+  "end_to_end": {
+    "label": "SELF-TEST, NOT M1 ACCEPTANCE: remaining substitutes JOURNEY_SELFTEST_ATTESTOR (reviewer, Nexus) and JOURNEY_SELFTEST_RATELIMIT (dispatch, Core F1)",
+    "tree": "local m1g + F2 + F5 cherry-picks, tree 33a023f1bebbacaf46a19cc9ab7f04dceef274ee",
+    "switches_removed": [
+      "JOURNEY_SELFTEST_ACTIONED",
+      "JOURNEY_SELFTEST_MEASURE_PREFLIGHT"
+    ],
+    "clean": "run fa558ebb completed; REACHED 9b; 1 write, 1 receipt (normal_dispatch_commit), replay inert, 5 counted VERIFIED SUCCESS, repeat tick +0; m1_acceptance verdict: A1-A8 all pass, label FIXTURE (substitutes: reviewer, dispatch)",
+    "insufficient": "exit 3 as designed: +61m 5 pending, +15d 5 inconclusive, repeat +0, closed without credit 5",
+    "egress": 0
+  },
+  "O1": "NOT DONE: needs a migration. core_planner_step_handoffs and nexus_model_call_attestations are revoked from service_role, so the ACTIONED bridge cannot read the observed recommendation without a new SECURITY DEFINER read in the lineage schema. Left for Core/Nexus or explicit approval.",
+  "not_taken": {
+    "F1": "Core connector/dispatch (7660802822), in progress",
+    "F3/F4": "Core worker recovery, e96828296 pushed",
+    "C1": "Core, held for Nexus",
+    "Nexus reviewer": "no production reviewer is installed in app.state; Nexus lane"
+  },
+  "landing": "not on development; needs the user's approval"
+}
