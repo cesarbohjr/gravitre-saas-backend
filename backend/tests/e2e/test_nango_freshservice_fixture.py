@@ -39,6 +39,7 @@ from tests.routers.test_managed_connector_flow import Query
 ORG, ENV = "org-m1", "acceptance"
 REVISION = "2026-12-12T07:00:00+00:00"
 SECRET, SIGNING = "disposable-nango-secret", "disposable-webhook-signing"
+SENTINEL = "fs-apikey-SENTINEL-7c1d"  # stands in for the Freshservice API key Nango holds
 
 
 def _free_port() -> int:
@@ -50,7 +51,7 @@ def _free_port() -> int:
 @pytest.fixture
 def stack(monkeypatch):
     port = _free_port()
-    nango, state = fixture.start(secret=SECRET, signing_key=SIGNING,
+    nango, state = fixture.start(secret=SECRET, signing_key=SIGNING, credential_sentinel=SENTINEL,
                                  webhook_url=f"http://127.0.0.1:{port}/api/connectors/managed-auth/webhook/nango")
     base = f"http://127.0.0.1:{nango.server_address[1]}"
     settings = SimpleNamespace(nango_secret_key=SECRET, nango_webhook_signing_key=SIGNING, nango_api_base_url=base,
@@ -58,7 +59,8 @@ def stack(monkeypatch):
     store: list[dict] = []
     client = SimpleNamespace(table=lambda _t: Query(store))
     monkeypatch.setattr(routes, "create_client", lambda *_a: client)
-    monkeypatch.setattr(routes, "write_audit_event", lambda *_a, **_k: None)
+    audits: list[dict] = []
+    monkeypatch.setattr(routes, "write_audit_event", lambda *_a, **k: audits.append(k))
     managed_setup._cache.clear()
 
     app = FastAPI()
@@ -78,7 +80,7 @@ def stack(monkeypatch):
     assert server.started
     try:
         yield SimpleNamespace(api=f"http://127.0.0.1:{port}", nango=base, state=state, store=store,
-                              client=client, settings=settings)
+                              client=client, settings=settings, audits=audits)
     finally:
         server.should_exit = True
         thread.join(timeout=5)
@@ -213,3 +215,52 @@ def test_reconnect_never_replaces_the_original_account_pin(stack):
     assert again.status_code == 200, again.text
     assert len(stack.store) == 1
     assert stack.store[0]["config"]["freshservice_subdomain"] == "acme-msp"
+
+
+def test_the_provider_credential_never_leaves_connector_code(stack, monkeypatch, caplog):
+    """Nango's connection read carries the Freshservice API key; nothing Gravitre returns,
+    stores, audits or logs may contain it, on the success path or on a refusal."""
+    import logging
+    caplog.set_level(logging.DEBUG)
+    seen: list[str] = []
+    started = httpx.post(f"{stack.api}/api/connectors/managed-auth/freshservice/session", timeout=30,
+                         json={"name": "Service desk", "connectionConfig": {"subdomain": "acme-msp"}})
+    seen.append(started.text)
+    session = started.json()
+    connector_id = session["connectorId"]
+    authorized = _operator(stack.nango, "/_fixture/authorize", {"token": session["sessionToken"]})
+    assert authorized["delivered"] == 200
+    seen.append(json.dumps(authorized["payload"]))
+    # Nango's connection read really does carry it: the check below is not vacuous.
+    conn = httpx.get(f"{stack.nango}/connections/{authorized['connection_id']}", timeout=10,
+                     params={"provider_config_key": "freshservice"}, headers={"Authorization": f"Bearer {SECRET}"})
+    assert conn.json()["credentials"]["username"] == SENTINEL
+
+    status = httpx.get(f"{stack.api}/api/connectors/managed-auth/{connector_id}/status", timeout=30)
+    reconnect = httpx.post(f"{stack.api}/api/connectors/managed-auth/freshservice/session", timeout=30,
+                           json={"name": "Service desk", "connectorId": connector_id,
+                                 "connectionConfig": {"subdomain": "acme-msp"}})
+    catalog = httpx.get(f"{stack.api}/api/connectors/managed-auth/catalog", timeout=30)
+    seen += [status.text, reconnect.text, catalog.text]
+    assert reconnect.status_code == 200, reconnect.text  # reconnect reads the connection (scoped_connection)
+
+    row = stack.store[0]
+    row["config"] = {**row["config"], "managed_auth_pending": False, "freshservice_workspace_id": 7,
+                     "freshservice_client_id": 9}
+    row["status"], row["updated_at"] = "active", REVISION
+    monkeypatch.setattr(desk, "get_connector", lambda _c, org, cid, environment_name=None: (
+        deepcopy(row) if (org, cid) == (ORG, connector_id) else None))
+    monkeypatch.setattr(desk, "enforce_rate_limit", lambda *_a, **_k: None)
+    ctx = SimpleNamespace(client=stack.client, org_id=ORG, environment_name=ENV, connector_id=None,
+                          settings=stack.settings, run_id="run-m1", actor_id="owner-1")
+    params = {"connector_id": connector_id, "ticket_id": 4242, "status": 4}
+    seen.append(repr(desk.verify_freshservice_write_binding(ctx, dict(params), _binding(connector_id))))
+    seen.append(repr(desk._freshservice_ticket_update_status(ctx, dict(params))))
+    _operator(stack.nango, "/_fixture/mutate", {"subdomain": "other-msp"})
+    with pytest.raises(ToolValidationError) as refused:
+        desk.verify_freshservice_write_binding(ctx, dict(params), _binding(connector_id))
+    seen += [str(refused.value), repr(getattr(refused.value, "details", None))]
+
+    seen += [json.dumps(stack.store, default=str), json.dumps(stack.audits, default=str), caplog.text]
+    leaks = [i for i, text in enumerate(seen) if SENTINEL in text]
+    assert leaks == [], leaks

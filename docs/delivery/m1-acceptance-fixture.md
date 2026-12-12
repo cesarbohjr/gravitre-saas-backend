@@ -40,6 +40,24 @@ The stand-in binds to 127.0.0.1, refuses a wrong bearer key (401) and an unknown
 | 8 | Governed write | Worker → `invoke_tool` | Stand-in sees `GET /api/v2/tickets/{id}` then exactly one `PUT`. |
 | 9 | Independent outcome | ACTIONED → Outcome Pack measurement | The measurement reader is owned by #643. Core's evidence uses a fixture SLA reader. |
 
+## Freshservice connect contract (Front and Integration)
+
+Landed on `development` at `b3b7ca1a8`. Use this commit, not the earlier `f84a02c1` candidate.
+
+- **Catalog:** `GET /api/connectors/managed-auth/catalog` → the `freshservice` entry has `authMode: "BASIC"`, `available: true` once Nango's integration is set up, and `inputFields: [{key: "subdomain", label: "Freshservice subdomain", required: true, pattern: "^[a-z0-9_-]+$", example: "subdomain"}]`. No other BASIC provider is `available`.
+- **Session:** `POST /api/connectors/managed-auth/freshservice/session` with `{name, connectorId?, connectionConfig: {subdomain}}`, admin only.
+  - 400 if the subdomain is missing, invalid, or comes with any extra field (for example a credential).
+  - 503 if Nango or its integration isn't set up.
+  - 200 returns `{connectorId, sessionToken, attemptId, integrationId: "freshservice", reconnect, connectionConfig: {subdomain}, expiresAt}`.
+- **Credential entry:** in Nango's hosted Connect UI only. Gravitre never shows a credentials form and never receives the API key. The key does come back on Nango's connection read inside connector code, and is proven not to appear in any response, stored row, audit event, refusal or log.
+- **Confirmation:** the signed `auth` webhook is authoritative. Poll `GET /api/connectors/managed-auth/{connectorId}/status` until `connected` is true and `confirmedAttemptId` equals the session's `attemptId`. SDK events are only a prompt to poll.
+- **Account pin:** the first session pins `freshservice_subdomain` to the entered subdomain, and it is never replaced. Reconnecting to another account succeeds at Nango, but every governed write is then refused (`freshservice_binding_account`). UI copy should say the account can't be switched for this connector.
+- **Readiness:** executable only after the webhook binds `managed_connection_id` and status is `active`. A pending or config-only row is not executable. Readiness can lag up to 20 s per process after connecting.
+- **States:** the UI should show
+  - pending: session started, no matching webhook yet;
+  - connected/verified: status confirmed for this attempt;
+  - refused: a 400/503 from the session route, or the binding refusal codes on a governed write.
+
 ## Expected readback after step 8 (one run `RUN`)
 
 ```sql
