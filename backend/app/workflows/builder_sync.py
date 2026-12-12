@@ -783,8 +783,15 @@ def delete_workflow_graph(
 def _preflight_builder_definition(
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],
+    *,
+    declared_parameters: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Compile + binding-validate from the client payload before wiping the DB graph."""
+    """Compile + binding-validate from the client payload before wiping the DB graph.
+
+    ``declared_parameters`` are run/install inputs the caller vouches for (a
+    Play's published runtime inputs at install). Callers that pass none get the
+    default: no ``$`` input is declared, so any ``$NAME`` binding is refused.
+    """
     from app.workflows.schema import WorkflowValidationError
 
     fake_nodes: list[dict[str, Any]] = []
@@ -852,7 +859,7 @@ def _preflight_builder_definition(
             for e in fake_edges
         ],
     }
-    assert_bindings_valid(definition)
+    assert_bindings_valid(definition, declared_parameters=declared_parameters)
     return definition
 
 
@@ -865,10 +872,17 @@ def sync_builder_graph(
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],
     created_by: str | None,
+    declared_parameters: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
-    """Replace workflow graph, compile definition, publish active version."""
+    """Replace workflow graph, compile definition, publish active version.
+
+    ``declared_parameters`` is only for server-side materialization that knows
+    the workflow's published per-run inputs (Marketplace Play install). Canvas
+    and assistant saves pass none, so their binding rules are unchanged.
+    """
+    declared = {str(p).strip() for p in declared_parameters or () if str(p).strip()} or None
     # Phase 1 durability: validate compile + bindings BEFORE wiping prior graph.
-    _preflight_builder_definition(nodes, edges)
+    _preflight_builder_definition(nodes, edges, declared_parameters=declared)
     delete_workflow_graph(client, org_id, workflow_id, environment_name)
 
     id_map: dict[str, str] = {}
@@ -989,7 +1003,7 @@ def sync_builder_graph(
             for edge in stored_edges
         ],
     }
-    assert_bindings_valid(definition)
+    assert_bindings_valid(definition, declared_parameters=declared)
     client.table("workflow_defs").update(
         {
             "definition": definition,
