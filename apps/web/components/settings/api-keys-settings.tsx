@@ -57,14 +57,26 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
     <SetHeader
       crumb="Settings / Workspace"
       title="API keys"
-      description="Keys let your own systems call Gravitre. Each key only sees what its scope allows."
+      description="Keys are for your own systems to call Gravitre, each limited to its scope. You can create them now; the Gravitre API doesn\u2019t accept them yet."
     />
+  )
+
+  // Core stores keys but nothing authenticates with them yet (backend/app/routers/settings_api_keys.py).
+  // Every role sees that before anything else, so no one treats a key as working.
+  const notAcceptedYet = (
+    <SetNote tone="amber" icon={TriangleAlert}>
+      <span data-api-keys-status="not-accepted">
+        The Gravitre API does not accept these keys for sign in yet. Keys you create keep their scope and expiry, and
+        start working when key sign in ships.
+      </span>
+    </SetNote>
   )
 
   if (!isAdmin) {
     return (
       <>
         {header}
+        {notAcceptedYet}
         <SetNote>Owner or admin permission is required to manage API keys.</SetNote>
       </>
     )
@@ -82,7 +94,7 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
       if (created.apiKey.key) setRevealed({ id: created.apiKey.id, name: created.apiKey.name, secret: created.apiKey.key })
       setCopied(false)
       setDraft("")
-      toast.success("API key created. Copy it now.")
+      toast.success("API key created. Copy it now.", { description: "It won\u2019t sign in to the Gravitre API until key sign in ships." })
       await mutate()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create the API key")
@@ -129,10 +141,7 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
     <>
       {header}
 
-      <SetNote tone="amber" icon={TriangleAlert}>
-        The Gravitre API does not accept these keys for sign in yet. Keys you create keep their scope and expiry, and
-        start working when key sign in ships.
-      </SetNote>
+      {notAcceptedYet}
 
       <section className="gs-card apikeys-create" aria-label="Create an API key">
         <form
@@ -180,7 +189,8 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
           <SetNote tone="green" icon={KeyRound} className="apikeys-reveal">
             <div className="row" role="status">
               <div>
-                <strong>Copy your key now.</strong> For your safety you will not see it again.
+                <strong>Copy your key now.</strong> For your safety you will not see it again. It won&rsquo;t sign in to the
+                Gravitre API until key sign in ships.
                 <div className="gs-mono apikeys-secret" aria-label={`New key for ${revealed.name}`}>
                   {revealed.secret}
                 </div>
@@ -209,8 +219,8 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
             <div>
               <h4>No API keys yet</h4>
               <p>
-                Create a key above to connect a warehouse, a script or your own app. Start with read only and widen the
-                scope later.
+                You can create a key now for a warehouse, a script or your own app. It starts working when key sign in
+                ships. Start with read only and widen the scope later.
               </p>
               <Link href={API_REFERENCE_HREF} className="gs-link">
                 API reference
@@ -284,8 +294,9 @@ export function ApiKeysSettings({ isAdmin }: { isAdmin: boolean }) {
       </section>
 
       <SetNote icon={Info}>
-        Keys act as this workspace. Anything a key writes goes through the same approvals and shows in the{" "}
-        <Link href="/audit">Audit trail</Link>.
+        Once key sign in ships, keys act as this workspace, and anything a key writes must go through the same
+        approvals and show in the <Link href="/audit">Audit trail</Link>. Creating, rotating and revoking keys shows
+        there today.
       </SetNote>
 
       <AlertDialog open={pending !== null} onOpenChange={(open) => (open ? null : setPending(null))}>

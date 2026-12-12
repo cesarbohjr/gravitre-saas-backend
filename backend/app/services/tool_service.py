@@ -2398,16 +2398,6 @@ def _exec_stripe_subscriptions_update(ctx: ToolContext, params: dict[str, Any]) 
             stripe_account=stripe_account,
         )
         before = subscription_state(before_payload)
-        from app.services.outcome_attribution_service import (
-            maybe_record_stripe_subscription_outcome_baseline,
-        )
-
-        maybe_record_stripe_subscription_outcome_baseline(
-            ctx,
-            subscription_id=str(subscription_id),
-            action_type="stripe.subscriptions.update",
-            before_state=before,
-        )
         data = update_subscription(
             api_key,
             str(subscription_id),
@@ -2416,6 +2406,18 @@ def _exec_stripe_subscriptions_update(ctx: ToolContext, params: dict[str, Any]) 
         )
     except StripeAPIError as exc:
         raise _handle_stripe_error(exc) from exc
+    # The baseline is the state read before the write, recorded only once the
+    # write succeeded: a refused or failed update has no outcome to attribute.
+    from app.services.outcome_attribution_service import (
+        maybe_record_stripe_subscription_outcome_baseline,
+    )
+
+    maybe_record_stripe_subscription_outcome_baseline(
+        ctx,
+        subscription_id=str(subscription_id),
+        action_type="stripe.subscriptions.update",
+        before_state=before,
+    )
     return NormalizedResult(
         success=True,
         action="stripe.subscriptions.update",

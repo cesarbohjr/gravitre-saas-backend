@@ -195,13 +195,19 @@ class OutcomeAttributionService:
             )
             if after_value is None:
                 continue
-            client.table("agent_action_outcomes").update(
-                {
-                    "metric_value_after": float(after_value),
-                    "measured_at": now.isoformat(),
-                    "confidence_note": CONFIDENCE_NOTE,
-                }
-            ).eq("id", row["id"]).execute()
+            # Write-once: a concurrent or replayed tick that loses the race leaves
+            # the first measurement (value and time) untouched.
+            won = (
+                client.table("agent_action_outcomes").update(
+                    {
+                        "metric_value_after": float(after_value),
+                        "measured_at": now.isoformat(),
+                        "confidence_note": CONFIDENCE_NOTE,
+                    }
+                ).eq("id", row["id"]).is_("measured_at", "null").execute().data
+            )
+            if not won:
+                continue
             updated = {**row, "metric_value_after": float(after_value), "measured_at": now.isoformat()}
             self._mirror_outcome_to_clickhouse(updated, after=True)
             measured += 1

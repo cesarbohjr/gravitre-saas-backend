@@ -35,6 +35,14 @@ def _declared_install_keys(asset: dict[str, Any]) -> set[str]:
                 keys.add(str(row["key"]))
             elif hasattr(row, "key"):
                 keys.add(str(row.key))
+    # A Play's runtime inputs ($TICKET_ID, ...) are supplied per run, not at install.
+    # Publish validation (schemas.py) already declares them; mirror that here so a
+    # published Play is not refused at install for the same bindings.
+    config = asset.get("config") if isinstance(asset.get("config"), dict) else {}
+    if str(asset.get("asset_type") or "") == "play":
+        keys.update(
+            str(value).strip() for value in (config.get("runtime_inputs") or []) if str(value).strip()
+        )
     return keys
 
 

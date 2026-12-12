@@ -2,10 +2,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -623,34 +623,62 @@ def get_organization(
     return _normalize_org_row(org.data[0])
 
 
+_WORKSPACE_CREATE_REFUSALS = {
+    "GW409": (status.HTTP_409_CONFLICT, "This Idempotency-Key was already used for a different workspace"),
+    "GW410": (status.HTTP_409_CONFLICT, "The workspace created with this Idempotency-Key no longer exists"),
+    "GW401": (status.HTTP_403_FORBIDDEN, "Your account could not be found; sign in again"),
+    "23505": (status.HTTP_409_CONFLICT, "A workspace with that address already exists; choose another name"),
+    "22023": (422, "Enter a workspace name"),
+}
+
+
+def _parse_idempotency_key(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        return str(UUID(value.strip()))
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail="Idempotency-Key must be a UUID"
+        ) from None
+
+
 @organizations_router.post("")
 def create_organization(
     body: OrganizationCreateRequest,
     current_user: Annotated[dict, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict:
+    """Create a workspace with its owner membership and production environment.
+
+    One database transaction (``create_workspace_with_owner``): a failure leaves
+    nothing behind. With an ``Idempotency-Key`` (UUID), a replay by the same
+    user returns the workspace the first request created and creates nothing.
+    """
+    request_key = _parse_idempotency_key(idempotency_key)
     client = shared_service_client(settings, create_client)
     slug = _slugify(body.slug or body.name)
-    # Bug fix (2026-09-12): postgrest-py's SyncQueryRequestBuilder (the type
-    # returned by .insert()) has no .select()/.limit() method — chaining them
-    # here raised an uncaught AttributeError on every call, surfaced to the
-    # client as a generic 500 "unexpected error" (via the global exception
-    # handler in app/main.py). .insert() already returns the full row by
-    # default (returning=representation), so no .select() chain is needed —
-    # matches the plain insert().execute() pattern used everywhere else in
-    # this codebase (e.g. routers/sources.py, routers/workflows.py).
-    created = (
-        client.table("organizations")
-        .insert({"name": body.name.strip(), "slug": slug, "status": "active"})
-        .execute()
-    )
-    if not created.data:
+    try:
+        result = client.rpc(
+            "create_workspace_with_owner",
+            {
+                "p_actor": current_user["user_id"],
+                "p_name": body.name.strip(),
+                "p_slug": slug,
+                "p_request_key": request_key,
+            },
+        ).execute()
+    except Exception as exc:  # PostgREST raises APIError with the SQLSTATE in .code
+        refusal = _WORKSPACE_CREATE_REFUSALS.get(str(getattr(exc, "code", "") or ""))
+        if refusal is None:
+            raise
+        raise HTTPException(status_code=refusal[0], detail=refusal[1]) from None
+    data = result.data if isinstance(result.data, dict) else None
+    org_row = (data or {}).get("organization")
+    if not isinstance(org_row, dict) or not org_row.get("id"):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Unable to create organization")
-    org_row = created.data[0]
     org_id = str(org_row["id"])
-    client.table("organization_members").insert(
-        {"id": str(uuid4()), "org_id": org_id, "user_id": current_user["user_id"], "role": "owner"}
-    ).execute()
     invalidate_org_and_users(org_id, [current_user["user_id"]])
     return _normalize_org_row(org_row)
 
