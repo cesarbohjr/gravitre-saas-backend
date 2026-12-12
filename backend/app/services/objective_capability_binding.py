@@ -287,10 +287,21 @@ def compile_objective_approval_candidate(
     for representation in (compiled.get("steps") or [], graph_nodes):
         if sum(isinstance(step, dict) and step.get("id") in step_ids for step in representation) > 1:
             raise CapabilityBindingRequired("The workflow repeats the bound write")
+    def foreign_connector(config: dict[str, Any]) -> bool:
+        # Marketplace pre-wires the customer's connector on each ticket step; readiness
+        # and ordinary runs need it. Only that exact connector may already be set.
+        preset = config.get("connector_id")
+        if preset is None or preset == "":
+            return False
+        try:
+            return str(UUID(str(preset))) != args["connector_id"]
+        except (TypeError, ValueError):
+            return True
+
     for step in nodes:
         config = step.get("config")
         if (not isinstance(config, dict) or config.get("params") or config.get("args")
-                or config.get("connector_id") or config.get("paramSources")
+                or foreign_connector(config) or config.get("paramSources")
                 or config.get("param_sources") != {"ticket_id": "$TICKET_ID", "status": "$TARGET_STATUS"}):
             raise CapabilityBindingRequired("The workflow changed its required write inputs")
         config.pop("param_sources")
@@ -312,7 +323,7 @@ def compile_objective_approval_candidate(
                 or sources.get("ticket_id") != "$TICKET_ID"
                 or ("include" in sources and sources["include"] != "stats")
                 or config.get("params") or config.get("args") or config.get("paramSources")
-                or config.get("connector_id")):
+                or foreign_connector(config)):
             raise CapabilityBindingRequired("The workflow changed its required ticket read inputs")
         config["params"] = {"connector_id": args["connector_id"], "ticket_id": record}
         if "include" in sources:

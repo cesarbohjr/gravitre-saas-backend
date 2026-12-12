@@ -227,7 +227,7 @@ def test_goal_binding(monkeypatch,tmp_path,mode):
                      "_observed_signals":lambda *_:set(),"list_play_workflow_bindings":lambda *_:[{"workflowId":WF}],
                      "get_workflow_def":lambda *_:{"id":WF},"resolve_policy":lambda *_:(1,["admin"]),"write_audit_event":lambda *_a,**_k:None}),
             (workflows, {"get_supabase_client":lambda *_:client,"get_plan_for_org":lambda *_:{},
-                         "get_workflow_def":lambda *_:{"id":WF},"play_binding_for_workflow":lambda *_a,**_k:{"key":"sla-rescue","version":"1"},
+                         "get_workflow_def":lambda *_:{"id":WF},"stored_play_binding":lambda *_a,**_k:{"key":"sla-rescue","version":"1"},
                          "get_active_workflow_version":active,"validate_definition":lambda d:d,"validate_execute_steps":lambda *_:None,
                          "enrich_vertical_workflow_parameters":lambda _o,_w,p,*_a,**_k:p,"resolve_policy":lambda *_:(1,["admin"]),
                          "get_user_role":lambda *_:"admin","check_concurrency":lambda *_a,**_k:None,"require_feature":lambda *_:None,
