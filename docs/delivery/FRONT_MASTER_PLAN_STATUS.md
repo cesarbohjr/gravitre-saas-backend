@@ -143,6 +143,8 @@ FRONT-002 mobile rows:
 | Today summary (Dec 10 design) | Account sheet › Today (`5ce541686`) | Local PASS (`today.test.tsx` 8) |
 | Agents and Settings (Dec 10 design) | Account sheet › Agents, Settings (`57ea7c47b`) | Local PASS (`agents-settings.test.tsx` 18) |
 | Splash and account sheet | Launch, avatar (`363339a73`) | Local PASS (`splash.test.tsx` 4, `native-account.test.tsx` 5) |
+| Driving disclosure and consent (behind the gate) | Before the first drive (`6813f40b2`); what is kept comes only from Core's answer | Local PASS (`driving-consent.test.tsx` 8, 5 mutations caught); Core's retention answer pending; not reachable in the app |
+| Driving audio session: car/Bluetooth routing, interruptions, route changes (D4, D5; behind the gate) | `src-tauri/plugins/audio-session` + `lib/audio-session.ts` (`4940b7b9a`) | Page side and Rust crate: Local PASS (`audio-session.test.ts` 16, 10 mutations caught; `cargo check`/`cargo test`). Swift/Kotlin: not compiled here; device and car runs NOT RUN (F7) |
 
 ## Interface requests (routed through Algo; Front does not change Core)
 
