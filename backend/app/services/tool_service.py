@@ -1,6 +1,7 @@
 """Unified tool invocation for agents and workflows (STA-10)."""
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -5044,6 +5045,9 @@ def registered_actions_fingerprint() -> tuple[object, int, int]:
     from app.connectors.sdk.registry import list_partner_actions
 
     return (_TOOL_REGISTRY, len(_TOOL_REGISTRY), len(list_partner_actions()))
+
+
+logger = logging.getLogger(__name__)
 
 
 def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id, audit_unconfirmed=True):
