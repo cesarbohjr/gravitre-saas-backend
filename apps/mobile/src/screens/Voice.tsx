@@ -61,6 +61,8 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
   const convTitle = useRef<string>(continuing?.title ?? "")
   const history = useRef<{ role: "user" | "assistant"; text: string }[]>([])
   const turn = useRef(0)
+  /** Bumped whenever a recording is dropped, so a microphone that is granted late knows it's stale. */
+  const capture = useRef(0)
 
   useEffect(() => onConnectivity(setOnline), [])
 
@@ -110,6 +112,7 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
   }
   /** Stops recording without sending what was recorded. */
   const dropRecording = () => {
+    capture.current++
     if (recorder.current?.state === "recording") {
       recorder.current.onstop = () => releaseMic()
       recorder.current.stop()
@@ -213,8 +216,15 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
       setReason(VOICE_OFFLINE)
       return
     }
+    const mine = ++capture.current
     try {
       const media = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // Permission can arrive after Talk was left, backgrounded or the workspace changed:
+      // free that microphone straight away and start nothing.
+      if (mine !== capture.current || !stillCurrent()) {
+        media.getTracks().forEach((t) => t.stop())
+        return
+      }
       stream.current = media
       // If the phone takes the microphone away mid-recording, drop what was heard.
       // Only this capture's own stream counts: a track from an earlier capture
@@ -248,6 +258,7 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
       setReason(null)
       setState("listening")
     } catch {
+      if (mine !== capture.current || !stillCurrent()) return
       releaseMic()
       setReason(VOICE_MIC_BLOCKED)
       setState("idle")

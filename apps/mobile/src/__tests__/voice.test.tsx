@@ -314,6 +314,63 @@ describe("Voice on the phone", () => {
     expect(played).toEqual([])
   })
 
+  /** Holds the next microphone permission request until the test answers it with a fake stream. */
+  const holdPermission = () => {
+    let grant!: () => Promise<void>
+    getUserMedia.mockImplementationOnce(() => new Promise((resolve) => {
+      grant = async () => {
+        const track = new FakeTrack()
+        tracks.push(track)
+        await act(async () => resolve({ getTracks: () => [track] }))
+        await flush()
+      }
+    }))
+    return () => grant()
+  }
+
+  it("permission that arrives after leaving Talk or switching workspace frees the microphone and starts nothing", async () => {
+    // Leaving Talk while the permission prompt is up.
+    const api = fakeApi()
+    await render(api)
+    let grant = holdPermission()
+    await talk()
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await grant()
+    expect(tracks[0].stopped).toBe(true)
+    expect(recorders).toHaveLength(0)
+    expect(api.transcribe).not.toHaveBeenCalled()
+
+    // Switching workspace while the permission prompt is up.
+    const api2 = fakeApi()
+    await render(api2)
+    grant = holdPermission()
+    await talk()
+    current = false
+    await grant()
+    expect(tracks[1].stopped).toBe(true)
+    expect(recorders).toHaveLength(0)
+    expect(host.textContent).not.toContain("Listening")
+    expect(button("Send")).toBeUndefined()
+    expect(api2.transcribe).not.toHaveBeenCalled()
+    expect(api2.chat).not.toHaveBeenCalled()
+  })
+
+  it("permission that arrives while Talk is still current starts listening", async () => {
+    const api = fakeApi()
+    await render(api)
+    const grant = holdPermission()
+    await talk()
+    expect(host.textContent).not.toContain("Listening")
+    await grant()
+    expect(tracks[0].stopped).toBe(false)
+    expect(recorders).toHaveLength(1)
+    expect(recorders[0].state).toBe("recording")
+    expect(host.textContent).toContain("Listening")
+    await send()
+    expect(api.transcribe).toHaveBeenCalledTimes(1)
+  })
+
   it("going to the background drops the recording unsent and frees the microphone", async () => {
     const api = fakeApi()
     await render(api)
