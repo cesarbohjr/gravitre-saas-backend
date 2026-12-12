@@ -42,12 +42,12 @@ async function deliver(request: APIRequestContext, event: Record<string, unknown
   return { status: r.status(), body: await r.text() }
 }
 
-function subEvent(type: string, org: string, status: string, sub: string, cus: string, createdOffset = 0) {
+function subEvent(type: string, org: string, status: string, sub: string, cus: string, createdOffset = 0, cancelAtPeriodEnd = false) {
   const now = Math.floor(Date.now() / 1000)
   return {
     id: `evt_fixture_${randomUUID().replace(/-/g, "")}`, object: "event", type, created: now + createdOffset, livemode: false,
     data: { object: { id: sub, object: "subscription", customer: cus, status, current_period_start: now,
-      current_period_end: now + 30 * 86400, cancel_at_period_end: false, metadata: { org_id: org, plan_code: "node" },
+      current_period_end: now + 30 * 86400, cancel_at_period_end: cancelAtPeriodEnd, metadata: { org_id: org, plan_code: "node" },
       items: { object: "list", data: [{ quantity: 1, price: { id: "price_fixture_node" } }] } } },
   }
 }
@@ -72,6 +72,9 @@ async function view(page: Page, label: string) {
     renews: /\bRenews\b/.test(text),
     noInvoices: await main(page).getByText("No invoices yet").count(),
     trialBanner: await page.getByText(/on a free trial/i).count(),
+    planEnds: /Your plan ends on/.test(text),
+    autoRenewPending: /Auto renew starts once your payment is confirmed/.test(text),
+    renewsAutomatically: /Renews automatically/.test(text),
     planHeading: (await main(page).locator("h1,h2,h3").first().innerText()).slice(0, 80),
   }
 }
@@ -103,6 +106,8 @@ test("signed-in billing page: pending before confirmed, no premature Paid or rec
   expect(pending.unavailable).toBe(0)
   expect(pending.paid).toBe(0)
   expect(pending.renews).toBe(false)
+  expect(pending.planEnds).toBe(false)
+  expect(pending.autoRenewPending).toBe(true)
 
   log("active", await deliver(request, subEvent("customer.subscription.updated", owner.org.id, "active", sub, cus)))
   log("invoice.paid", await deliver(request, {
@@ -116,12 +121,21 @@ test("signed-in billing page: pending before confirmed, no premature Paid or rec
   expect(confirmed.unavailable).toBe(0)
   expect(confirmed.renews).toBe(true)
   expect(confirmed.noInvoices).toBeGreaterThan(0)
+  expect(confirmed.planEnds).toBe(false)
+  expect(confirmed.renewsAutomatically).toBe(true)
+
+  // Confirmed scheduled cancellation keeps the cancellation copy.
+  log("cancel-scheduled", await deliver(request, subEvent("customer.subscription.updated", owner.org.id, "active", sub, cus, 1, true)))
+  const cancelScheduled = await view(page, "2b-cancel-scheduled")
+  expect(cancelScheduled.active).toBeGreaterThan(0)
+  expect(cancelScheduled.planEnds).toBe(true)
+  expect(cancelScheduled.autoRenewPending).toBe(false)
 
   // Observation only (billing owner's out-of-order finding): an older incomplete event delivered last.
   log("late-incomplete", await deliver(request, subEvent("customer.subscription.updated", owner.org.id, "incomplete", sub, cus, -3600)))
   const late = await view(page, "3-after-late-older-event")
 
-  Object.assign(evidence, { initial, pending, confirmed, late, consoleErrors })
+  Object.assign(evidence, { initial, pending, confirmed, cancelScheduled, late, consoleErrors })
   if (evidencePath) fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2))
   console.log("EVIDENCE", JSON.stringify(evidence))
   // Blocked third-party requests are expected; any other console error is reported in the evidence.
