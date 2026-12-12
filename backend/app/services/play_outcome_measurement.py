@@ -146,7 +146,7 @@ def read_params(recipe: VerificationRecipeConfig, record_id: str, windows: dict[
     return params
 
 
-def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_name: str) -> RecordReader:
+def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_name: str, connector_id: str) -> RecordReader:
     """Re-read records through the canonical catalog read path (audited, rate limited)."""
     from app.config import get_settings
     from app.services.tool_service import invoke_tool
@@ -158,16 +158,19 @@ def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_n
         org_id=org_id,
         actor_id=MEASUREMENT_ACTOR,
         environment_name=environment_name,
+        connector_id=connector_id,
     )
 
     def read(recipe: VerificationRecipeConfig, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
         current = invoke_tool(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
+        if current.connector_id != connector_id:
+            return {"current": None, "baseline": None}
         baseline = None
         if recipe.baseline_read:
             baseline = invoke_tool(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=True))
         return {
             "current": current.data if current.success else None,
-            "baseline": (baseline.data if baseline.success else None) if baseline is not None else None,
+            "baseline": (baseline.data if baseline.success and baseline.connector_id == connector_id else None) if baseline is not None else None,
         }
 
     return read
@@ -537,7 +540,7 @@ def measure_actioned_row(
 def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: int, record: str | None = None) -> list[dict[str, Any]]:
     q = (
         client.table(LEDGER)
-        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, metadata, created_at")
+        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, metadata, created_at")
         .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
         .eq("metadata->>verification_state", "ACTIONED")
         .gte("created_at", since.isoformat())
@@ -569,6 +572,23 @@ def _measurement_environment(client: Any, org_id: str, row: dict[str, Any]) -> s
     return name
 
 
+def _measurement_connector(client: Any, org_id: str, environment: str, row: dict[str, Any]) -> str:
+    connector_id = row.get("connector_id")
+    if not isinstance(connector_id, str) or not connector_id.strip():
+        raise ValueError("measurement requires original connector")
+    rows = client.table("connectors").select("id,status,deleted_at").eq(
+        "org_id", org_id).eq("id", connector_id).eq("environment", environment).limit(2).execute().data or []
+    if (len(rows) != 1 or rows[0].get("deleted_at") is not None
+            or rows[0].get("status") not in {"active", "connected", "healthy", "syncing"}):
+        raise ValueError("measurement connector unavailable")
+    return connector_id
+
+
+def _default_reader_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str]:
+    environment = _measurement_environment(client, org_id, row)
+    return environment, _measurement_connector(client, org_id, environment, row)
+
+
 def measure_record_now(
     client: Any,
     org_id: str,
@@ -591,9 +611,12 @@ def measure_record_now(
             key = record_key(system, rtype, record_id)
             for row in _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=50, record=key):
                 try:
-                    row_reader = reader if reader is not None else tool_reader(
-                        client, org_id, settings,
-                        environment_name=_measurement_environment(client, org_id, row))
+                    if reader is not None:
+                        row_reader = reader
+                    else:
+                        environment, connector = _default_reader_scope(client, org_id, row)
+                        row_reader = tool_reader(client, org_id, settings,
+                                                 environment_name=environment, connector_id=connector)
                     total.merge(measure_actioned_row(client, org_id, row, reader=row_reader, now=now, only_record=key))
                 except Exception as exc:
                     total.errors += 1
@@ -621,7 +644,7 @@ def measure_pending_play_results(
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measurement_scan_failed org_id=%s err=%s", org_id, exc)
         return {**total.as_dict(), "scanned": 0}
-    readers: dict[tuple[str, str], RecordReader] = {}
+    readers: dict[tuple[str, str, str], RecordReader] = {}
     for row in rows:
         row_org = str(row.get("org_id") or "")
         if not row_org:
@@ -630,10 +653,10 @@ def measure_pending_play_results(
             if reader is not None:
                 row_reader = reader
             else:
-                environment = _measurement_environment(client, row_org, row)
-                key = (row_org, environment)
+                environment, connector = _default_reader_scope(client, row_org, row)
+                key = (row_org, environment, connector)
                 if key not in readers:
-                    readers[key] = tool_reader(client, row_org, settings, environment_name=environment)
+                    readers[key] = tool_reader(client, row_org, settings, environment_name=environment, connector_id=connector)
                 row_reader = readers[key]
             total.merge(measure_actioned_row(client, row_org, row, reader=row_reader, now=now))
         except Exception as exc:  # noqa: BLE001
