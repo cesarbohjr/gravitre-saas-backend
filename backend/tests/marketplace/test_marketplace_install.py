@@ -506,3 +506,84 @@ def test_install_outcome_pack_materializes_all_required_components(mock_plan):
     assert install_play.call_count == 6
     dataset_installs.upsert.assert_called_once()
     dashboard_installs.upsert.assert_called_once()
+
+
+_MSP_RUNTIME_INPUT_PLAYS = [
+    "msp3-play-sla-rescue",
+    "msp3-play-intelligent-ticket-intake",
+    "msp3-play-resolution-copilot",
+    "msp3-play-client-communication-manager",
+]
+_FRESHSERVICE_ID = "11111111-1111-4111-8111-111111111111"
+
+
+@pytest.mark.parametrize("slug", _MSP_RUNTIME_INPUT_PLAYS)
+@patch("app.marketplace.service._find_active_connector_id", return_value=_FRESHSERVICE_ID)
+@patch("app.marketplace.service.ensure_active_workflow_version", return_value="version-1")
+@patch("app.marketplace.service.get_plan_for_org", return_value={"agents_limit": None, "workflows_limit": None})
+@patch("app.marketplace.service.validate_connectors_for_asset", return_value={
+    "can_install": True, "blockers": [],
+    "checklist": [{"connectorType": "freshservice", "connected": True, "required": True}],
+})
+def test_install_msp_play_with_runtime_inputs_materializes_workflow(_conn, _plan, _version, _find, slug):
+    """Install must accept the per-run inputs ($TICKET_ID, $TARGET_STATUS) that publish accepted.
+
+    A connected Freshservice keeps the ticket read/write steps in the materialized
+    workflow, so their $-bindings reach install-time validation (as on the registered stack).
+    """
+    from app.marketplace.seed_catalog import catalog_assets_by_slug
+    from app.workflows.binding_validation import assert_bindings_valid
+
+    seeded = catalog_assets_by_slug()[slug]
+    assert seeded.config.get("runtime_inputs"), "fixture must exercise runtime inputs"
+    asset = {
+        "id": ASSET_ID, "slug": slug, "title": seeded.title, "asset_type": "play", "status": "published",
+        "visibility": "public", "current_version": 1, "install_count": 0,
+        "required_connectors": seeded.required_connectors, "install_variables": seeded.install_variables,
+        "config": seeded.config,
+    }
+    assets, installs, play_installations = _table([asset]), _table([]), _table()
+    client = MagicMock()
+    client.table.side_effect = lambda name: {
+        "marketplace_assets": assets, "marketplace_installs": installs, "play_installations": play_installations,
+    }.get(name, _table())
+
+    with patch("app.marketplace.service.write_audit_event"), patch(
+        "app.marketplace.service._notify_asset_installed"
+    ), patch(
+        "app.plays.workflow_bindings.bind_play_to_workflow",
+        return_value={"workflowId": "wf-1", "play": {"key": seeded.config["key"], "version": "1"},
+                      "executionAuthority": "canonical_workflow_runtime"},
+    ) as bind, patch(
+        "app.workflows.binding_validation.assert_bindings_valid", wraps=assert_bindings_valid
+    ) as checked:
+        result = install_asset(client, "org-1", ASSET_ID, actor_id="user-1")
+
+    validated = [
+        (step.get("config") or {}).get("param_sources") or {}
+        for call in checked.call_args_list for step in call.args[0].get("steps") or []
+    ]
+    assert any("$TICKET_ID" in sources.values() for sources in validated), "bound ticket steps must be validated"
+    assert result["entities"]["entityType"] == "play"
+    bind.assert_called_once()
+
+
+def test_install_still_refuses_an_undeclared_play_alias():
+    from app.marketplace.schemas import WorkflowAssetConfig
+    from app.marketplace.service import _install_workflow_entity
+    from app.marketplace.seed_catalog import catalog_assets_by_slug
+    from app.workflows.schema import WorkflowValidationError
+
+    seeded = catalog_assets_by_slug()["msp3-play-sla-rescue"]
+    steps = [dict(step, config=dict(step.get("config") or {})) for step in seeded.config["workflow_steps"]]
+    for step in steps:
+        sources = step["config"].get("param_sources")
+        if isinstance(sources, dict) and sources.get("ticket_id") == "$TICKET_ID":
+            step["config"]["param_sources"] = {**sources, "ticket_id": "$OTHER_ID"}
+    asset = {"id": ASSET_ID, "asset_type": "play", "install_variables": [], "config": seeded.config}
+    config = WorkflowAssetConfig(schema_version=SCHEMA_VERSION, name="x", description="x", steps=steps)
+    with patch("app.marketplace.service._ensure_agents_for_workflow_steps", return_value={}), \
+            pytest.raises(WorkflowValidationError) as refused:
+        _install_workflow_entity(MagicMock(), "org-1", asset, config, actor_id="user-1",
+                                 environment_name="production", connector_ids={"freshservice": _FRESHSERVICE_ID})
+    assert "$OTHER_ID" in str(refused.value)
