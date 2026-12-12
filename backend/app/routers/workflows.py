@@ -719,6 +719,10 @@ def save_workflow_builder(
         for node, original in zip(nodes_payload, body.nodes, strict=True):
             if "type" not in node and original.node_type:
                 node["type"] = original.node_type
+        # A Play-bound workflow may bind exactly its installed Play's runtime
+        # inputs, read from stored state only; any other workflow declares none.
+        from app.workflows.play_declared_inputs import bound_play_runtime_inputs
+
         stored_nodes, stored_edges, definition = sync_builder_graph(
             client,
             org_id=org_id,
@@ -727,6 +731,7 @@ def save_workflow_builder(
             nodes=nodes_payload,
             edges=edges_payload,
             created_by=user.get("user_id"),
+            declared_parameters=bound_play_runtime_inputs(client, org_id, str(workflow_id)),
         )
     except WorkflowValidationError as exc:
         raise HTTPException(
