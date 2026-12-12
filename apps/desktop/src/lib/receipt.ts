@@ -16,9 +16,21 @@ export function approvalReceipt(title: string, result: Record<string, unknown> |
   const run = result && typeof result.run === "object" && result.run ? (result.run as Record<string, unknown>) : null
   const status = String(result?.status ?? run?.status ?? "")
   if (status === "pending_approval" || status === "awaiting_admin_approval") {
+    // Core recorded the approval but kept the run pending for a reason of its own (the Objective
+    // changed, a reviewer lost eligibility): say that, not "another approver is still needed".
+    const hold = holdReason(result?.reason)
+    if (hold) return { tone: "error", text: `Recorded for ${title}, but it didn't start. ${hold}` }
     return { tone: "ok", text: `Recorded for ${title}. Another approver is still needed.` }
   }
   return { tone: "ok", text: `Approved: ${title}` }
+}
+
+/** Core's claim-hold detail: `{ code, message }`, both non-empty strings. Anything else is ignored. */
+function holdReason(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null
+  const { code, message } = value as Record<string, unknown>
+  if (typeof code !== "string" || !code.trim() || typeof message !== "string" || !message.trim()) return null
+  return message.trim()
 }
 
 /** fetch rejects with a TypeError when no HTTP answer came back at all (offline, DNS, TLS, dropped connection). */

@@ -169,6 +169,16 @@ describe("approval receipts", () => {
     expect(approvalReceipt("Send invoice", { run: { status: "awaiting_admin_approval" } }).text).toMatch(/Another approver/)
   })
 
+  it("shows Core's hold reason when an approval is recorded but the run stays pending (Core 6d0351a)", () => {
+    const message = "The Objective changed after this run was opened; its approvals no longer apply."
+    const receipt = approvalReceipt("Send invoice", {
+      status: "pending_approval", message: "Approval recorded", reason: { code: "objective_revision_changed", message },
+    })
+    expect(receipt).toEqual({ tone: "error", text: `Recorded for Send invoice, but it didn't start. ${message}` })
+    // Without Core's code and message, the generic pending wording stays.
+    expect(approvalReceipt("Send invoice", { status: "pending_approval", reason: "x" }).text).toMatch(/Another approver/)
+  })
+
   it("shows a decision someone else made as a neutral notice, not a success or a failure of yours", () => {
     expect(approvalFailure(new ApiError("Approval already resolved", 409))).toEqual({
       tone: "ok",

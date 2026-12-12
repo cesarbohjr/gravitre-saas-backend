@@ -85,6 +85,10 @@ export function approvalDecisionReceipt(value: unknown): DecisionReceipt {
     return { tone: "warning", title: "Outcome not confirmed", description: "Review the current approval or run record.", keepSelected: true }
   }
   if (STILL_NEEDS_APPROVAL.has(status) || STILL_NEEDS_APPROVAL.has(approval_status)) {
+    // Core recorded the approval but its claim kept the run pending (e.g. the Objective changed, or a
+    // reviewer lost eligibility). Show Core's own reason rather than a generic "still needs approval".
+    const hold = holdReason(body.reason)
+    if (hold) return { tone: "warning", title: "Approval recorded, run not started", description: hold, keepSelected: true }
     return { tone: "info", title: "Decision recorded", description: decisionReceipt("approved", "pending_approval"), keepSelected: true }
   }
   if (status === "partial_success" || status === "flagged_for_review") {
@@ -133,4 +137,12 @@ export function assignmentDecisionReceipt(job: unknown): DecisionReceipt {
     default:
       return { tone: "warning", title: "Decision not confirmed", description: "Check the assignment's current state.", keepSelected: true }
   }
+}
+
+/** Core's claim-hold detail: `{ code, message }`, both non-empty strings. Anything else is ignored. */
+function holdReason(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null
+  const { code, message } = value as Record<string, unknown>
+  if (typeof code !== "string" || !code.trim() || typeof message !== "string" || !message.trim()) return null
+  return message.trim()
 }

@@ -25,6 +25,24 @@ describe("approval decision receipts", () => {
     expect(approvalDecisionReceipt(response)).toMatchObject({ title, tone })
   })
 
+  it.each([
+    ["objective_revision_changed", "The Objective changed after this run was opened; its approvals no longer apply."],
+    ["role_permissions_changed", "Workspace role permissions changed while approving; approve again to continue."],
+    ["approvals_not_eligible", "Not enough approvals are from reviewers who are still eligible; the run stays pending."],
+  ])("shows Core's hold reason %s when an approval is recorded but the run stays pending", (code, message) => {
+    // Core 6d0351a: an Objective run's claim can refuse after the approval is recorded (HTTP 200).
+    const receipt = approvalDecisionReceipt({
+      status: "pending_approval", approval_status: "pending_approval", message: "Approval recorded",
+      reason: { code, message },
+    })
+    expect(receipt).toMatchObject({ tone: "warning", title: "Approval recorded, run not started", description: message, keepSelected: true })
+  })
+
+  it("ignores a hold reason without Core's code and message", () => {
+    expect(approvalDecisionReceipt({ status: "pending_approval", reason: "x" })).toMatchObject({ title: "Decision recorded", tone: "info" })
+    expect(approvalDecisionReceipt({ status: "pending_approval", reason: { message: "no code" } })).toMatchObject({ title: "Decision recorded" })
+  })
+
   it("does not present provider error text as an authoritative outcome", () => {
     const receipt = approvalDecisionReceipt({ success: false, message: "this should not become the receipt" })
     expect(receipt).toMatchObject({ keepSelected: true, tone: "warning" })

@@ -57,6 +57,24 @@ test.describe("Approvals: an unconfirmed Approve", () => {
     expect(errors).toEqual([])
   })
 
+  test("Core recorded the approval but held the run: its reason is shown, not 'approved' or 'still needs approval'", async ({ page }) => {
+    // Core 6d0351a: an Objective run's atomic claim can keep the run pending after the approval is recorded.
+    const reason = "The Objective changed after this run was opened; its approvals no longer apply."
+    const errors = await open(page, {
+      ...persona.smbOwner,
+      [APPROVE]: { status: 200, body: {
+        run_id: ID, status: "pending_approval", approval_status: "pending_approval", message: "Approval recorded",
+        reason: { code: "objective_revision_changed", message: reason },
+      } },
+    })
+    await approveButtons(page).last().click()
+    await expect.poll(() => calls(page, APPROVE)).toBe(1)
+    await expect(page.getByText("Approval recorded, run not started", { exact: true })).toBeVisible()
+    await expect(page.getByText(reason, { exact: true })).toBeVisible()
+    await expect(page.getByText(/still needs approval/)).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
   test("control: a refusal Core answered stays a refusal and is not called unconfirmed", async ({ page }) => {
     const errors = await open(page, { ...persona.smbOwner, [APPROVE]: { status: 403, body: { detail: "You can't approve this request" } } })
     await approveButtons(page).last().click()
