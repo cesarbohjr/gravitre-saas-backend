@@ -1,4 +1,5 @@
 import type { DrivingSocket, OpenSocket, SocketHandlers } from "./driving-session"
+import { BUILD_PROFILE } from "./profile"
 
 /*
  * Driving mode's transport to Voice on the phone (FRONT-007 D1): the native socket in
@@ -9,6 +10,10 @@ import type { DrivingSocket, OpenSocket, SocketHandlers } from "./driving-sessio
  * It fits driving-session.ts's `OpenSocket`. The native open is asynchronous: text sent before the
  * socket is open waits, in order, and is sent once it opens. A close before then closes it as soon
  * as it opens, and nothing waiting is sent. If the open fails, the session hears a 1006 close.
+ *
+ * The token crosses to the native side only for this build's own Voice origin: wss on the host of
+ * the build profile's API (production's API, or the QA build's QA API). Anything else closes with
+ * 1008 and nothing is handed over. The native side checks again against the app's identity.
  */
 
 type NativeEvent = { kind: "open" } | { kind: "message"; text: string } | { kind: "close"; code: number; reason: string }
@@ -32,7 +37,21 @@ function tokenFrom(headers: Record<string, string>): string | null {
   return m ? m[1] : null
 }
 
-export function nativeOpenSocket(bridge?: NativeBridge): OpenSocket {
+const PROFILE_API = "error" in BUILD_PROFILE ? null : BUILD_PROFILE.apiBase
+
+/** Whether a socket URL is wss on exactly the approved API's host (`host` includes any port). */
+export function isApprovedVoiceUrl(url: string, apiBase: string | null): boolean {
+  if (!apiBase) return false
+  try {
+    const u = new URL(url)
+    const api = new URL(apiBase)
+    return u.protocol === "wss:" && api.protocol === "https:" && u.host === api.host
+  } catch {
+    return false
+  }
+}
+
+export function nativeOpenSocket(bridge?: NativeBridge, apiBase: string | null = PROFILE_API): OpenSocket {
   return (url: string, headers: Record<string, string>, h: SocketHandlers): DrivingSocket => {
     let closed = false
     let heardClose = false
@@ -47,7 +66,7 @@ export function nativeOpenSocket(bridge?: NativeBridge): OpenSocket {
     const token = tokenFrom(headers)
 
     void (async () => {
-      if (!token) { hearClose(1008, ""); return }
+      if (!token || !isApprovedVoiceUrl(url, apiBase)) { hearClose(1008, ""); return }
       const b = bridge ?? (await tauriBridge().catch(() => null))
       if (!b) { hearClose(1006, ""); return }
       const ch = b.channel()

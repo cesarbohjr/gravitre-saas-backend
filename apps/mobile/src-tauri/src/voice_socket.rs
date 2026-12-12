@@ -5,8 +5,14 @@
 //!
 //! This code runs outside the page's CSP, so it checks the target itself before the token goes
 //! anywhere:
-//! - `wss` only, to the same hosts the CSP allows (gravitre.app, *.gravitre.app, *.up.railway.app).
-//!   A debug build also allows `ws://localhost`, like `devCsp`.
+//! - `wss` only, to the one Voice origin approved for this app identity and build: the production
+//!   app (app.gravitre.mobile) only Gravitre's production API, the QA app (app.gravitre.mobile.qa)
+//!   only the QA API origin it was built with, and any other identity nothing. These are the same
+//!   origins as the page's build profile (`PRODUCTION_PROFILE` / `VITE_GRAVITRE_QA_API_BASE`). A
+//!   wildcard such as *.up.railway.app would reach any Railway app, not only Gravitre's, so none is
+//!   accepted. A debug build also allows `ws://localhost`, like `devCsp`.
+//! - Every check happens before the token is read: an unsupported destination gets no connection
+//!   and no credential.
 //! - Only Voice's socket path, with no credentials or token in the URL.
 //! - A token that is a single header value (no line breaks).
 //!
@@ -31,21 +37,56 @@ use tokio_tungstenite::tungstenite::Message;
 const VOICE_PATH: &str = "/api/voice/pipecat/ws";
 const MAX_OPEN: usize = 2;
 
+/// Gravitre's production API: the production app's only Voice origin (`PRODUCTION_PROFILE.apiBase`).
+pub const PRODUCTION_VOICE_HOST: &str = "gravitre-saas-backend-production.up.railway.app";
+const PRODUCTION_ID: &str = "app.gravitre.mobile";
+const QA_ID: &str = "app.gravitre.mobile.qa";
+/// Origins a QA build must never be pointed at (the page's profile refuses them too).
+const PRODUCTION_HOSTS: [&str; 3] = [PRODUCTION_VOICE_HOST, "gravitre.app", "www.gravitre.app"];
+
+/// The host of a QA API origin, if it is a plain https origin that isn't production.
+fn qa_host(raw: &str) -> Option<String> {
+    let url = Url::parse(raw.trim()).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    let plain = url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && matches!(url.path(), "" | "/")
+        && url.query().is_none()
+        && url.fragment().is_none();
+    (plain && !PRODUCTION_HOSTS.contains(&host.as_str())).then_some(host)
+}
+
+/// The one Voice host this app identity may open, or none.
+pub fn approved_voice_host(identifier: &str, qa_api_base: Option<&str>) -> Option<String> {
+    match identifier {
+        PRODUCTION_ID => Some(PRODUCTION_VOICE_HOST.to_string()),
+        QA_ID => qa_api_base.and_then(qa_host),
+        _ => None,
+    }
+}
+
+/// This build's QA API origin, from the same build variable the page's profile reads.
+pub const BUILD_QA_API_BASE: Option<&str> = option_env!("VITE_GRAVITRE_QA_API_BASE");
+
 /// The URL the socket may be opened to, or why not.
-pub fn voice_socket_target(raw: &str, allow_localhost: bool) -> Result<Url, String> {
+pub fn voice_socket_target(
+    raw: &str,
+    approved: Option<&str>,
+    allow_localhost: bool,
+) -> Result<Url, String> {
     let url = Url::parse(raw).map_err(|_| "not a URL".to_string())?;
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-    let local = host == "localhost" || host == "127.0.0.1";
+    let local = allow_localhost && (host == "localhost" || host == "127.0.0.1");
     match url.scheme() {
         "wss" => {}
-        "ws" if allow_localhost && local => {}
+        "ws" if local => {}
         _ => return Err("only wss to Gravitre".into()),
     }
-    let gravitre = host == "gravitre.app"
-        || host.ends_with(".gravitre.app")
-        || (host.ends_with(".up.railway.app") && host.len() > ".up.railway.app".len());
-    if !(gravitre || (allow_localhost && local)) {
-        return Err("not a Gravitre host".into());
+    let pinned = approved.is_some_and(|a| a == host) && url.port().is_none();
+    if !(pinned || local) {
+        return Err("not this build's Voice origin".into());
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err("credentials in the URL".into());
@@ -97,13 +138,15 @@ pub struct VoiceSockets {
 }
 
 #[tauri::command]
-pub async fn voice_socket_open(
+pub async fn voice_socket_open<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, VoiceSockets>,
     url: String,
     token: String,
     on_event: Channel<SocketEvent>,
 ) -> Result<u32, String> {
-    let target = voice_socket_target(&url, cfg!(debug_assertions))?;
+    let approved = approved_voice_host(&app.config().identifier, BUILD_QA_API_BASE);
+    let target = voice_socket_target(&url, approved.as_deref(), cfg!(debug_assertions))?;
     let auth = bearer(&token)?;
     let (tx, rx) = mpsc::unbounded_channel();
     let id = {
@@ -209,39 +252,135 @@ pub fn voice_socket_close(
 mod tests {
     use super::*;
 
+    const PROD: Option<&str> = Some(PRODUCTION_VOICE_HOST);
+
     #[test]
-    fn opens_only_voice_on_gravitre_over_wss() {
+    fn production_opens_only_its_own_voice_origin_over_wss() {
         for ok in [
-            "wss://api.gravitre.app/api/voice/pipecat/ws?org_id=org-a",
-            "wss://gravitre.app/api/voice/pipecat/ws",
+            "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
             "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws?org_id=o&conversation_id=c",
+            "wss://GRAVITRE-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
         ] {
-            assert!(voice_socket_target(ok, false).is_ok(), "{ok}");
+            assert!(voice_socket_target(ok, PROD, false).is_ok(), "{ok}");
         }
         for bad in [
-            "ws://api.gravitre.app/api/voice/pipecat/ws",
+            // Hosts the old wildcard rule accepted: not this build's approved Voice origin.
+            "wss://someone-else.up.railway.app/api/voice/pipecat/ws",
+            "wss://evil-gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+            "wss://x.gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+            "wss://gravitre-saas-backend-staging.up.railway.app/api/voice/pipecat/ws",
+            "wss://api.gravitre.app/api/voice/pipecat/ws",
+            "wss://gravitre.app/api/voice/pipecat/ws",
+            "wss://www.gravitre.app/api/voice/pipecat/ws",
+            "wss://gravitre-saas-backend-production.up.railway.app:8443/api/voice/pipecat/ws",
+            "wss://gravitre-saas-backend-production.up.railway.app.evil.example/api/voice/pipecat/ws",
             "wss://evil.example/api/voice/pipecat/ws",
-            "wss://gravitre.app.evil.example/api/voice/pipecat/ws",
-            "wss://evilgravitre.app/api/voice/pipecat/ws",
-            "wss://.up.railway.app/api/voice/pipecat/ws",
-            "wss://api.gravitre.app/api/other",
-            "wss://api.gravitre.app/api/voice/pipecat/ws/../x",
-            "wss://u:p@api.gravitre.app/api/voice/pipecat/ws",
-            "wss://api.gravitre.app/api/voice/pipecat/ws?access_token=t",
-            "wss://api.gravitre.app/api/voice/pipecat/ws?Token=t",
-            "wss://api.gravitre.app/api/voice/pipecat/ws#x",
-            "https://api.gravitre.app/api/voice/pipecat/ws",
+            "ws://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+            "https://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+            "wss://gravitre-saas-backend-production.up.railway.app/api/other",
+            "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws/../x",
+            "wss://u:p@gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+            "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws?access_token=t",
+            "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws?Token=t",
+            "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws#x",
             "ws://localhost:8000/api/voice/pipecat/ws",
             "not a url",
         ] {
-            assert!(voice_socket_target(bad, false).is_err(), "{bad}");
+            assert!(voice_socket_target(bad, PROD, false).is_err(), "{bad}");
         }
-        assert!(voice_socket_target("ws://localhost:8000/api/voice/pipecat/ws", true).is_ok());
-        assert!(voice_socket_target("ws://evil.example/api/voice/pipecat/ws", true).is_err());
+    }
+
+    #[test]
+    fn each_app_identity_has_exactly_its_own_voice_origin() {
+        assert_eq!(
+            approved_voice_host("app.gravitre.mobile", None).as_deref(),
+            Some(PRODUCTION_VOICE_HOST)
+        );
+        // The production app ignores a QA origin, even if one leaked into its build.
+        assert_eq!(
+            approved_voice_host("app.gravitre.mobile", Some("https://qa-api.gravitre.test"))
+                .as_deref(),
+            Some(PRODUCTION_VOICE_HOST)
+        );
+        assert_eq!(
+            approved_voice_host(
+                "app.gravitre.mobile.qa",
+                Some("https://qa-api.gravitre.test/")
+            )
+            .as_deref(),
+            Some("qa-api.gravitre.test")
+        );
+        for qa_bad in [
+            None,
+            Some(""),
+            Some("http://qa-api.gravitre.test"),
+            Some("https://gravitre-saas-backend-production.up.railway.app"),
+            Some("https://gravitre.app"),
+            Some("https://www.gravitre.app"),
+            Some("https://u:p@qa-api.gravitre.test"),
+            Some("https://qa-api.gravitre.test:8443"),
+            Some("https://qa-api.gravitre.test/api"),
+            Some("not a url"),
+        ] {
+            assert_eq!(
+                approved_voice_host("app.gravitre.mobile.qa", qa_bad),
+                None,
+                "{qa_bad:?}"
+            );
+        }
+        assert_eq!(
+            approved_voice_host(
+                "app.gravitre.mobile.dev",
+                Some("https://qa-api.gravitre.test")
+            ),
+            None
+        );
+        assert_eq!(approved_voice_host("", None), None);
+
+        let qa = approved_voice_host(
+            "app.gravitre.mobile.qa",
+            Some("https://qa-api.gravitre.test"),
+        );
+        assert!(voice_socket_target(
+            "wss://qa-api.gravitre.test/api/voice/pipecat/ws",
+            qa.as_deref(),
+            false
+        )
+        .is_ok());
+        assert!(voice_socket_target(
+            "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+            qa.as_deref(),
+            false
+        )
+        .is_err());
+        // No approved origin: nothing opens, whatever the URL.
+        assert!(voice_socket_target(
+            "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+            None,
+            false
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn localhost_only_in_debug() {
+        assert!(
+            voice_socket_target("ws://localhost:8000/api/voice/pipecat/ws", PROD, true).is_ok()
+        );
+        assert!(
+            voice_socket_target("ws://localhost:8000/api/voice/pipecat/ws", None, true).is_ok()
+        );
+        assert!(voice_socket_target("ws://evil.example/api/voice/pipecat/ws", PROD, true).is_err());
+        assert!(
+            voice_socket_target("ws://localhost:8000/api/voice/pipecat/ws", PROD, false).is_err()
+        );
     }
 
     async fn next(rx: &mut mpsc::UnboundedReceiver<String>) -> String {
-        tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.unwrap().unwrap()
+        tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
     }
 
     /// The socket against a local server: the token arrives as a header (never in the URL), text
@@ -255,19 +394,31 @@ mod tests {
         tokio::spawn(async move {
             let (tcp, _) = listener.accept().await.unwrap();
             let seen = seen_tx.clone();
-            let mut ws = tokio_tungstenite::accept_hdr_async(tcp, move |req: &Request, res: Response| {
-                let auth = req.headers().get("authorization").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
-                seen.send(format!("auth={auth} uri={}", req.uri())).unwrap();
-                Ok(res)
-            })
-            .await
-            .unwrap();
-            ws.send(Message::Text(r#"{"type":"session.ready"}"#.into())).await.unwrap();
+            let mut ws =
+                tokio_tungstenite::accept_hdr_async(tcp, move |req: &Request, res: Response| {
+                    let auth = req
+                        .headers()
+                        .get("authorization")
+                        .map(|v| v.to_str().unwrap().to_string())
+                        .unwrap_or_default();
+                    seen.send(format!("auth={auth} uri={}", req.uri())).unwrap();
+                    Ok(res)
+                })
+                .await
+                .unwrap();
+            ws.send(Message::Text(r#"{"type":"session.ready"}"#.into()))
+                .await
+                .unwrap();
             while let Some(Ok(m)) = ws.next().await {
                 match m {
                     Message::Text(t) => seen_tx.send(format!("text={t}")).unwrap(),
                     Message::Close(f) => {
-                        seen_tx.send(format!("close={}", f.map(|f| u16::from(f.code)).unwrap_or(0))).unwrap();
+                        seen_tx
+                            .send(format!(
+                                "close={}",
+                                f.map(|f| u16::from(f.code)).unwrap_or(0)
+                            ))
+                            .unwrap();
                         break;
                     }
                     _ => {}
@@ -276,9 +427,11 @@ mod tests {
         });
 
         let url = format!("ws://localhost:{port}/api/voice/pipecat/ws?org_id=org-a");
-        let target = voice_socket_target(&url, true).unwrap();
+        let target = voice_socket_target(&url, None, true).unwrap();
         let mut request = target.as_str().into_client_request().unwrap();
-        request.headers_mut().insert("Authorization", bearer("tok-1").unwrap());
+        request
+            .headers_mut()
+            .insert("Authorization", bearer("tok-1").unwrap());
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<String>();
         let events: Channel<SocketEvent> = Channel::new(move |body| {
             if let tauri::ipc::InvokeResponseBody::Json(j) = body {
@@ -289,11 +442,19 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let removed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = removed.clone();
-        let task = tokio::spawn(run(request, rx, events, move || flag.store(true, Ordering::SeqCst)));
+        let task = tokio::spawn(run(request, rx, events, move || {
+            flag.store(true, Ordering::SeqCst)
+        }));
 
-        assert_eq!(next(&mut seen_rx).await, "auth=Bearer tok-1 uri=/api/voice/pipecat/ws?org_id=org-a");
+        assert_eq!(
+            next(&mut seen_rx).await,
+            "auth=Bearer tok-1 uri=/api/voice/pipecat/ws?org_id=org-a"
+        );
         assert_eq!(next(&mut ev_rx).await, r#"{"kind":"open"}"#);
-        assert_eq!(next(&mut ev_rx).await, r#"{"kind":"message","text":"{\"type\":\"session.ready\"}"}"#);
+        assert_eq!(
+            next(&mut ev_rx).await,
+            r#"{"kind":"message","text":"{\"type\":\"session.ready\"}"}"#
+        );
         tx.send(Out::Text(r#"{"type":"audio"}"#.into())).unwrap();
         assert_eq!(next(&mut seen_rx).await, r#"text={"type":"audio"}"#);
         tx.send(Out::Close(1000)).unwrap();
@@ -301,7 +462,10 @@ mod tests {
         task.await.unwrap();
         assert!(removed.load(Ordering::SeqCst));
         let close = next(&mut ev_rx).await;
-        assert!(close.starts_with(r#"{"kind":"close","code":1000"#), "{close}");
+        assert!(
+            close.starts_with(r#"{"kind":"close","code":1000"#),
+            "{close}"
+        );
     }
 
     /// A server that refuses or isn't there: the page hears a 1006 close with no detail, and the
@@ -311,7 +475,9 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let request = format!("ws://localhost:{port}/api/voice/pipecat/ws").into_client_request().unwrap();
+        let request = format!("ws://localhost:{port}/api/voice/pipecat/ws")
+            .into_client_request()
+            .unwrap();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<String>();
         let events: Channel<SocketEvent> = Channel::new(move |body| {
             if let tauri::ipc::InvokeResponseBody::Json(j) = body {
@@ -322,8 +488,14 @@ mod tests {
         let (_tx, rx) = mpsc::unbounded_channel();
         let removed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = removed.clone();
-        run(request, rx, events, move || flag.store(true, Ordering::SeqCst)).await;
-        assert_eq!(ev_rx.recv().await.unwrap(), r#"{"kind":"close","code":1006,"reason":""}"#);
+        run(request, rx, events, move || {
+            flag.store(true, Ordering::SeqCst)
+        })
+        .await;
+        assert_eq!(
+            ev_rx.recv().await.unwrap(),
+            r#"{"kind":"close","code":1006,"reason":""}"#
+        );
         assert!(removed.load(Ordering::SeqCst));
     }
 

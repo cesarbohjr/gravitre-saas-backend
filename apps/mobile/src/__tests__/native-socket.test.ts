@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
-import { nativeOpenSocket, type NativeBridge } from "../lib/native-socket"
+import { isApprovedVoiceUrl, nativeOpenSocket, type NativeBridge } from "../lib/native-socket"
+import { PRODUCTION_PROFILE } from "../lib/profile"
 import { startDrivingSession } from "../lib/driving-session"
 
 type Ev = { kind: "open" } | { kind: "message"; text: string } | { kind: "close"; code: number; reason: string }
@@ -25,9 +26,43 @@ function fakeNative(opts: { refuse?: boolean } = {}) {
   return { bridge, calls, answer, fail: () => fail(), open: (id: number) => answer(id), emit: (e: Ev) => channel?.onmessage?.(e), settle, cmds: () => calls.map((c) => c.cmd) }
 }
 
-const URL_ = "wss://api.gravitre.app/api/voice/pipecat/ws?org_id=org-a"
+const PROD_API = PRODUCTION_PROFILE.apiBase
+const URL_ = "wss://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws?org_id=org-a"
 
 describe("native Voice socket on the phone", () => {
+  it("the token goes to the native side only for this build's own Voice origin", async () => {
+    expect(PROD_API).toBe("https://gravitre-saas-backend-production.up.railway.app")
+    for (const bad of [
+      "wss://someone-else.up.railway.app/api/voice/pipecat/ws",
+      "wss://x.gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+      "wss://gravitre-saas-backend-production.up.railway.app.evil.example/api/voice/pipecat/ws",
+      "wss://api.gravitre.app/api/voice/pipecat/ws",
+      "wss://gravitre.app/api/voice/pipecat/ws",
+      "wss://gravitre-saas-backend-production.up.railway.app:8443/api/voice/pipecat/ws",
+      "ws://gravitre-saas-backend-production.up.railway.app/api/voice/pipecat/ws",
+      "wss://qa-api.gravitre.test/api/voice/pipecat/ws",
+      "not a url",
+    ]) {
+      const n = fakeNative()
+      const h = { onMessage: vi.fn(), onClose: vi.fn() }
+      nativeOpenSocket(n.bridge)(bad, { Authorization: "Bearer tok-1" }, h)
+      await n.settle()
+      expect(n.calls, bad).toEqual([])
+      expect(h.onClose, bad).toHaveBeenCalledWith(1008, "")
+    }
+    // A QA build is pinned to its own QA API, and production is not on its list.
+    expect(isApprovedVoiceUrl("wss://qa-api.gravitre.test/api/voice/pipecat/ws", "https://qa-api.gravitre.test")).toBe(true)
+    expect(isApprovedVoiceUrl(URL_, "https://qa-api.gravitre.test")).toBe(false)
+    // A build with no usable profile hands nothing over.
+    const none = fakeNative()
+    const h = { onMessage: vi.fn(), onClose: vi.fn() }
+    nativeOpenSocket(none.bridge, null)(URL_, { Authorization: "Bearer tok-1" }, h)
+    await none.settle()
+    expect(none.calls).toEqual([])
+    expect(h.onClose).toHaveBeenCalledWith(1008, "")
+    expect(isApprovedVoiceUrl(URL_, "http://gravitre-saas-backend-production.up.railway.app")).toBe(false)
+  })
+
   it("hands the native side the URL and the bare token, never a header string or a token in the URL", async () => {
     const n = fakeNative()
     const h = { onMessage: vi.fn(), onClose: vi.fn() }
@@ -82,7 +117,7 @@ describe("native Voice socket on the phone", () => {
   it("a refused open is a 1006 close; the server's close is heard once and nothing is sent after it", async () => {
     const refused = fakeNative({ refuse: true })
     const h1 = { onMessage: vi.fn(), onClose: vi.fn() }
-    nativeOpenSocket(refused.bridge)("wss://evil.example/api/voice/pipecat/ws", { Authorization: "Bearer t" }, h1)
+    nativeOpenSocket(refused.bridge)(URL_, { Authorization: "Bearer t" }, h1)
     await refused.settle()
     expect(h1.onClose).toHaveBeenCalledWith(1006, "")
 
@@ -100,7 +135,7 @@ describe("native Voice socket on the phone", () => {
   it("carries the Driving session end to end: ready, audio out, normal close", async () => {
     const n = fakeNative()
     const s = await startDrivingSession({
-      apiBase: "https://api.gravitre.app", token: async () => "tok-1", orgId: "org-a",
+      apiBase: PROD_API, token: async () => "tok-1", orgId: "org-a",
       open: nativeOpenSocket(n.bridge), onState: () => {}, onAudio: () => {}, onFlush: () => {},
     })
     await n.settle(); n.open(9); await n.settle()
