@@ -204,3 +204,8 @@ This is not the packaged app, not Tauri and not a device: it does not replace th
 | 10 | Tampered installer refused | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
 | 11 | QA and production side by side; each refuses the other's link; no shared session | NOT RUN — real QA origins | NOT RUN | NOT RUN | NOT RUN |
 | 12 | QA package built without the QA profile shows "This build can't start", zero requests | NOT RUN on device (unit-tested) | NOT RUN | NOT RUN | NOT RUN |
+
+Row 12, packaged binary on Linux (not a launch target, not a device; it does not fill the columns above). Run 2026-12-12 on `development` `df542f021`. The binary was the real unsigned release `gravitre-desktop-qa` (sha256 `cb9845b3…74fe4`), built with `pnpm tauri build --no-bundle --config src-tauri/tauri.qa.conf.json` and both `VITE_GRAVITRE_QA_*` variables unset. It ran under Xvfb in a private network namespace (loopback only), with a disposable HOME and `strace -f -e connect,sendto`. **PASS (local, Linux packaged binary):**
+- The window showed only "This build can't start · This QA build has no QA Gravitre origin set, so it won't sign in anywhere."
+- There were zero IPv4/IPv6 `connect` calls, DNS included. The only connections were local Unix sockets (X server, D-Bus).
+- Under `~/.local/share/app.gravitre.desktop.qa` only WebKit's empty salt and HSTS files were created. There was no web storage, no session record, and nothing under the production identifier.
