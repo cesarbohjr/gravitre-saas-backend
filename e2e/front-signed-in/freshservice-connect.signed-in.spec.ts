@@ -13,6 +13,13 @@ import { loginWithPassword, setSelectedOrg } from "../helpers/auth"
  * asks the test driver to call the stand-in's operator route `/_fixture/authorize` (what a person finishing
  * Nango Connect does), then reports "connect". Connection is proven only by Core's status read.
  *
+ * Browser network (directive 7656672683): the stub is routed at the browser-context level, so every request to
+ * connect.nango.dev from any page or frame is answered locally (the window's document gets the stub, anything else
+ * an empty 204), and each one is recorded. Any other browser request that is not loopback is refused, recorded by
+ * origin and path, and fails the run by name; the console-error and credential assertions are unchanged.
+ * The workspace is new, so the hub starts empty ("Add your first connector") and is populated after the connection
+ * ("Add connector"); one accessible role locator opens Add from either state, and both states are asserted.
+ *
  * Three result layers, kept separate in the evidence file: `api` (Core/stand-in readback), `browser` (rendered
  * UI). Native is not exercised here. Synthetic identities and data only; no credential is typed or seen.
  */
@@ -86,6 +93,18 @@ const hostedWindow = `<!doctype html><title>Connect</title><script>
 </script>`
 
 const dialog = (page: Page) => page.getByRole("dialog").filter({ hasText: "Nango’s secure window" })
+/** The hub's Add button: "Add your first connector" on an empty hub, "Add connector" once one exists. */
+const addConnector = (page: Page) => page.getByRole("button", { name: /^Add (your first )?connector$/ })
+const emptyHubAdd = (page: Page) => page.getByRole("button", { name: "Add your first connector", exact: true })
+const populatedHubAdd = (page: Page) => page.getByRole("button", { name: "Add connector", exact: true })
+
+const HOSTED_ORIGIN = "https://connect.nango.dev"
+const isHosted = (url: URL) => url.origin === HOSTED_ORIGIN
+const isLocal = (url: URL) =>
+  url.protocol === "data:" || url.protocol === "blob:" || url.protocol === "about:" ||
+  ((url.protocol === "http:" || url.protocol === "ws:") && (url.hostname === "localhost" || url.hostname === "127.0.0.1"))
+/** Origin and path only: no query (it can carry tokens) and no fragment. */
+const where = (raw: string) => { try { const u = new URL(raw); return `${u.origin}${u.pathname}` } catch { return raw.slice(0, 80) } }
 
 test("Freshservice connects through the hosted window and Core's status, then reads back after return", async ({ browser, request }) => {
   const owner = await identity(request, "fs-owner")
@@ -100,8 +119,12 @@ test("Freshservice connects through the hosted window and Core's status, then re
   const captured: Captured[] = []
   const authorizeCalls: { token: string; status: number; delivered: unknown }[] = []
   const hostedUrls: string[] = []
+  const hostedOther: string[] = []
+  const unexpectedNetwork: string[] = []
+  const failedRequests: string[] = []
   page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text().slice(0, 300)) })
   page.on("pageerror", (e) => consoleErrors.push(e.message.slice(0, 300)))
+  context.on("requestfailed", (r) => failedRequests.push(`${r.resourceType()} ${where(r.url())} ${r.failure()?.errorText ?? ""}`.trim()))
   page.on("response", async (response) => {
     const url = new URL(response.url())
     if (!url.pathname.startsWith("/api/")) return
@@ -116,9 +139,19 @@ test("Freshservice connects through the hosted window and Core's status, then re
     authorizeCalls.push({ token: token ? "present" : "missing", status: response.status(), delivered: body.delivered ?? null })
     return { ok: response.ok(), connectionId: String(body.connection_id ?? "") }
   })
-  await page.route("https://connect.nango.dev/**", (route) => {
-    hostedUrls.push(route.request().url())
-    return route.fulfill({ status: 200, contentType: "text/html", body: hostedWindow })
+  // Context-level, so popups and every frame are covered. Disjoint predicates; the refusal is the fallback.
+  await context.route((url) => !isLocal(url) && !isHosted(url), (route) => {
+    unexpectedNetwork.push(`${route.request().resourceType()} ${where(route.request().url())}`)
+    return route.abort("blockedbyclient")
+  })
+  await context.route((url) => isHosted(url), (route) => {
+    const r = route.request()
+    if (r.resourceType() === "document") {
+      hostedUrls.push(r.url())
+      return route.fulfill({ status: 200, contentType: "text/html", body: hostedWindow })
+    }
+    hostedOther.push(`${r.resourceType()} ${where(r.url())}`)
+    return route.fulfill({ status: 204, body: "" })
   })
 
   const evidence: Record<string, unknown> = { api: {}, browser: {}, native: "not exercised (browser lane)" }
@@ -134,7 +167,11 @@ test("Freshservice connects through the hosted window and Core's status, then re
 
   await test.step("browser: account validated, key entered only in the hosted window", async () => {
     await page.goto("/connectors")
-    await page.getByRole("button", { name: "Add connector" }).first().click()
+    await expect(addConnector(page).first(), "the hub offers Add").toBeVisible()
+    await expect(emptyHubAdd(page), "a new workspace shows the empty hub").toBeVisible()
+    await expect(populatedHubAdd(page)).toHaveCount(0)
+    ;(evidence.browser as Record<string, unknown>).hubBefore = "empty (Add your first connector)"
+    await addConnector(page).first().click()
     await page.getByLabel("Search systems").fill("Freshservice")
     await page.getByRole("button", { name: /^Freshservice/ }).first().click()
     await page.getByRole("button", { name: "Continue to Freshservice" }).click()
@@ -177,6 +214,10 @@ test("Freshservice connects through the hosted window and Core's status, then re
     await page.goto("/connectors")
     await expect(page.getByText("Freshservice").first()).toBeVisible()
     await expect(page.getByText("Connected").first()).toBeVisible()
+    await expect(populatedHubAdd(page), "a workspace with a connector shows the populated hub").toBeVisible()
+    await expect(emptyHubAdd(page)).toHaveCount(0)
+    await expect(addConnector(page).first(), "the same locator finds Add on the populated hub").toBeVisible()
+    ;(evidence.browser as Record<string, unknown>).hubAfter = "populated (Add connector)"
     ;(evidence.browser as Record<string, unknown>).readback = "Freshservice shown connected after navigation away and back"
   })
 
@@ -191,6 +232,12 @@ test("Freshservice connects through the hosted window and Core's status, then re
   await test.step("browser: the provider credential never reached the browser", async () => {
     const leaks = captured.filter((c) => c.body.includes(sentinel)).map((c) => c.path)
     expect(leaks).toEqual([])
+    ;(evidence.browser as Record<string, unknown>).network = {
+      hostedDocuments: hostedUrls.length, hostedOther, unexpected: unexpectedNetwork, failed: failedRequests,
+    }
+    // Written before the assertions, so a failing run still names what was requested.
+    fs.writeFileSync(evidencePath, JSON.stringify({ ...evidence, connectorId: session!.connectorId }, null, 2))
+    expect(unexpectedNetwork, "browser requests outside loopback and the hosted-window stub").toEqual([])
     expect(consoleErrors).toEqual([])
     ;(evidence.browser as Record<string, unknown>).credentialInResponses = 0
     ;(evidence.browser as Record<string, unknown>).apiResponsesInspected = captured.length
