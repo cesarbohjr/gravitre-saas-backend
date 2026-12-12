@@ -10,7 +10,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "ios:dev": "tauri ios dev",
-    "android:dev": "tauri android dev"
+    "android:dev": "tauri android dev",
+    "qa:native-lifecycle": "node qa/native-lifecycle/run.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.0",

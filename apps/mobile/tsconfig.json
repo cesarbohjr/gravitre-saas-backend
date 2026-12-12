@@ -18,5 +18,5 @@
     "baseUrl": ".",
     "paths": { "@web/*": ["../web/*"], "@companion/*": ["../desktop/src/lib/*"] }
   },
-  "include": ["src"]
+  "include": ["src", "qa"]
 }
