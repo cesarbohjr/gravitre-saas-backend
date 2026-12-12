@@ -20,8 +20,9 @@ tauri-plugin-opener = "2"
 tauri-plugin-biometric = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Android Keystore-backed session storage (Front-owned, local; no page-facing commands).
+tauri-plugin-gravitre-secure-store = { path = "plugins/secure-store" }
 
-# Session tokens live in the iOS Keychain. Android has no keyring backend: the secret commands
-# refuse there, and the app keeps the sign-in in memory for one launch (see APPROACH.md).
+# Session tokens live in the iOS Keychain; on Android, in plugins/secure-store (Android Keystore).
 [target.'cfg(target_os = "ios")'.dependencies]
 keyring = { version = "3.6", features = ["apple-native"] }

@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-gravitre-secure-store"
+version = "0.1.0"
+description = "Android Keystore-backed storage for the Gravitre phone app's session (Front-owned)"
+authors = ["Gravitre"]
+edition = "2021"
+publish = false
+links = "tauri-plugin-gravitre-secure-store"
+
+[dependencies]
+tauri = { version = "2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
