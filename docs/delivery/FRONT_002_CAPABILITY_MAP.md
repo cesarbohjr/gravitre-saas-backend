@@ -120,7 +120,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 | **Desktop** | — |
 | **Roles and gates** | Org-admin and platform-admin marketplace pages exist for those roles. The publisher profile and billing load only for admins (`isAdmin`), and billing only once publishing is enabled. Install gating isn't verified in this map. |
 | **UI states and claims** | No third-party favicon requests on cards. Install states. |
-| **Evidence** | U: 14 web unit files. LR: none dedicated. AH: NOT RUN. |
+| **Evidence** | U: 14 web unit files. LR: `connector-detail-journey` on one connector's page (a remove with no answer says it couldn't be confirmed, reads the connector back and holds Remove, one request; Core's refusal of a remove shows its reason and says nothing was removed; a sync interval change with no answer says it couldn't be confirmed and reads the connector back; Core's refusal of it shows its reason and says nothing changed), Chromium/Firefox/WebKit at desktop size and Chromium at phone size. Core gates these writes with `manage_connectors` (members by default, viewers not), so the page has no Front role gate. AH: NOT RUN. |
 | **Status** | **Partial** |
 | **Owner** | Front (Claude): UI. Algo: connector integration. Core (Codex): grants and credentials. |
 

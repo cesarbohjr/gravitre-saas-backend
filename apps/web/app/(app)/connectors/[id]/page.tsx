@@ -65,6 +65,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { fetcher as apiFetcher, formatUnknownError } from "@/lib/fetcher"
+import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
 import { useAuth } from "@/lib/auth-context"
 import { connectorsApi } from "@/lib/api"
 import type { CapabilitySnapshot } from "@/lib/capabilities"
@@ -419,6 +420,8 @@ export default function ConnectorDetailPage() {
   const [tab, setTab] = useState<Tab>("overview")
   const [configureOpen, setConfigureOpen] = useState(false)
   const [removeOpen, setRemoveOpen] = useState(false)
+  // A remove Core may have carried out: Remove stays held until the page is reloaded.
+  const [removeHeld, setRemoveHeld] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [testing, setTesting] = useState(false)
   const [savingInterval, setSavingInterval] = useState(false)
@@ -515,7 +518,17 @@ export default function ConnectorDetailPage() {
       toast.success(`${connector.type} sync started`, { vendor, topic: "Sync", description: "New records show up here as the sync finishes." })
       await refresh()
     } catch (err) {
-      toast.error(`Could not sync ${connector.type}`, { vendor, topic: "Sync", description: formatUnknownError(err) })
+      const failure = classifyWriteFailure(err)
+      if (failure.kind === "uncertain" || failure.kind === "existing") {
+        toast.warning(`We couldn\u2019t confirm whether the ${connector.type} sync started`, {
+          vendor,
+          topic: "Sync",
+          description: "Check the audit trail before starting another sync.",
+        })
+        void refresh().catch(() => undefined)
+      } else {
+        toast.error(`${connector.type} sync didn\u2019t start`, { vendor, topic: "Sync", description: saveFailureMessage(err, "Gravitre refused this sync").message.replace("Nothing was changed.", "Nothing was started.") })
+      }
     } finally {
       setSyncing(false)
     }
@@ -547,7 +560,7 @@ export default function ConnectorDetailPage() {
       await refresh()
       return true
     } catch (err) {
-      toast.error(`Could not save ${connector.name}`, { vendor, topic: "Configuration", description: formatUnknownError(err) })
+      settingFailed(err, `${connector.name} settings`, "Configuration")
       return false
     }
   }
@@ -559,10 +572,21 @@ export default function ConnectorDetailPage() {
       toast.success(`Sync set to ${syncIntervalLabel(value).toLowerCase()}`, { vendor, topic: "Sync" })
       await refresh()
     } catch (err) {
-      toast.error("Could not change the sync interval", { vendor, topic: "Sync", description: formatUnknownError(err) })
+      settingFailed(err, "Sync interval", "Sync")
     } finally {
       setSavingInterval(false)
     }
+  }
+
+  /** Wording for a setting Core refused or didn't answer; an unknown result reads the connector back. */
+  const settingFailed = (err: unknown, what: string, topic: string) => {
+    const { message, uncertain } = saveFailureMessage(err, "Gravitre refused this change")
+    toast.error(`${what} not confirmed`, { vendor, topic, description: message })
+    if (uncertain) void refresh().catch(() => undefined)
+  }
+
+  const openRemove = () => {
+    if (!removeHeld) setRemoveOpen(true)
   }
 
   const handleRemove = async (confirmName: string): Promise<boolean> => {
@@ -578,7 +602,25 @@ export default function ConnectorDetailPage() {
       router.push("/connectors")
       return true
     } catch (err) {
-      toast.error(`Could not remove ${connector.name}`, { vendor, topic: "Remove", description: formatUnknownError(err) })
+      const failure = classifyWriteFailure(err)
+      if (failure.kind === "uncertain" || failure.kind === "existing") {
+        // Core may have removed it. Don't invite a second remove: read it back and hold Remove.
+        setRemoveHeld(true)
+        toast.warning(`We couldn\u2019t confirm whether ${connector.name} was removed`, {
+          vendor,
+          topic: "Remove",
+          description: "Reload this page to see whether it is still connected before removing it again.",
+        })
+        void refresh().catch(() => undefined)
+        void globalMutate("/api/connectors")
+        return true
+      }
+      if (failure.kind === "not_sent") {
+        toast.error(`${connector.name} was not removed`, { vendor, topic: "Remove", description: "Nothing was sent, because your workspace or environment changed." })
+        return false
+      }
+      const reason = (failure.detail || "Gravitre refused this remove").trim().replace(/[.!?]+$/, "")
+      toast.error(`${connector.name} was not removed`, { vendor, topic: "Remove", description: `${reason}. Nothing was removed.` })
       return false
     }
   }
@@ -771,9 +813,21 @@ export default function ConnectorDetailPage() {
       <p className="cn-sub" style={{ margin: 0, fontSize: 13 }}>
         Stops every agent and workflow that uses {connector.type} and removes synced data on your retention schedule. Your {connector.type} account is not changed.
       </p>
-      <button type="button" className="gv-btn danger sm" style={{ alignSelf: "flex-start" }} onClick={() => setRemoveOpen(true)}>
+      <button
+        type="button"
+        className="gv-btn danger sm"
+        style={{ alignSelf: "flex-start" }}
+        aria-disabled={removeHeld || undefined}
+        aria-describedby={removeHeld ? "cn-remove-held" : undefined}
+        onClick={openRemove}
+      >
         <Trash2 size={14} aria-hidden /> Remove {connector.type}
       </button>
+      {removeHeld ? (
+        <p id="cn-remove-held" role="status" className="cn-sub" style={{ margin: 0, fontSize: 13 }}>
+          We couldn&rsquo;t confirm whether {connector.name} was removed. Reload this page to check before removing it again.
+        </p>
+      ) : null}
     </section>
   )
 
@@ -945,7 +999,7 @@ export default function ConnectorDetailPage() {
                         <Download className="mr-2 h-4 w-4" aria-hidden /> Export audit log
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem className="text-destructive" onSelect={() => setRemoveOpen(true)}>
+                      <DropdownMenuItem className="text-destructive" disabled={removeHeld} onSelect={openRemove}>
                         <Trash2 className="mr-2 h-4 w-4" aria-hidden /> Remove connector
                       </DropdownMenuItem>
                     </DropdownMenuContent>
