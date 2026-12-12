@@ -1,0 +1,72 @@
+{
+  "deliveries": [
+    {
+      "k": "pending",
+      "status": 200
+    },
+    {
+      "k": "active",
+      "status": 200
+    },
+    {
+      "k": "invoice.paid",
+      "status": 200
+    },
+    {
+      "k": "late-incomplete",
+      "status": 200
+    }
+  ],
+  "initial": {
+    "label": "0-initial",
+    "paymentPending": 0,
+    "active": 0,
+    "trial": 1,
+    "unavailable": 0,
+    "paid": 0,
+    "renews": true,
+    "noInvoices": 1,
+    "trialBanner": 1,
+    "planHeading": "Billing and plan"
+  },
+  "pending": {
+    "label": "1-pending",
+    "paymentPending": 1,
+    "active": 0,
+    "trial": 0,
+    "unavailable": 0,
+    "paid": 0,
+    "renews": false,
+    "noInvoices": 1,
+    "trialBanner": 0,
+    "planHeading": "Billing and plan"
+  },
+  "confirmed": {
+    "label": "2-confirmed",
+    "paymentPending": 0,
+    "active": 1,
+    "trial": 0,
+    "unavailable": 0,
+    "paid": 0,
+    "renews": true,
+    "noInvoices": 1,
+    "trialBanner": 0,
+    "planHeading": "Billing and plan"
+  },
+  "late": {
+    "label": "3-after-late-older-event",
+    "paymentPending": 1,
+    "active": 0,
+    "trial": 0,
+    "unavailable": 0,
+    "paid": 0,
+    "renews": false,
+    "noInvoices": 1,
+    "trialBanner": 0,
+    "planHeading": "Billing and plan"
+  },
+  "consoleErrors": [
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector"
+  ],
+  "consoleErrorsOther": []
+}
