@@ -1,0 +1,19 @@
+{
+  "spec": "e2e/front-signed-in/freshservice-connect.signed-in.spec.ts (Front, df542f021) with playwright.front-signed-in.config.ts",
+  "code": {"backend": "development 167ce8bab9583f7daae43385d560644601497616 (tree 9b28cdaecca5cffe8b5ff68e5b9dc616c205127e), clean worktree",
+           "web_and_e2e": "claude/sleepy-euler-bwxrqq 015c98023; apps/ and e2e/ identical to development 167ce8bab"},
+  "stack": "disposable local Supabase (GoTrue) + backend + next dev; Core's Nango stand-in on 127.0.0.1:18555 with --webhook-url to the backend (signed auth webhook is real)",
+  "web_env_note": "next dev needs SUPABASE_URL/SUPABASE_ANON_KEY and BILLING_ACCEPTANCE_ISOLATED=1 for the dev-only same-origin /auth/v1 proxy (next.config.mjs); without it sign-in gets a 404 HTML page",
+  "run_1_spec_as_is": {"result": "FAIL", "step": "browser: account validated, key entered only in the hosted window",
+     "cause": "a fresh workspace renders the empty-state hub, whose button is 'Add your first connector' (components/connectors/redesign/hub.tsx:877); the spec waits for role button name 'Add connector' (hub.tsx:190, populated hub only); test timeout 420 s"},
+  "run_2_local_copy": {"note": "uncommitted local copy, one locator widened to /^Add (your first )?connector$/; not Front's spec",
+     "steps": [
+       {"step": "prepare: sign in through the real Auth service, select the workspace", "result": "PASS"},
+       {"step": "browser: account validated, key entered only in the hosted window", "result": "PASS"},
+       {"step": "api: Core confirms this attempt; the stand-in holds one tagged connection", "result": "PASS"},
+       {"step": "browser: return to the page later and read the connection back", "result": "PASS"},
+       {"step": "api: another workspace cannot read this connector", "result": "PASS"},
+       {"step": "browser: the provider credential never reached the browser", "result": "FAIL on consoleErrors only",
+        "detail": "credential-in-responses check passed (leaks = []); consoleErrors = ['Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED'], one browser request to connect.nango.dev outside the spec's page.route stub, refused by the sandbox network"}]},
+  "egress": {"backend_and_web_via_deny_proxy": {"fonts.googleapis.com:443": 12, "other": 0}, "browser": "one connect.nango.dev attempt refused by the sandbox network; no other non-loopback host reported"}
+}
