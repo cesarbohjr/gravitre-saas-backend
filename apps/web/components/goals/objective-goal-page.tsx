@@ -340,6 +340,16 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
   const currency = primary?.currency
   const windowLabel = data ? (PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
   const statusNote = data ? objectiveStatusNote(data.status) : null
+  // One persistent polite region: it stays mounted from loading to the outcome, so the change is announced
+  // (a region that is removed announces nothing). Text only; focus never moves.
+  const announcement = error && !data
+    ? "Could not load this goal."
+    : !data
+      ? "Loading goal progress"
+      : [
+          `Goal progress loaded: ${display.value}${typeof data.target === "number" ? ` of ${formatBusinessValue(data.target, unit, currency)}` : ""}.`,
+          action ? `Next step: ${action.title}.` : "",
+        ].filter(Boolean).join(" ")
 
   return (
     <AppShell title={data?.statement ?? "Goal"}>
@@ -352,6 +362,9 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
           </nav>
           <h1 className="gl-title">{data?.statement ?? "Goal"}</h1>
           {statusNote ? <p className="gl-status">{statusNote}</p> : null}
+          <p role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-testid="goal-announcer">
+            {announcement}
+          </p>
 
           {error && !data ? (
             <div className="gl-grid">
@@ -361,7 +374,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
               </div>
             </div>
           ) : !data ? (
-            <div role="status" aria-label="Loading goal progress" className="gl-grid">
+            <div aria-busy="true" aria-label="Loading goal progress" className="gl-grid">
               <div className="gl-main">
                 <div className="gv-card gl-hero">
                   <Skeleton className="h-14 w-40" />
