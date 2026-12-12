@@ -128,11 +128,11 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 
 | | |
 |---|---|
-| **Web routes** | Settings scaffolds only |
+| **Web routes** | `/settings?section=api-keys` (create, rotate and revoke; stored by Core, not yet accepted for sign in). OAuth: none. |
 | **Desktop** | — |
-| **Roles and gates** | — |
-| **UI states and claims** | Front must not offer these as working. |
-| **Evidence** | Master Plan: "NOT STARTED for backend authorization; frontend scaffolds only". |
+| **Roles and gates** | Owners and admins manage keys (Core `require_admin`); members see only the notice. |
+| **UI states and claims** | Front must not offer these as working. Every role sees that the Gravitre API does not accept keys for sign in yet; the header, empty state, new-key reveal and footer say keys start working when key sign in ships. |
+| **Evidence** | Master Plan: "NOT STARTED for backend authorization; frontend scaffolds only". Core router: "Nothing in the API authenticates with these keys yet". LR: `api-keys-claims` (member and admin see the not-yet notice; no copy says a key already connects or calls Gravitre; a new key says it won't sign in yet), Chromium/Firefox/WebKit at desktop size and Chromium at phone size. AH: NOT RUN. |
 | **Status** | **Unsupported** (Core) |
 | **Owner** | Front (Claude): UI. Core (Codex): keys, scopes and OAuth. |
 
