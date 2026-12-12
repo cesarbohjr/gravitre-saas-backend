@@ -6,6 +6,8 @@ on:
       - '.github/workflows/msp-owner-create-qualification.yml'
       - 'scripts/ci/qualify-msp-first-client.sh'
       - 'backend/tests/integration/test_msp_owner_create.py'
+      # A new migration changes the replayed ledger, so rerun the qualification.
+      - 'supabase/migrations/**'
 permissions:
   contents: read
 jobs:
