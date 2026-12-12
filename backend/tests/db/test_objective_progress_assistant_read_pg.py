@@ -37,7 +37,8 @@ from tests.db.test_objective_receipt_outcome_pg import Client as _LedgerClient, 
 OUTSIDER, OTHER_ORG, CONV, OTHER_CONV = (str(UUID(int=i)) for i in (301, 302, 303, 304))
 TURN, LATER_TURN = "turn-1", "turn-2"
 TOOL = "assistant_objective_progress"
-STATES = ("attributedToObjective", "actionsAwaitingVerification", "verifiedWithoutReceipt")
+STATES = ("attributedToObjective", "actionsAwaitingVerification", "measurementsAwaitingVerification",
+          "measurementsClosedWithoutCredit", "verifiedWithoutReceipt")
 LEDGERS = ("intelligence_outcome_events", "write_invoke_idempotency", "goals", "goal_plans", "workflow_runs")
 
 
