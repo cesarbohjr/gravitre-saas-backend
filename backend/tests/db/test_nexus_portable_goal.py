@@ -124,7 +124,7 @@ async def trial(target, dec, logger, producer, mode):
     order=[]
     model=dec.requested_model
     org=target.org_id
-    selected,other=[di.ScopedRecommendationOption(org,k,"hubspot.contacts.create","synthetic") for k in ("one","two")]
+    selected,other=[di.ScopedRecommendationOption(org,k,target.action_key,"synthetic") for k in ("one","two")]
     def transport(request):
         content=json.dumps({"recommendation_id":"two" if mode=="sibling" else "one"})
         return httpx.Response(200,json={"id":"fixture","model":model,"object":"chat.completion","created":0,"choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":3,"total_tokens":7}})
@@ -142,8 +142,32 @@ async def trial(target, dec, logger, producer, mode):
     assert order==["moderated"]
     return reviewed
 
+SINGLE = [{"id":"one","name":"One","type":"invoke_tool","config":{"action":"hubspot.contacts.create"}}]
+# The SLA Rescue shape: two reads, then the one approved write (classified by the product, see C1 tests).
+GET, ACTIVITIES, WRITE = "freshservice.tickets.get", "freshservice.tickets.activities", "freshservice.tickets.update_status"
+MULTI = [{"id":f"s{i}","name":a,"type":"invoke_tool","config":{"action":a}} for i,a in enumerate((GET,ACTIVITIES,WRITE))]
+C1_PENDING = pytest.mark.xfail(strict=True, reason=(
+    "blocked until C1: the execute route offers a reviewer target only for a single invoke_tool step"))
+
+
 @pytest.mark.parametrize("mode",["valid","sibling","cancelled"])
 def test_goal_binding(monkeypatch,tmp_path,mode):
+    _goal_binding(monkeypatch,tmp_path,mode,SINGLE)
+
+
+@pytest.mark.parametrize("mode",[pytest.param("multi_valid",marks=C1_PENDING),
+                                 pytest.param("multi_sibling",marks=C1_PENDING),
+                                 pytest.param("multi_absent",marks=C1_PENDING)])
+def test_multi_step_play_binds_only_the_selected_write(monkeypatch,tmp_path,mode):
+    """The reviewer is asked once, for the write's own pending row; the reads before it get no lineage."""
+    _goal_binding(monkeypatch,tmp_path,mode,MULTI)
+
+
+def test_multi_step_play_without_a_reviewer_registers_nothing(monkeypatch,tmp_path):
+    _goal_binding(monkeypatch,tmp_path,"multi_unreviewed",MULTI)
+
+
+def _goal_binding(monkeypatch,tmp_path,mode,steps):
     binary=os.environ["GRAVITRE_POSTGREST_BIN"]
     mapping="CREATE ROLE fixture_api LOGIN NOINHERIT; GRANT anon,service_role,gravitre_model_attestor TO fixture_api;"
     # Read the role supplied by PostgREST after JWT verification.
@@ -205,8 +229,10 @@ def test_goal_binding(monkeypatch,tmp_path,mode):
                                (OTHER, ORG if change=="replaced" else OTHER))
         rpc_calls = []
         verdicts = []
+        sent = []
         def unexpected_rpc(name, *args, **kwargs):
             rpc_calls.append(name)
+            sent.append(args[0] if args else kwargs.get("params"))
             assert name=="register_nexus_observed_handoff"
             request = logger.rpc(name,*args,**kwargs)
             def execute():
@@ -216,7 +242,7 @@ def test_goal_binding(monkeypatch,tmp_path,mode):
             return SimpleNamespace(execute=execute)
         client = SimpleNamespace(table=lambda t:Query(db,t,before_insert), rpc=unexpected_rpc)
         settings = SimpleNamespace(policy_allowed_envs="",policy_max_steps=0,policy_max_runtime_seconds=0)
-        definition = {"name":"Synthetic","steps":[{"id":"one","name":"One","type":"invoke_tool","config":{"action":"hubspot.contacts.create"}}]}
+        definition = {"name":"Synthetic","steps":steps}
         active = lambda *_: {"id":VERSION,"definition":definition}
         for module, replacements in (
             (goals, {"shared_service_client":lambda *_:client}),
@@ -250,34 +276,50 @@ def test_goal_binding(monkeypatch,tmp_path,mode):
             stored = db.execute("""
                 SELECT r.id::text, s.id::text, s.run_id::text, r.environment_id::text,
                        r.workflow_version_id::text, r.status, r.approval_status, s.status,
-                       s.step_id, r.definition_snapshot->'steps'->0->'config'->>'action'
+                       s.step_id, r.definition_snapshot->'steps'->s.step_index->'config'->>'action'
                 FROM workflow_steps s JOIN workflow_runs r ON r.id=s.run_id AND r.org_id=s.org_id
-                WHERE r.org_id=%s AND r.id=%s AND r.workflow_id=%s
+                WHERE r.org_id=%s AND r.id=%s AND r.workflow_id=%s ORDER BY s.step_index
             """, (org,run_id,workflow_id)).fetchall()
-            assert len(stored) == 1
-            observed.append(stored[0])
+            assert [row[8] for row in stored] == [step["id"] for step in steps]
+            observed.extend(stored)
         monkeypatch.setattr(workflows, "emit_execute_pending_approval", observe_pending)
         app=FastAPI()
         targets=[]
         async def review(target):
             targets.append(target)
-            reviewed = await trial(target,dec,logger,producer,mode)
+            if mode == "multi_absent":
+                return None  # the reviewer declines: no observation exists to register
+            reviewed = await trial(target,dec,logger,producer,mode.removeprefix("multi_"))
             if mode == "cancelled":
                 changed = db.execute("UPDATE workflow_steps SET status='cancelled' WHERE org_id=%s AND run_id=%s AND id=%s AND status='pending' RETURNING id::text",
                                      (target.org_id, target.run_id, target.step_row_id)).fetchone()
                 assert changed == (target.step_row_id,)
             return reviewed
-        app.state.goal_recommendation_reviewer=review
+        app.state.goal_recommendation_reviewer=None if mode=="multi_unreviewed" else review
         app.include_router(goals.router)
         app.dependency_overrides.update({goals.require_org_member:lambda:({"user_id":ACTOR},ORG,"admin"),
                                          goals.get_environment_context:lambda:"synthetic",goals.get_settings:lambda:settings})
         response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",json={"decision_id":OTHER})
         assert response.status_code==200 and response.json()["started"]==["sla-rescue"]
+        handoffs = lambda: db.execute("SELECT h.step_row_id::text FROM core_planner_step_handoffs h").fetchall()
+        if mode == "multi_unreviewed":
+            assert targets == [] and rpc_calls == [] and handoffs() == []
+            assert db.execute("SELECT count(*) FROM model_calls").fetchone() == (0,)
+            assert [row[7] for row in observed] == ["pending"] * len(steps)
+            return
         target,=targets
-        assert observed[0][0:2]==(target.run_id,target.step_row_id)
+        selected_row = next(row for row in observed if row[1] == target.step_row_id)
+        assert selected_row[0:3] == (target.run_id, target.step_row_id, target.run_id)
+        assert (selected_row[8], selected_row[9]) == (steps[-1]["id"], target.action_key)
+        assert target.step_key == steps[-1]["id"] and target.action_key == steps[-1]["config"]["action"]
+        if mode == "multi_absent":
+            assert rpc_calls == [] and handoffs() == []
+            assert db.execute("SELECT count(*) FROM model_calls").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM nexus_model_call_attestations").fetchone() == (0,)
+            return
         assert db.execute("SELECT count(*) FROM model_calls").fetchone()==(1,)
         rows=db.execute("SELECT h.run_id::text,h.step_row_id::text,a.model_call_id::text,a.decision_id::text,a.recommendation_id,a.action_key FROM core_planner_step_handoffs h JOIN nexus_model_call_attestations a ON a.model_call_id=h.observed_model_call_id").fetchall()
-        if mode=="valid":
+        if mode in ("valid","multi_valid"):
             assert len(rows)==1 and rows[0][:2]==(target.run_id,target.step_row_id)
             assert rows[0][3:]==(dec.decision_id,"one",target.action_key)
             assert rpc_calls==["register_nexus_observed_handoff"]
@@ -292,8 +334,17 @@ def test_goal_binding(monkeypatch,tmp_path,mode):
             assert not rows and not rpc_calls and not verdicts
             assert db.execute("SELECT count(*) FROM nexus_model_call_attestations").fetchone()==(0,)
         assert db.execute("SELECT count(*) FROM nexus_step_consent_pins").fetchone()==(0,)
+        if mode == "multi_valid":
+            # The reads have pending rows of their own and none of them carries lineage.
+            reads = [row[1] for row in observed if row[1] != target.step_row_id]
+            assert len(reads) == 2 and handoffs() == [(target.step_row_id,)]
+            # The write's observation cannot be moved onto a read's row either.
+            for read_row in reads:
+                moved = logger.rpc("register_nexus_observed_handoff", {**sent[0], "p_step_row_id": read_row}).execute()
+                assert moved.data in {"conflict", "rejected"}, moved.data
+            assert handoffs() == [(target.step_row_id,)]
         print(mode, "RPC verdicts", verdicts, "handoffs", len(rows), "pins", 0)
-        if mode == "valid":
+        if mode in ("valid", "multi_valid"):
             _accept_observed_step(monkeypatch, db, client, target)
 
 
