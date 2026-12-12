@@ -748,7 +748,14 @@ def _record_play_actioned_result(
                     **receipt_meta,
                 },
             )
-            record_play_business_result(client, result)
+            try:
+                record_play_business_result(client, result)
+            except Exception as exc:  # noqa: BLE001
+                from app.services.play_outcome_measurement import _is_unique_violation
+
+                # A concurrent bridge already recorded this receipt's one ACTIONED row.
+                if not (receipt_meta.get("governed_receipt") and _is_unique_violation(exc)):
+                    raise
             recorded += 1
         return recorded > 0
     except Exception as exc:  # noqa: BLE001

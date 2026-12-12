@@ -235,6 +235,60 @@ def commit_run_write_dispatch(
     return WriteDispatchResult("uncertain", str(body.get("reason") or "dispatch_commit_unconfirmed"))
 
 
+def settle_reconciled_run_write(
+    client: Any, *, org_id: str, run_id: str | None, invoke_action: str, evidence: dict[str, Any] | None,
+) -> str:
+    """Settle a run's committed, uncertain write as completed after a positive source read-back.
+
+    Called only once reconciliation shows the requested change is present in
+    the source of record. Exactly one uncertain receipt of this org, run and
+    action whose dispatch was committed in its own claim generation qualifies;
+    anything else is left untouched (no guessing between receipts, and a write
+    that never crossed the dispatch fence is never promoted). The transition
+    itself is the existing service-role ``reconcile_write_invoke_idempotency``,
+    which only moves ``uncertain`` rows. Returns ``settled``, ``no_receipt`` or
+    ``unconfirmed``. Never raises.
+    """
+    if not run_id or not invoke_action:
+        return "no_receipt"
+    try:
+        rows = (
+            client.table("write_invoke_idempotency")
+            .select("idempotency_key,org_id,status,claim_generation,dispatch_claim_generation,"
+                    "dispatch_committed_at,authority_run_id,invoke_action")
+            .eq("org_id", org_id).eq("authority_run_id", run_id).eq("invoke_action", invoke_action)
+            .execute().data
+            or []
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("reconciled_write_settle_unreadable org_id=%s", org_id)
+        return "unconfirmed"
+    matches = [
+        row for row in rows
+        if row.get("status") == "uncertain"
+        and row.get("dispatch_committed_at")
+        and row.get("dispatch_claim_generation") is not None
+        and row.get("dispatch_claim_generation") == row.get("claim_generation")
+        and str(row.get("org_id")) == str(org_id)
+        and str(row.get("authority_run_id")) == str(run_id)
+    ]
+    if len(matches) != 1:
+        return "no_receipt"
+    try:
+        res = client.rpc("reconcile_write_invoke_idempotency", {
+            "p_org_id": org_id, "p_key": matches[0]["idempotency_key"], "p_status": "completed",
+            # Shaped like a finalized result so a later replay returns a success
+            # for this action instead of re-dispatching or failing.
+            "p_result": {"success": True, "action": invoke_action, "settlement": "reconciliation",
+                         "data": {"reconciliation": dict(evidence or {})}},
+        }).execute()
+    except Exception:  # noqa: BLE001
+        logger.warning("reconciled_write_settle_unconfirmed org_id=%s", org_id)
+        return "unconfirmed"
+    body = res.data if isinstance(res.data, dict) else {}
+    return "settled" if body.get("outcome") == "reconciled" and body.get("status") == "completed" else "unconfirmed"
+
+
 def finalize_write_invoke(
     client: Any,
     *,

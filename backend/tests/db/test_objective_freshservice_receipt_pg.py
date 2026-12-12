@@ -33,8 +33,10 @@ from app.services import execution_outcome as eo
 from app.services import objective_capability_composer as composer
 from app.services import play_outcome_measurement as measurement
 from app.services.execution_outcome import ExecutionOutcomeEvent
+from app.services.connector_output_refs import collect_connector_output_refs, enrich_invoke_tool_snapshot
 from app.services.objective_outcome_receipts import committed_run_receipt
 from app.services.tool_types import ToolOutcomeUncertainError
+from app.workflows import execution_engine_runtime as runtime
 from app.workflows import repository
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
@@ -90,7 +92,7 @@ def _seed(db) -> str:
     return step
 
 
-@pytest.mark.parametrize("case", ["committed", "uncertain_then_restart"])
+@pytest.mark.parametrize("case", ["committed", "uncertain_then_reconciled"])
 def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatch):
     with pg_cluster(*_schema()) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
@@ -107,7 +109,7 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             assert ctx.run_id == RUN and args["ticket_id"] == TICKET
             db.execute("UPDATE fixture_tickets SET status=%s WHERE id=%s", (args["status"], TICKET))
             provider_writes.append(ctx.run_id)
-            if case == "uncertain_then_restart":
+            if case == "uncertain_then_reconciled":
                 # The request left and applied, but the answer was lost.
                 raise ToolOutcomeUncertainError("provider response lost after send")
             return worker.NormalizedResult(success=True, action=ACTION, data={"ticket": {"id": TICKET, "status": 4}})
@@ -126,10 +128,13 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             return result
         monkeypatch.setattr(worker.SqlRpc, "execute", traced)
 
+        handled = []
+
         def run_worker():
             try:
                 return worker.child_worker(pg.host, pg.port, "", "lineage", "", lineage=True,
-                                           local_executor=freshservice, write_params=dict(WRITE))
+                                           local_executor=freshservice, write_params=dict(WRITE),
+                                           check_result=lambda _step, result, params: handled.append((result, params)))
             except AssertionError:
                 return None  # the handler saw an unsuccessful write; the ledger says why
 
@@ -187,7 +192,7 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         # Dispatch is not an outcome: nothing is credited before measurement.
         assert progress()["attributedToObjective"] == {}
 
-        if case == "uncertain_then_restart":
+        if case == "uncertain_then_reconciled":
             assert approved.json()["status"] == "failed" and status == "uncertain"
             # Restart: a fresh worker on the same durable ledger must not write again.
             db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
@@ -195,17 +200,46 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             assert provider_writes == [RUN]
             assert ("claim_approved_autonomous_write", "blocked") in rpc_trace
             assert db.execute("SELECT count(*), min(status) FROM write_invoke_idempotency").fetchone() == (1, "uncertain")
-            # The ticket did change, but no committed, completed receipt attests it: the verdict stays
-            # open and the Objective earns nothing until the write is reconciled.
+            # The ticket did change, but until reconciliation no completed receipt attests it.
             assert db.execute("SELECT status FROM fixture_tickets").fetchone() == (4,)
             assert committed_run_receipt(client, ORG, RUN, ACTION) is None
             assert progress()["attributedToObjective"] == {}
-            return
 
-        assert approved.json()["status"] == "completed" and status == "completed"
+            # Recovery: the runtime's own reconciliation reads the ticket back (same fixture
+            # provider) and, because the requested status is present, settles the receipt.
+            def reconcile_rpc(name, args):
+                assert name == "reconcile_write_invoke_idempotency"
+                row = db.execute("SELECT public.reconcile_write_invoke_idempotency(%s,%s,%s,%s)",
+                                 (args["p_org_id"], args["p_key"], args["p_status"], Jsonb(args["p_result"])))
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data=row.fetchone()[0]))
+            runtime_ctx = SimpleNamespace(
+                settings=SimpleNamespace(write_authority_mode="enforce", write_invoke_idempotency_enabled=True,
+                                         private_connector_runtime_enabled=False,
+                                         nexus_durable_core_handoff_enabled=True),
+                org_id=ORG, user_id=REVIEWER, run_id=RUN, environment_name="acceptance", parameters={},
+                client=SimpleNamespace(table=client.table, rpc=reconcile_rpc))
+            config = {"action": ACTION, "params": dict(WRITE)}
+            lost = ToolOutcomeUncertainError("provider did not confirm the change", details={
+                "action": ACTION, "params": dict(WRITE), "requires_reconciliation": True})
+            recon = runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config, exc=lost)
+            assert recon.state == "applied", recon.as_dict()
+            output = runtime._reconciled_step_output(runtime_ctx, recon, config, {}, lost)
+            assert output["receipt_settlement"] == "settled"
+            assert db.execute("SELECT id::text, status, result->>'settlement' FROM write_invoke_idempotency").fetchall() == [
+                (receipt_id, "completed", "reconciliation")]
+            step_row = {"status": "completed", "step_name": "Write", "output_snapshot": output}
+        else:
+            assert approved.json()["status"] == "completed" and status == "completed"
+            (result, params), = handled
+            # The worker's own step snapshot, as the handler would store it.
+            step_row = {"status": "completed", "step_name": "Write", "output_snapshot": enrich_invoke_tool_snapshot(
+                action=ACTION, data=result.to_step_output(), success=True, params=params)}
+
+        # The outcome finalizer's own reference collection over the step rows.
+        refs = collect_connector_output_refs([step_row])
+        assert [r["invoke_action"] for r in refs] == [ACTION]
         event = ExecutionOutcomeEvent(org_id=ORG, status="completed", source="api", run_id=RUN, workflow_id=WF,
-                                      metadata={"connector_output_refs": [
-                                          {"success": True, "invoke_action": ACTION, "ticket_id": TICKET}]})
+                                      metadata={"connector_output_refs": refs})
 
         def actioned():
             assert eo._record_play_actioned_result(client, event, "completed", "2026-12-08T10:00:01Z") is True
@@ -236,7 +270,7 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         # and re-recording and re-measuring keep the same receipt, the same results and the same credit.
         assert run_worker()
         assert provider_writes == [RUN]
-        assert ("claim_approved_autonomous_write", "replay") in rpc_trace
+        assert rpc_trace.count(("claim_approved_autonomous_write", "replay")) == 1
         assert db.execute("SELECT id::text, status FROM write_invoke_idempotency").fetchall() == [(receipt_id, "completed")]
         assert measure(first).verified == 0
         replayed = actioned()
