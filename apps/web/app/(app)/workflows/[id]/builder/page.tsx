@@ -95,7 +95,6 @@ import {
   workflowsApi,
   type MesonAlert,
   type MesonInsight,
-  type MesonNodeReliabilityResponse,
   type MesonSuggestion,
 } from "@/lib/api"
 import type { Connector } from "@/types/api"
@@ -235,6 +234,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/agents/overlays/toast"
+import { useNodeReliability } from "@/lib/workflows/node-reliability"
 
 // Node types
 type NodeType =
@@ -3038,11 +3038,8 @@ export default function WorkflowBuilderPage({ params }: { params: Promise<{ id: 
     () => marketplaceApi.listInstalls({ status: "active", limit: 100 }),
     { revalidateOnFocus: false },
   )
-  const { data: nodeReliabilityData } = useSWR<MesonNodeReliabilityResponse>(
-    canPersist ? `meson-node-reliability-${id}` : null,
-    () => mesonApi.nodeReliability(id),
-    { revalidateOnFocus: false },
-  )
+  // Control tier only: a lower plan isn't asked for the panel (no 403, no console error).
+  const { data: nodeReliabilityData } = useNodeReliability(id, canPersist)
   const reliabilityByLabel = useMemo(() => {
     const map = new Map<string, string>()
     for (const row of nodeReliabilityData?.nodes ?? []) {

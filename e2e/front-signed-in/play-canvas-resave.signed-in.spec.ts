@@ -84,6 +84,10 @@ test("an authorized customer re-saves an installed Play's canvas unchanged; decl
   page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text().slice(0, 300)) })
   page.on("pageerror", (e) => consoleErrors.push(e.message.slice(0, 300)))
   const evidence: Record<string, unknown> = { api: {}, browser: {}, playKey: session.playKey, workflowId: session.workflowId }
+  // Meson node reliability is Control tier (backend require_tier("control")). Recorded, never silenced.
+  const reliability: number[] = []
+  page.on("response", (r) => { if (new URL(r.url()).pathname.startsWith("/api/meson/node-reliability/")) reliability.push(r.status()) })
+  let tier = "unknown"
 
   let before: Bindings = {}
   let beforeGraph: BuilderGraph | null = null
@@ -92,6 +96,19 @@ test("an authorized customer re-saves an installed Play's canvas unchanged; decl
     await loginWithPassword(page, session.email, session.password)
     await setSelectedOrg(page, session.orgId, session.orgName)
     await page.waitForFunction(() => Boolean(window.__gravitreApiFetch))
+    const prepared = await page.evaluate(async (orgId) => {
+      const apiFetch = window.__gravitreApiFetch!
+      const headers = { "x-org-id": orgId }
+      const skipped = (await apiFetch("/api/onboarding/skip", { method: "POST", headers })).status
+      const read = await apiFetch("/api/entitlements", { headers })
+      const body = (await read.json().catch(() => null)) as { entitlements?: { tier?: string } } | null
+      return { skipped, entitlements: read.status, tier: body?.entitlements?.tier ?? "unknown" }
+    }, session.orgId)
+    // The product's own skip, as in the Connect spec: a new workspace otherwise lands on onboarding.
+    expect(prepared.skipped, "skip new-workspace setup").toBe(200)
+    expect(prepared.entitlements, "entitlements read").toBe(200)
+    tier = prepared.tier
+    ;(evidence.api as Record<string, unknown>).tier = tier
   })
 
   await test.step("api: the installed Play's canvas carries its declared runtime inputs", async () => {
@@ -134,6 +151,12 @@ test("an authorized customer re-saves an installed Play's canvas unchanged; decl
     ;(evidence.api as Record<string, unknown>).after = { status: read.status, bindings: after, nodes: read.body?.nodes.length, edges: read.body?.edges.length }
   })
 
+  const eligible = tier === "control" || tier === "command"
+  ;(evidence.browser as Record<string, unknown>).nodeReliability = { tier, eligible, statuses: reliability }
+  if (evidencePath) fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2))
+  // Below Control the builder must not ask for the panel; an eligible plan must get it. A 403 either way stays a failure.
+  if (eligible) expect(reliability.length > 0 && reliability.every((s) => s === 200), `node reliability on ${tier}: ${reliability}`).toBe(true)
+  else expect(reliability, `node reliability requested on ${tier}`).toEqual([])
   expect(consoleErrors, "console errors on the canvas").toEqual([])
   if (evidencePath) fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2))
 })

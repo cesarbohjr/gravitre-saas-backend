@@ -7,6 +7,13 @@ import { useAuth } from "@/lib/auth-context"
 
 type Tier = "free" | "node" | "control" | "command"
 
+/** Same order as the backend's `TIER_ORDER` (middleware/entitlements.py). An unknown tier ranks as free. */
+const TIER_ORDER: Record<Tier, number> = { free: 0, node: 1, control: 2, command: 3 }
+
+export function tierAtLeast(actual: string | null | undefined, minimum: Tier): boolean {
+  return (TIER_ORDER[actual as Tier] ?? 0) >= TIER_ORDER[minimum]
+}
+
 type EntitlementsPayload = {
   entitlements?: {
     tier?: Tier

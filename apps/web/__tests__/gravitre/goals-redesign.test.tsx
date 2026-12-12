@@ -294,6 +294,19 @@ describe("Goals page", () => {
     expect(row.textContent).not.toContain("Edit goal")
   })
 
+  it.each([
+    ["partial", { measurementsAwaitingVerification: 1, measurementsClosedWithoutCredit: 0, actionsAwaitingVerification: 1 }, "1 measurement still being confirmed", ["closed without credit"]],
+    ["terminal no-credit", { measurementsAwaitingVerification: 0, measurementsClosedWithoutCredit: 2, actionsAwaitingVerification: 0 }, "2 measurements closed without credit", ["still being confirmed"]],
+    ["fully credited", { measurementsAwaitingVerification: 0, measurementsClosedWithoutCredit: 0, actionsAwaitingVerification: 0 }, "Verified in the source system", ["still being confirmed", "closed without credit"]],
+  ])("row shows Core's %s measurement state on its own (907b6b3c1)", (_name, counts, shown, absent) => {
+    state.entries["goals-list"] = { data: [measuredGoal("g3")] }
+    state.entries["goals-progress:g3"] = { data: { g3: { state: "loaded", progress: progressOf(counts) } } }
+    render(<GoalsPage />)
+    const line = host.querySelector(".go-row .go-sub2")!.textContent ?? ""
+    expect(line).toBe(shown)
+    for (const text of absent) expect(line).not.toContain(text)
+  })
+
   it("counts like with like and never counts an unknown total as zero", () => {
     state.entries["goals-list"] = { data: [measuredGoal("g3"), measuredGoal("g4"), measuredGoal("g5"), active] }
     state.entries["goals-progress:g3,g4,g5"] = {

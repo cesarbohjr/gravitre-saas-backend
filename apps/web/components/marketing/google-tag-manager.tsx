@@ -2,7 +2,7 @@ import {
   CONSENT_BANNER_REGIONS,
   MARKETING_CONSENT_STORAGE_KEY,
 } from "@/lib/marketing-consent"
-import { MARKETING_GTM_ID, MARKETING_GTM_NOSCRIPT_SRC } from "@/lib/marketing-gtm"
+import { MARKETING_GTM_ID, MARKETING_GTM_NOSCRIPT_SRC, marketingAnalyticsEnabled } from "@/lib/marketing-gtm"
 
 export { MARKETING_GTM_ID } from "@/lib/marketing-gtm"
 
@@ -17,6 +17,8 @@ export { MARKETING_GTM_ID } from "@/lib/marketing-gtm"
  * @see https://developers.google.com/tag-platform/security/guides/consent?consentmode=advanced
  */
 export function GoogleTagManager() {
+  // Disposable/E2E configuration only: no consent bootstrap, no gtm.js, no noscript frame.
+  if (!marketingAnalyticsEnabled()) return null
   const regionList = CONSENT_BANNER_REGIONS.map((code) => `'${code}'`).join(",")
 
   const consentBootstrap = `
