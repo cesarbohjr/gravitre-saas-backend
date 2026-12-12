@@ -199,13 +199,34 @@ log.append({"revision_candidates": seen})
 print("REVISION_CANDIDATES", seen)
 if not seen:
     finish("FIRST_BREAK: 6 no registered response exposes the Objective revision id needed by inputs/confirm", 2)
-rev = next(iter(seen))
-conf = step("6b confirm Objective inputs (client owner)", http.post(f"/api/goals/objectives/{oid}/inputs/confirm",
-       headers=client_auth, json={"revisionId": rev, "playKey": "sla-rescue", "action": "freshservice.tickets.update_status",
-                                  "connectorId": cid, "ticketId": 4242, "targetStatus": 4, "confirmed": True}),
+rev = progress.get("revisionId")
+log.append({"revisions": {"create": objective.get("revisionId"), "replan": replan.get("revisionId"), "progress": rev}})
+print("REVISIONS", log[-1]["revisions"])
+if not rev or rev != replan.get("revisionId"):
+    finish("FIRST_BREAK: 6 progress does not return the current (replanned) revision", 2)
+
+
+def confirm(revision):
+    return http.post(f"/api/goals/objectives/{oid}/inputs/confirm", headers=client_auth,
+                     json={"revisionId": revision, "playKey": "sla-rescue", "action": "freshservice.tickets.update_status",
+                           "connectorId": cid, "ticketId": 4242, "targetStatus": 4, "confirmed": True})
+
+
+if objective.get("revisionId") and objective["revisionId"] != rev:
+    step("6b0 confirm with the stale pre-replan revision (expect refusal)", confirm(objective["revisionId"]),
+         ok=lambda x: x.status_code >= 400 or x.json().get("status") == "clarification_required")
+conf = step("6b confirm Objective inputs with the current revision (client owner)", confirm(rev),
             ok=lambda x: x.is_success and x.json().get("status") != "clarification_required")
-executed = step("6c execute objective (client owner)", http.post(f"/api/goals/objectives/{oid}/execute",
-                headers=client_auth, json={}), ok=lambda x: x.is_success and x.json().get("started"))
+step("6b1 progress after confirmation", http.get(f"/api/goals/objectives/{oid}/progress", headers=client_auth))
+step("6c0 execute without the prepared revision (expect no start)", http.post(
+     f"/api/goals/objectives/{oid}/execute", headers=client_auth, json={}),
+     ok=lambda x: x.is_success and not x.json().get("started"))
+step("6c1 execute with the stale pre-confirmation revision (expect 409)", http.post(
+     f"/api/goals/objectives/{oid}/execute", headers=client_auth, json={"revisionId": rev}),
+     ok=lambda x: x.status_code == 409)
+executed = step("6c execute objective with the prepared revision (client owner)", http.post(
+                f"/api/goals/objectives/{oid}/execute", headers={**client_auth, "Idempotency-Key": "m1-" + oid},
+                json={"revisionId": conf["revisionId"]}), ok=lambda x: x.is_success and x.json().get("started"))
 first = executed["started"][0]
 run_id = first.get("runId") or first.get("run_id") or first.get("workflowRunId") or first.get("id")
 step("7a requester approves own run (expect 403)", http.post(f"/api/workflows/runs/{run_id}/approve",
