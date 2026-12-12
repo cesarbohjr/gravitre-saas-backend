@@ -65,11 +65,13 @@ def test_falls_back_when_rpc_missing(mock_legacy):
     mock_legacy.assert_called_once_with(client, "asset-1", "install_count")
 
 
+@pytest.mark.parametrize("asset_ref", ["11111111-1111-1111-1111-111111111111", "lead-qualifier-agent"])
 @patch("app.marketplace.service.increment_marketplace_counter")
 @patch("app.marketplace.service.write_audit_event")
 @patch("app.marketplace.service.create_operator")
 @patch("app.marketplace.service.get_plan_for_org", return_value={"agents_limit": None, "workflows_limit": None})
-def test_install_asset_bumps_counter_via_rpc(mock_plan, mock_create_operator, mock_audit, mock_increment):
+def test_install_asset_bumps_counter_via_rpc(mock_plan, mock_create_operator, mock_audit, mock_increment, asset_ref):
+    """The counter RPC takes the asset's uuid, whether the install named the asset by id or by slug."""
     from app.marketplace.service import install_asset
 
     mock_create_operator.return_value = {"id": "operator-1", "name": "Lead Qualifier Agent"}
@@ -115,6 +117,6 @@ def test_install_asset_bumps_counter_via_rpc(mock_plan, mock_create_operator, mo
     client = MagicMock()
     client.table.side_effect = _table
 
-    install_asset(client, "org-1", asset_id, actor_id="user-1")
+    install_asset(client, "org-1", asset_ref, actor_id="user-1")
 
     mock_increment.assert_called_once_with(client, asset_id, "install_count")
