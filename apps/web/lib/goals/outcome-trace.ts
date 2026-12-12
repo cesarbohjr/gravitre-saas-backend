@@ -71,6 +71,8 @@ function confirmed(run: LedgerRun): TraceStep {
       return { ...base, state: "unknown", text: "Proof unavailable. Unknown, not a failure" }
     case "run_finished":
       return { ...base, state: "unknown", text: "No confirmed change" }
+    case "interrupted":
+      return { ...base, state: "stopped", text: "Stopped before any confirmed change" }
     case "approval":
     case "in_progress":
       return { ...base, state: "waiting", text: "Not yet" }

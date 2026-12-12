@@ -29,6 +29,7 @@ export type RunKind =
   | "evidence_unavailable" // finished, but Core couldn't read a durable proof record
   | "run_finished" // finished, proof read, no attested outcome: not a result
   | "failed"
+  | "interrupted" // some steps ran, then it stopped (Core's partial_success): not a result, not retried
   | "in_progress"
   | "cancelled"
 
@@ -61,6 +62,7 @@ export const RUN_LABEL: Record<RunKind, string> = {
   evidence_unavailable: "Evidence unavailable",
   run_finished: "Run finished · no verified outcome",
   failed: "Failed · not retried",
+  interrupted: "Stopped partway · not retried",
   in_progress: "Running",
   cancelled: "Cancelled",
 }
@@ -68,6 +70,9 @@ export const RUN_LABEL: Record<RunKind, string> = {
 const FAILED = new Set(["failed", "error", "errored", "timed_out", "timeout"])
 const DONE = new Set(["completed", "succeeded", "success", "done"])
 const CANCELLED = new Set(["cancelled", "canceled", "revoked"])
+// Core's workflow_runs statuses: some steps succeeded, then the run stopped. Not finished, not running.
+const INTERRUPTED = new Set(["partial_success"])
+const AWAITING_DECISION = new Set(["pending_approval", "awaiting_approval"])
 
 function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
   const status = String(run.status ?? "").toLowerCase()
@@ -81,9 +86,10 @@ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): R
   // when the rejected decision is beyond the listed ones.
   if (approvalStatus === "rejected" || run.approvals.some((a) => a.status === "rejected")) return "declined"
   if (FAILED.has(status)) return "failed"
+  if (INTERRUPTED.has(status)) return "interrupted"
   if (CANCELLED.has(status)) return "cancelled"
   // Still waiting on a decision Core didn't list (more than 50 on the run).
-  if (approvalStatus === "pending_approval" && !DONE.has(status)) return "approval"
+  if ((AWAITING_DECISION.has(approvalStatus) || AWAITING_DECISION.has(status)) && !DONE.has(status)) return "approval"
   if (DONE.has(status)) return run.verifiedOutcomes === null ? "evidence_unavailable" : "run_finished"
   return "in_progress"
 }
@@ -133,7 +139,7 @@ export const LEDGER_FILTERS = {
 export type LedgerFilter = keyof typeof LEDGER_FILTERS
 
 const WAITING: RunKind[] = ["approval", "awaiting", "in_progress"]
-const PROBLEMS: RunKind[] = ["failed", "declined"]
+const PROBLEMS: RunKind[] = ["failed", "interrupted", "declined"]
 
 export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
   // A run that only repeats a newer run's receipt is the same result: listed under All, not counted again.
@@ -248,12 +254,12 @@ export function nextAction(input: {
       href: pending.length === 1 ? `/approvals?id=${encodeURIComponent(pending[0])}` : "/approvals",
       cta: pending.length === 1 ? "Review decision" : "Review decisions",
     }
-  const failed = runs.find((r) => r.kind === "failed")
+  const failed = runs.find((r) => r.kind === "failed" || r.kind === "interrupted")
   if (failed)
     return {
       kind: "problem",
-      title: "A run failed",
-      detail: "Gravitre doesn't retry a failed run on its own. Check what went wrong, then run it again if it's safe.",
+      title: failed.kind === "interrupted" ? "A run stopped partway" : "A run failed",
+      detail: "Gravitre doesn't retry it on its own. Check what went wrong, then run it again if it's safe.",
       href: failed.href,
       cta: "See what happened",
     }

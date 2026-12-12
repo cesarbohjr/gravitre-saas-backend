@@ -161,3 +161,21 @@ describe("direction", () => {
     expect(currentShare({ target: 5, current: 9, remaining: 4 })).toBeNull()
   })
 })
+
+describe("approved run that stopped before any effect (directive 7656341688)", () => {
+  const approved = { approvalStatus: "approved", approvals: [{ approvalId: "ap", status: "approved" as const }], verifiedOutcomes: [] }
+  it("Core's partial_success is 'stopped partway', a problem, never running, finished or verified", () => {
+    const [row] = buildLedger(records([run("m1", { ...approved, status: "partial_success" } as never)]))
+    expect(row.kind).toBe("interrupted")
+    expect(RUN_LABEL[row.kind]).toBe("Stopped partway · not retried")
+    expect(filterLedger([row], "problems")).toHaveLength(1)
+    expect(filterLedger([row], "waiting")).toHaveLength(0)
+    expect(filterLedger([row], "verified")).toHaveLength(0)
+    expect(nextAction({ progress: { target: 95, current: null, remaining: null, plan: [], actionsAwaitingVerification: 0 } as never, runs: [row] })).toMatchObject({ kind: "problem", title: "A run stopped partway" })
+  })
+  it("a failed approved run stays 'failed'; awaiting_approval waits on a decision", () => {
+    expect(buildLedger(records([run("f", { ...approved, status: "failed" } as never)]))[0].kind).toBe("failed")
+    const waiting = buildLedger(records([run("w", { status: "awaiting_approval", approvalStatus: null, approvals: [], verifiedOutcomes: [] } as never)]))[0]
+    expect(waiting.kind).toBe("approval")
+  })
+})
