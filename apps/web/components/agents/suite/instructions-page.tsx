@@ -28,7 +28,8 @@ import type { AgentDepartmentId } from "@/components/agents/fleet-v4/types"
 import { trainingApi } from "@/lib/api"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { useAuth } from "@/lib/auth-context"
-import { fetcher as apiFetcher, formatUnknownError } from "@/lib/fetcher"
+import { fetcher as apiFetcher } from "@/lib/fetcher"
+import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
 import { ensureSelectedOrg } from "@/lib/org-context"
 import { DEPARTMENT_BY_ID, ROSTER_DEPARTMENTS, normalizeAgentsPayload, toRosterAgent } from "@/lib/agents-roster"
 import type { CustomInstruction, CustomInstructionKind } from "@/types/api"
@@ -121,6 +122,9 @@ export function InstructionsPage() {
   const [template, setTemplate] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  // A create Core may have carried out: Save stays held so a second click can't add a duplicate.
+  const [createHeld, setCreateHeld] = useState(false)
+  const creatingRef = useRef(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<CustomInstruction | null>(null)
   const [filter, setFilter] = useState<ListFilter>("all")
@@ -214,7 +218,7 @@ export function InstructionsPage() {
       ? `This guardrail will bind ${who}, ${when} Agents stop and ask you before crossing it.`
       : `This guidance will be added to ${who}, ${when}`
 
-  const canSave = orgReady && name.trim() && content.trim() && (scope !== "agent" || Boolean(chosenAgent)) && !saving
+  const canSave = orgReady && name.trim() && content.trim() && (scope !== "agent" || Boolean(chosenAgent)) && !saving && !createHeld
 
   function applyTemplate(t: (typeof TEMPLATES)[number]) {
     setKind(t.kind)
@@ -228,7 +232,8 @@ export function InstructionsPage() {
   }
 
   async function create() {
-    if (!canSave) return
+    if (!canSave || creatingRef.current) return
+    creatingRef.current = true
     setSaving(true)
     setFormError(null)
     try {
@@ -246,10 +251,37 @@ export function InstructionsPage() {
       setTemplate(null)
       await mutate()
     } catch (err) {
-      setFormError(formatUnknownError(err, "Could not save this instruction. Your text is kept; try again."))
+      const failure = classifyWriteFailure(err)
+      if (failure.kind === "uncertain" || failure.kind === "existing") {
+        // Core may have created it. Don't invite a second create: read the list back and hold Save.
+        setCreateHeld(true)
+        setFormError(
+          "We couldn\u2019t confirm whether this instruction was created. Check Active instructions below before saving it again.",
+        )
+        void mutate().catch(() => undefined)
+      } else if (failure.kind === "not_sent") {
+        setFormError("Nothing was sent, because your workspace or environment changed. Your text is kept.")
+      } else {
+        const reason = (failure.detail || "Gravitre refused this instruction").trim().replace(/[.!?]+$/, "")
+        setFormError(`${reason}. Nothing was created.`)
+      }
     } finally {
+      creatingRef.current = false
       setSaving(false)
     }
+  }
+
+  /** Editing the name or text after a held create makes it a different instruction, so Save is offered again. */
+  function releaseHeldCreate() {
+    if (!createHeld) return
+    setCreateHeld(false)
+    setFormError(null)
+  }
+
+  function writeFailed(err: unknown, refused: string) {
+    const { message, uncertain } = saveFailureMessage(err, refused)
+    toast.error(message)
+    if (uncertain) void mutate().catch(() => undefined)
   }
 
   async function toggle(i: CustomInstruction) {
@@ -260,7 +292,7 @@ export function InstructionsPage() {
       toast.success(i.is_active ? "Switched off" : "Switched on")
       await mutate()
     } catch (err) {
-      toast.error(formatUnknownError(err, "Could not update this instruction"))
+      writeFailed(err, "Gravitre refused this change")
     } finally {
       setBusyId(null)
     }
@@ -274,7 +306,8 @@ export function InstructionsPage() {
       toast.success("Instruction deleted")
       await mutate()
     } catch (err) {
-      toast.error(formatUnknownError(err, "Could not delete this instruction"))
+      setDeleteTarget(null)
+      writeFailed(err, "Gravitre refused this delete")
     } finally {
       setBusyId(null)
     }
@@ -435,7 +468,10 @@ export function InstructionsPage() {
                 placeholder="For example: Escalation tone"
                 value={name}
                 maxLength={120}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  releaseHeldCreate()
+                }}
               />
             </div>
 
@@ -511,7 +547,10 @@ export function InstructionsPage() {
                 className="in-text"
                 placeholder="For example: Always confirm with me before sending an email to a customer."
                 value={content}
-                onChange={(e) => setContent(e.target.value)}
+                onChange={(e) => {
+                  setContent(e.target.value)
+                  releaseHeldCreate()
+                }}
               />
             </div>
 
@@ -535,7 +574,15 @@ export function InstructionsPage() {
                 </button>
                 <span id="in-switch-label">Switch on when saved</span>
               </div>
-              <button type="button" className="gv-btn dark" style={{ minHeight: 48, padding: "0 24px", fontSize: 15 }} disabled={!canSave} onClick={() => void create()}>
+              <button
+                type="button"
+                className="gv-btn dark"
+                style={{ minHeight: 48, padding: "0 24px", fontSize: 15 }}
+                // While saving or held, keep the button focusable (aria-disabled) so keyboard focus isn't lost.
+                disabled={!canSave && !saving && !createHeld}
+                aria-disabled={saving || createHeld || undefined}
+                onClick={() => void create()}
+              >
                 {saving ? "Saving…" : kind === "guardrail" ? "Create guardrail" : "Create instruction"}
               </button>
             </div>
