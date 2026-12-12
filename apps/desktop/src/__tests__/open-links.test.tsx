@@ -140,4 +140,32 @@ describe("desktop store and open links", () => {
     expect(latest!.nav.view).toBe("home")
     await act(async () => root.unmount())
   })
+
+  // A link still waiting for Core's account answer lives with that signed-in session only. Signing out,
+  // or Core ending the session, unmounts it (App renders the provider only with a session), so
+  // the next account that signs in on this computer starts with no link from before.
+  it("a link waiting when the session ends is not carried into the next account's session", async () => {
+    let answerFirst: (r: Response) => void = () => {}
+    let calls = 0
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (!url.endsWith("/api/auth/me")) return json({})
+      calls++
+      if (calls === 1) return new Promise<Response>((r) => { answerFirst = r })
+      return json({ user_id: "u2", email: "other@example.com", organizations: [{ id: "org_a", name: "Acme" }, { id: "org_b", name: "Beta" }] })
+    }))
+    deepLink.started = ["gravitre://open?view=appr&select=apr_9&org=org_b"]
+    const root = createRoot(document.createElement("div"))
+    await act(async () => root.render(<StoreProvider session={session} onSession={() => {}}><Probe /></StoreProvider>))
+    expect(latest!.linkPrompt).toBeNull()
+    await act(async () => root.render(<></>))
+    answerFirst(json({ user_id: "u1", email: "a@b.c", organizations: [{ id: "org_a", name: "Acme" }, { id: "org_b", name: "Beta" }] }))
+    deepLink.started = []
+    await act(async () => root.render(<StoreProvider session={{ ...session, accessToken: "t2" }} onSession={() => {}}><Probe /></StoreProvider>))
+    await vi.waitFor(() => expect(calls).toBe(2))
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(latest!.linkPrompt).toBeNull()
+    expect(latest!.nav.view).toBe("home")
+    expect(latest!.session.orgId).toBe("org_a")
+    await act(async () => root.unmount())
+  })
 })

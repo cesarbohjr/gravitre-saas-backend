@@ -18,14 +18,28 @@ Flow per ACTIONED Play result (``intelligence_outcome_events``):
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from app.core.logging import get_logger
-from app.marketplace.schemas import PredicateConfig, RecipeContributionConfig, VerificationRecipeConfig
-from app.outcome_packs.predicates import evaluate_predicate, evaluate_value, parse_time, read_field
-from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT, AttributionType, SourceRecordRef
+from app.marketplace.schemas import (
+    PredicateConfig,
+    RecipeContributionConfig,
+    VerificationRecipeConfig,
+)
+from app.outcome_packs.predicates import (
+    evaluate_predicate,
+    evaluate_value,
+    parse_time,
+    read_field,
+)
+from app.plays.outcomes import (
+    PLAY_BUSINESS_RESULT_EVENT,
+    AttributionType,
+    SourceRecordRef,
+)
 
 logger = get_logger(__name__)
 
@@ -97,7 +111,7 @@ def source_record_candidates(
 # --------------------------------------------------------------------------- windows + reads
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def measurement_windows(actioned_at: datetime, now: datetime, recipe: VerificationRecipeConfig) -> dict[str, Any]:
@@ -147,9 +161,14 @@ def read_params(recipe: VerificationRecipeConfig, record_id: str, windows: dict[
 
 
 def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
-    """Re-read records through the canonical catalog read path (audited, rate limited)."""
+    """Re-read records through the canonical catalog read path (audited, rate limited).
+
+    Each read compiles its F1 read preflight first, as every caller without a ReAct
+    turn must: invoke_tool refuses an F1 READ without a bound proof (PREFLIGHT_REQUIRED).
+    A read the compiler blocks is a failed read, so the measurement stays undecided.
+    """
     from app.config import get_settings
-    from app.services.tool_service import invoke_tool
+    from app.services.sealed_read_execution import invoke_compiled_read
     from app.services.tool_types import ToolContext
 
     ctx = ToolContext(
@@ -161,10 +180,11 @@ def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
     )
 
     def read(recipe: VerificationRecipeConfig, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
-        current = invoke_tool(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
+        current = invoke_compiled_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
         baseline = None
         if recipe.baseline_read:
-            baseline = invoke_tool(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=True))
+            baseline = invoke_compiled_read(ctx, recipe.read_action,
+                                            read_params(recipe, record_id, windows, baseline=True))
         return {
             "current": current.data if current.success else None,
             "baseline": (baseline.data if baseline.success else None) if baseline is not None else None,
@@ -325,7 +345,7 @@ class MeasurementSummary:
     errors: int = 0
     exceptions: list[dict[str, Any]] = field(default_factory=list)
 
-    def merge(self, other: "MeasurementSummary") -> None:
+    def merge(self, other: MeasurementSummary) -> None:
         self.verified += other.verified
         self.assisted += other.assisted
         self.failed += other.failed
@@ -358,7 +378,10 @@ def _write_decision(
     summary: MeasurementSummary,
 ) -> None:
     from app.outcome_packs.registry import metric_definition
-    from app.plays.verification import SourceVerificationEvidence, record_source_verified_play_result
+    from app.plays.verification import (
+        SourceVerificationEvidence,
+        record_source_verified_play_result,
+    )
 
     definition = metric_definition(decision.metric_key) or {}
     unit = str(definition.get("unit") or "count")
@@ -400,7 +423,7 @@ def _write_decision(
                 attribution_weight=1.0 if counted or not success else 0.0,
                 extra_metadata={**extra, "counted_in_total": bool(counted)},
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             if _is_unique_violation(exc) and counted and attempt == 0:
                 # Another Play verified this record first: this result is assisted.
                 counted = False

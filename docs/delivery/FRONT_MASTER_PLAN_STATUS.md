@@ -137,6 +137,12 @@ FRONT-002 mobile rows:
 | Activity | Activity tab | Local PASS |
 | Nexus (Ask) | Ask tab | Local PASS |
 | Voice (Talk) | Ask tab → Talk | Local PASS; microphone on a device NOT RUN |
+| Links into an approval or assignment | `gravitre://open?view=appr\|assign&select=<id>&org=<orgId>`, the desktop's format; opens the detail only, asks before another workspace (`51b40e03`) | Local PASS (`open-link.test.tsx` 9, 4 mutations caught); device run NOT RUN (checklist F5) |
+| Face ID / screen lock before Approve | Approval and assignment detail; Settings toggle, turning it off needs the lock itself (`9cfd80bc0`) | Local PASS (`approval-lock.test.ts` 7); hardware NOT RUN |
+| Light / dark / system theme picker | Settings › Appearance (`9cfd80bc0`) | Local PASS (`theme.test.ts` 5) |
+| Today summary (Dec 10 design) | Account sheet › Today (`5ce541686`) | Local PASS (`today.test.tsx` 8) |
+| Agents and Settings (Dec 10 design) | Account sheet › Agents, Settings (`57ea7c47b`) | Local PASS (`agents-settings.test.tsx` 18) |
+| Splash and account sheet | Launch, avatar (`363339a73`) | Local PASS (`splash.test.tsx` 4, `native-account.test.tsx` 5) |
 
 ## Interface requests (routed through Algo; Front does not change Core)
 

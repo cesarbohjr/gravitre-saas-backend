@@ -94,7 +94,7 @@
 | Background, foreground, interruptions | Resume and sign-out-during-refresh tests: done. Talk stops in the background, on purpose. **Native interruption handling (calls, Siri, route changes): not started** (D5) |
 | Mobile voice | Talk (tap to talk): done. Hands-free: see Driving below |
 | Push and approvals where authorized | Approvals, with Face ID before Approve: done. **Push notifications: not started.** Settings shows "Soon". They need a Core push contract and authorization |
-| Deep links | Sign-in callback: done. **Links into an approval or assignment: not started** (Front can do this now) |
+| Deep links | Sign-in callback: done. Links into an approval or assignment: **done locally** (`51b40e03`, 2026-12-12), the desktop's `gravitre://open` format and rules; device run is checklist F5 |
 | Unreliable networks | Done locally: offline blocks decisions, unknown outcomes are held, nothing is retried blindly |
 | Distribution readiness on actual devices | **Not run.** → release owner: devices, signing, TestFlight / Play Console (D8, D9) |
 | Scope unsupported or gated capabilities explicitly | Done: "Soon" rows, Driving gated, A1 recorded as having no eligible category |
@@ -125,8 +125,8 @@
 
 ## What Front can still do now, without anyone
 
-1. Add FRONT-002 map rows for the phone's Dec 10 screens, Face ID and the theme picker.
-2. Phone deep links into an approval or assignment (`gravitre://`), following the desktop's link rules.
+1. ~~Add FRONT-002 map rows for the phone's Dec 10 screens, Face ID and the theme picker.~~ Done 2026-12-12 in the phone capability table of `FRONT_MASTER_PLAN_STATUS.md` (local evidence only).
+2. ~~Phone deep links into an approval or assignment (`gravitre://`), following the desktop's link rules.~~ Done locally, `51b40e03` (2026-12-12).
 3. Driving disclosure and consent screen (auto-saving, what is kept), behind the gate. The wording is checked against Core's answer on retention.
 4. Native audio-session plugin (D4/D5), built and unit-tested to the extent possible without a device.
 

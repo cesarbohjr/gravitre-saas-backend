@@ -71,3 +71,51 @@ for (const c of CASES) {
     expect(errors).toEqual([])
   })
 }
+
+/**
+ * Directive 7660431975: after an ordinary reload, a response that mixes credited, still-being-confirmed and
+ * closed-without-credit measurements keeps each state separate, and credit shows only as the Goal's own metric.
+ * The default linked records carry an approved approval, completed runs and an execution receipt; none of that
+ * is credit. The zero-credit control proves the number comes from `attributedToObjective` alone.
+ * Scope: isolated local fixtures; the signed-in seeded readback (7658067309) is a reference, not this test.
+ */
+const OTHER_KEY_CREDIT = 37
+const MIXED = { actionsAwaitingVerification: 1, measurementsAwaitingVerification: 1, measurementsClosedWithoutCredit: 2 }
+
+async function openMixed(page: Page, credit: number) {
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`))
+  page.on("console", (m) => m.type() === "error" && !HARNESS_NOISE.test(m.text()) && errors.push(m.text()))
+  await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
+  await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
+  // Credit for a key that isn't the Goal's metric must not surface anywhere; linked records keep the fixture's
+  // approved approval, completed runs and receipt.
+  const body = { ...goalProgress({ attributed: { sla_met_pct: credit, tickets_reopened: OTHER_KEY_CREDIT }, status: "available" }), ...MIXED }
+  await installOverrides(page, { ...persona.smbOwner, [PROGRESS]: { body } })
+  await page.goto("/e2e/shots/goal-detail")
+  return errors
+}
+
+async function expectSeparate(page: Page, credit: number) {
+  await expect(page.getByRole("heading", { level: 1, name: /Resolve 95% of priority tickets/ })).toBeVisible()
+  const confirmed = stat(page, "Confirmed from this goal’s Plays").locator("dd")
+  await expect(confirmed).toHaveText(new RegExp(`^${credit}(?!\\d)`))
+  await expect(confirmed).not.toHaveText(/Unknown|Incomplete/)
+  await expect(stat(page, "Measurements still being confirmed").locator("dd")).toHaveText("1")
+  await expect(stat(page, "Closed without credit").locator("dd")).toHaveText("2")
+  // Never summed (no stat reads 1 + 2 = 3), and the other key's 37 appears nowhere.
+  await expect(page.locator(".gl-stats")).not.toContainText(/awaiting.*closed|closed.*awaiting/i)
+  await expect(page.locator(".gl-stats dd").filter({ hasText: /^3$/ })).toHaveCount(0)
+  await expect(page.locator("main")).not.toContainText(String(OTHER_KEY_CREDIT))
+  await expect(page.getByText("Confirmed from this goal:")).toHaveCount(0)
+}
+
+for (const credit of [2, 0]) {
+  test(`Goal measurement state after reload, mixed with ${credit === 0 ? "zero credit (control)" : `${credit} credited`}`, async ({ page }) => {
+    const errors = await openMixed(page, credit)
+    await expectSeparate(page, credit)
+    await page.reload()
+    await expectSeparate(page, credit)
+    expect(errors).toEqual([])
+  })
+}

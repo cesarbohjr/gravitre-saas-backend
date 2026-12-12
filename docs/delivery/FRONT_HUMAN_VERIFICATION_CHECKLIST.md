@@ -97,9 +97,30 @@ Native evidence only. The browser-tier lifecycle harness (5 cases on `82e91a59`,
 | F2 | Same for `--platform android` | Android SDK, NDK, `adb`, emulator with `/dev/kvm`, the tracked Android project, a native driver | Same |
 | F3 | iOS Keychain: the session is stored, survives relaunch, and is removed on sign-out | iOS device or simulator, QA build | Step log; Keychain item present/absent at each step (no values) |
 | F4 | Android Keystore-backed storage: same as F3 | Android device or emulator; Front's Keystore implementation (needs the Android SDK) | Same |
-| F5 | Cold deep link: the `gravitre-qa://auth` link opens the app from a killed state and redeems once | Device or simulator | Step log; Core log showing one redemption |
+| F5 | Cold deep link: the `gravitre-qa://auth` link opens the app from a killed state and redeems once. Also `gravitre-qa://open?view=appr&select=<id>`: from a killed state and while running it opens that approval's detail without deciding anything, and a link with another workspace's `org` asks before switching (`51b40e03`, local tests only) | Device or simulator | Step log; Core log showing one redemption and no decision request from the open link |
 | F6 | Microphone: permission prompt wording, denial path, and Talk working once allowed | Device with a microphone (`RECORD_AUDIO` on Android, `NSMicrophoneUsageDescription` on iOS) | Screenshots of the prompt and the denied state; a short recording note |
 | F7 | In-car audio: Driving mode speech heard through the vehicle (Bluetooth or CarPlay/Android Auto audio), interruption by a call or navigation prompt, and resume | A vehicle or head unit; for CarPlay, Apple's entitlement (FRONT-007.C1) | Step log per vehicle/head unit and OS version; no recordings of real people |
+
+### F6 on a device: prerequisite evidence and steps (directive 7660296141)
+
+**Prerequisite, provider-free only (does not pass F6).** Both commits are in `apps/mobile/src/__tests__/voice.test.tsx` (jsdom, fake microphone stream, no provider):
+
+| Case | Test | Commit / tree | Result |
+|---|---|---|---|
+| Refused, then allowed: no Listening, no recorder, nothing sent; a later allowed tap listens | "a blocked microphone says how to allow it, records and sends nothing, and a later allowed tap listens" | `e9c57435` / `16762bbd` | 18/18 Talk tests, 257 phone tests |
+| Active microphone taken away mid-recording: leaves Listening, discards unsent audio, recoverable message; an older track ending can't stop a newer capture | "the microphone taken away mid-recording: …" | `e9c57435` / `16762bbd` | same; 3 mutations fail it |
+| Permission granted late, after leaving Talk or switching workspace: the stream is stopped at once, no recorder, no Listening, nothing sent; still-current control listens | "permission that arrives after leaving Talk or switching workspace …" and "permission that arrives while Talk is still current starts listening" | `090b1c62` / `d690daac` | 20/20 Talk tests, 259 phone tests; 3 mutations fail it |
+| Discarded capture A's late recorder events while capture B records: A can't stop B's microphone, add samples to B, or cause an upload; B then sends only its own audio (directive 7660666807) | "late recorder events from a discarded capture can't stop, feed or send a newer capture" | `58ff6ebe` / `7d9795be` | 21/21 Talk tests, 260 phone tests; 2 mutations fail it (before the fix: B's mic stopped, 8000 bytes sent instead of 5000) |
+
+**Device steps for F6 (iOS and Android each).** Record the build commit, OS version and device model. For every step, note three things: what the app shows, whether the **OS microphone indicator** (iOS orange dot / Control Center; Android green privacy chip) is on, and whether any audio upload happened (Core or proxy log: no transcription request).
+
+1. First prompt: wording matches `NSMicrophoneUsageDescription` / the Android `RECORD_AUDIO` rationale. Deny it: the blocked message shows, no Listening, indicator off, no upload.
+2. Allow it in OS settings, return, tap Talk: Listening, indicator on; tap Send and one transcription is made.
+3. **Late grant after leaving** (keep separate from step 4): tap Talk so the OS prompt shows, leave Talk (or switch workspace, or background the app), then allow. Expect: no Listening when you return, indicator goes off promptly, no upload.
+4. **Active revocation** (keep separate from step 3): while Listening, revoke the microphone (iOS: Settings › Privacy › Microphone; Android: the privacy chip or app permissions). Expect: Talk leaves Listening with "The microphone stopped, so nothing was sent.", indicator off, no upload; tapping Talk again asks again or shows the blocked message.
+5. **Discarded capture, then a new one** (keep separate from steps 3 and 4; use non-sensitive test audio, e.g. reading a fixed phrase, in an approved setup): tap Talk and speak phrase A, send the app to the background before tapping Send, return, tap Talk and speak a different phrase B, then tap Send. Expect: when backgrounded, A's indicator goes off; on return B's indicator comes on and **stays on** while B records (A must not turn it off); exactly one transcription request is made, after Send, and the transcript shows only phrase B. Note the indicator state at each step and the number of transcription requests.
+
+Return the screenshots and per-step notes above. Steps 1–5 are for the existing device owner only (release owner or QA with device permission); Front does not run them. iOS and Android stay **NOT RUN** until that owner returns them.
 
 **Status today.** Every row in A–F is NOT RUN. Front will mark a row passed only when a reviewer returns the evidence
 above for the named build.

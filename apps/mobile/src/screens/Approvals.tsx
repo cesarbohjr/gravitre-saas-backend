@@ -10,6 +10,7 @@ import { ApprovalDetail } from "./ApprovalDetail"
 import { currentPlatform } from "../lib/platform"
 import { Icon } from "../ui/icons"
 import type { ConfirmApprove } from "../lib/approval-lock"
+import { LINK_APPROVAL_GONE } from "../lib/open-link"
 
 type Risk = "all" | "high" | "medium" | "low"
 const RISKS: Risk[] = ["all", "high", "medium", "low"]
@@ -54,13 +55,16 @@ type Props = {
   confirmApprove: ConfirmApprove
   initiallyOnline?: boolean
   openWeb?: (path: string) => void
+  /** An approval a link pointed at: opened once the list is read, or the screen says it isn't waiting. */
+  openFirst?: string | null
+  onOpened?: () => void
 }
 
 /**
  * Waiting approvals. A decision is made from the request's detail, after the person has seen what
  * it will do; the list itself never approves.
  */
-export function Approvals({ api, scope, environment = "production", stillCurrent, confirmApprove, initiallyOnline, openWeb = () => {}, onCount }: Props) {
+export function Approvals({ api, scope, environment = "production", stillCurrent, confirmApprove, initiallyOnline, openWeb = () => {}, onCount, openFirst = null, onOpened }: Props) {
   const [items, setItems] = useState<Approval[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [online, setOnline] = useState(initiallyOnline ?? navigator.onLine)
@@ -94,6 +98,18 @@ export function Approvals({ api, scope, environment = "production", stillCurrent
   useEffect(() => onResume(() => void load()), [load])
   useEffect(() => onConnectivity(setOnline), [])
   useEffect(() => { if (message) status.current?.focus() }, [message])
+
+  // A link opens only the approval it names, and only from Core's own list: nothing else in its place.
+  const opened = useRef(onOpened)
+  opened.current = onOpened
+  useEffect(() => {
+    if (!openFirst || items === null) return
+    if (items.some((a) => a.id === openFirst)) {
+      setMessage(null)
+      setOpenId(openFirst)
+    } else setMessage({ tone: "error", text: LINK_APPROVAL_GONE })
+    opened.current?.()
+  }, [openFirst, items])
 
   const open = items?.find((a) => a.id === openId) ?? null
 
