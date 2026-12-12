@@ -1,0 +1,192 @@
+"""Walk the post-enrollment customer path on the disposable stack and log each step.
+
+Real GoTrue identities, real routers, full migration ledger. No DB writes except
+read-only readback. Stops at the first step that does not succeed.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+
+config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
+base = config["API_URL"]
+SECRET, SIGNING = "disposable-" + uuid4().hex, "disposable-" + uuid4().hex
+sys.path.insert(0, str(Path.cwd()))
+from tests.e2e import nango_freshservice_fixture_server as fixture  # noqa: E402
+
+nango, nango_state = fixture.start(secret=SECRET, signing_key=SIGNING,
+                                   webhook_url="http://127.0.0.1:9/api/connectors/managed-auth/webhook/nango")
+nango_base = f"http://127.0.0.1:{nango.server_address[1]}"
+for name, value in {"SUPABASE_URL": base, "SUPABASE_SERVICE_ROLE_KEY": config["SERVICE_ROLE_KEY"],
+                    "SUPABASE_ANON_KEY": config["ANON_KEY"], "SUPABASE_JWT_SECRET": config["JWT_SECRET"],
+                    "DISABLE_CONNECTORS": "true", "STRIPE_SECRET_KEY": "", "APP_ENV": "dev",
+                    "NANGO_API_BASE_URL": nango_base, "NANGO_SECRET_KEY": SECRET,
+                    "NANGO_WEBHOOK_SIGNING_KEY": SIGNING}.items():
+    os.environ[name] = value
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.routers import connectors, goals, managed_connector_auth, marketplace, plays, workflows  # noqa: E402
+from app.routers.msp_program import router as msp_router  # noqa: E402
+from app.routers.org import organizations_router  # noqa: E402
+
+api = FastAPI()
+for r in (organizations_router, msp_router, connectors.connectors_router, managed_connector_auth.router,
+          goals.router, plays.router, workflows.router, marketplace.router):
+    api.include_router(r)
+http = TestClient(api, raise_server_exceptions=False)
+
+# Serve the same registered app over HTTP so the stand-in's signed webhook reaches the real handler.
+import asyncio, socket, threading, time  # noqa: E401,E402
+import uvicorn  # noqa: E402
+with socket.socket() as _s:
+    _s.bind(("127.0.0.1", 0)); API_PORT = _s.getsockname()[1]
+nango_state.webhook_url = f"http://127.0.0.1:{API_PORT}/api/connectors/managed-auth/webhook/nango"
+_server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=API_PORT, log_level="warning"))
+threading.Thread(target=lambda: asyncio.run(_server.serve()), daemon=True).start()
+while not _server.started:
+    time.sleep(0.05)
+log = []
+first_break = None
+
+
+def step(name, response, ok=lambda r: r.is_success, stop=True):
+    global first_break
+    try:
+        body = response.json()
+    except ValueError:
+        body = response.text[:500]
+    passed = bool(ok(response))
+    log.append({"step": name, "status": response.status_code, "expected": passed, "body": body})
+    print(json.dumps(log[-1], default=str)[:900])
+    if not passed and stop:
+        finish(f"FIRST_BREAK: {name} -> {response.status_code}", 2)
+    return body
+
+
+def finish(message, code=0):
+    log.append({"fixture_state": nango_state.snapshot()})
+    Path(os.environ.get("JOURNEY_LOG", "journey-m1.json")).write_text(json.dumps(log, indent=2, default=str))
+    print(message)
+    print("FIXTURE", json.dumps(nango_state.snapshot(), default=str)[:600])
+    sys.exit(code)
+
+
+def identity():
+    login = {"email": f"int-{uuid4().hex}@example.test", "password": uuid4().hex}
+    with httpx.Client(base_url=base, headers={"apikey": config["ANON_KEY"]}, trust_env=False) as issuer:
+        assert issuer.post("/auth/v1/signup", json=login).is_success
+        data = issuer.post("/auth/v1/token", params={"grant_type": "password"}, json=login).json()
+    return data["user"]["id"], {"Authorization": "Bearer " + data["access_token"]}
+
+
+msp_owner, msp_auth = identity()
+client_owner, client_auth = identity()
+def signup_workspace(name, headers):
+    orgs = step(name, http.get("/api/organizations", headers=headers),
+                ok=lambda r: r.is_success and len(r.json()["organizations"]) == 1)["organizations"]
+    return orgs[0]["id"]
+
+
+msp_org = signup_workspace("MSP owner's sign-up workspace", msp_auth)
+client_org = signup_workspace("client owner's sign-up workspace", client_auth)
+msp_auth["x-org-id"] = msp_org
+client_auth["x-org-id"] = client_org
+step("enroll MSP", http.post("/api/msp/program/enroll", headers=msp_auth))
+link = step("MSP requests client link", http.post("/api/msp/program/clients/link", headers=msp_auth,
+                                                  json={"client_org_id": client_org, "plan_code": "node"}))
+rel = (link.get("client") or link).get("id")
+step("client approves full access for the MSP owner", http.post(
+    f"/api/msp/program/requests/{rel}/approve", headers=client_auth,
+    json={"access_level": "full", "member_user_ids": [msp_owner]}))
+reviewer_auth = {"Authorization": msp_auth["Authorization"], "x-org-id": client_org}
+
+
+statement = "Reduce SLA breaches by 20% this quarter"
+objective = step("1b create objective (client owner)", http.post("/api/goals/objectives", headers=client_auth,
+                 json={"statement": statement, "definitionConfirmed": True}))
+oid = objective.get("objectiveId")
+assert oid
+
+import re  # noqa: E402
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def operator(path, body):
+    return httpx.post(nango_base + path, json=body, timeout=30, trust_env=False)
+
+
+started = step("2 managed-auth session with subdomain (client owner)", http.post(
+    "/api/connectors/managed-auth/freshservice/session", headers=client_auth,
+    json={"name": "Service desk", "connectionConfig": {"subdomain": "acme-msp"}}))
+cid, token = started["connectorId"], started["sessionToken"]
+auth = step("2b end user finishes Nango Connect (stand-in delivers signed webhook)", operator(
+    "/_fixture/authorize", {"token": token}), ok=lambda r: r.is_success and r.json().get("delivered") == 200)
+conns = step("2c connector list after webhook", http.get("/api/connectors", headers=client_auth))
+step("3 pin workspace/client ids (PATCH config)", http.patch(f"/api/connectors/{cid}", headers=client_auth,
+     json={"config": {"freshservice_workspace_id": 7, "freshservice_client_id": 9}}))
+
+
+def ready():
+    return http.get("/api/plays/sla-rescue/readiness", headers=client_auth)
+
+
+r = ready()
+if r.json()["readiness"]["dependency_status"] != "AVAILABLE":
+    log.append({"note": "readiness not AVAILABLE on first read; waiting 21 s for the documented 20 s auth cache"})
+    time.sleep(21)
+    r = ready()
+step("4 Play readiness sla-rescue AVAILABLE", r, ok=lambda x: x.json()["readiness"]["dependency_status"] == "AVAILABLE")
+step("5 Marketplace install-check", http.get("/api/marketplace/assets/msp3-play-sla-rescue/install-check",
+     headers=client_auth), ok=lambda x: x.is_success and x.json()["canInstall"])
+inst = step("5b Marketplace install SLA Rescue (client owner, Node)", http.post(
+    "/api/marketplace/assets/msp3-play-sla-rescue/install", headers=client_auth, json={}))
+step("5c Play workflow bindings", http.get("/api/plays/sla-rescue/workflow-bindings", headers=client_auth),
+     ok=lambda x: x.is_success and x.json()["count"] >= 1)
+step("5d ACT WITH APPROVAL", http.put("/api/plays/sla-rescue/installation", headers=client_auth,
+     json={"playVersion": "1", "operatingMode": "ACT WITH APPROVAL"}))
+replan = step("6 replan objective", http.post(f"/api/goals/objectives/{oid}/replan", headers=client_auth, json={}))
+progress = step("6a objective progress", http.get(f"/api/goals/objectives/{oid}/progress", headers=client_auth))
+seen = {}
+for label, body in (("create", objective), ("replan", replan), ("progress", progress)):
+    def walk(o, path=""):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                walk(v, f"{path}.{k}")
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                walk(v, f"{path}[{i}]")
+        elif isinstance(o, str) and UUID_RE.fullmatch(o) and re.search(r"revision|plan", path, re.I):
+            seen.setdefault(o, f"{label}{path}")
+    walk(body)
+log.append({"revision_candidates": seen})
+print("REVISION_CANDIDATES", seen)
+if not seen:
+    finish("FIRST_BREAK: 6 no registered response exposes the Objective revision id needed by inputs/confirm", 2)
+rev = next(iter(seen))
+conf = step("6b confirm Objective inputs (client owner)", http.post(f"/api/goals/objectives/{oid}/inputs/confirm",
+       headers=client_auth, json={"revisionId": rev, "playKey": "sla-rescue", "action": "freshservice.tickets.update_status",
+                                  "connectorId": cid, "ticketId": 4242, "targetStatus": 4, "confirmed": True}),
+            ok=lambda x: x.is_success and x.json().get("status") != "clarification_required")
+executed = step("6c execute objective (client owner)", http.post(f"/api/goals/objectives/{oid}/execute",
+                headers=client_auth, json={}), ok=lambda x: x.is_success and x.json().get("started"))
+first = executed["started"][0]
+run_id = first.get("runId") or first.get("run_id") or first.get("workflowRunId") or first.get("id")
+step("7a requester approves own run (expect 403)", http.post(f"/api/workflows/runs/{run_id}/approve",
+     headers=client_auth, json={}), ok=lambda x: x.status_code == 403)
+step("7b distinct reviewer approves", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer_auth, json={}))
+step("7c replay approval", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer_auth, json={}),
+     ok=lambda x: True)
+import psycopg  # noqa: E402
+with psycopg.connect(config["DB_URL"], autocommit=True) as db:
+    receipts = db.execute("""SELECT count(*), min(status), bool_and(dispatch_committed_at IS NOT NULL),
+        bool_and(dispatch_claim_generation = claim_generation) FROM write_invoke_idempotency
+        WHERE authority_run_id = %s""", (run_id,)).fetchone()
+    run_row = db.execute("SELECT status, approval_status FROM workflow_runs WHERE id = %s", (run_id,)).fetchone()
+log.append({"readback": {"receipts": list(receipts), "run": list(run_row)}})
+print("READBACK", receipts, run_row)
+finish("REACHED 8 (governed write); see readback and fixture writes", 0)
