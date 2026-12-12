@@ -853,6 +853,8 @@ def _install_workflow_entity(
             definition,
             environment_name=environment_name,
             actor_id=actor_id,
+            # A Play's writes run under approval: never install it with the zero-approval demo policy.
+            demo_execute_policy=asset.get("asset_type") != "play",
         )
     except Exception as exc:  # noqa: BLE001 — install must succeed even if versioning fails
         logger.warning(
