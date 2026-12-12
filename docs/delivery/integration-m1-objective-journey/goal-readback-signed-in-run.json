@@ -1,0 +1,273 @@
+{
+  "label": "SEEDED evidence (Core consumer-fixture writers on the full disposable schema), not an M1 outcome",
+  "directive": "7657647519",
+  "development": {
+    "sha": "f32b5b9d6d9f3dce831d5575e23d631eeb2a71c8",
+    "tree": "6579faac26940f836af5ca3dd446d696f30c67a0"
+  },
+  "stack": "disposable local Supabase (Auth/PostgREST/Postgres), backend :8000 DISABLE_AI=true, web :3000; browser blocks non-loopback",
+  "signIn": "disposable GoTrue password sign-in through /login; workspace selected via the app's stored workspace",
+  "cases": {
+    "partial": {
+      "goalId": "4aeb870d-1291-49fe-923f-b53423996012",
+      "expected": {
+        "credited": 4,
+        "pending": 1,
+        "actionsPending": 1,
+        "closed": 0,
+        "copy": "1 measurement still being confirmed"
+      },
+      "route": {
+        "status": 200,
+        "attributedToObjective": {
+          "mttr": 240.0,
+          "tickets_rescued": 1.0,
+          "tickets_resolved_within_sla": 1.0,
+          "tickets_resolved": 1.0
+        },
+        "measurementsAwaitingVerification": 1,
+        "actionsAwaitingVerification": 1,
+        "measurementsClosedWithoutCredit": 0,
+        "verifiedWithoutReceipt": 0,
+        "metricKey": "sla_compliance",
+        "current": 66.66666666666666,
+        "target": 10.0,
+        "remaining": 0.0
+      },
+      "postgres": {
+        "creditedMetrics": [
+          "mttr",
+          "tickets_rescued",
+          "tickets_resolved",
+          "tickets_resolved_within_sla"
+        ],
+        "closedWithoutCredit": [],
+        "rows": 4
+      },
+      "browserRouteResponse": {
+        "status": 200,
+        "attributedToObjective": {
+          "mttr": 240,
+          "tickets_rescued": 1,
+          "tickets_resolved_within_sla": 1,
+          "tickets_resolved": 1
+        },
+        "actionsAwaitingVerification": 1,
+        "measurementsAwaitingVerification": 1,
+        "measurementsClosedWithoutCredit": 0,
+        "verifiedWithoutReceipt": 0,
+        "current": 66.66666666666666,
+        "target": 10,
+        "remaining": 0,
+        "metricKey": "sla_compliance"
+      },
+      "rendered": {
+        "timeline": [
+          {
+            "ms": 5,
+            "text": "1 measurement still being confirmed"
+          }
+        ],
+        "sub": "1 measurement still being confirmed",
+        "num": "66.7% of 10%"
+      },
+      "outsiderApi": {
+        "ownWorkspace": 404,
+        "spoofedOwnerWorkspaceHeader": 403
+      },
+      "checks": {
+        "routeCreditedEqualsPostgres": true,
+        "creditedCount": true,
+        "pendingSeparateFromClosed": true,
+        "noCreditOnClosedMetric": true,
+        "browserSawSameRoute": true,
+        "renderedCopy": true,
+        "outsiderRefused": true
+      }
+    },
+    "terminal_no_credit": {
+      "goalId": "420f211a-05fc-4762-8f4e-375972d57741",
+      "expected": {
+        "credited": 3,
+        "pending": 0,
+        "actionsPending": 0,
+        "closed": 2,
+        "copy": "2 measurements closed without credit"
+      },
+      "route": {
+        "status": 200,
+        "attributedToObjective": {
+          "mttr": 240.0,
+          "tickets_rescued": 1.0,
+          "tickets_resolved": 1.0
+        },
+        "measurementsAwaitingVerification": 0,
+        "actionsAwaitingVerification": 0,
+        "measurementsClosedWithoutCredit": 2,
+        "verifiedWithoutReceipt": 0,
+        "metricKey": "sla_compliance",
+        "current": 66.66666666666666,
+        "target": 10.0,
+        "remaining": 0.0
+      },
+      "postgres": {
+        "creditedMetrics": [
+          "mttr",
+          "tickets_rescued",
+          "tickets_resolved"
+        ],
+        "closedWithoutCredit": [
+          [
+            "mtta",
+            "INCONCLUSIVE"
+          ],
+          [
+            "tickets_resolved_within_sla",
+            "VERIFIED FAILURE"
+          ]
+        ],
+        "rows": 5
+      },
+      "browserRouteResponse": {
+        "status": 200,
+        "attributedToObjective": {
+          "mttr": 240,
+          "tickets_rescued": 1,
+          "tickets_resolved": 1
+        },
+        "actionsAwaitingVerification": 0,
+        "measurementsAwaitingVerification": 0,
+        "measurementsClosedWithoutCredit": 2,
+        "verifiedWithoutReceipt": 0,
+        "current": 66.66666666666666,
+        "target": 10,
+        "remaining": 0,
+        "metricKey": "sla_compliance"
+      },
+      "rendered": {
+        "timeline": [
+          {
+            "ms": 4,
+            "text": "2 measurements closed without credit"
+          }
+        ],
+        "sub": "2 measurements closed without credit",
+        "num": "66.7% of 10%"
+      },
+      "outsiderApi": {
+        "ownWorkspace": 404,
+        "spoofedOwnerWorkspaceHeader": 403
+      },
+      "checks": {
+        "routeCreditedEqualsPostgres": true,
+        "creditedCount": true,
+        "pendingSeparateFromClosed": true,
+        "noCreditOnClosedMetric": true,
+        "browserSawSameRoute": true,
+        "renderedCopy": true,
+        "outsiderRefused": true
+      }
+    },
+    "fully_credited": {
+      "goalId": "36c72fd0-fb5b-4d0d-a212-ac238f1f6788",
+      "expected": {
+        "credited": 5,
+        "pending": 0,
+        "actionsPending": 0,
+        "closed": 0,
+        "copy": "Verified in the source system"
+      },
+      "route": {
+        "status": 200,
+        "attributedToObjective": {
+          "tickets_resolved_within_sla": 1.0,
+          "tickets_resolved": 1.0,
+          "tickets_rescued": 1.0,
+          "mttr": 240.0,
+          "mtta": 15.0
+        },
+        "measurementsAwaitingVerification": 0,
+        "actionsAwaitingVerification": 0,
+        "measurementsClosedWithoutCredit": 0,
+        "verifiedWithoutReceipt": 0,
+        "metricKey": "sla_compliance",
+        "current": 66.66666666666666,
+        "target": 10.0,
+        "remaining": 0.0
+      },
+      "postgres": {
+        "creditedMetrics": [
+          "mtta",
+          "mttr",
+          "tickets_rescued",
+          "tickets_resolved",
+          "tickets_resolved_within_sla"
+        ],
+        "closedWithoutCredit": [],
+        "rows": 5
+      },
+      "browserRouteResponse": {
+        "status": 200,
+        "attributedToObjective": {
+          "tickets_resolved_within_sla": 1,
+          "tickets_resolved": 1,
+          "tickets_rescued": 1,
+          "mttr": 240,
+          "mtta": 15
+        },
+        "actionsAwaitingVerification": 0,
+        "measurementsAwaitingVerification": 0,
+        "measurementsClosedWithoutCredit": 0,
+        "verifiedWithoutReceipt": 0,
+        "current": 66.66666666666666,
+        "target": 10,
+        "remaining": 0,
+        "metricKey": "sla_compliance"
+      },
+      "rendered": {
+        "timeline": [
+          {
+            "ms": 5,
+            "text": "Verified in the source system"
+          }
+        ],
+        "sub": "Verified in the source system",
+        "num": "66.7% of 10%"
+      },
+      "outsiderApi": {
+        "ownWorkspace": 404,
+        "spoofedOwnerWorkspaceHeader": 403
+      },
+      "checks": {
+        "routeCreditedEqualsPostgres": true,
+        "creditedCount": true,
+        "pendingSeparateFromClosed": true,
+        "noCreditOnClosedMetric": true,
+        "browserSawSameRoute": true,
+        "renderedCopy": true,
+        "outsiderRefused": true
+      }
+    }
+  },
+  "terminalDetailStats": "Remaining 0% Confirmed from this goal\u2019s Plays Unknown Measurements still being confirmed 0 Closed without credit 2",
+  "outsiderBrowser": {
+    "reads": [
+      {
+        "url": "/api/goals/36c72fd0-fb5b-4d0d-a212-ac238f1f6788/progress",
+        "status": 404
+      }
+    ],
+    "sawOwnerStatement": false,
+    "sawCredit": false,
+    "excerpt": "Goals Could not load goal Review this goal Back to goals Could not load goal Cannot coerce the result to a single JSON object Try again"
+  },
+  "externalTraffic": {
+    "browserNonLoopbackAttempts": [],
+    "backendEgressProxyConnects": 0
+  },
+  "consoleErrors": [],
+  "seams": {
+    "workflowMirrorMissing": true
+  },
+  "pass": true
+}
