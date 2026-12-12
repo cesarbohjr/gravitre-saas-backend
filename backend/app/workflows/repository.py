@@ -1,6 +1,8 @@
 """BE-11: Workflow defs, runs, steps, audit — read and write via Supabase."""
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 from datetime import datetime, timezone
 from uuid import UUID
@@ -28,6 +30,8 @@ from app.workflows.constants import (
     AUDIT_ACTION_EXECUTE_STEP_FAILED,
     RESOURCE_TYPE_WORKFLOW_RUN,
 )
+
+logger = logging.getLogger(__name__)
 from app.workflows.schema import compute_run_hash, validate_definition, validate_parameters
 from app.core.safe_dict import safe_normalize_stored_dict
 
@@ -364,6 +368,11 @@ def create_execute_run(
     *, objective_environment_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required."""
+    if objective_environment_id is None and isinstance(parameters, dict) and "_core_objective_environment" in parameters:
+        # Only the Objective path (which passes objective_environment_id) may open an
+        # Objective-governed run; a marker arriving in caller parameters is dropped.
+        logger.warning("objective_marker_dropped org_id=%s workflow_id=%s", org_id, workflow_id)
+        parameters = {k: v for k, v in parameters.items() if k != "_core_objective_environment"}
     row: dict[str, Any] = {
         "org_id": org_id,
         "workflow_id": workflow_id,

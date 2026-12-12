@@ -76,8 +76,18 @@ def objective_receipt_metadata(
     action: str,
     candidates: list[dict[str, Any]],
     definition: Any,
+    parameters: Any = None,
 ) -> dict[str, Any]:
-    """Metadata for one ACTIONED write of an Objective run: its receipt, or why there is none."""
+    """Metadata for one ACTIONED write of an Objective run: its receipt, or why there is none.
+
+    Only a run the Objective path opened (``parameters._core_objective_environment``,
+    which callers cannot supply) is governed by Objective review. A Play run that
+    merely names an objective keeps its results visible but earns no credit.
+    """
+    from app.services.objective_review_eligibility import is_objective_run
+
+    if not is_objective_run({"parameters": parameters}):
+        return {"governed_receipt": None, "objective_credit_basis": "not_governed_objective_run"}
     bound = bound_record_ids(definition, action)
     if bound is not None and (not candidates or any(str(c.get("record_id")) not in bound for c in candidates)):
         return {"governed_receipt": None, "objective_credit_basis": "bound_record_mismatch"}

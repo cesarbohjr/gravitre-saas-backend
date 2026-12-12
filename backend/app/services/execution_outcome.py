@@ -710,7 +710,7 @@ def _record_play_actioned_result(
                 from app.services.objective_outcome_receipts import objective_receipt_metadata
 
                 receipt_meta = objective_receipt_metadata(
-                    client, event.org_id, str(event.run_id), action_tool, candidates, definition)
+                    client, event.org_id, str(event.run_id), action_tool, candidates, definition, params)
                 receipt = receipt_meta.get("governed_receipt")
                 if receipt and _receipted_action_recorded(client, event.org_id, str(event.run_id), receipt):
                     # A replayed bridge (worker restart, repeated finalization)
