@@ -147,6 +147,38 @@ inst = step("5b Marketplace install SLA Rescue (client owner, Node)", http.post(
     "/api/marketplace/assets/msp3-play-sla-rescue/install", headers=client_auth, json={}))
 step("5c Play workflow bindings", http.get("/api/plays/sla-rescue/workflow-bindings", headers=client_auth),
      ok=lambda x: x.is_success and x.json()["count"] >= 1)
+bindings = log[-1]["body"]["workflowBindings"]
+wid = bindings[0]["workflowId"]
+EXPECTED_SOURCES = {"$TICKET_ID", "$TARGET_STATUS"}
+
+
+def stored_sources(body):
+    found = set()
+    def walk(o):
+        if isinstance(o, dict):
+            for v in o.values(): walk(v)
+        elif isinstance(o, list):
+            for v in o: walk(v)
+        elif isinstance(o, str) and o in EXPECTED_SOURCES:
+            found.add(o)
+    walk(body)
+    return found
+
+
+for label, path in (("5e stored workflow keeps $TICKET_ID/$TARGET_STATUS (GET workflow)", f"/api/workflows/{wid}"),
+                    ("5f builder graph keeps $TICKET_ID/$TARGET_STATUS (GET builder)", f"/api/workflows/{wid}/builder"),
+                    ("5g active version keeps $TICKET_ID/$TARGET_STATUS (GET active)", f"/api/workflows/{wid}/active")):
+    resp = http.get(path, headers=client_auth)
+    step(label, resp, ok=lambda x: x.is_success and stored_sources(x.json()) == EXPECTED_SOURCES, stop=False)
+    log[-1]["sources_found"] = sorted(stored_sources(resp.json())) if resp.is_success else None
+    print("SOURCES", label, log[-1]["sources_found"])
+graph = http.get(f"/api/workflows/{wid}/builder", headers=client_auth).json()
+resave = http.put(f"/api/workflows/{wid}/builder", headers=client_auth,
+                  json={"nodes": graph["nodes"], "edges": graph["edges"]})
+step("5h canvas re-save of the installed Play, unchanged (client owner)", resave, stop=False)
+after = http.get(f"/api/workflows/{wid}/builder", headers=client_auth).json()
+log.append({"after_resave_sources": sorted(stored_sources(after)), "unchanged_graph": after == graph})
+print("AFTER_RESAVE", sorted(stored_sources(after)), "graph unchanged:", after == graph)
 step("5d ACT WITH APPROVAL", http.put("/api/plays/sla-rescue/installation", headers=client_auth,
      json={"playVersion": "1", "operatingMode": "ACT WITH APPROVAL"}))
 replan = step("6 replan objective", http.post(f"/api/goals/objectives/{oid}/replan", headers=client_auth, json={}))
