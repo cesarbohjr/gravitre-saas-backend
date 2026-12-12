@@ -1,0 +1,159 @@
+{
+  "candidate": {
+    "commit": "8a50bd5cbe6d1e87a223e0489d9d1010aa9e8e9f",
+    "tree": "6afdbac51959bcaa8a70c5e632b348ad6d6cbf05",
+    "composition": "development 167ce8bab + Core claude/magical-lovelace-b9p1wg through 4a820727 (6 commits, -x) + Integration b67c441cb, 43edcfb83; branch only"
+  },
+  "note": "Synthetic tenants, disposable stack, repo Nango/Freshservice stand-in, DISABLE_AI (analysis step runs degraded). Ids redacted. Egress attempts 0 in both cases.",
+  "clean": {
+    "requester_self_approve": 403,
+    "run": {
+      "status": "partial_success",
+      "approval_status": "approved",
+      "required_approvals": 1,
+      "steps": [
+        {
+          "index": 0,
+          "step": "sla-ticket-context",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "index": 1,
+          "step": "sla-ticket-activities",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "index": 2,
+          "step": "sla-rescue-analyze",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "index": 3,
+          "step": "sla-approved-status-update",
+          "status": "failed",
+          "error": "Step execution failed"
+        }
+      ]
+    },
+    "replay": 400,
+    "readback": {
+      "receipts": [
+        0,
+        null,
+        null,
+        null
+      ],
+      "run": [
+        "partial_success",
+        "approved"
+      ]
+    },
+    "stand_in": {
+      "writes": 0,
+      "reads": [
+        "ticket",
+        "ticket",
+        "activities"
+      ]
+    }
+  },
+  "reinstall": {
+    "reinstall_checks": [
+      {
+        "step": "R1 one Play workflow after retry, identity reused from the interrupted attempt",
+        "pass": true
+      },
+      {
+        "step": "R2 effective approval requirement >= 1 (policy function execution uses)",
+        "pass": true
+      },
+      {
+        "step": "R3 Play link readable through the function execution uses",
+        "pass": true
+      },
+      {
+        "step": "R4 other workflows' effective policies unchanged",
+        "pass": true
+      },
+      {
+        "step": "R5 install wrote no approval policy row (diagnostic read)",
+        "pass": true
+      }
+    ],
+    "requester_self_approve": 403,
+    "run": {
+      "status": "partial_success",
+      "approval_status": "approved",
+      "required_approvals": 1,
+      "steps": [
+        {
+          "index": 0,
+          "step": "sla-ticket-context",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "index": 1,
+          "step": "sla-ticket-activities",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "index": 2,
+          "step": "sla-rescue-analyze",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "index": 3,
+          "step": "sla-approved-status-update",
+          "status": "failed",
+          "error": "Step execution failed"
+        }
+      ]
+    },
+    "replay": 400,
+    "readback": {
+      "receipts": [
+        0,
+        null,
+        null,
+        null
+      ],
+      "run": [
+        "partial_success",
+        "approved"
+      ]
+    },
+    "stand_in": {
+      "writes": 0,
+      "reads": [
+        "ticket",
+        "ticket",
+        "activities"
+      ]
+    }
+  },
+  "step3_refusal": "ToolValidationError approval_scope_args_mismatch (block_invoke_by_approval_scope, tool_service.invoke_tool)",
+  "diagnostics_not_evidence": [
+    {
+      "what": "invoke-time args for freshservice.tickets.update_status",
+      "found": "keys approval_scope, connector_id, skipped_nodes, status, ticket_id, upstream_outputs; sealed scope fingerprint built from steps[] params {status, ticket_id, connector_id}; upstream_outputs/skipped_nodes are not _DISPATCH_KEYS so the fingerprint differs"
+    },
+    {
+      "what": "harness-only strip of upstream_outputs/skipped_nodes for approved writes",
+      "found": "scope check passes; next refusal prepared_lineage_required (nexus_durable_core_handoff_enabled default False)"
+    },
+    {
+      "what": "plus NEXUS_DURABLE_CORE_HANDOFF_ENABLED=true, WRITE_INVOKE_IDEMPOTENCY_ENABLED=true (env, disposable only)",
+      "found": "WriteIdempotencyUnavailable: Prepared Objective has no observed step lineage (stage_durable_core_handoff -> absent: no core_planner_step_handoffs row)"
+    },
+    {
+      "what": "why no lineage row",
+      "found": "register_nexus_observed_handoff is called only from POST execute when app.state.goal_recommendation_reviewer is set (no assignment in app/) AND the run has exactly one invoke_tool step (routers/workflows.py ~1965); SLA Rescue has three"
+    }
+  ]
+}
