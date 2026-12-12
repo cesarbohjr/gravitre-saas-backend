@@ -13,11 +13,12 @@ import httpx
 
 config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
 base = config["API_URL"]
-SECRET, SIGNING = "disposable-" + uuid4().hex, "disposable-" + uuid4().hex
+SECRET = os.environ.get("JOURNEY_NANGO_SECRET") or "disposable-" + uuid4().hex
+SIGNING = os.environ.get("JOURNEY_NANGO_SIGNING") or "disposable-" + uuid4().hex
 sys.path.insert(0, str(Path.cwd()))
 from tests.e2e import nango_freshservice_fixture_server as fixture  # noqa: E402
 
-nango, nango_state = fixture.start(secret=SECRET, signing_key=SIGNING,
+nango, nango_state = fixture.start(secret=SECRET, signing_key=SIGNING, port=int(os.environ.get("JOURNEY_NANGO_PORT") or 0),
                                    webhook_url="http://127.0.0.1:9/api/connectors/managed-auth/webhook/nango")
 nango_base = f"http://127.0.0.1:{nango.server_address[1]}"
 for name, value in {"SUPABASE_URL": base, "SUPABASE_SERVICE_ROLE_KEY": config["SERVICE_ROLE_KEY"],
@@ -101,8 +102,12 @@ def finish(message, code=0):
     sys.exit(code)
 
 
+LOGINS = []
+
+
 def identity():
     login = {"email": f"int-{uuid4().hex}@example.test", "password": uuid4().hex}
+    LOGINS.append(login)
     with httpx.Client(base_url=base, headers={"apikey": config["ANON_KEY"]}, trust_env=False) as issuer:
         assert issuer.post("/auth/v1/signup", json=login).is_success
         data = issuer.post("/auth/v1/token", params={"grant_type": "password"}, json=login).json()
@@ -244,6 +249,17 @@ step("5c Play workflow bindings", http.get("/api/plays/sla-rescue/workflow-bindi
      ok=lambda x: x.is_success and x.json()["count"] >= 1)
 bindings = log[-1]["body"]["workflowBindings"]
 wid = bindings[0]["workflowId"]
+if os.environ.get("JOURNEY_CANVAS_SESSION"):
+    # Setup only for Front's canvas spec: hand over the client owner's synthetic login and the installed Play.
+    orgs = http.get("/api/organizations", headers=client_auth).json()["organizations"]
+    org_name = next(o["name"] for o in orgs if o["id"] == client_org)
+    Path(os.environ["JOURNEY_CANVAS_SESSION"]).write_text(json.dumps({
+        "email": LOGINS[1]["email"], "password": LOGINS[1]["password"], "orgId": client_org, "orgName": org_name,
+        "workflowId": wid, "playKey": "sla-rescue", "declaredInputs": ["TARGET_STATUS", "TICKET_ID"]}))
+    print("CANVAS_SESSION_WRITTEN", wid, flush=True)
+    # Keep this stand-in (which holds the connection) serving for the separately started backend.
+    import signal
+    signal.pause()
 EXPECTED_SOURCES = {"$TICKET_ID", "$TARGET_STATUS"}
 
 

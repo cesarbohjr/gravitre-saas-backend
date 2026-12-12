@@ -1,0 +1,15 @@
+{
+  "spec": "e2e/front-signed-in/play-canvas-resave.signed-in.spec.ts (Front, bed9b201) with playwright.front-signed-in.config.ts",
+  "code": {"backend": "Core canvas candidate claude/exciting-tesla-w9v7jy 5d11253c (based on development 5c184c89) + Integration b67c441cb, 43edcfb83 -> c1b2792b49b98b20346d81dcdd7e2860b60428de, tree 88d75cc5f4c89af677210a3091b21b18eda6d747; branch only, local",
+           "web_and_e2e": "claude/sleepy-euler-bwxrqq (apps/ and e2e/ identical to development 167ce8bab; newer than the candidate's base 5c184c89 by 10 web/e2e files incl. the spec)"},
+  "setup": "journey_m1b.py with JOURNEY_CANVAS_SESSION: synthetic client owner signs up, connects Freshservice through Core's stand-in (signed webhook), installs msp3-play-sla-rescue via Marketplace; the backend under test uses that same stand-in (connector status 'healthy'). Onboarding skipped via POST /api/onboarding/skip (product route) before the browser run.",
+  "harness_issues_found_and_fixed": ["first attempt: connector status 'error' because the setup's in-process stand-in had exited, so Save stayed disabled ('Save 3', 3 connector blocking issues); fixed by keeping the setup stand-in serving for the backend", "second attempt: new workspace landed on onboarding; the canvas spec, unlike the Connect spec, does not skip onboarding"],
+  "result": "FAIL on consoleErrors only",
+  "steps": [
+    {"step": "prepare: sign in through the real Auth service and select the workspace", "result": "PASS"},
+    {"step": "api: the installed Play's canvas carries its declared runtime inputs ($TICKET_ID, $TARGET_STATUS)", "result": "PASS"},
+    {"step": "browser: open the canvas and save it unchanged", "result": "PASS"},
+    {"step": "after reload: the same declared runtime inputs read back, canvas still opens", "result": "PASS"},
+    {"step": "no console errors on the canvas", "result": "FAIL", "detail": "2 x 'Failed to load resource: 403' = GET /api/meson/node-reliability/{workflowId} -> 403 Upgrade required, required_tier 'control' (workspace is on Node). The builder fetches it unconditionally (builder/page.tsx:3042, lib/api.ts:737)."}],
+  "egress": "backend and web through the deny proxy: fonts.googleapis.com only, all refused; browser: one www.googletagmanager.com attempt refused by the sandbox network"
+}
