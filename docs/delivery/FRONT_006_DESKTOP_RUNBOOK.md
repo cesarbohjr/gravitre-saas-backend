@@ -7,6 +7,62 @@ recorded in the matrix at the end, never assumed.
 Source: `apps/desktop` (Tauri v2), version 0.4.1 in `package.json`, `src-tauri/tauri.conf.json` and
 `src-tauri/Cargo.toml` (kept equal by `tests/release-feed-contract.test.mjs`).
 
+## Release preflight: where it stands and the next runnable check (updated `d7cdeee1`)
+
+Three kinds of evidence are kept apart. A Linux QA check is never signing evidence, and signing evidence is never an installed-device result.
+
+| Platform | Done locally (unsigned, Front) | Next runnable check, exact command | Blocked by |
+|---|---|---|---|
+| Linux (QA package) | `Gravitre QA_0.4.1_amd64.deb`, sha256 `7e59015649efcefc0419ac24a80b339a80e0a2c22efdcd62e75eac5b2fc1db80` (`b8da6233`). Labelling, update channel, CSP, signed-out zero-egress launch. Uninstall flag on the built binary (below). Integration: install and Desktop→Web continuity (7658596149) | Signed-in update request on the QA feed (Integration's signed-in run) | A signed-in QA session (Integration's lane) |
+| Windows | Hook config and `/UPDATE` guard (node test); flag logic (Rust tests) | On a Windows 10/11 x64 build host: `pnpm tauri build --bundles nsis --config src-tauri\tauri.qa.conf.json` (QA env as in Two apps), install on a clean VM, then the Windows table below | Windows build host and clean VMs |
+| macOS | Flag logic (Rust tests) | On a macOS 13+ host with Xcode CLT: `pnpm tauri build --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.qa.conf.json`, then `codesign -dv` (expect unsigned) and the macOS table below | macOS host and Apple silicon and Intel devices |
+| iOS / Android phone | Lifecycle harness: 5 cases pass in the browser tier only (`82e91a59`) | `pnpm qa:native-lifecycle -- --platform ios` / `--platform android` | iOS: macOS host with Xcode and `simctl`, `src-tauri/gen/apple`. Android: SDK, NDK, `adb`, emulator, `/dev/kvm`. And a native driver for the harness |
+
+**Signature and notarization evidence (release owner, all NOT RUN).** Windows needs Authenticode signing with `Get-AuthenticodeSignature` showing `Valid`, and the tamper check failing. macOS needs Developer ID signing, notarization and stapling, with `spctl -a -vv` showing "Notarized Developer ID". These rows are filled only from a signed build, never from the Linux QA checks above.
+
+**Uninstall flag on the built Linux QA binary (Front, `d7cdeee1` on the `b8da6233` package).** The script is [`front-006-qa-package/uninstall_flag_check.sh`](front-006-qa-package/uninstall_flag_check.sh). It runs in a no-network namespace with a throwaway gnome-keyring, synthetic secrets and no display:
+- With a QA entry and a production entry seeded, `gravitre-desktop-qa --remove-saved-credentials` exits 0 and logs "removed 1 saved credential(s) for app.gravitre.desktop.qa".
+  - The QA entry is gone and the production entry is untouched.
+  - The marker `~/.local/share/app.gravitre.desktop.qa/uninstalled-keep-data` is written.
+  - No window starts.
+- A second run exits 0 with "removed 0".
+- With no credential store reachable, it exits 1 with "could not remove saved credentials" and still leaves the marker, so the next launch restores nothing.
+- This is Linux only, not the Windows uninstaller hook and not macOS.
+
+## Release-owner checkpoint: the public download page (directive 7659434359)
+
+**State today, from the source on `development`:**
+- `/download` reads `apps/web/public/desktop/latest.json`: version 0.3.0, `signed: false`, assets from GitHub release `desktop-v0.3.0`.
+- It shows the badge "Unsigned early build" and steps for getting past the operating system's warning:
+  - Windows: SmartScreen "More info → Run anyway";
+  - macOS: "Open" twice, or Privacy & Security → "Open Anyway".
+- The app is 0.4.1, and the only 0.4.1 package checked so far is the local, unsigned Linux QA package above.
+
+**Front proposes this. It isn't applied:** the page, the GitHub release, its assets and the feed stay as they are until the release owner decides.
+
+| Stage | When it applies | What the page says |
+|---|---|---|
+| Early access (now) | Any unsigned build, `signed` not `true` | See the draft copy below. No steps for getting past a warning. Web is the recommended path. |
+| Release-ready | Windows signed (`Valid`), macOS notarized and stapled, the installed rows in the results matrix PASS on Windows 10/11 and on Apple silicon and Intel, and the feed moved to the same version in the same release | Normal download buttons, no warning block, the signing statement, and the release notes link |
+
+Draft copy for the early-access stage (tightened per directive 7659608413):
+
+> **Badge:** Early access · not yet signed
+>
+> **Body:** Gravitre Desktop is in early access. Windows and macOS installers aren't signed yet. Use Gravitre on the web for approvals, assignments, Ask and activity. Signed installers will be listed here when ready.
+>
+> **Primary button:** Open Gravitre on the web
+>
+> **Testers (collapsed, link to the release page):** Early-access builds are for people we've asked to test them. Your computer will warn that the app isn't signed, and that warning is correct. Don't change your security settings to install it. If you aren't sure, use the web app.
+
+The copy names only the Web capabilities that have been checked (approvals, assignments, Ask, activity). It claims neither support for every browser nor parity with Desktop.
+
+What changes from today:
+- The SmartScreen "Run anyway" and macOS "Open Anyway" steps are removed.
+- "Unsigned early build" becomes "Early access · not yet signed".
+- Web becomes the primary action.
+- Release-ready is reserved for builds with signing, notarization and installed-device evidence.
+
 ## What the app does about updates today
 
 - There is **no in-app updater**: no `tauri-plugin-updater`, no `plugins.updater`, no updater key,
@@ -187,6 +243,16 @@ PLAYWRIGHT_BROWSERS_PATH=<pinned browsers: chromium-1228, webkit-2311> npx playw
 ```
 
 This is not the packaged app, not Tauri and not a device: it does not replace the Windows and macOS rows below.
+
+## Linux QA package: labelling, update channel, CSP, zero-egress launch (Front, `72a0c59f`)
+
+Local evidence in [`front-006-qa-package/`](front-006-qa-package/result.json). This is not a Windows or macOS result, it is unsigned, and nothing was published.
+
+- **Package.** `Gravitre QA_0.4.1_amd64.deb`, package `gravitre-qa`, sha256 `7e59015649efcefc0419ac24a80b339a80e0a2c22efdcd62e75eac5b2fc1db80`. Window title and desktop entry read "Gravitre QA". It registers only `gravitre-qa://`. It shares no file with the production `gravitre` package, so the two install side by side. No updater artifacts were produced.
+- **Declared update channel.** `https://qa-web.gravitre.app/desktop/latest.json`, from the QA app origin baked in at build time. The app reads it only once signed in (the shell, and Settings → Check for updates). It is not contacted signed out, and this check never contacted it.
+- **Shipped CSP.** The binary carries the production `connect-src` unchanged. This confirms Integration's finding from the built package, and it is left as is: QA origins must sit under `*.gravitre.app` or `*.up.railway.app`.
+- **Launch.** `unshare -rn ./launch_zero_egress.sh <out> <binary>` starts the app signed out under Xvfb. Loopback is the only network, and a logging proxy answers 403. In three runs of 30 s each: 0 internet sockets, 0 DNS queries, 0 proxy requests. Data lands in `~/.local/share/app.gravitre.desktop.qa`. A stand-in binary run through the same harness shows that the harness does catch proxied and direct requests.
+- **Not run.** The signed-in update request needs a QA session (Integration's lane). Windows and macOS need the hosts, signing and devices in Prerequisites above.
 
 ## Results matrix (fill when run; everything NOT RUN today)
 

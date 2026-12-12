@@ -4,6 +4,7 @@ import useSWR from "swr"
 import Link from "next/link"
 import { fetcher } from "@/lib/fetcher"
 import { cn } from "@/lib/utils"
+import { INTERRUPTED_ATTEMPT_LABEL, interruptedAttemptNote, isInterruptedAttempt, supersededByOf } from "@/lib/runs/step-attempt"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -306,7 +307,17 @@ export function RunObservabilityConsole({ runId }: { runId: string }) {
                     {kind}
                   </span>
                   <span className="truncate text-foreground">{label}</span>
-                  {event.status ? (
+                  {kind === "step" && isInterruptedAttempt(event) ? (
+                    // Core keeps the stored status "running"; the optional disposition says this attempt is history.
+                    <span
+                      className="ml-auto shrink-0 rounded-[var(--np-radius-md)] border border-dashed border-border px-1 text-[10px] text-muted-foreground"
+                      data-attempt="interrupted"
+                      title={interruptedAttemptNote(!!supersededByOf(event))}
+                    >
+                      {INTERRUPTED_ATTEMPT_LABEL.toLowerCase()}
+                      <span className="sr-only">. {interruptedAttemptNote(!!supersededByOf(event))}</span>
+                    </span>
+                  ) : event.status ? (
                     <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
                       {String(event.status)}
                     </span>

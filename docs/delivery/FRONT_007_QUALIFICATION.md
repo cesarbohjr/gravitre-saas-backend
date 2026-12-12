@@ -53,4 +53,4 @@ Nothing below is native evidence or store acceptance.
 
 - **Android:** a runner with hardware acceleration (KVM) or a USB device. This cloud runner has no `/dev/kvm`, so the emulator can't boot. Everything else (SDK, NDK, targets, generated project) is in place.
 - **iOS:** a macOS host with Xcode and a simulator.
-- With either, `pnpm qa:native-lifecycle -- --platform android|ios` runs the four lifecycle cases once a native driver is attached; it reports blocked, never passed, until then.
+- With either, `pnpm qa:native-lifecycle -- --platform android|ios` runs the five lifecycle cases (the fifth, interrupted or expired sign-in and the safe start-again prompt, added for directive 7656536360 item 10) once a native driver is attached; it reports blocked, never passed, until then.

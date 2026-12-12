@@ -6,6 +6,7 @@ import useSWR from "swr"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AppShell } from "@/components/gravitre/app-shell"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
+import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
 import { Illustration } from "@/components/gravitre/illustration"
 import { WsPage } from "@/components/workspace/ws-page"
 import { ObjectivePlanActions } from "@/components/goals/objective-plan-actions"
@@ -340,6 +341,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
   const currency = primary?.currency
   const windowLabel = data ? (PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
   const statusNote = data ? objectiveStatusNote(data.status) : null
+  const problem = error ? describeGoalLoadError(error) : null
   // One persistent polite region: it stays mounted from loading to the outcome, so the change is announced
   // (a region that is removed announces nothing). Text only; focus never moves.
   const announcement = error && !data
@@ -370,7 +372,9 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
             <div className="gl-grid">
               <div className="gl-main">
                 <Illustration name="moment-error" width={160} />
-                <WorkSectionErrorCard title="Could not load this goal" message={error instanceof Error ? error.message : "Unknown error"} onRetry={() => void mutate()} />
+                <div data-testid="goal-load-error" data-error-status={problem?.status ?? undefined}>
+                  <WorkSectionErrorCard title={problem?.title} message={problem?.message} onRetry={problem?.retry ? () => void mutate() : undefined} />
+                </div>
               </div>
             </div>
           ) : !data ? (

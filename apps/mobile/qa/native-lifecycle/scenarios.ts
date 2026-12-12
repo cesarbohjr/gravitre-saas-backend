@@ -1,7 +1,7 @@
 /**
  * Native sign-in lifecycle qualification for the Gravitre phone app, QA builds only.
  *
- * The four cases run against any LifecycleHost: the browser tier (jsdom, the real App with a simulated
+ * The five cases run against any LifecycleHost: the browser tier (jsdom, the real App with a simulated
  * process restart) or a native driver on an attached iOS simulator / Android emulator. The cases use
  * Core's existing companion handoff contract unchanged; this file adds no second auth implementation.
  *
@@ -23,6 +23,12 @@ export interface LifecycleSnapshot {
   redemptions: number
   /** Origins (scheme://host only, no paths or queries) of every request the app has made. */
   requestOrigins: string[]
+  /** The code screen is up: a sign-in is still waiting for the browser. */
+  waitingForBrowser: boolean
+  /** The sign-in screen offers "Continue with your browser", so the person can start again. */
+  offersStartAgain: boolean
+  /** A status note tells the person the last sign-in ended (timed out, expired or refused) and to start again. */
+  saysSignInEnded: boolean
 }
 
 export interface LifecycleHost {
@@ -35,18 +41,26 @@ export interface LifecycleHost {
   terminate(): Promise<void>
   /** Taps "Continue with your browser"; returns the code shown to the person (never the verifier). */
   startSignIn(): Promise<{ code: string }>
+  /** Moves the device clock forward (an interrupted sign-in left waiting longer than its limit). */
+  advanceClock(ms: number): Promise<void>
   /** A deep link arriving while the app is running. */
   deliverLink(url: string): Promise<void>
   signOut(): Promise<void>
   snapshot(): Promise<LifecycleSnapshot>
 }
 
-export type CaseId = "cold_callback_after_restart" | "one_time_redemption" | "sign_out_then_relaunch" | "qa_production_origin_separation"
+export type CaseId =
+  | "cold_callback_after_restart"
+  | "one_time_redemption"
+  | "sign_out_then_relaunch"
+  | "interrupted_sign_in_recovery"
+  | "qa_production_origin_separation"
 
 export const LIFECYCLE_CASES: ReadonlyArray<{ id: CaseId; title: string }> = [
   { id: "cold_callback_after_restart", title: "Sign-in link opens the app cold after the process was ended" },
   { id: "one_time_redemption", title: "A sign-in link is redeemed once; copies, warm or cold, call Core no more" },
   { id: "sign_out_then_relaunch", title: "After sign-out and a relaunch the app is signed out with nothing stored" },
+  { id: "interrupted_sign_in_recovery", title: "An interrupted or expired sign-in ends safely and the person can start again" },
   { id: "qa_production_origin_separation", title: "A QA build ignores production links and keeps only QA origins" },
 ]
 
@@ -60,6 +74,9 @@ export function handoffLink(scheme: string, code: string, origins: { appBase: st
     api_base: origins.apiBase, app_base: origins.appBase,
   })}`
 }
+
+/** How long a started sign-in waits for the browser, as on the phone. */
+const SIGN_IN_LIMIT_MS = 5 * 60_000
 
 const PRODUCTION = { scheme: "gravitre", appBase: "https://gravitre.app", apiBase: "https://api.gravitre.app" }
 
@@ -76,7 +93,7 @@ async function runCase(id: CaseId, body: (check: (name: string, ok: boolean) => 
 
 export class HarnessError extends Error {}
 
-/** Runs the four cases in order on one host. Refuses a non-QA build outright. */
+/** Runs the five cases in order on one host. Refuses a non-QA build outright. */
 export async function runLifecycle(host: LifecycleHost): Promise<CaseResult[]> {
   if (host.profile.name !== "qa" || host.profile.scheme === PRODUCTION.scheme || host.profile.apiBase === PRODUCTION.apiBase) {
     return LIFECYCLE_CASES.map(({ id }) => ({ id, status: "blocked" as const, checks: [], reason: "Refused: this harness runs only against a disposable QA build, never production." }))
@@ -121,6 +138,43 @@ export async function runLifecycle(host: LifecycleHost): Promise<CaseResult[]> {
     const relaunched = await host.snapshot()
     check("still signed out after relaunch", !relaunched.signedIn)
     check("still nothing in secure storage after relaunch", relaunched.storedApiBase === null)
+  }))
+
+  results.push(await runCase("interrupted_sign_in_recovery", async (check) => {
+    const before = (await host.snapshot()).redemptions
+    // Interrupted: the person leaves for the browser, the process ends, and they come back after the limit.
+    const { code: abandoned } = await host.startSignIn()
+    await host.terminate()
+    await host.advanceClock(SIGN_IN_LIMIT_MS + 60_000)
+    await host.launch()
+    const back = await host.snapshot()
+    check("relaunched after the limit: not waiting on the abandoned sign-in", !back.waitingForBrowser)
+    check("relaunched after the limit: says the sign-in ended", back.saysSignInEnded)
+    check("relaunched after the limit: offers to start again", back.offersStartAgain)
+    check("relaunched after the limit: signed out, nothing stored, Core not called", !back.signedIn && back.storedApiBase === null && back.redemptions === before)
+    // The browser finishes late: the link for the abandoned sign-in opens the app cold.
+    await host.terminate()
+    await host.launch({ url: handoffLink(own.scheme, abandoned, own, "L".repeat(43)) })
+    const late = await host.snapshot()
+    check("a late link is not redeemed", late.redemptions === before)
+    check("a late link leaves the app signed out with nothing stored", !late.signedIn && late.storedApiBase === null)
+    check("a late link says to start again and offers it", late.saysSignInEnded && late.offersStartAgain)
+    // In time on the phone, but Core has already expired or used the handoff (410): asked once, no retry.
+    const { code: inTime } = await host.startSignIn()
+    await host.deliverLink(handoffLink(own.scheme, inTime, own))
+    const refused = await host.snapshot()
+    check("Core's expired answer is asked for once, never retried", refused.redemptions === before + 1)
+    check("after Core's expired answer: signed out, nothing stored", !refused.signedIn && refused.storedApiBase === null)
+    check("after Core's expired answer: says to start again and offers it", refused.saysSignInEnded && refused.offersStartAgain && !refused.waitingForBrowser)
+    // Recovery: starting again works, with one redemption, on this build's own origins.
+    const { code: fresh } = await host.startSignIn()
+    await host.deliverLink(handoffLink(own.scheme, fresh, own, "R".repeat(43)))
+    const recovered = await host.snapshot()
+    check("starting again signs in with exactly one more redemption", recovered.signedIn && recovered.redemptions === before + 2)
+    check("the recovered session is stored for this build's own origins", recovered.storedApiBase === own.apiBase && recovered.storedAppBase === own.appBase)
+    await host.signOut()
+    const out = await host.snapshot()
+    check("signed out again for the next case, nothing stored", !out.signedIn && out.storedApiBase === null)
   }))
 
   results.push(await runCase("qa_production_origin_separation", async (check) => {
