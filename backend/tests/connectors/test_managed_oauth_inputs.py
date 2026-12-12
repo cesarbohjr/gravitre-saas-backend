@@ -22,3 +22,13 @@ def test_required_values_and_region_choices_are_validated():
     with pytest.raises(ValueError):
         validate_oauth_inputs("pandadoc", {"region": "attacker.com"})
     assert validate_oauth_inputs("pandadoc", {"region": "pandadoc.eu"}) == {"region": "pandadoc.eu"}
+
+
+def test_freshservice_subdomain_matches_the_nango_template():
+    # NangoHQ/nango providers.yaml freshservice.connection_config.subdomain: ^[a-z0-9_-]+$
+    assert validate_oauth_inputs("freshservice", {"subdomain": "acme-msp"}) == {"subdomain": "acme-msp"}
+    for value in ("", "acme.freshservice.com", "Acme", "acme/../x", "https://acme", "acme msp"):
+        with pytest.raises(ValueError):
+            validate_oauth_inputs("freshservice", {"subdomain": value})
+    with pytest.raises(ValueError):
+        validate_oauth_inputs("freshservice", {"subdomain": "acme", "api_key": "secret"})
