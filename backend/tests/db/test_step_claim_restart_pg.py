@@ -40,6 +40,7 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
+from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -108,7 +109,8 @@ class LedgerClient:
         return Call()
 
 
-def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readback: str = "full") -> bool:
+def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readback: str = "full",
+               finalizer: str = "stub") -> bool:
     """One workflow worker process. ``stage='kill_after_effect'`` blocks after the provider applies the write.
 
     ``readback='incomplete'``: the provider read-back answers without the ticket's status.
@@ -172,10 +174,11 @@ def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readba
             ("app.services.hipaa_service.enforce_hipaa_for_tool_invoke", {}),
             ("app.services.agent_guardrail_limits.enforce_agent_guardrail_limits", {}),
             ("app.services.compensation_service.should_track_compensation", {"return_value": False}),
-            ("app.services.execution_outcome.finalize_execution_outcome", {}),
             ("app.workers.workflow_queue.assert_current_workflow_claim_live", {}),
         ):
             stack.enter_context(patch(target, **kwargs))
+        if finalizer == "stub":
+            stack.enter_context(patch("app.services.execution_outcome.finalize_execution_outcome"))
         stack.enter_context(patch.object(tool_service, "_resolve_tool_executor", return_value=provider))
         stack.enter_context(patch.object(tool_service, "assert_agent_tool_permission"))
         stack.enter_context(patch.object(tool_service, "_write_tool_audit"))
@@ -344,3 +347,71 @@ def test_generic_refusal_neither_reconciles_nor_dispatches(tmp_path):
         assert [r[:2] for r in _receipts(db)] == [(receipt_id, "in_progress")]
         assert _restart_steps(db, registered) == [("failed", "step_failed")]
         assert _links(db) == [(registered,)]
+
+
+def test_settled_restart_readback_status_and_operations(tmp_path):
+    """Exact consumer readback after the restart settles: run-level status vs. the interrupted row.
+
+    Runs the real execution-outcome finalizer, then reads the supported customer paths: run
+    detail (``GET /api/workflows/runs/{id}``), the run observability console
+    (``GET /api/runs/{id}/observability``) and the stale-run sweep's decision. Records today's
+    result: the run reads completed and verified everywhere, but the step readbacks still list
+    the interrupted claim's row as ``running`` beside the settled one.
+    """
+    from datetime import datetime, timedelta
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.routers import workflows
+    from app.services import stale_run_recovery
+
+    with pg_cluster(*receipt._schema()) as pg, _connect(pg.host, pg.port) as db:
+        registered, receipt_id = _kill_after_effect(pg, db, tmp_path)
+        db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
+        trace = tmp_path / "worker2.jsonl"
+        run_worker(pg.host, str(pg.port), "restart", "", str(trace), "full", "real")
+        assert [t[0] for t in _trace(trace)][-1] == "reconcile_write_invoke_idempotency"
+        assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
+
+        app = FastAPI()
+        app.include_router(workflows.router)
+        app.include_router(workflows.runs_router)
+        app.dependency_overrides.update({
+            workflows.get_current_user: lambda: {"user_id": receipt.REVIEWER},
+            workflows.get_org_context: lambda: ORG, workflows.get_environment_context: lambda: "acceptance",
+            workflows.get_settings: lambda: SimpleNamespace()})
+        client = SimpleNamespace(table=lambda name: Query(db, name, lambda: None))
+        with patch.object(workflows, "get_supabase_client", lambda _: client), \
+                patch.object(workflows, "_workflow_names_for_ids", lambda *_a: {}):  # no workflows table here
+            http = TestClient(app)
+            detail = http.get(f"/api/workflows/runs/{RUN}")
+            console = http.get(f"/api/runs/{RUN}/observability")
+        assert detail.status_code == console.status_code == 200
+
+        # Run level: completed, verified, no error, nothing in flight.
+        run = detail.json()["run"]
+        assert (run["status"], run["errorMessage"]) == ("completed", None) and run["completedAt"]
+        assert console.json()["finalResult"]["status"] == "completed"
+        rollup, = db.execute("SELECT metadata->'outcome_rollup' FROM intelligence_outcome_events "
+                             "WHERE outcome_event='workflow_executed'").fetchone()
+        assert {k: rollup[k] for k in ("consequential", "verified", "unverified", "status")} == {
+            "consequential": 1, "verified": 1, "unverified": 0, "status": "completed"}
+        run_row, = db.execute("SELECT to_jsonb(r) FROM workflow_runs r").fetchone()
+        step_rows = [r for r, in db.execute("SELECT to_jsonb(s) FROM workflow_steps s").fetchall()]
+        assert stale_run_recovery.decide(run_row, step_rows, now=datetime.now(UTC) + timedelta(days=1),
+                                         threshold=timedelta(minutes=30),
+                                         verifying_threshold=timedelta(minutes=30)) is None
+
+        # Step level, recorded as found: the interrupted row reads as an active step of a completed run,
+        # with nothing marking it as the earlier, interrupted attempt. (It is also what staging matches
+        # on redelivery, so it cannot simply be moved off ``running``.)
+        steps = {s["id"]: s for s in detail.json()["steps"]}
+        assert set(steps) == {registered, *(r for r, *_ in db.execute(
+            "SELECT id::text FROM workflow_steps WHERE id<>%s", (registered,)).fetchall())} and len(steps) == 2
+        interrupted = steps.pop(registered)
+        settled, = steps.values()
+        assert (interrupted["status"], interrupted["completedAt"], interrupted["errorMessage"]) == ("running", None, None)
+        assert (settled["status"], settled["name"]) == ("completed", STEP) and settled["completedAt"]
+        replay = {r["id"]: r["status"] for r in console.json()["replay"] if r["kind"] == "step"}
+        assert replay == {registered: "running", settled["id"]: "completed"}
