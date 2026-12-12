@@ -146,8 +146,6 @@ SINGLE = [{"id":"one","name":"One","type":"invoke_tool","config":{"action":"hubs
 # The SLA Rescue shape: two reads, then the one approved write (classified by the product, see C1 tests).
 GET, ACTIVITIES, WRITE = "freshservice.tickets.get", "freshservice.tickets.activities", "freshservice.tickets.update_status"
 MULTI = [{"id":f"s{i}","name":a,"type":"invoke_tool","config":{"action":a}} for i,a in enumerate((GET,ACTIVITIES,WRITE))]
-C1_PENDING = pytest.mark.xfail(strict=True, reason=(
-    "blocked until C1: the execute route offers a reviewer target only for a single invoke_tool step"))
 
 
 @pytest.mark.parametrize("mode",["valid","sibling","cancelled"])
@@ -155,9 +153,7 @@ def test_goal_binding(monkeypatch,tmp_path,mode):
     _goal_binding(monkeypatch,tmp_path,mode,SINGLE)
 
 
-@pytest.mark.parametrize("mode",[pytest.param("multi_valid",marks=C1_PENDING),
-                                 pytest.param("multi_sibling",marks=C1_PENDING),
-                                 pytest.param("multi_absent",marks=C1_PENDING)])
+@pytest.mark.parametrize("mode",["multi_valid","multi_sibling","multi_absent"])
 def test_multi_step_play_binds_only_the_selected_write(monkeypatch,tmp_path,mode):
     """The reviewer is asked once, for the write's own pending row; the reads before it get no lineage."""
     _goal_binding(monkeypatch,tmp_path,mode,MULTI)
