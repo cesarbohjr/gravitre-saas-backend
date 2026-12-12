@@ -15,7 +15,7 @@ const invoke = vi.fn(async (cmd: string, args: { name: string; value?: string })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
 const KEY = "gravitre.desktop.session"
-const meta = { orgId: "org_a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app", expiresAt: null }
+const meta = { orgId: "org_a", environment: "production", apiBase: "https://gravitre-saas-backend-production.up.railway.app", appBase: "https://gravitre.app", expiresAt: null }
 
 /** Read the stored fields: a substring check also matched the random storage generation id. */
 function expectNoTokensOnDisk() {
@@ -42,6 +42,17 @@ afterEach(() => {
 })
 
 describe("desktop tokens live in the OS credential store", () => {
+  it("drops a stored session on an origin this build doesn't approve: removed from disk and keychain, sign in again", async () => {
+    for (const apiBase of ["https://other-app.up.railway.app", "https://api.gravitre.app"]) {
+      keychain.set("session", JSON.stringify({ accessToken: "acc", refreshToken: "ref", storageGeneration: "g1" }))
+      localStorage.setItem(KEY, JSON.stringify({ ...meta, apiBase, storageGeneration: "g1" }))
+      const s = await fresh()
+      expect(await s.restoreSession(), apiBase).toBeNull()
+      expect(localStorage.getItem(KEY)).toBeNull()
+      await vi.waitFor(() => expect(keychain.has("session")).toBe(false))
+    }
+  })
+
   it("moves tokens an older build left in localStorage into the keychain and removes them from localStorage", async () => {
     localStorage.setItem(KEY, JSON.stringify({ ...meta, accessToken: "acc", refreshToken: "ref" }))
     const s = await fresh()
