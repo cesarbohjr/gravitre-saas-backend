@@ -10,6 +10,7 @@ import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-c
 import { Illustration } from "@/components/gravitre/illustration"
 import { TYPE } from "@/lib/design-system"
 import { objectivesApi } from "@/lib/api"
+import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
 import { closedLine, measurementStatus, pendingLine } from "@/lib/goals/measurement-status"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
@@ -37,7 +38,15 @@ export default function ObjectiveProgressPage() {
           {error ? (
             <div className="space-y-4">
               <Illustration name="moment-error" width={160} />
-              <WorkSectionErrorCard title="Could not load this objective" message={error instanceof Error ? error.message : "Unknown error"} onRetry={() => void mutate()} />
+              {(() => {
+                // Plain wording; Core's refusal is unchanged and its detail stays on the error for developers.
+                const problem = describeGoalLoadError(error)
+                return (
+                  <div data-testid="goal-load-error" data-error-status={problem.status ?? undefined}>
+                    <WorkSectionErrorCard title="Could not load this objective" message={problem.message} onRetry={problem.retry ? () => void mutate() : undefined} />
+                  </div>
+                )
+              })()}
             </div>
           ) : data ? (
             <>

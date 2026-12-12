@@ -15,12 +15,14 @@ import {
   Play,
   PlugZap,
   RefreshCw,
+  History,
   TerminalSquare,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ExecutionModeBadge } from "@/components/intelligence/execution-mode-badge"
 import { readExecutionModeFields } from "@/lib/execution-mode"
 import { cn } from "@/lib/utils"
+import { INTERRUPTED_ATTEMPT_LABEL, interruptedAttemptNote } from "@/lib/runs/step-attempt"
 import { ConnectorIcon } from "@/components/gravitre/connector-icon"
 import { DataStream } from "@/components/gravitre/premium-effects"
 import { EvidenceChip } from "@/components/gravitre/creative-grammar"
@@ -39,6 +41,8 @@ type StepStatus =
   | "pending"
   | "skipped"
   | "awaiting_approval"
+  /** A historical attempt Core marked interrupted (stored status "running"); never active. */
+  | "interrupted"
 
 export interface ExecutionStepView {
   id: string
@@ -52,6 +56,8 @@ export interface ExecutionStepView {
   inputSnapshot?: Record<string, unknown> | null
   outputSnapshot?: Record<string, unknown> | null
   isRetryable?: boolean
+  /** For an interrupted attempt: the later attempt that replaced it (not its result). */
+  supersededBy?: string | null
 }
 
 const stepStatusIcons = {
@@ -61,6 +67,7 @@ const stepStatusIcons = {
   pending: Clock,
   skipped: Pause,
   awaiting_approval: Clock,
+  interrupted: History,
 }
 
 const stepStatusColors: Record<StepStatus, string> = {
@@ -70,6 +77,7 @@ const stepStatusColors: Record<StepStatus, string> = {
   pending: "text-muted-foreground",
   skipped: "text-muted-foreground line-through",
   awaiting_approval: "text-warning",
+  interrupted: "text-muted-foreground",
 }
 
 const dotRingColors: Record<StepStatus, string> = {
@@ -79,6 +87,7 @@ const dotRingColors: Record<StepStatus, string> = {
   pending: "border-border bg-card",
   skipped: "border-border bg-card",
   awaiting_approval: "border-warning/50 bg-warning/10",
+  interrupted: "border-dashed border-border bg-card",
 }
 
 const SECRET_KEY_PATTERN = /(token|secret|password|api[_-]?key|authorization|bearer|credential|access[_-]?key|client[_-]?secret|refresh)/i
@@ -420,7 +429,15 @@ function ExecutionStepRow({
                     {step.name}
                   </h3>
                   {isAwaiting ? <EvidenceChip label="Needs approval" tone="waiting" /> : null}
+                  {step.status === "interrupted" ? (
+                    <span className="rounded-[var(--np-radius-md)] border border-dashed border-border px-1.5 py-0.5 text-[10px] text-muted-foreground" data-attempt="interrupted">
+                      {INTERRUPTED_ATTEMPT_LABEL}
+                    </span>
+                  ) : null}
                 </div>
+                {step.status === "interrupted" ? (
+                  <p className="text-[11px] text-muted-foreground">{interruptedAttemptNote(!!step.supersededBy)}</p>
+                ) : null}
                 {connectorActionLabel ? (
                   <p className="text-[11px] text-muted-foreground">{connectorActionLabel}</p>
                 ) : step.stepType ? (

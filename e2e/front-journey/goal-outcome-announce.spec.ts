@@ -75,6 +75,10 @@ for (const c of CASES) {
     await expect(announcer).toHaveText("Loading goal progress")
     await expect(announcer).toHaveAttribute("role", "status")
     await expect(announcer).toHaveAttribute("aria-live", "polite")
+    // Probe the region React owns. On the dev server the page's server HTML can be discarded and client-rendered
+    // during hydration (about 0.5 s after load, with or without a workspace change), so a probe set on the server
+    // node is lost with it. Wait until the region is hydrated, then require that same node to carry the outcome.
+    await expect.poll(() => announcer.evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactFiber")))).toBe(true)
     const regionId = await announcer.evaluate((el) => { el.setAttribute("data-probe", "same-node"); return "same-node" })
 
     // Keyboard only: Tab to the breadcrumb link while the read is still held.

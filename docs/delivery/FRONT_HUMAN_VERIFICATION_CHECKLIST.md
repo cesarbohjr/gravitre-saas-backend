@@ -87,5 +87,19 @@ Intel. Row 9 covers the new uninstall behaviour:
 - Windows: an update keeps the sign-in.
 - macOS: `--remove-saved-credentials` removes the Keychain item.
 
-**Status today.** Every row in A–E is NOT RUN. Front will mark a row passed only when a reviewer returns the evidence
+## F. Phone devices, native storage and in-car audio (release owner or QA, with device permission; directive 7656807815 item 4)
+
+Native evidence only. The browser-tier lifecycle harness (5 cases on `82e91a59`, jsdom, simulated restart) does **not** count toward any row here. Automotive dashboards and CarPlay/Android Auto entitlements stay in `FRONT_007_DRIVING_AND_AUTOMOTIVE.md`; this section covers only phone evidence and in-car audio heard through a real vehicle or head unit.
+
+| # | Check | Needs | Evidence to return |
+|---|---|---|---|
+| F1 | `pnpm qa:native-lifecycle -- --platform ios` runs the five lifecycle cases on a simulator or device, the interrupted/expired sign-in included | macOS host with Xcode and `simctl`, `src-tauri/gen/apple`, a native driver implementing the harness host (with `advanceClock`) | The runner's JSON report (statuses and counts only, no tokens) and the build commit |
+| F2 | Same for `--platform android` | Android SDK, NDK, `adb`, emulator with `/dev/kvm`, the tracked Android project, a native driver | Same |
+| F3 | iOS Keychain: the session is stored, survives relaunch, and is removed on sign-out | iOS device or simulator, QA build | Step log; Keychain item present/absent at each step (no values) |
+| F4 | Android Keystore-backed storage: same as F3 | Android device or emulator; Front's Keystore implementation (needs the Android SDK) | Same |
+| F5 | Cold deep link: the `gravitre-qa://auth` link opens the app from a killed state and redeems once | Device or simulator | Step log; Core log showing one redemption |
+| F6 | Microphone: permission prompt wording, denial path, and Talk working once allowed | Device with a microphone (`RECORD_AUDIO` on Android, `NSMicrophoneUsageDescription` on iOS) | Screenshots of the prompt and the denied state; a short recording note |
+| F7 | In-car audio: Driving mode speech heard through the vehicle (Bluetooth or CarPlay/Android Auto audio), interruption by a call or navigation prompt, and resume | A vehicle or head unit; for CarPlay, Apple's entitlement (FRONT-007.C1) | Step log per vehicle/head unit and OS version; no recordings of real people |
+
+**Status today.** Every row in A–F is NOT RUN. Front will mark a row passed only when a reviewer returns the evidence
 above for the named build.

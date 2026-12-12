@@ -29,6 +29,10 @@ function browserHost(profile: PhoneProfile) {
   const origins: string[] = []
   const opened: string[] = []
   let deliver: ((url: string) => void) | null = null
+  // The device clock: advanceClock moves Date.now forward, as a phone left alone would.
+  let clockOffset = 0
+  const realNow = Date.now.bind(Date)
+  vi.spyOn(Date, "now").mockImplementation(() => realNow() + clockOffset)
   let host: HTMLDivElement | null = null
   let root: Root | null = null
   const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
@@ -84,6 +88,9 @@ function browserHost(profile: PhoneProfile) {
       challenge = connect.searchParams.get("code_challenge")
       return { code: connect.searchParams.get("code")! }
     },
+    async advanceClock(ms) {
+      clockOffset += ms
+    },
     async deliverLink(url) {
       await act(async () => deliver?.(url))
       await settle()
@@ -103,6 +110,9 @@ function browserHost(profile: PhoneProfile) {
         storedAppBase: stored?.appBase ?? null,
         redemptions,
         requestOrigins: [...new Set(origins)],
+        waitingForBrowser: !!host?.querySelector(".code-page"),
+        offersStartAgain: [...(host?.querySelectorAll("button") ?? [])].some((b) => b.textContent?.includes("Continue with your browser")),
+        saysSignInEnded: [...(host?.querySelectorAll(".signin [role=status]") ?? [])].some((n) => /timed out|expired|took longer|refused|Start again/i.test(n.textContent ?? "")),
       }
     },
   }
@@ -113,7 +123,7 @@ beforeEach(() => { localStorage.clear(); sessionStorage.clear() })
 afterEach(() => { document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe("native lifecycle harness, browser tier (QA build)", () => {
-  it("runs the four lifecycle cases and every check passes", async () => {
+  it("runs the five lifecycle cases and every check passes", async () => {
     const { lifecycle } = browserHost(QA)
     const results = await runLifecycle(lifecycle)
     expect(results.map((r) => r.id)).toEqual(LIFECYCLE_CASES.map((c) => c.id))
