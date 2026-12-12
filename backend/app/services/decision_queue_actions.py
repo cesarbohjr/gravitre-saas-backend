@@ -15,14 +15,23 @@ from fastapi import HTTPException, status
 
 from app.auth.org_role_permissions import capability_denied_detail, has_capability
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.objective_review_eligibility import OBJECTIVE_RUN_MARKER, is_objective_run
 from app.workflows.audit import write_audit_event
 from app.workflows.policy import PolicyResolutionError, get_member_role, get_user_role, widen_to_member_role
 
 STATE_TABLE = "decision_queue_states"
 MAX_SNOOZE = timedelta(days=7)
 MIN_SNOOZE = timedelta(minutes=5)
-#: Run parameters the platform sets; an edit keeps their stored values.
-RESERVED_RUN_KEYS = frozenset({"source", "conversation_id", "label", "agent_id", "goal_id", "job_id", "play_id"})
+#: Run parameters the platform sets; an edit keeps their stored values and can't add them.
+#: ``play`` carries the Play key and objective_id that outcome attribution reads.
+RESERVED_RUN_KEYS = frozenset({"source", "conversation_id", "label", "agent_id", "goal_id", "job_id", "play_id", "play"})
+
+
+OBJECTIVE_EDIT_REFUSAL = "Objective runs can't be edited. Reject it and update the objective plan instead."
+
+
+def _platform_owned(key: Any) -> bool:
+    return key in RESERVED_RUN_KEYS or str(key).startswith("_")
 EXTENSION_TYPES = frozenset({"extension_write", "extension_workflow"})
 STATE_FIELDS = (
     "approval_id, snoozed_until, snoozed_by, delegated_to, delegated_by, delegated_at, "
@@ -134,7 +143,9 @@ def editable_parameters(item: dict[str, Any]) -> tuple[dict[str, Any] | None, st
     ctx = item.get("context") if isinstance(item.get("context"), dict) else {}
     if gate == "execute":
         params = item.get("request") if isinstance(item.get("request"), dict) else {}
-        editable = {k: v for k, v in params.items() if k not in RESERVED_RUN_KEYS and not str(k).startswith("_")}
+        if params.get(OBJECTIVE_RUN_MARKER):
+            return None, OBJECTIVE_EDIT_REFUSAL
+        editable = {k: v for k, v in params.items() if not _platform_owned(k)}
         return (editable, None) if editable else (None, "This run has no inputs to edit.")
     args = ctx.get("args") if isinstance(ctx.get("args"), dict) else None
     if args is None:
@@ -282,9 +293,18 @@ def delegate_request(
 
 
 def _edit_run(client: Any, org_id: str, run: dict[str, Any], edited: dict[str, Any]) -> dict[str, Any]:
+    if is_objective_run(run):
+        # An Objective run is bound to the plan revision and the exact write it was
+        # sealed for; changing it is a new plan decision, not an approval edit.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=OBJECTIVE_EDIT_REFUSAL,
+        )
     original = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
-    reserved = {k: v for k, v in original.items() if k in RESERVED_RUN_KEYS or str(k).startswith("_")}
-    merged = {**{k: v for k, v in edited.items() if k not in reserved}, **reserved}
+    # Platform-owned keys keep their stored values; an edit can neither change nor add
+    # them (e.g. the Objective marker, or a Play's objective_id).
+    reserved = {k: v for k, v in original.items() if _platform_owned(k)}
+    merged = {**{k: v for k, v in edited.items() if not _platform_owned(k)}, **reserved}
     updated = (
         client.table("workflow_runs")
         .update({"parameters": merged})

@@ -7,13 +7,14 @@
  * The only made-up content is the design's example memory, shown only while
  * "Preview with an example memory" is on and always badged "Example".
  */
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { toast } from "@/components/intelligence/overlays/toast"
 import { ArrowCounterClockwise, Sparkle } from "@phosphor-icons/react"
 import { ErrorState } from "@/components/gravitre/empty-state"
 import { Button } from "@/components/ui/button"
 import { ApiError } from "@/lib/fetcher"
+import { classifyWriteFailure, saveFailureMessage } from "@/lib/write-outcome"
 import { memoryPromotionApi } from "@/lib/api"
 import { APP_ROUTES } from "@/lib/app-routes"
 import { TYPE } from "@/lib/design-system"
@@ -35,6 +36,19 @@ import {
 import type { useOrgMemory } from "@/components/intelligence/knowledge/use-org-memory"
 
 type OrgMemory = ReturnType<typeof useOrgMemory>
+
+type MemoryDecision = "approve" | "reject" | "rollback"
+
+const DECISION_PAST: Record<MemoryDecision, string> = {
+  approve: "approved for your organization",
+  reject: "rejected",
+  rollback: "rolled back",
+}
+
+/** Shown while a decision got no answer: Gravitre may have carried it out, so it isn't offered again. */
+export function memoryDecisionHeldMessage(action: MemoryDecision): string {
+  return `We couldn\u2019t confirm whether this memory was ${DECISION_PAST[action]}. Reload the page to see where it stands before deciding again.`
+}
 
 const FILTERS: { id: MemoryQueueFilter; label: string }[] = [
   { id: "pending", label: "Pending" },
@@ -193,6 +207,9 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [busy, setBusy] = useState<"approve" | "reject" | "rollback" | "edit" | null>(null)
   const [draft, setDraft] = useState<{ key: string; text: string } | null>(null)
+  // Decisions that got no answer, by memory. Held until the page is reloaded: never sent twice.
+  const [held, setHeld] = useState<Record<string, MemoryDecision>>({})
+  const inspectorRef = useRef<HTMLElement>(null)
 
   // Turning the preview on shows the example in the inspector, as the design does.
   useEffect(() => {
@@ -220,6 +237,10 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
   const selectedCandidate = items.find((item) => item.key === selectedKey) ?? items[0] ?? null
   const isExample = selectedCandidate?.kind === "example"
   const editing = draft != null && selectedCandidate != null && draft.key === selectedCandidate.key
+  const heldDecision = selectedCandidate ? held[selectedCandidate.key] : undefined
+  // While deciding or held, decision buttons stay focusable (aria-disabled) so keyboard focus isn't lost.
+  const decisionBlocked = busy !== null || heldDecision !== undefined
+  const HELD_STYLE = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
 
   async function saveEdit(item: MemoryItem, text: string) {
     if (!item.candidateId) return
@@ -235,13 +256,28 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
       setDraft(null)
       await memory.refresh()
     } catch (err) {
-      toast.error(err instanceof ApiError || err instanceof Error ? err.message : "That didn't save. Try again.")
+      const failure = saveFailureMessage(err, "Gravitre didn\u2019t save the new wording")
+      if (failure.uncertain) {
+        toast.warning("We couldn\u2019t confirm whether the new wording was saved", {
+          description: "Reload the page to see the current wording before saving it again.",
+        })
+        void memory.refresh()
+      } else {
+        toast.error(failure.message)
+      }
     } finally {
       setBusy(null)
     }
   }
 
-  async function run(action: "approve" | "reject" | "rollback", item: MemoryItem) {
+  function focusDecision(action: MemoryDecision) {
+    requestAnimationFrame(() => {
+      inspectorRef.current?.querySelector<HTMLElement>(`[data-review-cta="${action}"]`)?.focus({ preventScroll: true })
+    })
+  }
+
+  async function run(action: MemoryDecision, item: MemoryItem) {
+    if (held[item.key] || busy !== null) return
     setBusy(action)
     try {
       if (action === "approve" && item.candidateId) {
@@ -257,7 +293,18 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
       setSelectedKey(null)
       await memory.refresh()
     } catch (err) {
-      toast.error(err instanceof ApiError || err instanceof Error ? err.message : "That didn't work. Try again.")
+      const failure = classifyWriteFailure(err)
+      if (failure.kind === "refused") {
+        const reason = (failure.detail || "Gravitre refused this decision").trim().replace(/[.\s]+$/, "")
+        toast.error(`${reason}. Nothing was changed.`)
+      } else if (failure.kind === "not_sent") {
+        toast.error("Nothing was sent, because your workspace or environment changed.")
+      } else {
+        setHeld((current) => ({ ...current, [item.key]: action }))
+        toast.warning(memoryDecisionHeldMessage(action))
+        void memory.refresh()
+      }
+      focusDecision(action)
     } finally {
       setBusy(null)
     }
@@ -331,6 +378,7 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
         </section>
 
         <section
+          ref={inspectorRef}
           aria-labelledby="memory-inspector-heading"
           className={cn(KNOWLEDGE_CARD, "space-y-[18px] p-5 sm:p-[22px]")}
           data-review-surface="memory-inspect"
@@ -411,13 +459,24 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
                 </span>
               </div>
 
+              {heldDecision ? (
+                <p
+                  role="status"
+                  data-memory-decision-held={heldDecision}
+                  className="rounded-[12px] border border-[color:var(--g-approval-border,var(--g-border-strong))] bg-[color:var(--g-approval-soft,var(--g-surface-2))] px-3.5 py-3 text-[13px] leading-relaxed text-[color:var(--g-text-primary)]"
+                >
+                  {memoryDecisionHeldMessage(heldDecision)}
+                </p>
+              ) : null}
+
               {selectedCandidate.kind === "auto" ? (
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="outline"
-                    className="min-h-11 flex-1 basis-[140px]"
+                    className={cn("min-h-11 flex-1 basis-[140px]", HELD_STYLE)}
                     data-review-cta="rollback"
-                    disabled={!selectedCandidate.memoryId || busy !== null}
+                    disabled={!selectedCandidate.memoryId}
+                    aria-disabled={decisionBlocked || undefined}
                     title={selectedCandidate.memoryId ? undefined : "This decision has no memory to roll back."}
                     onClick={() => void run("rollback", selectedCandidate)}
                   >
@@ -448,9 +507,10 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="brand"
-                    className="min-h-11 flex-1 basis-[140px]"
+                    className={cn("min-h-11 flex-1 basis-[140px]", HELD_STYLE)}
                     data-review-cta="approve"
-                    disabled={isExample || busy !== null}
+                    disabled={isExample}
+                    aria-disabled={decisionBlocked || undefined}
                     title={isExample ? "This is an example. There is nothing to approve." : undefined}
                     onClick={() => void run("approve", selectedCandidate)}
                   >
@@ -459,7 +519,7 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
                   <Button
                     variant="outline"
                     className="min-h-11 flex-1 basis-[100px]"
-                    disabled={isExample || busy !== null || !selectedCandidate.candidateId}
+                    disabled={isExample || busy !== null || heldDecision !== undefined || !selectedCandidate.candidateId}
                     title={isExample ? "This is an example. There is nothing to edit." : undefined}
                     onClick={() => setDraft({ key: selectedCandidate.key, text: selectedCandidate.content })}
                   >
@@ -467,9 +527,10 @@ export function OrgMemorySection({ memory, previewExample }: { memory: OrgMemory
                   </Button>
                   <Button
                     variant="outline"
-                    className="min-h-11 flex-1 basis-[100px] text-[color:var(--g-danger)]"
+                    className={cn("min-h-11 flex-1 basis-[100px] text-[color:var(--g-danger)]", HELD_STYLE)}
                     data-review-cta="reject"
-                    disabled={isExample || busy !== null}
+                    disabled={isExample}
+                    aria-disabled={decisionBlocked || undefined}
                     title={isExample ? "This is an example. There is nothing to reject." : undefined}
                     onClick={() => void run("reject", selectedCandidate)}
                   >
