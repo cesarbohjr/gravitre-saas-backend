@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { AppShell } from "@/components/gravitre/app-shell"
@@ -68,6 +68,8 @@ import {
   responseStyleLabel,
 } from "@/lib/agent-response-style"
 import { voiceProfileIsConfigured } from "@/lib/voice-configure-gate"
+import { useOrgAdmin } from "@/lib/use-org-admin"
+import { classifyWriteFailure } from "@/lib/write-outcome"
 
 const steps = [
   { id: 1, name: "Purpose", description: "What should this AI do?" },
@@ -97,6 +99,12 @@ export default function NewAgentPage() {
   })
   const [currentStep, setCurrentStep] = useState(1)
   const [isCreating, setIsCreating] = useState(false)
+  // Core's create route uses require_admin: tell a member before the wizard, not after it.
+  const { isWorkspaceAdmin, confirmed: adminConfirmed } = useOrgAdmin()
+  const memberOnly = adminConfirmed && !isWorkspaceAdmin
+  const creatingRef = useRef(false)
+  // "held": Gravitre may have created the agent; never resend from this page.
+  const [createOutcome, setCreateOutcome] = useState<{ kind: "refused" | "held"; message: string } | null>(null)
   
   // Form state
   const [agentPurpose, setAgentPurpose] = useState("")
@@ -165,7 +173,10 @@ export default function NewAgentPage() {
   }
 
   const handleCreate = async () => {
+    if (creatingRef.current || createOutcome?.kind === "held") return
+    creatingRef.current = true
     setIsCreating(true)
+    setCreateOutcome(null)
     try {
       // Store integration keys so tool scoping matches the registry; empty means every connected app.
       const selectedSystemNames = selectedSystems.filter((id) =>
@@ -215,10 +226,50 @@ export default function NewAgentPage() {
       await globalMutate("/api/agents")
       router.push(`/agents/${created.id}`)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to create agent")
+      const failure = classifyWriteFailure(error)
+      const name = agentName.trim()
+      if (failure.kind === "refused" || failure.kind === "not_sent") {
+        const reason = failure.kind === "not_sent"
+          ? "Nothing was sent, because your workspace or environment changed"
+          : (failure.detail || "Gravitre refused this agent").trim().replace(/[.\s]+$/, "")
+        setCreateOutcome({ kind: "refused", message: failure.kind === "not_sent" ? `${reason}.` : `${reason}. Nothing was created.` })
+      } else {
+        setCreateOutcome({
+          kind: "held",
+          message: `We couldn’t confirm whether ${name} was created. Check your AI team before creating it again.`,
+        })
+        // Read the team back now (nothing else on this page subscribes to it), so the roster the
+        // message points to is current. Never resend the create.
+        void globalMutate("/api/agents", apiFetcher("/api/agents"), { revalidate: false }).catch(() => undefined)
+      }
     } finally {
+      creatingRef.current = false
       setIsCreating(false)
     }
+  }
+
+  if (memberOnly) {
+    return (
+      <AppShell title="Add team member">
+        <div className="flex h-full min-h-0 w-full flex-col bg-[color:var(--g-canvas)]" data-composition="create">
+        <GravitrePageHeader
+          eyebrow="AI Team"
+          title="Add team member"
+          description="Configure purpose, skills, apps, and limits for a new agent."
+          icon={<NucleoWorkflow className="h-5 w-5" />}
+        />
+          <div className="px-[var(--np-page-pad-sm)] py-8 sm:px-[var(--np-page-pad)]">
+            <GravitreSurface className="mx-auto max-w-2xl space-y-3 p-6">
+              <p className="font-medium text-foreground">Only organization admins can add team members.</p>
+              <p className="text-sm text-muted-foreground">Ask an admin of this workspace to add the agent, or to change your role.</p>
+              <Button variant="outline" asChild>
+                <Link href="/agents">Back to your AI team</Link>
+              </Button>
+            </GravitreSurface>
+          </div>
+        </div>
+      </AppShell>
+    )
   }
 
   return (
@@ -290,8 +341,9 @@ export default function NewAgentPage() {
 
                 <div className="space-y-4">
                   <div>
-                    <label className="text-sm font-semibold text-foreground">Name <span className="text-destructive">*</span></label>
+                    <label htmlFor="agent-name" className="text-sm font-semibold text-foreground">Name <span className="text-destructive">*</span></label>
                     <input
+                      id="agent-name"
                       type="text"
                       placeholder="e.g., Marketing Operator"
                       value={agentName}
@@ -321,8 +373,9 @@ export default function NewAgentPage() {
                   </div>
 
                   <div>
-                    <label className="text-sm font-medium text-foreground">Purpose</label>
+                    <label htmlFor="agent-purpose" className="text-sm font-medium text-foreground">Purpose</label>
                     <textarea
+                      id="agent-purpose"
                       placeholder="e.g., Manage marketing campaigns, analyze performance data, and suggest optimizations to improve ROI"
                       value={agentPurpose}
                       onChange={(e) => setAgentPurpose(e.target.value)}
@@ -390,7 +443,9 @@ export default function NewAgentPage() {
                     return (
                       <button
                         key={cap.id}
+                        type="button"
                         onClick={() => toggleCapability(cap.id)}
+                        aria-pressed={isSelected}
                         className={cn(
                           "flex items-start gap-3 rounded-lg border p-4 text-left transition-all",
                           isSelected
@@ -705,8 +760,29 @@ export default function NewAgentPage() {
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="border-t border-divide px-[var(--np-page-pad-sm)] py-4 sm:px-[var(--np-page-pad)]">
+        {createOutcome ? (
+          <div className="px-[var(--np-page-pad-sm)] sm:px-[var(--np-page-pad)]">
+            <div
+              role="alert"
+              className="mx-auto flex max-w-2xl items-start gap-2 rounded-md border border-border bg-card px-4 py-3 text-sm"
+              style={{ color: "var(--gs-red-ink, #8a2530)" }}
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <p>
+                {createOutcome.message}
+                {createOutcome.kind === "held" ? (
+                  <>
+                    {" "}
+                    <Link href="/agents" className="font-medium underline">Check your AI team</Link>
+                  </>
+                ) : null}
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Footer. On a phone, the action-dock marker lifts the Ask Gravitre button clear of Back/Continue/Create. */}
+        <div className="border-t border-divide px-[var(--np-page-pad-sm)] py-4 sm:px-[var(--np-page-pad)]" data-gravitre-mobile-action-dock>
           <div className="flex items-center justify-between max-w-2xl mx-auto">
             <Button
               variant="outline"
@@ -727,8 +803,8 @@ export default function NewAgentPage() {
             ) : (
               <Button
                 onClick={handleCreate}
-                disabled={isCreating}
-                className="gap-2"
+                aria-disabled={isCreating || createOutcome?.kind === "held" || undefined}
+                className="gap-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               >
                 {isCreating ? (
                   <>

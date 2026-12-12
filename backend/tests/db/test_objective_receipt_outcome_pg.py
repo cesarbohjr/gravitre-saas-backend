@@ -38,6 +38,7 @@ def _ledger_sql() -> list[str]:
     return [
         (MIGRATIONS / "20260701170000_intelligence_outcome_events.sql").read_text(),
         *unique,
+        (MIGRATIONS / "20261212090000_objective_actioned_receipt_unique.sql").read_text(),
         (MIGRATIONS / "20261016032018_write_invoke_idempotency.sql").read_text(),
         "ALTER TABLE public.write_invoke_idempotency" + columns + ";",
     ]
@@ -210,6 +211,13 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
             assert measure(first).verified == 0
             second = actioned()[-1]
             measure(second)
+            assert progress()["attributedToObjective"] == credited
+
+            # Concurrent bridges: both pass the application check before either inserts.
+            # The partial unique index admits one ACTIONED row and the loser counts it as recorded.
+            monkeypatch.setattr(eo, "_receipted_action_recorded", lambda *_a, **_k: False)
+            raced = actioned()
+            assert [r["id"] for r in raced] == [first["id"]]
             assert progress()["attributedToObjective"] == credited
             return
 

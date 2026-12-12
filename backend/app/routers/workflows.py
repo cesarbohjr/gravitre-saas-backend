@@ -3056,7 +3056,22 @@ async def approve_run(
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Execute is disabled")
         if settings.disable_connectors and has_external:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Connectors are disabled")
-        claimed = try_mark_run_running(client, run_id_str, org_id)
+        if objective_run:
+            # Atomic point of use: eligibility, revision and claim in one transaction.
+            atomic = objective_review.claim_objective_run(client, org_id, run)
+            claimed = bool(atomic.get("claimed"))
+            if not claimed and atomic.get("reason") != "not_pending":
+                return {
+                    "run_id": run_id_str,
+                    "status": RUN_STATUS_PENDING_APPROVAL,
+                    "approval_status": "pending_approval",
+                    "required_approvals": required,
+                    "approvals_received": atomic.get("eligible", approved_count),
+                    "message": "Approval recorded",
+                    "reason": objective_review.claim_hold_detail(str(atomic.get("reason") or "")),
+                }
+        else:
+            claimed = try_mark_run_running(client, run_id_str, org_id)
         if not claimed:
             latest = get_run_with_steps(client, org_id, run_id_str, environment_name) or run
             return {

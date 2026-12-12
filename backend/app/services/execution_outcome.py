@@ -610,6 +610,27 @@ def _uuid_or_none(value: Any) -> str | None:
         return None
 
 
+def _receipted_action_recorded(client: Any, org_id: str, run_id: str, receipt: dict[str, Any]) -> bool:
+    """Whether this run already has the ACTIONED row for this durable receipt."""
+    rows = (
+        client.table("intelligence_outcome_events")
+        .select("metadata")
+        .eq("org_id", org_id)
+        .eq("workflow_run_id", run_id)
+        .execute()
+        .data
+        or []
+    )
+    for row in rows:
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        recorded = meta.get("governed_receipt") if isinstance(meta.get("governed_receipt"), dict) else {}
+        if (meta.get("verification_state") == "ACTIONED"
+                and recorded.get("receiptId") == receipt.get("receiptId")
+                and recorded.get("action") == receipt.get("action")):
+            return True
+    return False
+
+
 def _record_play_actioned_result(
     client: Any,
     event: ExecutionOutcomeEvent,
@@ -690,6 +711,12 @@ def _record_play_actioned_result(
 
                 receipt_meta = objective_receipt_metadata(
                     client, event.org_id, str(event.run_id), action_tool, candidates, definition)
+                receipt = receipt_meta.get("governed_receipt")
+                if receipt and _receipted_action_recorded(client, event.org_id, str(event.run_id), receipt):
+                    # A replayed bridge (worker restart, repeated finalization)
+                    # keeps the one ACTIONED row this receipt already has.
+                    recorded += 1
+                    continue
             result = PlayBusinessResult(
                 org_id=event.org_id,
                 play_key=play_key,
@@ -721,7 +748,14 @@ def _record_play_actioned_result(
                     **receipt_meta,
                 },
             )
-            record_play_business_result(client, result)
+            try:
+                record_play_business_result(client, result)
+            except Exception as exc:  # noqa: BLE001
+                from app.services.play_outcome_measurement import _is_unique_violation
+
+                # A concurrent bridge already recorded this receipt's one ACTIONED row.
+                if not (receipt_meta.get("governed_receipt") and _is_unique_violation(exc)):
+                    raise
             recorded += 1
         return recorded > 0
     except Exception as exc:  # noqa: BLE001

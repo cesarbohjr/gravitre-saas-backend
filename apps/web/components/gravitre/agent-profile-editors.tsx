@@ -25,6 +25,18 @@ import { useViewModeSafe } from "@/lib/view-mode-context"
 import useSWR from "swr"
 import { fetcher as apiFetcher } from "@/lib/fetcher"
 import type { Agent, AgentVoiceProfile } from "@/types/api"
+import { useOrgAdmin } from "@/lib/use-org-admin"
+import { saveFailureMessage } from "@/lib/write-outcome"
+
+/** Core's PATCH /api/agents/{id} uses require_admin; show a confirmed non-admin a read-only form. */
+function useAgentEditLocked(): boolean {
+  const { isWorkspaceAdmin, confirmed } = useOrgAdmin()
+  return confirmed && !isWorkspaceAdmin
+}
+
+function AdminOnlyNote() {
+  return <p className="text-sm text-muted-foreground">Only organization admins can change this agent.</p>
+}
 
 type AgentPersonalityEditorCardProps = {
   agent: Agent
@@ -72,6 +84,7 @@ function PersonalityForm({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const busy = useRef(false)
+  const locked = useAgentEditLocked()
 
   const handleSave = async () => {
     if (busy.current || !dirty) return
@@ -93,9 +106,10 @@ function PersonalityForm({
       ])
       onSaved?.(updated)
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : "Failed to save personality",
-      )
+      const outcome = saveFailureMessage(error, "Gravitre refused this change")
+      setError(outcome.message)
+      // No answer: read the agent back so the page shows what Core has; never resend.
+      if (outcome.uncertain) void globalMutate(`agent-profile/${agent.id}`)
     } finally {
       setSaving(false)
       busy.current = false
@@ -117,7 +131,8 @@ function PersonalityForm({
 
   return (
     <div className="space-y-6">
-      <fieldset disabled={saving} className="min-w-0">
+      {locked ? <AdminOnlyNote /> : null}
+      <fieldset disabled={locked || saving} className="min-w-0">
         <AgentPersonalitySection
           voiceProfile={voiceProfile}
           onVoiceProfileChange={setVoiceProfile}
@@ -139,7 +154,7 @@ function PersonalityForm({
         >
           {dirty ? "Unsaved changes" : "All changes saved"}
         </span>
-        {dirty ? (
+        {!locked && dirty ? (
           <Button
             type="button"
             className="min-h-11"
@@ -153,14 +168,17 @@ function PersonalityForm({
             Discard
           </Button>
         ) : null}
+        {locked ? null : (
         <Button
           className="min-h-11"
           type="button"
           onClick={() => void handleSave()}
-          disabled={saving || !dirty}
+          disabled={!saving && !dirty}
+          aria-disabled={saving || undefined}
         >
           {saving ? "Saving…" : "Save personality"}
         </Button>
+        )}
       </div>
     </div>
   )
@@ -208,6 +226,7 @@ function CapabilityForm({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const busy = useRef(false)
+  const locked = useAgentEditLocked()
   const dirty =
     JSON.stringify([...capabilityIds].sort()) !==
       JSON.stringify([...initialCapabilityIds].sort()) ||
@@ -248,9 +267,9 @@ function CapabilityForm({
       ])
       onSaved?.(updated)
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : "Failed to save capabilities",
-      )
+      const outcome = saveFailureMessage(error, "Gravitre refused this change")
+      setError(outcome.message)
+      if (outcome.uncertain) void globalMutate(`agent-profile/${agent.id}`)
     } finally {
       setSaving(false)
       busy.current = false
@@ -259,7 +278,8 @@ function CapabilityForm({
 
   return (
     <div className="space-y-6">
-      <fieldset disabled={saving} className="min-w-0">
+      {locked ? <AdminOnlyNote /> : null}
+      <fieldset disabled={locked || saving} className="min-w-0">
         <AgentCapabilitiesEditor
           capabilityIds={capabilityIds}
           customCapabilities={customCapabilities}
@@ -300,7 +320,7 @@ function CapabilityForm({
         >
           {dirty ? "Unsaved changes" : "All changes saved"}
         </span>
-        {dirty ? (
+        {!locked && dirty ? (
           <Button
             className="min-h-11"
             variant="ghost"
@@ -317,14 +337,17 @@ function CapabilityForm({
             Discard
           </Button>
         ) : null}
+        {locked ? null : (
         <Button
           className="min-h-11"
           type="button"
           onClick={() => void handleSave()}
-          disabled={saving || !dirty}
+          disabled={!saving && !dirty}
+          aria-disabled={saving || undefined}
         >
           {saving ? "Saving…" : "Save capabilities"}
         </Button>
+        )}
       </div>
     </div>
   )

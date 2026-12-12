@@ -192,7 +192,9 @@ export default function AgentProfilePage({
   return (
     <AppShell title={agent.name}>
       <div data-composition="manage" className="contents">
-      <div className="flex h-full min-h-0 w-full flex-col bg-[color:var(--g-canvas)]">
+      {/* min-h-full and shrink-0, not h-full: the page grows with its tabs, so the shell's bottom padding clears the
+          phone nav after the last control (Save) instead of after a fixed-height box it overflows. */}
+      <div className="flex min-h-full w-full shrink-0 flex-col bg-[color:var(--g-canvas)]">
         <div className="border-b border-divide px-[var(--np-page-pad-sm)] py-3 sm:px-[var(--np-page-pad)]">
           <AgentSurfaceSwitch surface="operate" agentId={agent.id} />
         </div>

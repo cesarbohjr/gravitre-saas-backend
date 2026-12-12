@@ -210,6 +210,38 @@ def _reconcile_step(
         return ReconciliationResult("unknown", f"reconcile_error:{type(rec_exc).__name__}")
 
 
+def _reconciled_step_output(ctx: Any, recon: Any, config: dict[str, Any], upstream: Any, exc: Exception) -> dict[str, Any]:
+    """Step output for a write reconciliation proved applied; settles its run receipt."""
+    from app.services.outcome_verification import step_action
+    from app.services.write_invoke_idempotency import settle_reconciled_run_write
+
+    details = getattr(exc, "details", None) if isinstance(getattr(exc, "details", None), dict) else {}
+    action = str(details.get("action") or step_action({"config": config}) or config.get("action") or "")
+    params = details.get("params") if isinstance(details.get("params"), dict) else {}
+    receipt = settle_reconciled_run_write(
+        ctx.client, org_id=ctx.org_id, run_id=getattr(ctx, "run_id", None),
+        invoke_action=action, evidence=dict(recon.evidence or {}),
+    )
+    output = {
+        "reconciled": True,
+        "receipt_settlement": receipt,
+        "invoke_action": (recon.evidence or {}).get("action") or action or config.get("action"),
+        "resource_id": recon.resource_id,
+        "verification": {**dict(recon.evidence or {}), "method": "reconcile_lookup"}
+        if not (recon.evidence or {}).get("method")
+        else dict(recon.evidence),
+        "outcome_verified": True,
+        "upstream_outputs": upstream,
+    }
+    # Keep the request's record ids so outcome recipes can re-read the same record.
+    from app.services.connector_output_refs import _param_record_ids
+
+    ids = _param_record_ids(params)
+    if ids:
+        output["params_ids"] = ids
+    return output
+
+
 def _build_execution_log(
     *,
     node_id: str,
@@ -824,17 +856,9 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             if recovery.requires_reconciliation:
                 recon = _reconcile_step(ctx, step_type=step_type, config=config, exc=exc)
                 if recon.state == "applied":
-                    # The change is in the source of record: the step succeeded.
-                    output = {
-                        "reconciled": True,
-                        "invoke_action": (recon.evidence or {}).get("action") or config.get("action"),
-                        "resource_id": recon.resource_id,
-                        "verification": {**dict(recon.evidence or {}), "method": "reconcile_lookup"}
-                        if not (recon.evidence or {}).get("method")
-                        else dict(recon.evidence),
-                        "outcome_verified": True,
-                        "upstream_outputs": upstream,
-                    }
+                    # The change is in the source of record: the step succeeded,
+                    # and its durable receipt is settled from that read-back.
+                    output = _reconciled_step_output(ctx, recon, config, upstream, exc)
                     with ctx.lock:
                         ctx.node_outputs[node_id] = output
                     update_step(

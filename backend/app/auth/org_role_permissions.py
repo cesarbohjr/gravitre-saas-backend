@@ -270,14 +270,21 @@ def membership_role(client: Any, org_id: str, user_id: str) -> str | None:
     return str(rows[0].get("role") or "member").strip().lower()
 
 
-def has_capability(client: Any, org_id: str, role: str | None, capability: str) -> bool:
-    """Whether one membership role holds ``capability`` under this workspace's saved matrix."""
+def role_holds_capability(org_settings: Any, role: str | None, capability: str) -> bool:
+    """Whether one membership role holds ``capability`` under the given saved settings."""
     role = (role or "").strip().lower()
     if not role:
         return False
     if role == "owner" or role in LOCKED_ROLES:
         return True
-    return capability in role_capabilities(load_org_settings(client, org_id), role)
+    return capability in role_capabilities(org_settings, role)
+
+
+def has_capability(client: Any, org_id: str, role: str | None, capability: str) -> bool:
+    """Whether one membership role holds ``capability`` under this workspace's saved matrix."""
+    if not (role or "").strip():
+        return False
+    return role_holds_capability(load_org_settings(client, org_id), role, capability)
 
 
 def capability_denied_detail(capability: str) -> str:

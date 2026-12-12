@@ -1,0 +1,280 @@
+"""Governed Freshservice Objective write: one committed receipt, then independent SLA credit, on the same run.
+
+Provider-free and synthetic. The parts that are real, on one disposable
+PostgreSQL ledger:
+
+* the registered approval route, with the atomic Objective claim
+  (``public.claim_objective_run``) and a distinct eligible reviewer;
+* the workflow worker -> handler -> ``invoke_tool`` write spine, with the
+  real staging, reservation, recovery-binding, dispatch-commit and finalize
+  RPCs that create the durable receipt;
+* the ACTIONED recorder, the Outcome Pack measurement and Objective progress.
+
+The fixture boundaries: the Freshservice provider is a local table changed by
+the test executor (no connector call), the independent SLA evidence is a
+fixture re-read of that ticket, and the ACTIONED recorder is handed the
+connector output reference the worker's outcome finalizer would carry.
+Nothing here certifies a live provider.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from uuid import uuid4
+
+import psycopg
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
+
+from app.routers import workflows
+from app.services import execution_outcome as eo
+from app.services import objective_capability_composer as composer
+from app.services import play_outcome_measurement as measurement
+from app.services.execution_outcome import ExecutionOutcomeEvent
+from app.services.connector_output_refs import collect_connector_output_refs, enrich_invoke_tool_snapshot
+from app.services.objective_outcome_receipts import committed_run_receipt
+from app.services.tool_types import ToolOutcomeUncertainError
+from app.workflows import execution_engine_runtime as runtime
+from app.workflows import repository
+from tests.db import test_autonomous_full_dispatcher_pg as worker
+from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
+from tests.db.test_goal_environment_handoff_pg import DDL, ENV, GOAL, PLAN, WF, Query, registration_dependencies
+from tests.db.test_objective_receipt_outcome_pg import TICKET, Client, _ledger_sql, _resolved_ticket
+from tests.db.test_objective_reviewer_eligibility_pg import ATOMIC_CLAIM, _rpc
+
+pytestmark = requires_pg
+ORG, RUN = worker.ORG_A, worker.RUN
+ACTION = "freshservice.tickets.update_status"
+WRITE = {"ticket_id": TICKET, "status": 4, "connector_id": "qa-freshservice"}
+REQUESTER, REVIEWER = str(uuid4()), str(uuid4())
+
+
+def _schema() -> tuple[str, ...]:
+    return (
+        DDL, *registration_dependencies(),
+        "CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid';",
+        worker.MIGRATION.read_text(), worker.GRANTS.read_text(), worker.ATOMIC.read_text(),
+        worker.CONTEXT.read_text(), worker.DISPATCH.read_text(),
+        *(next(MIGRATIONS.glob(f"{v}*")).read_text() for v in ("20261210004000", "20261210005000", "20261210006000")),
+        *_ledger_sql()[:-2],  # outcome ledger and its claim indexes; the receipt table comes from the migrations above
+        """ALTER TABLE organizations ADD COLUMN settings jsonb;
+        ALTER TABLE goals ADD COLUMN created_at timestamptz DEFAULT '2026-12-01';
+        CREATE TABLE organization_members(org_id uuid, user_id uuid, role text);
+        CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text,
+            UNIQUE(run_id, approver_id));
+        CREATE TABLE fixture_tickets(id int PRIMARY KEY, status int);""",
+        ATOMIC_CLAIM,
+    )
+
+
+def _seed(db) -> str:
+    step = str(uuid4())
+    db.execute("INSERT INTO organizations VALUES (%s, NULL)", (ORG,))
+    db.execute("INSERT INTO environments VALUES (%s,%s,'acceptance',true)", (ENV, ORG))
+    for user in (REQUESTER, REVIEWER):
+        db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')", (ORG, user))
+    db.execute("INSERT INTO goals(id,org_id,category,success_metrics,status) VALUES (%s,%s,'objective',%s,'active')",
+               (GOAL, ORG, Jsonb({"contract": {"environmentId": ENV, "metricKey": "tickets_resolved_within_sla"}})))
+    db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,'[]')",
+               (PLAN, ORG, GOAL, Jsonb({"revision": 1, "environmentId": ENV})))
+    db.execute("""INSERT INTO workflow_runs(id,org_id,workflow_id,workflow_version_id,run_hash,environment,environment_id,
+                      run_type,status,triggered_by,required_approvals,approver_roles,approval_status,definition_snapshot,parameters)
+                  VALUES (%s,%s,%s,%s,'hash','acceptance',%s,'execute','pending_approval',%s,1,%s,'pending_approval',%s,%s)""",
+               (RUN, ORG, WF, str(uuid4()), ENV, REQUESTER, Jsonb(["admin", "owner"]),
+                Jsonb({"steps": [{"id": "write-1", "type": "invoke_tool", "config": {"action": ACTION}}]}),
+                Jsonb({"_core_objective_environment": ENV,
+                       "play": {"key": "sla-rescue", "version": "1", "objective_id": GOAL}})))
+    db.execute("INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_type,status) "
+               "VALUES (%s,%s,%s,'write-1','invoke_tool','pending')", (step, ORG, RUN))
+    db.execute("INSERT INTO fixture_tickets VALUES (%s, 2)", (TICKET,))
+    return step
+
+
+@pytest.mark.parametrize("case", ["committed", "uncertain_then_reconciled"])
+def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatch):
+    with pg_cluster(*_schema()) as pg, psycopg.connect(
+            host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
+        step = _seed(db)
+        db.execute("SET request.jwt.claim.role='service_role'")
+        monkeypatch.setattr(worker, "ACTION", ACTION)
+        route_client = SimpleNamespace(table=lambda t: Query(db, t, lambda: None), rpc=_rpc(db))
+        monkeypatch.setattr(worker.PgClient, "table", lambda _, t: route_client.table(t), raising=False)
+
+        provider_writes, rpc_trace = [], []
+
+        def freshservice(ctx, args):
+            # The provider-free Freshservice: the ticket really changes in the fixture table.
+            assert ctx.run_id == RUN and args["ticket_id"] == TICKET
+            db.execute("UPDATE fixture_tickets SET status=%s WHERE id=%s", (args["status"], TICKET))
+            provider_writes.append(ctx.run_id)
+            if case == "uncertain_then_reconciled":
+                # The request left and applied, but the answer was lost.
+                raise ToolOutcomeUncertainError("provider response lost after send")
+            return worker.NormalizedResult(success=True, action=ACTION, data={"ticket": {"id": TICKET, "status": 4}})
+
+        def read_ticket(ctx, read_action, params):
+            status, = db.execute("SELECT status FROM fixture_tickets WHERE id=%s", (TICKET,)).fetchone()
+            return worker.NormalizedResult(success=True, action=read_action, data={"ticket": {"id": TICKET, "status": status}})
+        monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read_ticket)
+        monkeypatch.setattr("app.services.write_success_verification.schedule_write_success_verification", lambda **_: None)
+        original = worker.SqlRpc.execute
+
+        def traced(request):
+            result = original(request)
+            verdict = result.data.get("outcome") if isinstance(result.data, dict) else result.data
+            rpc_trace.append((request.name, verdict))
+            return result
+        monkeypatch.setattr(worker.SqlRpc, "execute", traced)
+
+        handled = []
+
+        def run_worker():
+            try:
+                return worker.child_worker(pg.host, pg.port, "", "lineage", "", lineage=True,
+                                           local_executor=freshservice, write_params=dict(WRITE),
+                                           check_result=lambda _step, result, params: handled.append((result, params)))
+            except AssertionError:
+                return None  # the handler saw an unsuccessful write; the ledger says why
+
+        noop = lambda *_a, **_k: None  # noqa: E731
+        for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
+                     "emit_execute_rejected", "require_feature"):
+            monkeypatch.setattr(workflows, name, noop)
+        monkeypatch.setattr(workflows, "get_supabase_client", lambda _: route_client)
+        monkeypatch.setattr(workflows, "get_plan_for_org", lambda *_: {})
+        monkeypatch.setattr(repository, "mirror_legacy_run_to_contract", noop)
+        monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
+        monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
+
+        def step_engine(*_args):
+            assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s",
+                              (RUN,)).fetchone() == ("running", "approved")
+            db.execute("UPDATE workflow_steps SET status='running' WHERE id=%s AND status='pending'", (step,))
+            return ("completed" if run_worker() else "failed"), [], [], False
+        monkeypatch.setattr(workflows, "execute_workflow_steps", step_engine)
+
+        app = FastAPI()
+        app.include_router(workflows.router)
+        current = {"user_id": REQUESTER}
+        app.dependency_overrides.update({
+            workflows.get_current_user: lambda: dict(current), workflows.get_org_context: lambda: ORG,
+            workflows.get_environment_context: lambda: "acceptance",
+            workflows.get_settings: lambda: SimpleNamespace(disable_execute=False, disable_connectors=False),
+        })
+        http = TestClient(app)
+
+        # Separate authorization: the requester cannot approve; a distinct eligible reviewer can.
+        refused = http.post(f"/api/workflows/runs/{RUN}/approve", json={})
+        assert refused.status_code == 403 and refused.json()["detail"]["reason"] == "requester"
+        assert not provider_writes
+        current["user_id"] = REVIEWER
+        approved = http.post(f"/api/workflows/runs/{RUN}/approve", json={})
+        assert approved.status_code == 200, approved.text
+        assert provider_writes == [RUN]
+
+        receipts = db.execute("""SELECT id::text, status, claim_generation, dispatch_claim_generation,
+                                        dispatch_committed_at IS NOT NULL, authority_run_id::text
+                                 FROM write_invoke_idempotency""").fetchall()
+        assert len(receipts) == 1
+        receipt_id, status, generation, dispatched, committed, authority = receipts[0]
+        assert (committed, dispatched, authority) == (True, generation, RUN)
+
+        client = Client(db)
+        monkeypatch.setattr("app.services.cognitive_metrics.get_org_metric_semantics", lambda *_: {})
+        monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics",
+                            lambda *_a, **_k: {"metrics": []})
+
+        def progress():
+            return composer.objective_progress(client, ORG, GOAL)
+
+        # Dispatch is not an outcome: nothing is credited before measurement.
+        assert progress()["attributedToObjective"] == {}
+
+        if case == "uncertain_then_reconciled":
+            assert approved.json()["status"] == "failed" and status == "uncertain"
+            # Restart: a fresh worker on the same durable ledger must not write again.
+            db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
+            assert not run_worker()
+            assert provider_writes == [RUN]
+            assert ("claim_approved_autonomous_write", "blocked") in rpc_trace
+            assert db.execute("SELECT count(*), min(status) FROM write_invoke_idempotency").fetchone() == (1, "uncertain")
+            # The ticket did change, but until reconciliation no completed receipt attests it.
+            assert db.execute("SELECT status FROM fixture_tickets").fetchone() == (4,)
+            assert committed_run_receipt(client, ORG, RUN, ACTION) is None
+            assert progress()["attributedToObjective"] == {}
+
+            # Recovery: the runtime's own reconciliation reads the ticket back (same fixture
+            # provider) and, because the requested status is present, settles the receipt.
+            def reconcile_rpc(name, args):
+                assert name == "reconcile_write_invoke_idempotency"
+                row = db.execute("SELECT public.reconcile_write_invoke_idempotency(%s,%s,%s,%s)",
+                                 (args["p_org_id"], args["p_key"], args["p_status"], Jsonb(args["p_result"])))
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data=row.fetchone()[0]))
+            runtime_ctx = SimpleNamespace(
+                settings=SimpleNamespace(write_authority_mode="enforce", write_invoke_idempotency_enabled=True,
+                                         private_connector_runtime_enabled=False,
+                                         nexus_durable_core_handoff_enabled=True),
+                org_id=ORG, user_id=REVIEWER, run_id=RUN, environment_name="acceptance", parameters={},
+                client=SimpleNamespace(table=client.table, rpc=reconcile_rpc))
+            config = {"action": ACTION, "params": dict(WRITE)}
+            lost = ToolOutcomeUncertainError("provider did not confirm the change", details={
+                "action": ACTION, "params": dict(WRITE), "requires_reconciliation": True})
+            recon = runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config, exc=lost)
+            assert recon.state == "applied", recon.as_dict()
+            output = runtime._reconciled_step_output(runtime_ctx, recon, config, {}, lost)
+            assert output["receipt_settlement"] == "settled"
+            assert db.execute("SELECT id::text, status, result->>'settlement' FROM write_invoke_idempotency").fetchall() == [
+                (receipt_id, "completed", "reconciliation")]
+            step_row = {"status": "completed", "step_name": "Write", "output_snapshot": output}
+        else:
+            assert approved.json()["status"] == "completed" and status == "completed"
+            (result, params), = handled
+            # The worker's own step snapshot, as the handler would store it.
+            step_row = {"status": "completed", "step_name": "Write", "output_snapshot": enrich_invoke_tool_snapshot(
+                action=ACTION, data=result.to_step_output(), success=True, params=params)}
+
+        # The outcome finalizer's own reference collection over the step rows.
+        refs = collect_connector_output_refs([step_row])
+        assert [r["invoke_action"] for r in refs] == [ACTION]
+        event = ExecutionOutcomeEvent(org_id=ORG, status="completed", source="api", run_id=RUN, workflow_id=WF,
+                                      metadata={"connector_output_refs": refs})
+
+        def actioned():
+            assert eo._record_play_actioned_result(client, event, "completed", "2026-12-08T10:00:01Z") is True
+            return [r[0] for r in db.execute("""SELECT to_jsonb(e.*) FROM intelligence_outcome_events e
+                WHERE metadata->>'verification_state'='ACTIONED' ORDER BY created_at""").fetchall()]
+
+        def measure(row):
+            now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+            row = {**row, "created_at": (now - timedelta(hours=12)).isoformat()}
+            return measurement.measure_actioned_row(client, ORG, row, reader=_resolved_ticket, now=now)
+
+        def verified_ids():
+            return sorted(r[0] for r in db.execute("""SELECT id::text FROM intelligence_outcome_events
+                WHERE metadata->>'verification_state'='VERIFIED SUCCESS'""").fetchall())
+
+        first, = actioned()
+        assert first["workflow_run_id"] == RUN
+        assert first["metadata"]["objective_credit_basis"] == "durable_receipt"
+        assert first["metadata"]["governed_receipt"]["receiptId"] == receipt_id
+        assert progress()["attributedToObjective"] == {} and progress()["actionsAwaitingVerification"] == 1
+
+        assert measure(first).verified >= 1
+        credited = progress()["attributedToObjective"]
+        assert credited.get("tickets_resolved_within_sla") == 1.0
+        ids = verified_ids()
+
+        # Replay and restart: a fresh worker replays the receipt without a second provider write,
+        # and re-recording and re-measuring keep the same receipt, the same results and the same credit.
+        assert run_worker()
+        assert provider_writes == [RUN]
+        assert rpc_trace.count(("claim_approved_autonomous_write", "replay")) == 1
+        assert db.execute("SELECT id::text, status FROM write_invoke_idempotency").fetchall() == [(receipt_id, "completed")]
+        assert measure(first).verified == 0
+        replayed = actioned()
+        assert [r["id"] for r in replayed] == [first["id"]]
+        assert measure(replayed[-1]).verified == 0
+        assert verified_ids() == ids
+        assert progress()["attributedToObjective"] == credited

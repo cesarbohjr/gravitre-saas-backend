@@ -18,17 +18,29 @@ from psycopg.types.json import Jsonb
 
 from app.routers import workflows
 from app.workflows import repository
-from tests.db.pg_harness import pg_cluster, requires_pg
+from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, Query, ACTOR, ENV, GOAL, ORG, PLAN, WF
 
 REVIEWER, SECOND, MEMBER, OUTSIDER, NEWER = (str(UUID(int=i)) for i in range(101, 106))
 SCHEMA = """
+CREATE TABLE organizations(id uuid PRIMARY KEY, settings jsonb);
 CREATE TABLE organization_members(org_id uuid, user_id uuid, role text);
 CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text,
     UNIQUE(run_id, approver_id));
 """
+ATOMIC_CLAIM = (MIGRATIONS / "20261211090000_objective_atomic_reviewer_claim.sql").read_text()
 WRITE = {"id": "write-1", "name": "Write", "type": "invoke_tool",
          "config": {"action": "freshservice.tickets.update_status"}}
+
+
+def _rpc(db):
+    """The registered service-role RPC, executed on the disposable database."""
+    def call(name, args):
+        assert name == "claim_objective_run"
+        row = db.execute("SELECT public.claim_objective_run(%s,%s,%s,%s)",
+                         (args["p_org_id"], args["p_run_id"], args["p_capable_roles"], Jsonb(args["p_role_settings"])))
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=row.fetchone()[0]))
+    return call
 
 
 def _capability(_client, _org, role, capability):
@@ -40,11 +52,12 @@ def _capability(_client, _org, role, capability):
 @requires_pg
 @pytest.mark.parametrize("case", [
     "eligible", "requester", "role_not_selected", "outsider", "withdrawn", "demoted",
-    "prepared_current", "prepared_stale",
+    "prepared_current", "prepared_stale", "claim_unavailable",
 ])
 def test_objective_approval_requires_eligible_distinct_reviewer(case, monkeypatch):
-    with pg_cluster(DDL, SCHEMA) as pg, psycopg.connect(
+    with pg_cluster(DDL, SCHEMA, ATOMIC_CLAIM) as pg, psycopg.connect(
             host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:
+        db.execute("INSERT INTO organizations VALUES (%s, NULL)", (ORG,))
         db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)", (ENV, ORG))
         for user, role in ((ACTOR, "admin"), (REVIEWER, "admin"), (SECOND, "admin"), (MEMBER, "member")):
             db.execute("INSERT INTO organization_members VALUES (%s,%s,%s)", (ORG, user, role))
@@ -55,7 +68,7 @@ def test_objective_approval_requires_eligible_distinct_reviewer(case, monkeypatc
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps,created_at) "
                    "VALUES (%s,%s,%s,%s,'[]','2026-12-10')", (PLAN, ORG, GOAL, Jsonb({"revision": 1, "environmentId": ENV})))
 
-        client = SimpleNamespace(table=lambda t: Query(db, t, lambda: None))
+        client = SimpleNamespace(table=lambda t: Query(db, t, lambda: None), rpc=_rpc(db))
         noop = lambda *_a, **_k: None
         for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
                      "emit_execute_rejected", "require_feature"):
@@ -149,6 +162,19 @@ def test_objective_approval_requires_eligible_distinct_reviewer(case, monkeypatc
             assert state() == pending and not dispatched
             return
 
+        if case == "claim_unavailable":
+            # Without the atomic database claim the route does not fall back to
+            # an unchecked claim: the approval is recorded and the run stays pending.
+            def unavailable(*_a, **_k):
+                raise RuntimeError("function public.claim_objective_run does not exist")
+            client.rpc = unavailable
+            response = approve(REVIEWER)
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == "pending_approval"
+            assert response.json()["reason"]["code"] == "objective_atomic_claim_unavailable"
+            assert approvals() == {REVIEWER} and state() == pending and not dispatched
+            return
+
         assert case == "prepared_stale"
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps,created_at) "
                    "VALUES (%s,%s,%s,%s,'[]','2026-12-11')", (NEWER, ORG, GOAL, Jsonb({"revision": 2, "environmentId": ENV})))
@@ -162,11 +188,12 @@ def test_objective_approval_requires_eligible_distinct_reviewer(case, monkeypatc
 @requires_pg
 def test_non_objective_run_keeps_existing_approval_behaviour(monkeypatch):
     """The generic approval path is unchanged: the requester may still approve a non-Objective run."""
-    with pg_cluster(DDL, SCHEMA) as pg, psycopg.connect(
+    with pg_cluster(DDL, SCHEMA, ATOMIC_CLAIM) as pg, psycopg.connect(
             host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:
+        db.execute("INSERT INTO organizations VALUES (%s, NULL)", (ORG,))
         db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)", (ENV, ORG))
         db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')", (ORG, ACTOR))
-        client = SimpleNamespace(table=lambda t: Query(db, t, lambda: None))
+        client = SimpleNamespace(table=lambda t: Query(db, t, lambda: None), rpc=_rpc(db))
         noop = lambda *_a, **_k: None
         for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started", "require_feature"):
             monkeypatch.setattr(workflows, name, noop)
