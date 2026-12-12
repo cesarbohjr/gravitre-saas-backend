@@ -1,0 +1,177 @@
+/**
+ * Plain-language copy for the run outcome page. Two questions are always
+ * answered separately: did the workflow's steps run (execution), and was the
+ * business result independently checked (outcome verification). Nothing here
+ * promotes one into the other.
+ */
+
+export type StoryTone = "green" | "amber" | "red" | "neutral"
+
+export type StoryStep = { name: string; status: string }
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+const RUN_STATUS_LABELS: Record<string, string> = {
+  completed: "Completed",
+  partial_success: "Partly completed",
+  verification_inconclusive: "Verification inconclusive",
+  failed: "Failed",
+  running: "Running",
+  verifying: "Verifying",
+  queued: "Queued",
+  pending: "Pending",
+  paused: "Paused",
+  cancelled: "Cancelled",
+  rejected: "Rejected",
+  approved: "Approved",
+  needs_approval: "Waiting for approval",
+  pending_approval: "Waiting for approval",
+  awaiting_approval: "Waiting for approval",
+  flagged_for_review: "Flagged for review",
+}
+
+export function runStatusLabel(status: string): string {
+  const key = status.trim().toLowerCase()
+  return RUN_STATUS_LABELS[key] ?? (key ? key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Not reported")
+}
+
+export function runStatusTone(status: string): StoryTone {
+  switch (status.trim().toLowerCase()) {
+    case "completed":
+      return "green"
+    case "failed":
+    case "rejected":
+    case "cancelled":
+      return "red"
+    case "running":
+    case "verifying":
+    case "queued":
+    case "approved":
+      return "neutral"
+    default:
+      return "amber"
+  }
+}
+
+export function isApprovalWait(status: string): boolean {
+  return ["awaiting_approval", "pending_approval", "needs_approval"].includes(status.trim().toLowerCase())
+}
+
+/** Which hero scene fits the run without claiming more than the page shows. */
+export function runArtKind(status: string): "timeline" | "timeline-failed" | "decision-waiting" | "decision-done" {
+  const key = status.trim().toLowerCase()
+  if (key === "failed") return "timeline-failed"
+  if (isApprovalWait(key)) return "decision-waiting"
+  if (key === "rejected") return "decision-done"
+  return "timeline"
+}
+
+const isDone = (s: string) => ["completed", "success"].includes(s.toLowerCase())
+
+/** One or two sentences about execution only. */
+export function runExecutionLead(status: string, steps: StoryStep[]): string {
+  const key = status.trim().toLowerCase()
+  const total = steps.length
+  const finished = steps.filter((s) => isDone(s.status)).length
+  const skipped = steps.filter((s) => s.status.toLowerCase() === "skipped").length
+  const waitingOn = steps.find((s) => ["awaiting_approval", "pending_approval"].includes(s.status.toLowerCase()))
+  const failedStep = steps.find((s) => ["failed", "error"].includes(s.status.toLowerCase()))
+
+  switch (key) {
+    case "completed":
+      return total ? `All ${plural(total, "step")} finished.` : "The run finished."
+    case "partial_success":
+      return `Some work finished, some did not. ${finished} of ${plural(total, "step")} finished.`
+    case "awaiting_approval":
+    case "needs_approval":
+      return waitingOn
+        ? `Paused at “${waitingOn.name}” until someone approves it. Nothing after that step has run yet.`
+        : "Paused until someone approves it. Nothing after the approval has run yet."
+    case "pending_approval":
+      return "Waiting for an admin to approve it before it starts."
+    case "rejected":
+      return skipped
+        ? `The approval was rejected, so the run stopped. ${plural(skipped, "later step")} ${skipped === 1 ? "was" : "were"} skipped.`
+        : "The approval was rejected, so the run stopped."
+    case "failed":
+      return failedStep
+        ? `Stopped when “${failedStep.name}” failed. ${finished} of ${plural(total, "step")} finished before that.`
+        : `The run failed. ${finished} of ${plural(total, "step")} finished.`
+    case "cancelled":
+      return `The run was cancelled. ${finished} of ${plural(total, "step")} finished before that.`
+    case "paused":
+      return "An operator paused the run. Resume it to continue from the saved checkpoint."
+    case "running":
+      return total ? `Running now. ${finished} of ${plural(total, "step")} finished so far.` : "Running now."
+    case "verifying":
+      return "The steps finished. Gravitre is checking the source systems for proof."
+    case "queued":
+    case "pending":
+      return "Queued. It starts when a worker picks it up."
+    case "verification_inconclusive":
+      return "The steps finished, but the proof check came back inconclusive."
+    case "flagged_for_review":
+      return "The steps finished and the run was flagged for a person to review."
+    default:
+      return total ? `${finished} of ${plural(total, "step")} finished.` : "No steps recorded yet."
+  }
+}
+
+export type OutcomeCheckInput = {
+  loading: boolean
+  error: boolean
+  /** Independently measured effects (durable evidence), never the run's own projection. */
+  effects: Array<{ result: "success" | "failure" }>
+  hasProjection: boolean
+}
+
+export type OutcomeCheck = {
+  /** Short value for the hero tile. */
+  value: string
+  tone: StoryTone
+  /** One sentence for the hero lead. */
+  sentence: string
+}
+
+export function outcomeCheck({ loading, error, effects, hasProjection }: OutcomeCheckInput): OutcomeCheck {
+  if (error) {
+    return { value: "Unavailable", tone: "amber", sentence: "The outcome check could not be loaded." }
+  }
+  if (effects.length > 0) {
+    const missed = effects.filter((e) => e.result === "failure").length
+    return missed
+      ? {
+          value: "Target missed",
+          tone: "red",
+          sentence: `An independent measurement shows ${missed === effects.length ? "the target was" : `${missed} of ${effects.length} targets were`} not met.`,
+        }
+      : { value: "Verified", tone: "green", sentence: "Its business effect was independently measured and met the target." }
+  }
+  if (loading) return { value: "Checking", tone: "neutral", sentence: "Loading the outcome check." }
+  if (hasProjection) {
+    return {
+      value: "Not checked",
+      tone: "amber",
+      sentence: "It reported a result, but nothing has independently checked it yet.",
+    }
+  }
+  return { value: "None reported", tone: "neutral", sentence: "No business result was reported to check." }
+}
+
+/** Finished states where the hero lead also states the outcome check. */
+export function runReachedOutcome(status: string): boolean {
+  return ["completed", "partial_success", "verification_inconclusive", "flagged_for_review"].includes(status.trim().toLowerCase())
+}
+
+/** Why there is nothing to check, in the run's own terms. */
+export function noOutcomeDetail(status: string): string {
+  const key = status.trim().toLowerCase()
+  if (isApprovalWait(key)) return "An outcome is reported once the remaining steps run."
+  if (["rejected", "cancelled", "failed"].includes(key)) {
+    return "The run stopped before finishing, so there is no business result to check."
+  }
+  if (["running", "verifying", "queued", "pending", "paused"].includes(key)) {
+    return "An outcome is reported once the run finishes."
+  }
+  return "The run finished, but it did not report a business result. The steps list shows what each step wrote."
+}

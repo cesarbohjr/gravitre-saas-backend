@@ -199,7 +199,10 @@ describe("UX Reset Phase 3 — product IA flatten", () => {
     const trace = run.indexOf('data-review-surface="run-trace"')
     expect(outcome).toBeGreaterThan(0)
     expect(trace).toBeGreaterThan(outcome)
-    expect(run).toMatch(/eyebrow="Outcome"/)
+    expect(run).toMatch(/ov-eyebrow">Run outcome</)
+    // Execution and outcome verification stay in separate panels.
+    expect(run).toMatch(/What happened <span className="n">· execution/)
+    expect(run).toMatch(/Outcome check <span className="n">· verification/)
     expect(run).toMatch(/Drill-down into this run/)
     const activity = readFileSync(resolve(webRoot, "app/(app)/activity/page.tsx"), "utf8")
     expect(activity).not.toMatch(/selectedOutcomeExplicit \?\? outcomes\[0\]/)
