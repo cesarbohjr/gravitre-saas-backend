@@ -43,7 +43,7 @@ class Query:
             sql.SQL(" AND ").join(sql.Identifier(k) + sql.SQL("=%s") for k, _ in self.filters),
         )
         rows = self.db.execute(stmt, [v for _, v in self.filters] + [self.cap]).fetchall()
-        return SimpleNamespace(data=[dict(zip(self.columns, row)) for row in rows])
+        return SimpleNamespace(data=[dict(zip(self.columns, (str(v) if isinstance(v, UUID) else v for v in row))) for row in rows])
 
 
 @requires_pg
