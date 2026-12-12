@@ -17,7 +17,7 @@
     "own_tests": "8 passed (test_freshservice_local_throttle_receipt_pg.py + test_connector_admission.py)",
     "write_path_pg_suites": "94 passed (throttle, prewrite_binding, autonomous_full_dispatcher, write_invoke*, dispatch*, objective*, receipt*)",
     "revert_control": "tool_service dispatch hook reverted: throttled case fails as [('uncertain', True)] instead of [('failed', False)]; ambiguous-after-dispatch control still passes (1 failed, 7 passed)",
-    "unit_suites": "PENDING",
+    "unit_suites": "tests/connectors + tests/services + tests/workflows on the intake tree: 11975 passed, 5 failed, 4 skipped. The same 5 fail on development 9d0d04bff without F1 (pre-existing): test_managed_health::test_frontend_catalog_matches_canonical_registry, test_connector_output_contract::{slack_post_message, engagebay_contact_create} summaries, test_platform_execution_2_0_automated_acceptance::test_k_tool_success_then_business_outcome_biases_plan, test_platform_execution_2_0_klm_invariants::test_outcome_bias_ignores_tool_success.",
     "review_notes": [
       "Admission is taken immediately before commit_run_write_dispatch; a decline releases the receipt failed and re-claimable; the executor spends the admitted token, so one token per provider request.",
       "Admission applies only when the managed executor is the one that runs; cleared at each attempt start and after the loop.",
