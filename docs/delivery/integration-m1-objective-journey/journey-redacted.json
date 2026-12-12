@@ -1,0 +1,212 @@
+{
+  "source": "34712c298a3d114a2e3c469a483dd20921bc2e47",
+  "tree": "ff6dabf0013cf89f5d9f3579cea52ee544e6615e",
+  "note": "Synthetic tenants on a disposable stack. Step 'create workflow' ran with a local one-line import patch in the disposable copy only (see README); without it the route returns 500.",
+  "steps": [
+    {
+      "step": "MSP owner's sign-up workspace",
+      "status": 200,
+      "workspace": {
+        "role": "owner",
+        "plan_code": "node",
+        "plan_status": "trialing",
+        "member_count": 1
+      }
+    },
+    {
+      "step": "client owner's sign-up workspace",
+      "status": 200,
+      "workspace": {
+        "role": "owner",
+        "plan_code": "node",
+        "plan_status": "trialing",
+        "member_count": 1
+      }
+    },
+    {
+      "step": "enroll MSP",
+      "status": 200,
+      "body": {
+        "account_type": "msp",
+        "changed": true
+      }
+    },
+    {
+      "step": "MSP requests client link",
+      "status": 201,
+      "body": {
+        "keys": [
+          "client"
+        ]
+      }
+    },
+    {
+      "step": "client approves full access for the MSP owner",
+      "status": 200,
+      "body": {
+        "status": "active",
+        "access_level": "full",
+        "billing": {
+          "status": "not_configured",
+          "quantities": {
+            "node": 1,
+            "control": 0,
+            "command": 0
+          }
+        }
+      }
+    },
+    {
+      "step": "objective plan preview (client owner)",
+      "status": 200
+    },
+    {
+      "step": "create objective",
+      "status": 200,
+      "planSteps": 0,
+      "feasibility": "blocked"
+    },
+    {
+      "step": "create Freshservice connection (config only, no secrets)",
+      "status": 201,
+      "body": {
+        "keys": [
+          "id"
+        ]
+      }
+    },
+    {
+      "step": "connections list",
+      "status": 200,
+      "connection": {
+        "vendor": "freshservice",
+        "status": "error",
+        "authStatus": "misconfigured",
+        "executable": false,
+        "blockingReason": "misconfigured"
+      }
+    },
+    {
+      "step": "readiness sla-rescue after connection",
+      "status": 200,
+      "readiness": {
+        "dependency_status": "AVAILABLE",
+        "act_with_approval_ready": true,
+        "freshservice": "AVAILABLE"
+      }
+    },
+    {
+      "step": "install sla-rescue ACT WITH APPROVAL",
+      "status": 200,
+      "body": {
+        "keys": [
+          "installation"
+        ]
+      }
+    },
+    {
+      "step": "replan objective after connection",
+      "status": 200,
+      "connected": [
+        "freshservice"
+      ],
+      "changes": [
+        {
+          "playKey": "client-communication-manager",
+          "change": "added"
+        },
+        {
+          "playKey": "intelligent-ticket-intake",
+          "change": "added"
+        },
+        {
+          "playKey": "resolution-copilot",
+          "change": "added"
+        },
+        {
+          "playKey": "service-desk-optimization-review",
+          "change": "added"
+        },
+        {
+          "playKey": "sla-rescue",
+          "change": "added"
+        },
+        {
+          "playKey": "stale-ticket-recovery",
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "step": "objective progress",
+      "status": 200
+    },
+    {
+      "step": "create workflow (client owner)",
+      "status": 201,
+      "body": {
+        "keys": [
+          "id"
+        ]
+      }
+    },
+    {
+      "step": "bind workflow to sla-rescue",
+      "status": 200,
+      "body": {
+        "workflowId": "38df0af3-0a56-46a5-a761-57bf86fc7d64",
+        "executionAuthority": "canonical_workflow_runtime"
+      }
+    },
+    {
+      "step": "create workflow version (needed for an active definition)",
+      "status": 403,
+      "body": {
+        "detail": {
+          "error": "Upgrade required",
+          "code": "UNAUTHORIZED",
+          "details": {
+            "feature": "versioning"
+          }
+        }
+      }
+    },
+    {
+      "step": "execute objective (client owner)",
+      "status": 200,
+      "started": [],
+      "steps": [
+        {
+          "playKey": "client-communication-manager",
+          "state": "needs_setup",
+          "reason": null
+        },
+        {
+          "playKey": "intelligent-ticket-intake",
+          "state": "needs_setup",
+          "reason": null
+        },
+        {
+          "playKey": "service-desk-optimization-review",
+          "state": "needs_setup",
+          "reason": null
+        },
+        {
+          "playKey": "sla-rescue",
+          "state": "not_started",
+          "reason": "Linked workflow has no active definition"
+        },
+        {
+          "playKey": "resolution-copilot",
+          "state": "needs_setup",
+          "reason": null
+        },
+        {
+          "playKey": "stale-ticket-recovery",
+          "state": "needs_setup",
+          "reason": null
+        }
+      ]
+    }
+  ]
+}
