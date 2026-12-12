@@ -77,11 +77,11 @@
     },
     "F3": {
       "owner": "Core worker recovery",
-      "status": "claimed 7660725102 (branch claude/magical-lovelace-b9p1wg)"
+      "status": "candidate e96828296 qualified by Integration intake (f3f4-intake.json)"
     },
     "F4": {
       "owner": "Core worker recovery",
-      "status": "claimed 7660725102 (branch claude/magical-lovelace-b9p1wg)"
+      "status": "candidate e96828296 qualified by Integration intake (f3f4-intake.json)"
     },
     "F5": {
       "owner": "Platform Integration (user direction, claim 7660945945)",

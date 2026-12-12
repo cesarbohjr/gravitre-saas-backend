@@ -1,0 +1,53 @@
+{
+  "kind": "Independent Integration intake of Core F3/F4 candidate (directive 7660961254)",
+  "candidate": {
+    "sha": "e96828296034e90fd3b757c6684e8a3c90b28a2a",
+    "tree": "bc1d5106c3c9e91faf093c713b1b49544030bfc7",
+    "owner": "Core worker recovery"
+  },
+  "verification_tree": {
+    "sha": "c13ea7c9f3292c511f05e48b81d551edc24bd54b",
+    "tree": "d68caf7102709b23a10dbce8e9e1198c32f0e201",
+    "built_as": "development 60eeb15915d7c1e9f615cceb5cbe0183620aa63b merged with e96828296 (clean merge), no Integration product edit",
+    "why_merge_not_cherry_pick": "cherry-picking e96828296 alone conflicts: tests/db/test_step_claim_restart_pg.py comes from Core's unlanded restart work (ca3c0a85 etc.) on the same branch"
+  },
+  "pg_checks": {
+    "env": "GRAVITRE_REQUIRE_PG=1 (disposable PostgreSQL, no skips)",
+    "files": [
+      "tests/db/test_worker_redelivery_pg.py",
+      "tests/db/test_step_claim_restart_pg.py"
+    ],
+    "result": "23 passed, 0 skipped",
+    "negative": "worker/repository change reverted: 9 failed (stored-environment lookup production+acceptance; terminal replay at default for flagged_for_review, partial_success, verification_inconclusive; all 4 restart tests)",
+    "note": "terminal-replay cases at a non-default environment also pass without the fix, because the old lookup cannot find that run at all; the replay guard is exercised at 'default' and by the stored-environment cases"
+  },
+  "end_to_end_restart": {
+    "on_verification_tree": "UNAVAILABLE: journey stops at 5b Marketplace install (INSTALL_FAILED, uuid syntax on asset slug in the install counter). The fix (Integration 84a6a6fd2, cherry-picked as 5523e88e4) is not on development.",
+    "supplementary": {
+      "label": "SUPPLEMENTARY, NOT THE INTAKE TREE: verification tree + Integration install fixes 5523e88e4 and 898350f90 only (marketplace install counter, Play approval policy; no worker/receipt code); self-test switches ATTESTOR, RATELIMIT, ACTIONED, MEASURE_PREFLIGHT; JOURNEY_SELFTEST_WORKER_RUN_LOOKUP NOT used (real lookup)",
+      "tree": "dff762874aabf0ef53df2bea4c75fed5970471dc / f2610174ef8f11de31ea79d22ebf5d8db35ab0dc",
+      "case": "approving process SIGKILLed after the provider applied the write; worker redelivered 3 times",
+      "run": {
+        "environment": "production (stored, non-default)",
+        "status": "verification_inconclusive (F2 not in this tree)"
+      },
+      "counts": {
+        "provider_writes": 1,
+        "receipts": 1,
+        "receipt": "completed / settlement reconciliation",
+        "decision_links_with_receipt": 1,
+        "step_rows": 8,
+        "step_rows_before_fix": 16,
+        "provider_ticket_reads": 6
+      },
+      "deliveries": {
+        "1": "processed, settles via worker_restart_reconciliation",
+        "2": "processed=true, no execution (terminal)",
+        "3": "processed=true, no execution (terminal)"
+      },
+      "result": "REACHED 9b exit 0",
+      "egress": 0
+    }
+  },
+  "verdict": "F3/F4 QUALIFIED on the pg checks at the exact verification tree; end-to-end restart confirmed only on the supplementary tree"
+}
