@@ -30,6 +30,7 @@ import {
   type RunKind,
 } from "@/lib/goals/outcome-ledger"
 import { lastVerifiedLine, runTrace } from "@/lib/goals/outcome-trace"
+import { measurementStatus } from "@/lib/goals/measurement-status"
 import "@/components/goals/goal-ledger.css"
 
 /** Core measures over a rolling window (PERIOD_RANGE), not a calendar period. */
@@ -333,6 +334,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
   const action = data ? nextAction({ progress: data, runs }) : null
   const share = data ? currentShare(data) : null
   const confirmed = data ? attributedValue(data, data.metricKey) : null
+  const measures = data ? measurementStatus(data) : null
   const goToPlan = () => document.getElementById("plan-actions")?.scrollIntoView({ behavior: "smooth", block: "center" })
   const unit = primary?.unit
   const currency = primary?.currency
@@ -404,10 +406,17 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                         <dt>Confirmed from this goal&rsquo;s Plays</dt>
                         <dd>{confirmed ? confirmedText(confirmed, unit, currency) : "Unknown"}</dd>
                       </div>
+                      {/* Separate states (Core 907b6b3c1): never added together. */}
                       <div>
-                        <dt>Done, awaiting confirmation</dt>
-                        <dd>{data.actionsAwaitingVerification}</dd>
+                        <dt>{measures?.pendingUnit === "measurement" ? "Measurements still being confirmed" : "Done, awaiting confirmation"}</dt>
+                        <dd>{measures?.pending ?? 0}</dd>
                       </div>
+                      {measures?.closedWithoutCredit != null ? (
+                        <div>
+                          <dt>Closed without credit</dt>
+                          <dd>{measures.closedWithoutCredit}</dd>
+                        </div>
+                      ) : null}
                     </dl>
                   </div>
                   {share !== null && typeof data.target === "number" ? (
