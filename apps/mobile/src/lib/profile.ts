@@ -5,7 +5,8 @@ import { desktopProfile, PRODUCTION_PROFILE, startupBlock, type DesktopProfile }
  * A QA build is a separate app (app.gravitre.mobile.qa: its own Keychain service), answers only
  * gravitre-qa:// sign-in links, keeps only sessions for its own QA origins, and never falls back to
  * production. Build it with VITE_GRAVITRE_QA_APP_BASE and VITE_GRAVITRE_QA_API_BASE set and
- * `tauri ios build --config src-tauri/tauri.qa.conf.json` (runs `pnpm build:qa`).
+ * `tauri ios build --config src-tauri/tauri.qa.conf.json --config "$(node qa/qa-csp.mjs)"` (runs `pnpm build:qa`;
+ * the second config is the CSP naming exactly those QA origins, see qa/qa-csp.mjs).
  */
 export type PhoneProfile = DesktopProfile
 

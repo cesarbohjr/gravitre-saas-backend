@@ -44,7 +44,7 @@ Nothing below is native evidence or store acceptance.
 | Privacy strings, iOS | `NSMicrophoneUsageDescription`, `NSFaceIDUsageDescription` in `Info.ios.plist` | Done |
 | Android microphone permission | **Resolved** after this record: the Android project is now tracked (`src-tauri/gen/android`), `RECORD_AUDIO` is in its manifest, and both identities' debug APKs request it (checked with aapt2). Runtime prompt on a device: NOT RUN | Done (build); device check with the native run |
 | **Store icons** | **Gap.** The bundle points at one 128 px desktop icon. App Store needs 1024 px; Play needs an adaptive icon and 512 px listing icon | Front with the founder's brand assets: `tauri icon` from a 1024 px source |
-| **Production CSP** | **Review.** `connect-src` in the production config also allows `http://localhost:*` and `ws://localhost:*` (dev convenience) | Front: move localhost to the QA/dev config before a store build |
+| Production CSP | **Resolved** after this record. The production `connect-src` is `'self'` plus Gravitre's origins only; localhost moved to `devCsp`, which Tauri applies to `tauri dev` and never to a built app. A QA build gets a CSP naming exactly its two disposable QA origins: `--config "$(node qa/qa-csp.mjs)"` (https and non-production only, otherwise it refuses). Without that config, a QA build keeps the production CSP and reaches no QA origin (fails closed). Tests: `src/__tests__/csp-profiles.test.ts` | Done |
 | Version | `0.1.0` in `tauri.conf.json`; no build-number scheme yet | Release owner |
 | Signing, TestFlight, Play Console | Not authorized | Release owner |
 | Store review notes, privacy labels, data-safety form | Not started | Release owner with Front's data inventory |
