@@ -23,10 +23,29 @@ def test_unknown_provider_mapping_is_not_available():
     assert provider_readiness(get_nango_connector_spec("syncro"), []) == (False,"provider_not_supported")
 
 
-@pytest.mark.parametrize("vendor", ["freshservice", "crowdstrike", "sage_intacct"])
+@pytest.mark.parametrize("vendor", ["crowdstrike", "sage_intacct", "gong", "huntress", "duo"])
 def test_non_interactive_credentials_never_count_as_user_oauth(vendor):
     spec = get_nango_connector_spec(vendor)
     assert provider_readiness(spec, [{"key": spec.integration_id, "provider": spec.provider, "missing_fields": []}]) == (False, "interactive_oauth_unavailable")
+
+
+def test_only_listed_credential_providers_use_hosted_entry():
+    from app.connectors.managed_setup import HOSTED_CREDENTIAL_ENTRY
+    from app.connectors.nango_registry import NANGO_CONNECTOR_REGISTRY
+
+    assert HOSTED_CREDENTIAL_ENTRY == {"freshservice"}
+    spec = get_nango_connector_spec("freshservice")
+    assert spec.auth_mode == "BASIC"
+    ready = [{"key": spec.integration_id, "provider": spec.provider, "missing_fields": []}]
+    assert provider_readiness(spec, ready) == (True, None)
+    # The admission does not bypass the per-integration setup checks.
+    assert provider_readiness(spec, []) == (False, "integration_missing")
+    assert provider_readiness(spec, [{**ready[0], "missing_fields": ["x"]}]) == (False, "provider_credentials_required")
+    # Every other non-interactive provider in the registry stays refused.
+    for other in NANGO_CONNECTOR_REGISTRY.values():
+        if other.vendor != "freshservice" and other.auth_mode not in {"OAUTH1", "OAUTH2", "API_KEY"}:
+            inv = [{"key": other.integration_id, "provider": other.provider, "missing_fields": []}]
+            assert provider_readiness(other, inv)[0] is False, other.vendor
 
 
 def test_catalog_fails_closed_during_nango_outage(monkeypatch):

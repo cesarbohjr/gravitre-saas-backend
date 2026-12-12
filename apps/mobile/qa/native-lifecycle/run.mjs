@@ -73,7 +73,7 @@ function probe(platform) {
     // The emulator won't boot an x86_64 image without hardware acceleration (KVM on Linux).
     if (process.platform === "linux" && !existsSync("/dev/kvm")) missing.push("hardware acceleration for the emulator (/dev/kvm)")
     if (!targets.some((t) => t.endsWith("linux-android"))) missing.push("Rust Android targets (rustup target add aarch64-linux-android)")
-    if (!existsSync(join(app, "src-tauri", "gen", "android"))) missing.push("generated Android project (src-tauri/gen/android: run tauri android init on the runner)")
+    if (!existsSync(join(app, "src-tauri", "gen", "android"))) missing.push("tracked Android project (src-tauri/gen/android)")
   }
   return missing
 }

@@ -27,7 +27,10 @@ Nango surface served (what ``app.connectors.nango_client`` and ``managed_setup``
   not reproduced.
 * ``GET /connections/{id}?provider_config_key=``: the Freshservice connection body
   from ``tests/services/fixtures/freshservice/nango_connection.json`` with the tags
-  of the session that authorized it.
+  of the session that authorized it. Like Nango's connection read, it also carries
+  ``credentials`` (BASIC: the API key as ``username``, password ``X`` per Nango's
+  providers.yaml). The value is a synthetic sentinel (``--credential-sentinel``) so a
+  test can prove it never leaves Gravitre's connector code.
 * ``GET|PUT /proxy/api/v2/tickets/{id}``: Freshservice API v2 "View a Ticket" /
   "Update a Ticket" from ``ticket_view.json``. Requires ``Connection-Id`` and
   ``Provider-Config-Key`` of an authorized connection.
@@ -71,8 +74,10 @@ def _load(name: str) -> dict[str, Any]:
 
 
 class FixtureState:
-    def __init__(self, *, secret: str, signing_key: str, webhook_url: str | None):
+    def __init__(self, *, secret: str, signing_key: str, webhook_url: str | None,
+                 credential_sentinel: str = "fixture-api-key-not-a-secret"):
         self.secret, self.signing_key, self.webhook_url = secret, signing_key, webhook_url
+        self.credential_sentinel = credential_sentinel
         self.lock = threading.Lock()
         self.sessions: dict[str, dict[str, Any]] = {}
         self.connections: dict[str, dict[str, Any]] = {}
@@ -188,6 +193,8 @@ def _handler(state: FixtureState):
                 connection_id = session["connection_id"] or f"nango-connection-{len(state.connections) + 1}"
                 connection.update({"connection_id": connection_id, "provider_config_key": INTEGRATION,
                                    "tags": dict(session["tags"])})
+                connection["credentials"] = {"type": "BASIC", "username": state.credential_sentinel,
+                                             "password": "X"}
                 connection["connection_config"]["subdomain"] = str(body.get("subdomain")
                                                                    or connection["connection_config"]["subdomain"])
                 with state.lock:
@@ -222,9 +229,10 @@ def _handler(state: FixtureState):
 
 
 def start(*, secret: str, signing_key: str, webhook_url: str | None = None,
-          port: int = 0) -> tuple[ThreadingHTTPServer, FixtureState]:
+          port: int = 0, credential_sentinel: str = "fixture-api-key-not-a-secret") -> tuple[ThreadingHTTPServer, FixtureState]:
     """Start on 127.0.0.1 in a daemon thread; ``server.server_address[1]`` is the port."""
-    state = FixtureState(secret=secret, signing_key=signing_key, webhook_url=webhook_url)
+    state = FixtureState(secret=secret, signing_key=signing_key, webhook_url=webhook_url,
+                         credential_sentinel=credential_sentinel)
     server = ThreadingHTTPServer(("127.0.0.1", port), _handler(state))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, state
@@ -236,9 +244,10 @@ def main() -> None:
     parser.add_argument("--secret", required=True)
     parser.add_argument("--signing-key", required=True)
     parser.add_argument("--webhook-url")
+    parser.add_argument("--credential-sentinel", default="fixture-api-key-not-a-secret")
     args = parser.parse_args()
-    server, _ = start(secret=args.secret, signing_key=args.signing_key,
-                      webhook_url=args.webhook_url, port=args.port)
+    server, _ = start(secret=args.secret, signing_key=args.signing_key, webhook_url=args.webhook_url,
+                      port=args.port, credential_sentinel=args.credential_sentinel)
     print(f"nango-freshservice fixture on http://127.0.0.1:{server.server_address[1]}", flush=True)
     threading.Event().wait()
 

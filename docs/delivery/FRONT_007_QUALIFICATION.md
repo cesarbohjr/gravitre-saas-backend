@@ -30,7 +30,7 @@ Nothing below is native evidence or store acceptance.
 | Journey | Original criterion | U | R | N |
 |---|---|---|---|---|
 | Ask (Nexus conversation) | Saved only when Core confirms; refusals stated | `ask.test.tsx` 10, `native-chat.test.tsx` 7 | "every tab renders…" | NOT RUN |
-| Talk (push-to-talk via `/api/voice`) | Tap per turn; outcome reported from Core, not assumed | `voice.test.tsx` 17 | "every tab renders…" | NOT RUN: microphone and playback need a device; **Android also lacks `RECORD_AUDIO`** (below) |
+| Talk (push-to-talk via `/api/voice`) | Tap per turn; outcome reported from Core, not assumed | `voice.test.tsx` 17 | "every tab renders…" | NOT RUN: microphone and playback need a device |
 | Driving mode (D1 to D10) | State only, no answer text, no taps | `driving-state.test.ts` 11, `driving-session.test.ts` 13, `native-driving.test.tsx` 5 | "Driving mode layout: state only…" | Not reachable in the app by design until Voice publishes the hands-free contract; D6 awaits a founder and security decision |
 | CarPlay / Android Auto scenes (C1, A1) | Data only; never shows content | `car-scenes.test.ts` 16 | n/a | Not started (C1 needs Apple's entitlement); blocked (A1 has no eligible category) |
 
@@ -39,10 +39,10 @@ Nothing below is native evidence or store acceptance.
 | Item | State on this commit | Owner / next step |
 |---|---|---|
 | Identities | `app.gravitre.mobile` (production) and `app.gravitre.mobile.qa` (QA, `gravitre-qa` scheme only), separate secure stores | Done |
-| Android build | QA debug APK for arm64 builds (SDK 34, NDK 27.2); unsigned, not distributed | Done (build only) |
+| Android build | Debug APKs for arm64 build for both identities from the tracked project (SDK 34, NDK 27.2); unsigned, not distributed | Done (build only) |
 | iOS build | Not built: needs macOS with Xcode | Release owner: Mac runner |
 | Privacy strings, iOS | `NSMicrophoneUsageDescription`, `NSFaceIDUsageDescription` in `Info.ios.plist` | Done |
-| **Android microphone permission** | **Gap.** The built QA APK requests `INTERNET`, `ACCESS_LOCAL_NETWORK`, `USE_BIOMETRIC` and `USE_FINGERPRINT` (the last two merged from the biometric plugin), but not `RECORD_AUDIO`. `src-tauri/gen` is git-ignored, so the permission can't be pinned in the repository today | Front: commit the generated Android project (Tauri's recommended layout) or add the permission through a tracked manifest; needs a decision because it changes what is tracked |
+| Android microphone permission | **Resolved** after this record: the Android project is now tracked (`src-tauri/gen/android`), `RECORD_AUDIO` is in its manifest, and both identities' debug APKs request it (checked with aapt2). Runtime prompt on a device: NOT RUN | Done (build); device check with the native run |
 | **Store icons** | **Gap.** The bundle points at one 128 px desktop icon. App Store needs 1024 px; Play needs an adaptive icon and 512 px listing icon | Front with the founder's brand assets: `tauri icon` from a 1024 px source |
 | **Production CSP** | **Review.** `connect-src` in the production config also allows `http://localhost:*` and `ws://localhost:*` (dev convenience) | Front: move localhost to the QA/dev config before a store build |
 | Version | `0.1.0` in `tauri.conf.json`; no build-number scheme yet | Release owner |

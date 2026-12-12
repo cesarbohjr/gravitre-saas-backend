@@ -29,6 +29,6 @@ pnpm qa:native-lifecycle -- --platform ios|android|all [--out report.json]
 | Platform | Needs |
 |---|---|
 | iOS | A macOS host with Xcode and `simctl`, the Rust `aarch64-apple-ios-sim` target, and `src-tauri/gen/apple` (`tauri ios init` on the runner) |
-| Android | Android SDK (`ANDROID_HOME`), NDK (`NDK_HOME`), `adb`, emulator with hardware acceleration (`/dev/kvm` on Linux), the Rust `aarch64-linux-android` target, and `src-tauri/gen/android` (`tauri android init --config src-tauri/tauri.qa.conf.json`, so the project matches the QA identity) |
+| Android | Android SDK (`ANDROID_HOME`), NDK (`NDK_HOME`), `adb`, emulator with hardware acceleration (`/dev/kvm` on Linux), the Rust `aarch64-linux-android` target, and the tracked Android project `src-tauri/gen/android`, which builds either identity. When switching identity against a shared Rust build cache, run `cargo clean -p tauri -p wry --target <rust target>` first; Gradle stops with that instruction otherwise |
 
 `qa/` is never part of a phone build. `src/__tests__/qa-harness-isolation.test.ts` fails if shipped source imports it.
