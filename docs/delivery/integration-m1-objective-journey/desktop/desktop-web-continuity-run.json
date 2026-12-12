@@ -1,0 +1,152 @@
+{
+  "label": "QA desktop package built locally from development (not a signed release build); disposable stack; directive 7653154467 item 9",
+  "development": {
+    "sha": "f32b5b9d6d9f3dce831d5575e23d631eeb2a71c8",
+    "tree": "6579faac26940f836af5ca3dd446d696f30c67a0"
+  },
+  "build": {
+    "target": "ubuntu (x86_64), Tauri bundle deb",
+    "config": "src-tauri/tauri.qa.conf.json (identifier app.gravitre.desktop.qa, scheme gravitre-qa, beforeBuildCommand pnpm build:qa)",
+    "env": {
+      "VITE_GRAVITRE_QA_APP_BASE": "https://qa-web.gravitre.app",
+      "VITE_GRAVITRE_QA_API_BASE": "https://qa-api.gravitre.app"
+    },
+    "artifact": "Gravitre QA_0.4.1_amd64.deb (6.18 MiB), not published",
+    "sha256": "857651d82f782029b00da78cc93a77ee5f8d8c8b99cd6af6970b349ffd3dfcbe",
+    "installedBinary": "/usr/bin/gravitre-desktop-qa",
+    "desktopEntry": "MimeType=x-scheme-handler/gravitre-qa",
+    "desktopTests": {
+      "vitest": "25 files, 151 passed",
+      "node": "18 tests: 16 pass, 2 skipped, 0 fail"
+    }
+  },
+  "harness": {
+    "hosts": "qa-web.gravitre.app -> 127.0.0.1, qa-api.gravitre.app -> 127.0.0.2 in this container's /etc/hosts only",
+    "tls": "disposable local CA trusted in the container; qa_tls_front.py forwards :443 to web :3000 / backend :8000",
+    "devOnlyShim": "Next dev refuses its HMR websocket from a non-localhost Origin (allowedDevOrigins); the front presents a localhost Origin on that one upgrade request. No product config changed.",
+    "backendEnv": "STAGING_ORIGIN=https://qa-web.gravitre.app (CORS) and REDIS_URL to a disposable local Redis (companion handoff store)",
+    "webEnv": "NEXT_PUBLIC_DESKTOP_CALLBACK_SCHEME=gravitre-qa, NEXT_PUBLIC_SUPABASE_AUTH_URL=https://qa-web.gravitre.app",
+    "desktopDriver": "tauri-driver 2.2.0 + WebKitWebDriver under Xvfb and a D-Bus session; OS link opening captured via BROWSER",
+    "linkDelivery": "gravitre-qa://auth delivered as the OS does on Linux: a second launch with the URL, forwarded by single-instance",
+    "webTab": "the desktop's web link is opened in a new tab of the same signed-in browser"
+  },
+  "backendCalls": [
+    "POST /api/auth/companion-session 200",
+    "OPTIONS /api/auth/companion-handoff 200",
+    "POST /api/auth/companion-handoff 200 (exactly one redemption; the replayed link never reached the backend)",
+    "POST /api/organizations/<W1>/switch 200"
+  ],
+  "run": {
+    "label": "Disposable stack + locally built QA desktop package (not a release build)",
+    "steps": [
+      {
+        "name": "seeded identities",
+        "w1": "8635f611-8800-4caa-9217-fa7091ed381d",
+        "w2": "b0883322-4b88-4d15-bba8-7b1c5bec5fda",
+        "unrelatedWorkspace": "9002eadc-28da-4361-b975-802f6b802b05"
+      },
+      {
+        "name": "desktop started",
+        "screen": "Sign in to Gravitre Sign-in happens on qa-web.gravitre.app, so your company's single sign-on works as usual. Sign in with your browser",
+        "qaHostShown": true
+      },
+      {
+        "name": "desktop opened connect page",
+        "origin": "https://qa-web.gravitre.app",
+        "path": "/desktop/connect",
+        "code": "4TJFLP",
+        "codeShownInApp": "4TJFLP",
+        "carriesChallengeOnly": true
+      },
+      {
+        "name": "browser connect page",
+        "showsCode": true
+      },
+      {
+        "name": "browser handed back",
+        "scheme": "gravitre-qa:",
+        "host": "auth",
+        "orgIsW1": true,
+        "carriesToken": false,
+        "codeMatches": true
+      },
+      {
+        "name": "desktop redeemed handoff",
+        "screen": "You're signed in Gravitre will open at login and keep your approvals one click away. D <disposable-user>'s Workspace \u00b7 <disposable-user>@example.test Get starte",
+        "showsW1": true,
+        "showsW2": false
+      },
+      {
+        "name": "replayed handoff link",
+        "screen": "You're signed in Gravitre will open at login and keep your approvals one click away. D <disposable-user>'s Workspace \u00b7 <disposable-user>@exa"
+      },
+      {
+        "name": "desktop opened web app",
+        "origin": "https://qa-web.gravitre.app",
+        "path": "/home",
+        "wsIsW1": true,
+        "env": "production"
+      },
+      {
+        "name": "web in same workspace",
+        "notice": {
+          "shown": false
+        },
+        "tagsDroppedFromUrl": true,
+        "path": "/home",
+        "headerShowsW1": true
+      },
+      {
+        "name": "web in other workspace",
+        "notice": {
+          "shown": true,
+          "text": "This link was opened from Gravitre for desktop for <disposable-user>'s Workspace. You're viewing a different workspace, so what's shown here isn't from that link.",
+          "button": "Switch to <disposable-user>'s Workspace"
+        },
+        "offersW1": true,
+        "stillInW2": true
+      },
+      {
+        "name": "web after choosing switch",
+        "selectionNowW1": true,
+        "notice": {
+          "shown": false
+        },
+        "tagsDroppedFromUrl": true
+      },
+      {
+        "name": "web with unrelated workspace tag",
+        "notice": {
+          "shown": true,
+          "text": "This link was opened from Gravitre for desktop for a workspace you aren't a member of here. Nothing from that workspace is shown.",
+          "button": null
+        },
+        "namesUnrelatedWorkspace": false,
+        "selectionUnchanged": true
+      }
+    ],
+    "beforeSwitchClick": {
+      "sel": "{\"id\":\"b0883322-4b88-4d15-bba8-7b1c5bec5fda\",\"name\":\"Second workspace (QA)\"}",
+      "btn": "<button type=\"button\" class=\"gv-btn\">Switch to <disposable-user>'s Workspace</button>"
+    },
+    "switchRequest": {
+      "status": 200,
+      "toW1": true
+    },
+    "consoleErrors": [],
+    "httpErrors": [
+      "403 GET /__nextjs_font/geist-latin.woff2",
+      "403 POST /__nextjs_original-stack-frames"
+    ],
+    "pageErrors": [
+      "/home: Error: Hydration failed because the server rendered HTML didn't match the client.",
+      "/home: Error: Hydration failed because the server rendered HTML didn't match the client."
+    ],
+    "browserNonLoopbackAttempts": []
+  },
+  "externalTraffic": {
+    "browserNonLoopbackAttempts": [],
+    "denyProxy": "4 CONNECT accounts.google.com:443, all refused; reproduced by an idle Chromium control run that only opened /health, so attributed to Chromium background, not the product or the desktop app",
+    "desktopApp": "no deny-proxy entries attributable to the desktop app; its only hosts were the two loopback QA hosts"
+  }
+}
