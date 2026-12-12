@@ -30,6 +30,9 @@ export type RunKind =
   | "run_finished" // finished, proof read, no attested outcome: not a result
   | "failed"
   | "interrupted" // some steps ran, then it stopped (Core's partial_success): not a result, not retried
+  | "inconclusive" // checked against the source system, which couldn't confirm it (verification_inconclusive): concluded, no proof
+  | "paused" // stopped for now; not running, not finished
+  | "flagged" // held for review (flagged_for_review); not a decision waiting on this person
   | "in_progress"
   | "cancelled"
 
@@ -63,6 +66,9 @@ export const RUN_LABEL: Record<RunKind, string> = {
   run_finished: "Run finished · no verified outcome",
   failed: "Failed · not retried",
   interrupted: "Stopped partway · not retried",
+  inconclusive: "Checked · no proof of a change",
+  paused: "Paused",
+  flagged: "Flagged for review",
   in_progress: "Running",
   cancelled: "Cancelled",
 }
@@ -87,6 +93,10 @@ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): R
   if (approvalStatus === "rejected" || run.approvals.some((a) => a.status === "rejected")) return "declined"
   if (FAILED.has(status)) return "failed"
   if (INTERRUPTED.has(status)) return "interrupted"
+  // Terminal non-success: the check ran and found no proof. Not running, not failed, not counted.
+  if (status === "verification_inconclusive") return "inconclusive"
+  if (status === "flagged_for_review") return "flagged"
+  if (status === "paused") return "paused"
   if (CANCELLED.has(status)) return "cancelled"
   // Still waiting on a decision Core didn't list (more than 50 on the run).
   if ((AWAITING_DECISION.has(approvalStatus) || AWAITING_DECISION.has(status)) && !DONE.has(status)) return "approval"
@@ -138,8 +148,8 @@ export const LEDGER_FILTERS = {
 } as const
 export type LedgerFilter = keyof typeof LEDGER_FILTERS
 
-const WAITING: RunKind[] = ["approval", "awaiting", "in_progress"]
-const PROBLEMS: RunKind[] = ["failed", "interrupted", "declined"]
+const WAITING: RunKind[] = ["approval", "awaiting", "in_progress", "paused", "flagged"]
+const PROBLEMS: RunKind[] = ["failed", "interrupted", "inconclusive", "declined"]
 
 export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
   // A run that only repeats a newer run's receipt is the same result: listed under All, not counted again.
@@ -262,6 +272,24 @@ export function nextAction(input: {
       detail: "Gravitre doesn't retry it on its own. Check what went wrong, then run it again if it's safe.",
       href: failed.href,
       cta: "See what happened",
+    }
+  const inconclusive = runs.find((r) => r.kind === "inconclusive")
+  if (inconclusive)
+    return {
+      kind: "problem",
+      title: "A check couldn't confirm a change",
+      detail: "The source system was checked and showed no proof, so nothing is counted. Gravitre doesn't retry it on its own.",
+      href: inconclusive.href,
+      cta: "See what happened",
+    }
+  const flagged = runs.find((r) => r.kind === "flagged")
+  if (flagged)
+    return {
+      kind: "problem",
+      title: "A run is flagged for review",
+      detail: "It's held until someone with access reviews it. Nothing more runs and nothing is counted until then.",
+      href: flagged.href,
+      cta: "See the run",
     }
   if (typeof progress.target !== "number") return { kind: "define", title: "Set a target", detail: "Without a target, Gravitre can't say how far there is to go." }
   if (progress.remaining === 0 && typeof progress.current === "number")

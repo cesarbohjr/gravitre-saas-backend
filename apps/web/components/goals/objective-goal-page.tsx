@@ -89,6 +89,9 @@ const BADGE: Record<RunKind, string> = {
   run_finished: "No verified outcome",
   failed: "Failed",
   interrupted: "Stopped partway",
+  inconclusive: "Inconclusive",
+  paused: "Paused",
+  flagged: "Flagged",
   in_progress: "Running",
   cancelled: "Cancelled",
 }
@@ -115,6 +118,12 @@ function runTitle(run: LedgerRun): string {
       return "Run failed"
     case "interrupted":
       return "Run stopped partway"
+    case "inconclusive":
+      return "Checked, no proof of a change"
+    case "paused":
+      return "Run paused"
+    case "flagged":
+      return "Run flagged for review"
     case "cancelled":
       return "Run cancelled"
     case "declined":
@@ -143,6 +152,10 @@ function runDetail(run: LedgerRun): string {
     return "Gravitre couldn't read proof for this run. That isn't a result or a failure; it's unknown."
   if (run.kind === "run_finished") return "A finished run isn't a result. It counts only once the source system confirms a change."
   if (run.kind === "failed") return "Gravitre doesn't retry a failed run on its own."
+  if (run.kind === "inconclusive")
+    return "The source system was checked and couldn't confirm the change. It isn't counted, and Gravitre doesn't retry it on its own."
+  if (run.kind === "paused") return "It isn't running now. Nothing more happens and nothing is counted while it's paused."
+  if (run.kind === "flagged") return "Held for review before anything more happens. Nothing is counted until then."
   if (run.kind === "interrupted")
     return "Some steps ran before it stopped. Nothing is counted, and Gravitre doesn't retry it on its own."
   if (run.proofUnknown) return "No proof could be read for this run yet."

@@ -68,3 +68,47 @@ for (const [status, title] of [
     expect(errors).toEqual([])
   })
 }
+
+/** Directive 7656536360 items 1-3: Core's other non-running statuses, each with no receipt. */
+for (const c of [
+  {
+    status: "verification_inconclusive",
+    kind: "inconclusive",
+    title: "Checked, no proof of a change",
+    confirmation: /Provider confirmation\s+Checked, couldn't be confirmed/,
+    next: /A check couldn't confirm a change/,
+    nextDetail: "doesn't retry",
+  },
+  { status: "paused", kind: "paused", title: "Run paused", confirmation: /Provider confirmation\s+Paused before any confirmed change/, next: null, nextDetail: null },
+  {
+    status: "flagged_for_review",
+    kind: "flagged",
+    title: "Run flagged for review",
+    confirmation: /Provider confirmation\s+Held for review/,
+    next: /A run is flagged for review/,
+    nextDetail: "someone with access reviews it",
+  },
+] as const) {
+  test(`${c.status}: its own state, never Running, failed, completed or credited`, async ({ page }) => {
+    const errors = await open(page, c.status)
+    const row = entry(page)
+    await expect(row).toHaveAttribute("data-kind", c.kind)
+    await expect(row.getByRole("link", { name: c.title })).toBeVisible()
+    const steps = row.getByRole("list", { name: "What happened with this run" }).getByRole("listitem")
+    await expect(steps.nth(1)).toHaveText(/Decision\s+Approved/)
+    await expect(steps.nth(2)).toHaveText(c.confirmation)
+    await expect(steps.nth(3)).toHaveText(/Goal measurement\s+Not counted/)
+    // Case-sensitive "Running" is the badge; the honest copy may say "isn't running".
+    await expect(row).not.toContainText(/\bRunning\b|[Ii]n progress|[Vv]erified|[Cc]ompleted|[Cc]redited|counted toward|[Ff]ailed/)
+    // The flagged run is not a decision waiting on this person, and nothing offers to resume or approve.
+    await expect(row.getByRole("link", { name: /Review decision|Approve|Resume/ })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /Resume/ })).toHaveCount(0)
+    if (c.next) {
+      await expect(page.locator(".gl-next").first()).toContainText(c.next)
+      await expect(page.locator(".gl-next-detail").first()).toContainText(c.nextDetail!)
+    } else {
+      await expect(page.locator(".gl-next-detail").first()).not.toContainText(/doesn't retry|reviews it/)
+    }
+    expect(errors).toEqual([])
+  })
+}

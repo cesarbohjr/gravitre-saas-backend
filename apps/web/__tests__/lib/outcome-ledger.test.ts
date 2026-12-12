@@ -179,3 +179,28 @@ describe("approved run that stopped before any effect (directive 7656341688)", (
     expect(waiting.kind).toBe("approval")
   })
 })
+
+describe("inconclusive, paused and flagged runs (directive 7656536360 items 1-3)", () => {
+  const approved = { approvalStatus: "approved", approvals: [{ approvalId: "ap", status: "approved" as const }], verifiedOutcomes: [] }
+  const row = (status: string) => buildLedger(records([run("x", { ...approved, status } as never)]))[0]
+  const noTarget = { target: 95, current: null, remaining: null, plan: [], actionsAwaitingVerification: 0 } as never
+  it("verification_inconclusive is a concluded check with no proof: a problem, not running or verified", () => {
+    const r = row("verification_inconclusive")
+    expect([r.kind, RUN_LABEL[r.kind]]).toEqual(["inconclusive", "Checked · no proof of a change"])
+    expect(filterLedger([r], "problems")).toHaveLength(1)
+    expect(filterLedger([r], "verified")).toHaveLength(0)
+    expect(nextAction({ progress: noTarget, runs: [r] })).toMatchObject({ kind: "problem", title: "A check couldn't confirm a change" })
+  })
+  it("paused is its own state: waiting, not failed, no next-step action", () => {
+    const r = row("paused")
+    expect([r.kind, RUN_LABEL[r.kind]]).toEqual(["paused", "Paused"])
+    expect(filterLedger([r], "waiting")).toHaveLength(1)
+    expect(filterLedger([r], "problems")).toHaveLength(0)
+    expect(nextAction({ progress: noTarget, runs: [r] }).kind).not.toBe("problem")
+  })
+  it("flagged_for_review is not a decision waiting on this person", () => {
+    const r = row("flagged_for_review")
+    expect([r.kind, RUN_LABEL[r.kind], r.pendingApprovalIds]).toEqual(["flagged", "Flagged for review", []])
+    expect(nextAction({ progress: noTarget, runs: [r] })).toMatchObject({ kind: "problem", title: "A run is flagged for review", cta: "See the run" })
+  })
+})
