@@ -240,14 +240,30 @@ def business_metrics(client: Any = None, org_id: str | None = None) -> dict[str,
     return list_metrics_with_defaults(client, org_id)
 
 
-def connected_vendors(client: Any, org_id: str, environment_name: str = "production") -> set[str]:
-    from app.connectors.repository import list_connectors as list_org_connectors
+def connected_vendors(
+    client: Any, org_id: str, environment_name: str = "production", settings: Any = None
+) -> set[str]:
+    """Vendors with verified executable availability in this org and environment.
+
+    Play readiness, the Play run gate, Objective composition and the org
+    capability view all read this set. A stored connector status alone never
+    counts: each connector must also pass the canonical availability check
+    (``connector_availability_service``), which requires a verified credential
+    binding (OAuth tokens, a managed connection bound to this org and
+    connector, or resolved platform credentials) and no auth, scope or
+    configuration block. The check reads stored state only and makes no
+    provider call. A connector that cannot be evaluated is not executable.
+    """
+    from app.config import get_settings
+    from app.connectors.connector_availability_service import list_connector_availability
 
     vendors: set[str] = set()
-    for row in list_org_connectors(client, org_id, environment_name):
-        if not is_connector_usable(row.get("status")):
+    for item in list_connector_availability(
+        client, org_id, settings or get_settings(), environment_name=environment_name, force_live=False
+    ):
+        if item.get("execution_available") is not True or not is_connector_usable(item.get("raw_status")):
             continue
-        vendor = str(row.get("vendor") or row.get("type") or "").strip().lower()
+        vendor = str(item.get("vendor") or "").strip().lower()
         if vendor:
             vendors.add(vendor)
     return vendors
