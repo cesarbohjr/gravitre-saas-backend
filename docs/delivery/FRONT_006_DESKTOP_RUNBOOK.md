@@ -45,19 +45,17 @@ Three kinds of evidence are kept apart. A Linux QA check is never signing eviden
 | Early access (now) | Any unsigned build, `signed` not `true` | See the draft copy below. No steps for getting past a warning. Web is the recommended path. |
 | Release-ready | Windows signed (`Valid`), macOS notarized and stapled, the installed rows in the results matrix PASS on Windows 10/11 and on Apple silicon and Intel, and the feed moved to the same version in the same release | Normal download buttons, no warning block, the signing statement, and the release notes link |
 
-Draft copy for the early-access stage:
+Draft copy for the early-access stage (tightened per directive 7659608413):
 
 > **Badge:** Early access · not yet signed
 >
-> **Heading:** Gravitre for desktop is in early access
->
-> **Body:** The desktop app isn't signed by Apple or Microsoft yet, so we don't recommend installing it for everyday work. Gravitre on the web does everything the desktop app does: approvals, assignments, Ask and activity, in any browser.
+> **Body:** Gravitre Desktop is in early access. Windows and macOS installers aren't signed yet. Use Gravitre on the web for approvals, assignments, Ask and activity. Signed installers will be listed here when ready.
 >
 > **Primary button:** Open Gravitre on the web
 >
-> **Secondary text:** Signed installers for Windows and macOS will be listed here when they're ready.
->
 > **Testers (collapsed, link to the release page):** Early-access builds are for people we've asked to test them. Your computer will warn that the app isn't signed, and that warning is correct. Don't change your security settings to install it. If you aren't sure, use the web app.
+
+The copy names only the Web capabilities that have been checked (approvals, assignments, Ask, activity). It claims neither support for every browser nor parity with Desktop.
 
 What changes from today:
 - The SmartScreen "Run anyway" and macOS "Open Anyway" steps are removed.

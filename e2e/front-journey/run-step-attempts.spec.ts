@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installOverrides, persona, type Overrides } from "./fixtures"
 import {
+  FAILED_REPLACEMENT_RUN_DETAIL, SKIPPED_REPLACEMENT_RUN_DETAIL,
   NEW_OBSERVABILITY, NEW_RUN_DETAIL, OLD_OBSERVABILITY, OLD_RUN_DETAIL, RUN, RUNNING_RUN_DETAIL, SUPERSEDED_ONLY_RUN_DETAIL,
 } from "./run-step-attempts.fixtures"
 
@@ -33,7 +34,7 @@ async function replayStatuses(page: Page) {
   return replay
 }
 
-const SUCCESS_WORDING = /succeeded|successful|worked|was applied|done by the later/i
+const SUCCESS_WORDING = /succeeded|successful|worked|was applied|settled|done by the later/i
 
 test.describe("Run detail: interrupted step attempts (synthetic, branch-only contract)", () => {
   test("old payload (no attempt fields) renders as before: the row still reads Running, three steps counted", async ({ page }) => {
@@ -71,6 +72,25 @@ test.describe("Run detail: interrupted step attempts (synthetic, branch-only con
     await expect(replay.nth(2)).toContainText("completed")
     expect(errors).toEqual([])
   })
+
+  for (const [label, run, pill] of [
+    ["failed", FAILED_REPLACEMENT_RUN_DETAIL, "Failed"],
+    ["skipped", SKIPPED_REPLACEMENT_RUN_DETAIL, "Skipped"],
+  ] as const) {
+    test(`a later ${label} attempt is linked without saying it settled or succeeded`, async ({ page }) => {
+      const { errors, steps } = await open(page, run, OLD_OBSERVABILITY)
+      const row = steps.locator('.ro-step[data-attempt="interrupted"]')
+      await expect(row.locator(".ov-pill")).toHaveText("Interrupted attempt")
+      const note = row.getByTestId("interrupted-attempt-note")
+      await expect(note).toContainText("check that attempt's own status for what happened")
+      await expect(note).not.toContainText(SUCCESS_WORDING)
+      await expect(note.getByRole("link", { name: "Go to the later attempt" })).toHaveAttribute("href", "#run-step-stp_assign_a2")
+      // The later attempt reads as what it is.
+      await expect(steps.locator("#run-step-stp_assign_a2 .ov-pill")).toHaveText(pill)
+      await expect(steps).not.toContainText(SUCCESS_WORDING)
+      expect(errors).toEqual([])
+    })
+  }
 
   test("a genuinely running step of a running run still reads Running", async ({ page }) => {
     const { errors, steps } = await open(page, RUNNING_RUN_DETAIL, OLD_OBSERVABILITY)

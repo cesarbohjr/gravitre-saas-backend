@@ -68,3 +68,21 @@ export const NEW_OBSERVABILITY = {
   ],
   sources: { steps: "workflow_run_steps" }, finalResult: { status: "completed" },
 }
+
+/**
+ * Core's clarified contract (7659338827): `supersededBy` may name a later attempt that `failed` or was
+ * `skipped`. The interrupted row links to it; the later row shows its own status.
+ */
+function withLaterAttempt(status: "failed" | "skipped") {
+  const later = { ...settledRow, status, completedAt: at("2026-12-12T18:03:04Z"), ...(status === "failed" ? { errorMessage: "Zendesk rejected the assignment" } : {}) }
+  return {
+    run: { ...base, status: status === "failed" ? "failed" : "completed", completed_at: at("2026-12-12T18:03:05Z") },
+    steps: [
+      { ...readRow, attemptDisposition: null, supersededBy: null },
+      { ...interruptedRow, attemptDisposition: "interrupted", supersededBy: later.id },
+      { ...later, attemptDisposition: null, supersededBy: null },
+    ],
+  }
+}
+export const FAILED_REPLACEMENT_RUN_DETAIL = withLaterAttempt("failed")
+export const SKIPPED_REPLACEMENT_RUN_DETAIL = withLaterAttempt("skipped")
