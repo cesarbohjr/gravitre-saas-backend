@@ -89,7 +89,7 @@ it("Freshservice: says the key is entered in Nango's window, never in Gravitre, 
   const finish = vi.fn()
   // The customer's connector name is not the provider: the copy names Freshservice's key.
   await renderDialog({name:"freshservice-production",providerName:"Freshservice",fields:[fsField],prepare,authorize,finish,hostedCredentialEntry:true})
-  expect(document.body.textContent).toContain("You’ll enter your Freshservice API key in Nango’s secure window. Gravitre never sees or stores the key.")
+  expect(document.body.textContent).toContain("You’ll enter your Freshservice API key in Nango’s secure window. Gravitre never sees or stores the key. This connector stays linked to the account you connect; it can’t be switched later.")
   expect(document.body.textContent).not.toContain("freshservice-production API key")
   expect(document.querySelector('input[type="password"]')).toBeNull()
   expect(document.querySelectorAll("input")).toHaveLength(1)

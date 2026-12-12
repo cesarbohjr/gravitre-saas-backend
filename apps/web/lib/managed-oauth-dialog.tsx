@@ -85,7 +85,7 @@ export function ManagedOAuthDialog({ name, fields, initialSession, prepare, auth
     <DialogContent showCloseButton={!busy} onEscapeKeyDown={(event) => { if (busy) event.preventDefault() }} onPointerDownOutside={(event) => event.preventDefault()}>
       <DialogTitle>Connect {name}</DialogTitle>
       <DialogDescription>{hostedCredentialEntry
-        ? `You’ll enter your ${providerName ?? name} API key in Nango’s secure window. Gravitre never sees or stores the key.`
+        ? `You’ll enter your ${providerName ?? name} API key in Nango’s secure window. Gravitre never sees or stores the key. This connector stays linked to the account you connect; it can’t be switched later.`
         : "Sign in with your provider to authorize Gravitre. Choose the account and review its requested permissions before approving access."}</DialogDescription>
       <form onSubmit={submit} className="space-y-4">
         {!session && fields.map((field) => <div key={field.key} className="space-y-1">
