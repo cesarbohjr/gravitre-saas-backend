@@ -91,7 +91,7 @@ def test_connector_scope_refuses_missing_foreign_inactive_or_deleted(connector):
 def test_connector_scope_preserves_original_identity():
     assert m._default_reader_scope(client(), "o1", {
         "org_id": "o1", "workflow_run_id": "r2", "connector_id": "c2",
-    }) == ("qa", "c2")
+    }) == ("qa", "c2", None)
 
 
 @pytest.mark.parametrize("returned", ["c2", "foreign", None])
@@ -153,3 +153,34 @@ def test_substituted_baseline_invalidates_current_measurement(monkeypatch):
         "current": None, "baseline": None,
     }
     assert invoke.call_count == 2
+
+
+@pytest.mark.parametrize("field,value", [
+    ("id", 99), ("workspace_id", 99), ("client_id", 99),
+    ("workspace_id", None), ("client_id", None), ("id", None),
+])
+def test_freshservice_response_account_substitution_refused(monkeypatch, field, value):
+    from app.services import tool_service
+    ticket = {"id": 1, "workspace_id": 2, "client_id": 3}
+    ticket[field] = value
+    monkeypatch.setattr(tool_service, "invoke_tool", Mock(return_value=SimpleNamespace(
+        connector_id="c2", success=True, data={"ticket": ticket})))
+    monkeypatch.setattr(m, "read_params", lambda *a, **k: {})
+    reader = m.tool_reader(client(), "o1", object(), environment_name="qa", connector_id="c2",
+                           provider_binding={"arguments": {"ticket_id": 1},
+                                             "providerWorkspaceId": 2, "providerClientId": 3})
+    assert reader(SimpleNamespace(read_action="fixture.read", baseline_read=False), "1", {}) == {
+        "current": None, "baseline": None,
+    }
+
+
+def test_freshservice_response_exact_account_accepted(monkeypatch):
+    from app.services import tool_service
+    ticket = {"id": 1, "workspace_id": 2, "client_id": 3}
+    monkeypatch.setattr(tool_service, "invoke_tool", Mock(return_value=SimpleNamespace(
+        connector_id="c2", success=True, data={"ticket": ticket})))
+    monkeypatch.setattr(m, "read_params", lambda *a, **k: {})
+    reader = m.tool_reader(client(), "o1", object(), environment_name="qa", connector_id="c2",
+                           provider_binding={"arguments": {"ticket_id": 1},
+                                             "providerWorkspaceId": 2, "providerClientId": 3})
+    assert reader(SimpleNamespace(read_action="fixture.read", baseline_read=False), "1", {})["current"] == {"ticket": ticket}
